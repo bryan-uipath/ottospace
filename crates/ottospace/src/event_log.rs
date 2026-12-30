@@ -127,7 +127,7 @@ fn gpui_fields(record: &log::Record) -> Option<Value> {
 
 /// Counts a record from `src`: `Some(n)` at its 1st, 2nd, 4th, 8th.. time, so one that comes every
 /// frame does not fill the log.
-fn nth(seen: &mut BTreeMap<String, u64>, src: &str) -> Option<u64> {
+pub(crate) fn nth(seen: &mut BTreeMap<String, u64>, src: &str) -> Option<u64> {
     let n = seen.entry(src.to_string()).or_default();
     *n += 1;
     n.is_power_of_two().then_some(*n)
@@ -214,12 +214,21 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "remote_failed" => &["error"],
         // A steering race of #525 (`conversation::race_fields`): its number, whose.
         "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
+        // A line of an agent no rule reads (`conversation::log_unknown`): its kind, a name, never the
+        // line; `n`: that kind's count since the start, logged at the 1st, 2nd, 4th, 8th.. of them.
+        // One known and drawn as no row of its own (`ottospace_agents::is_quiet`), the same way.
+        "quiet_output" => &["kind", "n", "task", "runner", "session"],
+        "unknown_output" => &["level", "kind", "n", "task", "runner", "session"],
         // By id alone: never the names or the words.
         "session_send" => &["draft", "from", "to", "status"],
         "gpui" => &["level", "src", "said", "n"],
         "panic" => &["src", "thread"],
-        // An ask's dispatcher: how long, which router, whether it answered; never the words.
-        "ask_routed" => &["ms", "router", "ok"],
+        // An ask's dispatcher: how long, which router, whether it answered, how many look-ups, and
+        // what the search gave it; never the words.
+        "ask_routed" => &["ms", "router", "ok", "looks", "found"],
+        // A dispatcher job on Codex whose session it did not delete (or, `kept`, did not make one to go on with).
+        "dispatcher_job_not_closed" => &["kept"],
+        "say_pressed" => &["did", "unseen"],
         // The calendar's fetch: never its link, a title or curl's words.
         "calendar_fetch" => &["try"],
         "calendar_read" => &["bytes", "vevents", "held", "ms", "parse_ms"],
@@ -236,6 +245,10 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "listen_failed" => &["why", "up_min", "ports"],
         // Why the mic stopped (`MicLost`); `listen_mic_failed` has none (it may name a path).
         "listen_mic_lost" => &["why"],
+        // Its input changed (a headset to call mode) and it hears again: the new input's rate, the ms without.
+        "listen_mic_again" => &["rate", "ms"],
+        // Dictation's mic: `step` open, again, lost or failed (`why`, a `NotOpened`); never a word.
+        "dictate_mic" => &["step", "rate", "ms", "why"],
         // A speech model's name; never why (its error may name a path).
         "whisper_failed" | "parakeet_failed" => &["model"],
         // Asked at a transcript's or dictation's start.
@@ -243,6 +256,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         // The picker's list of an app's windows: how many, and why each other was left out.
         "pick_list" => &["bundle", "listed", "skipped"],
         // The developer's timed spin of a code city: frame times and counts only.
+        "rail_diff" => &["ms", "read_ms", "ahead", "rows"],
+        "rail_links" => &["ms", "links"],
         "city_spin" => &[
             "steps",
             "done",
@@ -569,7 +584,12 @@ mod tests {
                 "key",
                 json!({ "keys": "cmd-;", "mode": "normal", "focus": {"pane": 1}, "by": "User", "taken": "ottospace::SneakMode" }),
             ),
-            ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true })),
+            ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true, "looks": 2, "found": 1 })),
+            ("dispatcher_job_not_closed", json!({ "kept": false })),
+            ("say_pressed", json!({ "did": "opened", "unseen": true })),
+            ("dictate_mic", json!({ "step": "open", "rate": 16_000, "ms": 180 })),
+            ("dictate_mic", json!({ "step": "failed", "why": "NoInput" })),
+            ("listen_mic_again", json!({ "rate": 16_000, "ms": 640 })),
             ("calendar_fetch", json!({ "try": 1 })),
             ("calendar_read", json!({ "bytes": 1_557_023, "vevents": 1858, "held": 150, "ms": 4137, "parse_ms": 5 })),
             (
@@ -611,6 +631,8 @@ mod tests {
                 json!({ "op": "read", "item": "ottospace-main", "why": "worker_paired", "ok": false, "code": -128,
                     "ms": 43701, "n": 1 }),
             ),
+            ("rail_diff", json!({ "ms": 140, "read_ms": 95, "ahead": false, "rows": 352 })),
+            ("rail_links", json!({ "ms": 900, "links": 24 })),
             ("comment_read", json!({ "ok": true, "nodes": 960, "ms": 25, "truncated": false })),
             ("slot_miss", json!({ "pane": 3, "bundle": "us.zoom.xos", "why": { "no_id": 1, "in_pane": 1 } })),
             (

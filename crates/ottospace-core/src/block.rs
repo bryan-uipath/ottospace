@@ -146,7 +146,7 @@ pub(crate) fn chain_at(root: &Node, point: [f64; 2]) -> Option<Vec<usize>> {
 }
 
 /// The window, then each node along `path`. `None`: the tree has no such path.
-fn nodes<'a>(root: &'a Node, path: &[usize]) -> Option<Vec<&'a Node>> {
+pub(crate) fn nodes<'a>(root: &'a Node, path: &[usize]) -> Option<Vec<&'a Node>> {
     let mut chain = vec![root];
     for &i in path {
         chain.push(chain.last()?.children.get(i)?);
@@ -191,20 +191,20 @@ pub struct Listed {
 /// Force Quit). Its overlay sits one above; the Dock, menus and notifications are higher.
 pub const TOP_LAYER: i64 = 8;
 
-/// The frontmost window up to `TOP_LAYER` holding `point`: ottospace's own `main` window too (its
-/// tree the shell's), never another of process `own`'s; no window behind one is picked unseen.
-/// A raised window that fills one of `displays` (their usable areas) is an app's clear overlay (a
-/// recorder's): looked through. `None`: the desktop, or another of ottospace's (a toast's card).
-pub fn front_at(
-    windows: &[Listed],
-    point: [f64; 2],
-    own: i32,
-    main: Option<u32>,
-    displays: &[Frame],
-) -> Option<Listed> {
-    let raised = |w: &Listed| (1..=TOP_LAYER).contains(&w.layer) && !displays.iter().any(|d| w.frame.holds(d));
-    let front = windows.iter().find(|w| (w.layer == 0 || raised(w)) && w.frame.contains(point[0], point[1]));
-    front.filter(|w| w.pid != own || Some(w.id) == main).copied()
+/// Whether `w` hides what is under it: an ordinary window, or a raised one up to `TOP_LAYER`, but one that
+/// fills one of `displays` (their usable areas) is an app's clear overlay (a recorder's).
+pub fn solid(w: &Listed, displays: &[Frame]) -> bool {
+    w.layer == 0 || (1..=TOP_LAYER).contains(&w.layer) && !displays.iter().any(|d| w.frame.holds(d))
+}
+
+/// The frontmost window up to `TOP_LAYER` holding `point`: of process `own`'s (ottospace), only one of
+/// `picked` (its main one, the second display's; their trees the shell's), the code backdrop too, under layer 0; no window behind one is picked unseen.
+/// A clear overlay is looked through (`solid`). `None`: the desktop, or another of ottospace's (a toast's card).
+pub fn front_at(windows: &[Listed], point: [f64; 2], own: i32, picked: &[u32], displays: &[Frame]) -> Option<Listed> {
+    let own_picked = |w: &Listed| picked.contains(&w.id);
+    let seen = |w: &&Listed| solid(w, displays) || own_picked(w);
+    let front = windows.iter().filter(seen).find(|w| w.frame.contains(point[0], point[1]));
+    front.filter(|w| w.pid != own || own_picked(w)).copied()
 }
 
 /// A tree of `root` and `parts` listed flat (ottospace's own window: what it drew, as the shell
@@ -383,12 +383,27 @@ mod tests {
             at(7, 99, 0, 400.),
             at(8, 50, 0, 400.),
         ];
-        assert_eq!(front_at(&windows, [60., 10.], 99, Some(5), &[]).map(|w| w.id), Some(3));
-        assert_eq!(front_at(&windows, [120., 10.], 99, Some(5), &[]).map(|w| w.id), Some(4));
-        assert_eq!(front_at(&windows, [250., 10.], 99, Some(5), &[]).map(|w| w.id), Some(5), "ottospace's own");
-        assert_eq!(front_at(&windows, [250., 10.], 99, None, &[]), None, "never the mail window behind ottospace's");
-        assert_eq!(front_at(&windows, [450., 10.], 99, Some(5), &[]), None, "never the note behind its other window");
-        assert_eq!(front_at(&windows, [600., 10.], 99, Some(5), &[]), None);
+        assert_eq!(front_at(&windows, [60., 10.], 99, &[5], &[]).map(|w| w.id), Some(3));
+        assert_eq!(front_at(&windows, [120., 10.], 99, &[5], &[]).map(|w| w.id), Some(4));
+        assert_eq!(front_at(&windows, [250., 10.], 99, &[5], &[]).map(|w| w.id), Some(5), "Taloplex's own");
+        assert_eq!(front_at(&windows, [250., 10.], 99, &[], &[]), None, "never the mail window behind Taloplex's");
+        assert_eq!(front_at(&windows, [450., 10.], 99, &[5], &[]), None, "never the note behind its other window");
+        assert_eq!(front_at(&windows, [600., 10.], 99, &[5], &[]), None);
+    }
+
+    /// The second display's: its rail (3) over all, its code backdrop (-1) under every app.
+    #[test]
+    fn the_second_displays_windows_are_picked_where_no_app_is_over_them() {
+        let at = |id, pid, layer, frame| Listed { id, pid, layer, frame };
+        let screen = Frame::new(0., 0., 1920., 1080.);
+        let windows = [
+            at(1, 99, 3, Frame::new(1860., 0., 60., 1080.)),
+            at(2, 20, 0, Frame::new(0., 0., 800., 1080.)),
+            at(3, 99, -1, screen),
+        ];
+        let picked = |x, own: &[u32]| front_at(&windows, [x, 50.], 99, own, &[screen]).map(|w| w.id);
+        assert_eq!([1900., 100., 1000.].map(|x| picked(x, &[1, 3])), [Some(1), Some(2), Some(3)]);
+        assert_eq!(picked(1000., &[1]), None, "one not named is not picked");
     }
 
     #[test]
@@ -407,9 +422,9 @@ mod tests {
             at(5, 50, 0, screen),
         ];
         let usable = [Frame::new(0., 25., 1920., 1055.)];
-        let picked = |x| front_at(&windows, [x, 50.], 99, None, &usable).map(|w| w.id);
+        let picked = |x| front_at(&windows, [x, 50.], 99, &[], &usable).map(|w| w.id);
         assert_eq!((picked(50.), picked(250.), picked(600.)), (Some(2), Some(4), Some(5)));
-        assert_eq!(picked(450.), None, "never the browser behind ottospace's own card");
+        assert_eq!(picked(450.), None, "never the browser behind Taloplex's own card");
     }
 
     #[test]

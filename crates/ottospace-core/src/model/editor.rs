@@ -42,6 +42,8 @@ pub struct Editing {
     /// What it was given held a btw answer (`Chat::untrusted`) or a client's words
     /// (`Model::compose_theirs`): so does what it gives back.
     pub untrusted: bool,
+    /// The box held a task's brief: so does what it gives back.
+    brief: Option<super::new_brief::NewBrief>,
 }
 
 impl Model {
@@ -152,6 +154,11 @@ impl Model {
 
     pub(super) fn editor_start(&mut self, target: Target, effects: &mut Vec<Effect>) {
         let chat = matches!(target, Target::Chat(_));
+        // A brief still being written would go under the editor's text, and be lost with it.
+        if target == Target::Compose && self.brief_waits() {
+            self.brief_from_chat();
+        }
+        let brief = self.compose_brief.clone().filter(|_| target == Target::Compose);
         let (given, untrusted) = match &target {
             Target::Compose => (self.compose_line().cloned().unwrap_or_default(), self.compose_theirs),
             Target::Chat(subject) => {
@@ -162,7 +169,7 @@ impl Model {
             }
         };
         self.editor_view(&given);
-        self.editing = Some(Editing { target, given, untrusted });
+        self.editing = Some(Editing { target, given, untrusted, brief });
         self.editor_note = None;
         if chat {
             self.talk_keys(true, effects);
@@ -188,7 +195,9 @@ impl Model {
     /// clipboard, and is said.
     pub(crate) fn editor_done(&mut self, effects: &mut Vec<Effect>) {
         let text = self.viewer_buffer(DRAFT).map(|buffer| buffer.text().to_string());
-        let (Some(text), Some(Editing { target, given, untrusted })) = (text, self.editing.take()) else { return };
+        let (Some(text), Some(Editing { target, given, untrusted, brief })) = (text, self.editing.take()) else {
+            return;
+        };
         let text = text.as_str();
         // Back in its small field, where ↵ keeps it.
         let mut comment = None;
@@ -229,6 +238,9 @@ impl Model {
         // Still a client's words, in a box opened since too.
         if target == Target::Compose && untrusted && self.compose.is_some() && self.capture.is_none() {
             self.compose_theirs = true;
+        }
+        if brief.is_some() && self.compose.is_some() {
+            self.compose_brief = brief;
         }
         // Its chat may be a new one since (the old one dropped): still the model's words.
         if let Target::Chat(subject) = &target
@@ -398,6 +410,7 @@ mod tests {
             shown: "a.rs".into(),
             diff: false,
             base: None,
+            compared: None,
             rows: [0, 0],
             said: vec!["why?".into()],
             sent: 0,
@@ -411,6 +424,7 @@ mod tests {
             tour: false,
             github: None,
             spot: None,
+            spots: Vec::new(),
         });
         assert_eq!((m.space_comments().len(), m.viewer_foot(DRAFT)), (1, false));
         m.diff_comments.clear();

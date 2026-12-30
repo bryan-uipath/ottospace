@@ -9,6 +9,7 @@ on:
       - 'Cargo.lock'
       - '**/Cargo.toml'
       - 'deny.toml'
+      - '.cargo/audit.toml'
       - '.github/workflows/deps.yml'
   schedule:
     - cron: '17 5 * * 1'

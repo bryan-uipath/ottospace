@@ -77,9 +77,8 @@ frame goes.
   thread-local log works the same in one process per test.
 - `scripts/e2e-repeat N [filter] [--apps]`: N runs with plain `cargo test`, then the tally. No
   nextest needed locally.
-- `reliability.yml`: nightly and by hand, `cargo e2e` and `cargo e2e-apps` five times each on
-  macOS runners, tallied in the summary. The nightly run opens or updates one issue, "Flaky tests";
-  a run by hand writes its body to the summary only. Each `cargo e2e` run (23 to 35 min) is a job
+- `reliability.yml`: by hand, `cargo e2e` and `cargo e2e-apps` five times each on
+  macOS runners, tallied in the summary. Each `cargo e2e` run (23 to 35 min) is a job
   of its own on a fresh VM: about 2 h into one VM its GPU was lost for good (wgpu "Parent device
   is lost"), and every later city test failed. Each uploads its folder; a `tally` job runs
   `scripts/e2e-report` over them all. A pass's limit is 100 min, its run step's 80, so a hang still
@@ -93,7 +92,7 @@ Twice a test passed locally and failed on CI only because CI's screen is 1024 po
 `OTTOSPACE_E2E`, gives a local run that window; macOS keeps one larger than the screen no larger,
 as on CI.
 
-Pull requests merge on the smoke set (`--smoke`); main's run and the nightly one catch the rest.
+Pull requests merge on the smoke set (`--smoke`); main's run catches the rest.
 For more, `scripts/e2e-for --run --ci-size` runs the e2e tests the change can affect,
 at CI's window, one at a time under nextest, and its summary goes in the pull request. The selection is a table, not
 analysis: tests the diff adds or changes in `e2e.rs` (and the tests that name a helper it

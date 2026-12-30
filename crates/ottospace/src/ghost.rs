@@ -1,4 +1,4 @@
-//! The ghost cursor in the shell (`ghost_cursor`; `ottospace_core::act`): drawn over each shown
+//! The ghost cursor in the shell (`ottospace_core::act`): drawn over each shown
 //! pane with an act, a web page's or an app's, from where it was to what the act aimed at, with a
 //! tag: its agent's icon, the task's number and what it is doing. Where it is and what it marks is
 //! the core's; this keeps the clock, draws, and asks for frames only while it moves. It takes no click and never moves the real pointer or takes the keyboard.
@@ -134,7 +134,7 @@ impl Workspace {
             self.ghosts.tags.borrow_mut().clear();
             return;
         }
-        let (now, calm, shown) = (crate::now_ms(), crate::dial::calm(), self.model.shown_panes());
+        let (now, calm, shown) = (crate::now_ms(), crate::dial::calm(), self.model.seen_panes());
         let (mut moving, mut unplaced, mut wake) = (false, false, None::<u64>);
         // A tag no longer drawn starts anew.
         let mut tags = self.ghosts.tags.take();

@@ -2,8 +2,8 @@
 const RM = matchMedia('(prefers-reduced-motion: reduce)'), phone = matchMedia('(max-width:900px)');
 const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => [...el.querySelectorAll(q)];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const mainRs = 'crates/ottospace/src/main.rs', inCore = 'crates/ottospace-core/src/', e2e = 'crates/ottospace/tests/e2e.rs';
-// The agents over ottospace's own source. Their tasks are made up.
+const mainRs = 'crates/taloplex/src/main.rs', inCore = 'crates/taloplex-core/src/', e2e = 'crates/taloplex/tests/e2e.rs';
+// The agents over Taloplex's own source. Their tasks are made up.
 const AGENTS = [
   { id: 'NT', name: 'Names on tabs', c: 'var(--t-IdentityTeal)', path: inCore + 'model.rs', st: 'run' },
   { id: 'FS', name: 'Faster smoke run', c: 'var(--t-IdentityPurple)', path: e2e, st: 'run' },
@@ -13,7 +13,7 @@ const AGENTS = [
 const stage = $('#stage'), layer = $('#agents'), host = $('#city'), askEl = $('#ask'), body = document.body, demos = {};
 let at = 'hero', asking = null, inPane = null;
 
-layer.innerHTML = AGENTS.map(a => `<div class="ag" id="ag-${a.id}"><svg viewBox="0 0 120 136"><defs><linearGradient id="g-${a.id}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".55"/><stop offset="1" stop-color="currentColor" stop-opacity=".16"/></linearGradient></defs><path d="M54 18h12l24 92a30 17 0 0 1-60 0z" fill="url(#g-${a.id})"/><path d="M60 24v88" stroke="currentColor" stroke-width="1.6"/><ellipse class="ping" cx="60" cy="112" rx="30" ry="17" fill="none" stroke="currentColor" stroke-width="1.5"/><ellipse cx="60" cy="112" rx="30" ry="17" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="60" cy="112" r="2.6" fill="currentColor"/></svg><span class="dots"><i></i><i></i><i></i></span><span class="disc">${a.id}</span><span class="name"></span></div>`).join('');
+layer.innerHTML = AGENTS.map(a => `<div class="ag" id="ag-${a.id}"><svg viewBox="0 0 120 136"><defs><linearGradient id="g-${a.id}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity="{{BEACON_CONE_TOP}}"/><stop offset="1" stop-color="currentColor" stop-opacity="{{BEACON_CONE_FOOT}}"/></linearGradient></defs><path d="M54 18h12l24 92a30 17 0 0 1-60 0z" fill="url(#g-${a.id})"/><path d="M60 24v88" stroke="currentColor" stroke-width="{{BEACON_LINE}}"/><ellipse class="ping" cx="60" cy="112" rx="30" ry="17" fill="none" stroke="currentColor" stroke-width="1.5"/><ellipse cx="60" cy="112" rx="30" ry="17" fill="none" stroke="currentColor" stroke-width="{{BEACON_RING}}"/><circle cx="60" cy="112" r="{{BEACON_DOT}}" fill="currentColor"/></svg><span class="dots"><i></i><i></i><i></i></span><span class="disc">${a.id}</span><span class="name"></span></div>`).join('');
 
 const place = () => { for (const a of AGENTS) { const p = city.project(a.path), e = a.el ??= $('#ag-' + a.id); e.style.transform = `translate(${p.x}px,${p.y}px) scale(var(--z,1))`; e.classList.toggle('gone', !p.visible); e.classList.toggle('flip', p.x + (phone.matches ? 0 : innerWidth * .19) + 40 + $('.name', e).textContent.length * 7.4 > innerWidth); e.classList.toggle('off', !!asking && asking !== a); } };
 const city = createCity(host, { calm: () => RM.matches, onframe: () => { inPane ? inPane.beam() : place(); framed?.(); } });
@@ -106,7 +106,7 @@ function lend(d) {
   framed = () => { left.width = live.width; left.height = live.height; left.getContext('2d').drawImage(live, 0, 0); host.after(left); move(); };
   city.render();
 }
-$$('.win').forEach(w => soon.observe(w));
+$$('[data-demo]').forEach(w => soon.observe(w));
 addEventListener('click', e => { const b = e.target.closest('[data-play],[data-next],[data-act]'); if (!b) return; const { play, next: n, act } = b.dataset; demos[play]?.play(); demos[n]?.next(); demos[act]?.act(); });
 
 const spots = new IntersectionObserver(list => { for (const { isIntersecting, target } of list) if (isIntersecting) go(target.dataset.stop); }, { rootMargin: '-49% 0px -49% 0px' });
@@ -117,12 +117,6 @@ let wide = innerWidth; addEventListener('resize', () => { if (phone.matches && i
 const net = navigator.connection, thin = net?.saveData || /2g/.test(net?.effectiveType ?? '');
 const idle = window.requestIdleCallback ?? (f => setTimeout(f, 400));
 if (!thin) addEventListener('load', () => setTimeout(() => idle(() => { city.start('city-wasm.js').then(turn).catch(e => { console.warn('The city stays a picture:', e?.message ?? e); }); }, { timeout: 4000 }), 300));
-
-// The group, as designed: apart, then cross-talk, then one answers.
-const CALL = [['@ada', '#c084fc', 'apart', 'One file each. People copy, back up and send loops, and a file does all three.'], ['@max', '#d6a77a', 'apart', 'One database. A crash halfway through a save cannot leave half a loop.'], ['@ada', '#c084fc', 'agrees with #2, in part', 'Then write beside the old file and swap the two. No half loops, still files.'], ['@max', '#d6a77a', 'agrees with #3', 'That closes it. I tried to break the swap and could not.'], ['@bob answers you', '#5eead4', 'read all four', 'One file each, written beside the old one and swapped. An index speeds up the list.']];
-const STEP = [0, 0, 1, 1, 2], board = $('.board'), callB = $('[data-call]'); let shown = 2;
-const drawCall = fresh => { const now = STEP[shown - 1]; board.innerHTML = `<div class="steps">${['Apart', 'Cross-talk', '@bob answers'].map((s, i) => `<span class="${i === now ? 'on' : i < now ? 'was' : ''}">${s}</span>`).join('')}</div>` + CALL.slice(0, shown).map(([w, c, s, t], i) => `<div class="post" style="--c:${c}${i < fresh ? ';animation:none' : ''}"><i>#${i + 1}</i><div><b>${w}</b><small>${s}</small><p>${t}</p></div></div>`).join(''); callB.textContent = shown === CALL.length ? 'Start over' : 'Next post'; };
-callB.addEventListener('click', () => { const was = shown; shown = was === CALL.length ? 2 : was + 1; drawCall(was); }); drawCall(9);
 
 // Copy, and the app's own seal for a thing done.
 $('[data-copy]').addEventListener('click', async e => {

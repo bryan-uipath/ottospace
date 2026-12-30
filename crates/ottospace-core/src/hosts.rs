@@ -7,15 +7,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::capture::plain;
+use crate::runner::RunnerId;
 use crate::settings::Provider;
-use crate::workers::{Os, State, Worker};
+use crate::workers::{Access, Os, State, Worker};
 
 /// The most machines listed, and the longest name or status kept of one.
 const MOST: usize = 64;
 const LONGEST: usize = 64;
+/// A desktop is typed and clicked in: no agent's.
+pub const USERS_DESKTOP: &str = "only the user opens a machine's desktop";
 
 /// Which machine: its provider's key in the settings, and the provider's id for it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct HostId {
     pub provider: String,
     /// Checked (`is_id`): the one word of a listing ever in an argv.
@@ -43,10 +46,16 @@ pub enum Ask {
     Create(String),
     /// The machine goes for good, and its worker here.
     Delete(HostId),
-    /// Agents there may do anything its account can, unasked; `false`: they ask again.
-    Access(HostId, bool),
+    /// Which level a runner there has: asked with a button for each, its yes an `Access`.
+    Levels(HostId, RunnerId),
+    /// What a runner there may do unasked from now on.
+    Access(HostId, RunnerId, Access),
+    /// The user's editor opened on it: nothing to confirm, so never asked.
+    Editor(HostId),
     /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
     Remove(crate::workers::WorkerId),
+    /// A worktree a task got there goes, what is not committed in it with it: its folder's alias and name.
+    Tree(crate::workers::WorkerId, String, String),
 }
 
 /// Setting one up, step by step.
@@ -111,12 +120,75 @@ impl Login {
     }
 }
 
+/// What the user does with a machine's variables: what every task there gets in its environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VarsDo {
+    /// Opens them: their names are read.
+    List,
+    /// `.env` text from the clipboard, or a file the user picks: set there. The shell's to read, in no state.
+    Paste,
+    Import,
+    Remove(String),
+}
+
+/// A machine's variables, open under its row: names alone, never a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Vars {
+    pub host: HostId,
+    /// The last ask: an older one's answer is not taken.
+    pub ask: u64,
+    /// `None`: not read yet.
+    pub names: Option<Vec<String>>,
+    pub busy: bool,
+    /// The user picks a file.
+    pub picks: bool,
+    pub why: Option<String>,
+}
+
 /// A machine's `gh`, as it says without asking GitHub: a token revoked there still counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gh {
     In,
     Out,
     Absent,
+}
+
+/// Where GitHub takes a sign-in's code.
+pub const DEVICE_PAGE: &str = "https://github.com/login/device";
+
+/// A sign-in under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signing {
+    pub pane: crate::model::PaneId,
+    pub host: HostId,
+    pub login: Login,
+    /// GitHub's one-time code, once its terminal says it. In no state a client reads.
+    pub code: Option<String>,
+    /// It ended with no sign-in: its terminal shows why.
+    pub failed: bool,
+}
+
+/// Why a client neither closes nor moves a sign-in's terminal.
+pub const SIGN_IN_USERS: &str = "this pane is a sign-in: the user's alone";
+/// What a sign-in's terminal says as one fails, a line of its own.
+pub const NOT_SIGNED_IN: &str = "Not signed in. Press return to close.";
+/// As a terminal on a machine ends with an error: its SSH down, or its last command's.
+pub const SHELL_ENDED: &str = "The terminal there ended. Press return to close.";
+
+/// The one-time code `gh auth login` says in `text`, by its whole line, the first: no other text gives one,
+/// as the user approves what it names.
+pub fn device_code(text: &str) -> Option<String> {
+    // The second: a `gh` set to copy it itself.
+    let said = |l: &str| {
+        let copied = || l.strip_prefix("! One-time code (")?.strip_suffix(") copied to clipboard");
+        l.strip_prefix("! First copy your one-time code: ").or_else(copied).map(String::from)
+    };
+    text.lines().find_map(|l| said(l.trim_end())).filter(|code| is_code(code))
+}
+
+pub(crate) fn is_code(code: &str) -> bool {
+    let half = |h: &str| h.len() == 4 && h.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    code.split_once('-').is_some_and(|(a, b)| half(a) && half(b))
 }
 
 /// What is signed in on a machine: the last ask, and the last answers (`None`: none yet).
@@ -148,22 +220,50 @@ pub struct Hosts {
     /// How many asks so far.
     pub sign_asks: u64,
     /// The terminal the user signs in through, and where.
-    pub signing: Option<(crate::model::PaneId, HostId)>,
+    pub signing: Option<Signing>,
+    /// The open terminals on machines: kept over no restart, as a shell here is not theirs.
+    pub shells: Vec<(crate::model::PaneId, HostId)>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
+    /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
+    pub clones: Vec<crate::clone::Remote>,
+    /// What the one being cloned said last.
+    pub clone_said: CloneSaid,
+    /// The machine last asked to clone, and each that failed there, a line each: until the next is asked
+    /// for with none on its way, or that machine is changed.
+    pub unclonable: Option<(HostId, String)>,
+    /// The machine last cloned on and what landed there, by name: as long as `unclonable`.
+    pub cloned: Option<(HostId, Vec<String>)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
+    /// The one the user's editor is being opened on.
+    pub opening: Option<HostId>,
+    /// The variables on show, and how many asks of any so far.
+    pub vars: Option<Vars>,
+    pub var_asks: u64,
+    /// The change on its way to each, by its ask: closed or not, no other starts there before its end, or an
+    /// older value could land last.
+    pub varying: BTreeMap<HostId, u64>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
+}
+
+/// A clone on a machine, as its worker tells it: each empty until said (an older worker says neither).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CloneSaid {
+    /// What it ran: `gh repo clone octo/hello`.
+    pub command: String,
+    /// git's last line: `Receiving objects:  45% (9/20)`.
+    pub line: String,
 }
 
 impl Hosts {
     /// Whether machine `id`'s row shows a question: Connect, Delete or its access.
     pub(crate) fn asks_of(&self, id: &HostId) -> bool {
-        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Access(of, _)) if of == id)
+        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Levels(of, _)) if of == id)
     }
 
-    /// Every machine listed, provider by provider: a row's number is its place here.
+    /// Every machine listed, provider by provider.
     pub fn all(&self) -> impl Iterator<Item = &Host> {
         self.of.values().flat_map(|l| l.list.iter().flatten())
     }
@@ -172,29 +272,56 @@ impl Hosts {
         self.all().find(|h| h.id == *id)
     }
 
-    /// The settings read again: what a provider gone or changed had listed goes.
+    /// The settings read again: what a provider gone or changed had listed goes, and what its machines ask.
     pub fn retain(&mut self, was: &BTreeMap<String, Provider>, now: &BTreeMap<String, Provider>) {
-        self.of.retain(|key, _| now.contains_key(key) && was.get(key) == now.get(key));
-        self.prune();
-        self.failed = self.failed.take().filter(|(id, _)| self.find(id).is_some());
+        let same = |key: &String| now.contains_key(key) && was.get(key) == now.get(key);
+        self.of.retain(|key, _| same(key));
+        self.asked = self.asked.take().filter(|ask| match ask {
+            Ask::Connect(id) | Ask::Delete(id) | Ask::Levels(id, _) | Ask::Access(id, ..) | Ask::Editor(id) => {
+                same(&id.provider)
+            }
+            Ask::Create(provider) => same(provider),
+            // Its worker is the model's to look for (`remove_worker`).
+            Ask::Remove(_) | Ask::Tree(..) => true,
+        });
+        self.failed = self.failed.take().filter(|(id, _)| same(&id.provider));
         // Set up by commands that reach another machine now: given up.
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
+        self.cloned = self.cloned.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
+        self.vars = self.vars.take().filter(|v| ssh(was, &v.host) == ssh(now, &v.host));
+        // The one on its way ends as it began; none waiting is sent to another machine.
+        if self.cloning.as_ref().is_some_and(|id| ssh(was, id) != ssh(now, id)) {
+            self.drop_waiting("its provider's settings changed");
+        }
         // Its command ended, and no list is coming to say it is gone.
         if self.ended.is_some() && self.deleting.as_ref().is_some_and(|id| !self.of.contains_key(&id.provider)) {
             (self.deleting, self.ended) = (None, None);
         }
     }
 
-    /// A confirm of what is listed no more goes.
-    pub fn prune(&mut self) {
-        self.asked = self.asked.take().filter(|ask| match ask {
-            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => self.find(id).is_some(),
-            Ask::Create(provider) => self.of.contains_key(provider),
-            // Its worker is the model's to look for (`remove_worker`).
-            Ask::Remove(_) => true,
-        });
+    /// The clones waiting are not made: `why`, on the machine's row.
+    pub(crate) fn drop_waiting(&mut self, why: &str) {
+        let waiting: Vec<_> = self.clones.drain(1.min(self.clones.len())..).map(|r| r.name).collect();
+        if let (Some(host), false) = (self.cloning.clone(), waiting.is_empty()) {
+            self.not_cloned(host, &waiting.join(", "), why);
+        }
+    }
+
+    pub(crate) fn not_cloned(&mut self, host: HostId, what: &str, why: &str) {
+        let line = format!("{what} not cloned: {why}");
+        match &mut self.unclonable {
+            Some((at, said)) if *at == host => *said += &format!("\n{line}"),
+            said => *said = Some((host, line)),
+        }
+    }
+
+    /// `host` is changed: what failed of it before is said no more.
+    pub(crate) fn begin(&mut self, host: &HostId) {
+        self.failed = None;
+        self.unclonable = self.unclonable.take().filter(|(at, _)| at != host);
+        self.cloned = self.cloned.take().filter(|(at, _)| at != host);
     }
 }
 
@@ -297,6 +424,20 @@ mod tests {
         assert!(wrong(&json.replace("linux", "ubuntu")).contains("\"ubuntu\""));
         assert_eq!(parse("own", &provider(own), "[]"), Ok(Vec::new()));
         assert!(parse("own", &provider(own), r#"{"items": []}"#).is_err_and(|why| why.contains("`items`")));
+    }
+
+    #[test]
+    fn a_sign_ins_code_is_read_from_what_gh_says() {
+        let said = "! First copy your one-time code: 1A2B-3C4D\nOpen this URL to continue in your web browser: x\n";
+        assert_eq!(device_code(said).as_deref(), Some("1A2B-3C4D"));
+        let later = format!("{said}! First copy your one-time code: 9Z9Z-9Z9Z");
+        assert_eq!(device_code(&later).as_deref(), Some("1A2B-3C4D"), "the first");
+        let line = "! First copy your one-time code: ";
+        for none in ["", "1A2B-3C4", "1a2b-3c4d", "1A2B-3C4D x"].map(|code| format!("{line}{code}")) {
+            assert_eq!(device_code(&none), None, "{none}");
+        }
+        assert_eq!(device_code(&format!("$ echo '{line}1A2B-3C4D")), None);
+        assert_eq!(device_code("! One-time code (1A2B-3C4D) copied to clipboard \n").as_deref(), Some("1A2B-3C4D"));
     }
 
     #[test]

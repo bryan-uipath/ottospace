@@ -10,7 +10,7 @@ use super::{Action, Effect, Kind, Model, Origin, Owner, PaneId};
 use crate::compose;
 use crate::talk::Subject;
 use crate::tasks::{Group, State, TaskId};
-use crate::transcript::{self, Call, Entry, Notice};
+use crate::transcript::{self, Call, Entry, NoteKind, Notice};
 
 mod status;
 
@@ -484,6 +484,9 @@ impl Model {
                 Entry::Tool { tool, label, state, task, .. } => {
                     Some(Line::Tool { tool: tool.clone(), label: label.clone(), state: state.with(*task) })
                 }
+                Entry::Note { note: NoteKind::Unknown { times }, text } => {
+                    Some(Line::Note { text: crate::chat_page::unknown_line(text.text(), *times) })
+                }
                 Entry::Note { text, .. } => Some(Line::Note { text: text.text().to_string() }),
                 Entry::AutoDenied { tool, label, .. } => {
                     Some(Line::Note { text: format!("Denied without asking: {tool} {label}") })
@@ -536,14 +539,17 @@ impl Model {
         Some(Workspace { task, name: self.space_title(&space), focused, panes })
     }
 
-    /// The terminals of the tasks' workspaces: what a device may watch and, with `control`, type in.
+    /// The terminals of the tasks' workspaces: what a device may watch and, with `control`, type in. Never
+    /// the user's sign-in on a machine, moved there, nor a terminal on one.
     pub fn remote_terminals(&self) -> Vec<PaneId> {
         let tasks = self.task_inbox().into_iter().map(|(_, task)| task.id);
         let mut spaces: Vec<Owner> = tasks.map(|id| self.task_space(id)).collect();
         spaces.dedup();
         let at = spaces.iter().flat_map(|space| self.space_tabs(space));
         let panes = at.flat_map(|at| self.with_stacked(self.leaves_of(at)));
-        let terminal = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind == Kind::Terminal);
+        let signing = self.hosts.signing.as_ref().map(|s| s.pane);
+        let here = |id: PaneId| Some(id) != signing && self.shell_host(id).is_none();
+        let terminal = |id: &PaneId| here(*id) && self.pane(*id).is_some_and(|pane| pane.kind == Kind::Terminal);
         let mut panes: Vec<PaneId> = panes.filter(terminal).collect();
         panes.sort_unstable();
         panes.dedup();
@@ -601,7 +607,7 @@ impl Model {
     /// Whether a device's message `text` to task `task`'s agent would be taken: sent, or queued
     /// for its turn or its start.
     pub fn remote_message_check(&self, task: TaskId, text: &str, grants: Grants) -> Result<(), Refused> {
-        if self.tasks.live(task).ok_or(Refused::NotFound)?.state == State::Done {
+        if matches!(self.tasks.live(task).ok_or(Refused::NotFound)?.state, State::Done | State::Cleaned) {
             return Err(Refused::Done);
         }
         if text.trim().is_empty() {
@@ -740,6 +746,10 @@ impl Model {
                 }
                 let subject = Subject::Task(task);
                 let before: Vec<u64> = self.queue_of(&subject).iter().map(|queued| queued.id).collect();
+                // A device's never waits for room: what waits goes before it, unless it may not start its agent.
+                if grants.control || self.talk_live(&subject) || !self.starts_unasked(&subject) {
+                    self.unline(&subject);
+                }
                 self.send_or_queue(&subject, text.clone(), effects);
                 // Queued without `control`: marked, so it is not sent once its agent asks nothing.
                 if !grants.control
@@ -807,6 +817,18 @@ mod tests {
     use super::*;
     use crate::ask::{Chosen, Form};
     use crate::transcript::Event;
+
+    /// A phone says what the desktop's row does, never a bare kind that reads as the agent's words.
+    #[test]
+    fn unknown_output_says_so_with_its_count() {
+        let mut m = asking();
+        for _ in 0..2 {
+            m.chats[0].transcript.fold(Event::Unknown { kind: "made_up_kind".into() }, 2);
+        }
+        let talk = m.remote_conversation(1).unwrap();
+        let Some(Line::Note { text }) = talk.entries.last() else { panic!("{:?}", talk.entries) };
+        assert_eq!(text, "(unknown output) made_up_kind × 2");
+    }
 
     #[test]
     fn a_tools_rows_calls_are_read_by_its_group() {
@@ -1041,7 +1063,7 @@ mod tests {
         assert_eq!(terminals.len(), 1);
         assert_eq!(kinds.iter().filter(|k| **k == "terminal").count(), 1, "{workspace:?}");
         assert_eq!(workspace.focused, Some(terminals[0]));
-        for pane in terminals {
+        for &pane in &terminals {
             let input = Action::RemoteInput { pane, text: "ls\r".into() };
             assert_eq!(m.update(input.clone().sent_by(Origin::Remote(READ))), vec![]);
             assert_eq!(
@@ -1049,6 +1071,12 @@ mod tests {
                 vec![Effect::RemoteInput { pane, text: "ls\r".into() }]
             );
         }
+        // A sign-in the user moved there is theirs alone.
+        let host = crate::hosts::HostId { provider: "lab".into(), id: "up".into() };
+        let (pane, login) = (terminals[0], crate::hosts::Login::GitHub);
+        m.hosts.signing = Some(crate::hosts::Signing { pane, host, login, code: None, failed: false });
+        assert_eq!(m.remote_terminals(), Vec::<PaneId>::new());
+        m.hosts.signing = None;
         let stray = Action::RemoteInput { pane: 999, text: "ls\r".into() };
         assert_eq!(m.update(stray.sent_by(Origin::Remote(ALL))), vec![]);
     }

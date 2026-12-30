@@ -10,14 +10,17 @@ use gpui::{
     AnyElement, Bounds, Context, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, Window,
     actions, div, prelude::*, px, rgba,
 };
+use ottospace_core::applets::Part;
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
 use ottospace_core::block::{self, Listed};
 use ottospace_core::capture::Source;
 use ottospace_core::model::comment::ScreenWindow;
+use ottospace_core::model::rail_review::RAIL;
+use ottospace_core::model::web::Page;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::Pasted;
-use ottospace_core::{Action, Kind, Origin, bug, rules, theme};
+use ottospace_core::{Action, Kind, Origin, PaneId, bug, rules, theme};
 use ottospace_mac::guard::{Guard, Heard};
 use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
@@ -158,6 +161,8 @@ pub(crate) struct Comments {
     taking: bool,
     /// That picture (window id, PNG; none if it failed), for the take's `CommentShot`.
     preshot: Option<(u32, Option<Vec<u8>>)>,
+    /// What an app's page said is under the pointer, and its pane.
+    parts: Option<(PaneId, Vec<Part>)>,
 }
 
 impl Workspace {
@@ -170,9 +175,6 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if self.comments.fixture.is_none() && !config::live().capture.ax {
-            return Err("comment: reading windows is off (\"capture\": {\"ax\": false})".into());
-        }
         let action = Action::CommentStart {
             draft: collect::draft_name(),
             word: collect::new_word().ok_or("comment: the system's random source could not be read")?,
@@ -352,6 +354,12 @@ impl Workspace {
         {
             self.comment_input(Input::At(at), window, cx);
         }
+        if input == Input::Click(Click::Left)
+            && !config::live().capture.ax
+            && self.model.comment.as_ref().is_some_and(|c| c.window().is_none())
+        {
+            self.error = Some("comment: reading other apps' windows is off (\"capture\": {\"ax\": false})".into());
+        }
         let action = match input {
             // A drag stays on the window it began on.
             Input::At(_) if self.model.comment.as_ref().is_some_and(|c| c.drawing()) => return,
@@ -362,7 +370,7 @@ impl Workspace {
                 }
                 (self.comments.last, self.comments.since) = (Some(at), 0);
                 let mut under = self.window_under(at, window, cx);
-                if let Some(under) = under.as_mut().filter(|_| self.read_due()) {
+                if let Some(under) = under.as_mut().filter(|_| !self.comment_designs() && self.read_due()) {
                     under.live = true;
                 }
                 Action::CommentPoint { at, window: under }
@@ -371,6 +379,8 @@ impl Workspace {
             Input::Key(Key::Up) => Action::CommentWiden,
             Input::Key(Key::Down) => Action::CommentNarrow,
             Input::Press(_) | Input::Release(_) => return,
+            // Design's is of ottospace's own window alone: no picture, no rules to ask again.
+            Input::Click(Click::Left) if self.comment_designs() => Action::CommentTake,
             Input::Click(Click::Left) => match self.own_outlined() {
                 Some(own) if std::env::var_os("OTTOSPACE_E2E").is_none() => return self.own_take(own, window, cx),
                 None if std::env::var_os("OTTOSPACE_E2E").is_none() => return self.sure_take(window, cx),
@@ -379,6 +389,11 @@ impl Workspace {
         };
         self.dispatch(action, Origin::User, window, cx);
         self.comment_drawn(cx);
+    }
+
+    /// Comment mode is Design's: another app's window is never marked `live`, so never read.
+    fn comment_designs(&self) -> bool {
+        self.model.comment.as_ref().is_some_and(|comment| comment.design.is_some())
     }
 
     /// Whether the window under the pointer is to be read again. A made-up one never moves.
@@ -474,8 +489,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The frontmost window, dialog or panel under `at` (ottospace's own main window too, never another
-    /// of its own), with its app, title and whether the window rules leave it alone. Another app's
+    /// The frontmost window, dialog or panel under `at` (ottospace's own main window and those of the second
+    /// display too, never another of its own), with its app, title and whether the window rules leave it alone. Another app's
     /// facts are read once while the pointer stays on it, off this thread: none meanwhile.
     fn window_under(&mut self, at: [f64; 2], window: &Window, cx: &mut Context<Self>) -> Option<ScreenWindow> {
         let own = std::process::id() as i32;
@@ -496,7 +511,13 @@ impl Workspace {
         };
         listed.retain(|w| w.layer == 0 || !self.comments.passed.contains(&w.id));
         let displays: Vec<Frame> = self.model.displays().iter().map(|display| display.usable()).collect();
-        let found = block::front_at(&listed, at, own, main, &displays);
+        let (beside, through) = self.side_rail_numbers(cx);
+        listed.retain(|w| !through.contains(&w.id));
+        let picked: Vec<u32> = main.into_iter().chain(beside).collect();
+        let found = block::front_at(&listed, at, own, &picked, &displays);
+        // The code backdrop is under its display's menu bar and Dock: a point on those is not on it.
+        let backdrop = |w: &Listed| w.pid == own && w.layer <= 0 && main != Some(w.id);
+        let found = found.filter(|w| !backdrop(w) || displays.iter().any(|d| d.contains(at[0], at[1])));
         let same = |k: &ScreenWindow| found.is_some_and(|f| k.id == f.id && k.frame == f.frame);
         // Off it, its facts are read again on the way back: its title may have changed.
         if !self.comments.known.as_ref().is_some_and(same) {
@@ -516,18 +537,32 @@ impl Workspace {
                 identifier: None,
             };
             let ignored = rules::ignores(&config::live().windows, &facts);
-            let source = Source::App { name: "ottospace".into(), bundle: None, title: String::new() };
+            // Told apart from the main window in the brief.
+            let title = if main == Some(found.id) { "" } else { "The second display" };
+            let source = Source::App { name: "ottospace".into(), bundle: None, title: title.into() };
             let (id, frame, family) = (found.id, found.frame, Family::AppKit);
-            let under = ScreenWindow { id, pid: own, frame, source, ignored, family, live: true };
+            let under = ScreenWindow { id, pid: own, frame, source, ignored, family, live: true, own: true };
             self.comments.known = Some(under.clone());
             return Some(under);
+        }
+        // Another app's is read through accessibility: off, only ottospace's own is pointed at.
+        if self.comments.fixture.is_none() && !config::live().capture.ax {
+            return None;
         }
         if let Some(windows) = &self.comments.fixture {
             let w = windows.iter().find(|w| w.id == found.id)?;
             let source = Source::App { name: w.app.clone(), bundle: None, title: w.title.clone() };
             let family = if w.filled.is_some() { Family::Electron } else { Family::AppKit };
-            let under =
-                ScreenWindow { id: w.id, pid: found.pid, frame: w.frame, source, ignored: false, family, live: false };
+            let under = ScreenWindow {
+                id: w.id,
+                pid: found.pid,
+                frame: w.frame,
+                source,
+                ignored: false,
+                family,
+                live: false,
+                own: false,
+            };
             self.comments.known = Some(under.clone());
             return Some(under);
         }
@@ -573,7 +608,10 @@ impl Workspace {
         let frame = self.comments.known.as_ref().filter(|k| k.id == id).map_or(Frame::default(), |k| k.frame);
         let listed = Listed { id, pid, layer: 0, frame };
         let fixture = match own {
-            Some(known) => Some(Some(self.own_tree(known.frame, window))),
+            Some(known) => Some(Some(match self.side_rail_numbered(id, cx) {
+                Some((of, code)) => self.beside_tree(known.frame, of, code),
+                None => self.own_tree(known.frame, window),
+            })),
             None => self.comments.fixture.as_ref().map(|windows| {
                 let w = windows.iter().find(|w| w.id == id)?;
                 Some(w.filled.clone().filter(|_| filled).unwrap_or_else(|| w.tree.clone()))
@@ -658,28 +696,34 @@ impl Workspace {
         cx.notify();
     }
 
-    /// ottospace's own window's tree, from what it drew last: each pane (not an app's: that window
-    /// is its app's), a viewed file's rows or blocks on show and a terminal's rows, each with its
-    /// text, and the controls by id. `frame`: the window's, global points.
+    /// App pane `pane`'s page says what is under the pointer: something else, and it is looked at again.
+    pub(crate) fn comment_parts(&mut self, pane: PaneId, parts: &[Part], window: &Window, cx: &mut Context<Self>) {
+        if self.model.comment.is_none()
+            || self.comments.parts.as_ref().is_some_and(|(of, had)| *of == pane && had == parts)
+        {
+            return;
+        }
+        self.comments.parts = Some((pane, parts.to_vec()));
+        if self.comments.pressed.is_none()
+            && let Some(at) = self.comments.last.take()
+        {
+            self.comment_input(Input::At(at), window, cx);
+        }
+    }
+
+    /// ottospace's own window's tree, from what it drew last: each pane (not an app's window: that is
+    /// its app's), a page of the user's own apps by its elements under the pointer, a viewed file's rows
+    /// or blocks on show and a terminal's rows, each with its text, and the controls by id. `frame`: the
+    /// window's, global points.
     fn own_tree(&self, frame: Frame, window: &Window) -> Node {
         // Window points from the content's top left; the window's frame may hold a title bar above.
         let top = frame.h - f64::from(f32::from(window.viewport_size().height));
-        let part = |role: &str, b: Bounds<Pixels>, value: Option<String>, description: Option<String>| {
-            let [x, y, w, h] = rect(b).map(f64::from);
-            let frame = Some(Frame::new(frame.x + x, frame.y + top + y, w, h));
-            Node {
-                role: role.into(),
-                value: value.filter(|v| !v.trim().is_empty()),
-                description,
-                frame,
-                ..Node::default()
-            }
-        };
+        let part = |role: &str, b, value, description| own_part([frame.x, frame.y + top], role, b, value, description);
         // Panes, then controls, then what panes show: of two the same size, the one listed first holds
         // the other (a pane's own control round its rows).
         let (mut parts, mut inside) = (Vec::new(), Vec::new());
         // Zoomed out, panes' last bounds are stale; an open side overlay hides what is under it.
-        let panes = if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() };
+        let panes = if self.model.zoom.is_some() { Vec::new() } else { self.model.drawn_panes() };
         let marks = self.marks.borrow();
         let covers: Vec<Bounds<Pixels>> = [true, false]
             .into_iter()
@@ -687,6 +731,9 @@ impl Workspace {
             .filter_map(|left| marks.get(&Mark::Overlay(left)).copied())
             .collect();
         let shows = |b: &Bounds<Pixels>| !covers.iter().any(|c| c.intersects(b));
+        let covered = self.comments.last.is_some_and(|[x, y]| {
+            self.over_overlay(gpui::point(gpui::px((x - frame.x) as f32), gpui::px((y - frame.y - top) as f32)))
+        });
         for id in panes {
             let (Some(pane), Some(cell)) = (self.model.pane(id), self.cells.get(&id)) else { continue };
             let bounds = cell.get();
@@ -695,9 +742,23 @@ impl Workspace {
                 Kind::File { path } => Some(viewer::name_and_dir(path).0),
                 _ => None,
             };
-            let mut group = part("AXGroup", bounds, None, Some(format!("pane {id}")));
+            // Under what the pointer is on (a sidebar, the drawer), it is not what is pointed at.
+            let mut group = part("AXGroup", bounds, None, (!covered).then(|| format!("pane {id}")));
             group.title = name;
             parts.push(group);
+            if let Kind::Page { page: Page::App { id: app } } = &pane.kind
+                && let Some([x, y, w, h]) = self.web.applet_bounds(id).map(|b| rect(b).map(f64::from))
+                && let Some([px, py]) = self.comments.last
+            {
+                let page = Frame::new(frame.x + x, frame.y + top + y, w, h);
+                if page.contains(px, py) && !covered {
+                    // Asked what is there, for the next look (`comment_parts`).
+                    self.web.applet_run(id, &format!("window.__ottoAt?.({}, {})", px - page.x, py - page.y));
+                    let file = self.applet_file(app);
+                    let said = self.comments.parts.as_ref().filter(|(of, _)| *of == id);
+                    inside.extend(said.into_iter().flat_map(|(_, said)| said).filter_map(|p| p.node(&file, id, &page)));
+                }
+            }
             let viewed = self.viewer_parts(id).into_iter().filter(|(_, b, _)| shows(b));
             inside.extend(viewed.map(|(role, b, text)| part(role, b, Some(text), None)));
             if let Some(terminal) = self.terminals.get(&id) {
@@ -715,11 +776,46 @@ impl Workspace {
                 }
             }
         }
-        for (id, b) in self.controls.drawn_with("") {
-            parts.push(part("AXButton", b, None, Some(format!("control {}", bug::control_id(&id)))));
+        // An app's pane is no control round its page's parts: they would never be the one picked.
+        let page = self.comments.parts.as_ref().map(|(pane, _)| format!("pane:{pane}"));
+        for (id, b) in self.controls.drawn_with("").into_iter().filter(|(id, _)| page.as_ref() != Some(id)) {
+            parts.push(own_control([frame.x, frame.y + top], &id, b));
+        }
+        // The second display's code view, where this window draws it: its diff's rows.
+        let code = self.model.code_here() || std::env::var_os("OTTOSPACE_E2E").is_some();
+        if code {
+            inside.extend(self.rail_diff_rows([frame.x, frame.y + top], shows));
         }
         parts.extend(inside);
         block::nest(Node { role: "AXWindow".into(), frame: Some(frame), ..Node::default() }, parts)
+    }
+
+    /// The tree of the second display's window `of`, as `own_tree`: its controls, and the code view's (`code`)
+    /// diff by its rows. `frame`: the window's, global points.
+    fn beside_tree(&self, frame: Frame, of: gpui::WindowId, code: bool) -> Node {
+        let at = [frame.x, frame.y];
+        let mut parts = Vec::new();
+        // All of it, where nothing smaller is: its city has no parts.
+        if let Some(room) = self.model.side_rail_code_room().filter(|_| code) {
+            let of = |x: f64| px(x as f32);
+            let room = Bounds::new(gpui::point(of(room.x), of(room.y)), gpui::size(of(room.w), of(room.h)));
+            // Or the pane moved there.
+            let id = self.model.stage().map_or("side-rail:code-view".into(), |pane| format!("pane:{pane}"));
+            parts.push(own_control(at, &id, room));
+        }
+        parts.extend(self.controls.drawn_beside(of).into_iter().map(|(id, b)| own_control(at, &id, b)));
+        if code {
+            parts.extend(self.rail_diff_rows(at, |_| true));
+        }
+        block::nest(Node { role: "AXWindow".into(), frame: Some(frame), ..Node::default() }, parts)
+    }
+
+    /// The rows of the code view's diff that `shows` lets through, while it is drawn. `at`: its window's top left,
+    /// global points.
+    fn rail_diff_rows(&self, at: [f64; 2], shows: impl Fn(&Bounds<Pixels>) -> bool) -> Vec<Node> {
+        let rows = if self.rail_diff_drawn() { self.viewer_parts(RAIL) } else { Vec::new() };
+        let rows = rows.into_iter().filter(|(_, b, _)| shows(b));
+        rows.map(|(role, b, text)| own_part(at, role, b, Some(text), None)).collect()
     }
 
     /// `Effect::CommentShot`: one picture of window `id` (ScreenCaptureKit, that window alone),
@@ -967,10 +1063,27 @@ impl Workspace {
     }
 }
 
-/// ottospace's own main window, by its window-server id.
-fn own_window(window: &Window) -> Option<u32> {
+/// A window of ottospace's, by its window-server id.
+pub(crate) fn own_window(window: &Window) -> Option<u32> {
     let id = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) })?;
     u32::try_from(id).ok().filter(|id| *id > 0)
+}
+
+/// A part of ottospace's own window, for its tree: `b` in the window, whose content's top left is `at`.
+fn own_part(at: [f64; 2], role: &str, b: Bounds<Pixels>, value: Option<String>, description: Option<String>) -> Node {
+    let [x, y, w, h] = rect(b).map(f64::from);
+    Node {
+        role: role.into(),
+        value: value.filter(|v| !v.trim().is_empty()),
+        description,
+        frame: Some(Frame::new(at[0] + x, at[1] + y, w, h)),
+        ..Node::default()
+    }
+}
+
+/// A control of ottospace's own window, by its id without text.
+fn own_control(at: [f64; 2], id: &str, b: Bounds<Pixels>) -> Node {
+    own_part(at, "AXButton", b, None, Some(format!("control {}", bug::control_id(id))))
 }
 
 /// How much of a window's title, subrole and identifier its app told.
@@ -1034,6 +1147,15 @@ fn read_under(found: Listed) -> (ScreenWindow, Read) {
         Some(OWN_BUNDLE) => Family::AppKit,
         _ => ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid)),
     };
-    let under = ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family, live: false };
+    let under = ScreenWindow {
+        id: found.id,
+        pid: found.pid,
+        frame: found.frame,
+        source,
+        ignored,
+        family,
+        live: false,
+        own: false,
+    };
     (under, read)
 }

@@ -17,7 +17,7 @@ always translated; a spoken "send" is held off. Built: see "As built" below.
 4. **Release inserts, never sends.** ↵ is the user's. Nothing dictation inserts in a terminal runs
    until the user presses ↵.
 5. **The words are never in the state while heard.** `dictation: { status, target, ms }` only.
-   The words heard are drawn over the box, never put in its field, until they are kept. Once
+   The words heard are drawn in the box at the cursor, never in its text, until they are kept. Once
    inserted they are the user's text, as typed (a field's text, a terminal's lines).
 6. **A translated command is untrusted text.** Shown and inserted, never run by ottospace.
 
@@ -36,6 +36,7 @@ anything, `ask`: dictation into Ask, `Target::Ask`) is heard in ottospace's own 
 | ⇧ held as it starts | As said: no translation (§4) |
 | Esc | Stop, insert nothing |
 | Another key while held | Cancels, nothing kept, and the key goes on as it was pressed: ⌥B in a terminal (Meta) or ⌥E for an accent work as before. The mic opens as the key goes down, so its dot may flash; nothing heard is kept |
+| ⌥ click in a file while held | Cancels too: it adds a cursor |
 
 A setting, `dictate_key` (`"right_option"`, `"off"`), for keyboards without one in reach. Each box
 also has a mic button that does the same by mouse. Rejected: 🌐 fn (macOS claims it for emoji,
@@ -44,16 +45,24 @@ input source and its own Dictation); ⌘⌃D (a chord cannot be held, so toggle 
 ## 2. What it looks like
 
 - **Target**: fixed when the key goes down, where the keyboard is then: the new-task box, a task's
-  reply, or a terminal pane. Focus moving later does not move it.
+  reply, a terminal pane, or a file's editor (also ⌃G's, on a message). With the keyboard in none of
+  them, an open task's reply, which has the keyboard once the words are kept (↵ sends). Focus moving
+  later does not move it.
 - **The target's ring** in `theme::RECORDING` while the mic is open.
 - **The live strip** in the box's bottom row, where its buttons were: a dot, `Listening`, the time,
-  a level meter (five bars: what says it hears you), the words, esc and ✓.
+  a level meter (five bars: what says it hears you), esc and ✓. A reply's floats at its right.
 - **Words as they come**: unsure ones dim and italic, settled ones plain, the latest in view. In a
-  box they are drawn in the strip, not in the field: a selection stays until they are kept, and Esc
-  leaves the field as it was. In a terminal they go into a chip floating over the pane, never into the
+  box its page draws them at the cursor (`Draft::said`), where they will land, underlined in red;
+  the draft has them only once kept: a selection stays until then, and Esc leaves the field as it was. In a terminal they go into a chip floating over the pane, never into the
   pty: what a shell is sent cannot be taken back.
+- **A short word is heard whole**: the mic hears 150 ms past the release; dictation's Parakeet also gets
+  speech under the silence level when it stands out of the room's noise (`whisper::speech_level`).
+- **Nothing heard is said**: words kept with none heard show a notice, never silence.
 - **The target closing ends it**, keeping nothing: the box closed (a new box is a new target),
   the conversation shown changed, the pane closed.
+- **In an editor** the words go in at the caret when kept, as ⌘V puts them there (a selection
+  replaced, one undo step); in vim's Normal mode after the caret's character, as `a`. The chip
+  floats over the pane's foot, in place of the mode's pill.
 - **The status bar**: `● Listening · terminal 2`, so it shows when the chip is out of sight.
 - No menu bar item of our own: macOS's orange microphone dot is there, and dictation lasts
   seconds.
@@ -113,7 +122,7 @@ Chosen by what runs in the pane, with ⇧ as the one way out:
 
 As built (slice 2, as said): the pane focused takes the words; while heard they are in a chip
 over its foot and the pane is ringed. Kept, they are pasted only if the program asked for
-brackets, else nothing is typed and the status bar says so. The shell in front (`front_pid` none)
+brackets, else nothing is typed and the status bar says so. The shell in front (`Terminal::at_shell`)
 takes a command line through the spoken-symbol table; any program, prose, one line
 (`dictation::typed_for`). Translation, ⇧ and the OSC 133 evidence come with the command card.
 
@@ -127,18 +136,22 @@ The spoken-symbol table is in the core, unit-tested: "dash dash" `--`, "dash p" 
 - ↵ inserts it at the prompt, where it can be edited; Esc drops it.
 - A red command is inserted commented out (`# git push --force`): a stray ↵ runs nothing until the
   user takes the `#` off.
-- Something already a command comes back as it was.
+- A plain command said as itself needs no translator and no question (`spoken::plain`): "ls" (heard
+  as "LS" or "L. S."), "cd src", "git status", "LS dash LA" are typed at the prompt at once,
+  translation on, off or not asked yet. An allow-list of forms harmless as typed, never `floor`'s
+  word: anything else gets the card. As said (⇧, "no", ↵ on a failed card), words are never rewritten.
 - Before the first translation, never after: a one-time question says what leaves the Mac (the
   words, the folder's path, the shell and the OS, to the user's own agent CLI; not the
   scrollback) and asks to go on. Declined, the shell prompt takes words as said.
 
-As built (slice 4): the card shows after words kept at the shell in front (`front_pid` none, the
-pane started as a shell; OSC 133 marks are not read yet, so a builtin `read` looks the same: the
+As built (slice 4): the card shows after words kept at the shell in front (`Terminal::at_shell`: the
+pane started as a shell, also behind macOS's `login`, where `front_pid` names the shell, and not a program it became by `exec`; OSC 133 marks are not read yet, so a builtin `read` looks the same: the
 card shows, nothing is typed until ↵). A red command is inserted on a second ↵, as it is: a `#`
 does not make it inert (zsh's prompt takes no comments by default, and `# a; rm b` still runs
 `rm`). The command's own words can only raise its risk (`dictation::floor`: `rm`, `sudo`, `push`,
 `--force`, `reset --hard` are red; `;`, `|`, `$(`, a redirect at least amber). `⇧` + Right ⌥ types
-as said. `translate_runner` other than `claude` is refused: Codex's wire cannot turn tools off.
+as said. Codex translates too, held to its job floor (`ottospace-agents`' `thread.rs`); a yes is one
+runner's (`translate_for`): given to Claude, Codex's first card asks again.
 The translator runs from an empty folder of its own with `--setting-sources user`: no repository's
 hooks or `CLAUDE.md` load. Its answer must be exactly one JSON object (a code fence round it is
 allowed); its command is kept as given, refused if it holds a line break. Green only for a known
@@ -146,10 +159,10 @@ reader with nothing joined; anything unknown is amber. The card takes ↵ and Es
 terminal has the keyboard and no dictation is on; any other key drops it; a held ↵'s repeats reach
 nothing; a program in front of the shell gets no command.
 
-**The translator**: one call of an agent CLI through `ottospace-agents`, a fixed argv, with its
-tools off: it answers in text and can run nothing. A runner whose wire cannot turn tools off does
-not translate. The model goes to the runner's wire, which encodes it as that runner takes it
-(Claude Code's `--model`; Codex's `thread/start`, `codex.rs`), never a match on its name.
+**The translator**: one call of an agent CLI through `ottospace-agents`, a fixed argv, with tools:
+Claude Code under the user's permission rules, as a task's agent (`translate.rs`); Codex, when
+`dispatcher.md` says `runner: codex`, in a sandbox (`thread.rs`). The card asks once per runner
+(`translate_for`). The model goes to the runner's wire, which encodes it as that runner takes it.
 
 ```json
 "dictation": {
@@ -158,8 +171,8 @@ not translate. The model goes to the runner's wire, which encodes it as that run
 }
 ```
 
-Haiku by default: the card about a second after release. `sonnet`, or a Codex model with
-`"translate_runner": "codex"`, when it is not good enough. Unset runner: the one tasks use.
+Haiku by default: the card about a second after release. `sonnet`, or a `dispatcher.md` on Codex,
+when it is not good enough. `translate_runner` takes only `claude`, its default.
 
 ## 5. Vocabulary
 
@@ -167,6 +180,24 @@ At each start the shell passes `contextualStrings` from the target's folder: top
 folder names, git branches, `package.json` scripts, `Cargo.toml` package names, the commands in
 recent shell history. So "ottospace core" comes back as `ottospace-core`. The boxes take the
 task's checkout's.
+
+## 5a. What plays meanwhile
+
+`dictation.pause_media` (`true`; off by default): what plays is paused while the mic is open, then
+played again (`dictate_media.rs`).
+
+| Way | Permission | Why (not) |
+|---|---|---|
+| **MediaRemote, by `osascript`** (chosen) | None | Any app that shows in Now Playing. Says whether it plays, and has a pause apart from play. Private; since macOS 15.4 it answers only Apple's own programs, so `osascript` asks |
+| The media key | Accessibility | A toggle: it starts music that was not playing |
+| Scripts for Music and Spotify | Automation, asked per app | Two apps only |
+
+- Paused 300 ms after the mic opens: Right ⌥ in a chord opens it for a moment.
+- Played again only if ottospace paused it, and the same app is still the one, still paused.
+- One helper a dictation, waiting on its stdin: ottospace quitting or crashing plays it again too.
+- One helper at a time: a quick second dictation waits for the first to play again, then pauses.
+- You pausing by hand while dictating, after playing it again by hand, is not told apart: it plays again.
+- MediaRemote names one app, the last to play: a second one playing goes on.
 
 ## 6. Model
 
@@ -184,7 +215,7 @@ Effect::MicClose { id }
 Effect::Insert { target, text }                    // a bracketed paste into a terminal
 Effect::Translate { id, words, cwd, shell }
 
-enum Target { Compose, Reply(Subject), Terminal(PaneId) }
+enum Target { Compose, Reply(Subject), Terminal(PaneId), Editor(PaneId) }
 ```
 
 - One at a time; a key while one is closing does nothing.

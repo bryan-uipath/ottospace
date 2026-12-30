@@ -89,7 +89,7 @@ impl Workspace {
         let bounds = |at: usize| marks.get(&crate::Mark::Project(at)).copied();
         // Among its own kind: the projects (active, then quiet), or the areas; the ideas after them take no place.
         let mut headings = self.model.project_headings();
-        headings.retain(|(group, _)| *group != ottospace_core::projects::Group::Ideas);
+        headings.retain(|(group, _)| group.holds_tasks());
         let rows: Vec<&str> = headings.iter().flat_map(|(_, rows)| rows).map(|p| p.path.as_str()).collect();
         let from = rows.iter().position(|at| *at == path).unwrap_or(rows.len());
         let areas = rows.len() - self.model.projects.areas.len();
@@ -144,7 +144,7 @@ impl Workspace {
             }
             ReorderItem::Project { path } => {
                 let down = window.modifiers().shift;
-                self.open_project(path.clone(), down, window, cx);
+                self.project_click(path, down, window, cx);
             }
         }
     }

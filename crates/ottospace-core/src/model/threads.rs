@@ -44,10 +44,28 @@ pub enum ThreadAct {
     Resolve,
     /// Who sees it, or the comment being typed in it.
     To(Audience),
+    /// The same: the pull request of this number, one of those its lines are in (`Model::seen_by`).
+    Pr(u32),
     /// The comment being typed in the editor, bigger, or back in its field.
     Tall,
     /// The agent's answer, or the user's note, as a new comment for the pull request, to edit.
     WriteUp,
+}
+
+impl ThreadAct {
+    /// Shown to `to`: a pull request by its number.
+    pub fn shows(to: Audience, pr: Option<u32>) -> Self {
+        pr.filter(|_| to == Audience::Pr).map_or(Self::To(to), Self::Pr)
+    }
+
+    /// Who it shows a comment to; none: another act.
+    pub fn shown(self) -> Option<(Audience, Option<u32>)> {
+        match self {
+            Self::To(to) => Some((to, None)),
+            Self::Pr(number) => Some((Audience::Pr, Some(number))),
+            _ => None,
+        }
+    }
 }
 
 /// The comment being typed in a viewer, as its inset draws it.
@@ -57,6 +75,8 @@ pub struct Typed {
     pub id: u32,
     pub rows: [u32; 2],
     pub to: Audience,
+    /// The pull request it is for, or would be.
+    pub pr: Option<u32>,
     /// Who sees it can no longer change.
     pub shared: bool,
     /// A new comment or an answer, not the thread's last words written again.
@@ -66,22 +86,30 @@ pub struct Typed {
 }
 
 impl Model {
-    /// Who sees thread `id` of viewer `pane` after ⇥, `to` before it.
-    pub fn audience_next(&self, pane: PaneId, id: u32, to: Audience) -> Audience {
-        let all = self.audiences(pane, id);
-        let at = all.iter().position(|on| *on == to).map_or(0, |at| at + 1);
+    /// Who sees thread `id` of viewer `pane` after ⇥, `to` before it, pull request `pr` where that is one's.
+    pub fn seen_next(&self, pane: PaneId, id: u32, to: Audience, pr: Option<u32>) -> ThreadAct {
+        let all = self.seen_by(pane, id);
+        let now = ThreadAct::shows(to, pr);
+        let at = all.iter().position(|on| *on == now).map_or(0, |at| at + 1);
         all[at % all.len()]
     }
 
     /// What is typed in viewer `pane`: its field is in the inset of thread `id`.
     pub fn typed_comment(&self, pane: PaneId) -> Option<Typed> {
-        let Some(MarkInput::Comment { pane: on, comment, reply, to, tall, .. }) = &self.mark_input else { return None };
+        let Some(MarkInput::Comment { pane: on, comment, reply, to, pr, tall, .. }) = &self.mark_input else {
+            return None;
+        };
         let rows = self.viewers.get(&pane).filter(|_| *on == pane)?.selected()?;
         let thread = comment.and_then(|id| self.diff_comments.iter().find(|c| c.id == id));
+        let id = comment.unwrap_or(self.next_comment + 1);
+        let spots = self.spots_of(pane, id);
+        let was = thread.and_then(|c| c.spot.as_ref()).filter(|was| spots.contains(was));
+        let spot = was.or(spots.first());
         Some(Typed {
-            id: comment.unwrap_or(self.next_comment + 1),
+            id,
             rows: thread.map_or(rows, |c| c.rows),
             to: *to,
+            pr: pr.or(spot.map(|spot| spot.of.number)),
             shared: thread.is_some_and(DiffComment::shared),
             adds: *reply || comment.is_none(),
             tall: *tall,
@@ -114,9 +142,10 @@ impl Model {
     fn thread_keys(&self, pane: PaneId) -> Option<&DiffComment> {
         let view = self.viewers.get(&pane)?;
         let vim = |vim: &vim_edit::Vim| vim.mode == Mode::Normal && vim.pending().is_none() && vim.search().is_none();
+        let idle = view.bracket.is_none() && !view.delete && !view.fold && view.pending == Default::default();
         let free = match (&view.caret, &view.vim) {
-            (None, _) => view.bracket.is_none() && !view.delete && !view.fold && view.pending == Default::default(),
-            (Some(_), keys) => keys.as_ref().is_some_and(vim),
+            (None, _) => idle,
+            (Some(_), keys) => keys.as_ref().is_some_and(vim) && (idle || !view.diff),
         };
         self.focused_thread(pane).filter(|_| free)
     }
@@ -137,7 +166,10 @@ impl Model {
                 let picked = view.select.is_some() || view.change_rows().is_some();
                 view.delete || (picked && (view.bracket.is_none() || !view.diff))
             };
-            let comments = key == "c" && self.viewers.get(&id).is_some_and(on);
+            let comments = key == "c" && self.viewers.get(&id).is_some_and(|view| !view.vim_waits() && on(view));
+            // `gm`, `3gm`
+            let after_g = |view: &Viewer| view.diff && view.pending.pending().is_some_and(|typed| typed.ends_with('g'));
+            let comments = comments || key == "m" && self.viewers.get(&id).is_some_and(after_g);
             comments || (key != "escape" && self.thread_takes(id, key))
         })
     }
@@ -152,7 +184,7 @@ impl Model {
     /// What `c` says for its pull request: the agent's last answer, or the user's whole note. None:
     /// neither, or its lines are not the pull request's in viewer `pane`.
     pub fn written_up(&self, pane: PaneId, c: &DiffComment) -> Option<String> {
-        if c.outdated || c.github.is_some() || !self.posts_on(pane, &c.spot) {
+        if c.outdated || c.github.is_some() || !c.spot.as_ref().is_some_and(|spot| self.posts_on(pane, spot)) {
             return None;
         }
         match c.to {
@@ -166,13 +198,14 @@ impl Model {
         if !self.thread_takes(pane, key) {
             return false;
         }
-        let Some((id, to)) = self.focused_thread(pane).map(|c| (c.id, c.to)) else { return false };
+        let Some(c) = self.focused_thread(pane) else { return false };
+        let (id, to, pr) = (c.id, c.to, c.spot.as_ref().map(|spot| spot.of.number));
         match key {
             "r" => self.thread_act(pane, id, ThreadAct::Reply, effects),
             "x" => self.thread_act(pane, id, ThreadAct::Close, effects),
             "R" => self.thread_act(pane, id, ThreadAct::Resolve, effects),
             "p" => self.thread_act(pane, id, ThreadAct::WriteUp, effects),
-            "tab" => self.thread_act(pane, id, ThreadAct::To(self.audience_next(pane, id, to)), effects),
+            "tab" => self.thread_act(pane, id, self.seen_next(pane, id, to, pr), effects),
             _ => {
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     (view.thread, view.select) = (None, None);
@@ -189,18 +222,22 @@ impl Model {
 
     /// `Action::Thread`: the user's act on thread `id` of viewer `pane`.
     pub(super) fn thread_act(&mut self, pane: PaneId, id: u32, act: ThreadAct, effects: &mut Vec<Effect>) {
-        if let ThreadAct::To(to) = act
-            && !self.audiences(pane, id).contains(&to)
-        {
+        let may = match act {
+            ThreadAct::To(to) => self.audiences(pane, id).contains(&to),
+            ThreadAct::Pr(_) => self.seen_by(pane, id).contains(&act),
+            _ => true,
+        };
+        if !may {
             return;
         }
+        let to = act.shown();
         let typed = self.typed_comment(pane);
         // The comment being typed: who sees it, kept with it.
-        if let (ThreadAct::To(audience), Some(typed)) = (act, typed) {
-            if let Some(MarkInput::Comment { to, .. }) =
+        if let (Some((audience, number)), Some(typed)) = (to, typed) {
+            if let Some(MarkInput::Comment { to, pr, .. }) =
                 self.mark_input.as_mut().filter(|_| typed.id == id && !typed.shared)
             {
-                *to = audience;
+                (*to, *pr) = (audience, number.or(*pr));
             }
             return;
         }
@@ -222,7 +259,7 @@ impl Model {
             return;
         }
         // A click on one takes the keyboard there, as one on a line does.
-        if self.keyboard_viewer() != Some(pane) {
+        if self.keyboard_viewer() != Some(pane) && pane != super::rail_review::RAIL {
             self.act(Action::Focus { pane }, effects);
         }
         let Some(at) = self.diff_comments.iter().position(|c| c.id == id) else { return };
@@ -230,9 +267,9 @@ impl Model {
         let act = match act {
             ThreadAct::Reply if !self.writes(c) => return,
             // On its way to GitHub.
-            ThreadAct::To(_) | ThreadAct::Close if self.being_posted(c) => return,
+            ThreadAct::To(_) | ThreadAct::Pr(_) | ThreadAct::Close if self.being_posted(c) => return,
             // Another's to delete or show: `x` takes back the user's answer, else folds it.
-            ThreadAct::To(_) if c.github.is_some() => return,
+            ThreadAct::To(_) | ThreadAct::Pr(_) if c.github.is_some() => return,
             ThreadAct::Close if let Some(reply) = self.reply_on(c).cloned() => {
                 self.reply_keep(id, "");
                 return self.comments_stash(reply.space.clone(), Vec::new(), vec![reply]);
@@ -246,7 +283,7 @@ impl Model {
         match act {
             ThreadAct::Focus => self.thread_focus(pane, id),
             ThreadAct::Reply => {
-                if !self.mark_input_may_start() {
+                if !self.comment_may_start(pane) {
                     return;
                 }
                 self.thread_focus(pane, id);
@@ -260,7 +297,9 @@ impl Model {
                     view.select = Some(rows);
                 }
                 let reply = again.is_none();
-                self.mark_input = Some(MarkInput::Comment { pane, comment: Some(id), reply, to, tall: false, text });
+                self.comment_quote = None;
+                self.mark_input =
+                    Some(MarkInput::Comment { pane, comment: Some(id), reply, to, pr: None, tall: false, text });
             }
             ThreadAct::WriteUp => {
                 let (rows, words) = (c.rows, self.written_up(pane, c));
@@ -269,13 +308,14 @@ impl Model {
                 if words.chars().count() > MAX_COMMENT {
                     return effects.push(Effect::Notice { text: TOO_LONG.into() });
                 }
-                if !self.mark_input_may_start() {
+                if !self.comment_may_start(pane) {
                     return;
                 }
                 self.thread_focus(pane, id);
                 let text = Field::lines_of(&words, MAX_COMMENT);
-                let (comment, to) = (None, Audience::Pr);
-                self.mark_input = Some(MarkInput::Comment { pane, comment, reply: false, to, tall: false, text });
+                let (comment, to, pr) = (None, Audience::Pr, None);
+                self.comment_quote = None;
+                self.mark_input = Some(MarkInput::Comment { pane, comment, reply: false, to, pr, tall: false, text });
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     (view.select, view.reveal) = (Some(rows), Some(self.next_comment + 1));
                 }
@@ -288,10 +328,11 @@ impl Model {
                 let gone = self.diff_comments.remove(at);
                 self.comments_stash(gone.space.clone(), vec![gone], Vec::new());
             }
-            ThreadAct::To(to) => {
+            ThreadAct::To(_) | ThreadAct::Pr(_) => {
                 let c = &mut self.diff_comments[at];
-                if !c.shared() {
+                if let Some((to, pr)) = to.filter(|_| !c.shared()) {
                     c.to = to;
+                    c.aim(pr);
                 }
             }
         }
@@ -331,7 +372,8 @@ impl Model {
         match (&mut view.caret, head) {
             (Some(caret), Some(head)) => {
                 *caret = Caret::at(head);
-                view.select = None;
+                // A diff's lines stay lit with it.
+                view.select = view.diff.then_some(rows);
             }
             _ => view.select = Some(rows),
         }
@@ -387,7 +429,7 @@ impl Model {
         for pane in gone {
             if let Some(view) = self.viewers.get_mut(&pane) {
                 let closed = view.thread.is_some_and(|(id, _)| self.diff_comments.iter().all(|c| c.id != id));
-                if closed && view.caret.is_none() {
+                if view.diff && view.caret.is_some() || closed && view.caret.is_none() {
                     view.select = None;
                 }
                 view.thread = None;

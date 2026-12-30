@@ -89,7 +89,10 @@ impl Confirm {
             && self.discard.is_none()
             && self.done.is_none()
             && self.routine.is_none()
-            && self.review.is_none()
+            && self.note.is_none()
+            && self.applet.is_none()
+            && self.config_ts.is_none()
+            && self.review.is_empty()
     }
 }
 
@@ -163,7 +166,7 @@ impl Model {
         // While the box holds captures, `compose` is its title.
         // The editor's row stands for the open line, not one put aside.
         let open = self.compose.as_ref().filter(|_| self.capture.is_none() && editing != Some(&Target::Compose));
-        let kept = self.compose_kept.as_ref().map(|kept| &kept.line);
+        let kept = self.kept_lines().map(|kept| &kept.line);
         if open.into_iter().chain(kept).any(|line| words(line.text())) {
             row(Kind::NewTask, String::new(), None);
         }
@@ -293,7 +296,7 @@ mod tests {
         let (mut m, _) = live();
         assert_eq!(ask(&mut m), []);
         assert_eq!(sections(&m), [(ENDS, vec!["agent · fix login".to_string()])]);
-        assert_eq!(m.confirm.as_ref().map(Confirm::title).as_deref(), Some("Quit ottospace?"));
+        assert_eq!(m.confirm.as_ref().map(Confirm::title).as_deref(), Some("Quit Taloplex?"));
     }
 
     /// A task with a short name (`task_names`): its row says the name, not the long title; the setting

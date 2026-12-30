@@ -173,8 +173,13 @@ mod tests {
 
     fn sneak(m: &mut Model, origin: Origin) -> Vec<Effect> {
         let frame = crate::ax::Frame { x: 0., y: 0., w: 20., h: 20. };
-        let target =
-            crate::ax::Target { frame, source: crate::ax::Source::Own { id: "c0".into() }, clip: None, key: None };
+        let target = crate::ax::Target {
+            beside: false,
+            frame,
+            source: crate::ax::Source::Own { id: "c0".into() },
+            clip: None,
+            key: None,
+        };
         m.update(Action::Sneak { targets: vec![target] }.sent_by(origin))
     }
 
@@ -315,7 +320,7 @@ mod tests {
         };
         let frame = crate::ax::Frame::new(0., 0., 800., 600.);
         let family = ax_mode::Family::Electron;
-        let window = ScreenWindow { id: 7, pid: SLACK, frame, source, ignored: false, family, live: false };
+        let window = ScreenWindow { id: 7, pid: SLACK, frame, source, ignored: false, family, live: false, own: false };
         let effects = m.update(Action::CommentPoint { at: [10., 10.], window: Some(window.clone()) });
         assert!(effects.contains(&Effect::CommentRead { window: 7, pid: SLACK, read: 1 }), "{effects:?}");
         assert!(effects.iter().any(|e| matches!(e, Effect::AxModeCheck { pid: SLACK, .. })), "{effects:?}");
@@ -363,7 +368,7 @@ mod tests {
         let source = Source::App { name: "Slack".into(), bundle: None, title: String::new() };
         let frame = crate::ax::Frame::new(0., 0., 800., 600.);
         let family = ax_mode::Family::Electron;
-        let window = ScreenWindow { id: 7, pid: SLACK, frame, source, ignored: false, family, live: false };
+        let window = ScreenWindow { id: 7, pid: SLACK, frame, source, ignored: false, family, live: false, own: false };
         m.update(Action::CommentPoint { at: [10., 10.], window: Some(window) });
         let effects = checked(&mut m, SLACK, true);
         assert_eq!(writes(&effects), []);

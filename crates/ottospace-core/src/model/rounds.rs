@@ -4,11 +4,12 @@
 
 use super::worktrees::Making;
 use super::{Action, Effect, Model};
+use crate::agents::Permission;
 use crate::call::{self, Call, Member, Phase, Seat};
 use crate::capture::plain;
 use crate::summary::fence;
 use crate::talk::Subject;
-use crate::tasks::{Assign, State, TaskId};
+use crate::tasks::{Assign, State, Task, TaskId};
 use crate::transcript::{Entry, Notice, Transcript, View};
 
 /// The most untracked files a member is told by name.
@@ -17,7 +18,7 @@ const MOST_LEFT: usize = 20;
 const MOST_TICK_MS: u64 = 60_000;
 
 /// Why a client's report of the disk or a member's worktree is refused.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what git and the disk say";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what git and the disk say";
 
 /// Why a line that tags more is not sent.
 pub(crate) const TOO_MANY: &str = "at most 4 agents in a call";
@@ -27,18 +28,26 @@ const STOPPED: &str = "stopped";
 impl Model {
     /// Task `id`'s start calls these agents (each a tag and its effort), its own agent the mediator:
     /// each once; more than `call::MOST`, none, and why. The new-task box's ↵ on a line of two tags or more.
-    pub fn call_file(&mut self, id: TaskId, agents: Vec<(String, Option<String>)>) -> Result<(), &'static str> {
+    pub fn call_file(
+        &mut self,
+        id: TaskId,
+        agents: Vec<(String, Option<String>)>,
+        shared: bool,
+        mode: Option<Permission>,
+    ) -> Result<(), &'static str> {
         let mut members: Vec<Member> = Vec::new();
         for (name, effort) in agents {
             if !members.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
-                members.push(Member::new(name, effort));
+                // Settled here, as the box said it: a saved agent moved to another runner since gains no mode.
+                let mode = mode.filter(|_| self.takes_mode(&name));
+                members.push(Member { mode, ..Member::new(name, effort) });
             }
         }
         if members.len() > call::MOST {
             return Err(TOO_MANY);
         }
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id).filter(|_| !members.is_empty()) {
-            task.board = Some(Call::new(members));
+            task.board = Some(Call { shared, mode, ..Call::new(members) });
         }
         Ok(())
     }
@@ -76,7 +85,15 @@ impl Model {
         }
     }
 
-    fn member_settled(&self, host: TaskId, id: TaskId) -> bool {
+    /// The mode picked for `task`, a call's not started yet, whose agent moved to a runner with none since: it
+    /// never starts without it.
+    pub(super) fn lost_mode(&self, task: &Task) -> Option<Permission> {
+        let waits = task.session.is_none() && (task.member_of.is_some() || task.board.is_some());
+        let name = task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent());
+        task.permission.filter(|_| waits && !self.takes_mode(name))
+    }
+
+    pub(super) fn member_settled(&self, host: TaskId, id: TaskId) -> bool {
         let board = self.tasks.get(host).and_then(|task| task.board.as_ref());
         board.and_then(|call| call.member(id)).is_none_or(Member::settled)
     }
@@ -105,6 +122,7 @@ impl Model {
         let (now, no_builds) = (self.now, self.low_disk);
         let Some(host) = self.tasks.get(id).cloned() else { return };
         let Some(mut call) = host.board.clone() else { return };
+        let fired = self.later.fired.iter().find(|fired| fired.task == id).cloned();
         self.later_drop(id, effects);
         (call.phase, call.began, call.no_builds) = (Phase::Apart, now, no_builds);
         let checkout = self.task_worktree(id).map(String::from);
@@ -119,10 +137,15 @@ impl Model {
             let effort = member.effort.clone();
             let (paths, resolved, skills) = (host.paths.clone(), host.resolved.clone(), host.skills.clone());
             self.assign(task, Assign { agent: Some(member.name.clone()), effort, paths, resolved, skills });
+            self.tasks.set_permission(task, member.mode);
             // Drawn from its events, whatever `conversation_view` says: a terminal's turn end is not seen.
             self.views.push((Subject::Task(task), View::Native));
             member.task = Some(task);
             member.memory = self.memory_now(task);
+            if let Some(mode) = self.tasks.get(task).and_then(|task| self.lost_mode(task)) {
+                member.seat = Seat::Out(format!("its runner has no {} mode now", mode.label()));
+                continue;
+            }
             let Some(((repo, from), root)) = place.clone() else {
                 member.seat = Seat::Out("no repository to give it a worktree of".into());
                 continue;
@@ -132,6 +155,7 @@ impl Model {
             let making = Making { from: Some(from), tail, ..Making::new(task, repo, root, branch, seed) };
             self.make_worktree(making, effects);
         }
+        self.later_called(fired, &call.members.iter().filter_map(|member| member.task).collect::<Vec<_>>());
         self.views.retain(|(of, _)| *of != Subject::Task(id));
         self.views.push((Subject::Task(id), View::Native));
         if let Some(task) = self.tasks.get_mut(id) {
@@ -176,7 +200,7 @@ impl Model {
         self.members_stop(id, effects);
     }
 
-    fn call_tasks(&self, id: TaskId) -> Vec<TaskId> {
+    pub(super) fn call_tasks(&self, id: TaskId) -> Vec<TaskId> {
         let board = self.tasks.get(id).and_then(|task| task.board.as_ref());
         board.into_iter().flat_map(|call| &call.members).filter_map(|member| member.task).collect()
     }
@@ -212,6 +236,11 @@ impl Model {
         for task in std::mem::take(&mut self.finish.leaving) {
             if self.agent_runs(&Subject::Task(task)) {
                 self.finish.leaving.push(task);
+                continue;
+            }
+            // Done taken back meanwhile: it stays. Cleaned is done with too.
+            let host = self.tasks.get(self.tasks.host(task));
+            if !host.is_some_and(|host| matches!(host.state, State::Done | State::Cleaned)) {
                 continue;
             }
             let Some(why) = self.remove_worktree(task, effects) else { continue };
@@ -412,6 +441,9 @@ impl Model {
             return;
         }
         self.finish.cleaned.retain(|of| *of != id);
+        if !self.later_holds(id, effects) {
+            return;
+        }
         if let Some(call) = self.board(id) {
             call.phase = Phase::Answer;
         }
@@ -441,7 +473,11 @@ impl Model {
         let mut said = format!("You are {}, one of {} agents called on this.", me.name, call.members.len());
         if !others.is_empty() {
             let work = if others.len() == 1 { "works" } else { "work" };
-            said.push_str(&format!(" {} {work} on it apart; none of you sees another's work.", and(&others)));
+            let panes = match call.shared {
+                true => "the user lets each of you see the others' terminals and pages",
+                false => "none of you sees another's work, and another's panes are refused",
+            };
+            said.push_str(&format!(" {} {work} on it apart; {panes}.", and(&others)));
         }
         said.push_str(&format!(
             " {mediator} mediates: it reads your last message and makes the final change.\n\nThis folder is your own \
@@ -598,7 +634,7 @@ pub(super) mod tests {
         let title = "why is login slow? fix it".to_string();
         m.update(Action::TaskAdd { title, priority: 3, state: State::Captured, tab: None, assign });
         m.tasks.get_mut(1).unwrap().repo = Some("/code/app".into());
-        m.call_file(1, vec![("bob".into(), None), ("alice".into(), None), ("Bob".into(), None)]).unwrap();
+        m.call_file(1, vec![("bob".into(), None), ("alice".into(), None), ("Bob".into(), None)], false, None).unwrap();
         m
     }
 
@@ -622,7 +658,7 @@ pub(super) mod tests {
         made.collect()
     }
 
-    fn starts(effects: &[Effect]) -> Vec<(Subject, Launch, Option<String>)> {
+    pub(in crate::model) fn starts(effects: &[Effect]) -> Vec<(Subject, Launch, Option<String>)> {
         let new = effects.iter().filter_map(|effect| match effect {
             Effect::StartAgent { task, start: Start::New(launch), cwd, .. } => {
                 Some((task.clone(), launch.clone(), cwd.clone()))
@@ -1186,9 +1222,9 @@ pub(super) mod tests {
         let mut m = filed();
         m.tasks.get_mut(1).unwrap().board = None;
         let five = ["a", "b", "c", "d", "e"].map(|name| (name.to_string(), None));
-        assert_eq!(m.call_file(1, five.to_vec()), Err(TOO_MANY));
+        assert_eq!(m.call_file(1, five.to_vec(), false, None), Err(TOO_MANY));
         assert_eq!(m.tasks.get(1).unwrap().board, None);
-        assert_eq!(m.call_file(1, five[..4].to_vec()), Ok(()));
+        assert_eq!(m.call_file(1, five[..4].to_vec(), false, None), Ok(()));
         assert_eq!(call(&m).members.len(), 4);
     }
 
@@ -1197,7 +1233,7 @@ pub(super) mod tests {
     fn a_members_note_is_not_told_to_another() {
         let mut m = filed();
         m.tasks.get_mut(1).unwrap().board = None;
-        m.call_file(1, vec![("claude".into(), None), ("codex".into(), None)]).unwrap();
+        m.call_file(1, vec![("claude".into(), None), ("codex".into(), None)], false, None).unwrap();
         let paths = begun(&mut m);
         let all: Vec<&str> = paths.iter().map(String::as_str).collect();
         made(&mut m, &paths[0], &all);

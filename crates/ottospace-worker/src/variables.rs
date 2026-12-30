@@ -4,7 +4,7 @@
 
 use std::io::Read;
 
-use ottospace_worker_core::variables::{self, MOST, Variable, same};
+use ottospace_worker_core::variables::{self, TEXT_MOST, Variable, same};
 
 use crate::home::Home;
 use crate::keys::Store;
@@ -40,8 +40,7 @@ pub(crate) fn list(home: &Home) -> Result<(), String> {
 
 pub(crate) fn set(home: &Home) -> Result<(), String> {
     let mut text = String::new();
-    // Names, quotes and comments apart, no more than is kept.
-    let most = 4 * MOST as u64;
+    let most = TEXT_MOST as u64;
     std::io::stdin().lock().take(most + 1).read_to_string(&mut text).map_err(|_| "its text could not be read")?;
     if text.len() as u64 > most {
         return Err("the text is too long".into());

@@ -51,7 +51,8 @@ fn pills() -> Div {
             .map(|(lit, small, name)| case(name, super::pill("⌘", Pill::Key { lit, small })));
     let modes = [("LIST", Mode::List), ("SELECT", Mode::Visual), ("APP", Mode::App)]
         .map(|(text, mode)| case("mode", super::pill(text, Pill::Mode(theme::accent(mode)))));
-    group("pill", keys.into_iter().chain(modes))
+    let away = case("mode away", super::pill("NORMAL", Pill::ModeAway(theme::MUTED)));
+    group("pill", keys.into_iter().chain(modes).chain([away]))
 }
 
 /// The new-task box's attachments: plain, and in an accent, each with its ×.
@@ -84,7 +85,15 @@ fn rows() -> Div {
             let h = super::section_heading(id(format!("heading{open}{state:?}")), open, "app-api", 3, None, state);
             case(format!("{} {state:?}", if open { "open" } else { "folded" }), width(h))
         });
-    div().flex().flex_col().gap(px(theme::SPACE_2)).children(rows).child(group("section heading", headings))
+    // A tree: a heading, one in it, and that one's leaf.
+    let heading = |name: &'static str, depth| {
+        super::nested(super::section_heading(id(format!("nested-{name}")), true, name, 1, None, State::Rest), depth)
+    };
+    let leaf = super::list_row(id("nested-leaf".into()), Row::Normal, State::Rest).child("fix-login");
+    let tree = div().w(px(220.)).child(heading("Repos", 0)).child(heading("app", 1)).child(super::nested(leaf, 1));
+    let nested = group("nested", [case("0, 1, a leaf at 1", tree)]);
+    let headings = group("section heading", headings);
+    div().flex().flex_col().gap(px(theme::SPACE_2)).children(rows).child(headings).child(nested)
 }
 
 /// A filter list's rows (the palette's): one line, and a flag's two (on; off), at rest
@@ -276,7 +285,7 @@ fn dialog_examples() -> (Div, Div) {
     let x = |name: &str| dialog::close(id(format!("x-{name}")), State::Rest);
     let quit = dialog::frame(
         dialog::QUESTION,
-        "Quit ottospace?",
+        "Quit Taloplex?",
         Some("Two programs are still running.".into()),
         x("quit"),
         Some(div().text_size(px(theme::TEXT_XS)).child("npm run dev · in shop").child("cargo watch · in docs")),

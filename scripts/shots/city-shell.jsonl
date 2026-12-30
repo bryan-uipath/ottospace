@@ -1,7 +1,7 @@
 # Shell lines as activity in the code city: one task's agent replays
 # city-shell/fixtures: `cd <checkout> && ls m1/core` (`folder`: over that folder's plinth, its
-# cone on it, pulsing), then `cd <checkout> && git status` (`shell`: no path named, hovering over
-# the city, its icon pulsing). Made-up repository. Waits by time, not by the cone: a base
+# cone on it, pulsing), then `cd <checkout> && python3 …` (`shell`: no path in the city named,
+# hovering over it, its icon pulsing), each said beside its disc. Made-up repository. Waits by time, not by the cone: a base
 # that does not place a shell line takes the same two pictures.
 {"tree": "repos/app", "files": 60}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}

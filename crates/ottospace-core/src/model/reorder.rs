@@ -134,9 +134,7 @@ impl Model {
                 effects.push(Effect::SaveRepos { dirs: self.repo_dirs.dirs.clone() });
             }
             ReorderItem::Project { path } => {
-                let selected = self.list.and_then(|at| self.list_rows().get(at).cloned());
                 self.projects.place(&path, to);
-                self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
                 effects.push(Effect::SaveProjects { kept: self.projects.kept() });
             }
         }

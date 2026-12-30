@@ -27,6 +27,7 @@ use crate::{Mark, STATUS_BAR, Workspace, ax, calendar, float_panel, mark, on_scr
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// The toast as it moves: in or gone, and how far it has got.
+#[derive(Default)]
 pub(crate) struct Toast {
     open: bool,
     going: Ease,
@@ -40,15 +41,24 @@ pub(crate) struct Toast {
     at: Cell<Option<[f32; 3]>>,
     /// The card the pointer is over: it shows its whole text.
     hover: Option<Notice>,
-    /// The time each card has left; how much its bar shows, as last looked at; and whether any runs.
+    /// The time each card has left; how much was left at the last look, and whether it runs (`Bar`);
+    /// and when that look was.
     clocks: notice::Clocks,
-    bars: Vec<(Notice, f32)>,
-    running: bool,
+    bars: Vec<Bar>,
+    looked: Option<Instant>,
+    /// A card came, or the pointer came on one or left it: their time is looked at now, so a bar
+    /// starts, stops, or goes on, there.
+    pub(crate) look_now: bool,
+    /// Each card's place's.
+    paces: [toast::Pace; notice::CARDS],
     /// What the floating panels last drew (the cards, how many more, the one pointed at), and
     /// where each lies in the window.
-    in_panel: ((Vec<Notice>, usize), Option<Notice>, Vec<(Notice, f32)>),
+    in_panel: ((Vec<Notice>, usize), Option<Notice>, Vec<Bar>),
     panel_at: Vec<[f32; 4]>,
 }
+
+/// A card, how much of its time is left (1 to 0), and whether that runs.
+type Bar = (Notice, f32, bool);
 
 /// Whether `card` is the card that said `drawn`. A meeting's line ages ("started 1m ago")
 /// between frames: its card is still the meeting's.
@@ -77,19 +87,14 @@ impl Toast {
         self.shown != if self.open { 1. } else { 0. }
     }
 
-    /// When a bar is next drawn again. None: none runs.
-    pub(crate) fn next_look(&self) -> Option<Instant> {
-        self.running.then(|| Instant::now() + Duration::from_millis(notice::BAR_MS))
+    /// Frames the bars asked for (the state's `counts.toast_bar_frames`, test runs).
+    pub(crate) fn bar_frames(&self) -> u64 {
+        self.paces.iter().map(|pace| pace.frames.get()).sum()
     }
-}
 
-impl Default for Toast {
-    fn default() -> Self {
-        let (at, in_panel, panel_at) = (Cell::new(None), ((Vec::new(), 0), None, Vec::new()), Vec::new());
-        let (last, hover) = ((Vec::new(), 0), None);
-        let (open, going, shown, frames) = (false, Ease::default(), 0., 0);
-        let (clocks, bars, running) = (notice::Clocks::default(), Vec::new(), false);
-        Self { open, going, shown, last, frames, at, hover, clocks, bars, running, in_panel, panel_at }
+    /// When a card's time is next looked at. None: none runs.
+    pub(crate) fn next_look(&self) -> Option<Instant> {
+        self.bars.iter().any(|(.., runs)| *runs).then(|| Instant::now() + Duration::from_millis(notice::BAR_MS))
     }
 }
 
@@ -100,7 +105,7 @@ fn settings_path() -> Option<String> {
 
 impl Workspace {
     /// Every notice there is to show, newest and most pressing first: a meeting that started,
-    /// `line` (the last step that failed), what is not saved, a workspace's change offered
+    /// `line` (the last step that failed), what is not saved, starts refused, a workspace's change offered
     /// back, what a step did, the settings' line, a problem found at start, a key not registered, the editor's note.
     fn notices(&self, line: Option<Notice>) -> Vec<Notice> {
         let said = |kind: Kind, text: Option<String>| text.map(|text| Notice { kind, text });
@@ -116,8 +121,10 @@ impl Workspace {
             said(Kind::Meeting, meeting),
             line,
             said(Kind::Unsaved, unsaved),
+            self.model.unstarted_notice(),
             self.model.workbooks.notice(),
             self.model.done_notice(),
+            self.model.archived_notice(),
             said(Kind::Told, told),
             said(self.model.settings_kind(), self.model.settings_line()),
             said(Kind::Start, start),
@@ -147,8 +154,9 @@ impl Workspace {
         .collect()
     }
 
-    /// Each `notice::BAR_MS`: a card's time runs while it can be read (on show, not pointed at,
-    /// ottospace or the live app in front on this Space, no Curtain); one whose time is up goes.
+    /// Each `notice::BAR_MS`, and as the pointer comes on a card or leaves it: a card's time runs
+    /// while it can be read (on show, not pointed at, ottospace or the live app in front on this
+    /// Space, no Curtain); one whose time is up goes.
     pub(crate) fn run_notice_clocks(&mut self, window: &Window, cx: &mut Context<Self>) {
         let live = self.model.live.and_then(|pane| self.hosted.get(&pane));
         // A test run's window is never in front.
@@ -159,18 +167,28 @@ impl Workspace {
         self.log_notices();
         let (said, cards) = (self.notices_said(), self.notice_stack().0);
         let hover = self.toast.hover.clone();
-        let runs = |notice: &Notice| front && hover.as_ref() != Some(notice) && cards.contains(notice);
-        for Notice { kind, text } in self.toast.clocks.look(&said, runs, crate::loop_ms()) {
+        let runs =
+            |notice: &Notice, cards: &[Notice]| front && hover.as_ref() != Some(notice) && cards.contains(notice);
+        let at = crate::loop_ms();
+        let over = self.toast.clocks.look(&said, |notice| runs(notice, &cards), at);
+        let went = !over.is_empty();
+        for Notice { kind, text } in over {
             self.dispatch(Action::NoticeDismiss { notice: kind, text }, Origin::System, window, cx);
         }
         let (cards, now) = (self.notice_stack().0, crate::now_ms());
+        // One that takes a place now runs from now, as its bar does.
+        if went {
+            self.toast.clocks.look(&self.notices_said(), |notice| runs(notice, &cards), at);
+        }
         let left = |card: &Notice| self.toast.clocks.left(card).or_else(|| self.model.undo_left(card, now));
-        let mut bars: Vec<(Notice, f32)> = cards.iter().filter_map(|card| Some((card.clone(), left(card)?))).collect();
         // An Undo's time runs whatever is in front.
-        self.toast.running = bars.iter().any(|(card, _)| card.kind == Kind::Undo || runs(card));
-        // A card on its way out keeps its bar as it was.
-        let going = |(card, _): &&(Notice, f32)| !cards.contains(card) && self.toast.last.0.contains(card);
-        bars.extend(self.toast.bars.iter().filter(going).cloned());
+        let bar = |card: &Notice| Some((card.clone(), left(card)?, card.kind == Kind::Undo || runs(card, &cards)));
+        let mut bars: Vec<Bar> = cards.iter().filter_map(bar).collect();
+        // A card on its way out keeps its bar as it is drawn.
+        let looked = Instant::now();
+        let going = self.toast.last.0.iter().filter(|card| !cards.contains(card));
+        bars.extend(going.filter_map(|card| Some((card.clone(), self.bar(card)?.on(looked), false))));
+        self.toast.looked = Some(looked);
         if bars != self.toast.bars {
             self.toast.bars = bars;
             cx.notify();
@@ -181,8 +199,9 @@ impl Workspace {
     pub(crate) fn log_notices(&mut self) {
         let said = self.notices_said();
         for notice in self.toast.clocks.came(&said) {
+            self.toast.look_now = true;
             // Said again: its bar is whole again.
-            self.toast.bars.retain(|(card, _)| *card != notice);
+            self.toast.bars.retain(|(card, ..)| *card != notice);
             self.model.update(Action::NoticeSaid { notice, at: crate::now_ms() }.sent_by(Origin::System));
         }
     }
@@ -206,31 +225,40 @@ impl Workspace {
         toast::more_label(more).children(label).on_click(self.card_click(panel, show, cx))
     }
 
-    /// How much of `card`'s time its bar shows, 1 to 0. None: it does not go by itself.
-    fn bar(&self, card: &Notice) -> Option<f32> {
-        let seen = self.toast.bars.iter().find(|(held, _)| held == card).map(|(_, left)| *left);
+    /// `card`'s time left, as its bar shows it. None: it does not go by itself.
+    fn bar(&self, card: &Notice) -> Option<toast::Left> {
+        let whole = Duration::from_millis(card.kind.bar_ms()?);
+        let seen = self.toast.bars.iter().find(|(held, ..)| held == card);
         // Whole until first looked at.
-        seen.or((card.kind == Kind::Undo || card.kind.lasts().is_some()).then_some(1.))
+        let (share, runs) = seen.map_or((1., false), |(_, left, runs)| (*left, *runs));
+        // Under Reduce Motion it moves only at a look.
+        let over = (runs && !crate::dial::calm()).then_some(whole);
+        Some(toast::Left { share, at: self.toast.looked.unwrap_or_else(Instant::now), over })
     }
 
     /// The toast's top card, if any. Of the last step's line, what the toast holds: a
     /// client's answer is not on it, also mid-request, before `swap_origin` settles it.
     pub(crate) fn notice_shown(&self) -> Option<Notice> {
-        notice::shown(&self.notices(self.held_now().said), &self.model.notice_hidden)
+        notice::shown(&self.toast_notices(), &self.model.notice_hidden)
+    }
+
+    /// The last step's line, whoever's: why a move did nothing (`Effect::Notice`) is a warning, any other failure
+    /// an error.
+    pub(crate) fn error_line(&self) -> Option<Notice> {
+        let refused = self.error.is_some() && self.error == self.refused;
+        let kind = if refused { Kind::Refused } else { Kind::Failed };
+        self.error.clone().map(|text| Notice { kind, text })
     }
 
     /// The reply's `notice`: as the top card's, but with the last step's line whoever's it was, so
     /// a client reads why its own request did nothing.
     pub(crate) fn notice_replied(&self) -> Option<Notice> {
-        // Why a move did nothing (`Effect::Notice`) is a warning; any other failure an error.
-        let refused = self.error.is_some() && self.error == self.refused;
-        let kind = if refused { Kind::Refused } else { Kind::Failed };
-        let line = self.error.clone().map(|text| Notice { kind, text });
+        let line = self.error_line();
         // A meeting does not cover a line the toast does not hold (why a client's step did nothing);
-        // over the toast's own line it stands, as on the toast.
+        // over the toast's own line it stands, as on the toast. Nor do starts refused before.
         let theirs = line.is_some() && line != self.held_now().said;
         let mut all = self.notices(line);
-        all.retain(|n| !theirs || n.kind != Kind::Meeting);
+        all.retain(|n| !theirs || !matches!(n.kind, Kind::Meeting | Kind::Unstarted));
         notice::shown(&all, &self.model.notice_hidden)
     }
 
@@ -254,7 +282,14 @@ impl Workspace {
 
     /// The toast's cards now, and how many more (`notice::stack`).
     pub(crate) fn notice_stack(&self) -> (Vec<Notice>, usize) {
-        notice::stack(&self.notices(self.held_now().said), &self.model.notice_hidden)
+        notice::stack(&self.toast_notices(), &self.model.notice_hidden)
+    }
+
+    /// The notices the toast takes: in zen, not those that wait.
+    fn toast_notices(&self) -> Vec<Notice> {
+        let mut all = self.notices(self.held_now().said);
+        all.retain(|notice| self.model.zen.is_none() || !notice.kind.waits_in_zen());
+        all
     }
 
     /// Esc: the top card goes. The core takes it from the user alone. False: no notice shows.
@@ -303,6 +338,9 @@ impl Workspace {
             Offer::OpenSettings => Some((Offer::OpenSettings, Action::EditSettings { file: settings_path()? })),
             // "Done · <task>"'s, else a workspace's.
             Offer::Undo if self.model.done_notice().as_ref() == Some(shown) => Some((Offer::Undo, Action::DoneUndo)),
+            Offer::Undo if self.model.archived_notice().as_ref() == Some(shown) => {
+                Some((Offer::Undo, Action::NoteUndo))
+            }
             Offer::Undo => Some((Offer::Undo, Action::WorkbookUndo)),
             Offer::Join => {
                 let (id, link) = self.meeting_shown(shown)?;
@@ -422,6 +460,7 @@ impl Workspace {
                 this.toast.hover = now;
                 // Its own window draws it again: the panel's, or the main one.
                 if this.toast.hover != was {
+                    this.toast.look_now = true;
                     window.refresh();
                     cx.notify();
                 }
@@ -434,6 +473,7 @@ impl Workspace {
                 open: self.toast.hover.as_ref().is_some_and(|hover| same(hover, &notice)),
                 on_hover: Rc::new(on_hover),
                 bar: self.bar(&notice),
+                pace: self.toast.paces[at].clone(),
                 over: send.is_some(),
                 actions: offer.into_iter().chain(new_task).chain(send).collect(),
                 close,
@@ -602,7 +642,7 @@ impl Workspace {
                     "dispatch": drawn(Mark::ToastDispatch(at)).filter(|_| notice.kind == Kind::SettingsProblem),
                     "rect": drawn(Mark::ToastCard(at)),
                     // How much of its time is left, 1 to 0, as its bar shows; null: it stays.
-                    "left": self.bar(notice),
+                    "left": self.bar(notice).map(|left| left.on(Instant::now())),
                 })
             })
             .collect();

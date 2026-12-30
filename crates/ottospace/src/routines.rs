@@ -11,7 +11,7 @@ use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*
 use ottospace_core::list::ListRow;
 use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Notes, Report, Routine, Trigger, Verdict};
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::tasks::{State, TaskId};
+use ottospace_core::tasks::{Group, State, TaskId};
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
 use crate::look::rgb;
@@ -166,14 +166,8 @@ impl Workspace {
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
         let ordered = self.model.routines.ordered();
-        // None yet: one row, the header's + by another name.
-        let empty = (ordered.is_empty() && self.model.routines.dir.is_some()).then(|| {
-            let row = sidebar_row("routine-new", false).text_color(rgb(theme::MUTED));
-            row.child(div().flex_none().child("+"))
-                .child(div().flex_1().child("New routine"))
-                .child(self.controls.mark("routines-empty:add"))
-                .on_click(cx.listener(|this, _, window, cx| this.bar_add(Section::Routines, window, cx)))
-        });
+        let empty = (ordered.is_empty() && self.model.routines.dir.is_some())
+            .then(|| self.empty_add(Section::Routines, "New routine", "routines-empty:add", cx));
         let (mut children, mut rows) = (Vec::new(), Vec::new());
         let drawn = ordered.iter().map(|entry| match entry {
             Entry::Routine(routine) => Some(routine.name.clone()),
@@ -254,12 +248,10 @@ impl Workspace {
                         when.style().flex_shrink = Some(1_000_000.);
                         when
                     };
-                    // Its latest run at work or needing you: its icon (the word on hover), `paused` before it.
+                    // Its latest run at work or needing you: its icon (the word on hover), after `state_words`.
                     let meta = match state {
                         Some(State::Running | State::NeedsYou) => {
-                            let icon = last.map(|run| self.run_icon(run));
-                            let paused = paused.then(|| word("paused".into(), theme::MUTED));
-                            div().min_w_0().flex().items_center().gap_1().children(paused).children(icon)
+                            div().min_w_0().flex().items_center().children(last.map(|run| self.run_icon(run)))
                         }
                         _ if paused => word("paused".into(), theme::MUTED),
                         // ◐ said in words: its next time would not fire.
@@ -269,6 +261,17 @@ impl Workspace {
                         }
                         _ => when(routine.when(now), theme::MUTED),
                     };
+                    // Before that icon: `paused`, then `running` (not in review, asleep or put away). In the row
+                    // itself, so a narrow one cuts `running` before the name.
+                    let paused_run = paused && matches!(state, Some(State::Running | State::NeedsYou));
+                    let running =
+                        state == Some(State::Running) && last.and_then(|run| run.group()) == Some(Group::Running);
+                    let state_words = [
+                        paused_run.then(|| word("paused".into(), theme::MUTED)),
+                        running.then(|| when("running".into(), theme::RUNNING)),
+                    ];
+                    let state_words = state_words.into_iter().flatten();
+                    let state_words = state_words.map(|w| w.group_hover("routine-row", |s| s.invisible()));
                     // ● fires by itself, ◐ its file changed since armed (fires nothing), ○ only by ▶.
                     let (glyph, color) = match armed {
                         Armed::On => ("●", theme::ARMED),
@@ -425,6 +428,7 @@ impl Workspace {
                         .child(hovered)
                         .child(report)
                         .child(play);
+                    let row = row.children(state_words);
                     let row = row.child(meta).child(end).on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
                     }));
@@ -826,8 +830,8 @@ fn tip(
 ) -> String {
     let trigger = match &routine.trigger {
         Trigger::Cron { pattern } => format!("cron {pattern}"),
-        Trigger::Event { watch: false, .. } => "event: not run by ottospace yet".into(),
-        Trigger::Event { watch: true, .. } => "watch: not run by ottospace yet".into(),
+        Trigger::Event { watch: false, .. } => "event: not run by Taloplex yet".into(),
+        Trigger::Event { watch: true, .. } => "watch: not run by Taloplex yet".into(),
     };
     let model = routine.model.as_deref().map(|model| format!("model {model}"));
     let mode = match routine.bypasses() {
@@ -836,7 +840,7 @@ fn tip(
     };
     let armed = matches!(routine.trigger, Trigger::Cron { .. }).then_some(match armed {
         Armed::On if paused => "armed, but all are paused: fires nothing until Resume; ● disarms",
-        Armed::On => "armed: fires by itself while ottospace runs; ● disarms",
+        Armed::On => "armed: fires by itself while Taloplex runs; ● disarms",
         Armed::Changed => "changed since armed, see its diff: fires nothing; ◐ disarms, then ○ arms it as it is now",
         Armed::Off => "runs only by ▶; ○ arms it to fire by itself",
     });

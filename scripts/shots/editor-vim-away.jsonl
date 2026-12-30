@@ -1,0 +1,20 @@
+# Vim's caret and mode in an editor without the keyboard (`editor.vim` on in its settings): outlined in
+# Normal and Visual while the terminal beside it has the keys. Made-up code.
+{"write":"home/settings.json","text":"{\"editor\": {\"vim\": true}}\n","first":true}
+{"write":"code/orbit.rs","text":"//! Made-up: one step of an orbit.\n\npub fn step(angle: f64, speed: f64) -> f64 {\n    let next = angle + speed;\n    next % 360.0\n}\n","first":true}
+{"cmd":"split"}
+{"cmd":"open_file","path":"{ROOT}/code/orbit.rs"}
+{"until":"state.viewers.2.most","exists":true}
+{"settle":300}
+{"cmd":"key","keys":"4 G w w","as":"user"}
+{"settle":400}
+{"shot":"focused"}
+{"cmd":"focus","pane":1}
+{"settle":400}
+{"shot":"normal"}
+{"cmd":"focus","pane":2}
+{"cmd":"key","keys":"v e e","as":"user"}
+{"settle":400}
+{"cmd":"focus","pane":1}
+{"settle":400}
+{"shot":"visual"}

@@ -1,6 +1,8 @@
 //! Pane tabs (`docs/ai/pane-tabs.md`): contents shown one at a time in one pane's
 //! place. A layout leaf names the shown one; the others are in no layout, kept until shown again.
 
+use std::collections::HashMap;
+
 use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
 use crate::layout::Node;
 
@@ -65,16 +67,20 @@ impl Model {
     /// showing a file or page (an agent's earlier summary). None: it splits.
     pub(crate) fn tab_target(&self, at: usize, named: Option<PaneId>) -> Option<PaneId> {
         let leaves = self.leaves_of(at);
-        // A web pane on a local file (an agent's HTML) too.
-        let file = |url: &str| crate::model::web::file_path(url).is_some();
-        let shows = |id: &PaneId| match self.pane(*id).map(|p| &p.kind) {
-            Some(Kind::File { .. } | Kind::Page { .. }) => true,
-            Some(Kind::Web { url, .. }) => file(url),
-            _ => false,
-        };
         match named.map(|id| self.shown_of(id)) {
-            Some(id) => leaves.contains(&id).then_some(id),
-            None => leaves.into_iter().find(shows),
+            Some(id) => (leaves.contains(&id) && self.asker_reaches(id)).then_some(id),
+            // Not over the one on the rail's display: that would send it home.
+            None => (leaves.into_iter().filter(|id| self.stage() != Some(*id)))
+                .find(|id| self.is_file_pane(*id) && self.asker_reaches(*id)),
+        }
+    }
+
+    /// Pane `id` shows a file or page; a web pane, one on a local file (an agent's HTML).
+    pub(crate) fn is_file_pane(&self, id: PaneId) -> bool {
+        match self.pane(id).map(|p| &p.kind) {
+            Some(Kind::File { .. } | Kind::Page { .. }) => true,
+            Some(Kind::Web { url, .. }) => crate::model::web::file_path(url).is_some(),
+            _ => false,
         }
     }
 
@@ -177,13 +183,15 @@ impl Model {
     /// show, else the space's last, else the first that holds a pane.
     pub(crate) fn settle_one_layout(&mut self, effects: &mut Vec<Effect>) {
         let mut folded = false;
-        let spaces: Vec<Owner> =
-            self.spaces.iter().map(|space| space.of.clone()).filter(|of| *of != Owner::Home).collect();
+        // Nearly every space has one tab: only those with more are looked at.
+        let mut tabs: HashMap<&Owner, usize> = HashMap::new();
+        for tab in &self.tabs {
+            *tabs.entry(&tab.space).or_default() += 1;
+        }
+        let more = |of: &&Owner| **of != Owner::Home && tabs.get(of).is_some_and(|n| *n > 1);
+        let spaces: Vec<Owner> = self.spaces.iter().map(|space| &space.of).filter(more).cloned().collect();
         for of in spaces {
             let tabs = self.space_tabs(&of);
-            if tabs.len() < 2 {
-                continue;
-            }
             let leaves = Model::leaves_of;
             let last = self.spaces.iter().find(|space| space.of == of).and_then(|space| space.last);
             let holds = |m: &Model, at: &usize| !leaves(m, *at).is_empty();

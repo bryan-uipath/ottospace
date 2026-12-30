@@ -124,7 +124,7 @@ fn setting(input: &str) -> Option<Go> {
 }
 
 /// How a task stands, by its group in the inbox.
-fn stands(state: State) -> &'static str {
+pub(super) fn stands(state: State) -> &'static str {
     match state.group() {
         Some(Group::Captured) => "not started",
         Some(Group::Running) => "running",

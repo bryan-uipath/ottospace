@@ -39,8 +39,8 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
    the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
    task is never re-routed.
 8. **Frames stay on the worker.** Screenshots and image blocks are stripped before sending.
-9. **Codex is refused on workers** (the owner, 2026-12-19): only a runner the worker can confine
-   (`RunnerSpec::confined`, Claude Code).
+9. **Only a runner the worker can confine** (`RunnerSpec::confined`): Claude Code by its flags, Codex by its thread's
+   own fields (refused until probed, 2026-12-29: §5).
 
 Rejected: SSH to each worker (a whole shell, past the policy; allowed as a carrier only), remote
 MCP, the dev transport, the devices' listener (Wi-Fi only), a relay of our own. iroh/QUIC
@@ -162,7 +162,7 @@ Sealed on the worker, edited only there; `Policy::decide` refuses every policy a
 | `network` for the agent's children | on |
 | `bypass`, per folder | off |
 | `offline_limit` | 1 h |
-| `full`: *Full access*, the home folder as `~` and everything unasked | off; `access full` there, or the user's menu over SSH |
+| `access`, per runner: ask / auto / full; `full` is the home folder as `~`, there while a runner has full | ask; `access <level> [<runner>]` there, or the user's menu over SSH |
 
 **Variables** (`ottospace-worker variables set | remove`, its user's alone): `.env` text on stdin, given to every job
 in its environment, a resumed one too. Kept as the static key is (Keychain, `systemd-creds --user`, DPAPI), never in an argument,
@@ -170,11 +170,27 @@ the journal, a log or a message to a main; a listing says names alone. The agent
 its conversation is on the Mac. Refused by name: what the worker or its runner is held by (`PATH`, `LD_*`, `CLAUDE_*`, a sign-in's).
 Not readable: the job does not start and says why, never without them.
 
-**Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
-is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
-a command reaches any: its key and journal are the agents' to read. A main still cannot give it over the link: the Mac's
-menu runs `ottospace-worker access full` over the provider's SSH, as its user. The greeting says it (`Hello.full`), so an
-older Mac sends no task to the home folder. Taken back, every job running there is stopped. Not with the shell off.
+**A runner's level** (`Policy::level`) is its default for every job; the levels share one account, so one runner's full
+access reaches another's sign-in. `Hello.access` says them. Lower than it was, that runner's jobs running there are stopped.
+Neither auto nor full with the shell off.
+
+- **Auto** starts the runner in its own auto mode (`Flags.auto`), without the rules that ask of each command. What it
+  still asks is decided as ever; what it approves itself never reaches `Policy::decide`, so no path check holds it
+  (probed 2026-12-29: `touch ../x` ran unasked). The user's words say so.
+- **Codex** is pinned as its thread opens (`codex::Pins`), in the worker's `CODEX_HOME`, shed of settings, rules and skills: ask is
+  `untrusted`, auto `on-request`, both in `workspace-write` with no network or temp folder; full is `never` with
+  `danger-full-access`. The folder is named untrusted, or `workspace-write` trusts it by itself and loads its MCP servers and
+  rules. A thread that opens as anything else runs no turn. Its sandbox reads any file, its sign-in too. Signed in by the
+  worker's own `login codex` alone. Probed with codex-cli 0.179.0-alpha.3 and a made-up model; an older one is refused.
+- **Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
+  is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
+  a command reaches any: its key and journal are the agents' to read. `Hello.full` says it to an older Mac.
+
+A main still cannot give either over the link: the Mac's menu runs `ottospace-worker access` over the provider's SSH, as its user.
+
+**One task's level** (`Start.mode`: `ask`, `auto`, `full`; `msg::TASKS`) is less than its runner's always, more only from a main
+in `Policy.raises`: `join` puts it there, as it runs over that user's own SSH, `access tasks off` is remembered, a pairing by
+code clears it. It is the user's ↵ alone, kept in the job's record; the task's file never holds more than `ask`.
 
 **Nothing confines a granted shell to the folders yet.** What holds: the path checks on each file
 request (inside the job's folder, never the worker's own files or runner settings), the CLI's
@@ -206,7 +222,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
   address; a cross on failure. A replay: the act is sent first; a target gone ends at the header
   with the act's words.
 - It never moves the real pointer or takes the keyboard, never delays the act; under Reduce
-  Motion it is drawn at once. `ottospace-core::act` decides; the shell draws. Flag `ghost_cursor`.
+  Motion it is drawn at once. `ottospace-core::act` decides; the shell draws.
   On the Mac it now waits where it acted, tagged, on app panes too: [ghost-cursor.md](../ghost-cursor.md).
 - **On a worker:** a click-through, non-activating overlay; the robot (a click shows the task and
   *Stop*), a strip with the running command, app control through accessibility actions, real
@@ -302,7 +318,7 @@ Proposed, not built:
   is the Mac's that started it, until handed over. An idle machine is offered for deletion, never deleted by itself.
   Not shared with other people: it holds its user's sign-ins.
 
-Open: a clone stopped from the Mac, and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
+Open: a clone stopped from the Mac, and its branch checked out before `Start`; a longer `offline_limit`; on a VM kept
 for agents.
 
 ## 10. Where a routine runs (proposed)
@@ -347,11 +363,21 @@ A task started here goes on on a worker, its work with it; *Bring back* (below) 
   every object checked (`index-pack --strict`). A linked worktree, a sparse checkout, or files past 8 GB or half
   the free disk: refused. One move at a time from a main; a stop while it lands starts nothing. Changes not committed here are
   not committed there either.
+- **Listed and removed** (link version 7): `ReadTrees` answers with each worktree in `<folder>/.ottospace/worktrees`, its job,
+  files not committed and commits on no other branch. `DropTree` names one and that count of files: another count, an agent
+  in it, or commits on no branch, and it stays. Its branch goes only with no such commit. The user's word alone, in Machines.
 - **What the agent there knows:** the task's words and the handoff, labelled another agent's. Not the conversation:
   a session's file stays on the machine that ran it.
 - **In the conversation:** a row where it moved, `Moved to atlas`: the commits and files that went, what stayed,
   and the branch there. What was said here stays above it, what is said there comes below.
 - **An older worker** (`Hello.version` under 3): not offered; it says to set the machine up again.
+
+**A task started there** has the same place (`Start.own`, a name from its title; `Hello.version` 6): the worker makes a
+branch and worktree at the shared checkout's `HEAD`, then starts the job in it. Many at once, each by its job, unlike
+moves; git runs for one at a time. A note among its events says the branch, so again after a lost connection. None could be
+made (a read-only folder's too): the job works in the shared folder, as before version 6, and the note says why. What is
+said to its agent meanwhile waits here for its `Accepted`; a Stop meanwhile is kept as its end. An older worker: the
+name is taken out and the conversation says so. Not built: removing one once its task is done.
 
 **Bring back** (built):
 

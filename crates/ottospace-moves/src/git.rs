@@ -51,7 +51,7 @@ pub(crate) fn git(dir: &Path, off: &[String]) -> Command {
 
 /// The filter drivers and the hooks the config names: `filter.<name>`, `hook.<name>`. Refused: a repository's own
 /// `includeIf`, which could name more in a worktree not made yet.
-pub(crate) fn programs(dir: &Path, within: Duration) -> Result<Vec<String>, String> {
+pub fn programs(dir: &Path, within: Duration) -> Result<Vec<String>, String> {
     let mut command = git(dir, &[]);
     command.args(["config", "-z", "--name-only", "--show-scope", "--list"]);
     let all = run(command, None, within)?;

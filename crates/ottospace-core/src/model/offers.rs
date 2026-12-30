@@ -14,7 +14,7 @@ use crate::layout::Axis;
 /// Only the user puts a window an app opened by itself into a pane, or waves the offer away.
 pub const USERS_ALONE: &str = "an offered window is the user's: only they put it in a pane or dismiss the offer";
 /// Only ottospace says a window opened or closed.
-pub const SHELLS_ALONE: &str = "only ottospace reports a new window";
+pub const SHELLS_ALONE: &str = "only Taloplex reports a new window";
 
 /// A window offered by its app's pane. In the state: the pane and the window id, never its title.
 #[derive(Clone, Debug, PartialEq, Serialize)]

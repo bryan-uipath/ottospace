@@ -1,0 +1,4 @@
+{"id":2,"result":{"turn":{"id":"turn-fixture-1","status":"inProgress","items":[]}}}
+{"method":"turn/started","params":{"threadId":"019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b","turn":{"id":"turn-fixture-1","status":"inProgress","items":[]}}}
+{"method": "item/completed", "params": {"threadId": "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b", "turnId": "turn-fixture-1", "item": {"type": "agentMessage", "id": "m1", "text": "Going on from the handoff: adding the test for a user with no session."}}}
+{"method": "turn/completed", "params": {"threadId": "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b", "turn": {"id": "turn-fixture-1", "status": "completed", "items": []}}}

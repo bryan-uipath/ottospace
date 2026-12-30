@@ -192,17 +192,26 @@ fn absent(e: &std::io::Error) -> bool {
 /// checked out there, where `git add` runs git, whose own config may name a filter.
 fn sound(git: &Git) -> Result<(), String> {
     let all = git.ask(&["ls-files", "-z", "-v", "--stage"])?;
+    if all.split('\0').filter_map(|line| line.split_once('\t')).any(|(said, _)| !said.ends_with(" 0")) {
+        return Err(UNMERGED.into());
+    }
+    hidden(&all, &git.dir)
+}
+
+/// Refused of an index's files (`ls-files -v --stage`): changes `git status` would not show, or only by a program.
+pub(crate) fn hidden(all: &str, dir: &Path) -> Result<(), String> {
     // Only one surely not there passes, or its empty folder: git says nothing of files in one. A name not in
     // UTF-8 is not the one read here.
-    let there = |name: &str| match std::fs::read_dir(git.dir.join(name)) {
+    let there = |name: &str| match std::fs::read_dir(dir.join(name)) {
         _ if name.contains(char::REPLACEMENT_CHARACTER) => true,
         Ok(mut files) => files.next().is_some(),
         Err(e) => !absent(&e),
     };
     // `H 100644 <object> 0\t<name>`: its tag in lower case is assume-unchanged, `S` skip-worktree.
     for (said, name) in all.split('\0').filter_map(|line| line.split_once('\t')) {
+        // In conflict: git shows it.
         if !said.ends_with(" 0") {
-            return Err(UNMERGED.into());
+            continue;
         }
         if !said.starts_with("H ") {
             return Err(format!("{name} is marked there so that git does not see its changes"));
@@ -713,7 +722,8 @@ mod tests {
         let (scratch, app) = repo();
         let app = PathBuf::from(real(&app).unwrap());
         let base = git(&app, &["rev-parse", "HEAD"]);
-        let job = app.join(".ottospace/worktrees/fix");
+        // By parts, as `Job::cwd`: `give` compares it as text, and Windows' canonical path has no `/`.
+        let job = app.join(".ottospace").join("worktrees").join("fix");
         git(&app, &["worktree", "add", "-q", "-b", "fix", job.to_str().unwrap()]);
         std::fs::write(job.join("b"), "b\n").unwrap();
         git(&job, &["add", "b"]);

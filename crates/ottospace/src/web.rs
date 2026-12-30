@@ -5,6 +5,7 @@
 use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div};
 use ottospace_core::model::PaneId;
 use ottospace_core::model::local_access::LocalTarget;
+use ottospace_core::model::web::Page as OurPage;
 
 use crate::look::rgb;
 use crate::theme;
@@ -129,10 +130,44 @@ pub(crate) use cef_pages::{Pages, before_shutdown};
 /// A DevTools pane: its pane, the web pane it inspects, on show, focused.
 pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
 
-/// A page of ottospace's own (`Kind::Page`): its pane, its file (loaded as `local_url`, the only
-/// address it loads; None: its file is not there), on show, focused, and whether it loads images
-/// beside it (`beside_image`: an agent's `open_file`, not a routine's report).
-pub(crate) type Local = (ottospace_core::model::PaneId, Option<std::path::PathBuf>, bool, bool, bool);
+/// A page of ottospace's own (`Kind::Page`): its pane, its file (loaded as `page_url`, the only
+/// address it loads; None: its file is not there), on show, focused, and which it is.
+pub(crate) type Local = (PaneId, Option<std::path::PathBuf>, bool, bool, OurPage);
+
+/// The one address page `page`, of file `path`, loads: an app's on a host of its own, so an origin of its own.
+fn page_url(page: &OurPage, path: &std::path::Path) -> String {
+    match page {
+        OurPage::App { id } => format!("{APP}{id}/index.html"),
+        // A desktop has no file: `sync` is given its address.
+        OurPage::Report { .. } | OurPage::File { .. } | OurPage::Desktop { .. } => local_url(path),
+    }
+}
+
+/// How an app's address starts (`page_url`).
+const APP: &str = "ottospace://app-";
+
+/// Whether page of ours `url` is an app's: it loads nothing else, opens no link, and asks (`applets`).
+fn is_app(url: &str) -> bool {
+    url.starts_with(APP)
+}
+
+/// What an app's page may do, told Chromium with it: its own inline scripts and styles, `data:`
+/// parts, nothing from anywhere else.
+const APP_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; \
+     font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
+
+/// Gives an app the theme's colours in place.
+pub(crate) fn theme_script() -> String {
+    format!("window.__ottoTheme({})", serde_json::json!(ottospace_core::applets::css(crate::look::theme())))
+}
+
+/// What comes before an app's own page: `otto`, and the theme's colours.
+/// `load`: which load of it in Design this is, for its word that it drew.
+fn app_head(theme: &ottospace_core::theme::Theme, load: Option<u64>) -> String {
+    let (otto, css) = (include_str!("../assets/applet/otto.js"), ottospace_core::applets::css(theme));
+    let load = load.map(|n| format!("<script>window.__ottoLoad={n}</script>")).unwrap_or_default();
+    format!("<!doctype html><meta charset=utf-8>{load}<script>{otto}</script><style id=otto-theme>{css}</style>")
+}
 
 /// The most a page of ours reads of its file.
 pub(crate) const MAX_PAGE: u64 = 16 << 20;
@@ -229,6 +264,23 @@ pub(crate) fn really_beside(allowed: &str, image: &std::path::Path) -> bool {
 pub(crate) fn local_allows(allowed: &str, url: &str) -> bool {
     let own = url.split('#').next() == Some(allowed);
     own || url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+}
+
+/// A desktop's page (`Page::Desktop`): its pane, its address (`http://127.0.0.1:<port>/<secret>/…`), on show.
+pub(crate) type Desk = (PaneId, String, bool);
+
+/// Where desktop page `page` is, up to its secret, and its port: all it loads is under it.
+fn desk_base(page: &str) -> Option<(String, u16)> {
+    let url = url::Url::parse(page).ok()?;
+    let (port, secret) = (url.port()?, url.path_segments()?.next().filter(|s| !s.is_empty())?);
+    Some((format!("127.0.0.1:{port}/{secret}/"), port))
+}
+
+/// Whether desktop page `page` may load `url`: what is under its secret, or its own `data:` and `blob:`.
+pub(crate) fn desk_allows(page: &str, url: &str) -> bool {
+    let Some((base, port)) = desk_base(page) else { return false };
+    let under = ["http://", "ws://"].iter().any(|s| url.strip_prefix(s).is_some_and(|rest| rest.starts_with(&base)));
+    under || url.starts_with("data:") || url.starts_with(&format!("blob:http://127.0.0.1:{port}/"))
 }
 
 /// Whether a report page may load `url`: `local_allows`, or, as a `part` of it (an image, a font, a
@@ -395,8 +447,10 @@ mod cef_pages {
         mute: bool,
         /// `size` is its place's, laid out: not the size it opened at.
         laid: bool,
-        /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
+        /// Its renderer ended (`Local`, `Certs`): shown no more, but its stop.
         stopped: Option<PageStop>,
+        /// Its paints are dropped, the last picture up (`applet_show`).
+        held: bool,
         /// Whose right-click a menu is (`Menus`): a task's is refused, the user's opens.
         presses: ottospace_core::web_steps::RightPresses,
         /// A task's hold on it: each step of a navigation checked at its profile's reach.
@@ -408,6 +462,8 @@ mod cef_pages {
     #[derive(Default)]
     struct Guard {
         reach: Option<WebReach>,
+        /// Shared with its frames' requests, held on Chromium's IO thread (`Framed`).
+        checked: Shared,
         /// The user's last address or ‹ › ↻, their last click or key in the page; the task's last act
         /// (`Pages::devtools`).
         ui_at: Option<std::time::Instant>,
@@ -421,10 +477,8 @@ mod cef_pages {
         users: bool,
         /// Checked already (a task's `web_go`, a looked-up name): let through once.
         cleared: Option<String>,
-        /// Names whose answers passed, at that reach, and when: a step to one goes at once.
-        hosts: Vec<(String, WebReach, std::time::Instant)>,
-        /// Steps held for their names' lookups (each numbered; a frame's by its id), at most
-        /// `HELD`; one lookup at a time, oldest first (`asking`: its number).
+        /// The page's own steps held for their names' lookups (each numbered), at most `HELD`; one
+        /// lookup at a time, oldest first (`asking`: its number).
         held: Vec<Held>,
         asking: Option<u64>,
         count: u64,
@@ -459,8 +513,32 @@ mod cef_pages {
         number: u64,
         url: String,
         host: String,
-        /// A frame within the page: its identifier, loaded alone once its name passes.
-        frame: Option<String>,
+    }
+
+    /// A page's `Guard::reach`, and the names whose answers passed, at which reach and when: a step to
+    /// one goes at once.
+    #[derive(Default)]
+    struct Checked {
+        reach: Option<WebReach>,
+        hosts: Vec<(String, WebReach, std::time::Instant)>,
+    }
+
+    type Shared = std::sync::Arc<std::sync::Mutex<Checked>>;
+
+    impl Checked {
+        fn of(shared: &Shared) -> std::sync::MutexGuard<'_, Self> {
+            shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+
+        fn knows(&self, host: &str, reach: WebReach) -> bool {
+            self.hosts.iter().any(|(h, r, at)| h == host && *r == reach && at.elapsed() < HOST_CHECKED)
+        }
+
+        /// Name `host`'s answers passed at `reach`: its steps go for a while.
+        fn passed(&mut self, host: String, reach: WebReach) {
+            self.hosts.retain(|(h, r, at)| !(*h == host && *r == reach) && at.elapsed() < HOST_CHECKED);
+            self.hosts.push((host, reach, std::time::Instant::now()));
+        }
     }
 
     /// The most steps held for lookups at once: past it, a step to an unchecked name is stopped.
@@ -480,29 +558,21 @@ mod cef_pages {
         }
 
         /// A step to `url`: go (0) or stop (1, Chromium's answer). A GET to a name not
-        /// checked lately stops and is looked up; its answers passing, the page (or that frame) goes
-        /// there (`Pages::looked`). `frame`: a frame within the page's identifier; none, the page's.
-        fn step(
-            &mut self,
-            url: &str,
-            frame: Option<String>,
-            redirect: bool,
-            (get, gesture): (bool, bool),
-        ) -> ::std::os::raw::c_int {
+        /// checked lately stops and is looked up; its answers passing, the page goes there
+        /// (`Pages::looked`).
+        fn step(&mut self, url: &str, redirect: bool, (get, gesture): (bool, bool)) -> ::std::os::raw::c_int {
             use ottospace_core::ax_web::{Hop, Lately, NEVER, hop, users_hop};
-            let main = frame.is_none();
             let now = std::time::Instant::now();
             let ago = |at: Option<std::time::Instant>| at.map(|at| now - at);
             let lately = Lately { ui: ago(self.ui_at), input: ago(self.user_at), task: ago(self.task_at) };
-            // A frame within the page is never the user's: they navigate the page, not its frames.
-            let users = main && users_hop(redirect, self.users, gesture && !self.scripted, lately);
+            let users = users_hop(redirect, self.users, gesture && !self.scripted, lately);
             // Their click in a page a task scripted: checked, but its form goes to a name not checked yet.
-            let clicked = main && !redirect && users_hop(false, false, gesture, lately);
-            let cleared = main && self.cleared.as_deref().is_some_and(|c| ottospace_core::ax_web::same_address(c, url));
-            if main && self.left.is_some() && url == "about:blank" {
+            let clicked = !redirect && users_hop(false, false, gesture, lately);
+            let cleared = self.cleared.as_deref().is_some_and(|c| ottospace_core::ax_web::same_address(c, url));
+            if self.left.is_some() && url == "about:blank" {
                 return 0;
             }
-            if main && !redirect {
+            if !redirect {
                 // A new navigation: steps held for lookups are dropped, never loaded after it.
                 (self.users, self.cleared, self.left) = (users, None, None);
                 self.held.clear();
@@ -510,13 +580,11 @@ mod cef_pages {
                 self.own = if users { Some(Own::User) } else { first.then_some(Own::First) };
             }
             let Some(reach) = self.reach else {
-                if main {
-                    self.refused = None;
-                }
+                self.refused = None;
                 return 0;
             };
             // The file the pane shows, reloaded: any other `file:` is stopped below.
-            if main && self.file.as_deref() == Some(url) {
+            if self.file.as_deref() == Some(url) {
                 self.refused = None;
                 return 0;
             }
@@ -528,12 +596,11 @@ mod cef_pages {
                 Hop::Go => None,
                 Hop::Stop(why) => Some(why),
                 Hop::Look(host) => {
-                    self.hosts.retain(|(_, _, at)| now - *at < HOST_CHECKED);
-                    let known = self.hosts.iter().any(|(h, r, _)| *h == host && *r == reach);
+                    let known = Checked::of(&self.checked).knows(&host, reach);
                     match (known, get && self.held.len() < HELD) {
                         (true, _) => None,
                         (false, true) => {
-                            self.look(url, host, frame);
+                            self.look(url, host);
                             return 1;
                         }
                         // The user's sign-in: stopped, it would be a dead button. Its response's address
@@ -543,16 +610,21 @@ mod cef_pages {
                     }
                 }
             };
-            if main {
-                self.refused = stop;
-            }
+            self.refused = stop;
             stop.map_or(0, |_| 1)
         }
 
+        /// A step of a frame within the page: go or stop, never the user's (they navigate the page, not its
+        /// frames). To a name not checked it goes, its request held (`Framed`).
+        fn frame_step(&self, url: &str) -> ::std::os::raw::c_int {
+            use ottospace_core::ax_web::{Hop, hop};
+            self.reach.is_some_and(|reach| matches!(hop(url, reach), Hop::Stop(_))).into()
+        }
+
         /// A step held for its name's lookup, off the main thread, one at a time.
-        fn look(&mut self, url: &str, host: String, frame: Option<String>) {
+        fn look(&mut self, url: &str, host: String) {
             self.count += 1;
-            self.held.push(Held { number: self.count, url: url.to_string(), host, frame });
+            self.held.push(Held { number: self.count, url: url.to_string(), host });
             self.ask();
         }
 
@@ -561,20 +633,12 @@ mod cef_pages {
             let (number, host, looked) = (next.number, next.host.clone(), self.looked.clone());
             self.asking = Some(number);
             std::thread::spawn(move || {
-                use std::net::ToSocketAddrs;
-                let found =
-                    (host.as_str(), 0).to_socket_addrs().map(|f| f.map(|a| a.ip()).collect()).unwrap_or_default();
+                let found = look_up(&host);
                 if let Ok(mut slot) = looked.lock() {
                     *slot = Some((number, found));
                 }
                 super::PAINTED.ring();
             });
-        }
-
-        /// Name `host`'s answers passed at `reach`: its steps go for a while.
-        fn passed(&mut self, host: String, reach: WebReach) {
-            self.hosts.retain(|(h, r, _)| !(*h == host && *r == reach));
-            self.hosts.push((host, reach, std::time::Instant::now()));
         }
     }
 
@@ -614,6 +678,15 @@ mod cef_pages {
         /// A DevTools pane's tie to that page (`devtools_bridge`), its connection last heard, and its
         /// listener there: the page's events and this link's answers, to its DevTools.
         relay: Option<(crate::devtools_bridge::Link, u64, Option<Live<Registration>>)>,
+    }
+
+    impl Page {
+        /// `script` run in its main frame.
+        fn run(&self, script: &str) {
+            if let Some(frame) = self.browser.main_frame() {
+                frame.execute_java_script(Some(&script.into()), None, 0);
+            }
+        }
     }
 
     /// The most paints in a row `skip` leaves out.
@@ -671,6 +744,23 @@ mod cef_pages {
     #[derive(Clone)]
     struct Host;
 
+    /// A test's made-up names and what looking each up answers (`OTTOSPACE_E2E_WEB_NAMES`).
+    fn test_names() -> Vec<(String, std::net::IpAddr)> {
+        let names = std::env::var_os("OTTOSPACE_E2E").and_then(|_| std::env::var("OTTOSPACE_E2E_WEB_NAMES").ok());
+        let names = names.unwrap_or_default();
+        let named = |name: &str| name.split_once('=').and_then(|(host, ip)| Some((host.to_string(), ip.parse().ok()?)));
+        names.split(',').filter_map(named).collect()
+    }
+
+    /// `host`'s addresses (it may take long: never on the main thread, nor Chromium's).
+    fn look_up(host: &str) -> Vec<std::net::IpAddr> {
+        use std::net::ToSocketAddrs;
+        match test_names().into_iter().find(|(name, _)| name == host) {
+            Some((_, ip)) => vec![ip],
+            None => (host, 0).to_socket_addrs().map(|found| found.map(|a| a.ip()).collect()).unwrap_or_default(),
+        }
+    }
+
     wrap_app! {
         struct HostApp { pumper: BrowserProcessHandler }
 
@@ -708,6 +798,12 @@ mod cef_pages {
                         let name: CefString = "ip-address-space-overrides".into();
                         line.append_switch_with_value(Some(&name), Some(&spaces.as_str().into()));
                     }
+                    // A test's made-up names: Chromium finds each on this Mac.
+                    let rules: Vec<_> = test_names().iter().map(|(host, _)| format!("MAP {host} 127.0.0.1")).collect();
+                    if !rules.is_empty() {
+                        let name: CefString = "host-resolver-rules".into();
+                        line.append_switch_with_value(Some(&name), Some(&rules.join(",").as_str().into()));
+                    }
                 }
             }
         }
@@ -725,62 +821,64 @@ mod cef_pages {
     }
 
     wrap_request_context_handler! {
-        struct Ready { host: Host, local: bool }
+        struct Ready { host: Host, shuts: Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)> }
 
         impl RequestContextHandler {
             // A new profile's folder is made after its context: a page opens only then, at the
             // next draw this asks for (`sync` tries again).
             fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
-                if self.local && let Some(context) = request_context {
-                    shut(context);
+                if let (Some((but, done)), Some(context)) = (&self.shuts, request_context) {
+                    done.store(shut(context, but), std::sync::atomic::Ordering::Relaxed);
                 }
                 super::PAINTED.ring();
             }
         }
     }
 
-    /// Our pages' context shut (`shut`): no page of ours opens before.
-    static NETWORK_SHUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
     /// Our pages' context: WebRTC sends no UDP, Chromium preconnects nowhere, and every connection
     /// (WebRTC's TCP, WebSocket) goes through a proxy that is not there, so it reaches nothing;
-    /// loopback too (`<-loopback>`: Chromium otherwise skips the proxy for it). But `https:` on 443,
-    /// so a report's public images load (`super::report_loads` refuses the rest). WebRTC's TCP would
+    /// loopback too (`<-loopback>`: Chromium otherwise skips the proxy for it). `but`: `https:` on 443,
+    /// so a report's public images load, or a desktop's own port (`super::report_loads` refuses the rest). WebRTC's TCP would
     /// pass there too, so a page of ours has no WebRTC (`web_scheme::OURS`).
-    fn shut(context: &RequestContext) {
+    /// Whether it took.
+    fn shut(context: &RequestContext, but: &str) -> bool {
         let policy = value_create();
         let proxy = value_create();
         let predict = value_create();
         let dead = dictionary_value_create();
         let (Some(policy), Some(proxy), Some(predict), Some(mut dead)) = (policy, proxy, predict, dead) else {
-            return;
+            return false;
         };
         policy.set_string(Some(&"disable_non_proxied_udp".into()));
         // 2: never (a report's `<link rel=preconnect>` and Chromium's own guesses).
         predict.set_int(2);
         dead.set_string(Some(&"mode".into()), Some(&"fixed_servers".into()));
         dead.set_string(Some(&"server".into()), Some(&"127.0.0.1:9".into()));
-        dead.set_string(Some(&"bypass_list".into()), Some(&"<-loopback>;https://*:443".into()));
+        dead.set_string(Some(&"bypass_list".into()), Some(&format!("<-loopback>;{but}").as_str().into()));
         proxy.set_dictionary(Some(&mut dead));
         let prefs =
             [("webrtc.ip_handling_policy", policy), ("proxy", proxy), ("net.network_prediction_options", predict)];
-        let set = prefs.into_iter().all(|(name, mut value)| {
+        prefs.into_iter().all(|(name, mut value)| {
             // Not empty: the binding passes an empty string as a null `error`, and CEF then sets nothing.
             let mut error = CefString::from(" ");
             context.set_preference(Some(&name.into()), Some(&mut value), Some(&mut error)) == 1
-        });
-        NETWORK_SHUT.store(set, std::sync::atomic::Ordering::Relaxed);
+        })
     }
 
     /// A page of ours as its file was, and where a sheet of ours goes: before a marked report's own.
     struct Bytes {
         own: std::sync::Arc<[u8]>,
         sheet: Option<usize>,
+        /// An app's load in Design (`applet_show`).
+        load: Option<u64>,
     }
 
     impl Bytes {
-        /// A marked report clear and in the theme's colours; any other page as it is.
-        fn in_theme(&self) -> std::sync::Arc<[u8]> {
+        /// A marked report clear and in the theme's colours, an app after its head; any other page as it is.
+        fn in_theme(&self, app: bool) -> std::sync::Arc<[u8]> {
+            if app {
+                return [super::app_head(crate::look::theme(), self.load).as_bytes(), &self.own].concat().into();
+            }
             let Some(at) = self.sheet else { return self.own.clone() };
             let vars = ottospace_core::routines::report_vars(crate::look::theme());
             let clear = format!("<style>html,body{{background:transparent!important}}{vars}</style>");
@@ -788,7 +886,7 @@ mod cef_pages {
         }
     }
 
-    /// The bytes of each page of ours open, by its URL (`super::local_url`), read once as it opens:
+    /// The bytes of each page of ours open, by its URL (`super::page_url`), read once as it opens:
     /// a file changed or swapped after is not seen, nor is one gone missed.
     static SERVED: std::sync::Mutex<Option<HashMap<String, Bytes>>> = std::sync::Mutex::new(None);
 
@@ -810,7 +908,9 @@ mod cef_pages {
                 let served = SERVED.lock().ok()?;
                 let pages = served.as_ref()?;
                 if let Some(page) = pages.get(own) {
-                    return Some(Report::new(page.in_theme(), Default::default(), "text/html", None));
+                    let app = super::is_app(own);
+                    let policy = if app { super::APP_POLICY } else { CONNECTS_NOWHERE };
+                    return Some(Report::new(page.in_theme(app), Default::default(), "text/html", policy, None));
                 }
                 // An image or video beside an open page: sent to its own host first, then read (plain;
                 // an image capped, a video streamed from its file).
@@ -822,23 +922,28 @@ mod cef_pages {
                 drop(served);
                 if let Some(rest) = own.strip_prefix(super::LOCAL) {
                     let to = format!("{}{rest}", super::IMAGES);
-                    return Some(Report::new(std::sync::Arc::from([]), Default::default(), mime, Some(to)));
+                    return Some(Report::new(std::sync::Arc::from([]), Default::default(), mime, CONNECTS_NOWHERE, Some(to)));
                 }
                 if mime.starts_with("video/") {
                     let (file, len) = crate::collect::open_plain(&path)?;
                     return Some(Clip::new(std::sync::Arc::new(file), Default::default(), len, mime, Default::default()));
                 }
                 let bytes = crate::collect::read_plain(&path, super::MAX_PAGE)?;
-                Some(Report::new(bytes.into(), Default::default(), mime, None))
+                Some(Report::new(bytes.into(), Default::default(), mime, CONNECTS_NOWHERE, None))
             }
         }
     }
+
+    /// A page of ours connects nowhere: no WebSocket, fetch or EventSource, which pass no request
+    /// handler of ours.
+    const CONNECTS_NOWHERE: &str = "connect-src 'none'";
 
     wrap_resource_handler! {
         struct Report {
             bytes: std::sync::Arc<[u8]>,
             at: std::sync::Arc<std::sync::atomic::AtomicUsize>,
             mime: &'static str,
+            policy: &'static str,
             to: Option<String>,
         }
 
@@ -855,8 +960,6 @@ mod cef_pages {
                 1
             }
 
-            // A page of ours connects nowhere: no WebSocket, fetch or EventSource, which pass no
-            // request handler of ours.
             fn response_headers(
                 &self,
                 response: Option<&mut Response>,
@@ -872,7 +975,7 @@ mod cef_pages {
                     response.set_mime_type(Some(&self.mime.into()));
                     response.set_header_by_name(
                         Some(&"Content-Security-Policy".into()),
-                        Some(&"connect-src 'none'".into()),
+                        Some(&self.policy.into()),
                         1,
                     );
                 }
@@ -1093,7 +1196,8 @@ mod cef_pages {
                 // A popup (a <select>'s list) is a second frame, drawn over the page.
                 let Some(info) = info.filter(|info| !info.shared_texture_io_surface.is_null()) else { return };
                 let popup = type_ != PaintElementType::default();
-                if self.painter.frame.borrow().muted() {
+                // Or another version loads: the last picture stays (`applet_show`).
+                if self.painter.frame.borrow().muted() || self.painter.frame.borrow().held {
                     return;
                 }
                 if !popup && skip(&self.painter.frame, browser.as_deref(), info) {
@@ -1334,7 +1438,7 @@ mod cef_pages {
     }
 
     wrap_life_span_handler! {
-        struct Lives { host: Host, tools: bool, local: bool }
+        struct Lives { host: Host, tools: bool, local: bool, app: bool }
 
         impl LifeSpanHandler {
             // A page's new window (`target=_blank`, `window.open`) opens in its pane instead: a
@@ -1356,8 +1460,8 @@ mod cef_pages {
                 _extra_info: Option<&mut Option<DictionaryValue>>,
                 _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
             ) -> ::std::os::raw::c_int {
-                // DevTools' own links (a source's site) open nothing.
-                if self.tools {
+                // DevTools' own links (a source's site) open nothing, nor an app's or a desktop's: it has no way out.
+                if self.tools || self.app {
                     return 1;
                 }
                 let url = target_url.map(|url| url.to_string()).unwrap_or_default();
@@ -1394,8 +1498,11 @@ mod cef_pages {
     /// What the conversation page writes before each message to the app (`chat_page`).
     const POSTED: &str = "ottospace-chat:";
 
+    /// And what an app's page writes before each ask (`otto.js`).
+    const ASKED_OF_US: &str = "ottospace-applet:";
+
     wrap_display_handler! {
-        struct Shapes { painter: Painter, chat: bool }
+        struct Shapes { painter: Painter, chat: bool, app: bool }
 
         impl DisplayHandler {
             // The page went somewhere (a link, its history): its main frame's address, for the
@@ -1419,8 +1526,8 @@ mod cef_pages {
                 }
             }
 
-            // The conversation page's messages, its console lines with our mark: from that page
-            // alone, never a web pane's (`chat` is false there). Its other lines are left to log.
+            // An app's asks, and the conversation page's messages, its console lines with our mark: from that page
+            // alone, never a web pane's (`chat` is false there). The conversation's other lines are left to log.
             fn on_console_message(
                 &self,
                 _browser: Option<&mut Browser>,
@@ -1429,7 +1536,19 @@ mod cef_pages {
                 _source: Option<&CefString>,
                 _line: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
-                let Some(message) = message.map(|m| m.to_string()).filter(|_| self.chat) else { return 0 };
+                let Some(message) = message.map(|m| m.to_string()).filter(|_| self.chat || self.app) else { return 0 };
+                if self.app {
+                    // Its other lines go nowhere: they may hold the user's data.
+                    if let Some(ask) = message.strip_prefix(ASKED_OF_US) {
+                        let mut frame = self.painter.frame.borrow_mut();
+                        if frame.posted.len() < 256 {
+                            frame.posted.push((ask.to_string(), std::time::Instant::now()));
+                        }
+                        drop(frame);
+                        super::PAINTED.ring();
+                    }
+                    return 1;
+                }
                 if let Some(traced) = message.strip_prefix("ottospace-trace:") {
                     crate::chat_trace::page(traced);
                     return 1;
@@ -1779,7 +1898,7 @@ mod cef_pages {
         [ResourceType::IMAGE, ResourceType::FONT_RESOURCE, ResourceType::STYLESHEET, ResourceType::MEDIA];
 
     wrap_resource_request_handler! {
-        struct Shut { allowed: String, report: bool, images: bool }
+        struct Shut { allowed: String, report: bool, images: bool, desk: bool }
 
         impl ResourceRequestHandler {
             // A page of ours: every request but its own file and `data:` refused, on Chromium's IO thread;
@@ -1794,7 +1913,9 @@ mod cef_pages {
             ) -> ReturnValue {
                 let Some(request) = request else { return ReturnValue::CANCEL };
                 let url = CefString::from(&request.url()).to_string();
-                let allows = if self.report {
+                let allows = if self.desk {
+                    super::desk_allows(&self.allowed, &url)
+                } else if self.report {
                     let image = self.images && request.resource_type() == ResourceType::IMAGE;
                     let video = self.images && request.resource_type() == ResourceType::MEDIA;
                     super::report_loads(&self.allowed, &url, REPORT_PARTS.contains(&request.resource_type()))
@@ -1808,8 +1929,19 @@ mod cef_pages {
         }
     }
 
+    /// `painter`'s renderer ended: kept as its page's stop, and logged as `page`'s.
+    fn ended(painter: &Painter, page: &str, status: TerminationStatus, code: i32) {
+        let stop = PageStop { end: renderer_end(status, code) };
+        painter.frame.borrow_mut().stopped = Some(stop);
+        // Names and numbers only: never the page's address or content.
+        let fields = serde_json::json!({ "page": page, "stop": stop.kind(), "end": stop.end });
+        crate::event_log::event("page_stopped", fields);
+        // No paint follows: the workspace draws the stop now.
+        super::PAINTED.ring();
+    }
+
     wrap_request_handler! {
-        struct Local { allowed: String, report: bool, images: bool, painter: Painter }
+        struct Local { allowed: String, report: bool, images: bool, desk: bool, painter: Painter }
 
         impl RequestHandler {
             // Its renderer ended: also the helper's own exit when it could not confirm WebRTC gone
@@ -1821,14 +1953,13 @@ mod cef_pages {
                 error_code: ::std::os::raw::c_int,
                 _error_string: Option<&CefString>,
             ) {
-                let stop = PageStop { end: renderer_end(status, error_code) };
-                self.painter.frame.borrow_mut().stopped = Some(stop);
-                // Names and numbers only: never the page's address or content.
-                let page = if self.report { "report" } else { "conversation" };
-                let fields = serde_json::json!({ "page": page, "stop": stop.kind(), "end": stop.end });
-                crate::event_log::event("page_stopped", fields);
-                // No paint follows: the workspace draws the stop now.
-                super::PAINTED.ring();
+                let page = match self.report {
+                    _ if super::is_app(&self.allowed) => "app",
+                    _ if self.desk => "desktop",
+                    true => "report",
+                    false => "conversation",
+                };
+                ended(&self.painter, page, status, error_code);
             }
 
             // A link the user followed out of a page of ours opens in the browser; the page stays.
@@ -1841,11 +1972,16 @@ mod cef_pages {
                 _is_redirect: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
                 let url = request.map(|request| CefString::from(&request.url()).to_string()).unwrap_or_default();
+                // A desktop's page goes nowhere else, and opens nothing on this Mac.
+                if self.desk {
+                    return (!super::desk_allows(&self.allowed, &url)).into();
+                }
                 if super::local_allows(&self.allowed, &url) {
                     return 0;
                 }
                 let web = ["http://", "https://"].iter().any(|scheme| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)));
-                if web && user_gesture != 0 {
+                // Never an app's: a link would carry out what it keeps.
+                if web && user_gesture != 0 && !super::is_app(&self.allowed) {
                     drop(ottospace_mac::meeting::open_url(&url));
                 }
                 1
@@ -1861,15 +1997,84 @@ mod cef_pages {
                 _request_initiator: Option<&CefString>,
                 _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
             ) -> Option<ResourceRequestHandler> {
-                Some(Shut::new(self.allowed.clone(), self.report, self.images))
+                Some(Shut::new(self.allowed.clone(), self.report, self.images, self.desk))
+            }
+        }
+    }
+
+    /// Frames' lookups under way, over every page, and the most at once: past it, a frame's request is refused.
+    static LOOKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    const LOOKING_MOST: usize = 32;
+
+    wrap_resource_request_handler! {
+        struct Framed { checked: Shared }
+
+        impl ResourceRequestHandler {
+            // A frame's navigation in a page a task holds, on Chromium's IO thread, a redirect's target too:
+            // sent once its name's answers pass at the page's reach. Held, never stopped and loaded again as
+            // the page's own step is: `load_url` in a frame has Chromium kill the page (bad IPC message,
+            // reason 213: CEF names the address's origin as the asker), or is lost if the frame never loaded.
+            fn on_before_resource_load(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                request: Option<&mut Request>,
+                callback: Option<&mut Callback>,
+            ) -> ReturnValue {
+                use ottospace_core::ax_web::{Hop, agent_resolved, hop};
+                use std::sync::atomic::Ordering::Relaxed;
+                let (Some(request), Some(callback)) = (request, callback) else { return ReturnValue::CANCEL };
+                let Some(asked) = Checked::of(&self.checked).reach else { return ReturnValue::CONTINUE };
+                let host = match hop(&CefString::from(&request.url()).to_string(), asked) {
+                    Hop::Go => return ReturnValue::CONTINUE,
+                    Hop::Stop(_) => return ReturnValue::CANCEL,
+                    Hop::Look(host) => host,
+                };
+                if Checked::of(&self.checked).knows(&host, asked) {
+                    return ReturnValue::CONTINUE;
+                }
+                if LOOKING.fetch_add(1, Relaxed) >= LOOKING_MOST {
+                    LOOKING.fetch_sub(1, Relaxed);
+                    return ReturnValue::CANCEL;
+                }
+                let (callback, checked) = (callback.clone(), self.checked.clone());
+                std::thread::spawn(move || {
+                    let found = look_up(&host);
+                    LOOKING.fetch_sub(1, Relaxed);
+                    let mut checked = Checked::of(&checked);
+                    // The reach as it is now; held no more, the one it was asked at.
+                    let reach = checked.reach.unwrap_or(asked);
+                    if agent_resolved(&found, reach).is_err() {
+                        return callback.cancel();
+                    }
+                    checked.passed(host, reach);
+                    callback.cont();
+                });
+                ReturnValue::CONTINUE_ASYNC
             }
         }
     }
 
     wrap_request_handler! {
-        struct Certs { painter: Painter }
+        struct Certs { painter: Painter, checked: Shared }
 
         impl RequestHandler {
+            // A web page's renderer ended: its pane and a task's tools say so, until it goes somewhere.
+            fn on_render_process_terminated(
+                &self,
+                _browser: Option<&mut Browser>,
+                status: TerminationStatus,
+                error_code: ::std::os::raw::c_int,
+                _error_string: Option<&CefString>,
+            ) {
+                ended(&self.painter, "web", status, error_code);
+            }
+
+            // A document is there: the page is back.
+            fn on_document_available_in_main_frame(&self, _browser: Option<&mut Browser>) {
+                self.painter.frame.borrow_mut().stopped = None;
+            }
+
             // Each step of a page a task holds, checked at its profile's reach (`Guard::step`).
             fn on_before_browse(
                 &self,
@@ -1879,13 +2084,32 @@ mod cef_pages {
                 user_gesture: ::std::os::raw::c_int,
                 is_redirect: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
-                // A frame within the page, by its identifier; none, the page itself.
-                let frame = frame.filter(|frame| frame.is_main() == 0).map(|frame| CefString::from(&frame.identifier()).to_string());
+                let main = frame.is_none_or(|frame| frame.is_main() != 0);
                 let (url, get) = request.map_or((String::new(), true), |request| {
                     let method = CefString::from(&request.method()).to_string();
                     (CefString::from(&request.url()).to_string(), method.eq_ignore_ascii_case("GET"))
                 });
-                self.painter.frame.borrow_mut().guard.step(&url, frame, is_redirect != 0, (get, user_gesture != 0))
+                let mut painted = self.painter.frame.borrow_mut();
+                match main {
+                    true => painted.guard.step(&url, is_redirect != 0, (get, user_gesture != 0)),
+                    false => painted.guard.frame_step(&url),
+                }
+            }
+
+            // On Chromium's IO thread: `painter` is the main thread's, never touched here.
+            fn resource_request_handler(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                request: Option<&mut Request>,
+                is_navigation: ::std::os::raw::c_int,
+                _is_download: ::std::os::raw::c_int,
+                _request_initiator: Option<&CefString>,
+                _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+            ) -> Option<ResourceRequestHandler> {
+                // Every navigation but the page's own (an `<object>`'s too), whatever its type is called.
+                let framed = is_navigation != 0 && request?.resource_type() != ResourceType::MAIN_FRAME;
+                framed.then(|| Framed::new(self.checked.clone()))
             }
 
             // A dev server's own certificate (self-signed, `vite --https`) on this Mac passes where the
@@ -2137,7 +2361,7 @@ mod cef_pages {
             let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
             // Chromium's profile in ottospace's folder: by default CEF writes ~/Library/Application Support/CEF.
             let Some(home) = crate::config::loaded().and_then(|config| config.home.clone()) else {
-                return Pages::Off("No ottospace folder to keep the browser's profile in");
+                return Pages::Off("No Taloplex folder to keep the browser's profile in");
             };
             // Its symlinks resolved, as Chromium resolves them (`/var` → `/private/var`): a profile's
             // folder is refused unless it is in this one as Chromium spells it.
@@ -2194,6 +2418,7 @@ mod cef_pages {
             panes: Vec<(PaneId, &str, Option<&str>, bool, super::Seen, bool)>,
             tools: Vec<super::Tools>,
             local: Vec<super::Local>,
+            desks: Vec<super::Desk>,
         ) {
             let Pages::Running(pages) = self else { return };
             pages.retain(|pane, page| {
@@ -2203,9 +2428,11 @@ mod cef_pages {
                 }
                 // A page of ours: kept while its pane is there on the same file.
                 let kept = match &page.local {
-                    Some(url) => local
-                        .iter()
-                        .any(|(id, of, ..)| id == pane && of.as_deref().map(super::local_url).as_ref() == Some(url)),
+                    Some(url) => {
+                        local.iter().any(|(id, of, .., page)| {
+                            id == pane && of.as_deref().map(|path| super::page_url(page, path)).as_ref() == Some(url)
+                        }) || desks.iter().any(|(id, of, _)| id == pane && of == url)
+                    }
                     None => panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref()),
                 };
                 if !kept && let Some(host) = page.browser.host() {
@@ -2216,6 +2443,7 @@ mod cef_pages {
                 }
                 kept
             });
+            DESKS.with_borrow_mut(|all| all.retain(|url, _| desks.iter().any(|(_, of, _)| of == url)));
             // A page of ours closed: its bytes go (opened again, it reads its file again).
             if let Ok(mut served) = SERVED.lock()
                 && let Some(served) = served.as_mut()
@@ -2240,13 +2468,26 @@ mod cef_pages {
             // A report in our colours, loaded again in another theme's, from the bytes it was opened with.
             for page in pages.values_mut().filter(|page| page.theme.is_some_and(|theme| theme != crate::look::id())) {
                 page.theme = Some(crate::look::id());
-                page.browser.reload();
+                // An app keeps what it is doing: only its colours change.
+                if page.local.as_deref().is_some_and(super::is_app) {
+                    page.run(&super::theme_script());
+                } else {
+                    page.browser.reload();
+                }
             }
-            for (pane, url, shown, _, images) in &local {
+            for (pane, path, shown, _, of) in &local {
                 if !pages.contains_key(pane)
                     && *shown
-                    && let Some(path) = url
-                    && let Some(page) = open_local(path, *images)
+                    && let Some(path) = path
+                    && let Some(page) = open_local(path, of)
+                {
+                    pages.insert(*pane, page);
+                }
+            }
+            for (pane, url, shown) in &desks {
+                if *shown
+                    && !pages.contains_key(pane)
+                    && let Some(page) = open_desk(url)
                 {
                     pages.insert(*pane, page);
                 }
@@ -2352,7 +2593,8 @@ mod cef_pages {
                 self.by_user(pane, false);
             }
             let Pages::Running(pages) = self else { return };
-            if let Some(page) = pages.get(&pane) {
+            // Another version loads under the last picture: a click on what is seen is not for it.
+            if let Some(page) = pages.get(&pane).filter(|page| !page.frame.borrow().held) {
                 press(page, at, pointer, modifiers);
             }
         }
@@ -2395,9 +2637,7 @@ mod cef_pages {
                 if page.hidden == shown {
                     page.hidden = !shown;
                     crate::chat_trace::mark("was_hidden", || serde_json::json!({ "hidden": !shown }));
-                    if let Some(main) = page.browser.main_frame() {
-                        main.execute_java_script(Some(&format!("window.__shown = {shown}").as_str().into()), None, 0);
-                    }
+                    page.run(&format!("window.__shown = {shown}"));
                     if shown {
                         // Its time off show is no wait.
                         let mut frame = page.frame.borrow_mut();
@@ -2465,10 +2705,74 @@ mod cef_pages {
         /// `script` run in the conversation page at `host`.
         pub(crate) fn chat_run(&self, host: ChatHost, script: &str) {
             CHAT.with_borrow(|chat| {
-                if let Some(frame) = chat.get(&host).and_then(|page| page.browser.main_frame()) {
-                    frame.execute_java_script(Some(&script.into()), None, 0);
+                if let Some(page) = chat.get(&host) {
+                    page.run(script);
                 }
             });
+        }
+
+        /// Each app's asks since the last take, by its pane.
+        pub(crate) fn applet_take(&self) -> Vec<(PaneId, String)> {
+            let Pages::Running(pages) = self else { return Vec::new() };
+            // No other page of these posts (`Shapes`).
+            let taken = pages.iter().map(|(pane, page)| (*pane, std::mem::take(&mut page.frame.borrow_mut().posted)));
+            taken.flat_map(|(pane, lines)| lines.into_iter().map(move |(line, _)| (pane, line))).collect()
+        }
+
+        /// `script` run in pane `pane`'s page, if it is an app's.
+        pub(crate) fn applet_run(&self, pane: PaneId, script: &str) {
+            let Pages::Running(pages) = self else { return };
+            if let Some(page) = pages.get(&pane).filter(|page| page.local.as_deref().is_some_and(super::is_app)) {
+                page.run(script);
+            }
+        }
+
+        /// Where app pane `pane`'s page is drawn, in the window. None while another version loads under its last picture.
+        pub(crate) fn applet_bounds(&self, pane: PaneId) -> Option<gpui::Bounds<Pixels>> {
+            let Pages::Running(pages) = self else { return None };
+            let page = pages.get(&pane).filter(|page| page.local.as_deref().is_some_and(super::is_app))?;
+            let frame = page.frame.borrow();
+            (!frame.held)
+                .then(|| gpui::Bounds::new(frame.origin, gpui::size(px(frame.size.0 as f32), px(frame.size.1 as f32))))
+        }
+
+        /// App pane `pane` loads `bytes`, as load `n` of Design; its picture stays until `applet_shown`.
+        /// `anew`: in a page opened anew, as the one there crashed or hangs.
+        pub(crate) fn applet_show(&mut self, pane: PaneId, bytes: Vec<u8>, n: u64, anew: bool) {
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            let Some(url) = page.local.clone().filter(|url| super::is_app(url)) else { return };
+            if let Ok(mut served) = SERVED.lock()
+                && let Some(served) = served.as_mut()
+            {
+                served.insert(url.clone(), Bytes { own: bytes.into(), sheet: None, load: Some(n) });
+            }
+            if anew {
+                if let Some(host) = page.browser.host() {
+                    host.close_browser(1);
+                }
+                match local_context()
+                    .and_then(|of| open_in(&url, Some(of), None, Opened::Local(url.clone(), false, true)))
+                {
+                    Some(page) => pages.insert(pane, page),
+                    None => pages.remove(&pane),
+                };
+                return;
+            }
+            page.frame.borrow_mut().held = true;
+            // Where it is scrolled and what is typed in it, for the next version to take up.
+            page.run("window.__ottoHold?.()");
+            page.browser.reload();
+        }
+
+        /// Pane `pane`'s page is drawn again, painted anew.
+        pub(crate) fn applet_shown(&self, pane: PaneId) {
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            page.frame.borrow_mut().held = false;
+            if let Some(host) = page.browser.host() {
+                host.invalidate(PaintElementType::default());
+            }
         }
 
         /// Where a conversation page is open.
@@ -2496,10 +2800,19 @@ mod cef_pages {
             CHAT.with_borrow(|chat| chat.get(&host).and_then(|page| page.frame.borrow().stopped))
         }
 
-        /// Why pane `pane`'s page of ours is not shown: its renderer ended (`Local`).
+        /// Why pane `pane`'s page is not shown: its renderer ended (`Local`, `Certs`).
         pub(crate) fn stopped(&self, pane: PaneId) -> Option<PageStop> {
             let Pages::Running(pages) = self else { return None };
             pages.get(&pane).and_then(|page| page.frame.borrow().stopped)
+        }
+
+        /// Pane `pane`'s page came back: a task's load of it committed.
+        pub(crate) fn revived(&self, pane: PaneId) {
+            if let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane)
+            {
+                page.frame.borrow_mut().stopped = None;
+            }
         }
 
         /// Pane `pane`'s page goes, so the next `sync` opens it again, its file read again (a reload
@@ -2871,6 +3184,7 @@ mod cef_pages {
             {
                 let guard = &mut page.frame.borrow_mut().guard;
                 (guard.reach, guard.opened) = (reach, opened);
+                Checked::of(&guard.checked).reach = reach;
             }
         }
 
@@ -2886,7 +3200,7 @@ mod cef_pages {
             if let Pages::Running(pages) = self
                 && let Some(page) = pages.get(&pane)
             {
-                page.frame.borrow_mut().guard.passed(host, reach);
+                Checked::of(&page.frame.borrow().guard.checked).passed(host, reach);
             }
         }
 
@@ -2912,22 +3226,13 @@ mod cef_pages {
                 // Held no more (Off): the page is the user's again, and goes nowhere by itself.
                 let (Some(held), Some(reach)) = (held, guard.reach) else { continue };
                 if let Err(why) = ottospace_core::ax_web::agent_resolved(&found, reach) {
-                    if held.frame.is_none() {
-                        guard.refused = Some(why);
-                    }
+                    guard.refused = Some(why);
                     continue;
                 }
-                guard.passed(held.host, reach);
-                if held.frame.is_none() {
-                    guard.cleared = Some(held.url.clone());
-                }
+                Checked::of(&guard.checked).passed(held.host, reach);
+                guard.cleared = Some(held.url.clone());
                 drop(frame);
-                let id = held.frame.map(|id| CefString::from(id.as_str()));
-                let target = match &id {
-                    Some(id) => page.browser.frame_by_identifier(Some(id)),
-                    None => page.browser.main_frame(),
-                };
-                if let Some(target) = target {
+                if let Some(target) = page.browser.main_frame() {
                     target.load_url(Some(&held.url.as_str().into()));
                 }
             }
@@ -3375,7 +3680,7 @@ mod cef_pages {
         /// Pane `pane`'s page of `url`; it follows the pane's size.
         pub(crate) fn body(&self, pane: PaneId, url: &str) -> AnyElement {
             let pages = match self {
-                Pages::Idle => return unavailable("Chromium starts with the app: restart ottospace", url),
+                Pages::Idle => return unavailable("Chromium starts with the app: restart Taloplex", url),
                 Pages::Off(why) => return unavailable(why, url),
                 Pages::Running(pages) => pages,
             };
@@ -3538,6 +3843,7 @@ mod cef_pages {
                 if closed {
                     // The profiles' contexts let go while Chromium runs.
                     drop(CONTEXTS.take());
+                    drop(DESKS.take());
                     // Its work run out first (as CEF's sample's external pump does: ten turns, 50 ms
                     // apart): shut down with work still posted, Chromium waited for its watchdog.
                     for _ in 0..10 {
@@ -3728,7 +4034,9 @@ mod cef_pages {
         /// Each profile's request context (its cookies and storage), made once.
         static CONTEXTS: RefCell<HashMap<String, Live<RequestContext>>> = RefCell::new(HashMap::new());
         /// The context of ottospace's own pages, in memory, made once.
-        static LOCAL: RefCell<Option<Live<RequestContext>>> = const { RefCell::new(None) };
+        static LOCAL: RefCell<Option<Shutting>> = const { RefCell::new(None) };
+        /// Each open desktop's, by its page's address: in memory, reaching its own port alone.
+        static DESKS: RefCell<HashMap<String, Shutting>> = RefCell::new(HashMap::new());
         /// The conversation pages (`chat_page`), by where each is drawn: the shown conversation's,
         /// opened warm with the flag on, and one for each other conversation pane on show.
         static CHAT: RefCell<HashMap<ChatHost, Page>> = RefCell::new(HashMap::new());
@@ -3881,7 +4189,7 @@ mod cef_pages {
             persist_session_cookies: PERSIST.load(std::sync::atomic::Ordering::Relaxed).into(),
             ..Default::default()
         };
-        let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, false)))?;
+        let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, None)))?;
         CONTEXTS.with_borrow_mut(|all| all.insert(name.to_string(), Live::new(Clone::clone(&made))));
         Some(made)
     }
@@ -3889,10 +4197,11 @@ mod cef_pages {
     /// A page of ottospace's own, of `url` alone (`super::local_allows`), in a context of its own kept
     /// in memory: no logins, no cookies of any web page, nothing written. Its file is read here, once
     /// (not through a symlink), and served from memory (`Served`).
-    fn open_local(path: &std::path::Path, images: bool) -> Option<Page> {
+    fn open_local(path: &std::path::Path, page: &super::OurPage) -> Option<Page> {
         let context = local_context()?;
         let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
-        let url = super::local_url(path);
+        let url = super::page_url(page, path);
+        let images = matches!(page, super::OurPage::File { .. });
         // A routine's report in its stylesheet: clear, over its pane's ground, as the conversation.
         // Its background cleared by a sheet before its own (in its head: after `</html>` it would be
         // the body's last child).
@@ -3901,8 +4210,9 @@ mod cef_pages {
             .windows(mark.len())
             .position(|w| w == mark)
             .and_then(|at| bytes[..at].windows(6).rposition(|w| w.eq_ignore_ascii_case(b"<style")));
-        let clear = sheet.is_some();
-        SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), Bytes { own: bytes.into(), sheet });
+        // An app too: no white before its first paint.
+        let clear = sheet.is_some() || super::is_app(&url);
+        SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), Bytes { own: bytes.into(), sheet, load: None });
         open_in(&url, Some(context), None, Opened::Local(url.clone(), images, clear))
     }
 
@@ -3913,23 +4223,44 @@ mod cef_pages {
         open_in(url, Some(context), None, opened)
     }
 
-    /// Our pages' context, made once; None until its network is shut (`Ready` rings then; the caller
-    /// tries again at the next draw).
-    fn local_context() -> Option<RequestContext> {
-        let context = match LOCAL.with_borrow(|local| local.as_ref().map(|c| Clone::clone(&**c))) {
-            Some(made) => made,
-            None => {
-                let settings = RequestContextSettings {
-                    size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
-                    ..Default::default()
-                };
-                let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, true)))?;
-                made.register_scheme_handler_factory(Some(&"ottospace".into()), None, Some(&mut Served::new()));
-                LOCAL.with_borrow_mut(|local| *local = Some(Live::new(Clone::clone(&made))));
-                made
-            }
+    /// A context, and whether its network is shut (`shut`): no page opens in it before.
+    type Shutting = (Live<RequestContext>, std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+    /// A context in memory whose network is shut but for `but`.
+    fn shut_context(but: String) -> Option<Shutting> {
+        let done = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+        let settings = RequestContextSettings {
+            size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
+            ..Default::default()
         };
-        NETWORK_SHUT.load(std::sync::atomic::Ordering::Relaxed).then_some(context)
+        let mut ready = Ready::new(Host, Some((but, done.clone())));
+        Some((Live::new(request_context_create_context(Some(&settings), Some(&mut ready))?), done))
+    }
+
+    /// `context`, once its network is shut (`Ready` rings then; the caller tries again at the next draw).
+    fn once_shut((context, shut): &Shutting) -> Option<RequestContext> {
+        shut.load(std::sync::atomic::Ordering::Relaxed).then(|| Clone::clone(&**context))
+    }
+
+    /// A desktop's page (`Page::Desktop`), in a context of its own; None until its network is shut but for it.
+    fn open_desk(url: &str) -> Option<Page> {
+        let (_, port) = super::desk_base(url)?;
+        if !DESKS.with_borrow(|all| all.contains_key(url)) {
+            let made = shut_context(format!("127.0.0.1:{port}"))?;
+            DESKS.with_borrow_mut(|all| all.insert(url.to_string(), made));
+        }
+        let context = DESKS.with_borrow(|all| all.get(url).and_then(once_shut))?;
+        open_in(url, Some(context), None, Opened::Desktop(url.to_string()))
+    }
+
+    /// Our pages' context, made once; None until its network is shut.
+    fn local_context() -> Option<RequestContext> {
+        if LOCAL.with_borrow(Option::is_none) {
+            let made = shut_context("https://*:443".into())?;
+            made.0.register_scheme_handler_factory(Some(&"ottospace".into()), None, Some(&mut Served::new()));
+            LOCAL.set(Some(made));
+        }
+        LOCAL.with_borrow(|local| local.as_ref().and_then(once_shut))
     }
 
     /// What a page is opened as.
@@ -3940,6 +4271,8 @@ mod cef_pages {
         Local(String, bool, bool),
         /// The conversation's page: a page of ours that speaks to the app.
         Chat(String),
+        /// A machine's desktop: what is under its address alone.
+        Desktop(String),
     }
 
     /// A page of `url`; `tools`: a DevTools pane's, whose links open nothing.
@@ -3957,7 +4290,9 @@ mod cef_pages {
         if QUIT.get().is_some() {
             return None;
         }
+        let desk = matches!(opened, Opened::Desktop(_));
         let (tools, local, chat, clear) = match opened {
+            Opened::Desktop(url) => (false, Some((url, false)), false, false),
             Opened::Web(tools) => (tools, None, false, false),
             Opened::Local(url, images, clear) => (false, Some((url, images)), false, clear),
             Opened::Chat(url) => (false, Some((url, false)), true, true),
@@ -3998,6 +4333,7 @@ mod cef_pages {
             mute: false,
             laid: false,
             stopped: None,
+            held: false,
             presses: Default::default(),
             guard: Guard {
                 fresh: true,
@@ -4019,16 +4355,18 @@ mod cef_pages {
         let background_color = if clear { 0 } else { 0xFFFF_FFFF };
         let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
+        let app = local.as_ref().is_some_and(|(url, _)| super::is_app(url));
+        let checked = frame.borrow().guard.checked.clone();
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),
-            Lives::new(Host, tools, local.is_some()),
-            Shapes::new(painter.clone(), chat),
+            Lives::new(Host, tools, local.is_some(), app || desk),
+            Shapes::new(painter.clone(), chat, app),
             Menus::new(painter.clone()),
             Keys::new(Host),
             Files::new(painter.clone()),
             Some(match local.clone() {
-                Some((url, images)) => Local::new(url, !chat, images, painter.clone()),
-                None => Certs::new(painter.clone()),
+                Some((url, images)) => Local::new(url, !chat && !app && !desk, images, desk, painter.clone()),
+                None => Certs::new(painter.clone(), checked),
             }),
             Permissions::new(painter, local.is_none() && !tools),
         );
@@ -4101,6 +4439,25 @@ mod cef_pages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_desktops_page_loads_what_is_under_its_secret_alone() {
+        let page = "http://127.0.0.1:5000/s3/vnc.html?path=s3/ws";
+        for own in [page, "http://127.0.0.1:5000/s3/app/ui.js", "ws://127.0.0.1:5000/s3/s3/ws", "data:image/png,x"] {
+            assert!(desk_allows(page, own), "{own}");
+        }
+        for other in [
+            "http://127.0.0.1:5000/vnc.html",
+            "http://127.0.0.1:5000/s4/",
+            "http://127.0.0.1:5001/s3/",
+            "http://127.0.0.1:5000@example.com/s3/",
+            "https://example.com/",
+            "file:///etc/hosts",
+        ] {
+            assert!(!desk_allows(page, other), "{other}");
+        }
+        assert!(!desk_allows("http://127.0.0.1:5000/", "http://127.0.0.1:5000/"), "no secret");
+    }
 
     #[test]
     fn a_local_page_loads_its_own_file_and_data_alone() {

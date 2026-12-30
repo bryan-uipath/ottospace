@@ -58,6 +58,7 @@ const RULES: &[(&str, FileKind)] = &[
     ("e2e/", Test),
     ("*_test.*", Test),
     ("*.test.*", Test),
+    ("tests.rs", Test),
     ("*_spec.*", Test),
     ("*.spec.*", Test),
     ("test_*.py", Test),
@@ -232,7 +233,8 @@ fn glob(pattern: &str, text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::atlas::{atlas, repo};
-    use crate::scene::{View, scene};
+    use crate::scene::scene;
+    use crate::space::View;
 
     /// Each kind, by folder, name and extension; tests by folder win over extension; a file no
     /// rule knows has none. Case is ignored.

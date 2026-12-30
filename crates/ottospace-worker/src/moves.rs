@@ -13,6 +13,13 @@ pub(crate) struct Move {
     pub(crate) stage: Stage,
 }
 
+/// A new task's own worktree on its way: many at once, unlike moves. `stopped`: Stop came meanwhile.
+pub(crate) struct Making {
+    pub(crate) n: u64,
+    pub(crate) spec: Spec,
+    pub(crate) stopped: bool,
+}
+
 pub(crate) enum Stage {
     /// git is asked which commits are here.
     Asking(Incoming),

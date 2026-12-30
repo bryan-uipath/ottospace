@@ -182,7 +182,7 @@ impl Model {
         match place {
             Place::Shown(from) => {
                 let target = from.or(self.focused);
-                if kind != Kind::Empty && target.is_some_and(|id| self.lone_empty(id)) {
+                if kind != Kind::Empty && target.is_some_and(|id| self.lone_empty(id) && self.asker_reaches(id)) {
                     self.open(kind, axis, target, effects)
                 } else {
                     self.leave(effects);
@@ -213,9 +213,8 @@ impl Model {
         let tab = &self.tabs[at];
         let held = tab.layout.as_ref().map(Node::leaves).unwrap_or_default();
         let beside = beside.filter(|pane| held.contains(pane)).or(tab.focused.filter(|pane| held.contains(pane)));
-        if let Some(empty) =
-            beside.filter(|_| fill).and_then(|id| self.panes.iter_mut().find(|p| p.id == id && p.kind == Kind::Empty))
-        {
+        let fills = beside.filter(|id| fill && self.asker_reaches(*id));
+        if let Some(empty) = fills.and_then(|id| self.panes.iter_mut().find(|p| p.id == id && p.kind == Kind::Empty)) {
             empty.kind = kind;
             effects.push(Effect::Opened(empty.id));
             return empty.id;

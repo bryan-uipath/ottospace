@@ -22,7 +22,9 @@ MEM = the folder of `$OTTO_MEMORY`. Read that file first: the commit last checke
 
 Run `site-src/build.sh`. If it stops because a source it reads has changed, that is this week's first finding: fix the build, not the check.
 
-Then the page's own checks (`site-src/check/`): every control clicked at 1440 and 390 px and with reduced motion, console errors, sideways scroll, the largest step the city takes between frames while scrolling, load time and main-thread blocking on a slowed phone. Compare with the numbers in `site-src/NOTES.md`; more than 20% worse is a finding.
+Then the page's own checks (`site-src/check/`): every control clicked at 1440 and 390 px and with reduced motion, words typed in each demo, console errors, sideways scroll, the largest step the city takes between frames while scrolling, load time and main-thread blocking on a slowed phone. Compare with the numbers in `site-src/NOTES.md`; more than 20% worse is a finding.
+
+`README.md` has the page's sections and words. If a section changed, change it there too, and take its pictures again: `node site-src/check/readme.mjs`.
 
 ## 3. Compare each demo with the app
 

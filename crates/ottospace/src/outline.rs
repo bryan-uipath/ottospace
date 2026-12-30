@@ -16,7 +16,7 @@ const MAX_NAME: usize = 80;
 
 /// What a node of any grammar here is called, if it is a part. One table: a kind of node means the
 /// same in each grammar that has it.
-fn kind(node: Node) -> Option<&'static str> {
+pub(crate) fn kind(node: Node) -> Option<&'static str> {
     Some(match node.kind() {
         "function_item" => "fn",
         "mod_item" => "mod",
@@ -49,7 +49,7 @@ fn kind(node: Node) -> Option<&'static str> {
 }
 
 /// Its name: its own, an `impl`'s trait and type, or (C) the one its declarator ends at.
-fn name(node: Node, text: &str) -> Option<String> {
+pub(crate) fn name(node: Node, text: &str) -> Option<String> {
     let said = |node: Node| text.get(node.byte_range());
     let field = |name| node.child_by_field_name(name);
     let name = match (field("name"), field("type")) {

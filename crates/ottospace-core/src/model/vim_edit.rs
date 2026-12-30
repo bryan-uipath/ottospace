@@ -178,6 +178,10 @@ impl Model {
             }
             (seen, _) => seen,
         };
+        let visual = self.viewer(id).and_then(|view| view.vim.as_ref()).is_some_and(|vim| vim.mode.visual());
+        if !visual && matches!(command, Command::Jump { back: true, .. }) && self.language_return(false, effects) {
+            return;
+        }
         let Some((view, doc)) = self.view_doc(id) else { return };
         let aside = view.cursors.aside;
         let (Some(was), Some(vim)) = (view.caret.clone(), view.vim.as_mut()) else { return };
@@ -276,6 +280,13 @@ impl Model {
                 return;
             }
             Command::Crumbs => return self.crumbs_ask(id, effects),
+            Command::Hover | Command::Definition => {
+                let key = if matches!(command, Command::Hover) { "cmd-y" } else { "f12" };
+                if let Some(step) = self.language_key(key) {
+                    self.language_step(step, effects);
+                }
+                return;
+            }
             Command::CommentStep { forward, count } => {
                 let step = self.comment_step(id, forward, count.unwrap_or(1));
                 effects.extend(step);
@@ -317,7 +328,12 @@ impl Model {
             Command::Jump { .. } if visual => return,
             Command::Jump { back, count } => {
                 let to = vim.places.jump(place(buffer, was.head), back, count.unwrap_or(1).max(1) as usize);
-                let Some(to) = to else { return };
+                let Some(to) = to else {
+                    if back {
+                        self.language_return(true, effects);
+                    }
+                    return;
+                };
                 Caret::at(vim_edit::normal_at(buffer, byte(buffer, to)))
             }
             Command::Reselect => {
@@ -355,7 +371,7 @@ impl Model {
                 let (start, end) = (buffer.line_start(line), buffer.line_start(line) + buffer.line(line).len());
                 let at = match enter {
                     Enter::Before | Enter::Over => was.head,
-                    Enter::After => vim_edit::next(buffer, was.head).min(end).max(was.head),
+                    Enter::After => vim_edit::appends_at(buffer, was.head),
                     Enter::LineFirst => start + vim_edit::blanks(buffer.line(line)),
                     Enter::LineEnd => end,
                     Enter::Last => match vim.places.typed {
@@ -619,14 +635,14 @@ impl Model {
         }
     }
 
-    /// After every step: vim's keys in each view with a caret while `editor.vim` is on, a new one
-    /// in Normal. Out of Insert the caret is on a character; a selection made by ⇧, the pointer
+    /// After every step: vim's keys in each view with a caret while `editor.vim` is on, and in every
+    /// diff, which nothing is typed in; a new one in Normal. Out of Insert the caret is on a character; a selection made by ⇧, the pointer
     /// or ⌘A is Visual's.
     pub(super) fn settle_vim(&mut self) {
         let (on, buffers) = (self.vim, &self.buffers);
         for view in self.viewers.values_mut() {
             let buffer = view.file.as_ref().and_then(|file| buffers.get(file)).map(|doc| &doc.buffer);
-            let (Some(caret), Some(buffer), true) = (view.caret.as_mut(), buffer, on) else {
+            let (Some(caret), Some(buffer), true) = (view.caret.as_mut(), buffer, on || view.diff) else {
                 view.vim = None;
                 continue;
             };

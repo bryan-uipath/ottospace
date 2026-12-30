@@ -51,7 +51,7 @@ impl Model {
         self.files.as_ref()?.first().map(|file| file.path.clone())
     }
 
-    fn megabytes(&self) -> u64 {
+    pub(crate) fn megabytes(&self) -> u64 {
         self.files.iter().flatten().map(|file| file.bytes).sum::<u64>() / 1_000_000
     }
 }

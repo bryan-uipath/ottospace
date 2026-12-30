@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}
+{"type":"assistant","parent_tool_use_id":null,"session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","message":{"content":[{"type":"text","text":"Three tries in. One finding so far."}]}}
+{"type":"assistant","parent_tool_use_id":null,"session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"npm run export & sleep 1; kill %1","description":"Pull the plug halfway through"}}]}}
+{"type":"user","parent_tool_use_id":null,"session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"out/night-bus.zip: 0 bytes"}]}}
+{"type":"assistant","parent_tool_use_id":null,"session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","message":{"content":[{"type":"text","text":"**An export stopped halfway leaves an empty file that looks finished.** Two steps: start an export, quit the app."}]}}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}

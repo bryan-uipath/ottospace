@@ -1,0 +1,28 @@
+# What the word at the caret is (`language`, vim's `K` or ⌘Y): the question before a server first runs in a repository, then its
+# answer beside the caret. The server is made up (`bin/tsc`), and the code.
+{"env":{"OTTOSPACE_FEATURES":"language"}}
+{"commit":"code/harbour"}
+{"cmd":"open_file","path":"{ROOT}/code/harbour/src/tides.ts"}
+{"until":"state.viewers.1.most","exists":true}
+{"cmd":"key","keys":"1 0 G 2 w w","as":"user"}
+{"settle":400}
+{"cmd":"key","keys":"K","as":"user"}
+{"until":"language.hover.trust","exists":true}
+{"settle":300}
+{"shot":"turn-on"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"language.hover.text","exists":true}
+{"settle":300}
+{"shot":"hover"}
+{"cmd":"key","keys":"escape 9 G 4 w","as":"user"}
+{"settle":300}
+{"cmd":"key","keys":"g d","as":"user"}
+{"until":"state.focused","is":2}
+{"settle":600}
+{"shot":"definition"}
+{"cmd":"key","keys":"g g O","as":"user"}
+{"cmd":"key","keys":"t","as":"user"}
+{"cmd":"key","keys":"ctrl-space","as":"user"}
+{"until":"language.hover.offers","exists":true}
+{"settle":300}
+{"shot":"completion"}

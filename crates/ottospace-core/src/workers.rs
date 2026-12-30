@@ -9,7 +9,7 @@ use crate::runner::RunnerId;
 
 /// A paired worker, by its pinned key: the shell derives it, so it is the same after a restart.
 /// Below 2^53: a JavaScript client reads it as a number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WorkerId(pub u64);
 
@@ -60,7 +60,13 @@ pub struct Job {
     /// The work it goes on with, moved there first (`Moved`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<Work>,
-    /// The branch that work is on there, as the worker said.
+    /// Names the branch and worktree of its own it asks for there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<String>,
+    /// Its level there, for itself alone, the user's pick. `None`: its runner's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
+    /// The branch it is on there, as the worker said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     pub stage: JobState,
@@ -236,11 +242,86 @@ pub struct Worker {
     pub moves: bool,
     /// It gives a job's work back.
     pub gives: bool,
-    /// Its user gave agents all of it: a task may name no repository (`HOME_ALIAS`).
-    pub full: bool,
+    pub access: AccessMap,
+    /// A runner there may be given `Auto`, or a level of its own.
+    pub levels: bool,
+    /// A task there may be started with a level of its own: more than its runner's (`true`), or less alone.
+    /// `None`: an older worker, no level of its own.
+    pub raises: Option<bool>,
 }
 
 impl Worker {
+    /// Up, from an older ottospace: it lacks what Machines and the status bar offer.
+    pub fn older(&self) -> bool {
+        self.link == Link::Up && !self.limits
+    }
+
+    /// A runner has all of it (`Access::Full`): its task may name no repository (`HOME_ALIAS`).
+    pub fn full(&self) -> bool {
+        self.access.values().any(|a| *a == Access::Full)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_full(&mut self, full: bool) {
+        self.access = AccessMap::from([(RunnerId::Claude, if full { Access::Full } else { Access::Ask })]);
+    }
+
+    /// What `runner` may do there unasked.
+    pub fn access(&self, runner: RunnerId) -> Access {
+        self.access.get(&runner).copied().unwrap_or_default()
+    }
+
+    /// The levels the user may change `runner` to there: never the one it has.
+    pub fn offers(&self, runner: RunnerId) -> Vec<Access> {
+        let auto = self.levels && runner.spec().confined.is_some_and(|c| c.has_auto());
+        let had = self.access(runner);
+        Access::ALL.into_iter().filter(|a| *a != had && (*a != Access::Auto || auto)).collect()
+    }
+
+    /// The levels a task of `runner` may be started with there, for itself alone.
+    pub fn task_levels(&self, runner: RunnerId) -> Vec<Access> {
+        let Some(raises) = self.raises else { return Vec::new() };
+        let auto = runner.spec().confined.is_some_and(|c| c.has_auto());
+        let most = if raises { Access::Full } else { self.access(runner) };
+        Access::ALL.into_iter().filter(|a| *a <= most && (*a != Access::Auto || auto)).collect()
+    }
+
+    /// The question over `offers`: what `runner` has now, and what each would mean.
+    pub fn levels_words(&self, runner: RunnerId) -> String {
+        let (who, now) = (runner.spec().display, self.access(runner));
+        let mut words = format!("{who} on {} now: {}.", self.name, now.words());
+        for to in self.offers(runner) {
+            words += match to {
+                Access::Ask => " Ask first: you approve each command and change, in shared folders alone.",
+                Access::Auto if runner == RunnerId::Codex => {
+                    " Auto: it reads any file and writes in its task's folder without asking you, with no network; \
+                     more than that, a commit too, comes to you."
+                }
+                Access::Auto => {
+                    " Auto: it runs what it judges safe without asking you, and no folder holds it: it can reach all \
+                     its account can."
+                }
+                Access::Full => {
+                    " Full access: any command, any file and the machine's sign-ins, never asking; a task needs no \
+                     repository. For a machine kept for agents."
+                }
+            };
+        }
+        if now != Access::Ask {
+            words += " Less than now stops its tasks there.";
+        }
+        words
+    }
+
+    /// Its runners and what each may do unasked, for its row: `claude · asks first`. None: not heard from yet.
+    pub fn runners_line(&self) -> Option<String> {
+        if self.runners.is_empty() {
+            return (self.link == Link::Up).then(|| "no agent there: install Claude Code or Codex, on its PATH".into());
+        }
+        let each = self.runners.iter().map(|r| format!("{} · {}", r.name(), self.access(*r).words()));
+        Some(each.collect::<Vec<_>>().join(", "))
+    }
+
     pub fn state(&self, now: u64) -> State {
         match self.link {
             Link::Up if self.vitals.as_ref().is_some_and(|v| v.jobs > 0) => State::Busy,
@@ -354,6 +435,56 @@ pub fn unique_name(tag: &str, taken: &[&str]) -> String {
     (1..).map(|n| if n == 1 { tag.to_string() } else { format!("{tag}-{n}") }).find(|n| free(n)).unwrap_or_default()
 }
 
+/// What a runner may do on a worker unasked: its user's pick there, a runner at a time. In order, the least first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    /// Each command and change is asked.
+    #[default]
+    Ask,
+    /// The runner's own auto mode: what it judges safe is unasked, and held to no folder.
+    Auto,
+    /// *Full access*: anything its user can, unasked.
+    Full,
+}
+
+impl Access {
+    pub const ALL: [Access; 3] = [Access::Ask, Access::Auto, Access::Full];
+
+    /// As `ottospace-worker access` takes it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Access::Ask => "ask",
+            Access::Auto => "auto",
+            Access::Full => "full",
+        }
+    }
+
+    pub fn named(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.id() == id)
+    }
+
+    /// As the new-task box names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Access::Ask => "ask first",
+            Access::Auto => "auto",
+            Access::Full => "full access",
+        }
+    }
+
+    /// As a machine's row says it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Access::Ask => "asks first",
+            other => other.label(),
+        }
+    }
+}
+
+/// Each runner's access; one not in it asks.
+pub type AccessMap = std::collections::BTreeMap<RunnerId, Access>;
+
 /// What a worker says of itself: at each connection, and its load now and then.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
@@ -368,8 +499,11 @@ pub enum Said {
         moves: bool,
         gives: bool,
         limits: bool,
-        /// Agents there may do anything (*Full access*).
-        full: bool,
+        /// What each runner there may do unasked.
+        access: AccessMap,
+        /// Its user may give a runner a level of its own, `Auto` too: an older worker has only all or nothing.
+        levels: bool,
+        raises: Option<bool>,
     },
     Vitals(Vitals),
 }
@@ -381,13 +515,13 @@ pub const WORKERS_ALONE: &str = "only a worker says its status";
 /// Why a pairing, removal or assignment from anyone but the user is refused.
 pub const USERS_ALONE: &str = "only the user pairs, removes or assigns a worker";
 /// Why a lost link from anyone but ottospace is refused.
-pub const SHELLS_ALONE: &str = "only ottospace says a worker's link dropped";
+pub const SHELLS_ALONE: &str = "only Taloplex says a worker's link dropped";
 /// Why a move's end from anyone but ottospace is refused.
-pub const WORK_ALONE: &str = "only ottospace says a task's work has moved";
+pub const WORK_ALONE: &str = "only Taloplex says a task's work has moved";
 /// Why the Machines pane's pairing controls from anyone but the user are refused.
 pub const PAIRS_ALONE: &str = "only the user pairs a worker";
 /// Why a pairing's progress or the paired list from anyone but ottospace is refused.
-pub const LINKS_ALONE: &str = "only ottospace says how a pairing goes";
+pub const LINKS_ALONE: &str = "only Taloplex says how a pairing goes";
 
 /// A worker sends only its own status; nobody else sends it. Pairing, removal and assignment
 /// are the user's; a lost link the shell's.
@@ -420,11 +554,18 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
+            | Action::MachineNewTask { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. },
             Origin::User,
         ) => None,
@@ -433,11 +574,18 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
+            | Action::MachineNewTask { .. }
+            | Action::HostVars { .. }
+            | Action::HostVarsClose
+            | Action::HostSignHelp { .. }
             | Action::HostDo { .. },
             _,
         ) => Some(PAIRS_ALONE),
@@ -446,7 +594,12 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostsSaid { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
+            | Action::HostVarsSaid { .. }
+            | Action::TreesSaid { .. }
+            | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -458,7 +611,12 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostsSaid { .. }
             | Action::HostDone { .. }
             | Action::HostSigned { .. }
+            | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
+            | Action::HostVarsSaid { .. }
+            | Action::TreesSaid { .. }
+            | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -513,7 +671,7 @@ pub struct Choice {
 impl Worker {
     /// Whether it shares a folder named `alias`, whatever the case.
     pub fn shares(&self, alias: &str) -> bool {
-        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias)) || (self.full && alias == HOME_ALIAS)
+        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias)) || (self.full() && alias == HOME_ALIAS)
     }
 }
 
@@ -531,8 +689,9 @@ pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
     match ask.alias {
         _ if unrun(worker, runner).is_some() => unrun(worker, runner),
-        None if worker.full => None,
-        None => Some("needs a repository".into()),
+        // The home folder is given with all of the machine: to a runner that has it.
+        None | Some(HOME_ALIAS) if worker.access(runner) == Access::Full => None,
+        None | Some(HOME_ALIAS) => Some("needs a repository".into()),
         Some(alias) if !worker.shares(alias) => Some(format!("has no {alias}")),
         Some(_) => None,
     }
@@ -627,6 +786,9 @@ pub struct Listed {
     /// A worker whose user gave agents all of it: a task there may name no folder.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub full_access: bool,
+    /// A worker: what each runner there may do unasked (`ask`, `auto`, `full`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub access: std::collections::BTreeMap<&'static str, Access>,
     /// This Mac: every runner ottospace has, not checked installed; a worker: those it said.
     pub runners: Vec<&'static str>,
     /// Its tasks running: here, an agent; on a worker, a job it has (or may: unanswered).
@@ -701,7 +863,9 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            full: false,
+            access: AccessMap::new(),
+            levels: true,
+            raises: None,
             limits: false,
             host: None,
         }
@@ -737,6 +901,23 @@ mod tests {
     }
 
     #[test]
+    fn a_workers_row_says_its_runners_and_what_they_may_do() {
+        let mut w = worker(1, "atlas", Os::Linux);
+        assert_eq!(w.runners_line().as_deref(), Some("claude · asks first"));
+        w.access.insert(RunnerId::Claude, Access::Auto);
+        assert_eq!(w.runners_line().as_deref(), Some("claude · auto"));
+        w.access.insert(RunnerId::Claude, Access::Full);
+        assert_eq!(w.runners_line().as_deref(), Some("claude · full access"));
+        // Its last word stands while it is away; none said yet, nothing is claimed.
+        w.link = Link::Lost { since: 0 };
+        assert_eq!(w.runners_line().as_deref(), Some("claude · full access"));
+        w.runners.clear();
+        assert_eq!(w.runners_line(), None);
+        w.link = Link::Up;
+        assert!(w.runners_line().is_some_and(|line| line.contains("install Claude Code")));
+    }
+
+    #[test]
     fn a_worker_is_online_busy_reconnecting_then_offline() {
         let mut w = worker(1, "atlas", Os::Windows);
         assert_eq!(w.state(0), State::Online);
@@ -763,9 +944,9 @@ mod tests {
         let lost = Worker { link: Link::Lost { since: 0 }, ..w.clone() };
         assert!(!eligible(&lost, &ask()) && unfit(&lost, &ask()).is_none());
         let codex = Ask { runner: Some(RunnerId::Codex), ..ask() };
-        assert_eq!(unfit(&w, &codex).as_deref(), Some("does not run codex"));
+        assert_eq!(unfit(&w, &codex).as_deref(), Some("has no codex"));
         let claims = Worker { runners: vec![RunnerId::Claude, RunnerId::Codex], ..w.clone() };
-        assert_eq!(unfit(&claims, &codex).as_deref(), Some("does not run codex"), "never confined");
+        assert_eq!(unfit(&claims, &codex), None);
         assert_eq!(unfit(&w, &Ask { alias: Some("web"), ..ask() }).as_deref(), Some("has no web"));
         assert_eq!(unfit(&w, &Ask { alias: None, ..ask() }).as_deref(), Some("needs a repository"));
         let cased = Worker { aliases: vec!["App".into()], ..w.clone() };

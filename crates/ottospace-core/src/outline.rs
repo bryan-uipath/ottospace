@@ -9,6 +9,8 @@ pub struct Part {
     pub name: String,
     /// The line it starts on, from 0: where to go for it.
     pub at: u32,
+    /// That line in its file: `at`, but for a diff's.
+    pub line: u32,
     /// Its first and last line; in a diff from what its first line replaced.
     pub lines: [u32; 2],
     /// Lines added and removed in it, in a diff.
@@ -24,7 +26,7 @@ pub struct Outline(Vec<Part>);
 impl Outline {
     /// `kind` `name`, in `up`, after every part before it in the file: its place.
     pub fn push(&mut self, kind: &'static str, name: String, lines: [u32; 2], up: Option<usize>) -> usize {
-        self.0.push(Part { kind, name, at: lines[0], lines, changed: [0; 2], up });
+        self.0.push(Part { kind, name, at: lines[0], line: lines[0], lines, changed: [0; 2], up });
         self.0.len() - 1
     }
 

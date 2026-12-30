@@ -161,7 +161,7 @@ impl Run {
         let ran = done.len();
         // Asked again of every step before anything read is given: gone meanwhile, none of it is.
         let may = this.update(cx, |this, _| steps.iter().try_for_each(|step| this.step_may(self, step.used())));
-        if let Err(why) = may.unwrap_or_else(|_| Err("ottospace is closing".into())) {
+        if let Err(why) = may.unwrap_or_else(|_| Err("Taloplex is closing".into())) {
             return control::error(&format!("stopped after {ran} of {} steps: {why}", steps.len()));
         }
         let mut captured = json!({ "untrusted": true, "warning": ottospace_core::capture::WARNING, "steps": done });
@@ -226,7 +226,11 @@ impl Run {
                 let listed =
                     this.update(cx, |this, _| this.listed_requests(self.pane, pattern.as_deref(), None, false));
                 let (requests, total) = closing(listed)?.ok_or_else(|| Miss::never(NO_PAGE))?;
-                return Ok(json!({ "total": total, "requests": requests }));
+                let mut listed = json!({ "total": total, "requests": requests });
+                if let Some(why) = closing(this.read_with(cx, |this, _| this.crashed(self.pane)))? {
+                    listed["crashed"] = why.into();
+                }
+                return Ok(listed);
             }
             Step::Click { .. } | Step::Type { .. } | Step::Wait { .. } | Step::Read { .. } => {}
         }
@@ -388,5 +392,5 @@ impl Run {
 }
 
 fn closing<T>(asked: gpui::Result<T>) -> Result<T, Miss> {
-    asked.map_err(|_| Miss::never("ottospace is closing"))
+    asked.map_err(|_| Miss::never("Taloplex is closing"))
 }

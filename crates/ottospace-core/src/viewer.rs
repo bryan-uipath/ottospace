@@ -320,8 +320,8 @@ pub struct Viewer {
     /// A routine's viewer: its file and its notes, a tab each (Tab switches).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine: Option<RoutineTabs>,
-    /// The editor's caret and selection in the file's text (code and text read, no
-    /// diff): in the state `cursor` and `selection`, bytes.
+    /// The editor's caret and selection in the file's text, or a diff's rows (only read:
+    /// `types`): in the state `cursor` and `selection`, bytes.
     #[serde(flatten)]
     pub caret: Option<crate::caret::Caret>,
     /// Its cursors beside that one.
@@ -358,6 +358,9 @@ pub struct Viewer {
     /// The half of a move it opens at (`go` from the other): its line, and whether it left there.
     #[serde(skip)]
     pub(crate) start_move: Option<(u32, bool)>,
+    /// The comment `]n` came from another file for, gone to once read.
+    #[serde(skip)]
+    pub(crate) landing: Option<Landing>,
     /// The row that stays where it is as they fold or open, if not `here`.
     #[serde(skip)]
     pub(crate) hold: Option<u32>,
@@ -367,9 +370,22 @@ pub struct Viewer {
     /// `z` typed where vim's keys are not: `a`, `M` or `R` folds.
     #[serde(skip)]
     pub(crate) fold: bool,
+    /// The row a diff's caret is on, kept while its rows are read again.
+    #[serde(skip)]
+    pub(crate) on: Option<u32>,
+    /// The row a jump takes a diff's caret to (`settle_diff_carets`).
+    #[serde(skip)]
+    pub(crate) goes: Option<u32>,
+    /// A diff's `select` as the last step left it.
+    #[serde(skip)]
+    pub(crate) picked: Option<[u32; 2]>,
     /// The comment just kept here: once its inset is laid out, the view moves to show its words.
     #[serde(skip)]
     pub(crate) reveal: Option<u32>,
+    /// How far down it was, 0 to 1, as Edit or Preview turned it, gone to once laid out; and where that
+    /// put its caret: moved since, it stays.
+    #[serde(skip)]
+    pub(crate) turned: Option<(f32, usize)>,
 }
 
 fn thread<S: serde::Serializer>(thread: &Option<(u32, usize)>, s: S) -> Result<S::Ok, S::Error> {
@@ -433,24 +449,35 @@ pub(crate) fn turn(folded: &mut BTreeSet<usize>, n: usize) {
     }
 }
 
-impl Viewer {
-    pub fn new(path: &str, top: u32, opener: Option<PaneId>) -> Self {
-        Viewer { shows: shows(path), top, opener, ..Viewer::default() }
-    }
+/// A comment to go to: again as its rows change or its viewer's text comes, until the user's next act
+/// or the next read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Landing {
+    pub comment: u32,
+    /// Asked for by the act now done: that one does not end it.
+    pub asked: bool,
+    /// Its rows, and whether the text was there, when last gone to.
+    pub at: Option<([u32; 2], bool)>,
+}
 
-    /// A diff view of `path`'s change (`review`), since the last commit or from `base`: its
-    /// source, never markdown drawn.
-    pub fn diff(path: &str, opener: Option<PaneId>, base: Option<crate::review::Base>) -> Self {
+impl Viewer {
+    /// A view of `path`, to type into: a markdown file's source, which Preview draws.
+    pub fn new(path: &str, top: u32, opener: Option<PaneId>) -> Self {
         let shows = match shows(path) {
             Shows::Markdown => Shows::Code,
             other => other,
         };
-        Viewer { shows, opener, diff: true, base, ..Viewer::default() }
+        Viewer { shows, top, opener, ..Viewer::default() }
+    }
+
+    /// A diff view of `path`'s change (`review`), since the last commit or from `base`.
+    pub fn diff(path: &str, opener: Option<PaneId>, base: Option<crate::review::Base>) -> Self {
+        Viewer { diff: true, base, ..Viewer::new(path, 0, opener) }
     }
 
     /// The page of a review's brief: drawn markdown, of no file.
-    pub fn brief(opener: PaneId, base: crate::review::Base) -> Self {
-        Viewer { shows: Shows::Markdown, opener: Some(opener), base: Some(base), ..Viewer::default() }
+    pub fn brief(opener: Option<PaneId>, base: crate::review::Base) -> Self {
+        Viewer { shows: Shows::Markdown, opener, base: Some(base), ..Viewer::default() }
     }
 
     /// Whether it shows a review's brief: its pane's path is no file's.
@@ -579,12 +606,9 @@ impl Viewer {
         self.select.map(|[a, b]| [a.min(b), a.max(b)])
     }
 
-    /// A new view of `path` at `at`: a markdown file shows its source, so the lines can be marked.
+    /// A new view of `path` at `at`.
     pub fn at(path: &str, at: Option<Lines>, opener: Option<PaneId>) -> Self {
         let mut view = Viewer::new(path, 0, opener);
-        if at.is_some() && view.shows == Shows::Markdown {
-            view.shows = Shows::Code;
-        }
         view.mark(at);
         view
     }
@@ -596,16 +620,41 @@ impl Viewer {
     }
 
     /// The rows `c` comments on with none selected: the change gone to, or the row gone to when the page
-    /// does not hold it.
+    /// does not hold it; else a diff's caret's.
     pub(crate) fn change_rows(&self) -> Option<[u32; 2]> {
-        let at = self.change_shown()?;
+        let Some(at) = self.change_shown() else {
+            return self.on.filter(|_| self.diff && self.caret.is_some()).map(|row| [row, row]);
+        };
         let change = self.changes().into_iter().find(|[first, last]| (*first..=*last).contains(&at))?;
         Some(if change[1] - change[0] < self.page { change } else { [at, at] })
     }
 
-    /// The row a diff's keys start from: the change gone to, else the first on show.
+    /// Drawn markdown: its source's text, if read before, is kept with no caret in it.
+    pub(crate) fn drawn(&self) -> bool {
+        self.shows == Shows::Markdown
+    }
+
+    /// The text at its caret can be typed in: a diff's is only read.
+    pub fn types(&self) -> bool {
+        self.caret.is_some() && !self.diff
+    }
+
+    /// Vim waits for the rest of a command, or a search is typed.
+    pub(crate) fn vim_waits(&self) -> bool {
+        self.vim.as_ref().is_some_and(|vim| vim.pending().is_some() || vim.search().is_some())
+    }
+
+    /// The row a diff's caret is on, while on show.
+    pub(crate) fn caret_shown(&self) -> Option<u32> {
+        let on_show = |row: &u32| {
+            self.page == 0 || (self.top..=self.top.saturating_add(self.page)).contains(&self.insets.shown(*row))
+        };
+        self.on.filter(|_| self.diff && self.caret.is_some()).filter(on_show)
+    }
+
+    /// The row a diff's keys start from: the change gone to, else its caret's on show, else the first.
     pub(crate) fn here(&self) -> u32 {
-        self.change_shown().unwrap_or(self.insets.row(self.top))
+        self.change_shown().or(self.caret_shown()).unwrap_or(self.insets.row(self.top))
     }
 
     /// `at` marked and put in view, `CONTEXT` lines below the top, fewer when the lines would not
@@ -645,10 +694,26 @@ impl Viewer {
 
     /// `insets` in place of its own: what is at the top stays there.
     pub(crate) fn reopen(&mut self, insets: Insets) {
-        self.most = self.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(self.insets.rows()));
+        let (more, less) = (insets.rows() + self.insets.less(), self.insets.rows() + insets.less());
+        self.most = self.most.map(|most| most.saturating_add(more).saturating_sub(less));
         self.top = self.insets.moved(self.top, &insets);
         self.top = self.most.map_or(self.top, |most| self.top.min(most));
         self.insets = insets;
+    }
+
+    /// `wraps` in place of its own. Within a wrapped line, the text at the top stays there, not the row's
+    /// number.
+    pub(crate) fn rewrap(&mut self, wraps: Vec<crate::wraps::Wrap>) {
+        let within = match self.insets.at(self.top) {
+            crate::insets::Shown::Wrap { line, slice } => Some((line, self.wraps.start(line as usize, slice + 1))),
+            _ => None,
+        };
+        self.wraps = crate::wraps::Wraps::new(wraps);
+        self.reopen(self.insets.clone().wrapping(self.wraps.rows()));
+        if let Some((line, from)) = within {
+            let top = self.insets.shown(line).saturating_add(self.wraps.row(line as usize, from));
+            self.top = self.most.map_or(top, |most| top.min(most));
+        }
     }
 
     /// `H`, `M` or `L`: the line there, `count` lines in from the edge (`3H`), clear of the edges as
@@ -711,7 +776,7 @@ impl Viewer {
 
     /// At the change that starts at `row`: marked, and led to (`lead`). What was selected is left.
     pub(crate) fn change_at(&mut self, row: u32) -> Option<u32> {
-        (self.change, self.past) = (Some(row), None);
+        (self.change, self.past, self.goes) = (Some(row), None, Some(row));
         (self.select, self.thread) = (None, None);
         self.lead(row)
     }
@@ -910,7 +975,7 @@ mod tests {
             (shows("/a/Makefile"), shows("/a/x.pyi"), shows("/a/x.kts")),
             (Shows::Code, Shows::Code, Shows::Code)
         );
-        assert_eq!(shows("/a/README.md"), Shows::Markdown, "a markdown file is drawn");
+        assert_eq!(shows("/a/README.md"), Shows::Markdown, "a markdown file has a Preview");
     }
 
     #[test]
@@ -959,11 +1024,8 @@ mod tests {
         let view = Viewer::at("/a/x.rs", Lines::new(40, 42), None);
         assert_eq!((view.top, view.marked, view.shows), (36, Lines::new(40, 42), Shows::Code));
         assert_eq!(Viewer::at("/a/x.rs", Lines::new(2, 2), None).top, 0, "near the top: from the top");
-        // Markdown opened at a line shows its source; without one, drawn.
-        assert_eq!(
-            (Viewer::at("/a/x.md", Lines::new(1, 1), None).shows, Viewer::at("/a/x.md", None, None).shows),
-            (Shows::Code, Shows::Markdown)
-        );
+        // Markdown opens as its source.
+        assert_eq!(Viewer::at("/a/x.md", None, None).shows, Shows::Code);
         // Read: past the end is the last line, an empty file has none.
         let mut view = Viewer { read: Read::Shown { lines: 10 }, most: Some(4), ..Viewer::default() };
         view.mark(Lines::new(30, 30));

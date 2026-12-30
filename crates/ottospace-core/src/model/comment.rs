@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeMap;
 
-use super::{Action, Effect, Model};
+use super::web::Page;
+use super::{Action, Effect, Kind, Model, PaneId};
+use crate::applets::Spot;
 use crate::ax::{Frame, Node};
 use crate::ax_mode::Family;
 use crate::block::Pick;
@@ -17,10 +19,12 @@ use crate::talk::Subject;
 /// Why the composer's 💬 starts nothing: its picture is the comment, and pictures are not kept.
 pub const NO_PICTURES: &str = "Pictures are off (\"capture\": {\"keep_images\": false}): a comment needs one";
 
+/// Why a take joins no task.
+const FULL: &str = "The new task has all the captures it takes: send it, or take one out";
 /// Why a client's comment action is refused: it would see or take what is on the user's screen.
 pub const USERS_ALONE: &str = "only the user comments: starts, points, sizes, takes or ends one";
 /// Why a client's tree is refused: only ottospace reads a window's tree.
-pub const SHELLS_ALONE: &str = "only ottospace reads the tree of the window under the pointer";
+pub const SHELLS_ALONE: &str = "only Taloplex reads the tree of the window under the pointer";
 
 /// How far the pointer goes with the button down, across or down, before it draws a box: less is a click.
 const DRAG_FROM: f64 = 6.;
@@ -48,6 +52,9 @@ pub struct ScreenWindow {
     /// tree changes as it is drawn), another's when the shell says it is due.
     #[serde(default)]
     pub live: bool,
+    /// ottospace's own: its tree is what it drew, so what the tree calls a pane is one.
+    #[serde(default)]
+    pub own: bool,
 }
 
 /// The block outlined, for the state and the overlay: where and what, never its text.
@@ -97,9 +104,15 @@ pub struct Comment {
     pub(crate) word: String,
     #[serde(skip)]
     pub(crate) images: bool,
+    /// Started in the new-task box: the take is its pill, whatever it is of.
+    #[serde(skip)]
+    boxed: bool,
     /// Started by a conversation's 💬: the take joins its draft, not the new-task box.
     #[serde(skip)]
     chat: Option<Subject>,
+    /// Started by Design's line (its id): the take is what its next comment is about.
+    #[serde(skip)]
+    pub design: Option<u64>,
     /// Each app whose window the pointer went over (not one the rules ignore), by process: its
     /// name, bundle and family. Each is a reason for its accessibility mode while the mode lasts.
     #[serde(skip)]
@@ -172,12 +185,12 @@ impl Model {
             }
             Action::CommentPictured { chat, image } => self.comment_pictured(&chat, image, effects),
             Action::CommentStart { draft, word, images, chat: false } => {
-                // A ✎ round marks the box's draft; a full one takes no more.
-                let full = self.capture.as_ref().is_some_and(|bar| bar.materials.len() >= MAX_MATERIALS);
-                if self.comment.is_some() || self.pen_marking() || full {
+                // A ✎ round marks the box's draft.
+                if self.comment.is_some() || self.pen_marking() {
                     return;
                 }
-                self.comment = Some(Comment { draft, word, images, ..Comment::default() });
+                self.comment =
+                    Some(Comment { draft, word, images, boxed: self.compose.is_some(), ..Comment::default() });
                 effects.push(Effect::CommentOverlay { on: true });
             }
             Action::CommentPoint { at, window } => {
@@ -192,6 +205,8 @@ impl Model {
                     }
                 }
                 comment.point = Some(at);
+                // Design's is of ottospace's own window: no other is read, whatever `capture.ax` says.
+                let window = window.filter(|w| w.own || comment.design.is_none());
                 // A window moved, or no longer ignored, is read again: its tree's frames are of where it was.
                 let key = |w: &ScreenWindow| (w.id, w.frame, w.ignored);
                 if comment.under.as_ref().map(key) != window.as_ref().map(key) {
@@ -242,13 +257,28 @@ impl Model {
                 comment.outline_again();
             }
             Action::CommentTake => self.comment_take(effects),
-            Action::CommentEnd if self.comment.take().is_some() => effects.push(Effect::CommentOverlay { on: false }),
+            Action::CommentEnd => {
+                let Some(comment) = self.comment.take() else { return };
+                effects.push(Effect::CommentOverlay { on: false });
+                if let Some(id) = comment.design {
+                    self.design_pointed(id, None, effects);
+                }
+            }
             _ => {}
         }
     }
 
+    /// The 💬 of Design `id`'s line: the mode, its take for that line.
+    pub(super) fn comment_design(&mut self, id: u64, effects: &mut Vec<Effect>) {
+        if self.comment.is_none() && self.curtain.is_none() {
+            self.comment = Some(Comment { design: Some(id), ..Comment::default() });
+            effects.push(Effect::CommentOverlay { on: true });
+        }
+    }
+
     /// The click, or a drag's end: the block or box outlined goes into the new-task box as a pill, or a conversation's
-    /// draft as a picture with its note, and the mode ends.
+    /// draft as a picture with its note, or is what Design's next comment is about (on an app, it opens in Design), and the
+    /// mode ends.
     fn comment_take(&mut self, effects: &mut Vec<Effect>) {
         let Some(comment) = self.comment.take_if(|c| c.outline.is_some()) else {
             // A box too thin, or on no window: the drag is over, the mode goes on.
@@ -259,9 +289,29 @@ impl Model {
             return;
         };
         effects.push(Effect::CommentOverlay { on: false });
+        if let Some(id) = comment.design {
+            let pane = self.design.as_ref().map(|design| design.pane);
+            let point = comment.point.filter(|_| comment.drawn.is_none());
+            let own = comment.under.as_ref().is_some_and(|under| under.own);
+            let spot = pane.zip(comment.outline).zip(comment.tree).filter(|_| own);
+            let spot = spot.and_then(|((pane, block), (root, _))| Spot::of(&root, pane, &block, point));
+            return self.design_pointed(id, Some(spot), effects);
+        }
+        // On an app of the user's: a change to it, said in its own pane. From a box or a conversation: theirs.
+        if comment.chat.is_none()
+            && !comment.boxed
+            && let Some((pane, spot)) = self.app_pointed(&comment)
+        {
+            return self.design_from(pane, spot, effects);
+        }
         // A conversation's: only while its draft still takes one more image (it may have gone or filled).
         if let Some(why) = comment.chat.as_ref().and_then(|chat| self.chat_room(chat).err()) {
             return effects.push(Effect::Notice { text: why.into() });
+        }
+        // A full draft takes no more; an app's comment, above, is none of its.
+        let full = self.capture.as_ref().is_some_and(|bar| bar.materials.len() >= MAX_MATERIALS);
+        if comment.chat.is_none() && full {
+            return effects.push(Effect::Notice { text: FULL.into() });
         }
         // The box comes forward: what lies over the workspace gives way, as for the capture key.
         if comment.chat.is_none() {
@@ -273,8 +323,8 @@ impl Model {
         let truncated = truncated || comment.refining;
         let (window, size) = (under.id, [under.frame.w, under.frame.h]);
         let guess = match &under.source {
-            Source::App { title, .. } => self.repo_in_title(title),
-            Source::Terminal { .. } => None,
+            Source::App { title, .. } if !under.own => self.repo_in_title(title),
+            _ => None,
         };
         let taken = crate::capture_model::BlockTaken { under, root, truncated, block: outline.frame };
         let Some(chat) = comment.chat else {
@@ -282,8 +332,9 @@ impl Model {
             // The window's title names a listed repository (a GitHub tab's `UiPath/app`): the box's
             // repository, unless one is chosen already.
             let chosen = self.compose_draft().is_none_or(|draft| draft.repo.is_some()) || self.compose_picked.no_repo;
-            // Only a box that shows its repository: a new agent's has none to see or clear.
-            if !chosen && self.compose_agent.is_none() && guess.is_some() && self.compose_picked.repo != guess {
+            // Only a box that shows its repository: a new agent's has none, a new app's says where it is written.
+            let shows = self.compose_agent.is_none() && !self.compose_applet;
+            if !chosen && shows && guess.is_some() && self.compose_picked.repo != guess {
                 // Paths read for the line were of the old place: read again there, as a pick does.
                 self.compose_picked.repo = guess;
                 (self.known.paths, self.known_line) = (Vec::new(), None);
@@ -298,6 +349,30 @@ impl Model {
             chat.commenting += 1;
         }
         effects.push(Effect::CommentPicture { chat, window, size, rect, note });
+    }
+
+    /// The app's pane `comment` takes, and the part of its page: none where the page named none (not loaded).
+    fn app_pointed(&self, comment: &Comment) -> Option<(PaneId, Option<Spot>)> {
+        // What lies over the workspace is what was pointed at, not the app under it.
+        let over = self.keys || self.picker.is_some() || self.palette.is_some() || self.quick_look.is_some();
+        comment.under.as_ref().filter(|under| under.own && self.applets.on && !over)?;
+        let (block, (root, _)) = (comment.outline.as_ref()?, comment.tree.as_ref()?);
+        // A box drawn is where its drag began.
+        let at = comment.point?;
+        let chain = crate::block::nodes(root, &crate::block::chain_at(root, at)?)?;
+        // A page's own parts have an identifier, and its words: they name no pane and no control.
+        let mut said = chain.iter().filter(|node| node.identifier.is_none());
+        let of = |node: &Node| node.description.as_ref()?.strip_prefix("pane ")?.parse::<PaneId>().ok();
+        let (pane, shown) = said.find_map(|node| Some((of(node)?, node.frame?)))?;
+        // A control over it is ottospace's; the pane's own is it. A box over its edge is of more than the app.
+        let own = format!("control pane:{pane}");
+        let control = said.filter_map(|node| node.description.as_ref()).any(|d| d.starts_with("control ") && *d != own);
+        if control || !shown.holds(&block.frame) {
+            return None;
+        }
+        let app = matches!(self.pane(pane)?.kind, Kind::Page { page: Page::App { .. } });
+        let point = comment.point.filter(|_| comment.drawn.is_none());
+        app.then(|| (pane, Spot::of(root, pane, block, point)))
     }
 
     /// A comment's picture, kept by the shell: it joins `chat`'s draft if that still takes it; else
@@ -374,6 +449,7 @@ mod tests {
             ignored,
             family: Family::AppKit,
             live: false,
+            own: false,
         }
     }
 

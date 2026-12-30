@@ -1,0 +1,51 @@
+# The side rail's list of worktrees and repositories (`side_rail` flag), an agent at work in one of three worktrees: in
+# the files' place, opened by the checkout's name (`list`), and one picked (`picked`). All made up.
+{"env": {"OTTOSPACE_FEATURES": "side_rail"}}
+{"tree": "repos/app", "files": 60}
+{"commit": "repos/app"}
+{"tree": "repos/web", "files": 60}
+{"commit": "repos/web"}
+{"write": "repos/app/.git/worktrees/app-parser/HEAD", "text": "ref: refs/heads/none\n"}
+{"write": "repos/app/.git/worktrees/app-parser/commondir", "text": "../..\n"}
+{"write": "repos/app/.git/worktrees/app-parser/gitdir", "text": "{ROOT}/repos/app-parser/.git\n"}
+{"write": "repos/app-parser/.git", "text": "gitdir: {ROOT}/repos/app/.git/worktrees/app-parser\n"}
+{"commit": "repos/app-parser", "branch": "tidy-the-parser", "from": "main"}
+{"write": "repos/app-parser/m1/part1/seats.rs", "text": "// made up, new\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
+{"write": "repos/app-parser/m0/part0/f0.rs", "text": "// made up, changed\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
+{"commit": "repos/app-parser"}
+{"write": "repos/app/.git/worktrees/app-sync/HEAD", "text": "ref: refs/heads/none\n"}
+{"write": "repos/app/.git/worktrees/app-sync/commondir", "text": "../..\n"}
+{"write": "repos/app/.git/worktrees/app-sync/gitdir", "text": "{ROOT}/repos/app-sync/.git\n"}
+{"write": "repos/app-sync/.git", "text": "gitdir: {ROOT}/repos/app/.git/worktrees/app-sync\n"}
+{"commit": "repos/app-sync", "branch": "faster-sync", "from": "main"}
+{"write": "repos/app-sync/m1/part1/seats.rs", "text": "// made up, new\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
+{"write": "repos/app-sync/m0/part0/f0.rs", "text": "// made up, changed\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
+{"commit": "repos/app-sync"}
+{"write": "repos/app/.git/worktrees/app-login/HEAD", "text": "ref: refs/heads/none\n"}
+{"write": "repos/app/.git/worktrees/app-login/commondir", "text": "../..\n"}
+{"write": "repos/app/.git/worktrees/app-login/gitdir", "text": "{ROOT}/repos/app-login/.git\n"}
+{"write": "repos/app-login/.git", "text": "gitdir: {ROOT}/repos/app/.git/worktrees/app-login\n"}
+{"commit": "repos/app-login", "branch": "new-login", "from": "main"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/web"}
+{"until": "repos_bar.0"}
+{"cmd": "task_new", "line": "Tidy the parser >app-parser"}
+{"cmd": "task_set_state", "id": 1, "state": "needs_you"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/web"}
+{"cmd": "displays_set", "displays": [{"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2}, {"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1}], "main": "built-in"}
+{"until": "side_rail.side", "is": "right"}
+{"cmd": "side_rail", "at": [3519, 500], "now": 1000}
+{"cmd": "side_rail", "at": [3519, 500], "now": 1200}
+{"until": "side_rail.out", "is": true}
+{"settle": 500}
+{"click": "side-rail:code"}
+{"until": "city.picture"}
+{"settle": 2500}
+{"click": "side-rail:places"}
+{"until": "rail_review.places.1.lines"}
+{"settle": 1200}
+{"shot": "list"}
+{"click": "side-rail:place-1"}
+{"until": "rail_review.kept", "is": false}
+{"settle": 3000}
+{"shot": "picked"}

@@ -1,0 +1,12 @@
+{"env":{"OTTOSPACE_FEATURES":"network_usage","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":23,\"gpu\":8,\"memory\":61,\"disk\":[412000000000,994000000000],\"network\":[1240000,300000]}"}}
+# The network's rates (made up) after the Mac's load (`network_usage`), and its hover: under Network the
+# terminal moving the most (made up: one perl sending another about 1 MB/s on this Mac).
+{"cmd":"split"}
+{"cmd":"wait","pane":1,"pattern":"\\$"}
+{"cmd":"type","pane":1,"text":"clear; perl -MIO::Socket::INET -e 'alarm 60; $l = IO::Socket::INET->new(Listen => 1, LocalAddr => \"127.0.0.1\"); if (!fork) { $c = $l->accept; 1 while sysread $c, $x, 65536; exit } $s = IO::Socket::INET->new(PeerAddr => \"127.0.0.1\", PeerPort => $l->sockport); while (1) { syswrite $s, \"a\" x 50000; select undef, undef, undef, 0.05 }'\r"}
+{"settle":6000}
+{"shot":"bar"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"hover":{"rect":"status_bar.usage.rect"},"at":[0.6,0.5]}
+{"settle":1500}
+{"shot":"hover"}

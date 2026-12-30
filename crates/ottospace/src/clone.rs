@@ -15,8 +15,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
-use ottospace_core::clone::{Dialog, Failure, Provider, Remote, STAGING, after_gh};
+use ottospace_core::clone::{Dialog, Failure, Provider, Remote, STAGING, Standing, after_gh, last_line};
+use ottospace_core::hosts::Gh;
 use ottospace_core::keys::FilterKey;
+use ottospace_core::repos::Repo;
 use ottospace_core::{Action, Origin, theme};
 
 use crate::look::rgb;
@@ -31,8 +33,16 @@ const MOST_SAID: usize = 4096;
 
 /// What a clone says: its last line, or its end (the folder it made, or why not).
 pub enum News {
-    Line { id: u64, line: String },
-    Done { id: u64, result: Result<String, Failure> },
+    Line {
+        id: u64,
+        line: String,
+    },
+    Done {
+        id: u64,
+        result: Result<String, Failure>,
+    },
+    /// This Mac's repositories on GitHub, for a machine's list.
+    Offers(Vec<Remote>),
 }
 
 /// What a provider runs to clone a repository: a second provider (GitLab, a plain URL) is a
@@ -68,10 +78,29 @@ pub struct Cloner {
     stops: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
 }
 
+/// Where the checkout at `path` comes from, on GitHub.
+pub(crate) fn origin_of(path: &str) -> Option<Remote> {
+    // A linked worktree's is its main repository's.
+    let main = crate::repos::repository_of(Path::new(path))?;
+    let config = crate::repos::small_text(&main.join(".git/config"), 64 * 1024)?;
+    ottospace_core::clone::parse(ottospace_core::prs::origin(&config)?)
+}
+
 impl Cloner {
     pub fn new() -> Self {
         let (news_in, news) = channel();
         Self { news_in, news, stops: Arc::default() }
+    }
+
+    /// Reads where each listed repository comes from; those on GitHub are offered for a machine. Listed
+    /// anew: the model's list may be older while no view shows it.
+    pub fn offer(&self) {
+        let news = self.news_in.clone();
+        std::thread::spawn(move || {
+            let origin = |repo: Repo| origin_of(&repo.path);
+            let _ = news.send(News::Offers(crate::repos::scan().into_iter().filter_map(origin).collect()));
+            ottospace_mac::wake::post();
+        });
     }
 
     /// Starts clone `id` of `remote` into `staging`, then `dest`, on a thread of its own.
@@ -258,7 +287,7 @@ fn clone(
         }
         if shown.elapsed() >= LINE_EVERY {
             shown = Instant::now();
-            let last = said.lock().ok().and_then(|said| last_line(&said));
+            let last = said.lock().ok().and_then(|said| last_line(&said).map(str::to_string));
             if let Some(last) = last {
                 line(last);
                 ottospace_mac::wake::post();
@@ -270,11 +299,6 @@ fn clone(
     if status.success() { Ok(()) } else { Err(Failure::Said(said)) }
 }
 
-/// The last line git or gh wrote, by `\r` or `\n`.
-fn last_line(said: &str) -> Option<String> {
-    said.split(['\r', '\n']).map(str::trim).rfind(|line| !line.is_empty()).map(str::to_string)
-}
-
 impl Workspace {
     /// News of the clones, to the core as the shell's: a made one is read and listed as Local's
     /// add is (`change_repos`).
@@ -282,6 +306,9 @@ impl Workspace {
         let news: Vec<News> = self.cloner.news.try_iter().collect();
         for news in news {
             match news {
+                News::Offers(remotes) => {
+                    drop(self.dispatch(Action::HostOffers { remotes }, Origin::System, window, cx))
+                }
                 News::Line { id, line } => {
                     drop(self.dispatch(Action::CloneProgress { id, line }, Origin::System, window, cx))
                 }
@@ -311,10 +338,26 @@ impl Workspace {
     /// The dialog: the line, the repository it names, where it goes in full, what it says, and
     /// gh's last line while it clones. A click outside hides it; a clone on its way goes on.
     pub(crate) fn render_clone(&self, dialog: &Dialog, cx: &mut Context<Self>) -> impl IntoElement {
+        // The row the keys are on comes into view when it or the line changes.
+        thread_local!(static SHOWN: std::cell::RefCell<Option<(String, usize)>> = const { std::cell::RefCell::new(None) });
+        let now = Some((dialog.query.text().to_string(), dialog.selected));
+        if SHOWN.replace(now.clone()) != now {
+            match dialog.selected {
+                0 => self.bars.step("clone", ottospace_core::scrollbar::Step::Top),
+                at => self.bars.scroll_to_item("clone", at),
+            }
+        }
         let mut rows = Vec::new();
-        for (i, remote) in dialog.rows().into_iter().enumerate() {
+        for (i, (remote, standing)) in self.model.clone_rows().into_iter().enumerate() {
+            let (mark, color) = match standing {
+                Standing::New => ("", theme::MUTED),
+                Standing::Waiting => ("next · ↵ takes it off", theme::MUTED),
+                Standing::Cloning => ("◌ cloning…", theme::TEXT),
+                Standing::There => ("✓ already there", theme::MUTED),
+            };
             let row = dialog::filter_row(("clone", i), i == dialog.selected)
                 .child(crate::cut_text(remote.slug()).flex_1())
+                .child(div().flex_none().text_xs().text_color(rgb(color)).child(mark))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.dispatch(Action::CloneChoose { index: Some(i) }, this.input, window, cx);
                 }));
@@ -322,17 +365,20 @@ impl Workspace {
         }
         let header = div()
             .h(px(40.))
-            .child(div().flex_none().text_xs().text_color(rgb(theme::COMMAND)).child("Clone"))
+            .child(div().flex_none().text_xs().text_color(rgb(theme::COMMAND)).child(match dialog.on {
+                Some(_) => "Add repo",
+                None => "Clone",
+            }))
             .child(self.render_field("owner/name, or a GitHub link", cx));
         let panel = dialog::floating(560.).max_w_full().max_h(px(440.));
         let panel = self.list_panel(panel, header, "clone", rows, "Paste owner/name, or a GitHub link");
         let line = |text: String, color: theme::Token| div().px_3().py_1().text_xs().text_color(rgb(color)).child(text);
         let job = self.model.cloning.as_ref();
         let on = dialog.on.as_ref();
-        let name = on.and_then(|on| self.model.hosts.find(on)).map(|host| &host.name);
+        let name = on.and_then(|on| self.model.host_known(on)).map(|host| host.name);
         let job = job.filter(|_| on.is_none());
         let dest = match (self.model.clone_destination(), self.model.repo_dirs.clone.is_some()) {
-            _ if on.is_some() => Some(format!("Clones on {}", name.map_or("that machine", |name| name))),
+            _ if on.is_some() => Some(format!("Clones on {}", name.as_deref().unwrap_or("that machine"))),
             (Some(dest), _) => Some(format!("Clones into {dest}")),
             (None, false) => Some(ottospace_core::clone::NO_DIR.to_string()),
             _ => None,
@@ -342,10 +388,18 @@ impl Workspace {
             line(format!("◌ Cloning {} · {said}", job.remote.slug()), theme::TEXT)
         });
         let said = dialog.said.clone().map(|said| line(said, theme::ERROR));
-        let hint =
-            if job.is_some() { "esc stops the clone · click outside hides it" } else { "↵ clone · esc close" };
+        // Said before a private one is refused there.
+        let signed = on.and_then(|on| self.model.hosts.signed.get(on)).and_then(|signed| signed.github);
+        let private = (signed == Some(Gh::Out))
+            .then_some("Private repositories need GitHub signed in there first: Sign in to GitHub… on its row");
+        let hint = match (on, job) {
+            (Some(_), _) => "↵ clone there, after any on its way · esc close",
+            (None, Some(_)) => "esc stops the clone · click outside hides it",
+            (None, None) => "↵ clone · esc close",
+        };
         let panel = panel
             .children(dest.filter(|_| job.is_none()).map(|dest| line(dest, theme::MUTED)))
+            .children(private.map(|text| line(text.into(), theme::MUTED)))
             .children(busy)
             .children(said)
             .child(dialog::hint(hint));
@@ -362,9 +416,10 @@ impl Workspace {
     /// never in an ordinary reply.
     pub(crate) fn clone_json(&self) -> serde_json::Value {
         let dialog = self.model.clone.as_ref().map(|dialog| {
-            let rows: Vec<String> = dialog.rows().iter().map(Remote::slug).collect();
+            let rows = self.model.clone_rows().into_iter().map(|(remote, standing)| (remote.slug(), standing));
+            let (rows, standing): (Vec<_>, Vec<_>) = rows.unzip();
             serde_json::json!({
-                "rows": rows, "selected": dialog.selected, "destination": self.model.clone_destination(),
+                "rows": rows, "standing": standing, "selected": dialog.selected, "destination": self.model.clone_destination(),
                 "said": dialog.said,
             })
         });
@@ -512,14 +567,5 @@ mod tests {
         std::fs::remove_file(&staging).unwrap();
         std::fs::create_dir_all(staging.join(".git")).unwrap();
         assert!(crate::repos::found_in(&code).is_empty());
-    }
-
-    #[test]
-    fn the_last_line_is_gits_progress_or_its_last_message() {
-        assert_eq!(
-            last_line("Cloning into 'x'...\nReceiving objects:  10%\rReceiving objects:  42%\r").unwrap(),
-            "Receiving objects:  42%"
-        );
-        assert_eq!(last_line("\n\r \n"), None);
     }
 }
