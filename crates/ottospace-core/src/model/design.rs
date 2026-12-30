@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::web::Page;
 use super::{Confirm, Effect, Kind, Model, PaneId};
 use crate::agents;
-use crate::applets::{self, App, BUILDER, MAX_APPS, Make, Spot, Start};
+use crate::applets::{App, BUILDER, MAX_APPS, Make, Spot, Start};
 use crate::edit::Field;
 use crate::marks::MarkInput;
 
@@ -689,7 +689,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::applets::App;
+    use crate::applets::{self, App};
     use crate::edit::Edit;
     use crate::features::Feature;
     use crate::model::{Action, Origin, Section};
