@@ -20,7 +20,7 @@ use crate::inspect::{self, Inspector};
 use crate::key_use::{self, Binding, KeyUse};
 use crate::keys::Mods;
 use crate::layout::{Axis, Dir, Node, Rect, Zone};
-use crate::list::ListRow;
+use crate::list::{ListGroup, ListRow};
 use crate::listen::{self, Listening};
 use crate::marks::{self, Extra, MarkId, MarkInput, MarkOf, MarkRef, Marks, Need};
 use crate::progress;
@@ -3846,6 +3846,10 @@ pub enum Action {
     RoutineGroupFold {
         repo: Option<String>,
     },
+    /// Fold a group of Agents, Apps or Factories under its heading, or unfold it.
+    GroupFold {
+        group: crate::list::ListGroup,
+    },
     /// Fold a Skills scope (the workspace's, or the global one) under its heading, or unfold it.
     SkillGroupFold {
         scope: crate::skills::Scope,
@@ -4957,6 +4961,7 @@ impl Action {
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
             | Action::SkillGroupFold { .. }
+            | Action::GroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
             | Action::TodoTick { .. }
@@ -5495,6 +5500,8 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
+            // One's end is heard with the flag off too.
+            Action::ConfigTs(config_ts::Step::Called { .. }) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
@@ -5701,6 +5708,7 @@ impl Action {
             | Action::Unfilled { .. } => None,
             Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
+            | Action::GroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
             | Action::TodoTick { .. }
@@ -6556,6 +6564,17 @@ pub enum Effect {
     /// Run the text kept, of `hash`, for what it registers (`config_ts::Step::Ran`).
     ConfigTsRun {
         hash: String,
+    },
+    /// Run its command `title`, as the user chose it (`config_ts::Step::Called`).
+    ConfigTsCall {
+        hash: String,
+        title: String,
+    },
+    /// `config.ts`, or a command of it, failed: its card, whose words the state never has (`notice::CONFIG_TS`).
+    /// `title`: the command's, none for the file.
+    ConfigTsFailed {
+        title: Option<String>,
+        text: String,
     },
     /// The user turned a language server on in `repo`: write it in the settings' `language_repos`.
     SaveLanguageRepo {
@@ -7670,6 +7689,10 @@ pub struct Model {
     pub(crate) language: language::Language,
     #[serde(skip)]
     pub(crate) config_ts: config_ts::ConfigTs,
+    /// Its commands that run now, by title: once at a time, whatever becomes of the file or the flag.
+    /// Never in the state: they are the user's words.
+    #[serde(skip)]
+    config_ts_calls: Vec<String>,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -7777,6 +7800,9 @@ pub struct Model {
     /// `layout.json`; each row says it (`Persona::folded`).
     #[serde(skip)]
     pub agents_folded: Vec<String>,
+    /// The groups folded under their headings (`GroupFold`).
+    #[serde(skip)]
+    groups_folded: Vec<ListGroup>,
     /// Each agent's colour the user picked, by its row's key (`agent_colors`; `Persona::colour`).
     #[serde(skip)]
     pub agent_colours: std::collections::BTreeMap<String, u8>,
@@ -8685,6 +8711,7 @@ impl Default for Model {
             side_rail: side_rail::SideRail::default(),
             language: language::Language::default(),
             config_ts: Default::default(),
+            config_ts_calls: Vec::new(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -8708,6 +8735,7 @@ impl Default for Model {
             repo_dirs: repos::RepoDirs::default(),
             repos_folded: Vec::new(),
             agents_folded: Vec::new(),
+            groups_folded: Vec::new(),
             agent_colours: Default::default(),
             repos_open: Vec::new(),
             repos_held: Vec::new(),
@@ -12546,6 +12574,18 @@ impl Model {
                     self.list_back(selected);
                 }
             }
+            Action::GroupFold { group } => {
+                let selected = self.list_row();
+                match self.groups_folded.iter().position(|folded| *folded == group) {
+                    Some(at) => drop(self.groups_folded.remove(at)),
+                    None => self.groups_folded.push(group.clone()),
+                }
+                // On its row still, else on the heading that folded it.
+                if selected.is_some() {
+                    self.list_back(Some(ListRow::Group(group)));
+                    self.list_back(selected);
+                }
+            }
             Action::SkillGroupFold { scope } => {
                 let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
                 self.skills.fold(scope);
@@ -12672,6 +12712,7 @@ impl Model {
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
                 Some(ListRow::ProjectGroup(group)) => self.act(Action::ProjectGroupFold { group }, effects),
+                Some(ListRow::Group(group)) => self.act(Action::GroupFold { group }, effects),
                 Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
                 Some(ListRow::Applet(id)) => self.act(Action::PageOpen { page: web::Page::App { id } }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
@@ -12883,9 +12924,10 @@ impl Model {
                 });
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
+                let own = self.config_ts_commands().to_vec();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None });
+                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own });
             }
             Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
                 self.goto_again(effects);
@@ -12958,11 +13000,15 @@ impl Model {
                     }
                     return;
                 }
-                match palette.matches().get(at) {
+                match palette.matches().into_iter().nth(at) {
                     // The command runs from where the keyboard was.
-                    Some(&command) => {
+                    Some(commands::Row::Command(command)) => {
                         self.palette_closed(effects);
                         effects.push(Effect::Run { command })
+                    }
+                    Some(commands::Row::Own(title)) => {
+                        self.palette_closed(effects);
+                        self.config_ts_call(title, effects)
                     }
                     // Nothing there: it stays open, so the query can be fixed.
                     None => self.palette = Some(palette),
@@ -14092,19 +14138,27 @@ impl Model {
                 self.armed_diffs(effects);
             }
             Action::SetFactories { on, listed } => {
-                // A read may reorder rows: list mode stays on its factory.
+                // A read may reorder rows: list mode stays on its factory; a first one, past its heading.
+                let was_empty = self.sidebar() == Some(Section::Factories) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.factories.set(on, listed);
                 self.list_back(kept);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Factories);
                 }
             }
             Action::SetApplets { on, listed } => {
-                // A read may reorder rows: list mode stays on its app.
+                // A read may reorder rows: list mode stays on its app; a first one, past its heading.
+                let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.applets.set(on, listed);
                 self.list_back(kept);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Apps);
                 }
@@ -17079,6 +17133,7 @@ impl Model {
                     | ListRow::RepoGroup(_)
                     | ListRow::RoutineGroup(_)
                     | ListRow::SkillGroup(_)
+                    | ListRow::Group(_)
                     | ListRow::ProjectGroup(_)
                     | ListRow::TodoHead(_)
             )
@@ -18491,6 +18546,35 @@ impl Model {
         self.compose.as_ref().map(Field::line)
     }
 
+    /// The group of the apps `repo` names (none: the user's): by its folder, so one of another repository's of that
+    /// name is not folded too.
+    pub fn apps_group(&self, repo: Option<&str>) -> ListGroup {
+        let folder = |name: &str| self.workspace_repo().map_or(name.to_string(), |(dir, _)| dir.to_string());
+        ListGroup::Apps(repo.map(folder))
+    }
+
+    /// Whether `group`'s rows are folded under its heading.
+    pub fn is_folded(&self, group: &ListGroup) -> bool {
+        self.groups_folded.contains(group)
+    }
+
+    /// `items`' rows, each run of one group under its heading, which folds it.
+    fn group_rows<T>(
+        &self,
+        items: &[T],
+        group: impl Fn(&T) -> ListGroup,
+        rows: impl Fn(&T) -> Vec<ListRow>,
+    ) -> Vec<ListRow> {
+        let mut all = Vec::new();
+        for run in items.chunk_by(|a, b| group(a) == group(b)) {
+            let of = group(&run[0]);
+            let folded = self.is_folded(&of);
+            all.push(ListRow::Group(of));
+            all.extend(run.iter().filter(|_| !folded).flat_map(&rows));
+        }
+        all
+    }
+
     /// The rows of the open section, top to bottom, as the secondary bar draws them.
     pub fn list_rows(&self) -> Vec<ListRow> {
         match self.sidebar() {
@@ -18526,14 +18610,18 @@ impl Model {
                 rows
             }
             Some(Section::Factories) => {
-                self.factories.listed.iter().map(|factory| ListRow::Factory(factory.file.clone())).collect()
+                let row = |of: &crate::factories::Factory| vec![ListRow::Factory(of.file.clone())];
+                self.group_rows(&self.factories.listed, |of| ListGroup::Factories(of.group().map(String::from)), row)
             }
-            Some(Section::Apps) => self.applets.listed.iter().map(|app| ListRow::Applet(app.id.clone())).collect(),
+            Some(Section::Apps) => {
+                let row = |app: &crate::applets::App| vec![ListRow::Applet(app.id.clone())];
+                self.group_rows(&self.applets.listed, |app| self.apps_group(app.about.repo.as_deref()), row)
+            }
             Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::History) => {
                 self.history_shown().into_iter().map(|s| ListRow::Past(s.runner.clone(), s.id.clone())).collect()
             }
-            Some(Section::Agents) => self.personas().into_iter().flat_map(|p| p.rows()).collect(),
+            Some(Section::Agents) => self.group_rows(&self.personas(), |p| p.group(), |p| p.rows()),
             Some(Section::Changes) => {
                 self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
             }
@@ -20516,6 +20604,7 @@ mod tests {
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
         Action::SkillGroupFold { .. },
+        Action::GroupFold { .. },
         Action::ProjectGroupFold { .. },
         Action::ProjectUnfold { .. },
         Action::TodoTick { .. },
@@ -21367,6 +21456,7 @@ mod tests {
             Action::RoutineFold { name: "ci".into() },
             Action::RoutineGroupFold { repo: None },
             Action::SkillGroupFold { scope: crate::skills::Scope::Global },
+            Action::GroupFold { group: ListGroup::Saved },
             Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
             Action::ProjectUnfold { path: "/p/a".into() },
             Action::TodoTick { line: 0 },
@@ -22416,7 +22506,10 @@ mod tests {
         goto_open(&mut m);
         go_type(&mut m, ">next tab");
         let palette = m.palette.as_ref().expect("open");
-        assert_eq!((palette.view(), palette.matches().first()), (commands::View::Commands, Some(&Command::NextTab)));
+        assert_eq!(
+            (palette.view(), palette.matches().first()),
+            (commands::View::Commands, Some(&commands::Row::Command(Command::NextTab)))
+        );
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
         go_type(&mut m, ">next tab");
@@ -22462,7 +22555,7 @@ mod tests {
         // Typing narrows it to its first match; ↓ wraps; ↵ runs the highlighted one and closes it.
         m.update(Action::FieldEdit { edit: Edit::Insert("next".into()) });
         let rows = m.palette.as_ref().map(Palette::matches).unwrap_or_default();
-        assert_eq!(rows[..2], [Command::FocusNext, Command::NextTab]);
+        assert_eq!(rows[..2], [Command::FocusNext, Command::NextTab].map(commands::Row::Command));
         m.update(Action::PaletteMove { delta: rows.len() as i32 + 1 });
         assert_eq!(m.update(Action::PaletteChoose { index: None }), vec![Effect::Run { command: Command::NextTab }]);
         assert_eq!((m.palette.is_none(), m.mode()), (true, Mode::Normal));

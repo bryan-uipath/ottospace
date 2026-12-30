@@ -840,6 +840,14 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// `rows` were on show at rest, the file as `of` and its changes `changes`: others than before, from none seen.
+    pub(crate) fn rest(&mut self, of: String, changes: Vec<[u32; 2]>, rows: Vec<u32>) {
+        if self.of != of || self.changes != changes {
+            *self = Seen { of, changes, rows: Default::default() };
+        }
+        self.rows.extend(rows);
+    }
+
     /// Which changes were on show, every row of each, in one view or over several.
     pub fn whole(&self) -> Vec<bool> {
         let all = |[first, last]: &[u32; 2]| self.rows.range(first..=last).count() as u32 == last - first + 1;
@@ -860,7 +868,24 @@ pub struct Page {
     pub seen: Vec<bool>,
 }
 
+/// The brief's piece of the progress bar is as wide as a change of this many lines.
+const BRIEF_SIZE: u32 = 20;
+
 impl Page {
+    pub(crate) fn brief(row: usize, done: bool) -> Self {
+        Page { row, pick: Pick::Brief, size: BRIEF_SIZE, done, seen: Vec::new() }
+    }
+
+    pub(crate) fn file(row: usize, file: &File, done: bool, seen: Option<&Seen>) -> Self {
+        Page {
+            row,
+            pick: Pick::File(file.path.clone()),
+            size: file.added.saturating_add(file.removed).max(1),
+            done,
+            seen: seen.map(Seen::whole).unwrap_or_default(),
+        }
+    }
+
     /// Its file's path, or what the brief is called.
     pub fn name(&self) -> &str {
         match &self.pick {

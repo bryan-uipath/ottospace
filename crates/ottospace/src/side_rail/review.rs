@@ -15,7 +15,7 @@ use ottospace_core::model::rail_commits::CommitLine;
 use ottospace_core::model::rail_review::{Line, Page, RAIL, Reads, Step};
 use ottospace_core::model::side_rail::{Act, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
-use ottospace_core::review::{File, Listing, Status};
+use ottospace_core::review::{File, Listing, Page as Sheet, Pick, Status};
 use ottospace_core::viewer::{Read, Viewer};
 use ottospace_core::{Action, Origin, theme};
 
@@ -277,6 +277,17 @@ impl Workspace {
         }
     }
 
+    /// Whether its window, on the rail's display, is in sight; none: it is drawn in ottospace's.
+    pub(crate) fn rail_diff_seen(&self, cx: &mut Context<Self>) -> Option<bool> {
+        if self.model.code_here() {
+            return None;
+        }
+        let view = self.side_rail.panels[6].handle()?.update(cx, |_, window, _| crate::ns_view(window)).ok()??;
+        // SAFETY: GPUI's own view of a live window, on the main thread.
+        let shows = unsafe { ottospace_mac::window::visible(view) };
+        Some(shows && self.model.side_rail_code_seen() && self.model.stage().is_none())
+    }
+
     /// Its rows are on show.
     pub(crate) fn rail_diff_drawn(&self) -> bool {
         self.side_rail.diff.rows.is_some()
@@ -329,6 +340,7 @@ impl Workspace {
                 "arcs": self.city_arcs_drawn(),
             })),
             "diff": view.map(|view| &view.read),
+            "seen": self.model.rail_seen_changes(),
             "keys": self.model.rail_keys(),
             "row": self.model.rail_row(&self.model.rail_lines()),
             "stack": self.model.empty_folder(At::Rail).map(|root| self.stack_json(root, At::Rail)),
@@ -455,6 +467,7 @@ impl Workspace {
         let places = self.rail_places_view(theme::RAISED, cx);
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
         let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(dir, &files, cx));
+        let progress = counts.is_some().then(|| self.rail_progress(cx)).flatten();
         let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
         let list = places.or(links).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
         let list = div().flex_1().min_h_0().child(list);
@@ -466,6 +479,7 @@ impl Workspace {
             .child(self.rail_head(dir, page, cx))
             .children(strip)
             .children(counts)
+            .children(progress)
             .child(list)
             .children(commits);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
@@ -544,6 +558,28 @@ impl Workspace {
         let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center().gap_2();
         let line = line.text_xs().text_color(rgb(theme::MUTED)).child(cut_text(says).flex_1());
         line.children(self.rail_pr_mark(dir, cx))
+    }
+
+    /// How far the change is read, over its files (`progress_bar`).
+    fn rail_progress(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        let (locals, pages) = self.model.rail_pages();
+        if pages.is_empty() {
+            return None;
+        }
+        let (brief, local) = (self.model.rail_brief_shown(), self.model.rail_is_local());
+        let open = self.model.rail_diff().map(|(path, _)| path);
+        let piece = |page: &Sheet| match page.pick {
+            Pick::File(_) => {
+                let at = !brief && open == Some(page.name()) && local == (page.row < locals);
+                (format!("side-rail:piece-{}", page.row), at)
+            }
+            _ => ("side-rail:piece-brief".into(), brief),
+        };
+        let bar = self.progress_bar(COLUMN, &pages, piece, cx, move |this, page, window, cx| match &page.pick {
+            Pick::File(path) => this.rail_file(path.clone(), page.row < locals, window, cx),
+            _ => this.rail_brief(window, cx),
+        });
+        Some(bar)
     }
 
     /// The pull request that shows and how its checks do, `#684 failing`: its card on hover, a click opens it.
@@ -743,6 +779,9 @@ impl Workspace {
         let tick = crate::review_pane::done_mark(("side-rail-diff-done", 0), done, tip)
             .child(self.rail_mark("diff-done".into()))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
+        let seen = self.model.rail_seen_changes();
+        let marks = if seen.is_empty() { None } else { self.change_marks(RAIL, &seen, cx) };
+        let marks = marks.map(|marks| marks.text_xs());
         // Clear of the rail, out over it.
         let over = self.model.side_rail().is_some_and(|rail| !rail.pinned);
         let clear = px(if over { WIDTH as f32 + 12. } else { 16. });
@@ -756,6 +795,7 @@ impl Workspace {
             .children(self.model.rail_is_local().then(|| count("uncommitted".into(), theme::MUTED)))
             .children(self.model.rail_commit().map(|commit| count(commit.id[..7].to_string(), theme::MUTED)))
             .children(lines)
+            .children(marks)
             .child(tick);
         // Its rows, threads' buttons and foot too; the file before's the same, so nothing shifts.
         let inset =
