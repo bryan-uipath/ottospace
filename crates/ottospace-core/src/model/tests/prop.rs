@@ -2321,6 +2321,7 @@ const MAKERS: &[Make] = &[
         Action::MaxRunning { limits: crate::model::room::Limits { working, curtain } }
     },
     |g| Action::WorkPush { work: g.rng.below(6) as u32 },
+    |g| Action::TaskSlow { id: g.task() },
     |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },

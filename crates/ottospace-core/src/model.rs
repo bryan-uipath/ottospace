@@ -1742,6 +1742,10 @@ pub enum Action {
     WorkPush {
         work: u32,
     },
+    /// The user's `Run slower` on a task, or its end (`full_speed`).
+    TaskSlow {
+        id: TaskId,
+    },
     /// Draw the Curtain over ottospace: the user's palette command or menu item.
     CurtainDraw {
         now: u64,
@@ -5135,6 +5139,7 @@ impl Action {
             | Action::CallHeard { .. }
             | Action::WorkHeard { .. }
             | Action::WorkPush { .. }
+            | Action::TaskSlow { .. }
             | Action::MaxRunning { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
@@ -5578,6 +5583,7 @@ impl Action {
             Action::CallMode { .. } | Action::CallHeard { .. } => None,
             // The flag is the ranking's alone: a call's slowed work is listed and pushed without it.
             Action::WorkHeard { .. } | Action::WorkPush { .. } | Action::MaxRunning { .. } => None,
+            Action::TaskSlow { .. } => Some(Feature::FullSpeed),
             Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
@@ -9690,7 +9696,7 @@ impl Model {
             Action::CallHeard { .. } if origin != Origin::System => Some(crate::call_mode::CALL_SHELLS),
             Action::MaxRunning { .. } if origin != Origin::System => Some(room::LIMITS_SETTINGS),
             Action::WorkHeard { .. } if origin != Origin::System => Some(crate::full_speed::LOAD_SHELLS),
-            Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+            Action::WorkPush { .. } | Action::TaskSlow { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
             Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
             Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -9845,9 +9851,9 @@ impl Model {
             {
                 Some(crate::call_mode::USERS_ALONE)
             }
-            // A task's menu pushes its work, as `WorkPush`: the user's alone.
+            // A task's menu pushes or slows its work, as `WorkPush` and `TaskSlow`: the user's alone.
             Action::RowMenuChoose { index }
-                if matches!(self.row_menu_action(*index), Some(Action::WorkPush { .. })) =>
+                if matches!(self.row_menu_action(*index), Some(Action::WorkPush { .. } | Action::TaskSlow { .. })) =>
             {
                 Some(crate::call_mode::USERS_ALONE)
             }
@@ -14423,6 +14429,7 @@ impl Model {
             Action::CallHeard { .. } => {}
             Action::WorkHeard { heavy, busy } => self.work_heard(crate::full_speed::Heard { heavy, busy }),
             Action::WorkPush { work } => self.push_work(work),
+            Action::TaskSlow { id } => self.slow_task(id),
             Action::MaxRunning { limits } => self.limits = limits,
             Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
@@ -17920,7 +17927,7 @@ impl Model {
             glyph,
             worktree,
             machine,
-            pace: self.task_pace(task.id).map(|(_, pace)| pace),
+            pace: self.row_pace(task.id),
             pending,
             more,
             needs,
@@ -20835,6 +20842,7 @@ mod tests {
         Action::CallHeard { .. },
         Action::WorkHeard { .. },
         Action::WorkPush { .. },
+        Action::TaskSlow { .. },
         Action::MaxRunning { .. },
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
@@ -21695,6 +21703,7 @@ mod tests {
             Action::CallHeard { in_call: true },
             Action::WorkHeard { heavy: Vec::new(), busy: true },
             Action::WorkPush { work: 1 },
+            Action::TaskSlow { id: 1 },
             Action::MaxRunning { limits: room::Limits::default() },
             Action::CurtainDraw { now: 0, seed: 0 },
             Action::CurtainStir { now: 0 },
@@ -23157,7 +23166,9 @@ mod tests {
                     Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
                     Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
                     Action::MaxRunning { .. } if origin == Origin::Socket => Some(crate::model::room::LIMITS_SETTINGS),
-                    Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+                    Action::WorkPush { .. } | Action::TaskSlow { .. } if origin == Origin::Socket => {
+                        Some(crate::call_mode::USERS_ALONE)
+                    }
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -34910,7 +34921,9 @@ mod tests {
                     Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
                     Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
                     Action::MaxRunning { .. } if origin == Origin::Socket => Some(crate::model::room::LIMITS_SETTINGS),
-                    Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+                    Action::WorkPush { .. } | Action::TaskSlow { .. } if origin == Origin::Socket => {
+                        Some(crate::call_mode::USERS_ALONE)
+                    }
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {

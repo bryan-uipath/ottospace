@@ -780,7 +780,7 @@ impl Workspace {
         let tip = match slowed {
             _ if call.on() => "Call mode: agents' commands run slower".to_string(),
             0 => "Call mode".into(),
-            n => format!("The Mac is busy: {n} slowed, the most urgent at full speed"),
+            n => format!("{n} slowed: click to see which, or run one at full speed"),
         };
         div()
             .id("status-call")

@@ -12,13 +12,19 @@ Heavy work is a task whose agent's commands use 10% of the Mac or more. Each is 
 
 | | Full speed |
 |---|---|
+| Slowed by the user (`Run slower`) | never, until undone, pushed, done or a restart |
 | In a call | none (without the flag too) |
+| P4 and lower | under the Curtain alone |
 | The Mac busy | the 2 most urgent; among equals, the first to be heavy |
 | The Mac not busy, or the Curtain up | all |
 
 - **Seen**: `slowed` or `full speed` on the task's row; the phone in the status bar lit, its menu a list.
 - **Pushed**: a pick there, or in the task's menu. Over every rule, a call too; it takes none of the 2
   places; it ends with that work, or picked again. The user's alone: an agent's work is what is slowed.
+- **P4 and lower** (the owner, 2026-12-30: "p4 or p5 get the economy cores"): slowed though the Mac is not
+  busy, light work too. Else one alone makes the Mac busy, or takes a free place of the 2.
+- **Run slower**: in a begun task's menu (this Mac's, P1 to P3), the user's alone. Not kept over a restart, as
+  call mode's On: one forgotten would be slow for good.
 - The task on show has no place of its own (the owner's choice).
 
 ## Rules that keep it from flapping (`full_speed::Watch`, a look every 2 s)
@@ -32,7 +38,7 @@ These numbers and the 2 are first guesses.
 
 - Work whose slowed builds leave the Mac under 50% goes back to full speed, and may be slowed again 4 s on.
 - Several agents in one workspace's terminals count as one, that workspace's task.
-- Light work is never slowed outside a call, nor listed in one.
+- Light work is slowed only in a call, at P4 or lower, or by `Run slower`; never listed by the phone.
 - Work listed at 2% in a call may take one of the 2 places after it, until it rests.
 - What an agent left running when it closed is no task's: slowed in a call, else at full speed, never listed.
 
