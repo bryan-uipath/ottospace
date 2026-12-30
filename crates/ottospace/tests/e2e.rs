@@ -16029,9 +16029,7 @@ fn a_task_runs_slower_from_its_menu_and_at_p4() {
     });
     let _kill = Kill(ottospace_mac::process::group(command).unwrap());
     let slowed = || ottospace_mac::process::in_background(command);
-    if otto.drawn()["tasks_bar"].is_null() {
-        otto.call(json!({"cmd": "section", "section": "tasks"}));
-    }
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let pick = |label: &str| {
         let p = at(otto.wait_for("the row", |o| o.control_opt("task:1")), 0.3, 0.5);
         for action in ["down", "up"] {
