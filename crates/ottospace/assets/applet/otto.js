@@ -7,7 +7,7 @@
   const token = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
   const asked = new Map(), waiting = [], heard = new Set();
   // Which load of it in Design this is; none: the app as it is kept.
-  const load = window.__ottoLoad, view = "__ottoView";
+  const load = window.__ottoLoad, doc = window.__ottoDoc, view = "__ottoView";
   let last = 0;
   // Its words are the first name's: an app of then may match them.
   const failed = code => Object.assign(new Error("otto: " + code), { code });
@@ -25,7 +25,7 @@
     if (!["ready", "broke", "parts", "fetch"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
     if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(failed("too_big"));
     const id = ++last;
-    waiting.push({ id, line: JSON.stringify({ token, load, id, op, key, value }), done: { yes, no } });
+    waiting.push({ id, line: JSON.stringify({ token, doc, id, op, key, value }), done: { yes, no } });
     next();
   });
   const fixed = (name, value) => Object.defineProperty(window, name, { value });

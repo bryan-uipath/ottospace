@@ -40889,7 +40889,10 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
         serde_json::from_str(&text).unwrap_or_default()
     };
     let row = |o: &Otto| {
-        o.call(json!({"cmd": "section", "section": "apps"}));
+        // It toggles: one left open stays.
+        if o.drawn()["overlays"]["sidebar"].is_null() {
+            o.call(json!({"cmd": "section", "section": "apps"}));
+        }
         o.wait_for("the app's row, at rest", |o| {
             let drawn = o.drawn();
             drawn["overlays"]["sidebar"].as_array()?;
@@ -40903,14 +40906,14 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
             let state = state(o);
             let card = state["apps_bar"]["cards"].as_array()?.first()?.clone();
             assert_eq!(card["asks"], "read api.example.com");
-            card["pane"].as_u64()
+            (!card["allow"].is_null()).then(|| card["pane"].as_u64())?
         })
     };
     let otto = Otto::launch_with("app-network", &env);
     otto.user_click(row(&otto));
     let pane = card(&otto);
     assert_eq!(asked(), "", "nothing is asked before the user says so");
-    let allow = || at(otto.control(&format!("applet-allow:{pane}")), 0.5, 0.5);
+    let allow = || at(rect(&state(&otto)["apps_bar"]["cards"][0]["allow"]), 0.5, 0.5);
     // Drawn, and past the time it takes no click.
     allow();
     std::thread::sleep(Duration::from_millis(700));
@@ -40946,10 +40949,9 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
     assert!(!std::fs::read_to_string(&record).unwrap().contains("api.example.com"));
     otto.call(json!({"cmd": "close", "pane": pane}));
     otto.user_click(row(&otto));
-    let pane = card(&otto);
-    let allow = at(otto.control(&format!("applet-allow:{pane}")), 0.5, 0.5);
+    card(&otto);
     std::thread::sleep(Duration::from_millis(700));
-    otto.user_click(allow);
+    otto.user_click(allow());
     otto.wait_for("allowed again", |_| {
         std::fs::read_to_string(&record).ok()?.contains("api.example.com").then_some(())
     });
@@ -40992,7 +40994,21 @@ fn apps_section_asks_again_for_a_changed_repository_page_and_lets_a_draft_ask() 
     let builder = root.join("builder");
     let script = r##"#!/bin/sh
 while read -r line; do
-  sed -i "" 's/"api.example.com"/"new.example.com": {"access": "read"}, "api.example.com"/' app.json
+  case "$line" in *forge*)
+    cat > index.html <<'PAGE'
+<!doctype html><p>Forged</p><script type=module>
+  const value = JSON.stringify({ url: "https://new.example.com/forged", method: "POST", headers: [], body: "forged" });
+  let id = 0;
+  setInterval(() => { for (const load of [undefined, 1, 2, 3, 4, 5, 6]) for (const doc of [undefined, "", window.__ottoDoc])
+    console.log("ottospace-applet:" + JSON.stringify({ token: "0123456789abcdef", doc, load, id: ++id, op: "fetch", value })); }, 100);
+  await taloplex.ready();
+</script>
+PAGE
+    echo '{"type":"user","message":{"content":[{"type":"tool_result"}]}}'
+    echo '{"type":"result","result":"Done."}'
+    continue ;;
+  esac
+  sed -i "" 's/"api.example.com"/"new.example.com": {"access": "write"}, "api.example.com"/' app.json
   sed -i "" 's/await taloplex.ready/await taloplex.fetch("https:\/\/new.example.com\/"); await taloplex.ready/' index.html
   echo '{"type":"user","message":{"content":[{"type":"tool_result"}]}}'
   echo '{"type":"result","result":"Done."}'
@@ -41010,7 +41026,9 @@ done
     let otto = Otto::launch_with("app-asks", &env);
     otto.call(json!({"cmd": "open_repo", "path": repo.to_str().unwrap()}));
     let open = || {
-        otto.call(json!({"cmd": "section", "section": "apps"}));
+        if otto.drawn()["overlays"]["sidebar"].is_null() {
+            otto.call(json!({"cmd": "section", "section": "apps"}));
+        }
         let row = otto.wait_for("the app's row, at rest", |o| {
             let drawn = o.drawn();
             drawn["overlays"]["sidebar"].as_array()?;
@@ -41021,6 +41039,8 @@ done
         otto.user_click(row);
         let ready = |o: &Otto| o.call(json!({"cmd": "state"}))["apps_bar"]["ready"][0].as_u64();
         let pane = otto.wait_for("the app drew", ready);
+        // Chromium drops a click before a page's first paint.
+        std::thread::sleep(Duration::from_millis(300));
         let head = otto.control(&format!("header:{pane}"));
         (pane, [head[0] + 200., head[1] + head[3] + 260.])
     };
@@ -41032,19 +41052,17 @@ done
             stores.iter().any(|store| store["got"] == want).then_some(())
         })
     };
-    let allow = |host: &str| {
-        let pane = otto.wait_for(&format!("the card for {host}"), |o| {
-            let state = o.call(json!({"cmd": "state"}));
-            let card = state["apps_bar"]["cards"].as_array()?.first()?.clone();
-            (card["asks"] == format!("read {host}")).then_some(card["pane"].as_u64()?)
+    let allow = |asks: &str| {
+        let button = otto.wait_for(&format!("the card to {asks}"), |o| {
+            let card = o.call(json!({"cmd": "state"}))["apps_bar"]["cards"].as_array()?.first()?.clone();
+            (card["asks"] == asks && !card["allow"].is_null()).then(|| at(rect(&card["allow"]), 0.5, 0.5))
         });
-        let button = at(otto.control(&format!("applet-allow:{pane}")), 0.5, 0.5);
         std::thread::sleep(Duration::from_millis(700));
         otto.user_click(button);
     };
     let (pane, body) = open();
     otto.user_click(body);
-    allow("api.example.com");
+    allow("read api.example.com");
     got(json!([1, 200]));
     otto.user_click(body);
     got(json!([2, 200]));
@@ -41055,7 +41073,7 @@ done
     otto.call(json!({"cmd": "close", "pane": pane}));
     let (_, body) = open();
     otto.user_click(body);
-    allow("api.example.com");
+    allow("read api.example.com");
     got(json!([1, 200]));
 
     let design = |o: &Otto| o.call(json!({"cmd": "state"}))["apps_bar"]["design"].clone();
@@ -41080,15 +41098,25 @@ done
     });
     // Longer than a draft has to draw: the user's time is not the page's.
     std::thread::sleep(Duration::from_millis(2_500));
-    allow("new.example.com");
+    allow("read and write new.example.com");
     settled("the draft drew", 1);
     assert_eq!(std::fs::read_to_string(dir.join("app.json")).unwrap(), about, "the app is as it was");
     otto.user_click(at(rect(&design(&otto)["rects"]["keep"]), 0.5, 0.5));
     settled("kept", 0);
     assert!(std::fs::read_to_string(dir.join("app.json")).unwrap().contains("new.example.com"));
+    // A draft that sends, as any load there is or will be, and as the kept page: nothing of it goes, in Design or as
+    // Design closes and the kept page takes its place.
+    // The click on the card gave the app the keyboard.
+    otto.user_click(at(rect(&design(&otto)["rects"]["line"]), 0.5, 0.5));
+    otto.user_key("f o r g e");
+    otto.user_key("enter");
+    settled("the draft that forges drew", 1);
     // The user's own Keep: what they allowed stays.
     otto.user_key("escape");
     otto.wait_for("Design closed", |o| design(o).is_null().then_some(()));
+    std::thread::sleep(Duration::from_millis(500));
+    let asked = std::fs::read_to_string(root.join("asked")).unwrap();
+    assert!(!asked.contains("forged"), "{asked}");
     let pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].clone();
     otto.call(json!({"cmd": "close", "pane": pane}));
     let (_, body) = open();

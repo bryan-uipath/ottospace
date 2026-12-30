@@ -162,11 +162,11 @@ pub(crate) fn theme_script() -> String {
 }
 
 /// What comes before an app's own page: `taloplex`, and the theme's colours.
-/// `load`: which load of it in Design this is, for its word that it drew.
-fn app_head(theme: &ottospace_core::theme::Theme, load: Option<u64>) -> String {
+/// `doc` names this document, by which its asks are known; `design`: it is loaded in Design.
+fn app_head(theme: &ottospace_core::theme::Theme, doc: &str, design: bool) -> String {
     let (otto, css) = (include_str!("../assets/applet/otto.js"), ottospace_core::applets::css(theme));
-    let load = load.map(|n| format!("<script>window.__ottoLoad={n}</script>")).unwrap_or_default();
-    format!("<!doctype html><meta charset=utf-8>{load}<script>{otto}</script><style id=otto-theme>{css}</style>")
+    let says = format!("<script>window.__ottoDoc=\"{doc}\";window.__ottoLoad={design}</script>");
+    format!("<!doctype html><meta charset=utf-8>{says}<script>{otto}</script><style id=otto-theme>{css}</style>")
 }
 
 /// The most a page of ours reads of its file.
@@ -871,13 +871,18 @@ mod cef_pages {
         sheet: Option<usize>,
         /// An app's load in Design (`applet_show`).
         load: Option<u64>,
+        /// An app's name for this document, new and unguessable each time it is given other bytes. Only the page made
+        /// of these is told it: a line with it is this one's, one of the page before is not.
+        doc: String,
     }
 
     impl Bytes {
         /// A marked report clear and in the theme's colours, an app after its head; any other page as it is.
         fn in_theme(&self, app: bool) -> std::sync::Arc<[u8]> {
             if app {
-                return [super::app_head(crate::look::theme(), self.load).as_bytes(), &self.own].concat().into();
+                return [super::app_head(crate::look::theme(), &self.doc, self.load.is_some()).as_bytes(), &self.own]
+                    .concat()
+                    .into();
             }
             let Some(at) = self.sheet else { return self.own.clone() };
             let vars = ottospace_core::routines::report_vars(crate::look::theme());
@@ -2726,6 +2731,16 @@ mod cef_pages {
             SERVED.lock().ok()?.as_ref()?.get(url).map(|page| page.own.clone())
         }
 
+        /// Whether `doc` is app pane `pane`'s document now, and which load of Design it then is. None: it is of a page
+        /// before this one, or made up.
+        pub(crate) fn applet_doc(&self, pane: PaneId, doc: &str) -> Option<Option<u64>> {
+            let Pages::Running(pages) = self else { return None };
+            let url = pages.get(&pane)?.local.as_ref()?;
+            let served = SERVED.lock().ok()?;
+            let page = served.as_ref()?.get(url).filter(|page| !doc.is_empty() && page.doc == doc)?;
+            Some(page.load)
+        }
+
         /// `script` run in pane `pane`'s page, if it is an app's.
         pub(crate) fn applet_run(&self, pane: PaneId, script: &str) {
             let Pages::Running(pages) = self else { return };
@@ -2752,7 +2767,8 @@ mod cef_pages {
             if let Ok(mut served) = SERVED.lock()
                 && let Some(served) = served.as_mut()
             {
-                served.insert(url.clone(), Bytes { own: bytes.into(), sheet: None, load: Some(n) });
+                let doc = crate::collect::random_hex(16).unwrap_or_default();
+                served.insert(url.clone(), Bytes { own: bytes.into(), sheet: None, load: Some(n), doc });
             }
             if anew {
                 if let Some(host) = page.browser.host() {
@@ -4219,7 +4235,8 @@ mod cef_pages {
             .and_then(|at| bytes[..at].windows(6).rposition(|w| w.eq_ignore_ascii_case(b"<style")));
         // An app too: no white before its first paint.
         let clear = sheet.is_some() || super::is_app(&url);
-        SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), Bytes { own: bytes.into(), sheet, load: None });
+        let bytes = Bytes { own: bytes.into(), sheet, load: None, doc: crate::collect::random_hex(16).ok()? };
+        SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes);
         open_in(&url, Some(context), None, Opened::Local(url.clone(), images, clear))
     }
 

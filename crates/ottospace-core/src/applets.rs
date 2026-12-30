@@ -365,8 +365,8 @@ pub enum Call {
 pub struct Ask {
     pub token: String,
     pub id: u64,
-    /// The load of its document in Design (`__ottoLoad`); none: opened as it is.
-    pub load: Option<u64>,
+    /// The document that says so (`web::Bytes`): only it was given the word.
+    pub doc: String,
     pub call: Result<Call, Refused>,
 }
 
@@ -400,7 +400,8 @@ pub fn ask(line: &str) -> Option<Ask> {
         }
         _ => Err(Refused::BadInput),
     };
-    Some(Ask { token, id, load: line["load"].as_u64(), call })
+    let doc = line["doc"].as_str().unwrap_or_default().to_string();
+    Some(Ask { token, id, doc, call })
 }
 
 /// The theme's colours an app is told, by variable: `var(--taloplex-ground)`.
@@ -528,8 +529,8 @@ mod tests {
             Ok(Call::Broke { why: "x is not defined".into() })
         );
         assert_eq!(
-            (read(r#""op":"ready""#).unwrap().load, read(r#""op":"ready","load":3"#).unwrap().load),
-            (None, Some(3))
+            (read(r#""op":"ready""#).unwrap().doc, read(r#""op":"ready","doc":"a1""#).unwrap().doc),
+            (String::new(), "a1".into())
         );
         let long = format!(r#""op":"set","key":"a","value":"{}""#, "x".repeat(MAX_VALUE + 1));
         assert_eq!(call(&long), Err(Refused::TooBig));

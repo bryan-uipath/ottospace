@@ -41,19 +41,24 @@ pub(crate) struct Place {
     dir: PathBuf,
     data: PathBuf,
     versions: PathBuf,
+    /// What all of a repository's checkouts keep, and what this one keeps alone (`apart`). One for the user's own.
+    shared: PathBuf,
+    alone: PathBuf,
 }
 
 impl Place {
     /// App `id` of the user's.
     fn own(id: &str) -> Option<Self> {
         let dir = config::applets_dir()?.join(id);
-        Some(Self { versions: dir.clone(), dir, data: config::applet_data(id)? })
+        let data = config::applet_data(id)?;
+        Some(Self { versions: dir.clone(), dir, shared: data.clone(), alone: data.clone(), data })
     }
 
     /// App `id` in `dir`, a folder of a checkout of the repository at `main`.
     fn in_repo(id: &str, dir: PathBuf, main: &Path) -> Option<Self> {
         let data = config::applet_data(&ottospace_routines::applets::id_in(main, dir.file_name()?.to_str()?))?;
-        Some(Self { dir, data, versions: config::applet_history(id)? })
+        let (versions, alone) = (config::applet_history(id)?, config::applet_data(id)?);
+        Some(Self { dir, shared: data.clone(), alone, data, versions })
     }
 
     fn in_a_repo(&self) -> bool {
@@ -62,10 +67,8 @@ impl Place {
 
     /// A repository's app that lists anything in `uses` (`asks`) keeps its data by checkout: a branch the user
     /// allowed nothing would read what another read with their leave.
-    fn apart(&mut self, id: &str, asks: bool) {
-        if let Some(data) = config::applet_data(id).filter(|_| asks && self.in_a_repo()) {
-            self.data = data;
-        }
+    fn apart(&self, asks: bool) -> &Path {
+        if asks && self.in_a_repo() { &self.alone } else { &self.shared }
     }
 
     /// Reached through a link: a repository's may be one since it was listed (another branch), to anywhere.
@@ -80,11 +83,40 @@ impl Place {
 
 /// What the thread that answers pages does, in order: an ask, or something once those before it are answered.
 enum Work {
-    Ask(PaneId, PathBuf, Ask),
-    /// An app's files as its page asks for the network: its id, its place, Design's folder where that is its page,
-    /// and the page itself.
+    /// Its place, and Design's folder where that is its page.
+    Ask(PaneId, Place, Option<PathBuf>, Ask),
+    /// An app's files as its page asks for the network: its id, its place, Design's folder as above, and the page itself.
     Look(String, Box<network::Call>, Place, Option<PathBuf>, Option<std::sync::Arc<[u8]>>),
     Then(Box<dyn FnOnce() + Send>),
+}
+
+/// Where the document in a pane keeps its data: by what its app listed as it first asked for anything, so that none
+/// reads what all checkouts keep and then sends it off.
+struct Bound {
+    doc: String,
+    data: PathBuf,
+    /// It is all checkouts': no network for this document.
+    shared: bool,
+}
+
+impl Bound {
+    /// `pane`'s, for its document `doc` of the app at `place`; `draft`: Design's folder, whose app it is.
+    fn of<'a>(
+        all: &'a mut HashMap<PaneId, Self>,
+        pane: PaneId,
+        doc: &str,
+        place: &Place,
+        draft: Option<&Path>,
+    ) -> &'a Self {
+        let bound = all.entry(pane).or_insert_with(|| Self { doc: String::new(), data: PathBuf::new(), shared: true });
+        if bound.doc != doc || bound.data.as_os_str().is_empty() {
+            // One that can't be read may ask for anything.
+            let asks = ottospace_routines::applets::uses(draft.unwrap_or(&place.dir)) != Ok(Vec::new());
+            let data = place.apart(asks).to_path_buf();
+            *bound = Self { doc: doc.into(), shared: place.in_a_repo() && !asks, data };
+        }
+        bound
+    }
 }
 
 /// The reader thread, the one that answers pages, and which pages said they drew.
@@ -144,11 +176,16 @@ impl Reader {
         let (look, looked) = channel();
         // One at a time, in the order asked: a get after a set reads it.
         std::thread::spawn(move || {
+            let mut bound = HashMap::new();
             while let Ok(work) = called.recv() {
                 let (pane, dir, ask) = match work {
-                    Work::Ask(pane, dir, ask) => (pane, dir, ask),
+                    Work::Ask(pane, place, draft, ask) => {
+                        let dir = Bound::of(&mut bound, pane, &ask.doc, &place, draft.as_deref()).data.clone();
+                        (pane, dir, ask)
+                    }
                     Work::Look(app, call, place, draft, served) => {
-                        let _ = look.send(call.look(app, place, draft, served));
+                        let bound = Bound::of(&mut bound, call.pane, &call.ask.doc, &place, draft.as_deref());
+                        let _ = look.send(call.look(app, &place, draft, served, bound));
                         web::PAINTED.ring();
                         continue;
                     }
@@ -187,7 +224,7 @@ fn about(mut place: Place, mut app: App) -> (App, Place) {
     app.about.draft = design::Files::of(&app.id, &place).is_some_and(|files| files.unkept());
     let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
     let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
-    place.apart(&app.id, asks);
+    place.data = place.apart(asks).into();
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
     (app, place)
 }
@@ -430,13 +467,15 @@ impl Workspace {
         };
         for (pane, line) in self.web.applet_take() {
             let Some((ask, id)) = applets::ask(&line).zip(app(self, pane)) else { continue };
+            // Said by the page before this one (Design gave the pane another): it is nobody's, whatever it says it is.
+            let Some(load) = self.web.applet_doc(pane, &ask.doc) else { continue };
             if ask.call == Ok(Call::Ready) {
                 self.applets.ready.insert(pane);
                 // The theme may have changed as it loaded.
                 self.web.applet_run(pane, &web::theme_script());
             }
             // A version loaded in Design: it drew, or why not.
-            match (&ask.call, ask.load) {
+            match (&ask.call, load) {
                 (Ok(Call::Ready), Some(n)) => self.design_loaded(pane, n, None, window, cx),
                 (Ok(Call::Broke { why }), Some(n)) => {
                     self.design_loaded(pane, n, Some((why.clone(), false)), window, cx)
@@ -455,7 +494,8 @@ impl Workspace {
                 }
             }
             if let Some(place) = self.applet_place(&id) {
-                let _ = self.applets.calls.send(Work::Ask(pane, place.data, ask));
+                let draft = self.applet_draft_in(pane).then(|| config::applet_draft(&id)).flatten();
+                let _ = self.applets.calls.send(Work::Ask(pane, place, draft, ask));
             }
         }
         while let Ok(looked) = self.applets.looked.try_recv() {
@@ -629,6 +669,54 @@ mod tests {
         assert_eq!(std::fs::read_to_string(temp.0.join(STORE)).unwrap(), "not ours");
     }
 
+    /// A repository's page that lists nothing reads what all checkouts keep; one that lists a host after is another
+    /// document, with its own, and the first can't use what it did not list as it was opened.
+    #[test]
+    fn a_documents_data_is_settled_by_what_its_app_listed_as_it_opened() {
+        let temp = Temp(std::env::temp_dir().join(format!("ottospace-applets-bound-{}", std::process::id())));
+        let at = |name: &str| temp.0.join(name);
+        let (dir, shared, alone) = (at("app"), at("shared"), at("alone"));
+        let repo = Place {
+            dir: dir.clone(),
+            data: shared.clone(),
+            versions: at("history"),
+            shared: shared.clone(),
+            alone: alone.clone(),
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "a").unwrap();
+        let lists = |text: &str| std::fs::write(dir.join("app.json"), text).unwrap();
+        let asks = r#"{"uses":{"network":{"a.example.com":{"access":"read"}}}}"#;
+        let mut all = HashMap::new();
+        let mut of = |doc: &str| {
+            let bound = Bound::of(&mut all, 1, doc, &repo, None);
+            (bound.data.clone(), bound.shared)
+        };
+        lists("{}");
+        assert_eq!(of("one"), (shared.clone(), true));
+        lists(asks);
+        assert_eq!(of("one"), (shared.clone(), true), "the same page, whatever its files say since");
+        assert_eq!(of("two"), (alone.clone(), false));
+        lists("{");
+        assert_eq!(of("three"), (alone.clone(), false), "one that can't be read may ask for anything");
+        // The network's own look at it: none for the first, and all it could have read is said of the second.
+        lists(asks);
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(shared.join(STORE), r#"{"a":1}"#).unwrap();
+        let found = |shared: bool| {
+            let bound = Bound { doc: "d".into(), data: alone.clone(), shared };
+            network::tests::looked(&repo, Some(b"a"), &bound)
+        };
+        assert_eq!((found(true), found(false)), (None, Some(true)));
+        assert_eq!(
+            network::tests::looked(&repo, Some(b"other"), &Bound { doc: "d".into(), data: alone, shared: false }),
+            None
+        );
+        let own = Place { versions: dir.clone(), alone: shared.clone(), ..repo.clone() };
+        assert_eq!(Bound::of(&mut HashMap::new(), 1, "one", &own, None).data, shared);
+        assert!(!Bound::of(&mut HashMap::new(), 1, "one", &own, None).shared, "the user's own has one");
+    }
+
     #[test]
     fn a_new_app_has_a_folder_of_its_own_and_a_brought_file_stays_as_it_was() {
         let temp = Temp(std::env::temp_dir().join(format!("ottospace-applets-new-{}", std::process::id())));
@@ -658,7 +746,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_a_string_the_page_parses() {
-        let ask = Ask { token: "0123456789abcdef".into(), id: 7, load: None, call: Ok(Call::Ready) };
+        let ask = Ask { token: "0123456789abcdef".into(), id: 7, doc: String::new(), call: Ok(Call::Ready) };
         let value = r#"{"__proto__":"a"}"#;
         assert_eq!(
             script(&ask, Ok(value.into())),

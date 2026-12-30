@@ -615,12 +615,10 @@ impl Workspace {
         self.dispatch(Action::DesignSaid { id, news }, Origin::System, window, cx);
     }
 
-    /// Whether a page of `pane` that says it is load `load` may be a draft: any while the pane is in Design, and one
-    /// that Design's last load has not taken the place of yet.
-    pub(super) fn applet_draft_in(&self, pane: PaneId, load: Option<u64>) -> bool {
-        let designs = &self.applets.designs;
-        designs.shown.as_ref().is_some_and(|shown| shown.pane == pane)
-            || designs.loading.get(&pane).is_some_and(|loading| load != Some(loading.n))
+    /// Whether `pane`'s document is a draft's: any while the pane is in Design. The one Design leaves there is the kept
+    /// app's, and what the draft's before it still says is not heard (`Web::applet_doc`).
+    pub(super) fn applet_draft_in(&self, pane: PaneId) -> bool {
+        self.applets.designs.shown.as_ref().is_some_and(|shown| shown.pane == pane)
     }
 
     /// The app quits: its builder ends first, or it would write on.

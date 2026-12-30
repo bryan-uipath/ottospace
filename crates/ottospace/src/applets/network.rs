@@ -15,7 +15,7 @@ use ottospace_core::applets::grants::{Line, Use};
 use ottospace_core::applets::{self, Ask, Refused};
 use ottospace_core::{Action, Origin, PaneId, calendar, theme};
 
-use super::{Place, STORE, Work, script};
+use super::{Bound, Place, STORE, Work, script};
 use crate::{Workspace, config, ui, web};
 
 /// A card takes no click this soon after it came: one meant for the page under it.
@@ -37,8 +37,8 @@ pub(super) struct Looked {
     call: Call,
     /// Its page was a draft in Design.
     draft: bool,
-    /// Its place, and its lines, stamp and whether it keeps something. None: its files are not what its page is of.
-    found: Option<(Place, Vec<Line>, String, bool)>,
+    /// Its lines, stamp and whether it keeps something. None: its files are not what its page is of.
+    found: Option<(Vec<Line>, String, bool)>,
 }
 
 /// One being made.
@@ -75,19 +75,24 @@ impl Call {
     }
 
     /// App `id`'s files now, on the thread that answers pages. `draft`: Design's folder, whose app is the page;
-    /// `served`: the page in the pane, which a repository's file must still be.
+    /// `served`: the page in the pane, which a repository's file must still be; `bound`: where it keeps its data.
     pub(super) fn look(
         self,
         app: String,
-        mut place: Place,
+        place: &Place,
         draft: Option<PathBuf>,
         served: Option<Arc<[u8]>>,
+        bound: &Bound,
     ) -> Looked {
         let found = (|| {
             if place.linked() {
                 return None;
             }
             let uses = ottospace_routines::applets::uses(draft.as_deref().unwrap_or(&place.dir)).ok()?;
+            // It may have read what every checkout keeps: opened again, it has its own.
+            if bound.shared && !uses.is_empty() {
+                return None;
+            }
             let stamp = if place.in_a_repo() {
                 // The page shown may be of the files before a pull: it has no part in what is allowed now.
                 let same = || crate::collect::read_plain(&place.page(), web::MAX_PAGE).as_deref() == served.as_deref();
@@ -98,9 +103,9 @@ impl Call {
             } else {
                 ottospace_routines::applets::which(&place.dir)?
             };
-            place.apart(&app, !uses.is_empty());
-            let keeps = place.data.join(STORE).symlink_metadata().is_ok_and(|meta| meta.len() > 2);
-            Some((place, uses, stamp, keeps))
+            // All it may have read: the checkouts' too, by a page of it before it listed anything.
+            let kept = |dir: &PathBuf| dir.join(STORE).symlink_metadata().is_ok_and(|meta| meta.len() > 2);
+            Some((uses, stamp, [&bound.data, &place.shared, &place.alone].into_iter().any(kept)))
         })();
         Looked { app, call: self, draft: draft.is_some(), found }
     }
@@ -178,9 +183,9 @@ fn sent(
 impl Workspace {
     /// A page's request, to be looked at on the thread that answers pages.
     pub(super) fn applet_fetch(&mut self, app: &str, call: Call) {
-        let (pane, load) = (call.pane, call.ask.load);
+        let pane = call.pane;
         let Some(place) = self.applet_place(app) else { return };
-        let draft = self.applet_draft_in(pane, load).then(|| config::applet_draft(app)).flatten();
+        let draft = self.applet_draft_in(pane).then(|| config::applet_draft(app)).flatten();
         let served = self.web.served(pane);
         let _ = self.applets.calls.send(Work::Look(app.to_string(), Box::new(call), place, draft, served));
     }
@@ -188,13 +193,11 @@ impl Workspace {
     /// An app's files were read: its call goes to the core, which says whether it may (`applet_may`).
     pub(super) fn applet_looked(&mut self, looked: Looked, window: &Window, cx: &mut Context<Self>) {
         let Looked { app, call, draft, found } = looked;
-        // Its pane went into Design or out of it meanwhile: what was read is of the other page.
-        let found = found.filter(|_| self.applet_draft_in(call.pane, call.ask.load) == draft);
-        let Some((place, uses, stamp, keeps)) = found else {
+        // Its page is another meanwhile, or in Design or out of it: what was read is not of what it is now.
+        let same = self.web.applet_doc(call.pane, &call.ask.doc).is_some() && self.applet_draft_in(call.pane) == draft;
+        let Some((uses, stamp, keeps)) = found.filter(|_| same) else {
             return self.applet_refused(&call, Refused::Unavailable);
         };
-        // Its data from now on: apart by checkout before anything of the network can be kept.
-        self.applets.places.insert(app.clone(), place);
         let network = &mut self.applets.network;
         network.last += 1;
         let (n, pane) = (network.last, call.pane);
@@ -286,16 +289,28 @@ impl Workspace {
         Some(place.child(card.max_w_full().occlude()))
     }
 
-    /// Test runs only: the cards up, by pane and line.
+    /// Test runs only: the cards up, by pane and line, and where Allow is drawn.
     pub(super) fn applet_cards_json(&self) -> serde_json::Value {
-        let card = |card: &applets::grants::Card| serde_json::json!({ "pane": card.pane, "asks": card.line.words() });
+        let card = |card: &applets::grants::Card| {
+            let allow = self.controls.bounds(&format!("applet-allow:{}", card.pane)).map(crate::rect);
+            serde_json::json!({ "pane": card.pane, "asks": card.line.words(), "allow": allow })
+        };
         self.model.applets.cards.iter().map(card).collect()
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// Whether an app at `place`, its page `served`, may go on to be asked for: then whether it already keeps something.
+    pub(crate) fn looked(place: &Place, served: Option<&[u8]>, bound: &Bound) -> Option<bool> {
+        let ask = r#"{"token":"0123456789abcdef","id":1,"op":"fetch","value":"{\"url\":\"https://a.example.com/\",\"method\":\"GET\",\"headers\":[]}"}"#;
+        let ask = applets::ask(ask).unwrap();
+        let Ok(applets::Call::Fetch(request)) = ask.call.clone() else { panic!("{ask:?}") };
+        let call = Call::new(1, ask, request).unwrap();
+        call.look("a".into(), place, None, served.map(Arc::from), bound).found.map(|(_, _, keeps)| keeps)
+    }
 
     #[test]
     fn an_address_is_https_to_a_named_host_and_nothing_else() {
