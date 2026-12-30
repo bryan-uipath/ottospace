@@ -11686,6 +11686,7 @@ impl Model {
                 self.resume_agents(effects);
                 self.forget_home_busy(now);
                 self.tasks.tick(now);
+                self.uses_rest(now, effects);
                 self.clear_done(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);

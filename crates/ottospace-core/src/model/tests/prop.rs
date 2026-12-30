@@ -3888,12 +3888,12 @@ const MAKERS: &[Make] = &[
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(18) {
+        Action::Language(match g.rng.below(19) {
             0 | 1 => Step::Hover,
             15 => Step::Start,
+            18 => Step::Rest { now: g.m.now.saturating_add(g.rng.below(400) as u64) },
             17 => {
-                let columns = [g.rng.below(9) as u32, g.rng.below(9) as u32];
-                let used = Use { line: g.rng.below(6) as u32, columns };
+                let used = Use { line: g.rng.below(6), columns: [g.rng.below(9), g.rng.below(9)] };
                 Step::Used { ask, uses: vec![used; 2], utf16: g.rng.coin() }
             }
             16 => {
@@ -12526,6 +12526,7 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
+            _ if token == "Use" => out += "crate::model::language::Use",
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.

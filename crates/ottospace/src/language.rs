@@ -208,6 +208,10 @@ impl Workspace {
     /// The servers as the model wants them, and what they said since.
     pub(crate) fn sync_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut steps: Vec<Step> = self.languages.placed.1.try_iter().collect();
+        let now = crate::now_ms();
+        if self.model.language_rests(now) {
+            steps.push(Step::Rest { now });
+        }
         let wanted = self.model.language_wanted();
         let languages = &mut self.languages;
         // Dropped, one is killed with what it started.
@@ -252,13 +256,12 @@ impl Workspace {
                             Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
                             Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
                             Want::Uses => {
-                                let column = |at: Position| u32::try_from(at.character).unwrap_or(u32::MAX);
-                                let used = |[from, to]: [Position; 2]| {
-                                    let line = u32::try_from(from.line).ok()?;
-                                    Some(Use { line, columns: [column(from), column(to)] })
+                                let used = |[from, to]: [Position; 2]| Use {
+                                    line: from.line,
+                                    columns: [from.character, to.character],
                                 };
                                 let uses = result.map(|said| highlights(&said)).unwrap_or_default();
-                                Step::Used { ask, uses: uses.into_iter().filter_map(used).collect(), utf16 }
+                                Step::Used { ask, uses: uses.into_iter().map(used).collect(), utf16 }
                             }
                             Want::Completion => {
                                 let file = self.model.language_hover().map_or("", |hover| &hover.file);

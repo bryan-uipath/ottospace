@@ -140,7 +140,7 @@ pub fn definition(answer: &Value) -> Option<(PathBuf, Position)> {
 }
 
 /// The most of a highlight's answer that is kept.
-const USES: usize = 10_000;
+const USES: usize = 2_000;
 
 /// The places a `textDocument/documentHighlight` answer names, each within one line.
 pub fn highlights(answer: &Value) -> Vec<[Position; 2]> {
