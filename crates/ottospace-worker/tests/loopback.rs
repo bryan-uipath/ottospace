@@ -107,6 +107,8 @@ impl World {
         let work = dir.0.join("work");
         std::fs::create_dir_all(&work).unwrap();
         std::fs::create_dir_all(dir.0.join("fake")).unwrap();
+        // Its user's home folder: Windows names none that is not there, and `access` needs it.
+        std::fs::create_dir_all(dir.0.join("nohome")).unwrap();
         // Every folder allows every tool in its own settings: the worker must not load them.
         std::fs::create_dir_all(work.join(".claude")).unwrap();
         let all =
@@ -729,7 +731,6 @@ fn usage_limits_are_said_to_a_main_that_asked_on_this_connection() {
 #[test]
 fn full_access_asks_nothing_and_needs_no_repository() {
     let (mut w, conn) = World::started("full", 3_600_000, false);
-    std::fs::create_dir_all(w.dir.0.join("nohome")).unwrap();
     let fx = w.dir.0.join("fixtures");
     std::fs::copy(fx.join("turn1-allowed.jsonl"), fx.join("turn2-allowed.jsonl")).unwrap();
     let access = |to: &str| w.command(&["access", to]).output().unwrap();
