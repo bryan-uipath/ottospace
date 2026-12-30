@@ -128,7 +128,7 @@ What the two can share is the launcher: a child on pipes, killed when late, rest
 - **Shell**: draws the popup; carries out `Effect::Lsp…`.
 - **Colours stay tree-sitter's.** No TextMate grammars.
 
-**Attention.** Nothing covers the text unasked: hover is a key (`K` in vim's Normal, one more for everyone) or ⌘ held
+**Attention.** Nothing covers the text unasked, but A4d's list: hover is a key (`K` in vim's Normal, one more for everyone) or ⌘ held
 over a word. Completion is ⌃Space, and as you type (the user asked, 2026-12-30), a setting: `editor.suggest_as_you_type`, on. (⌃Space may be macOS's input-source key; ⌃N is
 the editor's own.)
 
@@ -157,7 +157,7 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | A2 | **Hover, for TypeScript**: the server's path in settings, trust, the memory limit. Built: ⌘Y and `K`; ⌘ held over a word is not | e2e with the fake; pictures |
 | A3 | **Go to definition**: F12, `gd`, ⌘-click; back by ⌃- and ⌃O. Built. No way forward again; the first place where several are named | e2e with the fake; pictures |
 | A3b | **Rust**, on the same: one server for a repository's worktrees | memory with two worktrees |
-| A4 | **Completion** on ⌃Space or ⌥Esc: filter, accept, undo. Built, for TypeScript. No snippets, no auto-import (such offers are left out), not as you type | core property test; typing latency unchanged |
+| A4 | **Completion** on ⌃Space or ⌥Esc: filter, accept, undo. Built, for TypeScript. No snippets, no auto-import (such offers are left out) | core property test; typing latency unchanged |
 | A4b | **Status bar**: the focused file's server, off, starting, working, ready or stopped. Built | core test; e2e |
 | A4c | **In a diff**: the hover (`gh`, `K`, ⌘Y) on a line that is in the file as it is now, in a pane and the code view. The file is read, or its editor's text taken, and the row found in it by its number and its words. Go to definition from one: the file itself opens among the panes, ⌃- and ⌃O come back to the diff, the code view too. Built | core test; e2e |
 | A4d | **Completion as you type**: asked as a word is begun, or after a `.`, of a server that is ready, and shown only with something to offer. ↵ is a line break until part of a word is typed that it would finish; vim's Esc leaves Insert at once. Closed, it stays so until the next word | core tests; e2e |

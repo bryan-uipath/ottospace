@@ -7,7 +7,6 @@ use super::vim_repeat::Typed;
 use super::{Effect, Model, PaneId};
 use crate::caret::{By, EditKey};
 use crate::complete;
-use crate::features::Feature;
 use crate::vim_edit::Mode;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use unicode_segmentation::UnicodeSegmentation;
@@ -47,6 +46,8 @@ pub struct Row<'a> {
     from: usize,
     /// The characters of its label that match what is typed.
     pub matched: Vec<usize>,
+    /// All of it is typed: `a` of TypeScript's `?.a` too.
+    done: bool,
 }
 
 /// The list on show: never empty.
@@ -109,20 +110,28 @@ impl Model {
         let buffer = &self.doc(hover.pane)?.buffer;
         let typed = buffer.text().get(word.start..head)?;
         // One that came by itself offers no `answer` to an `n`: its first letter is typed.
-        let first = |text: &str| text.chars().next().map(|c| c.to_lowercase().to_string());
-        let begun = |offer: &Offer| !hover.quiet || typed.is_empty() || first(typed) == first(&offer.label);
-        let found = offers.iter().enumerate().filter(|(_, offer)| begun(offer)).filter_map(|(index, offer)| {
+        let first = |text: &str| text.chars().flat_map(char::to_lowercase).next();
+        // With no letter left, only a `.`'s list is one.
+        if hover.quiet && typed.is_empty() && !buffer.text()[..word.start].ends_with('.') {
+            return None;
+        }
+        let found = offers.iter().enumerate().filter_map(|(index, offer)| {
             // On the word's own line, or a server took text the user does not see go.
             let from = offer.from.as_ref().map(|spot| spot.byte(buffer));
             let from = from.filter(|from| *from <= word.start && buffer.line_of(*from) == buffer.line_of(head));
             let from = from.unwrap_or(word.start);
             let whole = &buffer.text()[from..head];
+            let begun = || [typed, whole].iter().any(|typed| first(typed) == first(&offer.label));
+            if hover.quiet && !typed.is_empty() && !begun() {
+                return None;
+            }
             let (rank, _) = complete::matching(whole, &offer.filter)?;
             let label = |typed| complete::matching(typed, &offer.label).map(|(_, matched)| matched);
             let matched = label(whole).or_else(|| label(typed)).unwrap_or_default();
             // All of it typed first, then as it was typed, its case too.
             let order = (offer.filter != whole, rank, !offer.filter.starts_with(whole));
-            Some((order, Row { offer, index, from, matched }))
+            let done = offer.text == whole || offer.label == typed;
+            Some((order, Row { offer, index, from, matched, done }))
         });
         let mut found: Vec<_> = found.collect();
         found.sort_by_key(|(order, _)| *order);
@@ -134,8 +143,7 @@ impl Model {
     /// `text` was typed in viewer `pane`: a word it begins, or a `.`, is asked about by itself, of a server that is
     /// ready. Nothing is said until there is something to offer.
     pub(super) fn completion_typed(&mut self, pane: PaneId, text: &str, effects: &mut Vec<Effect>) {
-        let asks =
-            self.features.on(Feature::Language) && self.language.suggests && self.by_user && self.completes(pane);
+        let asks = self.language.suggests && self.by_user && self.completes(pane);
         if !asks || !self.language_file(pane).is_some_and(|file| self.language_ready(&file)) {
             return;
         }
@@ -147,10 +155,18 @@ impl Model {
         let begins = match text {
             // Not `...`.
             "." => !was.ends_with('.'),
+            // Not the word after a `.` whose list was closed.
+            _ if self
+                .language
+                .closed
+                .is_some_and(|closed| self.word_at(pane).map(|word| (pane, word)) == Some(closed)) =>
+            {
+                false
+            }
             _ => text.starts_with(names) && !text.starts_with(char::is_numeric) && name_start(before) == was.len(),
         };
         // A `.`'s list goes on with the word after it.
-        let listed = self.language.hover.as_ref().is_some_and(|hover| hover.pane == pane && self.word_goes_on(hover));
+        let listed = self.language.hover.as_ref().is_some_and(|hover| self.word_goes_on(hover));
         if begins && !listed && !after.starts_with(names) {
             self.hover_ask(Want::Completion, effects);
             self.language.hover.iter_mut().for_each(|hover| hover.quiet = true);
@@ -163,7 +179,7 @@ impl Model {
         let row = list.selected;
         // One that came by itself leaves ↵ a line break until something is typed that it would finish.
         let hover = self.language.hover.as_ref().filter(|hover| hover.quiet && hover.moved.is_none());
-        if key == "enter" && hover.is_some() && (list.typed.is_empty() || list.rows[row].offer.text == list.typed) {
+        if key == "enter" && hover.is_some() && (list.typed.is_empty() || list.rows[row].done) {
             return None;
         }
         Some(match key {
@@ -201,13 +217,21 @@ impl Model {
         self.change(pane, from..to, &text, Run::Alone, false, effects);
     }
 
+    /// Esc: the list, or its question, goes. One that came after a `.` stays away as the word there is typed.
+    pub(super) fn hover_close(&mut self) {
+        let Some(hover) = self.language.hover.take().filter(|hover| hover.quiet) else { return };
+        let head = self.viewer(hover.pane).and_then(|view| view.caret.as_ref()).map(|caret| caret.head);
+        self.language.closed = hover.word.filter(|word| Some(word.start) == head).map(|word| (hover.pane, word));
+    }
+
     /// The answer to a `Want::Completion`.
     pub(super) fn completion_offered(&mut self, ask: u64, said: Result<Vec<Offer>, String>) {
         let asked = |hover: &&mut Hover| hover.ask == ask && hover.shows == Shows::Waiting;
         let Some(hover) = self.language.hover.as_mut().filter(asked) else { return };
         hover.shows = said.map_or_else(Shows::Failed, Shows::Offers);
+        // One that came by itself is only hidden: ⌫ may bring it back.
         let empty = matches!(hover.shows, Shows::Offers(_)) && self.completions().is_none();
-        if let Some(hover) = self.language.hover.as_mut().filter(|_| empty) {
+        if let Some(hover) = self.language.hover.as_mut().filter(|hover| empty && !hover.quiet) {
             hover.shows = Shows::Nothing;
         }
     }

@@ -245,7 +245,7 @@ pub struct Hover {
     /// The offer the user moved to, by its number.
     pub(super) moved: Option<usize>,
     /// A completion asked by typing alone: it shows once it has something to offer.
-    pub(super) quiet: bool,
+    pub quiet: bool,
 }
 
 impl Hover {
@@ -361,6 +361,8 @@ pub(crate) struct Language {
     /// doing, or time's.
     entered: Option<PaneId>,
     pub(super) hover: Option<Hover>,
+    /// The word after a `.` whose list, come by itself, was closed.
+    pub(super) closed: Option<(PaneId, Word)>,
     uses: Option<Uses>,
     asks: u64,
     /// The files open in a diff alone.
@@ -375,6 +377,7 @@ impl Language {
         let was = self.typescript.take();
         self.typescript = settings.editor.language_servers.typescript.clone().filter(|path| !path.is_empty());
         self.suggests = settings.editor.suggest_as_you_type.unwrap_or(true);
+        self.hover.take_if(|hover| hover.quiet && !self.suggests);
         self.repos = settings.language_repos.iter().cloned().collect();
         if self.typescript != was {
             self.ended.clear();
@@ -459,12 +462,16 @@ impl Model {
         if let Some(step) = self.completion_key(key) {
             return Some(step);
         }
-        match (key, self.language_shown()) {
+        match (key, &self.language.hover) {
             ("ctrl-space" | "alt-escape", _) if self.completes(pane) => Some(Step::Complete),
             ("cmd-y", _) => Some(Step::Hover),
             ("f12", _) => Some(Step::Definition),
-            // One that came by itself goes as Esc leaves Insert.
-            ("escape", Some(hover)) => (!hover.quiet || vim.is_none()).then_some(Step::Close),
+            // One that came by itself goes as Esc leaves Insert; hidden with nothing to offer, Esc is the editor's.
+            ("escape", Some(hover)) if hover.quiet => {
+                let comes = hover.shows == Shows::Waiting || self.completions().is_some();
+                (vim.is_none() && comes).then_some(Step::Close)
+            }
+            ("escape", Some(_)) => Some(Step::Close),
             ("enter", Some(Hover { shows: Shows::Trust { .. }, .. })) => Some(Step::TurnOn),
             _ => None,
         }
@@ -493,7 +500,7 @@ impl Model {
                 effects.push(Effect::SaveLanguageRepo { repo: repo.clone() });
                 self.language.repos.insert(repo.clone());
             }
-            Step::Close => self.language.hover = None,
+            Step::Close => self.hover_close(),
             Step::Placed { file, place } => {
                 self.language.places.entry(file).and_modify(|known| *known = Some(place));
             }
@@ -2120,6 +2127,9 @@ mod tests {
     }
 
     /// `A` typed into, its server ready.
+    const OFF: &str = r#"{"editor": {"language_servers": {"typescript": "/ts7/tsc"}, "suggest_as_you_type": false},
+        "language_repos": ["/code/app"]}"#;
+
     fn suggesting(settings: &str) -> Model {
         let mut m = with(&[APP]);
         if !settings.is_empty() {
@@ -2169,6 +2179,18 @@ mod tests {
         key(&mut m, "backspace", Origin::User);
         typed(&mut m, "t");
         assert_eq!((m.language_shown(), m.language.asks), (None, asks));
+        // So it does closed at its `.`, or while it is asked, until the next one.
+        for listed in [true, false] {
+            typed(&mut m, ".");
+            if listed {
+                answered(&mut m, &["at"]);
+            }
+            keys(&mut m, "escape");
+            let asks = m.language.asks;
+            typed(&mut m, "a");
+            assert_eq!((m.language_hover(), m.language.asks), (None, asks), "{listed}");
+        }
+        let asks = m.language.asks;
         // An answer that failed says nothing.
         typed(&mut m, ".");
         let ask = m.language.asks;
@@ -2181,6 +2203,53 @@ mod tests {
     }
 
     #[test]
+    fn a_list_that_came_by_itself_is_hidden_with_no_letter_typed_and_comes_back() {
+        let mut m = suggesting("");
+        typed(&mut m, " ");
+        key(&mut m, "left", Origin::User);
+        // Answered while nothing matches.
+        typed(&mut m, "t");
+        typed(&mut m, "x");
+        answered(&mut m, &["tide", "until"]);
+        assert_eq!(m.language_shown(), None);
+        key(&mut m, "backspace", Origin::User);
+        assert_eq!(labels(&m), ["tide"]);
+        // No letter: ⇥ and the arrows are the editor's.
+        key(&mut m, "backspace", Origin::User);
+        assert_eq!((m.language_shown(), m.language_key("tab"), m.language_key("down")), (None, None, None));
+        typed(&mut m, "u");
+        assert_eq!((labels(&m), m.language.asks), (vec!["until"], 1));
+        // Turned off, it goes.
+        m.update(Action::SettingsRead { text: OFF.into(), written: false }.sent_by(Origin::System));
+        assert_eq!(m.language_hover(), None);
+    }
+
+    #[test]
+    fn enter_breaks_the_line_after_an_offer_typed_whole_from_before_its_word() {
+        let mut m = suggesting("");
+        let from = |column| Some(Spot { file: A.into(), line: 0, column, utf16: true });
+        typed(&mut m, " ");
+        key(&mut m, "left", Origin::User);
+        typed(&mut m, "o");
+        typed(&mut m, ".");
+        let optional = Offer { text: "?.at".into(), filter: ".at".into(), ..offer("at", from(1)) };
+        let ask = m.language.asks;
+        step(&mut m, Step::Offered { ask, said: Ok(vec![optional]) }, Origin::System);
+        typed(&mut m, "a");
+        assert_eq!(m.language_key("enter"), Some(Step::Take { row: 0 }));
+        typed(&mut m, "t");
+        assert_eq!((labels(&m), m.language_key("enter")), (vec!["at"], None));
+        // `node:net`: its first letter is not the word's.
+        typed(&mut m, " node:");
+        typed(&mut m, "n");
+        let ask = m.language.asks;
+        step(&mut m, Step::Offered { ask, said: Ok(vec![offer("node:net", from(5))]) }, Origin::System);
+        assert_eq!((labels(&m), m.language_key("enter")), (vec!["node:net"], Some(Step::Take { row: 0 })));
+        typed(&mut m, "et");
+        assert_eq!((labels(&m), m.language_key("enter")), (vec!["node:net"], None));
+    }
+
+    #[test]
     fn nothing_is_listed_by_itself_for_a_client_where_it_is_off_or_none_is_ready() {
         let types = |m: &mut Model, origin| {
             let input = crate::caret::Input::Type { text: "t".into(), over: None, mark: false };
@@ -2188,28 +2257,25 @@ mod tests {
             m.language.asks
         };
         let mut m = suggesting("");
-        assert_eq!(types(&mut m, Origin::Socket), 0, "a client's");
-        let mut m = suggesting("");
         assert_eq!(types(&mut m, Origin::User), 0, "before a word");
-        let off = format!(
-            r#"{{"editor": {{"language_servers": {{"typescript": "/ts7/tsc"}}, "suggest_as_you_type": false}}, "language_repos": ["{APP}"]}}"#
-        );
-        for (settings, ready, want) in [("", true, 1), ("", false, 0), (off.as_str(), true, 0)] {
+        let (user, client) = (Origin::User, Origin::Socket);
+        for (settings, ready, origin, want) in
+            [("", true, user, 1), ("", true, client, 0), ("", false, user, 0), (OFF, true, user, 0)]
+        {
             let mut m = suggesting(settings);
             typed(&mut m, " ");
             key(&mut m, "left", Origin::User);
             if !ready {
                 step(&mut m, Step::At { repo: APP.into(), at: Doing::Starting }, Origin::System);
             }
-            assert_eq!(types(&mut m, Origin::User), want, "{settings} {ready}");
+            assert_eq!(types(&mut m, origin), want, "{settings} {ready} {origin:?}");
         }
     }
 
     #[test]
     fn esc_leaves_vims_insert_with_a_list_that_came_by_itself() {
         let mut m = vim(APP);
-        open(&mut m, A);
-        placed(&mut m, A, APP, APP);
+        typing(&mut m);
         step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
         keys(&mut m, "O");
         typed(&mut m, "t");

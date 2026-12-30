@@ -357,13 +357,17 @@ impl Workspace {
 
     /// The hover of viewer `id`, or its completion list, beside its caret: under it, or over it in the view's lower half.
     pub(crate) fn language_card(&self, id: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let hover = self.model.language_shown().filter(|hover| hover.pane == id)?;
+        let hover = self.model.language_hover().filter(|hover| hover.pane == id)?;
+        let list = self.model.completions();
+        // One that came by itself, with nothing to offer.
+        if hover.quiet && list.is_none() {
+            return None;
+        }
         let view = self.viewers.get(&id)?;
         let (caret, area) = (view.caret_at.get()?, view.handle().bounds());
         let over = caret.center().y > area.center().y;
         let room = if over { caret.top() - area.top() } else { area.bottom() - caret.bottom() } - px(4.);
         let tallest = room.min(px(TALLEST)).max(px(60.));
-        let list = self.model.completions();
         let words = |text: String| div().text_color(rgb(theme::MUTED)).child(text);
         let body = match &hover.shows {
             Shows::Unread => words("No language server reads this file.".into()),
