@@ -8659,6 +8659,12 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     assert_eq!(folded["task_rows"], json!([]));
     otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
     otto.wait_for("bob open", |o| (bob(o)["task_rows"].as_array()?.len() == 1).then_some(()));
+    // His group's heading folds him away, and back.
+    let heading = at(otto.control("agent-group:global"), 0.5, 0.5);
+    otto.user_click(heading);
+    otto.wait_for("Global folded", |o| bob(o)["row"].is_null().then_some(()));
+    otto.user_click(heading);
+    otto.wait_for("Global unfolded", |o| (!bob(o)["row"].is_null()).then_some(()));
     // Each its own colour; Bob's ⋯ on hover picks teal, written to the settings.
     let colours: Vec<&Value> = rows.iter().map(|r| &r["colour"]).collect();
     assert_eq!(colours, [&json!(0), &json!(1), &json!(2), &json!(3)]);

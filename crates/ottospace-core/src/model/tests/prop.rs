@@ -4181,6 +4181,11 @@ const MAKERS: &[Make] = &[
     |_| Action::RoutineNew,
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
+    |g| {
+        let repo = g.rng.coin().then(|| "app".to_string());
+        let groups = [ListGroup::Apps(repo.clone()), ListGroup::Factories(repo), ListGroup::BuiltIn, ListGroup::Saved];
+        Action::GroupFold { group: g.rng.pick(&groups).clone() }
+    },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(6)] },
     |g| Action::TodoTick { line: g.rng.below(8) as usize },

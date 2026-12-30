@@ -572,14 +572,9 @@ impl Workspace {
             ("folder", "Use my notes folder…", None, Add::Folder),
         ];
         let row = |(id, label, key, add): (&'static str, &'static str, Option<&'static str>, Add)| {
-            sidebar_row(SharedString::from(format!("projects-empty-{id}")), false)
-                .child(gpui::svg().path("icons/plus.svg").size(px(12.)).flex_none().text_color(rgb(theme::PRIMARY)))
-                .child(div().flex_1().child(label))
-                .children(key.map(row_meta))
-                .child(self.controls.mark(format!("projects-empty:{id}")))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.row_menu_act(Action::ProjectAdd { add }, window, cx)),
-                )
+            self.empty_row(format!("projects-empty:{id}"), label, key).on_click(
+                cx.listener(move |this, _, window, cx| this.row_menu_act(Action::ProjectAdd { add }, window, cx)),
+            )
         };
         div()
             .flex()

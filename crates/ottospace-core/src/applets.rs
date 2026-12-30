@@ -505,7 +505,7 @@ mod tests {
         assert!(!page.contains("<script>"), "{page}");
         assert_eq!(title(&page).as_deref(), Some("Tea </title><script> &lt; more"));
     }
-    use crate::list::ListRow;
+    use crate::list::{ListGroup, ListRow};
     use crate::model::web::Page;
     use crate::model::{Action, Kind, Model, Origin, Section};
 
@@ -604,7 +604,9 @@ mod tests {
         m.update(open);
         let names: Vec<&str> = m.applets.listed.iter().map(|a| a.name.as_str()).collect();
         assert_eq!((m.sidebar(), names), (Some(Section::Apps), vec!["draw it", "notes", "Wheel"]));
-        assert_eq!(m.list_rows(), ["draw", "notes", "wheel"].map(|id| ListRow::Applet(id.into())));
+        let mut rows = vec![ListRow::Group(ListGroup::Apps(None))];
+        rows.extend(["draw", "notes", "wheel"].map(|id| ListRow::Applet(id.into())));
+        assert_eq!(m.list_rows(), rows);
 
         let page = Page::App { id: "wheel".into() };
         m.update(Action::PageOpen { page: page.clone() });
@@ -619,6 +621,24 @@ mod tests {
 
         m.update(Action::SetApplets { on: false, listed: Vec::new() }.sent_by(Origin::System));
         assert!(!m.sections().contains(&Section::Apps) && m.sidebar().is_none());
+    }
+
+    #[test]
+    fn a_repositorys_apps_come_first_and_each_group_folds_by_click_and_key() {
+        let mut m = Model::default();
+        let theirs = App { about: About { repo: Some("canvas".into()), ..About::default() }, ..app("bench", "Bench") };
+        let listed = vec![app("draw", "Draw"), theirs];
+        m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps });
+        let head = |repo: Option<&str>| ListRow::Group(ListGroup::Apps(repo.map(String::from)));
+        let row = |id: &str| ListRow::Applet(id.into());
+        assert_eq!(m.list_rows(), [head(Some("canvas")), row("bench"), head(None), row("draw")]);
+        // List mode starts on an app; a fold over it moves it to the heading, where ↵ unfolds.
+        assert_eq!(m.list, Some(1));
+        m.update(Action::GroupFold { group: ListGroup::Apps(Some("canvas".into())) });
+        assert_eq!((m.list_rows(), m.list), (vec![head(Some("canvas")), head(None), row("draw")], Some(0)));
+        m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
+        assert_eq!((m.list_rows().len(), m.list), (4, Some(0)));
     }
 
     #[test]

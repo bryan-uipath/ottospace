@@ -158,7 +158,7 @@ impl Workspace {
         }
     }
 
-    /// The Routines section, a heading over each group (global, then each repository's) that
+    /// The Routines section, a heading over each group (each repository's, then global) that
     /// folds as a repository's name does: each routine's arm first, in a column of its own (the
     /// names line up), its name and when it next fires (`bypass` if its file asks for it), or its run at
     /// work; a file that did not read first, in red, its reason on hover, a click opens it. Its hover says its file.
@@ -575,24 +575,9 @@ impl Workspace {
             }
         };
         let control = format!("routine-group:{}", repo.unwrap_or_default());
-        let (open, selected) = (!self.model.routines.is_folded(repo), self.model.list == Some(listed));
-        let repo = repo.map(str::to_string);
-        ui::section_heading(
-            gpui::SharedString::from(control.clone()),
-            open,
-            name,
-            count,
-            None,
-            ui::State::focus(selected),
-        )
-        .when(listed > 0, |d| d.mt_1())
-        .mb_1()
-        .child(self.controls.mark(control))
-        .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.dispatch(Action::RoutineGroupFold { repo: repo.clone() }, this.input, window, cx);
-        }))
-        .into_any_element()
+        let open = !self.model.routines.is_folded(repo);
+        let fold = Action::RoutineGroupFold { repo: repo.map(str::to_string) };
+        self.group_heading(control, (open, listed), (name, count), tip, fold, cx)
     }
 
     /// The section as the state gives it: no name, file or model, only what each row is and

@@ -171,23 +171,8 @@ impl Workspace {
             _ => ("Global".to_string(), "Your home's skills folders and installed plugins".into(), "global"),
         };
         let control = format!("skill-group:{control}");
-        let selected = self.model.list == Some(listed);
-        ui::section_heading(
-            gpui::SharedString::from(control.clone()),
-            !self.model.skills.is_folded(scope),
-            name,
-            count,
-            None,
-            ui::State::focus(selected),
-        )
-        .when(listed > 0, |d| d.mt_1())
-        .mb_1()
-        .child(self.controls.mark(control))
-        .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.dispatch(Action::SkillGroupFold { scope }, this.input, window, cx);
-        }))
-        .into_any_element()
+        let open = !self.model.skills.is_folded(scope);
+        self.group_heading(control, (open, listed), (name, count), tip, Action::SkillGroupFold { scope }, cx)
     }
 
     /// The section as the state gives it: no name, description or path, only each row's runner,

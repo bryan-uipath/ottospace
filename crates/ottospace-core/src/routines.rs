@@ -540,7 +540,7 @@ impl Routines {
         (self.listed, self.broken) = (listed, broken);
     }
 
-    /// The section's rows, by group (`Entry::repo`: global first, then each repository by name),
+    /// The section's rows, by group (`Entry::repo`: each repository by name, then global),
     /// and in each files that did not read first (they need the user), then the soonest to fire;
     /// event triggers and patterns that never fire again last. By name on a tie.
     pub fn ordered(&self) -> Vec<Entry<'_>> {
@@ -555,8 +555,8 @@ impl Routines {
         entries.sort_by_key(|entry| {
             let group = entry.repo().map(|repo| (crate::repos::name_of(repo).to_lowercase(), repo.to_string()));
             match entry {
-                Entry::Broken(b) => (group, (0, 0), None, b.file.clone()),
-                Entry::Routine(r) => (group, rank(r), r.next_fire, r.name.to_lowercase()),
+                Entry::Broken(b) => (group.is_none(), group, (0, 0), None, b.file.clone()),
+                Entry::Routine(r) => (group.is_none(), group, rank(r), r.next_fire, r.name.to_lowercase()),
             }
         });
         entries
@@ -2156,8 +2156,8 @@ pub(crate) mod tests {
             vec![Broken { file: "/code/app/x.md".into(), why: "no trigger".into(), repo: Some("/code/app".into()) }];
         let set = Action::SetRoutines { dir: Some("/r".into()), listed, broken };
         m.update(set.sent_by(Origin::System));
-        // Global first, then each repository by name; one `ci` each, named by its repository.
-        assert_eq!(names(&m.routines), ["ci", "!/code/app/x.md", "/code/app/docs", "/code/app/ci", "/code/zed/ci"]);
+        // Each repository by name, then Global; one `ci` each, named by its repository.
+        assert_eq!(names(&m.routines), ["!/code/app/x.md", "/code/app/docs", "/code/app/ci", "/code/zed/ci", "ci"]);
         let titles: Vec<String> = m.routines.listed.iter().map(Routine::title).collect();
         assert_eq!(titles, ["zed/ci", "ci", "app/ci", "app/docs"]);
         assert_eq!((shown("/code/app/ci"), shown("ci")), ("app/ci".to_string(), "ci".to_string()));
@@ -2182,7 +2182,7 @@ pub(crate) mod tests {
         assert!(told.contains("/r/-code-app/<name>.md"), "{told}");
         // `app` unlisted: its routines go at once, before the next read.
         m.update(Action::SetRepos { repos: vec![repo("zed")] }.sent_by(Origin::System));
-        assert_eq!(names(&m.routines), ["ci", "/code/zed/ci"]);
+        assert_eq!(names(&m.routines), ["/code/zed/ci", "ci"]);
         assert_eq!(repo_folder("/Users/me/code/my.app"), "-Users-me-code-my-app");
         assert_eq!(repo_folder(r"C:\code\app"), "-C--code-app", "a global folder's name never");
         assert_eq!(repo_folder(r"/code/app\"), if cfg!(windows) { "-code-app" } else { "-code-app-" });
@@ -2200,11 +2200,11 @@ pub(crate) mod tests {
         m.update(Action::ToggleSection { section: Section::Routines });
         let (global, app) = (ListRow::RoutineGroup(None), ListRow::RoutineGroup(Some("/code/app".into())));
         let (ci, app_ci) = (ListRow::Routine("ci".into()), ListRow::Routine("/code/app/ci".into()));
-        assert_eq!(m.list_rows(), [global.clone(), ci.clone(), app.clone(), app_ci.clone()]);
+        assert_eq!(m.list_rows(), [app.clone(), app_ci.clone(), global.clone(), ci.clone()]);
         // List mode starts on a routine, not a heading; a fold over it moves it to the heading.
         assert_eq!(m.list, Some(1));
-        m.update(Action::RoutineGroupFold { repo: None });
-        assert_eq!((m.list_rows(), m.list), (vec![global.clone(), app.clone(), app_ci.clone()], Some(0)));
+        m.update(Action::RoutineGroupFold { repo: Some("/code/app".into()) });
+        assert_eq!((m.list_rows(), m.list), (vec![app.clone(), global.clone(), ci.clone()], Some(0)));
         // A first read into list mode already on (the section opened empty): it starts on a routine.
         let mut fresh = Model::default();
         fresh.update(
@@ -2217,10 +2217,10 @@ pub(crate) mod tests {
         assert_eq!(fresh.list, Some(1));
         // ↵ on a heading unfolds it, and folds it again; a click folds another.
         m.update(Action::ListChoose { axis: crate::Axis::Right });
-        assert_eq!(m.list_rows(), [global.clone(), ci, app.clone(), app_ci]);
+        assert_eq!(m.list_rows(), [app.clone(), app_ci, global.clone(), ci]);
         m.update(Action::ListChoose { axis: crate::Axis::Right });
-        m.update(Action::RoutineGroupFold { repo: Some("/code/app".into()) });
-        assert_eq!(m.list_rows(), [global, app]);
+        m.update(Action::RoutineGroupFold { repo: None });
+        assert_eq!(m.list_rows(), [app, global]);
     }
 
     #[test]

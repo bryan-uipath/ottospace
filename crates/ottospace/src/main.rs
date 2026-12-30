@@ -9516,6 +9516,37 @@ impl Workspace {
         (n > 0).then_some(button)
     }
 
+    /// A group's heading in a section, which its click folds (`fold`): `control` its sneak id, `tip` its hover, and
+    /// `listed` its place among the list's rows.
+    pub(crate) fn group_heading(
+        &self,
+        control: String,
+        (open, listed): (bool, usize),
+        (name, count): (String, usize),
+        tip: String,
+        fold: Action,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state = ui::State::focus(self.model.list == Some(listed));
+        ui::section_heading(SharedString::from(control.clone()), open, name, count, None, state)
+            .when(listed > 0, |d| d.mt_1())
+            .mb_1()
+            .child(self.controls.mark(control))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .on_click(cx.listener(move |this, _, window, cx| drop(this.dispatch(fold.clone(), this.input, window, cx))))
+            .into_any_element()
+    }
+
+    /// A row of a section with nothing in it yet: a +, what it adds and its key, if any. `mark`: its sneak id.
+    pub(crate) fn empty_row(&self, mark: String, label: &'static str, key: Option<&'static str>) -> Stateful<Div> {
+        let plus = svg().path("icons/plus.svg").size(px(theme::ICON_SM)).flex_none();
+        sidebar_row(SharedString::from(mark.clone()), false)
+            .child(plus.text_color(rgb(theme::PRIMARY)))
+            .child(div().flex_1().child(label))
+            .children(key.map(row_meta))
+            .child(self.controls.mark(mark))
+    }
+
     /// A section with nothing in it yet: one row, its header's + by another name, `mark` its sneak id.
     pub(crate) fn empty_add(
         &self,
@@ -9524,10 +9555,7 @@ impl Workspace {
         mark: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let row = sidebar_row("section-empty", false).text_color(rgb(theme::MUTED));
-        row.child(div().flex_none().child("+"))
-            .child(div().flex_1().child(label))
-            .child(self.controls.mark(mark))
+        self.empty_row(mark.into(), label, None)
             .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
     }
 
@@ -10730,16 +10758,9 @@ impl Workspace {
                         ("clone", "Clone from GitHub…", Action::CloneOpen),
                     ]
                     .map(|(id, label, action)| {
-                        list_row(SharedString::from(format!("repos-empty-{id}")), false)
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(svg().path("icons/plus.svg").size(px(12.)).text_color(rgb(theme::PRIMARY)))
-                            .child(label)
-                            .child(self.controls.mark(format!("repos-empty:{id}")))
-                            .on_click(
-                                cx.listener(move |this, _, window, cx| this.row_menu_act(action.clone(), window, cx)),
-                            )
+                        self.empty_row(format!("repos-empty:{id}"), label, None).on_click(
+                            cx.listener(move |this, _, window, cx| this.row_menu_act(action.clone(), window, cx)),
+                        )
                     }),
                 )
                 .child(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child("Or drop its folder here."))
