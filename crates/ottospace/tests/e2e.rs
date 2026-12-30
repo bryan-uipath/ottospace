@@ -27284,7 +27284,7 @@ fn an_agent_reads_behind_the_curtain_and_what_is_there_keeps_drawing() {
     let notes = json!({"id": 1, "pid": 10, "app": "com.example.notes", "name": "Notes", "title": "", "front": false,
         "frame": {"x": 0.0, "y": 100.0, "w": 600.0, "h": 400.0}});
     otto.call(json!({"cmd": "desktop_fixture", "windows": [notes]}));
-    let alpha = |o: &Otto| o.call(json!({"cmd": "state"}))["window_alpha"].as_f64();
+    let alpha = |o: &Otto| o.call(json!({"cmd": "state"}))["window_opacity"].as_f64();
     let clear = |o: &Otto| alpha(o).filter(|a| (0.99..1.).contains(a));
     let whole = |o: &Otto| alpha(o).filter(|a| *a == 1.);
     otto.wait_for("opaque at rest", whole);
