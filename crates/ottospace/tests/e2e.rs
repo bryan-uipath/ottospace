@@ -45424,6 +45424,10 @@ fn a_routines_run_is_given_the_notes_the_user_let_through() {
     let state = otto.call(json!({"cmd": "state"}));
     assert!(!state.to_string().contains("closed on purpose"), "its words are in the state");
     // Its next run's first message has it; that run alone says it handled it.
+    // A narrow window's sidebar closed as the board opened.
+    if state["state"]["sidebar"].is_null() {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+    }
     otto.user_click(at(steady("routine-run:0"), 0.5, 0.5));
     otto.wait_for("the run given it", |_| {
         let told = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
