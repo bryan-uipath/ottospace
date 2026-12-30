@@ -3153,6 +3153,7 @@ const MAKERS: &[Make] = &[
                 commits: 0,
                 seen: String::new(),
                 binary: g.rng.one_in(6),
+                kept: false,
             })
             .collect();
         Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin(), head: None }
@@ -3716,6 +3717,7 @@ const MAKERS: &[Make] = &[
                         commits: 0,
                         seen: id.clone(),
                         binary: false,
+                        kept: false,
                     };
                     let files = paths[..g.rng.below(4)].iter().map(|path| file(path)).collect();
                     Commit {
@@ -3750,6 +3752,7 @@ const MAKERS: &[Make] = &[
                     commits: 0,
                     seen: g.rng.below(3).to_string(),
                     binary: false,
+                    kept: false,
                 };
                 let paths = ["src/a.rs", "src/main.rs", "new.md", "../x", ""];
                 let files = (0..g.rng.below(4)).map(|_| file(paths[g.rng.below(paths.len())], g)).collect();

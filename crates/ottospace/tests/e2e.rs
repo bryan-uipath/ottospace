@@ -26540,7 +26540,10 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     press("side-rail:list");
     review("a.rs and b.rs", &|r| r["tree"] == false && r["lines"] == 2);
     press("side-rail:file-1");
-    review("b.rs deleted", &|r| r["open"] == "src/b.rs" && r["fate"] == "This file was deleted");
+    review("b.rs deleted", &|r| {
+        (&r["open"], &r["diff"]["status"], &r["fate"])
+            == (&json!("src/b.rs"), &json!("diff"), &json!("This file was deleted"))
+    });
 }
 
 /// With one display the top row's Code button puts the code view in the panes' place, its diff too, and

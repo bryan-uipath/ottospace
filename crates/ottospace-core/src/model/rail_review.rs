@@ -442,7 +442,7 @@ impl Model {
 
     /// The open diff's file as listed: its uncommitted change and its branch's may differ.
     pub fn rail_shown_file(&self) -> Option<&File> {
-        self.rail_open().and_then(|open| self.rail_listed(open.area, &open.path))
+        self.rail_open().filter(|open| !open.brief).and_then(|open| self.rail_listed(open.area, &open.path))
     }
 
     /// What the shell is to read for that diff: another once the change moved, and it is read again.
@@ -1032,7 +1032,17 @@ mod tests {
 
     fn file(path: &str) -> File {
         let (path, from) = (path.to_string(), None);
-        File { path, from, status: Status::Modified, added: 3, removed: 1, commits: 0, seen: "1".into(), binary: false }
+        File {
+            path,
+            from,
+            status: Status::Modified,
+            added: 3,
+            removed: 1,
+            commits: 0,
+            seen: "1".into(),
+            binary: false,
+            kept: false,
+        }
     }
 
     fn listed(m: &mut Model, files: Vec<File>) {
@@ -2197,10 +2207,13 @@ mod tests {
         let mut m = reading();
         listed(&mut m, vec![File { status: Status::Renamed, from: Some("old.rs".into()), ..file("a.rs") }]);
         local(&mut m, "1", vec![File { status: Status::Removed, seen: "w1".into(), ..file("a.rs") }]);
-        let fate = |m: &Model| m.rail_shown_file().and_then(File::fate);
+        let fate = |m: &Model| m.rail_shown_file().and_then(|file| file.fate(80));
         assert_eq!(fate(&m), None);
         step(&mut m, Step::File { path: "a.rs".into(), local: true });
         assert_eq!(fate(&m).as_deref(), Some("This file was deleted"));
+        let kept = File { status: Status::Removed, seen: "w1".into(), kept: true, ..file("a.rs") };
+        local(&mut m, "1", vec![kept]);
+        assert_eq!(fate(&m).as_deref(), Some("Git no longer tracks this file"));
         step(&mut m, Step::File { path: "a.rs".into(), local: false });
         assert_eq!(fate(&m).as_deref(), Some("Renamed from old.rs"));
     }
