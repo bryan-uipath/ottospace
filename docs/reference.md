@@ -2628,11 +2628,11 @@ two minutes. The listener takes `workers.port` on loopback and the checked inter
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says
-only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
-the agents found there and whether each asks first (`claude · asks first`, `claude · auto`, `claude · full access`);
-lost with jobs running, how long they go on before it stops them (its offline limit); then its tasks not done, in the Tasks section's rows and
-order (a click opens one, a right click its menu). **Repos** under it (**Folders** on one paired by hand) opens to the
-repositories it shares, and each of those to the worktrees tasks got there: each one's branch, who has it (an agent `at
+only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its cores, CPU, memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
+lost with jobs running, how long they go on before it stops them (its offline limit); then its sections. **Coding agents**: Claude and Codex, each signed in there or
+not (a provider's machine), and what it may do unasked (`Ask first`, `Auto`, `Full access`; a click changes it on a provider's machine). **Tasks**: those not done, in the Tasks section's rows and
+order (a click opens one, a right click its menu), and a + for another. **Repos** (**Folders** on one paired by hand): the
+repositories it shares, each opening to the worktrees tasks got there. **Resources**: GitHub, signed in there or not. A worktree's row says its branch, who has it (an agent `at
 work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…**, on hover, on one whose task is
 done asks, then removes it there; its branch stays while it has such commits. Open or closed, each is so again after a restart. The **+** on its row, on hover, also New task… in its menu, opens the new-task
 box with that machine picked. ⋯ or a right click opens the menu: Remove… asks (Remove or Keep), then forgets its key (and
@@ -2679,7 +2679,7 @@ at boot. It is then a worker as any other, its link an SSH forward this Mac keep
 runs there. Tasks there run as you, with the sign-ins the machine holds (see below): the machine
 is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays.
 
-Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude…: a
+Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude… (open, Sign in… on Claude's row): a
 terminal at the sign-in there, which closes once you have signed in. Asked after Connect, each time its link comes up and at each Refresh; Claude
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older Taloplex
 installed cannot say: Set up again….
@@ -2687,13 +2687,13 @@ installed cannot say: Set up again….
 Codex, where it is installed, is signed in the same way, on its own: **Sign in to Codex…** beside it, by a code typed on the page
 its terminal names. Until then a task for Codex is not sent there, and its box says so. Your own Codex sign-in there is not used.
 
-Its `gh`, once Claude is signed in: **Sign in to GitHub…**. GitHub's page opens in this Mac's browser, the code already
+Its `gh`, once Claude is signed in: **Sign in…** on GitHub's row, under Resources. GitHub's page opens in this Mac's browser, the code already
 copied: paste it there, and the rest ends by itself. The machine's row says the code meanwhile, with Copy code and Open GitHub.
 Private repositories then clone there, and tasks there, and `git`, can use it as you.
 Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
 still counts as one: `gh auth login` there.
 
-The **+** on a set-up machine's Repos, on hover, also Add repo… in its menu (⋯), lists this Mac's repositories on GitHub, those whose
+The **+** on a set-up machine's Repos, also Add repo… in its menu (⋯), lists this Mac's repositories on GitHub, those whose
 name a folder shared there has marked ✓: ↵ on one says so, and ↵ again
 asks for it all the same (its folder is another owner's, say, or was deleted). Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
 The machine's row then shows how far it is, the command run there and git's last line, then what was cloned. Another added meanwhile waits its turn under it, × to

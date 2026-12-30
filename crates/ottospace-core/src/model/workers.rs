@@ -298,7 +298,7 @@ impl Model {
                     self.read_trees(worker, effects);
                 }
             }
-            Action::MachineRepos { worker, repo } => self.fold_repos(worker, repo, effects),
+            Action::MachineRepos { worker, repo } => self.fold_repo(worker, repo),
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
             Action::WorkerSaid { worker, said } => {

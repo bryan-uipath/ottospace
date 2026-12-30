@@ -42658,6 +42658,9 @@ echo $! > "$D/run"
     };
     assert_eq!(row(&otto)["codex"], false);
     assert!(otto.control_opt("host-sign-in-too:0").is_some(), "Codex's own beside it");
+    // GitHub's is in its Resources, on show once its row is open; closed, only its agents' are.
+    assert_eq!(otto.control_opt("host-clone:0"), None, "closed: its Repos, and their +, are not on show");
+    press("machine:0");
     // Claude's, then Codex's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
     for is in ["signed_in", "codex", "github"] {
         press("host-sign-in:0");
@@ -42696,9 +42699,6 @@ echo $! > "$D/run"
     assert_eq!(otto.control_opt("host-sign-in:0"), None);
     // A repository cloned there: named by the user, shared at once.
     let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
-    assert_eq!(otto.control_opt("host-clone:0"), None, "closed: its Repos, and their +, are not on show");
-    press("machine:0");
-    otto.mouse("move", at(otto.control("host-clone:0"), 0.5, 0.5));
     otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
     // The + on its row: the new-task box, that machine picked. A client's click opens none.
@@ -42841,10 +42841,9 @@ echo $! > "$D/run"
     });
     assert!(std::fs::read_to_string(vm.0.join("w/worker/policy.json")).unwrap().contains("\"~\""));
     machines();
-    // Auto in its place: its menu asks again, and offers what it has not.
+    // Auto in its place: its row under Coding agents asks again, and offers what it has not.
     otto.wait_for("its link back", online);
-    press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
+    press("host-access:0");
     assert_eq!(otto.control_opt("host-access-full:0"), None, "it has that");
     otto.user_click(at(otto.control("host-access-auto:0"), 0.5, 0.5));
     otto.wait_for("auto", |o| {
@@ -43225,6 +43224,7 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     let counts = |o: &Otto| o.drawn()["machines"]["workers"][0]["counts"].clone();
     otto.wait_for("its turn over", |o| (counts(o) == "1 needs you").then_some(()));
     assert_eq!(otto.control_opt("task:1"), None);
+    assert_eq!(otto.control_opt("machine-repo:0"), None, "closed: its repositories are not on show");
     otto.user_click(at(otto.control("machine:0"), 0.3, 0.5));
     let p = at(otto.control("task:1"), 0.3, 0.3);
     for action in ["down", "up"] {
@@ -43232,12 +43232,11 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     }
     assert_eq!(otto.drawn()["row_menu"]["items"][0]["item"], "rename");
     otto.user_key("escape");
-    // Its Repos are a fold of their own: they open to `app`, and it to its worktrees.
+    // Its Repos are on show with it, and read: `app` opens to its worktrees.
     let listed = |o: &Otto| o.drawn()["machines"]["workers"][0]["worktrees"]["list"].as_array().cloned();
-    assert_eq!((listed(otto), otto.control_opt("machine-repo:0")), (None, None), "closed: not read");
-    otto.user_click(at(otto.control("machine-repos:0"), 0.3, 0.5));
-    otto.user_click(at(otto.control("machine-repo:0"), 0.3, 0.5));
     let tree = otto.wait_for("its worktree", |o| listed(o)?.first().cloned());
+    assert_eq!(otto.control_opt("tree-ask:0"), None, "`app` closed");
+    otto.user_click(at(otto.control("machine-repo:0"), 0.3, 0.5));
     assert_eq!(
         json!([tree["repo"], tree["name"], tree["branch"], tree["changes"], tree["commits"], tree["task"]]),
         json!(["app", "say-hi", "ottospace/say-hi", 1, 0, 1])
@@ -43256,16 +43255,13 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     otto.user_click(at(otto.control("tree-remove:0"), 0.5, 0.5));
     otto.wait_for("it gone", |o| listed(o)?.is_empty().then_some(()));
     assert!(!made.exists());
-    otto.user_click(at(otto.control("machine-repos:0"), 0.3, 0.5));
-    otto.wait_for("its Repos closed", |o| o.control_opt("machine-repo:0").is_none().then_some(()));
-    // Shared by a name no tag can say: only counted, but its box is there to open.
+    // Shared by a name no tag can say: only counted.
     let policy = rig.wdir.join("policy.json");
     let named = json!({"folders": [{"alias": "2048", "path": work, "write": true}], "main_approves_shell": true});
     std::fs::write(&policy, named.to_string()).unwrap();
     assert!(rig.worker(&["policy", policy.to_str().unwrap()]).output().unwrap().status.success(), "granted");
     let folders = |o: &Otto| o.call(json!({"cmd": "machines"}))["machines"][1]["folders"].clone();
     otto.wait_for("its new name", |o| (folders(o) == json!([])).then_some(()));
-    assert!(otto.control_opt("machine-repos:0").is_some());
 }
 
 /// A task filed for later goes to a paired worker by *Start on atlas* in its row's menu: it runs there, in the folder
