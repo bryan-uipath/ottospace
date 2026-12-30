@@ -43012,12 +43012,9 @@ fn a_machine_gone_silent_is_lost_until_it_speaks() {
     let signal = |s| assert_eq!(unsafe { libc::kill(worker, s) }, 0);
     let state = |o: &Otto| o.drawn()["machines"]["workers"][0]["state"].clone();
     signal(libc::SIGSTOP);
-    // Longer than `wait_for` waits: the link gives it 40 s.
-    let until = Instant::now() + Duration::from_secs(70);
-    while state(rig.otto()) == "online" {
-        assert!(Instant::now() < until, "still online after 70 s of silence");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    // The link gives it 40 s, as long as `wait_for` waits.
+    std::thread::sleep(Duration::from_secs(30));
+    rig.otto().wait_for("lost", |o| (state(o) != "online").then_some(()));
     signal(libc::SIGCONT);
     rig.otto().wait_for("online again", |o| (state(o) == "online").then_some(()));
 }

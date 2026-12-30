@@ -53,8 +53,8 @@ const COMMIT_WAIT: Duration = Duration::from_secs(30);
 const ADDRESSES_EVERY: Duration = Duration::from_secs(5);
 /// How often each worker's jobs' lease is renewed: well inside the shortest offline limit (1 s).
 const RENEW_EVERY: Duration = Duration::from_millis(250);
-/// A worker says its load every 5 s, a sign-in check or a stop holding it 25 s more at most. No byte for this long:
-/// its network died without a word (TCP alone may take minutes to say so), and its link is dropped.
+/// A worker says its load every 5 s (a sign-in check or a stop may hold it 25 s more). No byte for this long: its
+/// network died without a word (TCP alone may take minutes to say so), and its link is dropped.
 const QUIET: Duration = Duration::from_secs(40);
 /// A refused key is asked for again this long after, or at the user's Pair.
 const KEY_RETRY: Duration = Duration::from_secs(10 * 60);
@@ -63,8 +63,8 @@ const KEY_RETRY: Duration = Duration::from_secs(10 * 60);
 enum In {
     Accepted(TcpStream, SocketAddr),
     Bytes(ConnId, Vec<u8>),
-    /// Nothing read for `QUIET`; still open.
-    Quiet(ConnId),
+    /// Nothing read for `QUIET`, the last byte at this time; still open.
+    Quiet(ConnId, u64),
     Closed(ConnId),
 }
 
@@ -344,11 +344,16 @@ fn spawn_conn(id: ConnId, stream: &TcpStream, quiet: Duration, tx: SyncSender<In
     reader.set_read_timeout(Some(quiet))?;
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 65_536];
+        let mut heard = now_ms();
         loop {
             let read = match reader.read(&mut buf) {
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => In::Quiet(id),
+                // Not `TimedOut`: that is TCP itself giving up.
+                Err(e) if e.kind() == ErrorKind::WouldBlock => In::Quiet(id, heard),
                 Ok(0) | Err(_) => In::Closed(id),
-                Ok(n) => In::Bytes(id, buf[..n].to_vec()),
+                Ok(n) => {
+                    heard = now_ms();
+                    In::Bytes(id, buf[..n].to_vec())
+                }
             };
             let closed = matches!(read, In::Closed(_));
             if tx.send(read).is_err() || closed {
@@ -515,7 +520,7 @@ impl Workspace {
             match news {
                 In::Accepted(stream, peer) => self.accepted(stream, peer),
                 In::Bytes(conn, bytes) => self.bytes(conn, &bytes, window, cx),
-                In::Quiet(conn) => self.quiet(conn, window, cx),
+                In::Quiet(conn, heard) => self.quiet(conn, heard, window, cx),
                 In::Closed(conn) => self.closed(conn, window, cx),
             }
         }
@@ -1400,11 +1405,10 @@ impl Workspace {
     }
 
     /// A worker's link gone quiet: lost since it last spoke. Pairing waits on its users: not dropped.
-    fn quiet(&mut self, conn: ConnId, window: &Window, cx: &mut Context<Self>) {
-        let Some(Conn { state: State::Up { worker, .. }, .. }) = self.workers.conns.get(&conn) else { return };
-        let worker = *worker;
+    fn quiet(&mut self, conn: ConnId, heard: u64, window: &Window, cx: &mut Context<Self>) {
+        let Some(&Conn { state: State::Up { worker, .. }, .. }) = self.workers.conns.get(&conn) else { return };
         self.workers.close(conn);
-        self.worker_lost(worker, now_ms().saturating_sub(QUIET.as_millis() as u64), window, cx);
+        self.worker_lost(worker, heard, window, cx);
     }
 
     fn closed(&mut self, conn: ConnId, window: &Window, cx: &mut Context<Self>) {
@@ -1781,14 +1785,16 @@ mod tests {
         let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (stream, _) = listener.accept().unwrap();
         let (tx, rx) = sync_channel(NEWS);
+        let before = now_ms();
         let _out = spawn_conn(1, &stream, Duration::from_millis(50), tx).unwrap();
         let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(matches!(next(), In::Quiet(1)));
+        let In::Quiet(1, first) = next() else { panic!("not quiet") };
+        assert!(first >= before && first < now_ms(), "since it last spoke, not since it was missed");
         peer.write_all(b"a").unwrap();
-        let heard = std::iter::repeat_with(next).find(|n| !matches!(n, In::Quiet(_)));
+        let heard = std::iter::repeat_with(next).find(|n| !matches!(n, In::Quiet(..)));
         assert!(matches!(heard, Some(In::Bytes(1, b)) if b == b"a"));
         drop(peer);
-        let ended = std::iter::repeat_with(next).find(|n| !matches!(n, In::Quiet(_)));
+        let ended = std::iter::repeat_with(next).find(|n| !matches!(n, In::Quiet(..)));
         assert!(matches!(ended, Some(In::Closed(1))));
     }
 
