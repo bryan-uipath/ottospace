@@ -102,7 +102,7 @@ mod tests {
     use crate::edit::Edit;
     use crate::model::pickers::NAME;
     use crate::model::{Action, Effect, Origin};
-    use crate::tasks::Subject;
+    use crate::talk::Subject;
 
     fn shown(m: &Model) -> Vec<String> {
         m.compose_shown().into_iter().map(|shown| shown.label).collect()

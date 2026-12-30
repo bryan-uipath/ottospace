@@ -269,7 +269,7 @@ pub enum MarkInput {
     },
     /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
     /// in the state.
-    Applet {
+    Name {
         #[serde(skip)]
         text: crate::edit::Field,
     },
