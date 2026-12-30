@@ -345,6 +345,8 @@ pub enum Step {
     Told(bool),
     /// The open card's lines in the file, with the keyboard.
     Text,
+    /// The open card's agent's file, beside the city.
+    Agent,
     /// 2D, or 3D; all of it in view again.
     Flat(bool),
     Orbit {
@@ -391,7 +393,7 @@ impl Canvas {
             Step::Reset => self.view = View::default(),
             Step::Demo(on) => self.demo = on,
             // The log's and the panes', not the view's.
-            Step::Text | Step::Write(_) | Step::Urgent { .. } | Step::Reject { .. } => {}
+            Step::Text | Step::Agent | Step::Write(_) | Step::Urgent { .. } | Step::Reject { .. } => {}
         }
     }
 }

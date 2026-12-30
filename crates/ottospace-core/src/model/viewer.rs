@@ -153,17 +153,21 @@ impl Model {
         if self.factory_packet(pane, &step, effects) {
             return;
         }
-        let picks = matches!(step, crate::factory_city::Step::Pick(Some(_)));
-        let opens = step == crate::factory_city::Step::Text;
+        use crate::factory_city::Step;
+        let (picks, opens, agent) = (matches!(step, Step::Pick(Some(_))), step == Step::Text, step == Step::Agent);
         if let Some(canvas) = self.factory_canvas_mut(pane) {
             canvas.step(step);
         }
         if !self.by_user {
             return;
         }
-        let text = if picks || opens { self.station_text(pane, effects) } else { None };
+        // In zen a pick is its card alone; an arrow leaves it.
+        let text = if opens || picks && self.zen.is_none() { self.station_text(pane, effects) } else { None };
         // The user's press there gives it the keyboard, on a name or a button too; one that opens the text, the text.
         self.focus(text.filter(|_| opens).unwrap_or(pane), effects);
+        if let Some(name) = self.station_agent(pane).filter(|_| agent) {
+            self.agent_open(&format!("@{name}"), false, effects);
+        }
     }
 
     /// The viewer whose keys move it: the focused one, while ottospace has the keyboard.
@@ -293,8 +297,18 @@ impl Model {
         Some(from).filter(shows).or_else(|| self.viewers.keys().copied().find(shows))
     }
 
+    /// The picked station's saved agent.
+    fn station_agent(&self, pane: PaneId) -> Option<String> {
+        let picked = self.factory_canvas(pane).picked?;
+        let station = self.factory_at(pane)?.stations.iter().find(|station| station.id == picked)?;
+        match &station.kind {
+            crate::factories::Kind::Agent(agent) => agent.name.clone(),
+            _ => None,
+        }
+    }
+
     /// The picked station's lines in the file's text at the city's right: a pane of its tab that has the text
-    /// already, brought forward, else a new one. The city keeps the keyboard (`factory_step`). In zen its card alone.
+    /// already, brought forward, else a new one. The city keeps the keyboard (`factory_step`).
     fn station_text(&mut self, pane: PaneId, effects: &mut Vec<Effect>) -> Option<PaneId> {
         let picked = self.factory_canvas(pane).picked;
         let found = self.factory_at(pane).and_then(|factory| {
@@ -302,7 +316,7 @@ impl Model {
             let at = station.lines.and_then(|[first, last]| Lines::new(first, last));
             Some((factory.file.clone(), at))
         });
-        let (path, at) = found.filter(|_| self.zen.is_none())?;
+        let (path, at) = found?;
         // Not another city of the file, nor a tab behind this one: it would cover the city.
         let shows = |id: &PaneId| {
             *id != pane
@@ -1857,6 +1871,58 @@ mod tests {
         assert_eq!(m.tab_of(terminal), m.tab_of(id));
         // On a pane that is no viewer: nothing.
         assert_eq!(m.update(Action::ViewerEdit { pane: Some(terminal) }), vec![]);
+    }
+
+    #[test]
+    fn a_cards_arrows_open_beside_the_city_in_zen_too() {
+        use crate::factories::{Agent, Factory, Kind as Of, Station, Worktree};
+        use crate::factory_city::Step;
+        const FILE: &str = "/w/factories/app.yml";
+        for (zen, step, opened) in [
+            (false, Step::Agent, "/w/agents/fixer.md"),
+            (true, Step::Agent, "/w/agents/fixer.md"),
+            (true, Step::Text, FILE),
+        ] {
+            let mut m = Model::default();
+            open(&mut m, FILE, None, false);
+            let city = m.focused.unwrap_or_default();
+            read(&mut m, city, FILE, 9);
+            let saved = vec![crate::agents::Saved::new("fixer".into(), Some("claude"), None, "Fix it.")];
+            m.update(Action::SetSavedAgents { saved, dir: Some("/w/agents".into()) }.sent_by(Origin::System));
+            let agent = Agent {
+                name: Some("Fixer".into()),
+                model: None,
+                read: false,
+                worktree: Worktree::New,
+                machine: None,
+                unasked: false,
+                timeout_ms: None,
+                attempts: None,
+                rounds: None,
+            };
+            let (kind, to, output) = (Of::Agent(agent), Vec::new(), Vec::new());
+            let fix = Station { id: "fix".into(), kind, to, prompt: None, output, lines: Some([5, 6]) };
+            let listed = vec![Factory { file: FILE.into(), stations: vec![fix], ..Factory::default() }];
+            m.update(Action::SetFactories { on: true, listed }.sent_by(Origin::System));
+            if zen {
+                m.update(Action::Zen);
+            }
+            m.update(Action::FactoryStep { pane: city, step: Step::Pick(Some("fix".into())) });
+            assert_eq!(m.zen.is_some(), zen, "a pick stays in zen");
+            if !zen {
+                // The keyboard is elsewhere: it opens by the city still.
+                m.update(Action::Split { axis: Axis::Down, kind: Kind::Terminal });
+                assert_ne!(m.focused, Some(city));
+            }
+            let step = |origin| Action::FactoryStep { pane: city, step: step.clone() }.sent_by(origin);
+            let panes = m.panes.len();
+            m.update(step(Origin::System));
+            assert_eq!(m.panes.len(), panes, "the user's alone");
+            m.update(step(Origin::User));
+            let kind = m.focused.and_then(|id| m.pane(id)).map(|pane| pane.kind.clone());
+            assert_eq!(kind, Some(Kind::File { path: opened.into() }), "{zen}");
+            assert!(m.zen.is_none() && m.factory_shown(city).is_some());
+        }
     }
 
     #[test]

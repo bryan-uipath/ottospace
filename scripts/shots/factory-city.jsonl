@@ -24,6 +24,8 @@
 {"click":"factory-told-fold:1"}
 {"until": "viewers.1.factory.told", "is": true}
 {"settle":400}
+{"wheel":"factory-told-fold:1","at":[0.5,-2],"dy":-2}
+{"sleep_ms":200}
 {"shot":"told"}
 {"cmd":"key","keys":"escape","as":"user"}
 {"click":"factory-station:1:backlog"}

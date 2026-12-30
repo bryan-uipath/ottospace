@@ -41322,6 +41322,14 @@ fn a_factorys_file_is_its_city() {
     assert_eq!(state["viewers"]["2"]["factory"]["told"], false);
     otto.user_click(at(otto.control("factory-told-fold:2"), 0.5, 0.5));
     city("its agent's instructions", &|c| c["told"] == true);
+    // → there: the agent's own file.
+    otto.user_click(at(otto.control("factory-told-open:2"), 0.5, 0.5));
+    let agent = otto.wait_for("the agent's file", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let pane = state["focus"]["pane"].as_u64().filter(|pane| ![2, 3].contains(pane))?;
+        state["viewers"][pane.to_string()].is_object().then_some(pane)
+    });
+    otto.call(json!({"cmd": "close", "pane": agent}));
     // → at the prompt: its lines get the keyboard.
     otto.user_click(at(otto.control("factory-prompt-open:2"), 0.5, 0.5));
     otto.wait_for("the keyboard in the file's text", |o| {
