@@ -837,7 +837,11 @@ impl Workspace {
                 }
             }
             "language" if self.model.language_status().is_some_and(|status| status.starts()) => {
-                self.dispatch(Action::Language(Step::Hover), self.input, window, cx);
+                // The keyboard may be in the sidebar or a conversation: the word asked about is the file's.
+                if let Some(pane) = self.model.status_pane().map(|pane| pane.id) {
+                    self.dispatch(Action::Focus { pane }, self.input, window, cx);
+                }
+                self.dispatch(Action::Language(Step::Start), self.input, window, cx);
             }
             "agents" => self.next_task(window, cx),
             "pages" => {

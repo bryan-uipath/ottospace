@@ -33928,6 +33928,9 @@ fn a_word_is_explained_by_the_users_language_server() {
     let off = otto.wait_for("off", |o| status(o, "off"));
     assert_eq!(off["text"], "TypeScript: off");
     assert!(rect(&off["rect"])[2] > 40., "{off}");
+    // From the sidebar's list too.
+    let list = otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    assert_eq!(list["mode"], "list");
     otto.user_click(at(otto.control("status:language"), 0.5, 0.5));
     let asked = otto.wait_for("the question", |o| hover(o, "trust"));
     assert!(asked.as_str().is_some_and(|repo| repo.ends_with("/harbour")), "{asked}");

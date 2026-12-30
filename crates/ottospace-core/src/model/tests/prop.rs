@@ -3865,8 +3865,9 @@ const MAKERS: &[Make] = &[
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(15) {
+        Action::Language(match g.rng.below(16) {
             0 | 1 => Step::Hover,
+            15 => Step::Start,
             2 => Step::TurnOn,
             3 => Step::Placed { file, place },
             4 => Step::Ended { repo, why: "gone".into() },

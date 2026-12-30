@@ -12,7 +12,7 @@ use crate::caret::Stamp;
 use crate::edit;
 use crate::features::Feature;
 use crate::layout::Axis;
-use crate::viewer::{Lang, Read, Viewer, lang_of};
+use crate::viewer::{Lang, Viewer, lang_of};
 use crate::vim_places::place;
 
 pub(crate) const USERS_ALONE: &str = "only the user asks a language server, or turns one on";
@@ -41,6 +41,8 @@ pub enum Step {
     Take {
         row: usize,
     },
+    /// The status bar's click, after `Focus`: as `Hover`, which starts the server, but asked anew over a card on show.
+    Start,
     /// Starts the server in the repository the hover asks about, from now on.
     TurnOn,
     Close,
@@ -119,7 +121,7 @@ const WAYS: usize = 100;
 
 impl Step {
     pub(super) fn users(&self) -> bool {
-        matches!(self, Step::Hover | Step::Definition | Step::Back | Step::TurnOn | Step::Close)
+        matches!(self, Step::Hover | Step::Definition | Step::Back | Step::Start | Step::TurnOn | Step::Close)
             || matches!(self, Step::Complete | Step::Move { .. } | Step::Take { .. })
     }
 }
@@ -132,9 +134,8 @@ pub struct Place {
 }
 
 /// What a server that runs is at.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Doing {
-    #[default]
     Starting,
     Ready,
     /// Long work, in its own words: `Indexing`.
@@ -333,6 +334,10 @@ impl Model {
         match step {
             Step::Hover if self.language.hover.is_some() => self.language.hover = None,
             Step::Hover => self.hover_ask(Want::Hover, effects),
+            Step::Start => {
+                self.language.hover = None;
+                self.hover_ask(Want::Hover, effects);
+            }
             Step::Definition => self.hover_ask(Want::Definition, effects),
             Step::Complete => self.hover_ask(Want::Completion, effects),
             Step::Move { delta } => self.completion_move(delta),
@@ -402,7 +407,7 @@ impl Model {
         let pane = self.status_pane().filter(|_| self.features.on(Feature::Language))?;
         let view = self.viewer(pane.id)?;
         let Some(file) = read(view) else {
-            let comes = !view.diff && view.caret.is_none() && matches!(view.read, Read::Reading | Read::Shown { .. });
+            let comes = view.caret.is_none() && super::caret::typed_in_place(view);
             let of = matches!(&pane.kind, Kind::File { path } if typescript(path));
             return (comes && of).then_some(Status::Placing);
         };
@@ -712,6 +717,7 @@ mod tests {
     use super::*;
     use crate::layout::Axis;
     use crate::model::Action;
+    use crate::viewer::Read;
 
     const APP: &str = "/code/app";
 
@@ -876,11 +882,8 @@ mod tests {
         assert_eq!(says(&m), said("TypeScript: off", true), "none is named");
         let mut m = with(&[]);
         let file = "/code/app/a.ts";
-        let opens = |path: &str| {
-            let axis = Axis::Right;
-            Action::OpenFile { path: path.into(), axis, beside: None, reuse: false, at: None, owner: None, tab: false }
-        };
-        m.update(opens("/code/app/none.ts"));
+        let (path, axis) = ("/code/app/none.ts".to_string(), Axis::Right);
+        m.update(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false });
         assert_eq!(m.language_status(), Some(Status::Placing), "nor while it is read");
         let (pane, path) = (m.focused.unwrap(), "/code/app/none.ts".to_string());
         m.update(Action::ViewerRead { pane, path, read: Read::Missing }.sent_by(Origin::System));
@@ -909,6 +912,27 @@ mod tests {
         let features = crate::features::Features::all().with(Feature::Language, false);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         assert_eq!(says(&m), None, "the flag off");
+    }
+
+    #[test]
+    fn the_status_bars_click_asks_wherever_the_keyboard_is() {
+        let mut m = with(&[]);
+        let file = "/code/app/a.ts";
+        let (pane, _) = open(&mut m, file);
+        placed(&mut m, file, APP, APP);
+        let asks = Shows::Trust { repo: APP.into() };
+        // In the sidebar's list: the file takes the keyboard back.
+        m.update(Action::ToggleSection { section: crate::Section::Tasks }.sent_by(Origin::User));
+        assert_eq!(m.mode(), Mode::List);
+        m.update(Action::Focus { pane: m.status_pane().unwrap().id }.sent_by(Origin::User));
+        step(&mut m, Step::Start, Origin::User);
+        assert_eq!((m.keyboard_viewer(), shows(&m)), (Some(pane), Some(&asks)));
+        // Over a card on show, by its sneak label: asked anew, not closed.
+        step(&mut m, Step::Start, Origin::User);
+        assert_eq!(shows(&m), Some(&asks));
+        key(&mut m, "escape", Origin::User);
+        step(&mut m, Step::Start, Origin::Socket);
+        assert_eq!(shows(&m), None, "never a client's");
     }
 
     #[test]

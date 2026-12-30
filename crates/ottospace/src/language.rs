@@ -248,8 +248,16 @@ impl Workspace {
                         ended.push(repo.clone());
                         steps.push(Step::Ended { repo: repo.clone(), why });
                     }
-                    Event::Ready | Event::Working(None) => running.at = Doing::Ready,
-                    Event::Working(Some(what)) => running.at = Doing::Working(clean(what.text())),
+                    // Work may begin, and end, before it is ready.
+                    Event::Ready if running.at != Doing::Starting => {}
+                    Event::Ready => running.at = Doing::Ready,
+                    Event::Working(None) if running.server.encoding().is_none() => running.at = Doing::Starting,
+                    Event::Working(None) => running.at = Doing::Ready,
+                    // On one line: the status bar measures it.
+                    Event::Working(Some(what)) => {
+                        running.at =
+                            Doing::Working(clean(&what.text().split_whitespace().collect::<Vec<_>>().join(" ")))
+                    }
                 }
             }
             // Compared, not told once: the model may have dropped it and wanted it again since.
