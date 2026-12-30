@@ -11596,7 +11596,8 @@ impl Model {
                 self.prs.retain(|(of, ..)| *of != repo);
                 self.prs_unread.remove(&repo);
                 if !branches.is_empty() {
-                    self.prs.push((repo, prs, branches));
+                    self.prs.push((repo.clone(), prs, branches));
+                    self.prs_watch_known(&repo);
                 }
             }
             Action::PrOpen { path, browser } => {

@@ -3,7 +3,7 @@
 
 use super::stack_update::Own;
 use super::{Effect, Model};
-use crate::prs::Heads;
+use crate::prs::{Heads, Pr};
 
 /// How a repository's last small reads went.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,6 +44,15 @@ pub struct Watched {
     /// `owner/name` on GitHub.
     pub slug: String,
     pub numbers: Vec<u32>,
+}
+
+/// Whether the list has each pull request where GitHub says it is.
+fn same(open: &[Pr], heads: &Heads) -> bool {
+    heads.iter().all(|(number, at)| {
+        let known = open.iter().find(|pr| pr.number == *number);
+        let known = known.map(|pr| (pr.head_ref_oid.as_deref(), pr.base_ref_name.as_deref()));
+        known == at.as_ref().map(|(oid, base)| (Some(oid.as_str()), Some(base.as_str())))
+    })
 }
 
 impl Model {
@@ -93,11 +102,7 @@ impl Model {
         };
         watch.missed = 0;
         let Some((_, open, _)) = self.prs.iter().find(|(of, ..)| *of == repo) else { return };
-        watch.same = heads.iter().all(|(number, at)| {
-            let known = open.iter().find(|pr| pr.number == *number);
-            let known = known.map(|pr| (pr.head_ref_oid.as_deref(), pr.base_ref_name.as_deref()));
-            known == at.as_ref().map(|(oid, base)| (Some(oid.as_str()), Some(base.as_str())))
-        });
+        watch.same = same(open, &heads);
         if watch.same {
             (watch.moved, watch.tries, watch.failed) = Default::default();
             return;
@@ -113,6 +118,16 @@ impl Model {
             watch.failed = None;
             self.prs_refreshing.insert(repo.clone(), false);
             effects.push(Effect::PrsRefresh { repo });
+        }
+    }
+
+    /// The list came: what moved may be in it now, told at once and not at the next small read.
+    pub(super) fn prs_watch_known(&mut self, repo: &str) {
+        let Some((_, open, _)) = self.prs.iter().find(|(of, ..)| of == repo) else { return };
+        let Some(watch) = self.prs_watch.get_mut(repo) else { return };
+        if watch.missed == 0 && !watch.moved.is_empty() && same(open, &watch.moved) {
+            watch.same = true;
+            (watch.moved, watch.tries, watch.failed) = Default::default();
         }
     }
 
@@ -232,6 +247,25 @@ mod tests {
         let mut closed = same;
         closed[0].1 = None;
         assert!(reads(&answer(&mut m, Ok(closed))));
+    }
+
+    /// The list has what moved: no longer being checked, before GitHub is asked again.
+    #[test]
+    fn a_list_with_what_moved_ends_the_check() {
+        let mut m = stacked();
+        checked(&mut m, Own::Has, vec![]);
+        let mut moved = heads(&m);
+        let last = moved.len() - 1;
+        moved[last].1.as_mut().unwrap().0 = "7".repeat(40);
+        assert!(reads(&answer(&mut m, Ok(moved.clone()))));
+        let (of, mut prs, branches) = m.prs[0].clone();
+        prs.iter_mut().find(|pr| pr.number == moved[last].0).unwrap().head_ref_oid = Some("7".repeat(40));
+        m.update(Action::SetPrs { repo: of, prs, branches }.sent_by(Origin::System));
+        ended(&mut m, None);
+        assert_ne!(m.stack_fresh(ROOT), Some(Fresh::Checking));
+        let same = heads(&m);
+        assert_eq!(same, moved);
+        assert!(answer(&mut m, Ok(same)).is_empty());
     }
 
     /// One miss is no longer called up to date, two are said; the user's own failed ↻ is not taken back by a good one.
