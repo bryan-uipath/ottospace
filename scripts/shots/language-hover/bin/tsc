@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 # A made-up TypeScript server, for the picture and `a_word_is_explained_by_the_users_language_server`:
-# it says what `hover.json` beside it holds for the word asked about, else only its name, where one is defined,
+# it says what `hover.json` beside it holds for the word asked about, else only its name, where one is defined and used,
 # and offers what the file declares and its fields.
 use strict;
 use warnings;
@@ -46,7 +46,7 @@ while (defined(my $header = <STDIN>)) {
     my ($method, $id, $params) = @$message{qw(method id params)};
     my $file = $params->{textDocument}{uri};
     if ($method eq 'initialize') {
-        answer($id, {capabilities => {textDocumentSync => 1, hoverProvider => JSON::PP::true, definitionProvider => JSON::PP::true, completionProvider => {}}});
+        answer($id, {capabilities => {textDocumentSync => 1, hoverProvider => JSON::PP::true, definitionProvider => JSON::PP::true, documentHighlightProvider => JSON::PP::true, completionProvider => {}}});
     } elsif ($method eq 'textDocument/didOpen') {
         $texts{$file} = $params->{textDocument}{text};
     } elsif ($method eq 'textDocument/didChange') {
@@ -58,13 +58,24 @@ while (defined(my $header = <STDIN>)) {
             push @items, {label => $name, kind => $kind} unless $seen{$name}++;
         }
         answer($id, {isIncomplete => JSON::PP::false, items => \@items});
-    } elsif ($method =~ /^textDocument\/(hover|definition)$/) {
+    } elsif ($method =~ /^textDocument\/(hover|definition|documentHighlight)$/) {
         my $asked = $1;
         my $line = (split /\n/, $texts{$file}, -1)[$params->{position}{line}];
         my $at = $params->{position}{character};
         my $word;
         while ($line =~ /(\w+)/g) {
             $word = $1 if $-[0] <= $at && $at < $+[0];
+        }
+        if ($asked eq 'documentHighlight') {
+            my ($n, @uses) = (0);
+            for my $text (defined $word ? split /\n/, $texts{$file}, -1 : ()) {
+                while ($text =~ /\b\Q$word\E\b/g) {
+                    push @uses, {range => {start => {line => $n, character => $-[0]}, end => {line => $n, character => $+[0]}}};
+                }
+                $n++;
+            }
+            answer($id, \@uses);
+            next;
         }
         if ($asked eq 'definition') {
             answer($id, defined $word ? defined_at($file, $word) : undef);

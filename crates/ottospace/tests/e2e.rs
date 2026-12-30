@@ -27258,6 +27258,50 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     });
 }
 
+/// Behind the Curtain, or ottospace filling the display, a granted app's window is read, and ottospace's window is
+/// a hair clear while the agent works, so macOS does not stop what it covers; else at 1.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_reads_behind_the_curtain_and_what_is_there_keeps_drawing() {
+    // Its turn never ends: at work throughout.
+    let turn = r#"{"type":"assistant","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","message":{"content":[{"type":"text","text":"Reading."}]}}"#;
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps,curtain")];
+    let (root, record, env) = native_setup("read-behind", &[("turn1.jsonl", turn.into())], &extra);
+    let settings = root.join("home/settings.json");
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    kept["desktop_grants"] = json!({"com.example.notes": "see"});
+    std::fs::write(&settings, kept.to_string()).unwrap();
+    let otto = launch_env("read-behind", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        let text = std::fs::read_to_string(record.join("pass")).ok()?;
+        text.ends_with('\n').then(|| text.trim().to_string())
+    });
+    let display = json!({"uid": "a", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "a"}));
+    let notes = json!({"id": 1, "pid": 10, "app": "com.example.notes", "name": "Notes", "title": "", "front": false,
+        "frame": {"x": 0.0, "y": 100.0, "w": 600.0, "h": 400.0}});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [notes]}));
+    let alpha = |o: &Otto| o.call(json!({"cmd": "state"}))["window_alpha"].as_f64();
+    let clear = |o: &Otto| alpha(o).filter(|a| (0.99..1.).contains(a));
+    let whole = |o: &Otto| alpha(o).filter(|a| *a == 1.);
+    otto.wait_for("opaque at rest", whole);
+    otto.user_key("cmd-ctrl-f");
+    otto.wait_for("a hair clear, filling the display", clear);
+    otto.user_key("cmd-ctrl-f");
+    otto.wait_for("opaque again", whole);
+    let up = otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    assert!(up["state"]["curtain"].is_object(), "{}", up["state"]["curtain"]);
+    otto.wait_for("a hair clear under the Curtain", clear);
+    let tree: Value = otto.raw(&json!({"cmd": "window_read", "window": 1, "pass": pass}).to_string());
+    assert_eq!((&tree["ok"], &tree["id"]), (&json!(true), &json!(1)), "{tree}");
+    // No window of an app it may see: nothing is kept awake.
+    otto.call(json!({"cmd": "desktop_fixture", "windows": []}));
+    otto.wait_for("opaque with nothing to see", whole);
+}
+
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
 /// `rect` clamped to it; `layout_undo` puts it back; the window the user is in is refused.
 /// `displays` says where ottospace's own window is.
@@ -34175,6 +34219,9 @@ fn a_word_is_explained_by_the_users_language_server() {
     let text = otto.wait_for("the answer", |o| hover(o, "text"));
     assert!(text.as_str().is_some_and(|text| text.contains("const tide")), "{text}");
     assert_eq!(otto.wait_for("ready", |o| status(o, "ready"))["text"], "TypeScript");
+    // The word's uses are lit, once the caret has rested on it.
+    let uses = |o: &Otto, want: Value| (o.call(json!({"cmd": "state"}))["language"]["uses"] == want).then_some(());
+    otto.wait_for("its uses", |o| uses(o, json!([[0, 0, 4], [1, 0, 4], [2, 0, 4]])));
     let saved =
         || serde_json::from_str::<Value>(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(saved()["language_repos"], json!([asked]));
@@ -34199,7 +34246,7 @@ fn a_word_is_explained_by_the_users_language_server() {
     otto.user_key("escape");
     // Typed: the hover goes, and the next is of the text as it now is.
     let reply = otto.user_key("x");
-    assert_eq!(reply["language"]["hover"], Value::Null);
+    assert_eq!((&reply["language"]["hover"], &reply["language"]["uses"]), (&Value::Null, &json!([])));
     otto.user_key("left cmd-y");
     let text = otto.wait_for("the new word", |o| hover(o, "text"));
     assert!(text.as_str().is_some_and(|text| text.contains("const xboat")), "{text}");
@@ -34288,6 +34335,9 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     });
     otto.user_key("g g K");
     says("const sail");
+    // `tide`'s two uses, past the row removed between them.
+    otto.user_key("j");
+    until("its uses", &|s| s["language"]["uses"] == json!([[1, 0, 4], [4, 0, 4]]));
     // The code view's, once it has the keyboard.
     otto.user_key("cmd-ctrl-c");
     until("its files", &|s| !s["rail_review"]["row"].is_null());
@@ -34296,6 +34346,8 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     until("its diff", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["drawn"] == true);
     otto.user_key("g g g h");
     says("const sail");
+    otto.user_key("j");
+    until("its uses there", &|s| s["language"]["uses"] == json!([[1, 0, 4], [4, 0, 4]]));
     // The branch's own commit, once the file says its lines again.
     otto.user_key("] k");
     until("the commit's", &|s| !s["rail_review"]["commit"].is_null() && s["rail_review"]["drawn"] == true);
@@ -41394,7 +41446,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     let page = r##"<!doctype html><title>Made up</title><h1 id=n></h1><script type=module>
         const out = "http://127.0.0.1:PORT/";
         const tried = async f => { try { await f(); return "went"; } catch (e) { return e.code || "refused"; } };
-        const opens = (await otto.store.get("opens") ?? 0) + 1;
+        const opens = (await taloplex.store.get("opens") ?? 0) + 1;
         new Image().src = out + "image";
         window.open(out + "open");
         const got = {
@@ -41403,26 +41455,26 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
             socket: await tried(() => new Promise((yes, no) => {
                 const s = new WebSocket("ws://127.0.0.1:PORT/"); s.onopen = yes; s.onerror = no; })),
             local: await tried(() => { localStorage.setItem("a", "b"); }),
-            empty: await tried(() => otto.store.set("", 1)),
-            big: await tried(() => otto.store.set("big", "x".repeat(3 << 20))),
-            wide: await tried(() => otto.store.set("wide", "界".repeat(800000))),
-            half: await tried(async () => { await otto.store.set("half", "🎡".slice(0, 1)); if (await otto.store.get("half") !== "🎡".slice(0, 1)) throw 0; }),
-            halfKey: await tried(() => otto.store.set("🎡".slice(0, 1), 1)),
-            exact: await tried(async () => { await otto.store.set("n", 0.9452706955539223); if (await otto.store.get("n") !== 0.9452706955539223) throw 0; }),
-            large: await tried(() => otto.store.set("large", "x".repeat(900000))),
-            same: (await otto.store.get("large"))?.length,
-            many: (await Promise.all([...Array(200).keys()].map(i => otto.store.get("none" + i)))).length,
-            proto: Object.getPrototypeOf(await otto.store.get("none") ?? {}) === Object.prototype,
+            empty: await tried(() => taloplex.store.set("", 1)),
+            big: await tried(() => taloplex.store.set("big", "x".repeat(3 << 20))),
+            wide: await tried(() => taloplex.store.set("wide", "界".repeat(800000))),
+            half: await tried(async () => { await taloplex.store.set("half", "🎡".slice(0, 1)); if (await taloplex.store.get("half") !== "🎡".slice(0, 1)) throw 0; }),
+            halfKey: await tried(() => taloplex.store.set("🎡".slice(0, 1), 1)),
+            exact: await tried(async () => { await taloplex.store.set("n", 0.9452706955539223); if (await taloplex.store.get("n") !== 0.9452706955539223) throw 0; }),
+            large: await tried(() => taloplex.store.set("large", "x".repeat(900000))),
+            same: (await taloplex.store.get("large"))?.length,
+            many: (await Promise.all([...Array(200).keys()].map(i => taloplex.store.get("none" + i)))).length,
+            proto: Object.getPrototypeOf(await taloplex.store.get("none") ?? {}) === Object.prototype,
             ground: getComputedStyle(document.body).backgroundColor,
-            kind: [otto.theme.kind, getComputedStyle(document.documentElement).colorScheme],
+            kind: [taloplex.theme.kind, getComputedStyle(document.documentElement).colorScheme],
             origin: location.origin,
         };
-        await otto.store.set("large", null);
-        await otto.store.set("half", null);
-        await otto.store.set("got", got);
-        await otto.store.set("opens", opens);
+        await taloplex.store.set("large", null);
+        await taloplex.store.set("half", null);
+        await taloplex.store.set("got", got);
+        await taloplex.store.set("opens", opens);
         document.querySelector("#n").textContent = opens;
-        await otto.ready();
+        await taloplex.ready();
         location.href = out + "left";
     </script>"##;
     put("made-up-wheel/app.json", r#"{"name": "Made-up wheel"}"#);
@@ -41497,6 +41549,55 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     );
 }
 
+/// An app written with the names before (`otto`, `--otto-…`): its calls, its colours through a theme changed under it,
+/// a colour it sets itself, which the page's ground takes, and a `taloplex` of its own.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_runs_an_app_in_the_old_names_through_a_theme_change() {
+    let temp = support::temp(&format!("ottospace-e2e-old-app-{}", std::process::id()));
+    let home = temp.join("home");
+    let app = home.join("apps/made-up-old");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("app.json"), r#"{"name": "Made-up old"}"#).unwrap();
+    let page = r##"<!doctype html><style>:root { --otto-ground: rgb(1, 2, 3) } p { color: var(--otto-muted) }</style><p>A</p>
+    <script>const taloplex = "its own";</script>
+    <script type=module>
+        const colour = (of, name) => getComputedStyle(document.querySelector(of))[name];
+        const say = () => otto.store.set("shows", {
+            kind: otto.theme.kind, ground: colour("body", "backgroundColor"), words: colour("p", "color"),
+            read: getComputedStyle(document.documentElement).getPropertyValue("--otto-text"),
+            same: otto === window.taloplex, own: taloplex, failed,
+        });
+        const failed = await otto.store.get(null).catch(e => e.message);
+        otto.on("theme", say);
+        await say();
+        await otto.ready();
+    </script>"##;
+    std::fs::write(app.join("index.html"), page).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps")];
+    let otto = Otto::launch_with("old-app", &env);
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let row = otto.wait_for("its row, at rest", |o| {
+        let drawn = o.drawn();
+        drawn["overlays"]["sidebar"].as_array()?;
+        let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+        Some(drawn["apps_bar"]["rows"][0]["row"].clone()).filter(|row| rest && !row.is_null())
+    });
+    otto.user_click(at(rect(&row), 0.3, 0.5));
+    let shows = |kind: &str, words: &str, read: &str| {
+        let want = json!({"kind": kind, "ground": "rgb(1, 2, 3)", "words": words, "read": read, "same": true,
+            "own": "its own", "failed": "otto: bad_input"});
+        otto.wait_for(&format!("the app in {want}"), |_| {
+            let text = std::fs::read_to_string(home.join("app-data/made-up-old/store.json")).ok()?;
+            let kept: Value = serde_json::from_str(&text).ok()?;
+            (kept["shows"] == want).then_some(())
+        });
+    };
+    shows("dark", "rgb(159, 159, 169)", "#fafafa");
+    std::fs::write(home.join("settings.json"), r#"{"theme": "ottospace light"}"#).unwrap();
+    shows("light", "rgb(88, 88, 98)", "#18181b");
+}
+
 /// A repository's own app (`apps` flag): listed over the user's in a workspace of it, gone in another's; what it
 /// keeps is in the home folder, nothing in the checkout.
 #[test]
@@ -41510,7 +41611,8 @@ fn apps_section_lists_a_repositorys_apps_first_and_keeps_their_data_out_of_it() 
     let app = |dir: PathBuf, says: &str| {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("app.json"), r#"{"name": "Made-up bench"}"#).unwrap();
-        let page = format!("<script type=module>await otto.store.set('says', '{says}'); await otto.ready()</script>");
+        let page =
+            format!("<script type=module>await taloplex.store.set('says', '{says}'); await taloplex.ready()</script>");
         std::fs::write(dir.join("index.html"), page).unwrap();
     };
     app(home.join("apps/bench"), "mine");
@@ -41564,8 +41666,8 @@ fn apps_section_makes_an_app_from_a_sentence_or_a_file_and_opens_it_in_design() 
 echo "$@" >> "$OTTOSPACE_HOME/builder-args"
 while read -r line; do
   case "$line" in
-    *"a tea timer"*) echo '<title>Tea timer</title><h1>3:00</h1><script type=module>otto.ready()</script>' > index.html ;;
-    *"made for a browser"*) echo '<script type=module>otto.ready()</script>' >> index.html ;;
+    *"a tea timer"*) echo '<title>Tea timer</title><h1>3:00</h1><script type=module>taloplex.ready()</script>' > index.html ;;
+    *"made for a browser"*) echo '<script type=module>taloplex.ready()</script>' >> index.html ;;
   esac
   echo '{"type":"user","message":{"content":[{"type":"tool_result"}]}}'
   echo '{"type":"result","result":"Done."}'
@@ -41722,10 +41824,10 @@ fn apps_section_design_changes_an_app_in_its_pane_and_keeps_or_undoes_it() {
     // Says what it shows: its heading, its field, and its button's label.
     let page = r##"<!doctype html><title>Made up</title><h1>Small</h1><input id=v style="position:fixed;inset:80px auto auto 0;width:300px;height:60px"><p id=p><input type=button id=b value=Small style="position:fixed;inset:150px auto auto 0;width:300px;height:40px"><button disabled style="position:fixed;inset:200px auto auto 0;width:300px;height:40px">Off</button></p><script type=module>
         const [v, b] = [document.querySelector("#v"), document.querySelector("#b")];
-        const say = () => otto.store.set("shows", [document.querySelector("h1").textContent, v.value, b.value]);
+        const say = () => taloplex.store.set("shows", [document.querySelector("h1").textContent, v.value, b.value]);
         v.oninput = say;
         b.onclick = () => { b.value = "Pressed"; say(); };
-        await otto.ready();
+        await taloplex.ready();
         await say();
     </script>"##;
     std::fs::write(dir.join("index.html"), page).unwrap();
@@ -41736,8 +41838,8 @@ while read -r line; do
   printf '%s\n' "$line" >> "${0%/*}/asked"
   case "$line" in
     *bigger*) sed -i "" "s/<h1>Small/<h1>Big/; s/value=Small/value=Big/" index.html ;;
-    *broken*) sed -i "" "s/<h1>Big/<h1>Broken/; s/await otto.ready/await nothing.here/" index.html ;;
-    *hangs*) sed -i "" "s/await otto.ready/while (true) {} await otto.ready/" index.html ;;
+    *broken*) sed -i "" "s/<h1>Big/<h1>Broken/; s/await taloplex.ready/await nothing.here/" index.html ;;
+    *hangs*) sed -i "" "s/await taloplex.ready/while (true) {} await taloplex.ready/" index.html ;;
     *red*) sed -i "" "s/<h1>Big/<h1>Red/" index.html ;;
   esac
   echo '{"type":"user","message":{"content":[{"type":"tool_result"}]}}'
@@ -42904,6 +43006,30 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         row["ram"]["used"].as_u64() > Some(0) && row["ram"]["used"].as_u64() <= row["ram"]["total"].as_u64(),
         "{row}"
     );
+}
+
+/// A task whose machine drops mid-turn says the link is down, still, in its row and its conversation, never that
+/// it works; the machine back, it no longer does.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_whose_machine_drops_mid_turn_says_so_until_it_is_back() {
+    // No result: its turn goes on.
+    let mut rig = Rig::new("machines-away", &[("turn1.jsonl", vec![rig_init(), rig_text("Hello from atlas.")])]);
+    rig.file("s a y space h i space % a t l a s space > a p p");
+    rig.otto().wait_for("its turn", |_| {
+        let c = rig.chat();
+        (c["working"].is_object() && c["replies"].as_array()?.len() == 1).then_some(())
+    });
+    assert_eq!(rig.chat()["working"]["away"], Value::Null, "its link is up");
+    rig.stop();
+    let working = rig.chat()["working"].clone();
+    assert_eq!((&working["away"], &working["shimmer"]), (&json!("reconnecting"), &json!(false)), "{working}");
+    rig.otto().call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = rig.otto().drawn()["tasks_bar"]["sections"][0]["rows"][0].clone();
+    assert_eq!((&row["live"], &row["shimmer"]), (&json!("reconnecting"), &json!(false)), "{row}");
+    rig.start();
+    // Its worker started again, so its run is over there: no word of the link is left.
+    rig.otto().wait_for("no word of the link", |_| rig.chat()["working"]["away"].is_null().then_some(()));
 }
 
 /// A machine's Repos open to its repositories, one to the worktree its task got, with what only it holds; once the task is done the

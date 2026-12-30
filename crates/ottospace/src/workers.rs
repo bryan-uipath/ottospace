@@ -733,6 +733,11 @@ impl Workspace {
                             limits: hello.version >= ottospace_link::msg::LIMITS,
                             gives: hello.version >= ottospace_link::msg::GIVES,
                         };
+                        // Back after it was offline: its tasks' conversations say so.
+                        let back = self.model.workers.iter().find(|w| w.id == worker).and_then(|w| w.back(now));
+                        if let Some(back) = back {
+                            self.workers.jobs.note_all(worker, &back);
+                        }
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
                         self.workers.jobs.hello(worker, rev, version);
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);

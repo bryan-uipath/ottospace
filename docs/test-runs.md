@@ -347,6 +347,7 @@ By one gate (`control::test_refusal`).
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
   `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`,
   `function` (the line that names the caret's function, once it is in one), `function-close`, `links-both`, `links-callers`, `links-uses`. Null outside a test run: a path is the user's data.
+- State field `window_alpha`: the main window's alpha: just under 1 while what it covers draws on for an agent, else 1.
 - State field `curtain_face`: the Curtain's face while it is up or its lift plays: its `phase`
   (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look`: the user's pointer moved, a
   `mouse` `move` with `"as":"user"`), how much of it shows (`alpha`) and of the curtain (`veil`,
@@ -449,8 +450,8 @@ By one gate (`control::test_refusal`).
   Null outside a test run.
 - State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
   (`terminal_editor`), drawn. Null outside a test run.
-- `language` (the state): the language server's `hover` (`{text}`, `{trust: repo}`, `{failed}`, or a word such as `waiting`), its `rect`, and
-  `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
+- `language` (the state): the language server's `hover` (`{text}`, `{trust: repo}`, `{failed}`, or a word such as `waiting`), its `rect`, `uses`,
+  the word's other uses lit in the viewer with the keyboard (each `[row, from, to]`), and `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
   `settings.json`: `scripts/shots/language-hover/bin/tsc`.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's
   line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)

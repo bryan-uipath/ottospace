@@ -343,6 +343,9 @@ impl Model {
     /// What a native agent's turn does now: the call it waits on, else `Working`.
     fn remote_doing(&self, task: TaskId) -> Option<String> {
         let turn = self.chat(&Subject::Task(task))?.transcript.turn.as_ref()?;
+        if let Some(worker) = self.away_worker(&Subject::Task(task)) {
+            return Some(format!("Waiting for {}", worker.name));
+        }
         Some(crate::working::waits_on(turn.tool.as_deref()).unwrap_or_else(|| "Working".into()))
     }
 
@@ -577,6 +580,8 @@ impl Model {
             });
             let mut hasher = DefaultHasher::new();
             chat.hash(&mut hasher);
+            // Its line names the machine while that is away (`remote_doing`).
+            self.away_worker(&Subject::Task(task.id)).is_some().hash(&mut hasher);
             hash(&self.remote_waiting(self.chat(&Subject::Task(task.id)), task.id)).hash(&mut hasher);
             topics.push((format!("conversation/{}", task.id), hasher.finish()));
             topics.push((format!("workspace/{}", task.id), hash(&self.remote_workspace(task.id))));
