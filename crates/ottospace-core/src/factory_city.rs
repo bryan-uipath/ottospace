@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::factories::{Factory, Kind, MAX_STATIONS, Role};
+use crate::factory_work::{Moving, Work};
 use crate::space::{Camera, Fit, Solid, View, WIDE};
 
 /// All of these are in cells: a station stands in the middle of one.
@@ -17,6 +18,11 @@ const BELT_HIGH: f32 = 0.025;
 /// The code's site, across and into the plan, and how far it is behind the last row.
 const CODE: [f32; 2] = [2.4, 1.5];
 const CODE_BEHIND: f32 = 0.8;
+/// A floor for an item a station holds; more than `MOST` stand as that many, its name's count says them.
+const FLOOR: f32 = 0.075;
+pub const MOST: usize = 12;
+/// Half an item's side on a belt.
+const ITEM: f32 = 0.05;
 /// Ground past the outermost station or site.
 const EDGE: f32 = 0.45;
 /// A picture from above keeps this of each height: a wall seen from its edge would hide a belt.
@@ -43,6 +49,10 @@ pub struct Site {
     pub body: Solid,
     /// The storeys its walls show.
     pub storeys: usize,
+    /// Floors over those, one for each item it holds (`holding`).
+    pub floors: usize,
+    /// How high those are, all of them.
+    pub held_high: f32,
 }
 
 /// Where work goes from one station to the next.
@@ -195,7 +205,7 @@ impl Plan {
             };
             let square = |half: f32| [x - half, z - half, x + half, z + half];
             let body = solid(square(BODY), PAD_HIGH, PAD_HIGH + high);
-            Site { role, pad: solid(square(PAD), 0., PAD_HIGH), body, storeys }
+            Site { role, pad: solid(square(PAD), 0., PAD_HIGH), body, storeys, floors: 0, held_high: 0. }
         });
         let belts = ways.into_iter().enumerate().map(|(n, (from, to, way))| {
             // A hair apart, so where two cross neither flickers.
@@ -216,8 +226,36 @@ impl Plan {
         })
     }
 
+    /// The plan with what its stations hold: a floor higher for each item.
+    pub fn holding(mut self, work: &Work) -> Plan {
+        for (i, site) in self.sites.iter_mut().enumerate() {
+            site.floors = work.held(i).count().min(MOST);
+            site.held_high = site.floors as f32 * FLOOR * self.cell;
+            site.body.max[1] += site.held_high;
+        }
+        self
+    }
+
+    /// Where an item on a belt is: a block on it.
+    pub fn item(&self, moving: &Moving) -> Option<Solid> {
+        let belt = self.belts.get(moving.belt)?;
+        let mut left = moving.gone;
+        let mut at = *belt.way.last()?;
+        for w in belt.way.windows(2) {
+            let long = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            if left <= long {
+                at = [0, 1].map(|i| w[0][i] + (w[1][i] - w[0][i]) * left / long.max(1e-6));
+                break;
+            }
+            left -= long;
+        }
+        let (half, low) = (ITEM * self.cell, belt.laid.first()?.max[1]);
+        Some(Solid { min: [at[0] - half, low, at[1] - half], max: [at[0] + half, low + 2. * half, at[1] + half] })
+    }
+
     /// The plan as a picture from above draws it: next to no height.
     pub fn flat(mut self) -> Plan {
+        self.sites.iter_mut().for_each(|site| site.held_high *= FLAT);
         let boxes = self.sites.iter_mut().flat_map(|site| [&mut site.pad, &mut site.body]);
         for solid in boxes.chain(self.belts.iter_mut().flat_map(|belt| &mut belt.laid)).chain(&mut self.code) {
             (solid.min[1], solid.max[1]) = (solid.min[1] * FLAT, solid.max[1] * FLAT);
@@ -260,6 +298,12 @@ impl Plan {
         })
     }
 
+    /// Whether another station than `but` stands before a point, seen from `camera`: a backlog's tower.
+    pub fn covered(&self, camera: &Camera, p: [f32; 3], but: usize) -> bool {
+        let others = self.sites.iter().enumerate().filter(|(i, _)| *i != but);
+        others.into_iter().any(|(_, site)| site.body.crossed(camera.eye, p).is_some())
+    }
+
     /// The station at a point of the picture (shares of it), the nearest.
     pub fn under(&self, camera: &Camera, x: f32, y: f32) -> Option<usize> {
         let ray = camera.ray(x, y);
@@ -283,6 +327,8 @@ pub struct Canvas {
     pub flat: bool,
     /// The station whose card is open.
     pub picked: Option<String>,
+    /// Made-up work plays in it (`factory_work::Demo`).
+    pub demo: bool,
     /// Its text shows instead.
     pub text: bool,
 }
@@ -310,6 +356,8 @@ pub enum Step {
         about: [f32; 3],
     },
     Reset,
+    /// Made-up work played, or stopped.
+    Demo(bool),
 }
 
 impl Canvas {
@@ -323,6 +371,7 @@ impl Canvas {
             Step::Pan { dx, dz, up } => self.view = self.view.panned(dx, dz, up),
             Step::Zoom { factor, about } => self.view = self.view.zoomed(factor, about),
             Step::Reset => self.view = View::default(),
+            Step::Demo(on) => self.demo = on,
         }
     }
 }
@@ -331,6 +380,7 @@ impl Canvas {
 mod tests {
     use super::*;
     use crate::factories::{Agent, Station, Worktree};
+    use crate::factory_work::{Held, Tone};
 
     fn agent(read: bool) -> Kind {
         Kind::Agent(Agent {
@@ -454,6 +504,21 @@ mod tests {
                     assert!(belt.laid.iter().all(on), "{belt:?} off the ground");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_station_grows_a_floor_an_item_and_an_item_rides_its_belt() {
+        let plan = Plan::of(&app()).unwrap();
+        let held = |waiting| Held { waiting, ..Held::default() };
+        let work = Work { held: vec![held(0), held(3), held(99)], ..Work::default() };
+        let grown = plan.clone().holding(&work);
+        let high = |i: usize| (grown.sites[i].body.max[1] - plan.sites[i].body.max[1]) / (FLOOR * plan.cell);
+        assert!(high(0) == 0. && (high(1) - 3.).abs() < 0.01 && (high(2) - MOST as f32).abs() < 0.01);
+        let belt = &plan.belts[0];
+        let on = |gone| plan.item(&Moving { belt: 0, gone, tone: Tone::Onward }).unwrap().top();
+        for (gone, end) in [(0., belt.way[0]), (99., belt.way[belt.way.len() - 1])] {
+            assert!((on(gone)[0] - end[0]).abs() < 1e-4 && (on(gone)[2] - end[1]).abs() < 1e-4);
         }
     }
 

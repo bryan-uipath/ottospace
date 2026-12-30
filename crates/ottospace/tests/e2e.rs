@@ -41065,6 +41065,16 @@ fn a_factorys_file_is_its_city() {
     otto.user_click(at(otto.control("factory-2d:2"), 0.5, 0.5));
     city("from above, all of it in view", &|c| c["flat"] == true && c["moved"] == false && c["stations"] == 3);
 
+    // Made-up work: it moves, piles up where the user is waited for, and is gone once stopped.
+    let held = |c: &Value| c["held"][0].as_u64().unwrap_or(0);
+    let state = city("still, no work", &|c| c["demo"] == false && c["moving"] == 0 && held(c) == 0);
+    assert_eq!(state["viewers"]["2"]["factory"]["running"], 0);
+    otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
+    city("work in its queue", &|c| c["demo"] == true && held(c) > 0);
+    city("an item on a belt", &|c| c["moving"].as_u64() > Some(0));
+    otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
+    city("no work again", &|c| c["demo"] == false && c["moving"] == 0 && held(c) == 0);
+
     std::fs::write(&file, text("fxi")).unwrap();
     city("a mistyped way", &|c| c["broken"].as_u64() > Some(0));
     otto.user_key("ctrl-g");

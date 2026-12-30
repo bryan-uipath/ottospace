@@ -2136,6 +2136,7 @@ impl Workspace {
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
                     this.take_floors(cx);
+                    this.end_demos(window, cx);
                     this.city_card_glide(window, cx);
                     this.city_stop_go(window, cx);
                     this.read_status_usage(cx);

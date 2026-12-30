@@ -107,6 +107,22 @@ impl Model {
         }
     }
 
+    /// The work of `factory` as it is now: which of its routines run.
+    pub fn factory_work(&self, factory: &crate::factories::Factory) -> crate::factory_work::Work {
+        // A repository's own routine is listed under its path, e.g. `/code/app/ci`: a factory says `ci`.
+        let own = |name: &str| factory.repo.as_ref().map(|repo| format!("{}/{name}", repo.trim_end_matches('/')));
+        let runs = |name: &str| {
+            let listed = self.routines.listed.iter().map(|routine| &routine.name);
+            let is = |listed: &&String| {
+                listed.eq_ignore_ascii_case(name) || own(name).is_some_and(|own| listed.eq_ignore_ascii_case(&own))
+            };
+            let run =
+                |name: &String| self.routine_run_of(name).is_some_and(|run| run.state == crate::tasks::State::Running);
+            listed.filter(is).any(run)
+        };
+        crate::factory_work::Work::now(factory, runs)
+    }
+
     /// The repositories of the factories whose cities are drawn: their own cities stand in them.
     pub fn factory_repos(&self) -> Vec<&str> {
         let shown = self.drawn_panes().into_iter().filter_map(|pane| self.factory_shown(pane)?.repo.as_deref());
