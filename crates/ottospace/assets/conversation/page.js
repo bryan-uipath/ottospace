@@ -1721,6 +1721,11 @@
   // Where it runs: the place cut to fit, the pull request after it never cut (it is a button).
   function placeLine(h) {
     const p = h.place, line = el("span", "place");
+    if (h.machine) {
+      const m = line.appendChild(el("span", "machine " + h.machine.link));
+      m.appendChild(el("i", "dot"));
+      m.appendChild(document.createTextNode(h.machine.name + " · " + h.machine.said));
+    }
     if (!p) return line;
     const where = line.appendChild(el("span", "where"));
     where.title = p.full;
@@ -1876,7 +1881,7 @@
   // across pushes so the line can turn and the dots flare; a change of shape draws it anew.
   function drawHead(h) {
     const first = !head || headOf !== key || !headBox.firstChild;
-    const shape = h && [h.collapsed, h.badge, h.title, h.prompt, h.tip, JSON.stringify(h.place), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
+    const shape = h && [h.collapsed, h.badge, h.title, h.prompt, h.tip, JSON.stringify(h.place), JSON.stringify(h.machine), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
     const wasShape = head && head.shape;
     head = h ? { ...h, shape } : null;
     headOf = key;

@@ -42715,6 +42715,30 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     );
 }
 
+/// A task whose machine drops mid-turn says the link is down, still, in its row and its conversation, never that
+/// it works; the machine back, it no longer does.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_whose_machine_drops_mid_turn_says_so_until_it_is_back() {
+    // No result: its turn goes on.
+    let mut rig = Rig::new("machines-away", &[("turn1.jsonl", vec![rig_init(), rig_text("Hello from atlas.")])]);
+    rig.file("s a y space h i space % a t l a s space > a p p");
+    rig.otto().wait_for("its turn", |_| {
+        let c = rig.chat();
+        (c["working"].is_object() && c["replies"].as_array()?.len() == 1).then_some(())
+    });
+    assert_eq!(rig.chat()["working"]["away"], Value::Null, "its link is up");
+    rig.stop();
+    let working = rig.chat()["working"].clone();
+    assert_eq!((&working["away"], &working["shimmer"]), (&json!("reconnecting"), &json!(false)), "{working}");
+    rig.otto().call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = rig.otto().drawn()["tasks_bar"]["sections"][0]["rows"][0].clone();
+    assert_eq!((&row["live"], &row["shimmer"]), (&json!("reconnecting"), &json!(false)), "{row}");
+    rig.start();
+    // Its worker started again, so its run is over there: no word of the link is left.
+    rig.otto().wait_for("no word of the link", |_| rig.chat()["working"]["away"].is_null().then_some(()));
+}
+
 /// A machine's Repos open to its repositories, one to the worktree its task got, with what only it holds; once the task is done the
 /// user removes it there, after a question.
 #[test]

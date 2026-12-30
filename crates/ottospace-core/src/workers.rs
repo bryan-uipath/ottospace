@@ -334,6 +334,42 @@ impl Worker {
         }
     }
 
+    /// `online`, `busy`, `paired · connecting`, `reconnecting`, `offline · 3h`.
+    pub fn state_text(&self, now: u64) -> String {
+        match self.state(now) {
+            State::Offline { since } => format!("offline · {}", crate::tasks::age(since, now)),
+            State::Connecting => "paired · connecting".into(),
+            state => state.word().into(),
+        }
+    }
+
+    /// What a task's working line says while its machine's link is down, and since when: its last call may be
+    /// long over. E.g. `atlas is offline · its agent stops in about 35m unless it reconnects`.
+    pub fn away(&self, now: u64) -> Option<(String, u64)> {
+        let (Link::Lost { since } | Link::New { since }) = self.link else { return None };
+        let name = &self.name;
+        let words = match (self.state(now), self.lease_left(now)) {
+            (State::Offline { .. }, Some(0)) => {
+                format!("{name} is offline · past its limit, its agent should have stopped")
+            }
+            (State::Offline { .. }, Some(ms)) => {
+                let left = crate::progress::duration(ms);
+                format!("{name} is offline · its agent stops in about {left} unless it reconnects")
+            }
+            (State::Offline { .. }, None) => format!("{name} is offline · followed again once it reconnects"),
+            (State::Connecting, _) => format!("Connecting to {name}…"),
+            _ => format!("Reconnecting to {name}…"),
+        };
+        Some((words, since))
+    }
+
+    /// Its link up again at `now` after it was offline: what its tasks' conversations say. None: a short drop.
+    pub fn back(&self, now: u64) -> Option<String> {
+        let Link::Lost { since } = self.link else { return None };
+        let State::Offline { .. } = self.state(now) else { return None };
+        Some(format!("{} reconnected after {}.", self.name, crate::progress::duration(now.saturating_sub(since))))
+    }
+
     /// Its link lost with jobs running at its last word: ms until it stops them (0: stopped).
     /// None: no lease runs (up, idle, or the limit not said).
     pub fn lease_left(&self, now: u64) -> Option<u64> {
@@ -915,6 +951,27 @@ mod tests {
         assert_eq!(w.runners_line(), None);
         w.link = Link::Up;
         assert!(w.runners_line().is_some_and(|line| line.contains("install Claude Code")));
+    }
+
+    /// Its link down: what its tasks say, by how long; back after it was offline, said once.
+    #[test]
+    fn a_worker_away_says_so_and_when_its_jobs_stop() {
+        let busy =
+            Vitals { cpu: 1, cores: Vec::new(), memory: 1, ram: None, disk: None, on_battery: false, jobs: 1, at: 0 };
+        let up = Worker { vitals: Some(busy), offline_limit: 3_600_000, ..worker(1, "atlas", Os::Linux) };
+        assert_eq!((up.away(9), up.back(9)), (None, None));
+        let lost = Worker { link: Link::Lost { since: 0 }, ..up.clone() };
+        let said = |w: &Worker, now| w.away(now).map(|(words, _)| words).unwrap_or_default();
+        assert_eq!((said(&lost, 5_000).as_str(), lost.back(5_000)), ("Reconnecting to atlas…", None), "a short drop");
+        let stops = "atlas is offline · its agent stops in about 35m unless it reconnects";
+        assert_eq!(said(&lost, 25 * 60_000), stops);
+        assert_eq!(lost.state_text(25 * 60_000), "offline · 25m");
+        assert_eq!(lost.back(25 * 60_000).as_deref(), Some("atlas reconnected after 25m."));
+        assert!(said(&lost, 3_600_000).contains("should have stopped"));
+        let unsaid = Worker { offline_limit: 0, ..lost };
+        assert_eq!(said(&unsaid, 60_000), "atlas is offline · followed again once it reconnects");
+        let new = Worker { link: Link::New { since: 0 }, ..unsaid };
+        assert_eq!((said(&new, 5_000).as_str(), new.back(90_000)), ("Connecting to atlas…", None));
     }
 
     #[test]

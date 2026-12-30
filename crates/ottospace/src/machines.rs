@@ -87,11 +87,7 @@ fn failed(why: &str) -> gpui::AnyElement {
 
 /// `online`, `busy`, `paired · connecting`, `reconnecting`, `offline · 3h`.
 pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
-    match worker.state(now) {
-        State::Offline { since } => format!("offline · {}", ottospace_core::tasks::age(since, now)),
-        State::Connecting => "paired · connecting".into(),
-        _ => state_word(worker, now).into(),
-    }
+    worker.state_text(now)
 }
 
 /// What it is (`Windows PC · x86_64 · 8 cores`), or how long its jobs go on without this Mac. Its load is `load_line`'s.

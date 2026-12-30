@@ -343,6 +343,9 @@ impl Model {
     /// What a native agent's turn does now: the call it waits on, else `Working`.
     fn remote_doing(&self, task: TaskId) -> Option<String> {
         let turn = self.chat(&Subject::Task(task))?.transcript.turn.as_ref()?;
+        if let Some(worker) = self.away_worker(&Subject::Task(task)) {
+            return Some(format!("Waiting for {}", worker.name));
+        }
         Some(crate::working::waits_on(turn.tool.as_deref()).unwrap_or_else(|| "Working".into()))
     }
 

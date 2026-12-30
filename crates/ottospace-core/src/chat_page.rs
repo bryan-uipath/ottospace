@@ -480,6 +480,8 @@ pub struct Look<'a> {
     pub activity: bool,
     /// This conversation's row with the user's last answer (`model::wins`).
     pub win: Option<(u64, WinMark)>,
+    /// Its machine's link is down: what the working line says then, and since when (`Worker::away`).
+    pub away: Option<(&'a str, u64)>,
 }
 
 /// The page's view of `t`: the native drawer's rows, decided the same way (`transcript::groups`:
@@ -587,7 +589,17 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         waits: false,
         wakes: Some(wake.at),
     });
-    let working = turn.or(waiting).or(asleep);
+    // Its machine away: what it did last is not what it does now. The clock is the link's.
+    let working = turn.or(waiting).or(asleep).map(|working| match look.away {
+        Some((label, since)) => Working {
+            label: label.to_string(),
+            elapsed_ms: look.now.saturating_sub(since),
+            tokens: None,
+            waits: true,
+            wakes: None,
+        },
+        None => working,
+    });
     // A card the agent took back while its turn still runs is drawn stale; at the turn's end, a row.
     // A message sent into the turn meanwhile does not end it.
     for row in &mut rows {
@@ -2227,6 +2239,8 @@ pub struct Head {
     /// The title's hover: the title whole, then the agent's facts.
     pub tip: String,
     pub place: Option<Place>,
+    /// The machine it runs on, its link's state beside it; none: this Mac.
+    pub machine: Option<Machine>,
     /// The controls row's buttons, in order: Track, Hide, Snooze, Stop, Done.
     pub controls: Vec<Control>,
     /// Chat | Terminal: `Some(able)`, greyed while it cannot switch (a turn runs, a card waits).
@@ -2296,6 +2310,34 @@ pub struct Place {
     pub pr_merged: bool,
     pub branch: Option<String>,
     pub full: String,
+}
+
+/// The machine a task runs on, as the place line says it: `atlas · online`, `atlas · offline · 12m`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Machine {
+    pub name: String,
+    pub said: String,
+    pub link: MachineLink,
+}
+
+/// Its dot, as its row in Machines: green up, amber back soon, grey offline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineLink {
+    Up,
+    Soon,
+    Off,
+}
+
+pub fn machine(worker: &crate::workers::Worker, now: u64) -> Machine {
+    use crate::workers::State;
+    let (link, said) = match worker.state(now) {
+        // Busy is this task itself, mostly: up is what matters here.
+        State::Online | State::Busy => (MachineLink::Up, "online".into()),
+        State::Connecting | State::Reconnecting => (MachineLink::Soon, worker.state_text(now)),
+        State::Offline { .. } => (MachineLink::Off, worker.state_text(now)),
+    };
+    Machine { name: worker.name.clone(), said, link }
 }
 
 /// A button of the header, by its native id (`talk-done`): its words, key hint and hover.
@@ -2454,6 +2496,21 @@ pub fn readout(t: &Transcript, now: u64, ended: Option<crate::activity::Ended>) 
     let act = t.calling_act().filter(|_| state == HeadState::Run && calling.is_some());
     let context = dial.context.zip(dial.ring.clone()).map(|(used, tip)| ContextBar { used, level: dial.level, tip });
     Readout { state, dots: dots.to_vec(), status: StatusLine { icon, act, tone, text, time, key }, spent, context }
+}
+
+/// `readout` while its machine `name` is away: no station is known to run, so none is lit, and no clock.
+/// One that waits on the user, or is over, stays as it is.
+pub fn readout_away(readout: &mut Readout, name: &str) {
+    if readout.state != HeadState::Run {
+        return;
+    }
+    readout.state = HeadState::Idle;
+    for dot in readout.dots.iter_mut().filter(|dot| dot.lit == DotLit::On) {
+        dot.lit = DotLit::Used;
+    }
+    let status = &mut readout.status;
+    (status.act, status.tone, status.time) = (None, Tone::Idle, None);
+    (status.text, status.key) = (format!("Waiting for {name}"), "away".into());
 }
 
 /// A header control the page may name: a button on show, Chat | Terminal, the drawer's arrows, the
@@ -3537,6 +3594,7 @@ mod tests {
             still: false,
             activity: true,
             win: None,
+            away: None,
         }
     }
 
@@ -4694,6 +4752,7 @@ mod tests {
             prompt: None,
             tip: String::new(),
             place: None,
+            machine: None,
             controls: vec![done],
             view: Some(true),
             drawer: false,
@@ -4779,6 +4838,7 @@ mod tests {
             prompt: None,
             tip: String::new(),
             place: None,
+            machine: None,
             controls: Vec::new(),
             view: None,
             drawer: false,
@@ -5208,5 +5268,25 @@ mod tests {
         anothers["by"] = json!(2);
         assert!(asked(&shown, anothers).is_err(), "another agent's card of the same ticket");
         assert!(asked(&shown, rects("talk:ask-other")).is_err());
+    }
+
+    /// A turn whose machine is away says that, with the link's clock and nothing to stop; its station is dim.
+    #[test]
+    fn a_turn_on_a_machine_that_is_away_says_so_not_what_it_last_ran() {
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(Event::TurnStarted, 1_000);
+        let shut = |_| false;
+        let away = Some(("atlas is offline", 2_000));
+        let shown = view(&t, &Look { now: 62_000, away, ..look(&shut, &shut) }).working.expect("a line");
+        assert_eq!((shown.label.as_str(), shown.elapsed_ms, shown.waits), ("atlas is offline", 60_000, true));
+        let mut r = readout(&t, 62_000, None);
+        assert_eq!(r.state, HeadState::Run);
+        readout_away(&mut r, "atlas");
+        assert_eq!((r.state, r.status.text.as_str(), &r.status.time), (HeadState::Idle, "Waiting for atlas", &None));
+        assert!(r.dots.iter().all(|dot| dot.lit != DotLit::On));
+        r.state = HeadState::Need;
+        readout_away(&mut r, "atlas");
+        assert_eq!(r.state, HeadState::Need, "a card still waits on the user");
     }
 }

@@ -1177,6 +1177,17 @@ impl Model {
         on && subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.machine.is_some())
     }
 
+    /// The worker a task runs on, by its task's conversation (`workers` flag).
+    pub fn worker_of(&self, subject: &Subject) -> Option<&Worker> {
+        let id = self.tasks.get(subject.task().filter(|_| self.on_worker(subject))?)?.machine?;
+        self.workers.iter().find(|w| w.id == id)
+    }
+
+    /// That worker while its link is down: what its agent does is not known here.
+    pub fn away_worker(&self, subject: &Subject) -> Option<&Worker> {
+        self.worker_of(subject).filter(|w| w.link != Link::Up)
+    }
+
     /// Whether a task's agent ever started, or is starting (its worktree being made): it is never
     /// re-routed.
     pub(crate) fn task_started(&self, id: TaskId) -> bool {
