@@ -35,10 +35,11 @@ pub fn sneak_key(key: &str) -> Option<SneakKey> {
 
 /// A control that ends something: a pane's, a tab's or a mark's ×, or
 /// the × of what the new-task box's line points at (a snapshot, an image, a pill, its folder).
-/// Its label always has two letters, so one stray key cannot close a shell. `id` is the shell's name for
+/// Or that answers an app's card. Its label always has two letters, so one stray key cannot close a shell. `id` is the shell's name for
 /// the control, e.g. `tab-close:2`.
 pub fn destructive(id: &str) -> bool {
     id == "compose-folder-clear"
+        || crate::applets::grants::is_card_button(id)
         || ["close:", "tab-close:", "pane-tab-close:", "mark-remove:", "snapshot:", "compose-image:", "pill:"]
             .iter()
             .any(|of| id.starts_with(of))
@@ -141,7 +142,8 @@ pub struct Sneak {
     /// Starting the mode hid the accessibility overlay: its chips use the same letters.
     #[serde(skip)]
     pub hid_overlay: bool,
-    /// A client started it, or typed in it: its next letter, the user's or not, answers no card of an app's.
+    /// Not all that is typed and labelled is the user's doing (a client started it, typed in it or took a letter
+    /// back; a labelled control went): it answers no card of an app's.
     #[serde(skip)]
     pub led: bool,
     /// The app pane whose elements carry labels too, once its tree was read (`sneak_apps`).
@@ -218,6 +220,13 @@ impl Sneak {
             Some(target) => own_id(target).map_or_else(|| Typed::App(target.clone()), |id| Typed::Chosen(id.into())),
             None => Typed::Narrowed,
         }
+    }
+
+    /// What is typed, and the letters of each of ottospace's controls: what a next letter would press. Not an app's
+    /// labels, read once the mode is on, which change none of these.
+    pub fn spelled(&self) -> (String, Vec<(String, String)>) {
+        let own = |t: &Labelled| Some((own_id(&t.target)?.to_string(), t.label.clone()));
+        (self.typed.clone(), self.targets.iter().filter_map(own).collect())
     }
 
     pub fn backspace(&mut self) {

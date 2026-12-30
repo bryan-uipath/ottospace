@@ -10860,7 +10860,15 @@ impl Model {
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
         self.agent.asker = sent.action.asker().filter(|_| origin != Origin::User);
+        let spelled = self.sneak.as_ref().map(crate::sneak::Sneak::spelled);
         let mut effects = self.step(sent);
+        // Whatever the action: what the user's next letter would press is not theirs alone any more.
+        if origin != Origin::User
+            && let Some(sneak) = &mut self.sneak
+            && spelled != Some(sneak.spelled())
+        {
+            sneak.led = true;
+        }
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
         self.panes_made(&effects, origin == Origin::User);
         self.agent.asker = None;
@@ -11400,14 +11408,6 @@ impl Model {
         // place (`not_placed`); the user's split of an offer, an `Adopt` too, is.
         let placed = origin == Origin::User || (origin == Origin::System && !matches!(action, Action::Adopt { .. }));
         let held = self.app_windows();
-        // Sneak mode a client starts, or types in, is `led`.
-        let unlabelled = self.sneak.is_none();
-        if !user
-            && matches!(action, Action::SneakType { .. })
-            && let Some(sneak) = &mut self.sneak
-        {
-            sneak.led = true;
-        }
         match origin {
             // A device's own action, carried out with its grants.
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
@@ -11424,12 +11424,6 @@ impl Model {
             // Why there is no whole stack, to the user who asked alone.
             _ if !user && matches!(action, Action::ChangesWhole { .. }) => self.act(action, &mut Vec::new()),
             _ => self.act(action, &mut effects),
-        }
-        if !user
-            && unlabelled
-            && let Some(sneak) = &mut self.sneak
-        {
-            sneak.led = true;
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
         if tick && origin == Origin::System {

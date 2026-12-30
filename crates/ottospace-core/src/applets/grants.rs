@@ -491,46 +491,67 @@ mod tests {
         assert_eq!((m.applets.cards.len(), m.applets.kept.grants.len()), (1, 0), "still asked");
     }
 
-    /// A client that starts sneak mode, or types all but the last letter of a label, leaves the user's next letter
-    /// nothing to answer with.
+    /// Whatever anyone but the user did to what is typed or labelled, the user's next letter answers no card.
     #[test]
     fn only_a_label_the_user_typed_whole_answers_a_card() {
         use crate::ax::{Frame, Source, Target};
         let names = ["applet-allow:1", "applet-block:1", "applet-later:1", "close:1"];
-        // More than there are letters: these have two.
-        let fill = (0..40).map(|n| format!("c{n}"));
-        let ids: Vec<String> = fill.chain(names.map(String::from)).collect();
-        let target = |(n, id): (usize, &String)| Target {
+        let target = |(n, id): (usize, &str)| Target {
             beside: false,
             frame: Frame { x: n as f64 * 30., y: 0., w: 20., h: 20. },
-            source: Source::Own { id: id.clone() },
+            source: Source::Own { id: id.into() },
             clip: None,
             key: None,
         };
-        let targets: Vec<Target> = ids.iter().enumerate().map(target).collect();
-        // Which of its two letters' senders, and who started it.
-        let typed = |name: &str, by: [Origin; 3]| {
-            let mut m = Model::default();
-            m.update(Action::SneakEnter { targets: targets.clone() }.sent_by(by[0]));
+        let all: Vec<Target> = ["c0", "c1"].into_iter().chain(names).enumerate().map(target).collect();
+        let start = || Action::Sneak { targets: all.clone() };
+        let letter = |at: char| Action::SneakType { text: at.into() };
+        let label = |m: &Model, name: &str| -> Vec<char> {
             let own = Source::Own { id: name.into() };
-            let label =
-                m.sneak.as_ref().unwrap().targets.iter().find(|t| t.target.source == own).unwrap().label.clone();
-            assert_eq!(label.len(), 2, "{name}");
-            let mut effects = Vec::new();
-            for (letter, by) in label.chars().zip([by[1], by[2]]) {
-                effects = m.update(Action::SneakType { text: letter.into() }.sent_by(by));
-            }
-            assert!(m.sneak.is_none());
-            effects == [Effect::Activate { id: name.into() }]
+            let targets = &m.sneak.as_ref().unwrap().targets;
+            targets.iter().find(|t| t.target.source == own).unwrap().label.chars().collect()
         };
         let (user, client) = (Origin::User, Origin::Socket);
         for name in names {
-            let card = name != "close:1";
-            assert!(typed(name, [user; 3]), "{name}");
-            for led in [[client, user, user], [user, client, user], [client, client, user], [user, user, client]] {
-                assert_eq!(typed(name, led), !card, "{name} {led:?}");
+            let mut m = Model::default();
+            m.update(start().sent_by(user));
+            let [a, b] = label(&m, name)[..] else { panic!("{name}: never one letter") };
+            let enter = Action::SneakEnter { targets: all.clone() };
+            let gone = Action::SneakDrawn { targets: all[1..].to_vec() };
+            // What came before the user's last letters, and those.
+            let cases = [
+                ("the user's own", vec![(start(), user)], vec![a, b]),
+                ("started", vec![(start(), client)], vec![a, b]),
+                ("entered", vec![(enter, client)], vec![a, b]),
+                ("typed one", vec![(start(), user), (letter(a), client)], vec![b]),
+                (
+                    "took one back",
+                    vec![(start(), user), (letter(a), user), (Action::SneakBackspace, client)],
+                    vec![a, b],
+                ),
+                (
+                    "closed and started",
+                    vec![(start(), user), (letter(a), user), (Action::LeaveSneak, client), (start(), client)],
+                    vec![a, b],
+                ),
+                ("took a label away", vec![(start(), user), (letter(a), user), (gone, Origin::System)], vec![b]),
+            ];
+            for (what, before, letters) in cases {
+                let mut m = Model::default();
+                for (action, origin) in before {
+                    m.update(action.sent_by(origin));
+                }
+                let last = letters.into_iter().map(|at| m.update(letter(at).sent_by(user))).last().unwrap();
+                let presses = what == "the user's own" || name == "close:1";
+                assert_eq!(last == [Effect::Activate { id: name.into() }], presses, "{what}: {name}");
+                assert!(m.sneak.is_none(), "{what}: {name}");
             }
         }
+        // A card drawn once the mode is on has no label: no letter typed before it came is part of one.
+        let mut m = Model::default();
+        m.update(Action::Sneak { targets: all[..2].to_vec() }.sent_by(user));
+        m.update(Action::SneakDrawn { targets: all.clone() }.sent_by(Origin::System));
+        assert_eq!(m.sneak.as_ref().unwrap().targets.len(), 2);
     }
 
     #[test]
