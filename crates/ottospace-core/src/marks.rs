@@ -1057,7 +1057,8 @@ impl Model {
                 // A diff view's top is a row, no line of its file: kept as its file, at the top.
                 let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));
                 let source = self.viewer(pane.id).is_some_and(|v| {
-                    !v.diff && v.shows == Shows::Code && crate::viewer::shows(path) == Shows::Markdown
+                    // Or its Preview, unsaved: a run ended without a quit gives that back to its source alone.
+                    (v.shows == Shows::Code || v.dirty) && crate::viewer::shows(path) == Shows::Markdown
                 });
                 RecordKind::File { path: path.clone(), top, source }
             }

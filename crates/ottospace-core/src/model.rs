@@ -265,6 +265,9 @@ pub struct Confirm {
     /// state as `true`: its id is made from its name.
     #[serde(serialize_with = "named")]
     pub applet: Option<String>,
+    /// Not the quit question: "Turn on config.ts?" for the text of this SHA-256 (`config_ts`). In the state as `true`.
+    #[serde(serialize_with = "named")]
+    pub config_ts: Option<String>,
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
@@ -337,6 +340,7 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
+            _ if self.config_ts.is_some() => ("Cancel", "Turn on"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
@@ -384,6 +388,9 @@ impl Confirm {
         if self.applet.is_some() {
             return "Delete this app?".into();
         }
+        if self.config_ts.is_some() {
+            return "Turn on config.ts?".into();
+        }
         match &self.reviews()[..] {
             [] => {}
             [one] => return format!("Submit review to PR #{}?", one.of.number),
@@ -405,9 +412,9 @@ impl Confirm {
             || self.applet.is_some()
     }
 
-    /// Its yes cannot be taken back, or others see it at once: ⌘↵, never ↵ alone, answers it.
+    /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || !self.review.is_empty()
+        self.destroys() || !self.review.is_empty() || self.config_ts.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -479,6 +486,8 @@ pub(crate) struct Picked {
     pub(crate) effort: Option<String>,
     /// The permission mode's picker's: `None`, the CLI's own.
     pub(crate) permission: Option<agents::Permission>,
+    /// The same picker's on a worker: `None`, its runner's level there.
+    pub(crate) access: Option<crate::workers::Access>,
     /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
     pub(crate) no_repo: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
@@ -2953,8 +2962,8 @@ pub enum Action {
     ExplorerIgnored {
         pane: PaneId,
     },
-    /// ⌃G or Edit on a viewer (default: the focused pane's): a diff's after or drawn markdown's source
-    /// beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
+    /// ⌃G or Edit on a viewer (default: the focused pane's): drawn markdown's source in its place, or
+    /// back (Preview), a diff's after beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
     ViewerEdit {
         pane: Option<PaneId>,
     },
@@ -3567,6 +3576,8 @@ pub enum Action {
     SideRail(side_rail::Act),
     /// A language server's: the hover, its repository turned on, what the shell heard (`language`).
     Language(language::Step),
+    /// The user's `config.ts`: turned on or off, what the shell read and heard of it (`config_ts`).
+    ConfigTs(config_ts::Step),
     /// The desktop's windows as the shell read them. Only the shell's (System).
     DesktopWindows {
         windows: Vec<desktop::Window>,
@@ -3598,6 +3609,14 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
+    /// The shell's: how far a task's read of desktop window `window` is.
+    WindowUsed {
+        task: TaskId,
+        window: u32,
+        what: crate::agent_mode::AppUse,
+        step: desktop::UseStep,
+        at: u64,
+    },
     /// ⌥Space: the Ask panel opens. Only the user's.
     AskBarOpen,
     /// Esc, ⌥Esc or its ×: it closes, a wait cancelled. Only the user's.
@@ -5151,11 +5170,13 @@ impl Action {
             | Action::SetDisplays { .. }
             | Action::SideRail(_)
             | Action::Language(_)
+            | Action::ConfigTs(_)
             | Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
             | Action::WindowPlace { .. }
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
+            | Action::WindowUsed { .. }
             | Action::LayoutUndo
             | Action::AskBarClose
             | Action::AskBarHover { .. }
@@ -5474,6 +5495,7 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
+            Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
@@ -5605,6 +5627,7 @@ impl Action {
             | Action::WindowPlace { .. }
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
+            | Action::WindowUsed { .. }
             | Action::LayoutUndo
             | Action::AskBarOpen
             | Action::AskBarClose
@@ -6373,7 +6396,8 @@ pub enum Effect {
     /// `host`'s worker told what agents there may do (`Ask::Access`); `HostDone` says how it went.
     HostAccess {
         host: crate::hosts::HostId,
-        full: bool,
+        runner: crate::runner::RunnerId,
+        access: crate::workers::Access,
     },
     /// The user's Open editor: the provider's `editor` run (`Action::HostDone`).
     HostEditor {
@@ -6522,6 +6546,16 @@ pub enum Effect {
     /// Where is `file`: its repository and checkout (`language::Step::Placed`).
     LanguagePlace {
         file: String,
+    },
+    /// The user turned `config.ts` on: keep its text, if the file still is that of `hash`.
+    ConfigTsOn {
+        hash: String,
+    },
+    /// The user turned it off: forget the text kept.
+    ConfigTsOff,
+    /// Run the text kept, of `hash`, for what it registers (`config_ts::Step::Ran`).
+    ConfigTsRun {
+        hash: String,
     },
     /// The user turned a language server on in `repo`: write it in the settings' `language_repos`.
     SaveLanguageRepo {
@@ -7473,6 +7507,7 @@ pub mod ask_here;
 mod ask_search;
 pub mod call_box;
 pub mod completion;
+pub mod config_ts;
 pub mod crumbs;
 mod cursors;
 pub mod desktop;
@@ -7633,6 +7668,8 @@ pub struct Model {
     /// Language servers and their hover (`language`). Not in the state: it is of the user's code.
     #[serde(skip)]
     pub(crate) language: language::Language,
+    #[serde(skip)]
+    pub(crate) config_ts: config_ts::ConfigTs,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8647,6 +8684,7 @@ impl Default for Model {
             desktop: desktop::Desktop::default(),
             side_rail: side_rail::SideRail::default(),
             language: language::Language::default(),
+            config_ts: Default::default(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -9966,6 +10004,11 @@ impl Model {
             {
                 Some(agents::USERS_ALONE)
             }
+            Action::QuitConfirm | Action::QuitCancel
+                if self.confirm.as_ref().is_some_and(|c| c.config_ts.is_some()) =>
+            {
+                Some(config_ts::USERS_ALONE)
+            }
             Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 Some(pr_post::USERS_ALONE)
             }
@@ -10089,6 +10132,7 @@ impl Model {
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
             Action::Language(step) => Self::language_refusal(step, origin),
+            Action::ConfigTs(step) => Self::config_ts_refusal(step, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it,
             // moves to it or closes it.
             Action::EditorOpen => Some(editor::USERS_ALONE),
@@ -10555,6 +10599,7 @@ impl Model {
         self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
+        self.settle_replies();
         self.repo_unhold();
         // Only the user's own undo links a dismissed task's tabs again.
         let was_done = |id: &TaskId| states.iter().any(|(task, state)| task == id && *state == State::Done);
@@ -11183,6 +11228,8 @@ impl Model {
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
         // "Submit review?" goes once it would post anything else than it shows.
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
+        let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
+        let config_stands = config.is_some_and(|hash| self.config_ts_asks(hash));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -11207,6 +11254,8 @@ impl Model {
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
                 // "Delete this app?" too.
                 None if let Some(id) = &confirm.applet => self.applets.owns(id),
+                // "Turn on config.ts?" goes once the file is another.
+                None if confirm.config_ts.is_some() => config_stands,
                 None if !confirm.review.is_empty() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
@@ -11542,8 +11591,14 @@ impl Model {
             },
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskSetState { id, state } => self.tasks.set_state(id, state),
-            Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
-            Action::TaskHold { id } => self.tasks.hold(id),
+            Action::TaskSnooze { id, until } => {
+                self.reply_off(&Subject::Task(id));
+                self.tasks.snooze(id, until)
+            }
+            Action::TaskHold { id } => {
+                self.reply_off(&Subject::Task(id));
+                self.tasks.hold(id)
+            }
             Action::TaskDismiss { id } => self.dismiss(id, None, effects),
             Action::TaskName { id, name } => self.task_rename(id, &name),
             Action::TaskUndo => self.later_undo(),
@@ -12119,6 +12174,7 @@ impl Model {
                 let routine = self.compose_routine;
                 let agent = self.compose_agent.clone();
                 let permission = self.chosen_permission();
+                let access = self.chosen_access();
                 // "no repository" chosen: the task does not take the workspace's checkout.
                 let shares = !self.compose_picked.no_repo;
                 // Read while the box is open: its choice goes with it.
@@ -12141,6 +12197,7 @@ impl Model {
                         }
                     }
                     self.tasks.set_permission(id, permission);
+                    self.tasks.set_access(id, access);
                     if self.compose_brief.is_some() {
                         self.brief_filed(id);
                     }
@@ -13219,6 +13276,11 @@ impl Model {
                 self.confirm = None;
                 self.applet_trash(id, effects);
             }
+            // Yes to "Turn on config.ts?".
+            Action::QuitConfirm if let Some(hash) = self.confirm.as_ref().and_then(|c| c.config_ts.clone()) => {
+                self.confirm = None;
+                self.config_ts_turn_on(hash, effects);
+            }
             // Yes to "Submit review?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 let reviews = self.confirm.take().map(|c| c.review).unwrap_or_default();
@@ -13668,6 +13730,8 @@ impl Model {
                     return self.chat_act(Action::TalkSend, effects);
                 }
                 if let Some(subject) = self.talk_lane() {
+                    // The user's Resume: its messages in line go with it.
+                    self.unline(&subject);
                     self.talk_to(subject, true, effects);
                 }
             }
@@ -13856,6 +13920,7 @@ impl Model {
                 let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
                 self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
                 let auto = auto.into_iter().filter(|_| idle);
+                let asked = answered.clone();
                 for subject in answered.into_iter().filter(|_| !busy).chain(auto) {
                     let start = Some(&subject).filter(|s| !self.agent_runs(s)).and_then(|s| self.agent_start(s));
                     if let Some((start @ agents::Start::Resume { .. }, cwd)) = start {
@@ -13865,8 +13930,15 @@ impl Model {
                         effects.push(self.start_effect(subject, start, cwd, None));
                     }
                 }
+                // Not started: a reply that waited for it is the user's to send again.
+                for subject in asked {
+                    if !self.agent_runs(&subject) {
+                        self.reply_holds(&subject);
+                    }
+                }
             }
             Action::TaskStop { id } => {
+                self.reply_off(&id);
                 if let Some(task) = id.task() {
                     self.move_drop(task);
                     self.back_drop(task, effects);
@@ -13955,12 +14027,14 @@ impl Model {
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
             Action::SideRail(act) => self.side_rail_act(act, effects),
             Action::Language(step) => self.language_step(step, effects),
+            Action::ConfigTs(step) => self.config_ts_step(step, effects),
             // Carried out in `update`, with its origin.
             Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
             | Action::WindowPlace { .. }
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
+            | Action::WindowUsed { .. }
             | Action::LayoutUndo => {}
             action @ (Action::AskBarOpen
             | Action::AskBarClose
@@ -14356,6 +14430,9 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::ConfigTs) {
+            self.config_ts = Default::default();
+        }
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -15423,7 +15500,7 @@ impl Model {
         // With no folder named, the one the machine would take; a `>web` neither has was still asked for.
         let asked = |word: &str| word.strip_prefix('>').is_some_and(|name| name.starts_with(char::is_alphabetic));
         if draft.repo.is_none() && !draft.title.split_whitespace().any(asked) {
-            draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w));
+            draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w, draft.agent.as_deref()));
         }
         // A checkout picked here is no folder there: its repository.
         let path = draft.repo.as_deref().filter(|at| draft.machine.is_some() && self.repo_listed(at));
@@ -15775,6 +15852,13 @@ impl Model {
             return;
         }
         // Nor the permission mode's, and what an agent may do unasked is the user's alone.
+        if mark == '?' && self.box_sends() {
+            if self.by_user {
+                let access = crate::workers::Access::ALL.into_iter().find(|a| name.as_deref() == Some(a.label()));
+                self.compose_picked.access = access;
+            }
+            return;
+        }
         if mark == '?' {
             if self.by_user {
                 let mode = agents::Permission::ALL.into_iter().find(|mode| name.as_deref() == Some(mode.label()));
@@ -16303,7 +16387,7 @@ impl Model {
                 let worker = self.workers.iter().find(|w| w.id == id);
                 worker.and_then(|w| match draft.repo.as_deref() {
                     Some(name) => Some(self.alias_there(w, name).to_string()),
-                    None => w.full.then(|| crate::workers::HOME_ALIAS.to_string()),
+                    None => self.gives_home(w, draft.agent.as_deref()).then(|| crate::workers::HOME_ALIAS.to_string()),
                 })
             }
             None => draft.repo.clone().filter(|_| path.is_none()),
@@ -17018,6 +17102,7 @@ impl Model {
     /// A move made with the mouse: if it changed the task, a notice offers to take it back.
     fn row_move(&mut self, id: TaskId, moved: Moved, change: impl FnOnce(&mut Tasks)) {
         let before = self.tasks.get(id).cloned();
+        self.reply_off(&Subject::Task(id));
         change(&mut self.tasks);
         if before.is_some() && self.tasks.get(id) != before.as_ref() {
             self.undo_offer = Some(Notice { moved, until: self.now.saturating_add(NOTICE_MS) });
@@ -18124,7 +18209,7 @@ impl Model {
     /// Tasks under Needs you by state that the user snoozed in their header: listed under Later.
     pub(crate) fn snoozed_needing(&self) -> usize {
         let needs = |id| self.tasks.get(id).is_some_and(|t| t.group() == Some(tasks::Group::NeedsYou));
-        self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
+        self.tasks.list.iter().filter(|task| self.snoozed(task.id) && needs(task.id)).count()
     }
 
     /// The pane a session runs in, as found there, in any tab.
@@ -20368,9 +20453,11 @@ mod tests {
         Action::SetDisplays { .. },
         Action::SideRail(_),
         Action::Language(_),
+        Action::ConfigTs(_),
         Action::DesktopWindows { .. },
         Action::DesktopGrant { .. },
         Action::WindowPlace { .. },
+        Action::WindowUsed { .. },
         Action::WindowTile { .. },
         Action::AppOpen { .. },
         Action::LayoutUndo,
@@ -20682,7 +20769,9 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             limits: false,
             host: None,
         }
@@ -21210,9 +21299,17 @@ mod tests {
             Action::SetDisplays { displays: Vec::new(), main: None },
             Action::SideRail(side_rail::Act::Pin),
             Action::Language(language::Step::Hover),
+            Action::ConfigTs(config_ts::Step::Toggle),
             Action::DesktopWindows { windows: Vec::new() },
             Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
             Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
+            Action::WindowUsed {
+                task: 1,
+                window: 1,
+                what: crate::agent_mode::AppUse::Read,
+                step: desktop::UseStep::Served,
+                at: 0,
+            },
             Action::WindowTile { windows: vec![1, 2], display: None },
             Action::AppOpen { app: "Notes".into(), region: None },
             Action::LayoutUndo,
@@ -22636,7 +22733,10 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
-                    Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
+                    Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
+                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
+                        Some(desktop::SHELLS_ALONE)
+                    }
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.
@@ -24432,7 +24532,7 @@ mod tests {
         m.update(file("/w/a.md", Some(task)).sent_by(Origin::Socket));
         let doc = Kind::File { path: "/w/a.md".into() };
         assert_eq!(shown_kinds(&m), [talk, doc, Kind::Terminal]);
-        assert_eq!((m.space(), m.focused == shell), (&task_space(task), false), "it takes the keyboard, as before");
+        assert_eq!((m.space(), m.focused == shell), (&task_space(task), true), "the keyboard stays");
         assert!(!opened(&m, task), "on show: nothing to mark");
     }
 
@@ -34378,7 +34478,10 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
-                    Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
+                    Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
+                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
+                        Some(desktop::SHELLS_ALONE)
+                    }
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.

@@ -30,6 +30,7 @@ pub fn app_menus() -> Vec<Menu> {
                 item("About Taloplex", About),
                 MenuItem::separator(),
                 item("Open Settings", commands::EditSettings),
+                item("Turn config.ts On or Off", commands::ConfigTs),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),

@@ -7,7 +7,7 @@ limits:
   runs_per_day: 12
   open_items: 30
 
-nodes:
+stations:
   e2e:
     routine: e2e-nightly
     trust: internal

@@ -191,7 +191,7 @@ mod tests {
         ];
         for (n, (change, why)) in cases.into_iter().enumerate() {
             // Full access: a name not found is still said, never run in its home.
-            m.workers[0].full = n == 2;
+            m.workers[0].set_full(n == 2);
             *task(&mut m, id) = was.clone();
             change(task(&mut m, id));
             let (before, arms) = (task(&mut m, id).clone(), m.later.arms.clone());
@@ -225,7 +225,7 @@ mod tests {
             (
                 |m, id| {
                     task(m, id).repo = None;
-                    m.workers[0].full = true;
+                    m.workers[0].set_full(true);
                 },
                 HOME_ALIAS,
             ),
