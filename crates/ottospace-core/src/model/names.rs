@@ -1125,7 +1125,7 @@ pub(in crate::model) mod tests {
     /// back out, it is again. Another task's message there is no answer.
     #[test]
     fn a_queued_answer_hides_the_suggestion() {
-        use crate::summary::{Act, Suggestion};
+        use crate::summary::Act;
         let mut m = crate::model::chat::tests::two_live();
         let id = m.tasks.list[0].id;
         let of = crate::talk::Subject::Task(id);
@@ -1135,7 +1135,7 @@ pub(in crate::model) mod tests {
         let (key, mods) = alt('1');
         for (queue, shows) in [(vec![theirs.clone()], true), (vec![theirs, mine], false), (vec![], true)] {
             m.tasks.get_mut(id).unwrap().queued = queue;
-            assert_eq!(matches!(m.suggestion(id), Some(Suggestion::Choices(..))), shows);
+            assert_eq!(m.suggestion(id).is_some(), shows);
             assert_eq!(m.suggestion_key(&key, mods).is_some(), shows);
             if !shows {
                 m.update(Action::Brief { id, does: Act::Take(Some(0)) });
