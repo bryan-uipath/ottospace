@@ -208,8 +208,7 @@ impl Workspace {
             let body = muted()
                 .child(div().font_family(crate::terminal::font_family()).child("~/.ottospace/config.ts"))
                 .children(changed.then(|| div().child("It changed since you turned it on")));
-            let says =
-                "It runs as you, with your files and network. If it changes, it is off until you turn it on again.";
+            let says = "It runs as you, with your files and network, and can read your windows' titles. If it changes, it is off until you turn it on again.";
             (confirm.title(), says, Some(body))
         } else if !confirm.review.is_empty() {
             // "Submit review to PR #7?": each comment's place and first line, those of several pull requests
