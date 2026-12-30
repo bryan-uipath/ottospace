@@ -42351,10 +42351,13 @@ impl Rig {
         // The worker's own folder: its home, the granted `app`, the fake's record and fixtures.
         // Short: its control socket's path has room for about 100 bytes.
         let wdir = support::temp(&format!("ottospace-e2e-wt-{}", std::process::id()));
-        let (work, fake, fx) = (wdir.join("work"), wdir.join("fake"), wdir.join("fixtures"));
-        for dir in [&work, &fake, &fx] {
+        let (work, fake, fx, bin) = (wdir.join("work"), wdir.join("fake"), wdir.join("fixtures"), wdir.join("bin"));
+        for dir in [&work, &fake, &fx, &bin] {
             std::fs::create_dir_all(dir).unwrap();
         }
+        // `claude` alone: the fakes' folder holds a `codex` too, which this worker is to lack.
+        let claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-worker/tests/fakes/claude");
+        std::os::unix::fs::symlink(claude, bin.join("claude")).unwrap();
         let work = work.canonicalize().unwrap();
         for (file, lines) in fixtures {
             let lines: Vec<String> = lines.iter().map(|l| l.replace("{work}", &json!(work).to_string())).collect();
@@ -42396,7 +42399,7 @@ impl Rig {
     fn worker(&self, args: &[&str]) -> Command {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let mut c = Command::new(worker_bin());
-        let path = format!("{}:/usr/bin:/bin", crates.join("ottospace-worker/tests/fakes").display());
+        let path = format!("{}:/usr/bin:/bin", self.wdir.join("bin").display());
         c.args(args).env_clear().env("PATH", path).env("HOME", self.wdir.join("nohome"));
         c.env("OTTOSPACE_HOME", self.wdir.join("home")).env("OTTOSPACE_E2E", "1");
         c.env("FAKE_DIR", &self.fake).env("FAKE_FIXTURES", self.wdir.join("fixtures"));
