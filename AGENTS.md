@@ -52,7 +52,7 @@ Goals, which the rules below serve:
   almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
   delight now and then in how the app looks and moves.
 
-Design rules for every feature. Each change answers to all five.
+Design rules for every feature. Each change answers to all six.
 
 ### Human attention
 
@@ -128,6 +128,15 @@ Design note: `docs/ai/sessions-seamless.md`.
 - Who hears it is told what it is: the file, the part and how to change it, not a picture alone.
 
 Design note: `docs/ai/comment-anywhere.md`.
+
+### Consistent UX (wording proposed)
+
+> Two things that do the same job look, read and work the same.
+
+- Before new UX, find the nearest one there is and reuse its component, words, keys and order. The rules, and
+  which to start from: `docs/ai/ui.md`.
+- A deliberate difference is stated in the pull request, with why. One that should be the rule changes
+  `docs/ai/ui.md` in the same pull request.
 
 When they conflict (wording proposed): ottospace offers and waits. It may show that something
 needs you; it never acts on your screen, focus or keyboard to make you look.
@@ -346,6 +355,9 @@ Design note: `docs/ai/attention/plan.md`.
   before and an after picture in its body (or a short recording when the change is motion), taken
   locally (`scripts/shot --compare`) before it is opened or marked ready. A tool, CLI, parser or CI change has
   the command's output, before and after where there is a before. No evidence, no merge.
+- **New or changed UX names what it was compared with**: a `Compared with:` line in the body, the nearest
+  existing UI and how the two differ, with a picture of both side by side. A fix that changes no look, word, key
+  or order says `Compared with: none, <why>`. Its xreview applies the check in `docs/ai/ui.md`, "Reviewing UX".
 - Pictures come from a private test instance (`OTTOSPACE_E2E`, its own `OTTOSPACE_HOME` and
   `OTTOSPACE_SOCKET` under `$TMPDIR`, made-up content), by window id only (`screencapture -l <id>`),
   never a screen region, never the user's own windows. Look at each one before it is uploaded.
