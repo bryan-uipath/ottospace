@@ -164,6 +164,9 @@ impl Workspace {
         if name == "pr" {
             return self.rail_pr_open(false, window, cx);
         }
+        if name == "refresh" {
+            return self.rail_refresh_press(window, cx);
+        }
         // Its grid's: `grid-3`, `grid-pin-3`; an app's menu's: `menu-keep`.
         if let Some(app) = name.strip_prefix("grid-") {
             let (at, pin) = app.strip_prefix("pin-").map_or((app, false), |at| (at, true));

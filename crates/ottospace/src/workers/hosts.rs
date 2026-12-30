@@ -5,6 +5,7 @@
 //! a constant; what is said to the machine goes by stdin. Never runs by itself but for the forward of
 //! a machine the user set up, and to ask what is signed in there once its link is up. A test run's programs are named by a full path, never found.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -58,11 +59,17 @@ const INSTALL: &str = r#"mkdir -p "$d" && n="$d/new.$$" && cat > "$n" && chmod 7
 const JOIN: &str = r#""$b" join"#;
 /// Lingering: it runs at boot, and once no SSH session is open.
 const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login on >/dev/null && systemctl --user daemon-reload && systemctl --user restart ottospace-worker"#;
-/// Whether a task there finds Claude signed in, `signed-in:yes` or `no`; and its `gh`: `github:in`,
-/// `out` or `none`. That asks GitHub nothing, and never renews a token (cut off, it would be lost): a `gh`
+/// Its `gh`: `github:in`, `out` or `none`. That asks GitHub nothing, and never renews a token (cut off, it would be lost): a `gh`
 /// that does not know `--no-refresh` renews none.
-const SIGNED: &str = r#""$b" signed-in claude; t() { gh auth token --hostname github.com "$@" >/dev/null 2>&1; }; if ! command -v gh >/dev/null; then echo github:none; elif t --no-refresh || t; then echo github:in; else echo github:out; fi"#;
-const SIGN_IN: &str = r#""$b" login claude"#;
+const SIGNED_GITHUB: &str = r#"t() { gh auth token --hostname github.com "$@" >/dev/null 2>&1; }; if ! command -v gh >/dev/null; then echo github:none; elif t --no-refresh || t; then echo github:in; else echo github:out; fi"#;
+/// Whether a task there finds each runner installed signed in (`claude:signed-in:yes` or `no`; `claude:none`: not installed), then its `gh`.
+/// A worker from before a runner says nothing of it.
+fn signed_script() -> String {
+    let programs = RunnerId::ALL.iter().filter(|r| r.spec().confined.is_some()).map(|r| r.spec().terminal.program);
+    let ask =
+        |p| format!(r#"if command -v {p} >/dev/null; then echo "{p}:$("$b" signed-in {p})"; else echo {p}:none; fi; "#);
+    programs.map(ask).chain([SIGNED_GITHUB.to_string()]).collect()
+}
 /// By a code typed on GitHub's page, no key pressed here: it says the code and waits. `git` there then
 /// uses it too, or its terminal stays to say why not.
 const SIGN_IN_GITHUB: &str = "GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web && { gh auth setup-git --hostname github.com || { echo; echo 'Signed in, but git there cannot use it. Press return to close.'; read -r _; }; }";
@@ -85,8 +92,8 @@ pub(crate) enum News {
     Cloned(HostId, Result<(), String>),
     /// A line its worker printed as it clones that repository.
     CloneSaid(HostId, Remote, String),
-    /// Whether Claude, then its `gh`, are signed in there, if it said.
-    Signed(HostId, u64, Option<bool>, Option<Gh>),
+    /// Whether each runner, then its `gh`, are signed in there, if it said.
+    Signed(HostId, u64, BTreeMap<RunnerId, Option<bool>>, Option<Gh>),
     /// The names of a machine's variables now, for that ask.
     Vars(u64, Result<Vec<String>, String>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
@@ -249,25 +256,27 @@ impl Machines {
         });
     }
 
-    /// Asks a machine set up whether Claude and its `gh` are signed in there.
+    /// Asks a machine set up whether its runners and its `gh` are signed in there.
     pub(crate) fn signed(&self, host: HostId, ask: u64, provider: Provider) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let said = unattended(&provider, &host, &[], SIGNED).and_then(|asked| run(asked, &[], TIMEOUT));
+            let said = unattended(&provider, &host, &[], &signed_script()).and_then(|asked| run(asked, &[], TIMEOUT));
             let said = said.unwrap_or_default();
-            let answer = |mark| said.lines().find_map(|l| l.trim().strip_prefix(mark));
-            let claude = match answer("signed-in:") {
-                Some("yes") => Some(true),
-                Some("no") => Some(false),
+            let answer = |mark: &str| said.lines().find_map(|l| l.trim().strip_prefix(mark));
+            let runner = |r: RunnerId| match answer(&format!("{}:", r.spec().terminal.program))? {
+                "signed-in:yes" => Some((r, Some(true))),
+                "signed-in:no" => Some((r, Some(false))),
+                "none" => Some((r, None)),
                 _ => None,
             };
+            let runners = RunnerId::ALL.into_iter().filter_map(runner).collect();
             let github = match answer("github:") {
                 Some("in") => Some(Gh::In),
                 Some("out") => Some(Gh::Out),
                 Some("none") => Some(Gh::Absent),
                 _ => None,
             };
-            let _ = tx.send(News::Signed(host, ask, claude, github));
+            let _ = tx.send(News::Signed(host, ask, runners, github));
             ottospace_mac::wake::post();
         });
     }
@@ -368,10 +377,10 @@ fn unattended(provider: &Provider, host: &HostId, options: &[&str], script: &str
 /// The argv of a terminal at the sign-in on `host`: its program's folder, its full path, its words.
 pub(crate) fn sign_in(provider: &Provider, host: &HostId, login: Login) -> Result<Vec<String>, String> {
     let script = match login {
-        Login::Claude => SIGN_IN,
-        Login::GitHub => SIGN_IN_GITHUB,
+        Login::Runner(runner) => format!(r#""$b" login {}"#, runner.spec().terminal.program),
+        Login::GitHub => SIGN_IN_GITHUB.to_string(),
     };
-    terminal(provider, host, script)
+    terminal(provider, host, &script)
 }
 
 /// The argv of a terminal at a login shell on `host`, as `sign_in`'s.

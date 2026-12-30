@@ -170,7 +170,7 @@ impl<'a> BoxRead<'a> {
         let does = match self.waits() {
             Some(waits) => {
                 let there = waits.on.map(|name| format!(" · ⌃↵ start on {name}")).unwrap_or_default();
-                format!("↵ wait in line{there}")
+                format!("↵ wait in line{there} · ⌘↵ start now")
             }
             None => format!("↵ start{takes}"),
         };

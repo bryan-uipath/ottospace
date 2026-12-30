@@ -142,7 +142,8 @@
     try { return await made(); } finally { line.length ? line.shift()() : out--; }
   };
   // Not `fixed`: an app of before may have a `taloplex` of its own.
-  window.taloplex = Object.freeze({
+  // Its types, which a test holds it to: `ottospace-core/assets/api.ts`.
+  window.taloplex = Object.freeze(/** @satisfies {import("./api").App} */ ({
     ready: async () => {
       if (load && !drew) resume();
       drew = true;
@@ -150,11 +151,16 @@
       if (load) await new Promise(done => setTimeout(done));
       return ask("ready");
     },
-    store: Object.freeze({
+    store: Object.freeze(/** @satisfies {import("./api").Store} */ ({
       get: key => ask("get", key),
       // Its JSON, kept as written. `undefined` takes the key out, as `null`.
-      set: async (key, value) => ask("set", key, JSON.stringify(value) ?? "null"),
-    }),
+      set: async (key, value) => {
+        let json;
+        // One that holds itself has none.
+        try { json = JSON.stringify(value) ?? "null"; } catch { throw failed("bad_input"); }
+        return ask("set", key, json);
+      },
+    })),
     // The network, by Taloplex: only a host in `uses` of `app.json` the user allowed.
     fetch: async (url, { method = "GET", headers = {}, body } = {}) => {
       const asks = { url: String(url), method: String(method).toUpperCase(), headers: Object.entries(headers).map(([k, v]) => [k, String(v)]), body };
@@ -171,7 +177,7 @@
       heard.add(fn);
       return () => heard.delete(fn);
     },
-  });
+  }));
   // Its name before: apps written with it still run.
   fixed("otto", window.taloplex);
 })();

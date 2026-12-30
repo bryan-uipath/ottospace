@@ -131,7 +131,11 @@ impl Model {
         let named = self.mark_input.as_ref().is_some_and(|input| {
             let in_pane = matches!(
                 input,
-                MarkInput::Jump | MarkInput::Address { .. } | MarkInput::Comment { .. } | MarkInput::Design { .. }
+                MarkInput::Jump
+                    | MarkInput::Address { .. }
+                    | MarkInput::Comment { .. }
+                    | MarkInput::Design { .. }
+                    | MarkInput::Packet { .. }
             );
             !in_pane
         });

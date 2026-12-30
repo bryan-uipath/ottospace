@@ -106,17 +106,24 @@ pub struct Listing {
 /// What the user signs in to on a machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Login {
-    Claude,
+    /// A runner's own sign-in for that machine's worker.
+    Runner(RunnerId),
     /// That machine's `gh`: its private repositories' clones, and what a task there does with it.
     GitHub,
 }
 
 impl Login {
-    pub fn title(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Login::Claude => "Sign in to Claude",
-            Login::GitHub => "Sign in to GitHub",
+            // The account, not its program: `Claude Code`.
+            Login::Runner(RunnerId::Claude) => "Claude",
+            Login::Runner(runner) => runner.spec().display,
+            Login::GitHub => "GitHub",
         }
+    }
+
+    pub fn title(self) -> String {
+        format!("Sign in to {}", self.name())
     }
 }
 
@@ -192,10 +199,11 @@ pub(crate) fn is_code(code: &str) -> bool {
 }
 
 /// What is signed in on a machine: the last ask, and the last answers (`None`: none yet).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignedIn {
     pub ask: u64,
-    pub claude: Option<bool>,
+    /// By runner; one not installed there, or that its worker cannot say of, is not in it.
+    pub runners: BTreeMap<RunnerId, bool>,
     pub github: Option<Gh>,
 }
 
