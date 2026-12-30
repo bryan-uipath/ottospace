@@ -40862,7 +40862,16 @@ fn a_factorys_file_is_its_city() {
     otto.user_click(at(otto.control("factory-2d:2"), 0.5, 0.5));
     city("from above, all of it in view", &|c| c["flat"] == true && c["moved"] == false && c["stations"] == 3);
 
-    // The building is over its name: comment mode takes its lines.
+    std::fs::write(&file, text("fxi")).unwrap();
+    city("a mistyped way", &|c| c["broken"].as_u64() > Some(0));
+    otto.user_key("ctrl-g");
+    city("its text", &|c| c.is_null());
+    otto.user_key("ctrl-g");
+    city("its city again", &|c| c["stations"] == 3);
+    std::fs::write(&file, text("fix")).unwrap();
+    city("mended", &|c| c["broken"] == 0 && c["stations"] == 3);
+
+    // The building is over its name: comment mode takes its lines. Last: its task opens over the city.
     let name = at(otto.control("factory-station:2:fix"), 0.5, 0.);
     otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
     let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
@@ -40880,14 +40889,6 @@ fn a_factorys_file_is_its_city() {
     let said = brief["materials"][0]["captured"].to_string();
     assert!(said.contains("a.yml:8-11") && said.contains("agent: made-up-fixer"), "its lines: {said}");
     assert!(!said.contains("queue: priority"), "its own alone: {said}");
-
-    std::fs::write(&file, text("fxi")).unwrap();
-    city("a mistyped way", &|c| c["broken"].as_u64() > Some(0));
-    otto.call(json!({"cmd": "focus", "pane": 2}));
-    otto.user_key("ctrl-g");
-    city("its text", &|c| c.is_null());
-    otto.user_key("ctrl-g");
-    city("its city again", &|c| c["stations"] == 3);
 }
 
 /// The user's `config.ts` (`config_ts` flag) runs only as they turned it on: never by a client's key, and off once
