@@ -40,7 +40,8 @@ pub enum Step {
     /// The question's other yes: on as it is now, and off once it changes.
     ThisVersion,
     /// The SHA-256 of the file as it is, and of the text turned on; none: there is none. `reloads`: they chose reload on save.
-    Read { file: Option<String>, on: Option<String>, reloads: bool },
+    /// `saved`: the file was written since the last look, so a text that failed is tried again.
+    Read { file: Option<String>, on: Option<String>, reloads: bool, saved: bool },
     /// What the text of `hash` registered, or why it failed. `taken`: the keys of these that are Taloplex's own or
     /// macOS's, each with why, e.g. "⌘⌃T is Taloplex's Transcribe".
     Ran { hash: String, said: Result<Vec<Own>, String>, taken: Vec<(String, String)> },
@@ -196,7 +197,7 @@ impl Model {
                     self.config_ts_turn_on(hash, false, effects);
                 }
             }
-            Step::Read { file, on, reloads } => {
+            Step::Read { file, on, reloads, saved } => {
                 let config = &mut self.config_ts;
                 let on = on.filter(|on| config.let_go.as_ref() != Some(on));
                 // One that went is off, also where saves are reloaded.
@@ -213,6 +214,7 @@ impl Model {
                     config.tried = config.on.take().filter(|_| on.is_some());
                     (config.ran, config.runs, config.before) = (None, false, None);
                 }
+                config.tried.take_if(|_| saved);
                 (config.file, config.on, config.reloads) = (file, on, reloads);
                 if let Some(hash) = config.on.clone().filter(|_| !config.runs) {
                     config.runs = true;
@@ -231,7 +233,8 @@ impl Model {
                         effects.push(Effect::ConfigTsFailed { title: None, text })
                     }
                     Ok(commands) if told => {
-                        let text = format!("config.ts is on: {}", counted(commands.len()));
+                        let how = if self.config_ts.reloads { ", reloads on save" } else { "" };
+                        let text = format!("config.ts is on{how}: {}", counted(commands.len()));
                         effects.push(Effect::Told { text });
                     }
                     Ok(_) => {}
@@ -241,13 +244,11 @@ impl Model {
             }
             // Of a text saved over since, or turned off: nothing.
             Step::Tried { hash, .. }
-                if self.config_ts.on.is_none()
-                    || self.config_ts.tried.as_ref() != Some(&hash)
-                    || self.config_ts.file.as_ref() != Some(&hash) => {}
+                if self.config_ts.tried.as_ref() != Some(&hash) || self.config_ts.file.as_ref() != Some(&hash) => {}
             Step::Tried { hash, said, taken } => match registered(said, &taken, effects) {
                 Err(why) => {
-                    let still = if was == Status::On { ". The version before it still runs" } else { "" };
-                    let text = format!("config.ts was not reloaded: {why}{still}");
+                    let still = if was == Status::On { ", the last version still runs" } else { "" };
+                    let text = format!("config.ts not reloaded{still}: {why}");
                     effects.push(Effect::ConfigTsFailed { title: None, text });
                 }
                 Ok(commands) => {
@@ -265,17 +266,14 @@ impl Model {
                         effects.push(Effect::Told { text });
                     }
                     config.before = before.filter(|before| before.hash != hash);
-                    effects.push(Effect::ConfigTsReloaded { hash, before: kept });
+                    effects.push(Effect::ConfigTsReloaded { before: kept });
                 }
             },
             Step::Undo => {
-                let Some(Before { hash, commands }) = self.config_ts.before.take() else { return };
-                let config = &mut self.config_ts;
-                (config.file, config.on, config.tried) = (Some(hash.clone()), Some(hash.clone()), None);
-                config.ran = Some(Ok(commands));
-                effects.push(Effect::ConfigTsUndo { hash });
-                let text = "config.ts is as it was. What you undid: ~/.ottospace/config-on/undone.ts";
-                effects.push(Effect::Told { text: text.into() });
+                // Read again once the file is put back; until then, or where it could not be, all stays.
+                if self.config_ts.before.is_some() {
+                    effects.push(Effect::ConfigTsUndo);
+                }
             }
             Step::BuiltIn { said: Ok(commands) } => self.config_ts_built_in = commands,
             Step::BuiltIn { said: Err(why) } => {
@@ -363,19 +361,20 @@ fn registered(
         .map_err(|why| truncate(&one_line(&why), ERROR))
 }
 
-/// What differs in `now`, e.g. "added A, B and 2 more; removed C; another key for D".
+/// What differs in `now`, e.g. "added “A”, “B” and 2 more; removed “C”; key changed for “D”": quoted, as an agent may have
+/// written them.
 fn changes(before: &[Own], now: &[Own]) -> String {
     let lacks = |all: &[Own], own: &Own| !all.iter().any(|other| other.title == own.title);
     let moved = |own: &&Own| before.iter().any(|was| was.title == own.title && was.key != own.key);
     let said = |what: &str, all: Vec<&Own>| {
-        let titles: Vec<&str> = all.iter().take(3).map(|own| own.title.as_str()).collect();
+        let titles: Vec<String> = all.iter().take(3).map(|own| format!("“{}”", own.title)).collect();
         let more = if all.len() > 3 { format!(" and {} more", all.len() - 3) } else { String::new() };
         (!all.is_empty()).then(|| format!("{what} {}{more}", titles.join(", ")))
     };
     let all = [
         said("added", now.iter().filter(|own| lacks(before, own)).collect()),
         said("removed", before.iter().filter(|own| lacks(now, own)).collect()),
-        said("another key for", now.iter().filter(moved).collect()),
+        said("key changed for", now.iter().filter(moved).collect()),
     ];
     let all: Vec<String> = all.into_iter().flatten().collect();
     if all.is_empty() { "the same commands, changed inside".into() } else { all.join("; ") }
@@ -413,12 +412,12 @@ mod tests {
     }
 
     fn read(m: &mut Model, file: Option<&str>, on: Option<&str>) -> Vec<Effect> {
-        step(m, Step::Read { file: file.map(Into::into), on: on.map(Into::into), reloads: false })
+        step(m, Step::Read { file: file.map(Into::into), on: on.map(Into::into), reloads: false, saved: true })
     }
 
     /// As `read`, where the user chose reload on save.
     fn saved(m: &mut Model, file: Option<&str>, on: &str) -> Vec<Effect> {
-        step(m, Step::Read { file: file.map(Into::into), on: Some(on.into()), reloads: true })
+        step(m, Step::Read { file: file.map(Into::into), on: Some(on.into()), reloads: true, saved: false })
     }
 
     fn tried(m: &mut Model, hash: &str, said: Result<&[&str], &str>) -> Vec<Effect> {
@@ -490,19 +489,22 @@ mod tests {
         assert_eq!(ran(&mut m, "a", Ok(&["One", "Two"])), [tries("b")]);
         assert_eq!(saved(&mut m, Some("b"), "a"), [], "once");
         assert_eq!((m.config_ts_commands().len(), m.config_ts_reloads()), (2, (true, false)), "until it is run");
-        let kept = Effect::ConfigTsReloaded { hash: "b".into(), before: Some("a".into()) };
+        let kept = Effect::ConfigTsReloaded { before: Some("a".into()) };
         assert_eq!(tried(&mut m, "b", Ok(&["Two", "Three"])), [kept]);
         assert_eq!(m.config_ts_commands(), [own("Two", None), own("Three", None)]);
         assert_eq!((saved(&mut m, Some("b"), "b"), m.config_ts_reloads()), (vec![], (true, true)));
-        assert_eq!(card(&m).as_deref(), Some("config.ts reloaded: added Three; removed One"));
+        assert_eq!(card(&m).as_deref(), Some("config.ts reloaded: added “Three”; removed “One”"));
         // Saved again while the card is there: one card, and one way back.
         assert_eq!(saved(&mut m, Some("c"), "b"), [tries("c")]);
-        let kept = Effect::ConfigTsReloaded { hash: "c".into(), before: Some("a".into()) };
+        let kept = Effect::ConfigTsReloaded { before: Some("a".into()) };
         assert_eq!(tried(&mut m, "c", Ok(&["One", "Two"])), [kept]);
         assert_eq!(card(&m).as_deref(), Some("config.ts reloaded: the same commands, changed inside"));
         assert_eq!(m.update(Action::ConfigTs(Step::Undo).sent_by(Origin::Socket)), [], "a client's");
-        assert!(step(&mut m, Step::Undo).contains(&Effect::ConfigTsUndo { hash: "a".into() }));
-        assert_eq!((card(&m), saved(&mut m, Some("a"), "a")), (None, vec![]));
+        // Said and done only once the file is back: one that cannot be written keeps its Undo.
+        assert_eq!(step(&mut m, Step::Undo), [Effect::ConfigTsUndo]);
+        assert!(card(&m).is_some() && m.config_ts_reloads() == (true, true));
+        assert_eq!((saved(&mut m, Some("a"), "a"), card(&m)), (vec![run("a")], None));
+        assert_eq!(ran(&mut m, "a", Ok(&["One", "Two"])), []);
         assert_eq!(step(&mut m, Step::Undo), [], "once");
     }
 
@@ -517,9 +519,9 @@ mod tests {
         m.update(Action::NoticeDismiss { notice: Kind::ConfigTsReloaded, text }.sent_by(Origin::System));
         assert_eq!(card(&m), None);
         saved(&mut m, Some("c"), "b");
-        let kept = Effect::ConfigTsReloaded { hash: "c".into(), before: Some("b".into()) };
+        let kept = Effect::ConfigTsReloaded { before: Some("b".into()) };
         assert_eq!(tried(&mut m, "c", Ok(&["One"])), [kept]);
-        assert_eq!(card(&m).as_deref(), Some("config.ts reloaded: removed Two"));
+        assert_eq!(card(&m).as_deref(), Some("config.ts reloaded: removed “Two”"));
     }
 
     #[test]
@@ -529,9 +531,11 @@ mod tests {
         ran(&mut m, "a", Ok(&["One"]));
         saved(&mut m, Some("b"), "a");
         let failed = tried(&mut m, "b", Err("line 1: no"));
-        assert_eq!(notices(&failed), ["config.ts was not reloaded: line 1: no. The version before it still runs"]);
+        assert_eq!(notices(&failed), ["config.ts not reloaded, the last version still runs: line 1: no"]);
         assert_eq!((m.config_ts_status(), m.config_ts_commands().len(), card(&m)), (Status::On, 1, None));
         assert_eq!(saved(&mut m, Some("b"), "a"), [], "not tried again by itself");
+        let again = Step::Read { file: Some("b".into()), on: Some("a".into()), reloads: true, saved: true };
+        assert_eq!(step(&mut m, again), [tries("b")], "but by a save: what it imports may be right now");
         // Late, of a text saved over since.
         assert_eq!(saved(&mut m, Some("c"), "a"), [tries("c")]);
         assert_eq!(tried(&mut m, "b", Ok(&["Bad"])), []);
@@ -569,8 +573,8 @@ mod tests {
     #[test]
     fn what_changed_is_named_briefly() {
         let all: Vec<Own> = ["A", "B", "C", "D", "E"].map(|title| own(title, None)).into();
-        assert_eq!(changes(&[], &all), "added A, B, C and 2 more");
-        assert_eq!(changes(&all[..1], &[own("A", Some("cmd-ctrl-y"))]), "another key for A");
+        assert_eq!(changes(&[], &all), "added “A”, “B”, “C” and 2 more");
+        assert_eq!(changes(&all[..1], &[own("A", Some("cmd-ctrl-y"))]), "key changed for “A”");
     }
 
     #[test]
@@ -795,11 +799,11 @@ mod tests {
         for origin in [Origin::Socket, Origin::System] {
             assert!(m.update(Action::ConfigTs(Step::Toggle).sent_by(origin)).is_empty());
         }
-        let read = Step::Read { file: Some("a".into()), on: Some("a".into()), reloads: false };
+        let read = Step::Read { file: Some("a".into()), on: Some("a".into()), reloads: false, saved: false };
         assert!(m.update(Action::ConfigTs(read).sent_by(Origin::Socket)).is_empty());
         assert_eq!(m.config_ts_status(), Status::Off);
         // No client answers the question.
-        step(&mut m, Step::Read { file: Some("a".into()), on: None, reloads: false });
+        step(&mut m, Step::Read { file: Some("a".into()), on: None, reloads: false, saved: false });
         step(&mut m, Step::Toggle);
         m.update(Action::QuitConfirm.sent_by(Origin::Socket));
         assert_eq!(m.config_ts_status(), Status::Off);

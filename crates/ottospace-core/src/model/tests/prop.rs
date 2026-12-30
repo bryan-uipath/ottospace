@@ -3943,7 +3943,7 @@ const MAKERS: &[Make] = &[
             4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => {
                 let (file, on) = (g.rng.coin().then(|| hash(g)), g.rng.coin().then(|| hash(g)));
-                Step::Read { file, on, reloads: g.rng.coin() }
+                Step::Read { file, on, reloads: g.rng.coin(), saved: g.rng.coin() }
             }
         })
     },
@@ -11281,7 +11281,7 @@ impl Run {
                     m.features.on(Feature::ConfigTs) && m.config_ts.reloads && m.config_ts.on.is_some(),
                     "{action:?} runs a save of config.ts the user did not choose to"
                 ),
-                Effect::ConfigTsUndo { .. } => ensure!(user, "{action:?} took a reload back, not the user"),
+                Effect::ConfigTsUndo => ensure!(user, "{action:?} took a reload back, not the user"),
                 // The user's own choice alone, of a command of the text they turned on.
                 Effect::ConfigTsCall { hash, title } => ensure!(
                     user && matches!(

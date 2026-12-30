@@ -42,14 +42,18 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const NO_BUN: &str = "this build of Taloplex carries no bun, and none is installed (https://bun.sh)";
 
 type Stamps = (Option<Stamp>, Option<Stamp>);
+/// What a run said, and the text of a save that ran.
+type Heard = (Step, String);
 
 pub(crate) struct ConfigTs {
     /// The file and the text turned on at the last look, and as last read into the core.
     looked: Stamps,
     pub(crate) read: Option<Stamps>,
+    /// The file's stamp as last read: `read` is forgotten to look again, and that is no save.
+    file_read: Option<Option<Stamp>>,
     /// `BUILT_INS` was given to run: once.
     built_in: bool,
-    ran: (Sender<Step>, Receiver<Step>),
+    ran: (Sender<Heard>, Receiver<Heard>),
     /// The runs that go on, to end with ottospace.
     runs: Vec<JoinHandle<()>>,
     quits: Arc<AtomicBool>,
@@ -61,6 +65,8 @@ pub(crate) struct ConfigTs {
     pub(crate) failed: Vec<(Option<String>, String)>,
     /// The text an Undo puts back, and its hash.
     before: Option<(String, String)>,
+    /// What the save now heard of was: what is kept is what ran, not the file as it is by then.
+    saved: String,
 }
 
 /// What a run is for.
@@ -78,6 +84,7 @@ impl Default for ConfigTs {
         Self {
             looked: Default::default(),
             read: None,
+            file_read: None,
             built_in: false,
             ran: channel(),
             runs: Vec::new(),
@@ -86,6 +93,7 @@ impl Default for ConfigTs {
             keys: Vec::new(),
             failed: Vec::new(),
             before: None,
+            saved: Default::default(),
         }
     }
 }
@@ -134,28 +142,29 @@ fn turn_on(home: &Path, asked: &str, reloads: bool) -> Result<(), String> {
 fn turn_off(home: &Path) -> Result<(), String> {
     let gone = |name: &str| config::removed(std::fs::remove_file(on_dir(home).join(name)));
     // Both, whichever fails.
-    let (mark, text) = (gone(RELOAD), gone(FILE));
-    text.and(mark).map_err(|err| format!("config.ts could not be turned off: {err}"))
+    gone(RELOAD).and(gone(FILE)).map_err(|err| format!("config.ts could not be turned off: {err}"))
 }
 
-/// Keeps the save of `asked`, which ran, as the text on. One saved over since is not: it is read, and run, next.
-fn keep(home: &Path, asked: &str) -> Result<(), String> {
-    let Some(text) = text_of(home, asked) else { return Ok(()) };
-    config::write_private(&on_dir(home), FILE, text.as_bytes())
-        .map_err(|err| format!("config.ts was not reloaded: {err}"))
+/// Keeps `text`, a save that ran, as the text on.
+fn keep(home: &Path, text: &str) -> Result<(), String> {
+    config::write_private(&on_dir(home), FILE, text.as_bytes()).map_err(|err| format!("config.ts not reloaded: {err}"))
 }
 
 /// Puts `before` back as the file and as the text on. What the file was is kept aside first: it may be an agent's hour.
 fn undo(home: &Path, before: &str) -> Result<(), String> {
-    // A link (a dotfiles folder's) stays one.
-    let file = home.join(FILE).canonicalize().unwrap_or_else(|_| home.join(FILE));
-    let dir = file.parent().unwrap_or(home);
-    let name = file.file_name().and_then(|name| name.to_str()).unwrap_or(FILE);
-    let done = std::fs::read(&file)
-        .and_then(|now| config::write_private(&on_dir(home), UNDONE, &now))
-        .and_then(|()| config::write_private(dir, name, before.as_bytes()))
-        .and_then(|()| config::write_private(&on_dir(home), FILE, before.as_bytes()));
-    done.map_err(|err| format!("config.ts could not be put back: {err}"))
+    let undone = || {
+        let (file, dir, name) = config::linked_file(home.join(FILE))?;
+        let aside = match std::fs::read(&file) {
+            Ok(now) => config::write_private(&on_dir(home), UNDONE, &now),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        };
+        aside
+            .and_then(|()| config::write_private(&dir, &name, before.as_bytes()))
+            .and_then(|()| config::write_private(&on_dir(home), FILE, before.as_bytes()))
+            .map_err(|err| err.to_string())
+    };
+    undone().map_err(|err: String| format!("config.ts could not be put back: {err}"))
 }
 
 /// Puts `taloplex.ts` where an editor looks for what `config.ts` imports, the types it shares with apps, and the
@@ -370,7 +379,8 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
 impl Workspace {
     /// The file and the text turned on to the core when either changed, and what a run said.
     pub(crate) fn sync_config_ts(&mut self, window: &Window, cx: &mut Context<Self>) {
-        for step in self.config_ts.ran.1.try_iter().collect::<Vec<_>>() {
+        for (step, saved) in self.config_ts.ran.1.try_iter().collect::<Vec<_>>() {
+            self.config_ts.saved = saved;
             self.dispatch(Action::ConfigTs(step), Origin::System, window, cx);
             cx.notify();
         }
@@ -389,16 +399,20 @@ impl Workspace {
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
         let held = std::mem::replace(&mut self.config_ts.looked, now) == now;
         if held && self.config_ts.read != Some(now) {
+            let last = self.config_ts.file_read.replace(now.0);
+            let saved = last.is_some_and(|last| last != now.0);
             self.config_ts.read = Some(now);
             put_types(&home);
             let of = |dir: &Path| text(dir).map(|text| hash(&text));
             let (file, on) = (of(&home), of(&on_dir(&home)));
             let reloads = on_dir(&home).join(RELOAD).is_file();
+            // There, but no text to run (too large, not UTF-8): a save that fails, not a file that went.
+            let file = file.or_else(|| (reloads && home.join(FILE).exists()).then(|| "unread".into()));
             // The file is back as the text on: a save that failed is over.
-            if reloads && file == on && self.model.config_ts_status() == Status::On {
+            if file == on && self.model.config_ts_status() == Status::On {
                 self.config_ts.failed.retain(|(of, _)| of.is_some());
             }
-            self.dispatch(Action::ConfigTs(Step::Read { file, on, reloads }), Origin::System, window, cx);
+            self.dispatch(Action::ConfigTs(Step::Read { file, on, reloads, saved }), Origin::System, window, cx);
             cx.notify();
         }
     }
@@ -432,18 +446,26 @@ impl Workspace {
                 self.config_ts.failed.retain(|(of, _)| of.is_some());
                 turn_off(&home)
             }
-            Effect::ConfigTsReloaded { hash, before } => {
+            Effect::ConfigTsReloaded { before } => {
+                self.config_ts.failed.retain(|(of, _)| of.is_some());
                 // The text on until now, unless the card's Undo already goes further back.
                 if self.config_ts.before.as_ref().map(|(of, _)| of) != before.as_ref() {
                     let on = before.clone().and_then(|of| Some((of.clone(), text_of(&on_dir(&home), &of)?)));
                     self.config_ts.before = on;
                 }
-                keep(&home, hash)
+                keep(&home, &self.config_ts.saved)
             }
-            Effect::ConfigTsUndo { hash } => match self.config_ts.before.take_if(|(of, _)| of == hash) {
-                Some((_, before)) => undo(&home, &before),
-                None => Err("config.ts could not be put back: the text before is gone".into()),
-            },
+            Effect::ConfigTsUndo => {
+                // None: a second click, before the file was read again.
+                let Some((_, before)) = &self.config_ts.before else { return };
+                let done = undo(&home, before);
+                if done.is_ok() {
+                    self.config_ts.before = None;
+                    let text = "Undone. What you undid is in ~/.ottospace/config-on/undone.ts".to_string();
+                    self.told = Some((text, std::time::Instant::now()));
+                }
+                done
+            }
             Effect::ConfigTsTry { hash } => return self.run_config_ts(home, For::Saved(hash.clone())),
             Effect::ConfigTsRun { hash } => return self.run_config_ts(home, For::On(hash.clone())),
             Effect::ConfigTsCall { hash, title } => {
@@ -472,21 +494,31 @@ impl Workspace {
         let answers = Answers { data, windows: self.windows_lister() };
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
+            // Saved over before it was read: the next look runs that one.
+            if let For::Saved(asked) = &what
+                && text(&home).is_some_and(|now| hash(&now) != *asked)
+            {
+                return;
+            }
             let kept = match &what {
                 For::On(asked) | For::Call(Some(asked), _) => text_of(&on_dir(&home), asked),
                 For::Saved(asked) => text_of(&home, asked),
                 For::BuiltIns | For::Call(None, _) => Some(BUILT_INS.into()),
             };
-            let kept = kept.ok_or_else(|| "its text is gone".to_string());
+            let saves = matches!(what, For::Saved(_));
+            let gone = if saves { "it is not a text file of 1 MB or less" } else { "its text is gone" };
+            let kept = kept.ok_or_else(|| gone.to_string());
+            let text = kept.clone().ok().filter(|_| saves).unwrap_or_default();
             let call = title.as_deref().map(|title| (title, answers));
             let said = kept.and_then(|text| run(&bun()?, &text, call, Some(&quits)));
             let taken = || said.as_deref().map(taken).unwrap_or_default();
-            let _ = tx.send(match what {
+            let step = match what {
                 For::Call(_, title) => Step::Called { title, said: said.map(drop) },
                 For::On(hash) => Step::Ran { hash, taken: taken(), said },
                 For::Saved(hash) => Step::Tried { hash, taken: taken(), said },
                 For::BuiltIns => Step::BuiltIn { said },
-            });
+            };
+            let _ = tx.send((step, text));
             ottospace_mac::wake::post();
         }));
     }
@@ -495,6 +527,9 @@ impl Workspace {
     pub(crate) fn config_ts_json(&self) -> serde_json::Value {
         let commands = self.model.config_ts_commands().len();
         let (reloads, current) = self.model.config_ts_reloads();
+        // Saved since it was read: not known yet.
+        let stamp = config::settings_dir().and_then(|home| config::stamp(&home.join(FILE)));
+        let current = current && self.config_ts.file_read == Some(stamp);
         let status = self.model.config_ts_status();
         serde_json::json!({ "status": status, "commands": commands, "reloads": reloads, "current": current })
     }
@@ -530,12 +565,15 @@ mod tests {
         std::os::unix::fs::symlink(&real, home.join(FILE)).unwrap();
         turn_on(&home, &hash("one"), true).unwrap();
         std::fs::write(&real, "two").unwrap();
-        assert_eq!((keep(&home, &hash("other")), text(&on_dir(&home)).as_deref()), (Ok(()), Some("one")));
-        assert_eq!((keep(&home, &hash("two")), text(&on_dir(&home)).as_deref()), (Ok(()), Some("two")));
+        assert_eq!((keep(&home, "two"), text(&on_dir(&home)).as_deref()), (Ok(()), Some("two")));
         assert_eq!(undo(&home, "one"), Ok(()));
         assert!(std::fs::symlink_metadata(home.join(FILE)).unwrap().is_symlink());
         let kept = std::fs::read_to_string(on_dir(&home).join(UNDONE)).unwrap();
         assert_eq!((std::fs::read_to_string(&real).unwrap(), kept), ("one".into(), "two".into()));
+        assert_eq!(text(&on_dir(&home)).as_deref(), Some("one"));
+        // A link to nowhere is the user's to mend: nothing is written.
+        std::fs::remove_file(&real).unwrap();
+        assert!(undo(&home, "zero").is_err() && !real.exists());
         assert_eq!(text(&on_dir(&home)).as_deref(), Some("one"));
     }
 

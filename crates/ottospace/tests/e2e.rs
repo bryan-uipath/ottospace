@@ -41614,6 +41614,8 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
         })
     };
     let save = |text: &str| std::fs::write(home.join("config.ts"), text).unwrap();
+    // Two's failure of before goes, so the next is the save's.
+    otto.user_click(at(rect(&card("config_ts")["close"]), 0.5, 0.5));
     save("// three\n");
     is("on", 3);
     assert_eq!(card("config_ts_reloaded")["text"], "config.ts reloaded");
@@ -41621,8 +41623,12 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     card("config_ts");
     let now = otto.call(json!({"cmd": "state"}))["config_ts"].clone();
     assert_eq!(now, json!({"status": "on", "commands": 3, "reloads": true, "current": false}));
-    let offer = rect(&card("config_ts_reloaded")["offer_rect"]);
-    otto.user_click([offer[0] + offer[2] / 2., offer[1] + offer[3] / 2.]);
+    let offer = otto.wait_for("the cards at rest", |o| {
+        let toast = o.drawn()["toast"].clone();
+        let card = toast["cards"].as_array()?.iter().find(|card| card["kind"] == "config_ts_reloaded")?.clone();
+        card["offer_rect"].is_array().then(|| rect(&card["offer_rect"]))
+    });
+    otto.user_click(at(offer, 0.5, 0.5));
     is("on", 2);
     assert_eq!(std::fs::read_to_string(home.join("config.ts")).unwrap(), "// made up\n");
     assert_eq!(std::fs::read_to_string(home.join("config-on/undone.ts")).unwrap(), "// three, broken\n");

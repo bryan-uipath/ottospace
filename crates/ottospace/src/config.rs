@@ -685,24 +685,29 @@ pub fn save_feature(name: &str, on: bool) -> Result<(), String> {
 fn save_settings(edit: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
     let Some(home) = get().home.as_ref() else { return Ok(()) };
     let file = home.join("settings.json");
-    // Through a link to the file it names: a settings file kept elsewhere stays linked. A link
-    // to nowhere is not replaced by a file: where it points is the user's to mend.
-    let linked = fs::symlink_metadata(&file).is_ok_and(|meta| meta.file_type().is_symlink());
-    let file = match fs::canonicalize(&file) {
-        Ok(target) => target,
-        Err(_) if linked => return Err("it is a link to a file that is not there".into()),
-        Err(_) => file,
-    };
+    let (file, dir, name) = linked_file(file)?;
     let text = match fs::read_to_string(&file) {
         Ok(text) => text,
         Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(err.to_string()),
     };
     let new = edit(&text)?;
-    let (Some(dir), Some(name)) = (file.parent(), file.file_name().and_then(|name| name.to_str())) else {
-        return Err("no place for the file".into());
+    if new == text { Ok(()) } else { write_whole(&dir, &name, &new).map_err(|err| err.to_string()) }
+}
+
+/// Where `file` is written, its folder and its name. Through a link to the file it names: one kept elsewhere stays
+/// linked. A link to nowhere is not replaced by a file: where it points is the user's to mend.
+pub fn linked_file(file: PathBuf) -> Result<(PathBuf, PathBuf, String), String> {
+    let linked = fs::symlink_metadata(&file).is_ok_and(|meta| meta.file_type().is_symlink());
+    let file = match fs::canonicalize(&file) {
+        Ok(target) => target,
+        Err(_) if linked => return Err("it is a link to a file that is not there".into()),
+        Err(_) => file,
     };
-    if new == text { Ok(()) } else { write_whole(dir, name, &new).map_err(|err| err.to_string()) }
+    match (file.parent().map(Path::to_path_buf), file.file_name().and_then(|name| name.to_str()).map(String::from)) {
+        (Some(dir), Some(name)) => Ok((file, dir, name)),
+        _ => Err("no place for the file".into()),
+    }
 }
 
 /// True if marks are kept between runs: not in a test run that named no folder.

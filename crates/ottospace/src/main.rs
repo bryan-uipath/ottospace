@@ -3430,7 +3430,7 @@ impl Workspace {
                 | Effect::ConfigTsOff
                 | Effect::ConfigTsTry { .. }
                 | Effect::ConfigTsReloaded { .. }
-                | Effect::ConfigTsUndo { .. }
+                | Effect::ConfigTsUndo
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsKeyTaken { .. }

@@ -1945,11 +1945,11 @@ click between two cards goes to the app.
   problem offers **Open settings** and **Dispatch to worker** (a task, in a workspace of its own, whose
   agent is told every problem and fixes the file; only your click starts it, and while one runs it is told
   what is new instead; not on a card under 320 points); a meeting with a link, **Join**; a workspace closed,
-  **Undo** (only your click takes it back).
+  or `config.ts` reloaded, **Undo** (only your click takes it back).
 - **Dismiss**: × on a card, or Esc (the first card, nearest the status bar) when no mode and no terminal takes it. Only you dismiss a
   notice: a socket client cannot, and its failure never takes the place of what your own step
   said. A dismissed settings line comes back when it says something else.
-- **How long**: information goes after 15 seconds, a warning after 30, an Undo after 6, each with a bar
+- **How long**: information goes after 15 seconds, a warning after 30, an Undo after 6 (`config.ts` reloaded: 15, as information), each with a bar
   along the card's foot that says how much is left. The time waits while you point at the card, while
   another app is in front and under the Curtain (an Undo's does not), so what came while you were
   away is there when you are back. An error or a meeting has no bar: a settings problem stays until

@@ -94,11 +94,12 @@ impl Workspace {
         // Fn counts as a modifier the core has no name for: with it no key is a yes.
         let mods = Mods { shift: m.shift || m.function, ..crate::mods(m) };
         match () {
-            _ if origin == Origin::User
+            _ if let Some(less) = confirm.less()
+                && origin == Origin::User
                 && key.key == "enter"
                 && mods == (Mods { cmd: true, shift: true, ..Mods::default() }) =>
             {
-                confirm.less().map(|less| less.action).or(Some(Action::QuitCancel))
+                Some(less.action)
             }
             _ if confirm.deliberate() => Confirm::answer_delete(&key.key, mods, origin),
             _ => Confirm::answer(&key.key, mods, origin),
@@ -214,7 +215,7 @@ impl Workspace {
             let body = muted()
                 .child(div().font_family(crate::terminal::font_family()).child("~/.ottospace/config.ts"))
                 .children(changed.then(|| div().child("It changed since you turned it on")))
-                .child("Reload on save: each save runs at once. Any agent or program that can edit the file can then run code as you.")
+                .child("Reload on save: each save runs at once, so any agent or program that can edit the file can run code as you.")
                 .child("This version only: once the file changes, it is off until you turn it on again.");
             let says = "It runs as you, with your files and network, and can read your windows' titles.";
             (confirm.title(), says, Some(body))
@@ -351,14 +352,17 @@ impl Workspace {
         // Three buttons take a form's width.
         let width = if confirm.less().is_some() { ui::dialog::FORM } else { ui::dialog::QUESTION };
         let [no, yes] = confirm.answers();
-        let answers = [Some((0, no)), confirm.less().map(|less| (3, less)), Some((1, yes))];
-        let answers = answers.into_iter().flatten().map(|(at, answer)| {
+        let answers = [
+            Some((0, "confirm:no", no)),
+            confirm.less().map(|less| (3, "confirm:less", less)),
+            Some((1, "confirm:yes", yes)),
+        ];
+        let answers = answers.into_iter().flatten().map(|(at, id, answer)| {
             let kind = match answer.look {
                 Look::Cancel => ui::Button::Secondary(answer.label.into()),
                 Look::Primary => ui::Button::Primary(answer.label.into()),
                 Look::Destroys => ui::Button::DangerPrimary(answer.label.into()),
             };
-            let id = ["confirm:no", "confirm:yes", "confirm:close", "confirm:less"][usize::from(at)];
             let action = answer.action;
             ui::dialog::action(id, kind, answer.keys, ui::State::Rest)
                 .child(self.controls.mark(id.to_string()))

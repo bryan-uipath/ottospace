@@ -6660,15 +6660,12 @@ pub enum Effect {
     ConfigTsTry {
         hash: String,
     },
-    /// It did not fail: keep it as the text on, and that of `before` for an Undo.
+    /// It did not fail: keep what ran as the text on, and that of `before` for an Undo.
     ConfigTsReloaded {
-        hash: String,
         before: Option<String>,
     },
-    /// The user took the reload back: the text of `hash` is the file's and the one on; what the file was is put aside.
-    ConfigTsUndo {
-        hash: String,
-    },
+    /// The user takes the reload back: the text before is the file's again and the one on; what the file was is put aside.
+    ConfigTsUndo,
     /// The user turned it off: forget the text kept.
     ConfigTsOff,
     /// Run the text kept, of `hash`, for what it registers (`config_ts::Step::Ran`).
