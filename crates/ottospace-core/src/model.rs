@@ -3759,6 +3759,16 @@ pub enum Action {
         pane: PaneId,
         step: crate::factory_city::Step,
     },
+    /// Factory `file`'s log as read (`factory_log`), or why it cannot be used. The shell's alone.
+    SetFactoryLog {
+        file: String,
+        log: Result<Vec<crate::factory_log::Entry>, String>,
+    },
+    /// `Effect::FactoryLog` is on disk: only now is it so. The shell's alone.
+    FactoryLogged {
+        file: String,
+        entry: crate::factory_log::Entry,
+    },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
         on: bool,
@@ -5214,6 +5224,8 @@ impl Action {
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
             | Action::SetFactories { .. }
+            | Action::SetFactoryLog { .. }
+            | Action::FactoryLogged { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -6151,6 +6163,8 @@ impl Action {
             | Action::SetTodos { .. }
             | Action::SetRoutines { .. }
             | Action::SetFactories { .. }
+            | Action::SetFactoryLog { .. }
+            | Action::FactoryLogged { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -6634,6 +6648,11 @@ pub enum Effect {
     PenStart,
     /// The user's "Attach a file" in the box's + menu: show the file panel.
     ComposeFiles,
+    /// Write `entry` at the end of factory `file`'s log and sync it, then say so (`Action::FactoryLogged`).
+    FactoryLog {
+        file: String,
+        entry: crate::factory_log::Entry,
+    },
     /// The Projects order or an open time changed: write `projects.json` (`projects::Kept`).
     SaveProjects {
         kept: crate::projects::Kept,
@@ -9918,6 +9937,18 @@ impl Model {
             {
                 Some(design::USERS_ALONE)
             }
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkLeave
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Packet { .. })) =>
+            {
+                Some(crate::factory_log::USERS_ALONE)
+            }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
             Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                 Some(pr_comments::SHELLS_ALONE)
@@ -10733,6 +10764,7 @@ impl Model {
             self.rename_over_talk = None;
         }
         self.settle_web_address();
+        self.settle_packet();
         self.settle_name();
         self.settle_design(&mut effects);
         self.settle_opened_behind();
@@ -12044,7 +12076,7 @@ impl Model {
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
                     "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                    | "name",
+                    | "name" | "packet",
                 ) => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
@@ -14182,6 +14214,11 @@ impl Model {
                 }
             }
             Action::FactoryStep { pane, step } => self.factory_step(pane, step, effects),
+            Action::SetFactoryLog { file, log } => {
+                let log = log.and_then(|entries| crate::factory_log::State::replay(&entries));
+                self.factories.logs.insert(file, log);
+            }
+            Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
@@ -18456,6 +18493,7 @@ impl Model {
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
             Some(MarkInput::Name { text }) => return Some(("name", text)),
+            Some(MarkInput::Packet { text, .. }) => return Some(("packet", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -18519,6 +18557,10 @@ impl Model {
                 Some(MarkInput::Name { text }) => Some(text),
                 _ => None,
             },
+            "packet" => match &self.mark_input {
+                Some(MarkInput::Packet { text, .. }) => Some(text),
+                _ => None,
+            },
             "comment" => match &self.mark_input {
                 Some(MarkInput::Comment { text, .. }) => Some(text),
                 _ => None,
@@ -18550,6 +18592,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Design { .. })) => "design",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Name { .. })) => "name",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Packet { .. })) => "packet",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
@@ -20609,6 +20652,8 @@ mod tests {
         Action::SetTodos { .. },
         Action::SetRoutines { .. },
         Action::SetFactories { .. },
+        Action::SetFactoryLog { .. },
+        Action::FactoryLogged { .. },
         Action::SetApplets { .. },
         Action::SetSkills { .. },
         Action::SetHistory { .. },
@@ -21468,6 +21513,11 @@ mod tests {
             Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetFactories { on: true, listed: Vec::new() },
+            Action::SetFactoryLog { file: "/f/a.yml".into(), log: Ok(Vec::new()) },
+            Action::FactoryLogged {
+                file: "/f/a.yml".into(),
+                entry: crate::factory_log::State::default().add("todo", "a", 1).unwrap(),
+            },
             Action::SetApplets { on: true, listed: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },

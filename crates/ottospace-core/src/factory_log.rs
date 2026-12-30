@@ -1,0 +1,357 @@
+//! A factory's log (`docs/ai/factories.md`, "Log"): each thing that happened to its work packets, in order. What is so
+//! now is the log replayed whole (`State::replay`), and what was so then is less of it: there is no second store.
+//! Pure: the shell writes an entry, and only once it is on disk is it `apply`ed.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::edit::Field;
+use crate::factories::{Factory, Kind};
+use crate::factory_city::Step;
+use crate::marks::MarkInput;
+use crate::{Effect, Model, PaneId};
+
+/// A packet's number in its factory, from 1.
+pub type PacketId = u64;
+
+/// How much of a title is kept, in characters.
+pub const MAX_TITLE: usize = 200;
+
+pub const USERS_ALONE: &str = "only the user changes a factory's work";
+
+/// One line of the log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    /// Its number, from 1, with no gap: a line lost or written twice is seen.
+    pub n: u64,
+    /// When, Unix time in ms.
+    pub at: u64,
+    #[serde(flatten)]
+    pub event: Event,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Event {
+    /// The user put it in a queue.
+    Added { packet: PacketId, station: String, title: String },
+    /// Before the others of its queue, or in its turn again.
+    Urgent { packet: PacketId, on: bool },
+    /// The user will not have it done.
+    Rejected { packet: PacketId },
+}
+
+/// One thing to do, at one station.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Packet {
+    pub id: PacketId,
+    pub title: String,
+    pub station: String,
+    pub urgent: bool,
+    pub added: u64,
+    pub rejected: Option<u64>,
+}
+
+/// What a log replays to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    packets: BTreeMap<PacketId, Packet>,
+    /// The last entry's number.
+    last: u64,
+}
+
+impl State {
+    /// `Err`: which entry does not follow. Such a log is shown as broken, never written over.
+    pub fn replay<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Result<State, String> {
+        let mut state = State::default();
+        entries.into_iter().try_for_each(|entry| state.apply(entry))?;
+        Ok(state)
+    }
+
+    /// The entry that says `event`, to be written, then `apply`ed. None: it would change nothing.
+    pub fn next(&self, event: Event, at: u64) -> Option<Entry> {
+        let entry = Entry { n: self.last + 1, at, event };
+        let mut after = self.clone();
+        after.apply(&entry).ok()?;
+        (after.packets != self.packets).then_some(entry)
+    }
+
+    /// A new packet, last in queue `station`. None: a blank title.
+    pub fn add(&self, station: &str, title: &str, at: u64) -> Option<Entry> {
+        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TITLE).collect();
+        let packet = self.packets.last_key_value().map_or(1, |(last, _)| last + 1);
+        (!title.is_empty()).then(|| self.next(Event::Added { packet, station: station.into(), title }, at))?
+    }
+
+    pub fn apply(&mut self, entry: &Entry) -> Result<(), String> {
+        if entry.n != self.last + 1 {
+            return Err(format!("entry {} after {}", entry.n, self.last));
+        }
+        let lost = |packet: &PacketId| format!("entry {}: no packet {packet}", entry.n);
+        match &entry.event {
+            Event::Added { packet, station, title } => {
+                if self.packets.contains_key(packet) {
+                    return Err(format!("entry {}: packet {packet} is there already", entry.n));
+                }
+                let new = Packet {
+                    id: *packet,
+                    title: title.clone(),
+                    station: station.clone(),
+                    urgent: false,
+                    added: entry.at,
+                    rejected: None,
+                };
+                self.packets.insert(*packet, new);
+            }
+            Event::Urgent { packet, on } => self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.urgent = *on,
+            Event::Rejected { packet } => {
+                self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.rejected.get_or_insert(entry.at);
+            }
+        }
+        self.last = entry.n;
+        Ok(())
+    }
+
+    /// The packets queue `station` of `factory` shows: its own, and in the first queue those whose station
+    /// went from the file, so none is out of sight. The next to go first: urgent ones, then the oldest.
+    pub fn queued(&self, factory: &Factory, station: &str) -> Vec<&Packet> {
+        let queue = |id: &str| factory.stations.iter().any(|s| s.id == id && matches!(s.kind, Kind::Queue { .. }));
+        let first = factory.stations.iter().find(|s| matches!(s.kind, Kind::Queue { .. }));
+        let first = first.is_some_and(|s| s.id == station);
+        let here = |packet: &&Packet| packet.station == station || first && !queue(&packet.station);
+        let open = self.packets.values().filter(|packet| packet.rejected.is_none());
+        let mut here: Vec<&Packet> = open.filter(here).collect();
+        here.sort_by_key(|packet| (!packet.urgent, packet.id));
+        here
+    }
+}
+
+impl Model {
+    /// `factory`'s log. None: not read yet, or broken.
+    pub fn factory_log(&self, factory: &Factory) -> Option<&State> {
+        self.factories.logs.get(&factory.file)?.as_ref().ok()
+    }
+
+    /// `step`, if it is of a packet: true. Only the user's is done, and only once it is on disk (`factory_logged`).
+    pub(crate) fn factory_packet(&mut self, pane: PaneId, step: &Step, effects: &mut Vec<Effect>) -> bool {
+        if !matches!(step, Step::Write(_) | Step::Urgent { .. } | Step::Reject { .. }) {
+            return false;
+        }
+        let Some(factory) = self.factory_shown(pane).filter(|_| self.by_user) else { return true };
+        let Some(log) = self.factory_log(factory) else { return true };
+        let (file, at) = (factory.file.clone(), self.now);
+        let entry = match step {
+            Step::Urgent { packet, on } => log.next(Event::Urgent { packet: *packet, on: *on }, at),
+            Step::Reject { packet } => log.next(Event::Rejected { packet: *packet }, at),
+            Step::Write(station) => {
+                let queue = |s: &&crate::factories::Station| s.id == *station && matches!(s.kind, Kind::Queue { .. });
+                if factory.stations.iter().any(|s| queue(&s)) {
+                    self.focus(pane, effects);
+                    self.packet_write(pane, station.clone());
+                }
+                None
+            }
+            _ => None,
+        };
+        effects.extend(entry.map(|entry| Effect::FactoryLog { file, entry }));
+        true
+    }
+
+    fn packet_write(&mut self, pane: PaneId, station: String) {
+        self.mark_input = Some(MarkInput::Packet { pane, station, text: Field::new("", MAX_TITLE) });
+    }
+
+    /// ↵ on a packet: written, and the field waits for the next. An empty one ends it.
+    pub(crate) fn packet_submit(&mut self, effects: &mut Vec<Effect>) {
+        let Some(MarkInput::Packet { pane, station, text }) = self.mark_input.take() else { return };
+        let Some(factory) = self.factory_shown(pane) else { return };
+        let entry = self.factory_log(factory).and_then(|log| log.add(&station, text.text(), self.now));
+        let Some(entry) = entry else { return };
+        effects.push(Effect::FactoryLog { file: factory.file.clone(), entry });
+        self.packet_write(pane, station);
+    }
+
+    pub(crate) fn factory_logged(&mut self, file: &str, entry: &Entry) {
+        let Some(log) = self.factories.logs.get_mut(file) else { return };
+        if let Ok(state) = log
+            && let Err(why) = state.apply(entry)
+        {
+            *log = Err(why);
+        }
+    }
+
+    /// A packet being typed goes with its card.
+    pub(crate) fn settle_packet(&mut self) {
+        let Some(MarkInput::Packet { pane, station, .. }) = &self.mark_input else { return };
+        let shown = self.factory_shown(*pane).is_some() && self.factory_canvas(*pane).picked.as_ref() == Some(station);
+        if !shown {
+            self.mark_input = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Action, Origin};
+
+    fn log() -> Vec<Entry> {
+        let (mut state, mut log) = (State::default(), Vec::new());
+        let mut say = |make: &dyn Fn(&State) -> Option<Entry>| {
+            let entry = make(&state).expect("changes something");
+            state.apply(&entry).unwrap();
+            log.push(entry);
+        };
+        say(&|s| s.add("backlog", "a", 10));
+        say(&|s| s.add("backlog", "  b \n c ", 20));
+        say(&|s| s.add("later", "d", 30));
+        say(&|s| s.next(Event::Urgent { packet: 2, on: true }, 40));
+        say(&|s| s.next(Event::Rejected { packet: 1 }, 50));
+        log
+    }
+
+    fn factory(queues: &[&str]) -> Factory {
+        let queue = |id: &&str| crate::factories::Station {
+            id: id.to_string(),
+            kind: Kind::Queue { auto: false },
+            to: Vec::new(),
+            lines: None,
+        };
+        Factory {
+            file: "/w/factories/app.yml".into(),
+            stations: queues.iter().map(queue).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn titles(state: &State, station: &str) -> Vec<String> {
+        let packets = state.queued(&factory(&["backlog", "later"]), station);
+        packets.iter().map(|packet| packet.title.clone()).collect()
+    }
+
+    #[test]
+    fn a_packet_whose_station_went_is_in_the_first_queue() {
+        let state = State::replay(&log()).unwrap();
+        let shown = |factory: &Factory, station| state.queued(factory, station).len();
+        assert_eq!(
+            [shown(&factory(&["backlog", "new"]), "backlog"), shown(&factory(&["backlog", "new"]), "new")],
+            [2, 0]
+        );
+        assert_eq!([shown(&factory(&["new", "later"]), "new"), shown(&factory(&["new", "later"]), "later")], [1, 1]);
+    }
+
+    /// The city of `factory` on show, its log read, the card of its first queue open.
+    fn city() -> (Model, PaneId) {
+        let (mut m, factory) = (Model::default(), factory(&["backlog"]));
+        let path = factory.file.clone();
+        m.update(Action::OpenFile {
+            path: path.clone(),
+            axis: crate::Axis::Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+            tab: false,
+        });
+        let pane = m.focused.unwrap();
+        m.update(Action::SetFactories { on: true, listed: vec![factory] }.sent_by(Origin::System));
+        m.update(Action::SetFactoryLog { file: path, log: Ok(Vec::new()) }.sent_by(Origin::System));
+        m.update(Action::FactoryStep { pane, step: Step::Pick(Some("backlog".into())) });
+        (m, pane)
+    }
+
+    fn waiting(m: &Model) -> usize {
+        let factory = &m.factories.listed[0];
+        m.factory_work(factory).held(0).count()
+    }
+
+    fn asked(effects: &[Effect]) -> Option<Action> {
+        effects.iter().find_map(|effect| match effect {
+            Effect::FactoryLog { file, entry } => {
+                Some(Action::FactoryLogged { file: file.clone(), entry: entry.clone() })
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_packet_is_there_only_once_it_is_on_disk() {
+        let (mut m, pane) = city();
+        m.update(Action::FactoryStep { pane, step: Step::Write("backlog".into()) });
+        assert_eq!(m.field().map(|(of, _)| of), Some("packet"));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("a".into()) });
+        let logged = asked(&m.update(Action::MarkSubmit)).expect("to be written");
+        assert_eq!(waiting(&m), 0, "not yet on disk");
+        assert!(m.field().is_some_and(|(_, text)| text.text().is_empty()), "the next is typed at once");
+        m.update(logged.sent_by(Origin::System));
+        let factory = m.factories.listed[0].clone();
+        assert!(waiting(&m) == 1 && m.factory_work(&factory).held(0).yours);
+        assert_eq!(asked(&m.update(Action::MarkSubmit)), None, "an empty one ends it");
+        assert!(m.mark_input.is_none());
+
+        let reject = Action::FactoryStep { pane, step: Step::Reject { packet: 1 } };
+        assert_eq!(asked(&m.update(reject.clone().sent_by(Origin::Socket))), None, "the user's alone");
+        let gone = asked(&m.update(reject)).unwrap();
+        m.update(gone.sent_by(Origin::System));
+        assert_eq!(waiting(&m), 0);
+    }
+
+    #[test]
+    fn a_packet_typed_goes_with_its_card_and_a_broken_log_takes_none() {
+        let (mut m, pane) = city();
+        m.update(Action::FactoryStep { pane, step: Step::Write("backlog".into()) });
+        m.update(Action::FactoryStep { pane, step: Step::Pick(None) });
+        assert!(m.mark_input.is_none());
+        let file = m.factories.listed[0].file.clone();
+        m.update(Action::SetFactoryLog { file, log: Err("line 3".into()) }.sent_by(Origin::System));
+        m.update(Action::FactoryStep { pane, step: Step::Pick(Some("backlog".into())) });
+        m.update(Action::FactoryStep { pane, step: Step::Write("backlog".into()) });
+        assert!(m.mark_input.is_none(), "it could not be kept");
+    }
+
+    #[test]
+    fn less_of_a_log_is_what_was_so_then() {
+        let log = log();
+        let then = |n: usize| titles(&State::replay(&log[..n]).unwrap(), "backlog");
+        assert_eq!(then(0), [""; 0]);
+        assert_eq!(then(3), ["a", "b c"], "the oldest first");
+        assert_eq!(then(4), ["b c", "a"], "the urgent one first");
+        assert_eq!(then(5), ["b c"]);
+        assert_eq!(titles(&State::replay(&log).unwrap(), "later"), ["d"]);
+    }
+
+    #[test]
+    fn a_log_reads_back_as_it_was_written() {
+        let lines: Vec<String> = log().iter().map(|entry| serde_json::to_string(entry).unwrap()).collect();
+        assert_eq!(lines[0], r#"{"n":1,"at":10,"t":"added","packet":1,"station":"backlog","title":"a"}"#);
+        let read: Vec<Entry> = lines.iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(read, log());
+        let newer = r#"{"n":6,"at":60,"t":"from_a_newer_version","packet":1}"#;
+        assert!(serde_json::from_str::<Entry>(newer).is_err(), "never skipped: what it said would be lost");
+    }
+
+    #[test]
+    fn what_changes_nothing_is_not_written() {
+        let state = State::replay(&log()).unwrap();
+        assert_eq!(state.add("backlog", " \n ", 60), None);
+        for event in [
+            Event::Urgent { packet: 2, on: true },
+            Event::Rejected { packet: 1 },
+            Event::Rejected { packet: 9 },
+            Event::Added { packet: 2, station: "backlog".into(), title: "again".into() },
+        ] {
+            assert_eq!(state.next(event, 60), None);
+        }
+        let long = state.add("backlog", &"é".repeat(MAX_TITLE + 9), 60).unwrap();
+        assert!(matches!(&long.event, Event::Added { packet: 4, title, .. } if title.chars().count() == MAX_TITLE));
+    }
+
+    #[test]
+    fn a_log_with_a_line_lost_or_doubled_is_no_log() {
+        let log = log();
+        let (lost, twice) = ([&log[..1], &log[2..]].concat(), [&log[..2], &log[1..]].concat());
+        assert_eq!(State::replay(&lost).unwrap_err(), "entry 3 after 1");
+        assert_eq!(State::replay(&twice).unwrap_err(), "entry 2 after 2");
+    }
+}

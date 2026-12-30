@@ -128,6 +128,7 @@ mod evidence;
 mod explorer_pane;
 mod factories;
 mod factory_floor;
+mod factory_store;
 mod features;
 mod field;
 mod finish;
@@ -3527,6 +3528,7 @@ impl Workspace {
                 Effect::LocalAnswer { pane, id, answer } => self.web.local_answer(*pane, *id, *answer),
                 Effect::LocalForget { pane } => self.web.local_forget(*pane),
                 Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
+                Effect::FactoryLog { file, entry } => self.factory_append(file, entry, window, cx),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));

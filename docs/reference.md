@@ -2135,7 +2135,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 | `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed (design: docs/ai/full-speed.md) |
 | `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click) and what may finish it (⌃Space), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
-| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. They only show: nothing runs yet (design: docs/ai/factories.md) |
+| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. You may add work to a queue; nothing runs yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered. It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
 
@@ -2434,7 +2434,7 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 ### Factories
 
 Factories (the `factories` flag) lists files that say how work goes from one agent to the next: each `.yml` of
-`~/.ottospace/factories`, then of each listed repository's `.ottospace/factories`, under its name. They only show: nothing
+`~/.ottospace/factories`, then of each listed repository's `.ottospace/factories`, under its name. Nothing
 runs yet. A row says how many stations it has; its hover each station and where an item goes next. A file with
 something wrong is red and says how many problems; its hover says them all. A click or ↵ opens it.
 
@@ -2446,9 +2446,13 @@ the right; Esc closes the card. 3D or 2D, top left. A drag turns it (in 2D, move
 or ⌘ with a scroll zooms, a scroll moves it, ⌥ with a scroll turns it. Comment (💬) takes a station or a belt with its
 lines of the file. Edit in its header, or ⌃G, shows the file's text, and Preview the city again.
 
+A queue's card lists the work packets that wait there, the next to go first. **Add work** writes one (↵ keeps it and
+starts the next, Esc ends); Next puts one before the others; × drops it. Each step is written to the factory's log in
+`~/.ottospace/factory-runs` before it shows, so the work is there after a restart. Only you change it, never an agent.
+
 Where work waits, a station grows a floor for each item (twelve at most; its name has the count): amber waits for you, cyan is
 being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. The
-rest is only in **Play demo** for now, about a minute of made-up work, as nothing else runs yet: items ride the belts (white
+movement is only in **Play demo** for now, about a minute of made-up work, as nothing else runs yet: items ride the belts (white
 onward, red sent back, green landing). It never changes a file or starts anything; under Reduce Motion it is one still.
 
 Read while the section or a factory's file is open (on opening, as that file changes, then every 10 s): no link is followed, at most 50 files a folder, 30 stations and
