@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::completion::{Offer, Word};
 use super::rail_review::RAIL;
-use super::{Effect, Kind, Mode, Model, Origin, PaneId};
+use super::{Action, Effect, Kind, Mode, Model, Origin, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::Stamp;
 use crate::edit;
@@ -121,8 +121,17 @@ pub(super) fn units_in(text: &str, units: usize, utf16: bool) -> usize {
 #[derive(Clone, Debug)]
 struct Came {
     from: PaneId,
+    /// `from` is a diff, whose own caret stays where it was asked; `spot` is that place in the file.
+    diff: bool,
     spot: Spot,
     to: (PaneId, String, u32),
+}
+
+impl Came {
+    /// Within one file: vim's own jump.
+    fn within(&self) -> bool {
+        !self.diff && self.spot.file == self.to.1
+    }
 }
 
 /// The most ways back kept.
@@ -382,7 +391,7 @@ impl Model {
         match (key, &self.language.hover) {
             ("ctrl-space" | "alt-escape", _) if self.completes(pane) => Some(Step::Complete),
             ("cmd-y", _) => Some(Step::Hover),
-            ("f12", _) if self.keyboard_editor().is_some() => Some(Step::Definition),
+            ("f12", _) => Some(Step::Definition),
             ("escape", Some(_)) => Some(Step::Close),
             ("enter", Some(Hover { shows: Shows::Trust { .. }, .. })) => Some(Step::TurnOn),
             _ => None,
@@ -490,7 +499,10 @@ impl Model {
 
     /// True if a server may be asked of viewer `pane`'s text.
     pub fn language_reads(&self, pane: PaneId) -> bool {
-        self.features.on(Feature::Language) && self.viewer(pane).and_then(read).is_some()
+        // A diff that is not checked out too: the card says so.
+        let diff = || self.viewer(pane).is_some_and(|view| view.diff && view.caret.is_some());
+        let away = || diff() && self.file_path(pane).is_some_and(|path| typescript(&path));
+        self.features.on(Feature::Language) && (self.language_file(pane).is_some() || away())
     }
 
     /// True if ⌃- goes back from a definition: the user is in a viewer one led to.
@@ -504,7 +516,7 @@ impl Model {
         let here = self.keyboard_viewer()?;
         let caret = self.caret_place(here);
         let leads = |came: &Came| {
-            let within = came.spot.file == came.to.1;
+            let within = came.within();
             came.to.0 == here
                 && self.on_file(here, &came.to.1)
                 && !(within && (across || caret == Some([came.spot.line, came.spot.column])))
@@ -514,9 +526,23 @@ impl Model {
 
     fn way_go(&mut self, at: usize, effects: &mut Vec<Effect>) {
         let came = self.language.came.drain(at..).next();
-        if let Some(Came { from, spot, .. }) = came {
+        if let Some(Came { from, diff, spot, .. }) = came
+            && !(diff && self.diff_return(from, &spot.file, effects))
+        {
             self.spot_go(from, spot, effects);
         }
+    }
+
+    /// Back to diff `pane`, its caret as it was left; the code view's opens again. False: it is on `file` no more.
+    fn diff_return(&mut self, pane: PaneId, file: &str, effects: &mut Vec<Effect>) -> bool {
+        if !self.viewer(pane).is_some_and(|view| view.diff) || self.file_path(pane).as_deref() != Some(file) {
+            return false;
+        }
+        if pane != RAIL {
+            self.focus(pane, effects);
+            return true;
+        }
+        self.code_return(effects)
     }
 
     /// Vim's ⌃O: back to the other file its definition was asked in, from the line it led to, or with no jump
@@ -526,7 +552,7 @@ impl Model {
         // One gone to since within the file is vim's to undo first.
         let back = self.way_back(spent).filter(|at| {
             let came = &self.language.came[*at];
-            spent || came.spot.file != came.to.1 && line == Some(came.to.2)
+            spent || !came.within() && line == Some(came.to.2)
         });
         back.map(|at| self.way_go(at, effects)).is_some()
     }
@@ -546,19 +572,35 @@ impl Model {
         })
     }
 
-    fn definition_go(&mut self, Hover { pane: from, file, at, .. }: Hover, to: Spot, effects: &mut Vec<Effect>) {
-        let Some(doc) = self.doc(from) else { return };
-        let [line, column] = place(&doc.buffer, at.1).map(|n| n as u32);
+    /// `action` is where a definition the user asked for in the code view is: the keyboard goes there, as they asked.
+    pub(super) fn code_leads(&self, action: &Action) -> bool {
+        let Action::Language(Step::Found { ask, said: Ok(Some(_)) }) = action else { return false };
+        let asked = |hover: &Hover| hover.pane == RAIL && hover.ask == *ask && hover.shows == Shows::Waiting;
+        self.language.hover.as_ref().is_some_and(asked)
+    }
+
+    fn definition_go(&mut self, hover: Hover, to: Spot, effects: &mut Vec<Effect>) {
+        // Under the sneak labels, say, nothing moves.
+        if self.keyboard_viewer() != Some(hover.pane) {
+            return;
+        }
+        let Some(buffer) = self.language_buffer(&hover.file) else { return };
+        let [line, column] = place(buffer, hover.byte()).map(|n| n as u32);
+        let Hover { pane: from, file, diff, .. } = hover;
         let spot = Spot { file, line, column, utf16: false };
         let (file, line) = (to.file.clone(), to.line);
+        // The file opens among the panes.
+        if from == RAIL {
+            self.code_leave(effects);
+        }
         let Some(pane) = self.spot_go(from, to, effects) else { return };
         // Zen follows: the user asked, though the answer is a server's.
-        if let Some(zen) = self.zen.as_mut().filter(|zen| zen.pane == from) {
+        if let Some(zen) = self.zen.as_mut().filter(|zen| zen.pane == from || from == RAIL) {
             zen.pane = pane;
         }
         let mut came = std::mem::take(&mut self.language.came);
         came.retain(|came| self.viewers.contains_key(&came.to.0));
-        came.push(Came { from, spot, to: (pane, file, line) });
+        came.push(Came { from, diff, spot, to: (pane, file, line) });
         if came.len() > WAYS {
             came.remove(0);
         }
@@ -568,20 +610,25 @@ impl Model {
     /// The keyboard and the caret to `spot`: in `pane` if it shows that file, else in a viewer of it in the
     /// same tab, else in one opened as a pane tab in the focused one's place.
     fn spot_go(&mut self, pane: PaneId, spot: Spot, effects: &mut Vec<Effect>) -> Option<PaneId> {
-        let here = self.keyboard_viewer()?;
-        let near = |id: &PaneId| self.on_file(*id, &spot.file) && self.tab_of(*id) == self.tab_of(here);
+        // From the code view it may be no viewer, or none.
+        let here = self.focused;
+        let tab = Some(self.tabs[self.active].id);
+        let near = |id: &PaneId| self.on_file(*id, &spot.file) && self.tab_of(*id) == tab;
         let id = match std::iter::once(pane).chain(self.viewers.keys().copied()).find(near) {
             Some(id) => {
                 self.focus(id, effects);
                 id
             }
             None => {
-                self.open_file(spot.file.clone(), Axis::Right, Some(here), false, None, true, effects);
-                self.keyboard_viewer().filter(|id| *id != here)?
+                // Over a file, never a terminal: beside that; in an empty pane, there.
+                let empty = here.and_then(|id| self.pane(id)).is_some_and(|pane| pane.kind == Kind::Empty);
+                let over = here.filter(|id| self.is_file_pane(*id));
+                self.open_file(spot.file.clone(), Axis::Right, over, false, None, !empty, effects);
+                self.keyboard_viewer().filter(|id| Some(*id) != here)?
             }
         };
         self.language.landing = Some((id, spot));
-        self.settle_spot(Some(here), effects);
+        self.settle_spot(here, effects);
         Some(id)
     }
 
@@ -624,9 +671,6 @@ impl Model {
         let completes = want == Want::Completion;
         let Some(pane) = self.keyboard_viewer().filter(|pane| !completes || self.completes(*pane)) else { return };
         let (diff, before) = self.viewer(pane).map_or((false, false), |view| (view.diff, view.before));
-        if diff && want != Want::Hover {
-            return;
-        }
         let clear = self.viewer_clear(pane);
         let Some((view, doc)) = self.view_doc(pane) else { return };
         let top = view.follow_caret(&doc.buffer, clear);
@@ -854,7 +898,6 @@ impl Model {
 mod tests {
     use super::*;
     use crate::layout::Axis;
-    use crate::model::Action;
     use crate::viewer::Read;
 
     const APP: &str = "/code/app";
@@ -1208,6 +1251,50 @@ mod tests {
         assert_eq!(m.language_text(DIFFED), None, "let go with its diff");
     }
 
+    /// The server's answer: `b`, on line 1 of `file`.
+    fn leads(m: &mut Model, file: &str) -> Vec<Effect> {
+        let (ask, spot) = (m.language.asks, Spot { file: file.into(), line: 1, column: 4, utf16: true });
+        step(m, Step::Found { ask, said: Ok(Some(spot)) }, Origin::System)
+    }
+
+    #[test]
+    fn a_diffs_definition_opens_the_file_and_comes_back_to_the_diffs_line() {
+        let mut m = vim(APP);
+        let diff = diffed(&mut m);
+        placed(&mut m, DIFFED, APP, APP);
+        for name in ["j", "f12"] {
+            key(&mut m, name, Origin::Socket);
+        }
+        assert_eq!(shows(&m), None, "a client's");
+        // Another file, then the diff's own: each opens itself, not a diff.
+        for (at, (file, names)) in [("/code/app/b.ts", &["g", "d"][..]), (DIFFED, &["f12"])].into_iter().enumerate() {
+            names.iter().for_each(|name| drop(key(&mut m, name, Origin::User)));
+            let asked = after(&mut m, "let a\nlet b\n", Some(1));
+            assert!(asked.iter().any(|e| matches!(e, Effect::LanguageAsk { want: Want::Definition, byte: 6, .. })));
+            leads(&mut m, file);
+            let to = m.focused.unwrap();
+            assert_ne!(to, diff);
+            m.update(Action::ViewerRead { pane: to, path: file.into(), read: Read::Shown { lines: 2 } });
+            read_text(&mut m, to, file, "let a\nlet b\n", 1);
+            assert_eq!(head(&m), (to, 10));
+            assert!(m.language_back());
+            if at == 0 {
+                step(&mut m, Step::Back, Origin::User);
+            } else {
+                key(&mut m, "ctrl-o", Origin::User);
+            }
+            assert_eq!(head(&m), (diff, 14), "{file}");
+        }
+        // Its diff closed meanwhile: to that line of the file.
+        key(&mut m, "f12", Origin::User);
+        after(&mut m, "let a\nlet b\n", Some(1));
+        leads(&mut m, "/code/app/b.ts");
+        m.update(Action::Close { pane: Some(diff) });
+        step(&mut m, Step::Back, Origin::User);
+        assert_eq!(m.file_path(m.focused.unwrap()).as_deref(), Some(DIFFED));
+        assert_eq!(head(&m).1, 6);
+    }
+
     #[test]
     fn a_diffs_line_that_is_not_in_the_file_now_is_not_asked_of() {
         let mut m = with(&[APP]);
@@ -1238,6 +1325,7 @@ mod tests {
         key(&mut m, "escape", Origin::User);
         key(&mut m, "cmd-y", Origin::User);
         assert_eq!((shows(&m), m.language_status()), (Some(&Shows::Past(ELSEWHERE)), None));
+        assert!(m.language_reads(pane), "a ⌘-click says so too");
     }
 
     #[test]
@@ -1395,6 +1483,15 @@ mod tests {
         assert_eq!((head(&m), m.viewers.len()), ((from, 1), 1));
         key(&mut m, "f12", Origin::Socket);
         assert_eq!(shows(&m), None, "a client's");
+        // Nor under the sneak labels, begun meanwhile.
+        key(&mut m, "f12", Origin::User);
+        let (source, frame) = (crate::ax::Source::Own { id: "a".into() }, crate::ax::Frame::new(0., 0., 9., 9.));
+        let label = crate::ax::Target { source, frame, clip: None, key: None, beside: false };
+        m.update(Action::SneakEnter { targets: vec![label] }.sent_by(Origin::User));
+        assert_eq!((m.mode(), shows(&m)), (Mode::Sneak, Some(&Shows::Waiting)));
+        let (ask, spot) = (m.language.asks, Spot { file: "/code/app/b.ts".into(), line: 0, column: 0, utf16: true });
+        step(&mut m, Step::Found { ask, said: Ok(Some(spot)) }, Origin::System);
+        assert_eq!((m.focused, m.viewers.len()), (Some(from), 1));
     }
 
     #[test]

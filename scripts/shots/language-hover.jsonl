@@ -46,3 +46,8 @@
 {"cmd":"key","keys":"escape 2 k g h","as":"user"}
 {"settle":500}
 {"shot":"diff-removed"}
+# Where it is defined, asked in the diff: the file itself, among the panes.
+{"cmd":"key","keys":"escape 1 3 G 3 w g d","as":"user"}
+{"until":"code_button.here","is":false}
+{"settle":900}
+{"shot":"diff-definition"}

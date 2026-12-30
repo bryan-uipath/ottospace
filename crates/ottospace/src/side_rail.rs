@@ -1337,7 +1337,7 @@ impl Workspace {
     }
 
     /// Not the user's own step: it ends no field of ottospace's window.
-    fn rail_keys_told(&mut self, on: bool, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn rail_keys_told(&mut self, on: bool, window: &Window, cx: &mut Context<Self>) {
         self.dispatch(Action::SideRail(Act::Review(Step::Keys { on })), Origin::System, window, cx);
         cx.notify();
     }

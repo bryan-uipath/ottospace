@@ -11274,8 +11274,13 @@ impl Run {
                     ensure!(reads, "{origin:?}'s {action:?} asked for the Repos list");
                 }
                 Effect::CodeKeys => {
-                    let asks = matches!(action, Action::ReviewOpen { .. } | Action::RowMenuChoose { .. });
+                    let back = matches!(action, Action::Language(_) | Action::ViewerKey { .. });
+                    let asks = back || matches!(action, Action::ReviewOpen { .. } | Action::RowMenuChoose { .. });
                     ensure!(user && asks && m.code_open(), "{origin:?} took the keyboard to the code view: {action:?}");
+                }
+                Effect::PanesKeys => {
+                    let found = matches!(action, Action::Language(crate::model::language::Step::Found { .. }));
+                    ensure!(found && !m.code_here(), "{origin:?} took the keyboard to the panes: {action:?}");
                 }
                 // Only the user starts fresh; after that the layout is never told to the shell.
                 Effect::ForgetLayout => {
