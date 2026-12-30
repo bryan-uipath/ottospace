@@ -2430,8 +2430,16 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 Factories (the `factories` flag) lists files that say how work goes from one agent to the next: each `.yml` of
 `~/.ottospace/factories`, then of each listed repository's `.ottospace/factories`, under its name. They only show: nothing
 runs yet. A row says how many stations it has; its hover each station and where an item goes next. A file with
-something wrong is red and says how many problems; its hover says them all. A click or ↵ opens the file.
-Read while the section is open (on opening, then every 10 s): no link is followed, at most 50 files a folder, 30 stations and
+something wrong is red and says how many problems; its hover says them all. A click or ↵ opens it.
+
+A factory's file opens as its city: a building for each station (violet finds work, slate holds it, pink works on it or
+lands it, blue checks it), its agent's runner over its roof, belts the way work goes, and the repository's own code city
+where it ends. Point at a name for what the station is; click it or its building for its card: the agent, its model and
+instructions, where its work goes, what is wrong with it; Esc closes it. 3D or 2D, top left. A drag turns it (in 2D, moves it), a wheel
+or ⌘ with a scroll zooms, a scroll moves it, ⌥ with a scroll turns it. Comment (💬) takes a station or a belt with its
+lines of the file. Edit in its header, or ⌃G, shows the file's text, and Preview the city again.
+
+Read while the section or a factory's file is open (on opening, as that file changes, then every 10 s): no link is followed, at most 50 files a folder, 30 stations and
 256 KB a file. The state's `factories_bar` gives counts alone, never a name or path. The format and its rules:
 [factories.md](ai/factories.md).
 

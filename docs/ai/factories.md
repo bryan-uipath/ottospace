@@ -3,8 +3,8 @@
 A factory is a file that connects routines, agents, queues and gates: a routine finds work, each finding
 is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
-Built (`factories` flag): files are read, checked and listed. **Nothing runs.** Next: the graph drawn, a
-kept backlog, then arming and runs, each a pull request of its own.
+Built (`factories` flag): files are read, checked, listed and drawn as a city. **Nothing runs.** Next: a kept backlog,
+then arming and runs, each a pull request of its own.
 
 ## Files
 
@@ -81,3 +81,12 @@ If a station does not read, the graph's rules wait for it: they would report its
 | Rules, list | `ottospace-core/src/factories.rs` (`Factory::check`) |
 | Reading | `ottospace-routines/src/factories.rs` |
 | Section | `ottospace/src/factories.rs` |
+| City: where each thing stands, what is under the pointer | `ottospace-core/src/factory_city.rs` |
+| City: its picture, names, cards | `ottospace/src/factory_floor.rs` |
+
+## City
+
+A factory's file is shown as a city in its viewer. The stations on the longest way from a routine stand in front, left to
+right; the others behind. A way back (`changes: fix`) runs behind the row. It is drawn by the code city's renderer
+(`boxes_gpu`), and its repository's own code city, the same plan and boxes, stands where the gate's belt ends. It is still:
+nothing runs, so no work is drawn. When it does, a station grows a floor for each item that waits there.

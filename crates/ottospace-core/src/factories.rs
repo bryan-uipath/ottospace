@@ -7,6 +7,10 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use std::collections::BTreeMap;
+
+use crate::PaneId;
+use crate::factory_city::Canvas;
 use crate::runner::RunnerId;
 use crate::skills::clean;
 
@@ -51,6 +55,8 @@ pub struct Station {
     pub kind: Kind,
     /// Where an item goes next: `to:`, or each answer of `on:`.
     pub to: Vec<(Option<Answer>, String)>,
+    /// Its first and last line in the file, from 1. None: not written a line each.
+    pub lines: Option<[u32; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +92,19 @@ pub enum Worktree {
     Of(String),
 }
 
+/// What a station does with work: its city draws one kind of building for each (`factory_city`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Work starts here.
+    Produce,
+    /// Work waits here.
+    Queue,
+    /// It works on it, e.g. a fix, or lands it.
+    Act,
+    /// It looks at it and changes nothing, or says approve or changes, e.g. a review.
+    Inspect,
+}
+
 /// A reviewer's answers that have a way out. The third, `escalate`, always goes to the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -110,6 +129,15 @@ pub struct Known {
 }
 
 impl Station {
+    pub fn role(&self) -> Role {
+        match &self.kind {
+            Kind::Routine { .. } => Role::Produce,
+            Kind::Queue { .. } => Role::Queue,
+            Kind::Agent(agent) if agent.read || self.to.iter().any(|(answer, _)| answer.is_some()) => Role::Inspect,
+            Kind::Agent(_) | Kind::Gate { .. } => Role::Act,
+        }
+    }
+
     /// What it is, on one line: `agent fixer · new worktree · unasked`.
     pub fn said(&self) -> String {
         let release = |auto: bool| if auto { "releases by itself" } else { "you release" };
@@ -153,6 +181,12 @@ impl Factory {
     /// The repository it is listed under: its own files' alone. None: the user's.
     pub fn group(&self) -> Option<&str> {
         self.repo.as_deref().filter(|_| self.own)
+    }
+
+    /// What is wrong with station `id`: a problem starts with its station, or each of a loop's.
+    pub fn wrong_at<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> {
+        let own = move |said: &'a String| said.split_once(": ").filter(|(of, _)| of.split(", ").any(|of| of == id));
+        self.problems.iter().filter_map(own).map(|(_, said)| said)
     }
 
     fn station(&self, id: &str) -> Option<&Station> {
@@ -306,6 +340,8 @@ pub struct Factories {
     pub on: bool,
     /// Each repository's own, then the user's; by name.
     pub listed: Vec<Factory>,
+    /// How each pane shows its factory's file, once the user moved or turned it.
+    pub canvases: BTreeMap<PaneId, Canvas>,
 }
 
 impl Factories {
@@ -339,7 +375,7 @@ mod tests {
     use crate::model::{Action, Model, Origin, Section};
 
     fn station(id: &str, kind: Kind, to: &[&str]) -> Station {
-        Station { id: id.into(), kind, to: to.iter().map(|to| (None, to.to_string())).collect() }
+        Station { id: id.into(), kind, to: to.iter().map(|to| (None, to.to_string())).collect(), lines: None }
     }
 
     fn agent(name: &str) -> Agent {
@@ -373,7 +409,7 @@ mod tests {
                 station("e2e", Kind::Routine { name: "nightly".into(), external: false }, &["backlog"]),
                 station("backlog", Kind::Queue { auto: false }, &["fix"]),
                 station("fix", Kind::Agent(agent("fixer")), &["review"]),
-                Station { id: "review".into(), kind: Kind::Agent(review), to: answers },
+                Station { id: "review".into(), kind: Kind::Agent(review), to: answers, lines: None },
                 station("land", Kind::Gate { auto: false }, &[]),
             ],
             ..Factory::default()
@@ -409,6 +445,19 @@ mod tests {
     #[test]
     fn the_plans_factory_has_no_problem() {
         assert_eq!(wrong(|_| {}), [""; 0]);
+    }
+
+    #[test]
+    fn a_station_has_one_role_an_agent_that_reads_or_answers_inspects() {
+        let roles = |f: &Factory| f.stations.iter().map(Station::role).collect::<Vec<_>>();
+        let mut factory = ottospace();
+        assert_eq!(roles(&factory), [Role::Produce, Role::Queue, Role::Act, Role::Inspect, Role::Act]);
+        agent_of(&mut factory, 3).read = false;
+        assert_eq!(factory.stations[3].role(), Role::Inspect, "it answers");
+        factory.stations[3].to.clear();
+        assert_eq!(factory.stations[3].role(), Role::Act);
+        agent_of(&mut factory, 3).read = true;
+        assert_eq!(factory.stations[3].role(), Role::Inspect, "it reads only");
     }
 
     #[test]
@@ -482,6 +531,10 @@ mod tests {
             ["fix, review: a loop with no rounds never ends"],
             "not the stations before it"
         );
+        let problems = vec!["fix, review: a loop".into(), "fix: no agent".into(), "name: missing".into()];
+        let f = Factory { problems, ..Factory::default() };
+        assert_eq!(f.wrong_at("fix").collect::<Vec<_>>(), ["a loop", "no agent"]);
+        assert_eq!(f.wrong_at("review").count(), 1);
         assert_eq!(wrong(|f| f.stations[1].to[0].1 = "backlog".into())[0], "fix: nothing leads to it");
         let own = wrong(|f| f.stations[1].to.push((None, "backlog".into())));
         assert_eq!(own, ["backlog: a loop with no rounds never ends"], "itself");

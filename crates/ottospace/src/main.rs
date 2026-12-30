@@ -127,6 +127,7 @@ mod event_log;
 mod evidence;
 mod explorer_pane;
 mod factories;
+mod factory_floor;
 mod features;
 mod field;
 mod finish;
@@ -1631,6 +1632,8 @@ struct Workspace {
     routines: routines::Reader,
     /// Reads `<home>/factories` and the repositories' own while the Factories section is open.
     factories: factories::Reader,
+    /// The factories' cities on show (`factory_floor`).
+    floors: factory_floor::Floors,
     /// Reads `<home>/apps` while the Apps section is open, and answers apps' pages.
     applets: applets::Reader,
     /// Reads the skills folders while the Skills section is open.
@@ -2042,7 +2045,11 @@ impl Workspace {
             let Ok(bell) = this.update(cx, |this, _| this.city_painter.bell.clone()) else { return };
             loop {
                 bell.rung().await;
-                if this.update(cx, |this, cx| this.read_city(cx)).is_err() {
+                let took = this.update(cx, |this, cx| {
+                    this.read_city(cx);
+                    this.take_floors(cx);
+                });
+                if took.is_err() {
                     return;
                 }
             }
@@ -2128,6 +2135,7 @@ impl Workspace {
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
+                    this.take_floors(cx);
                     this.city_card_glide(window, cx);
                     this.city_stop_go(window, cx);
                     this.read_status_usage(cx);
@@ -2654,6 +2662,7 @@ impl Workspace {
             review_shown: RefCell::default(),
             city_drawn: city::Shared::default(),
             city_painter: city::Painter::new(),
+            floors: factory_floor::Floors::default(),
             city_drag: None,
             middle_held: false,
             city_ease: RefCell::new(None),
@@ -8150,7 +8159,9 @@ impl Workspace {
         }
         let elsewhere =
             !ask_panel::test_run() && self.model.keyboard_viewer() == Some(ottospace_core::model::rail_review::RAIL);
-        if self.model.keyboard_viewer().is_some() && !elsewhere && self.viewer_key(event, window, cx) {
+        let keyed = self.model.keyboard_viewer().is_some()
+            || viewer::key_name(event).is_some_and(|key| self.model.city_takes(&key));
+        if keyed && !elsewhere && self.viewer_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -13361,6 +13372,7 @@ impl Workspace {
                 this.mouse_move(e, &shown, cx);
                 this.city_hover(e.position, window, cx);
                 this.city_drag_move(e, window, cx);
+                this.floor_drag_move(e, window, cx);
                 this.annotate_move(e, window, cx);
                 this.bug_move(e, window, cx);
             }))

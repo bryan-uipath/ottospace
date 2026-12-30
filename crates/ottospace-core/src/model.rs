@@ -3754,6 +3754,11 @@ pub enum Action {
         on: bool,
         listed: Vec<crate::factories::Factory>,
     },
+    /// What the user did on the city of the factory pane `pane` shows (`factory_city`).
+    FactoryStep {
+        pane: PaneId,
+        step: crate::factory_city::Step,
+    },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
         on: bool,
@@ -5363,6 +5368,7 @@ impl Action {
             | Action::ViewerComment { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
+            | Action::FactoryStep { .. }
             | Action::ViewerPlay { .. }
             | Action::ExplorerOpen { .. }
             | Action::CityPane { .. }
@@ -5498,6 +5504,7 @@ impl Action {
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
+            Action::FactoryStep { .. } => Some(Feature::Factories),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
             // One's end is heard with the flag off too.
@@ -14145,6 +14152,7 @@ impl Model {
                 let was_empty = self.sidebar() == Some(Section::Factories) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.factories.set(on, listed);
+                self.factories_read();
                 self.list_back(kept);
                 if was_empty && self.list.is_some() {
                     self.list = Some(self.first_row());
@@ -14153,6 +14161,7 @@ impl Model {
                     self.section_gone(Section::Factories);
                 }
             }
+            Action::FactoryStep { pane, step } => self.factory_step(pane, step, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
@@ -20452,6 +20461,7 @@ mod tests {
         Action::ViewerComment { .. },
         Action::ViewerZoom { .. },
         Action::ViewerPan { .. },
+        Action::FactoryStep { .. },
         Action::ViewerPlay { .. },
         Action::ExplorerOpen { .. },
         Action::CityPane { .. },
@@ -21270,6 +21280,7 @@ mod tests {
             Action::ViewerComment { pane: 1, line: 0 },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
             Action::ViewerPan { pane: 1, by: [4., 0.] },
+            Action::FactoryStep { pane: 1, step: crate::factory_city::Step::Reset },
             Action::ViewerPlay { pane: None, play: false },
             Action::ExplorerOpen { root: None, axis: Axis::Right },
             Action::CityPane { axis: Axis::Right },
