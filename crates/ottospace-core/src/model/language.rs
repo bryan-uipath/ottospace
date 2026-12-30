@@ -2203,7 +2203,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_that_came_by_itself_is_hidden_with_no_letter_typed_and_comes_back() {
+    fn a_list_that_came_by_itself_goes_with_its_word_and_comes_back_after_a_typo() {
         let mut m = suggesting("");
         typed(&mut m, " ");
         key(&mut m, "left", Origin::User);
@@ -2214,11 +2214,12 @@ mod tests {
         assert_eq!(m.language_shown(), None);
         key(&mut m, "backspace", Origin::User);
         assert_eq!(labels(&m), ["tide"]);
-        // No letter: ⇥ and the arrows are the editor's.
+        // No letter left: ⇥ and the arrows are the editor's, and the next one asks again.
         key(&mut m, "backspace", Origin::User);
         assert_eq!((m.language_shown(), m.language_key("tab"), m.language_key("down")), (None, None, None));
         typed(&mut m, "u");
-        assert_eq!((labels(&m), m.language.asks), (vec!["until"], 1));
+        answered(&mut m, &["tide", "until"]);
+        assert_eq!((labels(&m), m.language.asks), (vec!["until"], 2));
         // Turned off, it goes.
         m.update(Action::SettingsRead { text: OFF.into(), written: false }.sent_by(Origin::System));
         assert_eq!(m.language_hover(), None);
@@ -2247,6 +2248,12 @@ mod tests {
         assert_eq!((labels(&m), m.language_key("enter")), (vec!["node:net"], Some(Step::Take { row: 0 })));
         typed(&mut m, "et");
         assert_eq!((labels(&m), m.language_key("enter")), (vec!["node:net"], None));
+        // Not by a letter within it.
+        keys(&mut m, "backspace backspace backspace");
+        typed(&mut m, "e");
+        let ask = m.language.asks;
+        step(&mut m, Step::Offered { ask, said: Ok(vec![offer("node:net", from(5))]) }, Origin::System);
+        assert_eq!(m.language_shown(), None);
     }
 
     #[test]

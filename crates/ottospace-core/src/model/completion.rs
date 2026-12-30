@@ -99,7 +99,14 @@ impl Model {
             // Its question too: a ↵ typed is no answer to it.
             _ => false,
         };
-        shows && self.word_at(hover.pane) == hover.word
+        shows && self.word_at(hover.pane) == hover.word && !(hover.quiet && self.word_gone(hover))
+    }
+
+    /// No letter of `hover`'s word is left, and it is not one after a `.`: the next letter begins another.
+    fn word_gone(&self, hover: &Hover) -> bool {
+        let head = self.viewer(hover.pane).and_then(|view| view.caret.as_ref()).map(|caret| caret.head);
+        let before = self.doc(hover.pane).zip(head).and_then(|(doc, head)| doc.buffer.text().get(..head));
+        before.is_none_or(|before| hover.word.is_some_and(|word| word.start == before.len()) && !before.ends_with('.'))
     }
 
     /// The list on show, the best match first. None: no list, or nothing offered matches.
@@ -111,17 +118,13 @@ impl Model {
         let typed = buffer.text().get(word.start..head)?;
         // One that came by itself offers no `answer` to an `n`: its first letter is typed.
         let first = |text: &str| text.chars().flat_map(char::to_lowercase).next();
-        // With no letter left, only a `.`'s list is one.
-        if hover.quiet && typed.is_empty() && !buffer.text()[..word.start].ends_with('.') {
-            return None;
-        }
         let found = offers.iter().enumerate().filter_map(|(index, offer)| {
             // On the word's own line, or a server took text the user does not see go.
             let from = offer.from.as_ref().map(|spot| spot.byte(buffer));
             let from = from.filter(|from| *from <= word.start && buffer.line_of(*from) == buffer.line_of(head));
             let from = from.unwrap_or(word.start);
             let whole = &buffer.text()[from..head];
-            let begun = || [typed, whole].iter().any(|typed| first(typed) == first(&offer.label));
+            let begun = || first(typed) == first(&offer.label) || offer.filter.starts_with(whole);
             if hover.quiet && !typed.is_empty() && !begun() {
                 return None;
             }
@@ -155,19 +158,14 @@ impl Model {
         let begins = match text {
             // Not `...`.
             "." => !was.ends_with('.'),
-            // Not the word after a `.` whose list was closed.
-            _ if self
-                .language
-                .closed
-                .is_some_and(|closed| self.word_at(pane).map(|word| (pane, word)) == Some(closed)) =>
-            {
-                false
-            }
             _ => text.starts_with(names) && !text.starts_with(char::is_numeric) && name_start(before) == was.len(),
         };
         // A `.`'s list goes on with the word after it.
         let listed = self.language.hover.as_ref().is_some_and(|hover| self.word_goes_on(hover));
-        if begins && !listed && !after.starts_with(names) {
+        // Nor of the word after a `.` whose list was closed.
+        let closed = |(of, word)| of == pane && self.word_at(pane) == Some(word);
+        if begins && !listed && !after.starts_with(names) && (text == "." || !self.language.closed.is_some_and(closed))
+        {
             self.hover_ask(Want::Completion, effects);
             self.language.hover.iter_mut().for_each(|hover| hover.quiet = true);
         }
