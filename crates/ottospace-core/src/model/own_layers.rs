@@ -146,9 +146,10 @@ impl Model {
                 self.layer_read(folder, layer, effects)
             }
             Step::LayerPins { ask, now, said } => {
-                // Off since, or asked again: another answer is on its way, or none is wanted.
-                let Some(((folder, _), on)) = self.own_layers.on.iter_mut().find(|(_, on)| on.reading && on.ask == ask)
-                else {
+                // Off since, asked again or of a text no longer on: another answer is on its way, or none is wanted.
+                let now_on = &self.config_ts.on;
+                let waits = |on: &On| on.reading && on.ask == ask && (on.hash.is_none() || on.hash == *now_on);
+                let Some(((folder, _), on)) = self.own_layers.on.iter_mut().find(|(_, on)| waits(on)) else {
                     return;
                 };
                 on.reading = false;
@@ -387,6 +388,10 @@ mod tests {
         // Undone: the text before, once it has said what it registers.
         step(&mut m, Step::Read { file: Some("a".into()), on: Some("a".into()), reloads: true, saved: true });
         assert_eq!(m.city_layers_on(DIR).len(), 1);
+        // What the undone one says by then is dropped.
+        answer(&mut m, 2, Ok("[]"));
+        assert!(held(&m).reading && held(&m).pins.len() == 1);
+        assert_eq!(on(&mut m, "a", &["Sentry"]).last(), Some(&read("a", 3)[0]));
         on(&mut m, "c", &[]);
         assert!(m.city_layers_on(DIR).is_empty() && m.own_layers().is_empty());
     }

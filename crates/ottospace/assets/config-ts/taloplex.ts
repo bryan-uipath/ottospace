@@ -154,8 +154,9 @@ export function pinned(all: unknown): Pin[] {
     if (tone != null && tone !== "dim" && tone !== "error") throw wrong("its tone is neither dim nor error");
     if (value != null && !(Number.isFinite(value) && value >= 0)) throw wrong("its value is not a number from 0");
     if (url != null && !/^https:\/\//i.test(url)) throw wrong("its url is not https");
-    const whole = (text?: string | null) => text?.toWellFormed();
-    return { path: path.toWellFormed(), line, title: whole(title), hover: whole(hover), tone, value, url: whole(url) };
+    // Cut as Taloplex cuts them: all that is said has a limit of its own.
+    const whole = (text?: string | null) => text?.slice(0, 1000).toWellFormed();
+    return { path: path.toWellFormed(), line, title: whole(title), hover: whole(hover), tone, value, url: url?.toWellFormed() };
   });
 }
 

@@ -171,7 +171,8 @@ pub(super) fn paint(
             let share = if most > 0. { sum(&group) / most } else { 0. };
             let place = places[n][shown[group[0]].0];
             let beside = place.and_then(|place| before.get(&place)).copied().unwrap_or_default();
-            let x = (points[group[0]][0] + f32::from(beside) * APART).min(w);
+            let (x, off) = (points[group[0]][0], f32::from(beside) * APART);
+            let x = if x + off <= w { x + off } else { x - off };
             let at = bounds.origin + point(px(x), px(points[group[0]][1]));
             let all: Vec<usize> = group.iter().map(|i| shown[*i].0).collect();
             let tones = || all.iter().map(|k| layer.pins[*k].tone);
