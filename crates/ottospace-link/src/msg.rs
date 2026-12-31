@@ -137,9 +137,18 @@ pub struct Evidence {
     pub role: Option<String>,
     /// In bytes: its parts are that many.
     pub size: u64,
-    /// The path its agent gave, and the worktree a relative one is in: what a reply calls it. Absent: an older worker.
+    /// What a reply may call it by. Absent: an older worker.
     #[serde(default)]
-    pub there: Option<(String, String)>,
+    pub there: Option<There>,
+}
+
+/// Where a job's file is: its path as the agent gave it (`said`), a whole one with its links resolved (`path`), and
+/// the worktree a relative one is in. With `/`s.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct There {
+    pub said: String,
+    pub path: String,
+    pub root: String,
 }
 
 /// The worker's first message after `IK`. `pairing` and `pin`: its pin, for reconciliation.

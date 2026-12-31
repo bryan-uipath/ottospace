@@ -2146,7 +2146,10 @@ impl Model {
                 self.close_ended();
             }
             Action::AgentEvents { task: subject, events, at } => {
+                let away = subject.task().filter(|id| self.tasks.get(*id).is_some_and(|task| task.machine.is_some()));
+                let there = away.map(|id| self.evidence.of(id).map(|p| p.n).max().unwrap_or(0));
                 let Some(chat) = self.chat_mut(&subject).filter(|chat| chat.transcript.live) else { return };
+                chat.transcript.there = there;
                 // A turn's start or end, or a request's, may cancel out within one batch: the task's
                 // state is set again after any of them, not only when the end state differs.
                 let turns = events.iter().any(|event| {
@@ -5727,6 +5730,27 @@ pub(in crate::model) mod tests {
         m.workers[0].link = Link::Up;
         assert_ne!(topic(&m), phone, "an open phone reads it again");
         assert_eq!((row(&m).thinking, row(&m).shimmer), (was.thinking, true));
+    }
+
+    /// A reply keeps that it was made on a machine, and the newest piece there was; one made here since does not.
+    #[test]
+    fn a_reply_keeps_where_it_was_made() {
+        let mut m = two_live();
+        let one = m.talk.as_ref().map(|talk| talk.task.clone()).expect("one shown");
+        let id = one.task().expect("a task");
+        let say = |m: &mut Model| {
+            events(m, &one, vec![Event::Text { text: Text::new("said") }]);
+            m.chat(&one).and_then(|chat| chat.transcript.items().last()).expect("a reply").there
+        };
+        assert_eq!(say(&mut m), None);
+        m.tasks.set_machine(id, Some(crate::workers::WorkerId(9)));
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        assert_eq!(say(&mut m), Some(0));
+        m.tasks.set_machine(id, None);
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        assert_eq!(say(&mut m), None);
+        let made: Vec<_> = m.chat(&one).expect("its chat").transcript.items().map(|item| item.there).collect();
+        assert!(made.contains(&Some(0)), "{made:?}");
     }
 
     /// A worker's conversation says its machine; it is asked only with its link up, by one new enough.

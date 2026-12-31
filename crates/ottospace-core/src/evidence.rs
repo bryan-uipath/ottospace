@@ -103,9 +103,17 @@ pub struct Proof {
     /// `snippet` only: its lines, drawn under the shelf's tiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// A machine's: its path in the worktree there, and that worktree (`there`).
+    /// A machine's: what its replies may call it by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub there: Option<(String, String)>,
+    pub there: Option<There>,
+}
+
+/// Where a machine's piece is on it: its path as its agent gave it, and in its worktree `root` (`there`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct There {
+    pub said: String,
+    pub path: String,
+    pub root: String,
 }
 
 /// `path`, as an agent on a machine wrote it, in its worktree `root`: `./out/a.png`, `/w/out/a.png` and
@@ -116,8 +124,10 @@ pub fn there(path: &str, root: &str) -> Option<String> {
     let path = path.strip_prefix("file://").unwrap_or(&path);
     // `file:///C:/w`.
     let path = path.strip_prefix('/').filter(|path| drive(root) && drive(path)).unwrap_or(path);
-    let inner = match path.strip_prefix(root) {
-        Some(rest) => rest.strip_prefix('/')?,
+    // Windows: `c:/W` is `C:/w`.
+    let is_root = |at: &str| at == root || (drive(root) && at.eq_ignore_ascii_case(root));
+    let inner = match path.get(..root.len()).filter(|at| is_root(at)) {
+        Some(_) => path[root.len()..].strip_prefix('/')?,
         None if path.starts_with('/') || (drive(root) && drive(path)) => return None,
         None => path,
     };
@@ -458,11 +468,13 @@ impl Evidence {
         self.list.iter().filter(move |p| p.task == task)
     }
 
-    /// The newest picture of `task`'s its agent on a machine attached by `raw`, a picture's destination in its reply.
-    pub fn called(&self, task: TaskId, raw: &str) -> Option<&Proof> {
+    /// The piece of `task`'s that `raw`, a picture's destination in its agent's reply on a machine, names: the last
+    /// up to `newest`, the newest as the reply was made; else the first after it.
+    pub fn called(&self, task: TaskId, raw: &str, newest: u32) -> Option<&Proof> {
         let raw = crate::links::decode(raw)?;
-        let called = |p: &&Proof| p.there.as_ref().is_some_and(|(at, root)| there(&raw, root).as_ref() == Some(at));
-        self.of(task).filter(called).max_by_key(|p| p.n)
+        let called = |at: &There| at.said == raw || there(&raw, &at.root).as_ref() == Some(&at.path);
+        let all = || self.of(task).filter(|p| p.there.as_ref().is_some_and(called));
+        all().filter(|p| p.n <= newest).max_by_key(|p| p.n).or_else(|| all().min_by_key(|p| p.n))
     }
 
     /// Task `task`'s pieces, each with its status as last checked; `None` before a check.
@@ -765,7 +777,7 @@ pub(crate) mod tests {
     fn a_machines_piece_is_called_by_its_path_there() {
         let at = |n, path: &str, root: &str| Proof {
             n,
-            there: Some((there(path, root).unwrap(), root.into())),
+            there: Some(There { said: path.into(), path: there(path, root).unwrap(), root: root.into() }),
             ..piece(n, Kind::Screenshot, "menu", None)
         };
         let all = [
@@ -774,9 +786,16 @@ pub(crate) mod tests {
             at(3, "out/../out/a.png", "/w"),
             at(4, "my shot.png", "/w"),
         ];
-        let all = Evidence { list: all.into(), ..Default::default() };
+        let mut all = Evidence { list: all.into(), ..Default::default() };
+        // Given through a link to its worktree.
+        if let Some(at) = &mut all.list[1].there {
+            at.said = "/tmp/w/b.png".into();
+        }
         let task = all.list[0].task;
-        let called = |raw: &str| all.called(task, raw).map(|p| p.n);
+        let then = |newest| all.called(task, "out/a.png", newest).map(|p| p.n);
+        assert_eq!([0, 1, 2, 3].map(then), [1, 1, 1, 3].map(Some), "as its reply was made, else the first after");
+        let called = |raw: &str| all.called(task, raw, 9).map(|p| p.n);
+        assert_eq!(called("/tmp/w/b.png"), Some(2));
         for raw in ["out/a.png", "./out/a.png", "/w/out/a.png", "file:///w/out/a.png"] {
             assert_eq!(called(raw), Some(3), "{raw}: the newest");
         }
@@ -786,7 +805,9 @@ pub(crate) mod tests {
             assert_eq!(called(raw), None, "{raw}");
         }
         let windows = "C:/w/job";
-        for path in ["out/a.png", "out\\a.png", "C:\\w\\job\\out\\a.png", "file:///C:/w/job/out/a.png"] {
+        for path in
+            ["out/a.png", "out\\a.png", "C:\\w\\job\\out\\a.png", "c:/W/job/out/a.png", "file:///C:/w/job/out/a.png"]
+        {
             assert_eq!(there(path, windows).as_deref(), Some("out/a.png"), "{path}");
         }
         assert_eq!((there("D:/a.png", windows), there("C:/w/jobs/a.png", windows)), (None, None));

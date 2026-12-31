@@ -148,8 +148,14 @@ fn checked(task: TaskId, what: &msg::Evidence) -> Result<Proof, String> {
     // Nothing of it showed.
     fault(&name, &summary, subject.as_deref())?;
     // What a reply calls it by; a path it could not be is dropped.
-    let there = what.there.as_ref().filter(|(path, root)| path.len().max(root.len()) <= MAX_PATH && !root.is_empty());
-    let there = there.and_then(|(path, root)| Some((evidence::there(path, root)?, root.clone())));
+    let there = what
+        .there
+        .as_ref()
+        .filter(|at| [&at.said, &at.path, &at.root].iter().all(|part| part.len() <= MAX_PATH) && !at.root.is_empty());
+    let there = there.and_then(|at| {
+        let path = evidence::there(&at.path, &at.root)?;
+        Some(evidence::There { said: at.said.clone(), path, root: at.root.clone() })
+    });
     Ok(Proof {
         task,
         n: 0,
@@ -190,7 +196,7 @@ mod tests {
             subject: Some("menu".into()),
             role: None,
             size,
-            there: Some(("./out/a.png".into(), "/w".into())),
+            there: Some(msg::There { said: "./out/a.png".into(), path: "./out/a.png".into(), root: "/w".into() }),
         }
     }
 
@@ -230,7 +236,7 @@ mod tests {
         sent.file.read_to_end(&mut bytes).unwrap();
         assert_eq!((sent.proof.task, &sent.from, sent.n, &bytes[..]), (7, &(ONE, job()), 1, &b"abcde"[..]));
         assert_eq!((sent.proof.kind, sent.proof.name.as_str()), (Kind::Screenshot, "a.png"));
-        assert_eq!(sent.proof.there, Some(("out/a.png".into(), "/w".into())));
+        assert_eq!(sent.proof.there.map(|at| at.path).as_deref(), Some("out/a.png"));
         // Its next waits for this one to be written: none queues.
         let next = begins(2, what("screenshot", "b.png", 5));
         assert!(why(proofs.heard(ONE, &next, task)).contains("still being written"));

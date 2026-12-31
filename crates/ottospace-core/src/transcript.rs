@@ -746,6 +746,8 @@ pub struct Item {
     /// The revision it was added at: a later one under the same id is another entry (a watched
     /// file read anew).
     pub born: u64,
+    /// `Transcript::there` as it was added.
+    pub there: Option<u32>,
     pub entry: Entry,
 }
 
@@ -1124,6 +1126,8 @@ pub enum Mood {
 pub struct Transcript {
     items: VecDeque<Item>,
     next: u64,
+    /// Its agent runs on a machine: the number of the newest piece it attached (0: none).
+    pub(crate) there: Option<u32>,
     /// Bumped by every change to an entry's content; kept when a watched file is read anew, so a
     /// replaced file's rows never pass for the old ones (ids start again, revisions do not).
     revision: u64,
@@ -1327,7 +1331,7 @@ impl Transcript {
     fn push(&mut self, entry: Entry) {
         self.bytes += entry.bytes();
         let rev = self.stamp();
-        self.items.push_back(Item { id: self.next, rev, born: rev, entry });
+        self.items.push_back(Item { id: self.next, rev, born: rev, there: self.there, entry });
         self.next += 1;
         self.trim();
     }
@@ -1772,22 +1776,6 @@ impl Transcript {
             self.items.pop_back();
         }
         self.push(Entry::Notice(Notice::Resumed { here, ended }));
-    }
-
-    /// The entries made on a machine, by its moves' rows: `away`, its task is on one now.
-    pub fn away(&self, away: bool) -> std::collections::HashSet<u64> {
-        let moved = |item: &Item| match &item.entry {
-            Entry::Notice(Notice::Move { stage: MoveStage::Moved { .. }, .. }) => Some(true),
-            Entry::Notice(Notice::Move { stage: MoveStage::Back { .. }, .. }) => Some(false),
-            _ => None,
-        };
-        // Before the first move it was at the other end.
-        let mut there = self.items.iter().find_map(moved).map_or(away, |first| !first);
-        let at = |item: &Item| {
-            there = moved(item).unwrap_or(there);
-            there.then_some(item.id)
-        };
-        self.items.iter().filter_map(at).collect()
     }
 
     /// Its task's move, a row: the one that says it is being sent becomes how that went.
@@ -2536,7 +2524,10 @@ mod tests {
             'o' => call(n, Some("gone"), Call::Done),
             _ => Entry::Assistant { text: Text::new("said"), streaming: false },
         };
-        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, entry: entry((n, c)) }).collect()
+        of.chars()
+            .enumerate()
+            .map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, there: None, entry: entry((n, c)) })
+            .collect()
     }
 
     fn grouped(of: &str) -> Vec<(std::ops::Range<usize>, usize)> {
@@ -2572,8 +2563,11 @@ mod tests {
             said,
             used(Read, 4, None),
         ];
-        let items: Vec<Item> =
-            entries.into_iter().enumerate().map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, entry }).collect();
+        let items: Vec<Item> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, there: None, entry })
+            .collect();
         let runs = uses(&items.iter().collect::<Vec<_>>());
         let drawn: Vec<_> = runs
             .iter()
@@ -3682,24 +3676,5 @@ mod tests {
         assert_eq!(By::claude(None), Some(By::Other));
         assert_eq!(Status::named(Some("killed")), Status::Stopped);
         assert_eq!(Status::named(Some("anything")), Status::Other);
-    }
-
-    #[test]
-    fn what_was_said_there_is_told_from_what_was_said_here() {
-        let mut t = Transcript::default();
-        assert!(t.away(true).is_empty());
-        let mut say = |t: &mut Transcript| {
-            t.push(Entry::Assistant { text: Text::new("x"), streaming: false });
-            t.items.back().map(|item| item.id).unwrap_or_default()
-        };
-        let (branch, moved) = (None, |branch| MoveStage::Moved { commits: 0, files: 0, branch });
-        let first = say(&mut t);
-        assert_eq!((t.away(true).contains(&first), t.away(false).contains(&first)), (true, false), "never moved");
-        t.moving("atlas", moved(branch));
-        let second = say(&mut t);
-        t.moving("atlas", MoveStage::Failed { why: "no".into() });
-        let third = say(&mut t);
-        let away = t.away(true);
-        assert_eq!([first, second, third].map(|id| away.contains(&id)), [false, true, true]);
     }
 }

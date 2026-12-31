@@ -78,9 +78,6 @@ pub struct Look {
     parsed: HashMap<u64, ((u64, usize), Rc<Vec<Block>>)>,
     /// The machine's pieces kept here as `parsed` was made, by number.
     pieces: Vec<u32>,
-    /// The piece each reply of a machine's agent shows, by the reply and the path it names: another attached by that
-    /// path later is a later reply's.
-    shown: std::cell::RefCell<HashMap<(u64, String), u32>>,
     /// The user opened the ended agent's stderr (`Drawer::details`).
     details: bool,
     /// Its context dot's list is open: what ottospace added to the agent's run.
@@ -1033,8 +1030,6 @@ impl Workspace {
             let Some(chat) = self.model.chat(subject) else { continue };
             let repo = self.repo_of(subject);
             let task = subject.task();
-            let on = task.and_then(|id| self.model.tasks.get(id)).is_some_and(|task| task.machine.is_some());
-            let away = chat.transcript.away(on);
             let kept = |p: &ottospace_core::evidence::Proof| p.there.is_some().then_some(p.n);
             let pieces: Vec<u32> =
                 task.into_iter().flat_map(|id| self.model.evidence.of(id)).filter_map(kept).collect();
@@ -1042,7 +1037,6 @@ impl Workspace {
             let look = self.drawer.looks.entry(subject.clone()).or_default();
             let ids: HashSet<u64> = chat.transcript.items().map(|item| item.id).collect();
             look.parsed.retain(|id, _| ids.contains(id));
-            look.shown.get_mut().retain(|(id, _), _| ids.contains(id));
             // A piece may be kept, or let go, after the reply that names it was read.
             let changed = look.pieces != pieces;
             look.pieces = pieces;
@@ -1051,7 +1045,7 @@ impl Workspace {
                 let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
                 let made = (item.rev, crate::syntax::built());
-                let away = task.filter(|_| away.contains(&item.id));
+                let away = task.zip(item.there);
                 let again = changed && away.is_some() && text.text().contains("![");
                 if !again && look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
                     continue;
@@ -1059,13 +1053,8 @@ impl Workspace {
                 recoloured |= look.parsed.get(&item.id).is_some_and(|((rev, _), _)| *rev == item.rev);
                 let text = ottospace_core::chat_page::settled(text.text(), *streaming);
                 let blocks = match away {
-                    Some(task) => markdown::parse_away(text, repo.as_deref(), &|raw| {
-                        let mut shown = look.shown.borrow_mut();
-                        let key = (item.id, raw.to_string());
-                        let n = match shown.get(&key) {
-                            Some(n) => *n,
-                            None => *shown.entry(key).or_insert(self.model.evidence.called(task, raw)?.n),
-                        };
+                    Some((task, newest)) => markdown::parse_away(text, repo.as_deref(), &|raw| {
+                        let n = self.model.evidence.called(task, raw, newest)?.n;
                         Some(crate::evidence::kept_copy(&self.model, task, n)?.to_string_lossy().into_owned())
                     }),
                     None => markdown::parse_reply(text, repo.as_deref(), shared.as_deref()),
