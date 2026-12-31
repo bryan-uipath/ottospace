@@ -12462,7 +12462,8 @@ impl Otto {
         self.controls().into_iter().find(|(i, _)| i == id).map(|(_, frame)| frame)
     }
 
-    /// Every labelled control's id and drawn frame `[x, y, w, h]`, from one pass of sneak mode.
+    /// Every labelled control's id and drawn frame `[x, y, w, h]`, from one pass of sneak mode, and a permission
+    /// card's buttons, which have no label.
     fn controls(&self) -> Vec<(String, [f64; 4])> {
         // A client's sneak is refused over the placed box.
         self.aside();
@@ -12479,7 +12480,9 @@ impl Otto {
         self.call(json!({"cmd": "key", "keys": "escape"}));
         let targets = reply["sneak"]["targets"].as_array().expect("targets");
         let frame = |t: &Value| ["x", "y", "w", "h"].map(|key| t["frame"][key].as_f64().unwrap());
-        targets.iter().filter_map(|t| Some((t["source"]["id"].as_str()?.to_string(), frame(t)))).collect()
+        let cards = reply["permission_buttons"].as_object().into_iter().flatten();
+        let labelled = targets.iter().filter_map(|t| Some((t["source"]["id"].as_str()?.to_string(), frame(t))));
+        labelled.chain(cards.map(|(id, at)| (id.clone(), rect(at)))).collect()
     }
 }
 

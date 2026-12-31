@@ -6830,6 +6830,8 @@ impl Workspace {
             "page_stops": self.page_stops(),
             // Test runs only: pages asking to load from this Mac or the local network, and panes with an answer kept.
             "local_access": std::env::var_os("OTTOSPACE_E2E").map(|_| self.local_json()),
+            // Test runs only: where the buttons of permission cards are, which no sneak label says.
+            "permission_buttons": std::env::var_os("OTTOSPACE_E2E").map(|_| self.controls.permissions()),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),

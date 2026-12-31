@@ -167,6 +167,15 @@ impl Controls {
         here.or_else(|| painted.beside.values().find_map(|drawn| drawn.get(id)).map(|(shown, ..)| *shown))
     }
 
+    /// Each button of a permission card drawn, and where (`sneak::permission`).
+    pub fn permissions(&self) -> BTreeMap<String, serde_json::Value> {
+        let drawn = self.drawn_with("applet-").into_iter().chain(self.drawn_with("local-"));
+        drawn
+            .filter(|(id, _)| ottospace_core::sneak::permission(id))
+            .map(|(id, at)| (id, crate::rect(at).into()))
+            .collect()
+    }
+
     /// Each control drawn whose id starts with `prefix`, and where.
     pub fn drawn_with(&self, prefix: &str) -> BTreeMap<String, Bounds<Pixels>> {
         let painted = self.0.borrow();
