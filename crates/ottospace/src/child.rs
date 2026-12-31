@@ -277,7 +277,7 @@ pub fn git_unfiltered(dir: &std::path::Path) -> Option<Command> {
 }
 
 /// `git`, or what runs it, reads each (key, value) as its config's.
-pub fn config_env(command: &mut Command, config: &[(String, String)]) {
+fn config_env(command: &mut Command, config: &[(String, String)]) {
     for (n, (key, value)) in config.iter().enumerate() {
         command.env(format!("GIT_CONFIG_KEY_{n}"), key).env(format!("GIT_CONFIG_VALUE_{n}"), value);
     }
@@ -285,25 +285,63 @@ pub fn config_env(command: &mut Command, config: &[(String, String)]) {
 }
 
 /// The config that turns off each filter of the repository's own (`git_unfiltered`).
-pub fn filters_off(dir: &std::path::Path) -> Option<Vec<(String, String)>> {
+fn filters_off(dir: &std::path::Path) -> Option<Vec<(String, String)>> {
+    let keys = own_keys(dir, r"^filter\.")?;
+    let names: std::collections::BTreeSet<&str> =
+        keys.iter().filter_map(|key| Some(key.strip_prefix("filter.")?.rsplit_once('.')?.0)).collect();
+    let off = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
+    let each = names.iter().flat_map(|name| off.map(|(key, value)| (format!("filter.{name}.{key}"), value.into())));
+    Some(each.collect())
+}
+
+/// The keys like `pattern` the repository's own config sets. None: not every one is known for sure.
+fn own_keys(dir: &std::path::Path, pattern: &str) -> Option<Vec<String>> {
     const MOST: u64 = 64 * 1024;
     let mut config = git_read(dir);
     // Bytes: in a UTF-8 locale a name that is not UTF-8 never matches, and is not listed.
     config.env("LC_ALL", "C");
-    config.args(["config", "--show-scope", "--name-only", "-z", "--get-regexp", r"^filter\."]);
+    config.args(["config", "--show-scope", "--name-only", "-z", "--get-regexp", pattern]);
     let said = run(config, Duration::from_secs(5), MOST).ok()?;
-    // Git fails with nothing said when there is no filter; cut, or a name not UTF-8: unknown.
+    // Git fails with nothing said when there is none; cut, or a name not UTF-8: unknown.
     let none = said.out.is_empty() && said.err.trim().is_empty();
     if !(said.ok || none) || said.out.len() as u64 >= MOST || said.out.contains(char::REPLACEMENT_CHARACTER) {
         return None;
     }
     let words: Vec<&str> = said.out.split('\0').collect();
     let own = words.chunks_exact(2).filter(|pair| matches!(pair[0], "local" | "worktree"));
-    let names: std::collections::BTreeSet<&str> =
-        own.filter_map(|pair| Some(pair[1].strip_prefix("filter.")?.rsplit_once('.')?.0)).collect();
-    let off = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
-    let each = names.iter().flat_map(|name| off.map(|(key, value)| (format!("filter.{name}.{key}"), value.into())));
-    Some(each.collect())
+    Some(own.map(|pair| pair[1].to_string()).collect())
+}
+
+/// The git that `command`, an agent that only reads `dir`, runs: it starts no program the repository's own config
+/// names, and fetches nothing. `Err`: that can't be held to, why.
+pub fn git_only_reads(command: &mut Command, dir: &std::path::Path) -> Result<(), String> {
+    const UNKNOWN: &str = "git can't say which programs its worktree's config names";
+    // Set to nothing, a driver fails the diff: refused, not turned off.
+    let drivers = own_keys(dir, r"^diff\.(external|.*\.(command|textconv))$").ok_or(UNKNOWN)?;
+    if let Some(key) = drivers.first() {
+        return Err(format!("its repository's git config sets {key}, which a diff would run"));
+    }
+    let mut off = filters_off(dir).ok_or(UNKNOWN)?;
+    let own = [
+        ("core.fsmonitor", "false"),
+        ("core.hooksPath", "/dev/null"),
+        ("log.showSignature", "false"),
+        ("gpg.program", "false"),
+        ("gpg.openpgp.program", "false"),
+        ("gpg.x509.program", "false"),
+        ("gpg.ssh.program", "false"),
+    ];
+    off.extend(own.map(|(key, value)| (key.into(), value.into())));
+    config_env(command, &off);
+    command.envs([
+        ("GIT_PAGER", "cat"),
+        ("GIT_OPTIONAL_LOCKS", "0"),
+        ("GIT_NO_LAZY_FETCH", "1"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        // No way to a remote is so named: none is used, nor the ssh or helper its config names.
+        ("GIT_ALLOW_PROTOCOL", "none"),
+    ]);
+    Ok(())
 }
 
 /// A thread of its own that answers jobs with `read`, only the newest of those waiting (a

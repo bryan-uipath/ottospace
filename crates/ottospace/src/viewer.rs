@@ -5891,6 +5891,44 @@ mod tests {
         assert!(crate::child::git_dirty(&top.join("none")), "git could not say");
     }
 
+    /// The git of an agent that only reads: a filter or a signature's program never runs, a diff driver is refused.
+    #[test]
+    fn a_readers_git_runs_no_program_its_repository_names() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("its path");
+        let ran = dir.0.join(".git/ran");
+        let touch = format!("touch '{}'; cat", ran.display());
+        let git = |args: &[&str], reads: bool| {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            if reads {
+                crate::child::git_only_reads(&mut git, &top)?;
+            }
+            Ok::<_, String>(git.status().is_ok_and(|s| s.success()))
+        };
+        fs::write(top.join("a.txt"), "one\n").expect("a file");
+        fs::write(top.join(".gitattributes"), "a.txt filter=own diff=own\n").expect("a file");
+        for args in [&["init", "-q"][..], &["add", "."], &["commit", "-q", "-m", "one"]] {
+            assert_eq!(git(args, false), Ok(true));
+        }
+        for key in ["filter.own.clean", "core.fsmonitor", "gpg.program"] {
+            assert_eq!(git(&["config", key, &touch], false), Ok(true));
+        }
+        fs::write(top.join("a.txt"), "two\n").expect("a file");
+        for args in [&["status"][..], &["diff"], &["log", "--show-signature"]] {
+            assert_eq!(git(args, true), Ok(true), "{args:?}");
+        }
+        assert!(!ran.exists());
+        let remote = top.to_string_lossy();
+        assert_eq!(git(&["ls-remote", &remote], true), Ok(false), "nothing is fetched");
+        for key in ["diff.external", "diff.own.textconv", "diff.own.command"] {
+            assert_eq!(git(&["config", key, &touch], false), Ok(true));
+            assert!(git(&["diff"], true).unwrap_err().contains(key));
+            assert_eq!(git(&["config", "--unset", key], false), Ok(true));
+        }
+    }
+
     /// A function moved to another file, its first line edited: each file's diff says where the other half
     /// is, and an edited line has what it was over it.
     #[test]
