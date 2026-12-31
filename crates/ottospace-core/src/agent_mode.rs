@@ -138,6 +138,12 @@ pub enum AppUse {
 }
 
 impl AppUse {
+    /// Its row shows a picture: a look's, or what it left there.
+    pub fn pictured(self) -> bool {
+        use AppUse::{Click, Key, Look, Press, Read, Set, Type};
+        matches!(self, Look | Read | Press | Set | Click | Type | Key)
+    }
+
     pub fn verb(self) -> &'static str {
         match self {
             AppUse::Read => "read",

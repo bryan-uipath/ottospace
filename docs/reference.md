@@ -493,7 +493,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    `input_image`s): Taloplex keeps a copy, the file is only read. Each is kept privately in
    `~/.ottospace/images` while a message or the box holds it (from the new-task box: until its
    task is done), then removed; copies from session files go at the next start too. A picture an agent took of a pane (`app_look`),
-   and what its read, press or fill left in an app (for you alone; none with `capture.keep_images` off),
+   and what its read, press or fill left in an app, or its read, click, typing or key in a web page (for you alone; none with `capture.keep_images` off),
    shows small under its row, and is kept there the same way: the newest 20 of a conversation, also after
    the pane is Off. Stop sits in the header, in
    Done's place: it, or Esc, ends the turn and the session goes on. No turn, no Stop. Once the agent
@@ -998,6 +998,10 @@ picture of the window as it was (none of a refused one, or without Screen Record
 one right before it (`before`) and one right after (`picture`), the control and where it was, and the text put there.
 Under the Curtain, or with Taloplex filling the display, nothing is pressed or filled unless the one before is kept.
 
+- **See it**: **What it did** in the task's menu (a right click on its row, or ⋯ in its conversation), once there is
+  a step. A pane lists the steps; ← and → (or ↑ ↓) go through them, each act's window before and after with the
+  control outlined, each refusal's reason. **Acts** leaves out the reads. A step under the Curtain, or behind Taloplex
+  filling the display, says so. A click on a picture shows it big. Only you can open it. Needs the web build.
 - **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture, and an act's outcome, may come in a second line of the
   same `at`), and the pictures, readable by your
   account alone. A window that did not change has one picture for all its steps.
@@ -2210,7 +2214,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 | `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. P4 and lower run slower then even if they are the only ones. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed; Run slower in a task's menu slows one until you undo it (design: docs/ai/full-speed.md) |
 | `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click), what may finish it (⌃Space), its other uses in the file and what is wrong in it (F8), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
-| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md) |
+| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent, or the queue does (`release: auto`); reviews and landing don't run yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `desktop_act` | Experimental | off | Agents act on your apps' windows: With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window while you see it, and a frame in the task's colour round it until a minute after its last use. Only what shows uncovered (the Curtain does not count, nor Taloplex's window while it fills the display: there only once a picture from before the act is kept for you), never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `config_ts` | Experimental | off | Your own commands and sections (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands and sections, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone. Skills, a section that comes with Taloplex, needs no flag (design: docs/ai/config-ts/plan.md) |
@@ -2533,17 +2537,19 @@ lines of the file. Edit in its header, or ⌃G, shows the file's text, and Previ
 
 A queue's card lists the work packets that wait there, the next to go first. **Add work** writes one (↵ keeps it and
 starts the next, Esc ends); Next puts one before the others; × drops it. Each step is written to the factory's log in
-`~/.ottospace/factory-runs` before it shows, so the work is there after a restart. Only you change it; an agent says only what became of the packet it was sent, a routine only what it found.
+`~/.ottospace/factory-runs` before it shows, so the work is there after a restart. Only you change it, but that an agent says what became of the packet it was sent, a routine what it found, and a queue with `release: auto` sends its next.
 
 While the factory is on, what its routines find goes to their queue by itself: a run, by its schedule or your ▶ in Routines, hands over
 a list when it knows, one packet for each cause, however many tests show it. What is there already, or you dropped, is left out, as is
 what is over `open_items`. A packet says which routine found it (amber: that one reads what others wrote, `trust: external`); its hover, the evidence. The routine's card says what its last run found.
 
-**Turn on**, top left, lets the factory's agents work; asked first: it names those that run without permission prompts, and what changed since it was last on. Then ▶ on a
+**Turn on**, top left, lets the factory's agents work; asked first: it names those that run without permission prompts, which queues send by themselves and how many a day, and what changed since it was last on. Then ▶ on a
 packet sends it to the agent after its queue, in a new worktree of the repository; its hover says why one can't start (off,
 the file's limits). The agent's station lights, and its card lists what it works on: click one for its conversation, Stop puts
 it back in its queue. Done, it goes on to the next station with what its agent said and its pull request; **Done** there
 takes it out. A packet the agent could not do is back in its queue, with why. **Turn off** starts no more; what runs goes on.
+With `release: auto` on its queue packets go by themselves, within `runs_at_once` and `runs_per_day`, and one not done goes again up to its agent's `attempts`. These
+wait for your ▶, in amber with why: what a `trust: external` routine found, one that was stopped, one out of attempts, and all after three failures in a row.
 Change the file or one of its agents, and nothing starts until you turn it on again. Reviewers and landing do not run yet.
 
 Where work waits, a station grows a layer for each item, and has none without (twelve at most; its name has the count): amber waits for you, cyan is
@@ -2696,7 +2702,7 @@ section("Notes", {
 
 `icon` is `book`, `clock`, `folder`, `list`, `robot` or `web`. The file gives rows and Taloplex draws them: a row has a `title`, and if you like a
 `detail` at its end, a `hover`, `icon: "link"`, a `tone` (`dim` or `error`) and `open`, the full path of a file that a click or ↵ opens in the viewer (⇧: below).
-`key` tells apart two rows of one title from one read to the next, as two repositories' headings. One with `rows` is a heading over them, which folds; one in a heading is a name over its rows, and no deeper. At most 8 sections, 2,000 rows.
+`key` tells apart two rows of one title from one read to the next, as two repositories' headings. `runners` (names of `runners.list()`) draws those agents' icons at its end. One with `rows` is a heading over them, which folds; headings go three deep, `folded: true` starts one closed. In another heading its `detail` stands in place of its count; a top one shows its name and count alone. At most 8 sections, 2,000 rows.
 
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
 most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why; another workspace's open
@@ -3495,7 +3501,7 @@ first brainstorm:
 [sessions-seamless.md](ai/sessions-seamless.md): one conversation wherever it runs: one identity, terminal ↔ Taloplex, one writer at a time, what cannot carry across. Design note, not built.
 [session-send.md](ai/session-send.md): an agent drafts a message to another task or session, the person sends it from its row in the conversation, to tasks Taloplex runs only (Copy for the rest); fenced as another agent's, drawn as its own message in both transcripts. Built.
 
-[factories.md](ai/factories.md): files that connect routines, agents, queues and gates, and the runs the user starts.
+[factories.md](ai/factories.md): files that connect routines, agents, queues and gates, and the runs the user or a queue starts.
 
 [routines.md](ai/routines.md): routines and agents from ottobot, in stages, toward Taloplex subsuming it.
 

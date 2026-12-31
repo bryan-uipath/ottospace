@@ -3996,7 +3996,10 @@ const MAKERS: &[Make] = &[
             15 => {
                 let row =
                     |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
-                let under = vec![row(g, None), row(g, None)];
+                let deep = vec![row(g, None)];
+                let mut within = row(g, Some(deep));
+                within.folded = g.rng.coin();
+                let under = vec![within, row(g, None)];
                 let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };
                 Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, said }
             }
@@ -4111,6 +4114,7 @@ const MAKERS: &[Make] = &[
             crate::agent_mode::Level::Act,
         ]),
     },
+    |g| Action::AuditsRead { there: (0..g.rng.below(4)).map(|n| format!("{n}-0")).collect() },
     |g| Action::WindowUsed {
         task: g.task(),
         window: g.window_id(),
@@ -4433,8 +4437,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
-        page: match g.rng.below(4) {
+        page: match g.rng.below(5) {
             0 => crate::model::web::Page::Report { task: g.task() },
+            3 => crate::model::web::Page::Steps { task: g.task() },
             1 => crate::model::web::Page::Desktop { host: g.host_id() },
             2 => crate::model::web::Page::Sealed { path: "/w/1-0.sealed.html".into() },
             _ => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },

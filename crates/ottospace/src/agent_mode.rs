@@ -201,7 +201,7 @@ pub(crate) struct Looks {
     next_ticket: u64,
     /// When an app was last used: no two rows share a time (`used_at`), so a picture finds its own.
     used: u64,
-    /// The last picture shown of each window to each task's user, hashed.
+    /// The last picture shown of each window or page to each task's user, hashed.
     pictured: HashMap<(ReadOf, TaskId), (u64, Pasted)>,
 }
 
@@ -602,7 +602,7 @@ impl Workspace {
         match (what, web) {
             (AppUse::Read, false) => self.serve_read(pane, (task, pass), (limits, pick), at, reply, window, cx),
             (AppUse::Look, false) => self.serve_look(pane, (task, pass), at, reply, window, cx),
-            (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), (limits, pick), reply, cx),
+            (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), (limits, pick), at, reply, window, cx),
             (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), at, reply, window, cx),
             // An act comes by `serve_web_act`.
             _ => drop(reply.send(control::error("not a read"))),
@@ -672,7 +672,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let at = now_ms();
+        let at = self.looks.used_at();
         let caller = self.caller(pass.as_ref());
         let reach = self.pane_reach(pane);
         let access =
@@ -703,6 +703,11 @@ impl Workspace {
                 Err(undone) => control::error(&undone.why),
             };
             let _ = reply.send(answer);
+            if ok && tells.what.pictured() {
+                // Beside the ghost cursor, which the page may keep waiting: a later act's result is not this one's.
+                let of = this.clone();
+                cx.spawn(async move |cx| picture_page(&of, cx, (task, pane, at), true).await).detach();
+            }
             // After the reply: a box asked for its ghost cursor delays no act.
             ghost(&this, cx, pane, (task, pass.as_ref()), tells, sent, ok).await;
         })
@@ -1502,7 +1507,9 @@ impl Workspace {
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
         (limits, pick): ((Option<usize>, Option<usize>), Pick),
+        at: u64,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let (pick, (depth, nodes)) = picked(pick, limits);
@@ -1513,19 +1520,26 @@ impl Workspace {
             ..defaults
         };
         // The page's place in ottospace's window, as an app read gives its window's.
-        let window = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
-        let window = Frame::new(window[0].into(), window[1].into(), window[2].into(), window[3].into());
-        cx.spawn(async move |this, cx| {
+        let area = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
+        let area = Frame::new(area[0].into(), area[1].into(), area[2].into(), area[3].into());
+        cx.spawn_in(window, async move |this, cx| {
             let started = std::time::Instant::now();
             let read = web_read(&this, cx, pane, (task, pass.as_ref()), limits, None).await;
             let millis = started.elapsed().as_secs_f64() * 1000.;
             let seeing = this.update(cx, |this, _| this.still_answers(pane, (task, pass.as_ref()))).unwrap_or(false);
             let answer = match read {
-                _ if !seeing => control::error("agent mode went off on this pane while it was read"),
-                Err(why) => control::error(&why),
-                Ok((tree, url)) => read_answer(pane, Some(task), (window, millis, tree), url, pick),
+                _ if !seeing => Err("agent mode went off on this pane while it was read".to_string()),
+                Err(why) => Err(why),
+                Ok((tree, url)) => {
+                    let head = serde_json::json!({ "ok": true, "pane": pane });
+                    answered(head, Some(task), (area, millis, tree), url, pick)
+                }
             };
-            let _ = reply.send(answer);
+            let served = answer.is_ok();
+            let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
+            if served {
+                picture_page(&this, cx, (task, pane, at), false).await;
+            }
         })
         .detach();
     }
@@ -1563,14 +1577,24 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let params = serde_json::json!({ "format": "png" });
         if let Some(why) = self.crashed(pane).or_else(|| self.on_file(pane)) {
             return drop(reply.send(control::error(&why)));
         }
-        let Some(answer) = self.web.devtools(pane, "Page.captureScreenshot", params) else {
+        let Some(make) = self.page_shot(pane) else {
             return drop(reply.send(control::error("no page open in this pane: it opens once on show")));
         };
-        let make = move || {
+        self.keep_look(pane, (task, pass), Some(at), make, reply, window, cx);
+    }
+
+    /// Pane `pane`'s page asked for its picture; what waits for it, off this thread. None: no page open
+    /// there, or a local file still shows.
+    fn page_shot(&mut self, pane: PaneId) -> Option<impl FnOnce() -> Result<Vec<u8>, &'static str> + Send + use<>> {
+        if self.web.on_file(pane) {
+            return None;
+        }
+        let params = serde_json::json!({ "format": "png" });
+        let answer = self.web.devtools(pane, "Page.captureScreenshot", params)?;
+        Some(move || {
             #[derive(serde::Deserialize)]
             struct Shot {
                 data: String,
@@ -1592,8 +1616,7 @@ impl Workspace {
             let mut out = std::io::Cursor::new(Vec::new());
             small.write_to(&mut out, image::ImageFormat::Png).map_err(|_| "the picture could not be made")?;
             Ok(out.into_inner())
-        };
-        self.keep_look(pane, (task, pass), Some(at), make, reply, window, cx);
+        })
     }
 
     /// A look's picture, made by `make` off the UI thread, written 0600 in the look folder of this
@@ -1717,7 +1740,8 @@ impl Workspace {
                 let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
                 let at = this.window_used(task, of, step, window, cx);
                 if let Ok(png) = &answer {
-                    this.audit(task, (id, AppUse::Look, at), name, None, Some(Ok(png.clone())), cx);
+                    let behind = this.window_behind(id, window);
+                    this.audit(task, (id, AppUse::Look, at, behind), name, None, Some(Ok(png.clone())), cx);
                 }
                 let text = match &answer {
                     Ok(_) => {
@@ -1915,6 +1939,31 @@ async fn show_look(
     });
     // Not taken (refused, its row gone, the window closed): its file goes.
     let _ = this.update(cx, |this, cx| this.drop_images(&[image], cx));
+}
+
+/// `Workspace::picture_use` of a web pane's page: what a task's read, click, typing or key left there.
+async fn picture_page(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncWindowContext,
+    (task, pane, at): (TaskId, PaneId, u64),
+    acted: bool,
+) {
+    if !this.read_with(cx, |this, _| this.pictures_for(task)).unwrap_or(false) {
+        return;
+    }
+    if acted {
+        cx.background_executor().timer(crate::audit::SETTLES).await;
+    }
+    let make = this.update(cx, |this, _| {
+        let may = this.still_sees(pane) && this.pictures_for(task);
+        may.then(|| this.page_shot(pane)).flatten()
+    });
+    let Some(make) = make.ok().flatten() else { return };
+    let Ok(png) = cx.background_executor().spawn(async move { make() }).await else { return };
+    // Turned off, or gone to a local file, while it was pictured: none.
+    if this.read_with(cx, |this, _| this.still_sees(pane) && !this.web.on_file(pane)).unwrap_or(false) {
+        show_use(this, cx, (task, pane, at), ReadOf::Pane(pane), png).await;
+    }
 }
 
 /// Removes the pictures in `folder` numbered `LOOKS_KEPT` or more before `latest`.

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::edit::Field;
-use crate::factories::{Factory, Kind};
+use crate::factories::{Factory, Kind, Station};
 use crate::factory_city::Step;
 use crate::later::Starts;
 use crate::marks::MarkInput;
@@ -23,6 +23,9 @@ pub const MAX_TITLE: usize = 200;
 pub const MAX_KEY: usize = 200;
 pub const MAX_ABOUT: usize = 4000;
 pub const MAX_FOUND: usize = 50;
+
+/// So many tries in a row that were not done: nothing goes by itself until the user sends one, or turns it on again.
+pub const MOST_FAILS: u32 = 3;
 
 pub const USERS_ALONE: &str = "only the user changes a factory's work";
 
@@ -98,13 +101,16 @@ pub enum Event {
     /// The user lets its agents work, as its file and they are now (`factory_run`).
     On(Prints),
     Off,
-    /// The user sent it to agent `station`: try number `attempt`, from 1. `who` runs it, told `asked`.
+    /// It was sent to agent `station`: try number `attempt`, from 1. `who` runs it, told `asked`.
     Started {
         packet: PacketId,
         station: String,
         attempt: u32,
         who: String,
         asked: String,
+        /// Its queue released it (`release: auto`), not the user.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auto: bool,
     },
     /// That try is over. `Done`: on to `to`, or through if there is none; else back to its queue.
     Ended {
@@ -141,6 +147,9 @@ pub enum How {
 pub struct Prints {
     pub file: String,
     pub agents: BTreeMap<String, Starts>,
+    /// The ways that go by themselves (`Factory::releases`), as the question said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto: Vec<String>,
 }
 
 /// A packet's try under way.
@@ -162,6 +171,8 @@ pub struct Packet {
     pub run: Option<Run>,
     /// How many times an agent was sent it.
     pub attempts: u32,
+    /// The same by agent station.
+    pub runs: BTreeMap<String, Runs>,
     /// How the last try ended, and in which words.
     pub last: Option<(How, String)>,
     pub pr: Option<String>,
@@ -169,9 +180,19 @@ pub struct Packet {
     pub found: Option<Origin>,
 }
 
+/// A packet's tries at one agent station.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Runs {
+    /// Since one was last done there.
+    pub tries: u32,
+    pub done: u32,
+}
+
 /// Where a packet came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
+    /// When it was found.
+    pub at: u64,
     pub from: String,
     pub external: bool,
     pub key: String,
@@ -194,6 +215,7 @@ impl Packet {
             finished: false,
             run: None,
             attempts: 0,
+            runs: BTreeMap::new(),
             last: None,
             pr: None,
             found,
@@ -213,6 +235,8 @@ pub struct State {
     pub on: Option<Prints>,
     /// When each try started.
     pub starts: Vec<u64>,
+    /// The last tries in a row not done, since it was turned on or the user sent one.
+    pub fails: u32,
     /// What each routine station's last run handed over.
     pub found: BTreeMap<String, Found>,
     /// The last entry's number.
@@ -288,7 +312,7 @@ impl State {
             Event::Found { from, to, external, packets, known, over, failed, said } => {
                 for one in packets {
                     let (key, about) = (one.key.clone(), one.about.clone());
-                    let origin = Origin { from: from.clone(), external: *external, key, about };
+                    let origin = Origin { at: entry.at, from: from.clone(), external: *external, key, about };
                     let id = self.packets.len() as PacketId + 1;
                     self.packets.insert(id, Packet::new(id, to, &one.title, Some(origin)));
                 }
@@ -300,24 +324,36 @@ impl State {
             Event::Rejected { packet } => {
                 self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.rejected = true;
             }
-            Event::On(prints) => self.on = Some(prints.clone()),
+            Event::On(prints) => (self.on, self.fails) = (Some(prints.clone()), 0),
             Event::Off => self.on = None,
-            Event::Started { packet, station, attempt, .. } => {
+            Event::Started { packet, station, attempt, auto, .. } => {
                 let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
                 if it.run.is_some() || !it.open() || *attempt != it.attempts + 1 {
                     return Err(format!("entry {}: packet {packet} cannot start", entry.n));
                 }
                 (it.run, it.attempts) = (Some(Run { station: station.clone(), since: entry.at }), *attempt);
+                it.runs.entry(station.clone()).or_default().tries += 1;
                 self.starts.push(entry.at);
+                if !auto {
+                    self.fails = 0;
+                }
             }
             Event::Ended { packet, how, said, pr, to, .. } => {
                 let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
-                if it.run.take().is_none() {
+                let Some(run) = it.run.take() else {
                     return Err(format!("entry {}: packet {packet} was not at work", entry.n));
-                }
+                };
                 it.last = Some((*how, said.clone()));
                 it.pr = pr.clone().or(it.pr.take());
+                // Enough in a row stay so until the user acts, whatever ends well after.
+                match how {
+                    How::Done if self.fails < MOST_FAILS => self.fails = 0,
+                    How::Done => {}
+                    _ => self.fails += 1,
+                }
                 if *how == How::Done {
+                    let runs = it.runs.entry(run.station).or_default();
+                    *runs = Runs { tries: 0, done: runs.done + 1 };
                     match to {
                         Some(to) => it.station = to.clone(),
                         None => it.finished = true,
@@ -330,6 +366,11 @@ impl State {
         }
         self.last = entry.n;
         Ok(())
+    }
+
+    /// The last entry's number.
+    pub(crate) fn last_entry(&self) -> u64 {
+        self.last
     }
 
     /// The last packet's number: the next has the one after.
@@ -353,6 +394,33 @@ impl State {
         let mut here: Vec<&Packet> = open.filter(|packet| shows(factory, station, &packet.station)).collect();
         here.sort_by_key(|packet| (!packet.urgent, packet.id));
         here
+    }
+
+    /// Why `packet` waits for the user in a queue of `factory` that releases by itself. None: it goes in its turn.
+    pub fn holds(&self, factory: &Factory, queue: &Station, packet: &Packet) -> Option<String> {
+        // Shown here alone, so that it is in sight (`queued`): it may have been past this queue.
+        if packet.station != queue.id {
+            return Some("Its station left the file: you send it".into());
+        }
+        let to = match factory.way(queue) {
+            Ok(to) => to,
+            Err(why) => return Some(format!("Can't go: {why}")),
+        };
+        let runs = packet.runs.get(&to.id).copied().unwrap_or_default();
+        // Unsaid: one try, never the same again by itself.
+        let most = to.agent().and_then(|agent| agent.attempts).unwrap_or(1);
+        let rounds = to.agent().and_then(|agent| agent.rounds);
+        // Sent once by the user, their yes holds for its next tries.
+        let outside = packet.attempts == 0 && packet.found.as_ref().is_some_and(|found| found.external);
+        let why = match packet.last {
+            _ if outside => Some("It read what others wrote: you send it"),
+            Some((How::Stopped, _)) => Some("It was stopped: you send it again"),
+            Some((How::Failed, _)) if runs.tries >= most => Some("Out of attempts: you send it again"),
+            _ if rounds.is_some_and(|most| runs.done >= most) => Some("Out of rounds: you send it again"),
+            _ if self.fails >= MOST_FAILS => Some("Three tries in a row failed: send one to go on"),
+            _ => None,
+        };
+        why.map(String::from)
     }
 
     /// The packets the agent of `station` was sent, as `queued` places them.
@@ -383,6 +451,10 @@ impl Model {
         let (file, at) = (factory.file.clone(), self.now);
         let event = match step {
             Step::Urgent { packet, on } => Some(Event::Urgent { packet: *packet, on: *on }),
+            // Its queue sent it as the user said no: stopped, and theirs again.
+            Step::Reject { packet } if log.packet(*packet).is_some_and(|packet| packet.run.is_some()) => {
+                self.factory_run_event(factory, log, &Step::Stop(*packet))
+            }
             Step::Reject { packet } => Some(Event::Rejected { packet: *packet }),
             Step::Power(true) => {
                 self.factory_ask_on(pane);
@@ -393,7 +465,7 @@ impl Model {
                 None
             }
             Step::Write(station) => {
-                let queue = |s: &&crate::factories::Station| s.id == *station && matches!(s.kind, Kind::Queue { .. });
+                let queue = |s: &&Station| s.id == *station && matches!(s.kind, Kind::Queue { .. });
                 if factory.stations.iter().any(|s| queue(&s)) {
                     self.focus(pane, effects);
                     self.packet_write(pane, station.clone());
@@ -488,7 +560,7 @@ mod tests {
     }
 
     fn factory(queues: &[&str]) -> Factory {
-        let queue = |id: &&str| crate::factories::Station {
+        let queue = |id: &&str| Station {
             id: id.to_string(),
             kind: Kind::Queue { auto: false },
             to: Vec::new(),
@@ -567,7 +639,7 @@ mod tests {
         m.update(logged.sent_by(Origin::System));
         assert!(m.field().is_some_and(|(_, text)| text.text().is_empty()), "the next is typed at once");
         let factory = m.factories.listed[0].clone();
-        assert!(waiting(&m) == 1 && m.factory_work(&factory).held(0).yours);
+        assert!(waiting(&m) == 1 && m.factory_work(&factory).held(0).yours == 1);
         assert!(!serde_json::to_string(&m).unwrap().contains("Made up"));
         assert_eq!(asked(&m.update(Action::MarkSubmit)), None, "an empty one ends it");
         assert!(m.mark_input.is_none());

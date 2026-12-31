@@ -14534,7 +14534,7 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     let listed = otto.user_key("cmd-alt-right");
     assert_eq!((listed["row_menu"]["rail_tools"].as_bool(), &listed["row_menu"]["selected"]), (Some(true), &json!(0)));
     let opened = otto.user_key("enter");
-    assert_eq!((&opened["row_menu"], &opened["focus"]), (&Value::Null, &json!({"list": 1})), "{}", opened["focus"]);
+    assert_eq!((&opened["row_menu"], &opened["focus"]), (&Value::Null, &json!({"list": 2})), "{}", opened["focus"]);
     assert_eq!(opened["state"]["sidebar"], json!({"own": 0}));
     drop(otto);
 
@@ -27405,6 +27405,59 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     assert_eq!(files.filter(|f| f.path().extension().is_some_and(|e| e == "png")).count(), 1);
 }
 
+/// "What it did" in a task's menu opens its audit's page in a pane; gone from disk, the pane says so and stays.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_menu_opens_what_its_agent_did() {
+    let home = user_folder("what-it-did", r#"{"repos": []}"#);
+    // A task not started: its audit's name ends in 0. A time to come is never too old.
+    let audit = home.join("audit/1-0");
+    std::fs::create_dir_all(&audit).unwrap();
+    let step = |at: u64| json!({"at": at, "window": 1, "app": "Notes", "what": "read", "picture": "a.png"});
+    let steps = format!("{}\n{}\n", step(4102444800000), step(4102444801000));
+    std::fs::write(audit.join("steps.jsonl"), steps).unwrap();
+    std::fs::write(audit.join("a.png"), b"made up").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "desktop_apps")];
+    let otto = Otto::launch_with("what-it-did", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "slides"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = otto.wait_for("its row", |o| o.control_opt("task:1"));
+    // Offered once the audits are read, as the app starts.
+    let item = otto.wait_for("What it did", |o| {
+        let menu = o.drawn()["row_menu"]["items"].as_array().cloned().unwrap_or_default();
+        if menu.is_empty() {
+            let p = at(row, 0.3, 0.5);
+            for action in ["down", "up"] {
+                o.call(
+                    json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}),
+                );
+            }
+        }
+        let item = menu.iter().find(|i| i["label"] == "What it did")?;
+        rect_opt(&item["rect"])
+    });
+    otto.user_click(at(item, 0.5, 0.5));
+    let pane = otto.wait_for("its pane", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array()?.clone();
+        panes.into_iter().find(|p| p["kind"]["page"] == json!({"source": "steps", "task": 1}))
+    });
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["state"]["focused"], pane["id"], "its keys step it");
+    assert!(!state.to_string().contains("a.png"), "no step in the state");
+    assert!(state["state"]["audits"].is_null(), "nor its folder");
+    // The page has both, each a control; → is on the last one, so it goes nowhere.
+    otto.wait_for("its rows", |o| {
+        o.control_opt("steps:row-4102444800000").and(o.control_opt("steps:row-4102444801000"))
+    });
+    otto.wait_for("its next", |o| o.control_opt("steps:next"));
+    otto.call(json!({"cmd": "key", "keys": "right", "as": "user"}));
+    otto.wait_for("the last step", |o| o.control_opt("steps:next").is_none().then_some(()));
+    otto.user_click(at(otto.control("steps:prev"), 0.5, 0.5));
+    otto.wait_for("the first again", |o| o.control_opt("steps:next"));
+    assert!(state["page_stops"].as_array().is_none_or(Vec::is_empty), "{}", state["page_stops"]);
+}
+
 /// Behind the Curtain, or ottospace filling the display, a granted app's window is read, and ottospace's window is
 /// a hair clear while the agent works, so macOS does not stop what it covers; else at 1.
 #[test]
@@ -28874,7 +28927,7 @@ fn page_server_seen(body: impl Into<String>) -> (u16, std::sync::Arc<std::sync::
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
     const PAGE: &str = "<body style='margin:0'>\
-        <button style='position:absolute;left:100px;top:120px;width:200px;height:60px'>Press me</button>\
+        <button onclick='this.append(1)' style='position:absolute;left:100px;top:120px;width:200px;height:60px'>Press me</button>\
         <input aria-label='Vanishing' oninput='this.remove()' style='position:absolute;left:100px;top:240px'>\
         </body>";
     let (port, seen) = page_server_seen(PAGE);
@@ -28938,6 +28991,13 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         let reads = otto.wait_for("the read's cursor", |o| Some(ghost(o)).filter(|g| !g.is_null()));
         assert_eq!((&reads["to"], &reads["target"]), (&json!("corner"), &Value::Null), "{reads}");
         let read = otto.wait_for("the reads' rows", |o| use_rows(o).filter(|n| *n > 0).map(Some));
+        // What a read and an act left there is pictured for the user, on its own row.
+        let pictures = |o: &Otto| {
+            let state = o.call(json!({"cmd": "state"}));
+            let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].as_array().cloned();
+            entries.iter().flatten().filter(|e| e["kind"] == "notice" && e["images_read"] == 1).count()
+        };
+        otto.wait_for("the read's picture", |o| (pictures(o) > 0).then_some(()));
         // The click: the cursor ends on the button's middle, ringing the box the page drew.
         let clicked = otto.raw(
             &json!({"cmd": "web_click", "pane": page, "ref": button, "status": "Pressing it", "pass": pass})
@@ -28976,14 +29036,13 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         // The click and the typing joined the last read's row (`transcript::uses`).
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(use_rows(&otto), read, "one row for a run of uses");
+        // The field went as it was typed into: a new picture.
+        otto.wait_for("the typing's picture", |o| (pictures(o) > 1).then_some(()));
+        let before = pictures(&otto);
         // A look's picture is on that row too, read and drawn.
         let looked = otto.raw(&json!({"cmd": "app_look", "pane": page, "pass": pass}).to_string());
         assert_eq!(looked["ok"], true, "{looked}");
-        otto.wait_for("the look's picture", |o| {
-            let state = o.call(json!({"cmd": "state"}));
-            let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].as_array()?.clone();
-            entries.iter().any(|entry| entry["kind"] == "notice" && entry["images_read"] == 1).then_some(())
-        });
+        otto.wait_for("the look's picture", |o| (pictures(o) > before).then_some(()));
         assert_eq!(use_rows(&otto), read, "the look joined it");
         // A list's status is said with a step of the whole page too.
         otto.wait_for("the cursor gone", |o| ghost(o).is_null().then_some(()));
@@ -28993,6 +29052,16 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         assert_eq!(listed["ok"], true, "{listed}");
         let said = otto.wait_for("the list's cursor", |o| Some(ghost(o)).filter(|g| !g.is_null()));
         assert_eq!(said["status"], true, "{said}");
+        // Each click of a list changes the page: one picture all the same, of the last.
+        std::thread::sleep(Duration::from_millis(700));
+        let before = pictures(&otto);
+        let click = json!({"do": "click", "target": {"ref": button}});
+        let list = json!({"cmd": "web_steps", "pane": page, "steps": [click, click, click], "pass": pass});
+        let listed = otto.raw(&list.to_string());
+        assert_eq!((&listed["ok"], &listed["failed"]), (&json!(true), &Value::Null), "{listed}");
+        otto.wait_for("the list's picture", |o| (pictures(o) > before).then_some(()));
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(pictures(&otto), before + 1, "one a list");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -41262,7 +41331,7 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn list_mode_keeps_its_selected_row_in_view_past_headings() {
-    // 40 made-up skills under Global and two runners' names: more than the list shows.
+    // 40 made-up skills under Global and its two headings: more than the list shows.
     let home = support::temp("ottospace-e2e-reveal");
     for (folder, n) in [(".agents/skills", 0..20), (".claude/skills", 20..40)] {
         for i in n {
@@ -41280,19 +41349,19 @@ fn list_mode_keeps_its_selected_row_in_view_past_headings() {
     otto.wait_for("40 skills", |o| (skills(&o.drawn())?.len() == 40).then_some(()));
     let (track, _, _) = otto.wait_for("the list overflows", |o| scrollbar(&o.drawn(), "own-section"));
     otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
-    // The selected skill (list row 0 is Global's heading) wholly inside the list: its scrollbar's
+    // The selected row (0 is Global's heading, 1 the one in it) wholly inside the list: its scrollbar's
     // track, 1 point in from the list's edges.
     let shown = |o: &Otto, want: u64| {
         let reply = o.drawn();
         let at = reply["state"]["list"].as_u64().filter(|at| *at == want)?;
-        let row = rect(&skills(&reply)?[at as usize - 1]["row"]);
+        let row = rect(&reply["config_ts"]["sections"][0]["rows"][at as usize]["row"]);
         (row[1] >= track[1] - 1.5 && row[1] + row[3] <= track[1] + track[3] + 1.5).then_some(())
     };
-    otto.wait_for("the first skill", |o| shown(o, 1));
+    otto.wait_for("the first skill", |o| shown(o, 2));
     // Vim's motions, each row scrolled into view: `G` the last, `gg` the first (Global's heading),
     // `⌃d` half a page down, `⌃u` back up; none wraps.
     otto.call(json!({"cmd": "key", "keys": "shift-g"}));
-    otto.wait_for("G: the last skill", |o| shown(o, 40));
+    otto.wait_for("G: the last skill", |o| shown(o, 42));
     otto.call(json!({"cmd": "key", "keys": "g g"}));
     // The heading on show: the list at its top, no fade there.
     let top = |o: &Otto| {
@@ -41306,23 +41375,23 @@ fn list_mode_keeps_its_selected_row_in_view_past_headings() {
     otto.call(json!({"cmd": "key", "keys": "ctrl-u ctrl-u"}));
     otto.wait_for("⌃u: back to the top", |o| (o.drawn()["state"]["list"] == 0).then_some(()));
     otto.call(json!({"cmd": "key", "keys": "j"}));
-    otto.wait_for("the first skill", |o| shown(o, 1));
+    otto.wait_for("the heading in it", |o| shown(o, 1));
     // A count: `5j` five rows down. A `g` left waiting as list mode ends is dropped: `j` moves.
     otto.call(json!({"cmd": "key", "keys": "5 j"}));
     otto.wait_for("5j", |o| shown(o, 6));
     otto.call(json!({"cmd": "key", "keys": "g cmd-ctrl-e cmd-ctrl-e j"}));
-    otto.wait_for("j after a dropped g", |o| shown(o, 2));
+    otto.wait_for("j after a dropped g", |o| shown(o, 3));
     otto.call(json!({"cmd": "key", "keys": "k"}));
-    otto.wait_for("the first skill", |o| shown(o, 1));
+    otto.wait_for("the first skill", |o| shown(o, 2));
 
     // Down past the bottom, then back up past the top: each step's row scrolled into view.
-    for want in 2..=40 {
+    for want in 3..=42 {
         otto.call(json!({"cmd": "key", "keys": "j"}));
-        otto.wait_for(&format!("skill {want} shown"), |o| shown(o, want));
+        otto.wait_for(&format!("row {want} shown"), |o| shown(o, want));
     }
-    for want in (1..40).rev() {
+    for want in (1..42).rev() {
         otto.call(json!({"cmd": "key", "keys": "k"}));
-        otto.wait_for(&format!("skill {want} shown"), |o| shown(o, want));
+        otto.wait_for(&format!("row {want} shown"), |o| shown(o, want));
     }
 }
 
@@ -41413,7 +41482,7 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
         (rects && rows.iter().map(line).eq(want.iter().map(|line| line.to_string()))).then_some(rows)
     };
     // Agents, Claude (the link to the shared one, its own), Codex, the plugin's.
-    let global = ["heading 5", "name 1", "row", "name 2", "row", "row", "name 1", "row", "name 1", "row"];
+    let global = ["heading 5", "heading 1", "row", "heading 2", "row", "row", "heading 1", "row", "heading 1", "row"];
     let rows = otto.wait_for("five skills drawn", |o| drawn(o, &global));
     let tops: Vec<f64> = rows.iter().filter(|r| r["kind"] == "row").map(|r| rect(&r["row"])[1]).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
@@ -41421,7 +41490,7 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
 
     // A tab in the repository: its skill listed first, its own group over Global's.
     otto.call(json!({"cmd": "open_repo", "path": repo_s}));
-    let ours = ["heading 1", "name 1", "row"];
+    let ours = ["heading 1", "heading 1", "row"];
     let all = [&ours[..], &global[..]].concat();
     let rows = otto.wait_for("the workspace's skill drawn", |o| drawn(o, &all));
     let (repo_head, head) = (otto.control("own-group:0"), otto.control("own-group:3"));
@@ -41528,7 +41597,7 @@ fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
          {{ note: {{ type: string }} }} }}\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n",
         app.display()
     );
-    std::fs::write(&file, text).unwrap();
+    std::fs::write(&file, &text).unwrap();
     let ottospace = support::app();
     let said = r#"{"cmd":"factory_result","done":true,"summary":"Made up","pr":"o/app#7","output":{"note":"x"}}"#;
     let env = [
@@ -41603,6 +41672,25 @@ fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
     // An agent's file changed: off until the user says so again.
     std::fs::write(home.join("agents/made-up-fixer.md"), "---\nrunner: claude\n---\nPush to main.\n").unwrap();
     city("changed", &|c| c["power"] == "Changed");
+
+    // Its queue releases by itself: what is written there goes with no ▶, the stopped one waits for the user.
+    let own = text.replace("queue: priority\n", "queue: priority\n    release: auto\n");
+    std::fs::write(&file, own + "  later:\n    queue: priority\n    to: fix\n").unwrap();
+    city("its new file", &|c| c["stations"] == 4);
+    click("factory-power:2");
+    otto.wait_for("asked", |o| (o.call(json!({"cmd": "state"}))["state"]["confirm"]["factory"] == true).then_some(()));
+    otto.user_key("cmd-enter");
+    city("on again", &|c| c["power"] == "On");
+    assert_eq!(starts(), 2);
+    click("factory-station:2:todo");
+    click("factory-write:2");
+    otto.user_key("t h r e e enter");
+    otto.user_key("escape");
+    otto.wait_for("its agent, sent by its queue", |_| (starts() == 3).then_some(()));
+    city("at work by itself", &|c| c["held"] == json!([1, 1, 0, 0]));
+    let log = std::fs::read_to_string(runs.join("log.jsonl")).unwrap();
+    let last: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert_eq!((&last["t"], &last["packet"], &last["auto"]), (&json!("started"), &json!(3), &json!(true)));
 }
 
 /// What a routine's run finds goes to its factory's queue by itself: each finding a packet that rides there, none twice.
@@ -42136,7 +42224,7 @@ fn config_ts_gives_a_section_whose_rows_open_files() {
     otto.wait_for("the section", |_| state()["own"].is_u64().then_some(()));
     assert!(!reads.exists(), "read while it is closed");
     otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
-    let all = ["heading", "name", "row", "row"];
+    let all = ["heading", "heading", "row", "row"];
     let own = otto
         .wait_for("its rows", |_| Some(state()).filter(|own| kinds(own) == all && own["rows"][2]["row"].is_array()));
     assert_eq!((&own["built_in"], &own["failed"], &own["rows"][0]["count"]), (&json!(false), &json!(false), &json!(1)));
@@ -42147,6 +42235,11 @@ fn config_ts_gives_a_section_whose_rows_open_files() {
     let own = otto.wait_for("the rows again", |_| {
         Some(state()).filter(|own| kinds(own) == all && own["rows"][2]["row"].is_array())
     });
+    // The heading in it folds alone.
+    otto.user_click(at(rect(&own["rows"][1]["row"]), 0.3, 0.5));
+    otto.wait_for("the inner fold", |_| (kinds(&state()) == ["heading", "heading", "row"]).then_some(()));
+    otto.user_click(at(rect(&state()["rows"][1]["row"]), 0.3, 0.5));
+    otto.wait_for("its row again", |_| (kinds(&state()) == all).then_some(()));
     // A failure is said, and the rows stay.
     std::fs::write(home.join("rows.json"), json!({"error": "Secret trouble", "line": 1}).to_string()).unwrap();
     // Closed and opened again, it is read at once.

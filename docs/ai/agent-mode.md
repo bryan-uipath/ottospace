@@ -207,7 +207,8 @@ A small script printed the variable and tried to connect.
   use of the dial's twelfth station, Apps. A look's row shows its picture small (`Action::AppPictured`; a click shows it
   big): a copy for the user in `~/.ottospace/images`, never in the state. So do a read's, a press's and a fill's of an app, in
   a pane (`Workspace::picture_use`) or not (the audit's own picture, `show_use`): what it left there, 0.4 s after an act, for the user alone (the agent is told of
-  none); the same as the last, none; the last 20 a conversation are kept. A web page's, only a look's. Not yet: the pulse while a read runs, the tip's "read 4 s
+  none); the same as the last, none; the last 20 a conversation are kept. And a read's, a click's, typing's and a key's of a
+  web page (`picture_page`); a `web_steps` list's, one, after its last. Not yet: the pulse while a read runs, the tip's "read 4 s
   ago", a row for a terminal-view conversation (it has no transcript).
 - **Flag.** `agent_mode` (Experimental, off): off, no robot, no key, and every read of an app pane by
   a client is refused, `ax_tree` too. The grants are kept, and kept true, while it is off: a

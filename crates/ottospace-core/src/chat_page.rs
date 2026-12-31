@@ -3780,7 +3780,8 @@ mod tests {
         let image = crate::tasks::Pasted::new("00000000000000ab", "png").expect("a name");
         assert!(t.pictured(3, 2, image.clone()));
         let view = view(&t, &look(&|_| false, &|_| false));
-        assert!(!serde_json::to_string(&view.rows).unwrap_or_default().contains(image.id()));
+        let rows = serde_json::to_string(&view.rows).unwrap_or_default();
+        assert!(!rows.contains(image.id()) && rows.contains(r#""said":"Looked""#), "{rows}");
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
         let click =
             |id, n| ask(&json!({"t": "picture", "id": id, "n": n, "rev": 9, "key": "1"}).to_string(), &view, "1");
