@@ -860,22 +860,39 @@ command(\"Codes\", async () => {{
         assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
     }
 
-    /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own, one that does not read and a link.
+    /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own: links, copies alike and not, one unread.
     #[test]
-    fn the_built_in_skills_are_by_scope_then_folder_and_say_what_each_is() {
+    fn the_built_in_skills_are_by_scope_then_by_who_loads_them_one_row_a_name() {
         let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
         let dir = Scratch::dir(&format!("ottospace-config-ts-skills-{}", std::process::id()));
         let (user, app) = (dir.join("user"), dir.join("app"));
         let skill = |folder: PathBuf, text: &str| {
             std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join("SKILL.md"), text).unwrap();
+            let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+            std::fs::write(folder.join("SKILL.md"), format!("---\nname: {name}\ndescription: {text}\n---\n")).unwrap();
         };
-        skill(user.join(".agents/skills/tidy"), "---\nname: tidy\ndescription: Tidies.\n---\n");
-        skill(app.join(".claude/skills/ship"), "---\nname: ship\ndescription: Ships.\n---\n");
-        std::fs::create_dir_all(user.join(".codex/skills")).unwrap();
-        std::os::unix::fs::symlink(user.join(".agents/skills/tidy"), user.join(".codex/skills/tidy")).unwrap();
-        std::fs::create_dir_all(user.join(".codex/skills/broken")).unwrap();
-        std::fs::write(user.join(".codex/skills/broken/SKILL.md"), [0xff]).unwrap();
+        skill(app.join(".claude/skills/ship"), "Ships.");
+        // One folder, linked; two copies alike; two that are not; Codex's alone, though in both its folders.
+        skill(user.join(".agents/skills/tidy"), "Tidies.");
+        std::fs::create_dir_all(user.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink(user.join(".agents/skills/tidy"), user.join(".claude/skills/tidy")).unwrap();
+        for (at, text) in [(".agents", "Same."), (".claude", "Same.")] {
+            skill(user.join(at).join("skills/alike"), text);
+        }
+        for (at, text) in [(".codex", "Old."), (".claude", "New.")] {
+            skill(user.join(at).join("skills/voice"), text);
+        }
+        for at in [".agents", ".codex"] {
+            skill(user.join(at).join("skills/tour"), "Tours.");
+        }
+        // One that does not read, and a copy of `half` that does not.
+        skill(user.join(".claude/skills/half"), "Reads.");
+        for name in ["broken", "half"] {
+            let folder = user.join(".codex/skills").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("SKILL.md"), [0xff]).unwrap();
+        }
+        skill(user.join(".codex/skills/Zed"), "Last.");
         let read = |here: Option<PathBuf>| {
             let mut answers = Answers::kept_in(dir.join("data"));
             answers.workspace = here.as_ref().map(|_| "app".into());
@@ -886,22 +903,37 @@ command(\"Codes\", async () => {{
         let all = read(Some(app.clone()));
         assert_eq!((titles(&all), titles(&read(None))), (vec!["app".into(), "Global".into()], vec!["Global".into()]));
         let under = |row: &Row| row.rows.clone().unwrap_or_default();
-        assert_eq!(titles(&under(&under(&all[0])[0])), ["ship"]);
+        assert_eq!(
+            (titles(&under(&all[0])), titles(&under(&under(&all[0])[0]))),
+            (vec!["Claude Code only".into()], vec!["ship".into()])
+        );
         let global = under(&all[1]);
-        assert_eq!(titles(&global), ["Agents", "Codex"], "none for a folder with no skill");
-        let tidy = &under(&global[0])[0];
+        assert_eq!(titles(&global), ["Common", "Codex only"], "none for a runner with none of its own");
+        let common = under(&global[0]);
+        assert_eq!(titles(&common), ["alike", "half", "tidy", "voice"]);
+        let hover = |row: &Row| row.hover.clone().unwrap_or_default();
+        assert!(common.iter().all(|row| row.runners.len() == 2), "{common:?}");
+        let (alike, half, tidy, voice) = (&common[0], &common[1], &common[2], &common[3]);
+        assert_eq!((half.tone, half.detail.as_deref()), (Some(Tone::Error), Some("can't read")), "said while folded");
+        assert!(half.rows.is_some() && hover(half).contains("Can't read: "), "{half:?}");
+        assert!(tidy.tone.is_none(), "a link is not dim");
+        assert!(alike.rows.is_none() && hover(alike).matches("SKILL.md").count() == 2, "{alike:?}");
+        assert!(tidy.open.as_ref().is_some_and(|file| file.ends_with(".agents/skills/tidy/SKILL.md")), "{tidy:?}");
         assert!(
-            tidy.tone.is_none() && tidy.open.as_ref().is_some_and(|file| file.ends_with("tidy/SKILL.md")),
+            hover(tidy).starts_with("Tidies.\n")
+                && hover(tidy).contains("\nLinked into ")
+                && hover(tidy).ends_with("/user/.claude/skills"),
             "{tidy:?}"
         );
-        assert!(tidy.hover.as_ref().is_some_and(|hover| hover.starts_with("Tidies.\n")), "{tidy:?}");
+        assert_eq!((voice.detail.as_deref(), voice.folded, voice.open.is_none()), (Some("differs"), true, true));
+        let copies = under(voice);
+        let of: Vec<_> = copies.iter().map(|copy| (copy.runners.join(" "), hover(copy).starts_with("New."))).collect();
+        assert_eq!(of, [("claude".to_string(), true), ("codex".into(), false)]);
+        assert!(copies.iter().all(|copy| copy.open.is_some()));
         let codex = under(&global[1]);
-        assert_eq!(titles(&codex), ["broken", "tidy"]);
-        let hover = |row: &Row| row.hover.clone().unwrap_or_default();
-        let (broken, linked) = (&codex[0], &codex[1]);
-        assert_eq!((broken.tone, broken.detail.as_deref()), (Some(Tone::Error), Some("can't read")));
-        assert!(hover(broken).contains("Can't read: "), "{broken:?}");
-        assert!(linked.tone == Some(Tone::Dim) && linked.icon.is_some() && hover(linked).contains("Linked from "));
+        assert_eq!(titles(&codex), ["broken", "tour", "Zed"], "case ignored");
+        assert_eq!((codex[0].tone, codex[0].detail.as_deref()), (Some(Tone::Error), Some("can't read")));
+        assert!(hover(&codex[0]).contains("Can't read: "), "{:?}", codex[0]);
     }
 
     /// With the bun of this machine; nothing where there is none.
