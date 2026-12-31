@@ -12,6 +12,9 @@ use crate::talk::Subject;
 /// What the composer says once after a message that tagged two agents or more.
 pub const SEVERAL: &str = "a call of several agents comes later: sent as typed";
 
+/// ↵ on another model's alias while messages wait for the one picked.
+const NEXT_TAKEN: &str = "Messages wait for the model picked before: send this once they have gone";
+
 /// Why a tag's message waits: another agent takes the task at a message held already.
 const TAKEN: &str = "another agent takes this task at a message already held: send this after";
 
@@ -251,6 +254,13 @@ impl Model {
             [to] if self.handover_own(id, &to.key) => Plan::Own { id, key: to.key.clone() },
             [_] if self.is_ending(subject) => Plan::Refuse(STOPPING),
             [to] if other(menu_key(to)) => Plan::Refuse(TAKEN),
+            // One model waits for the turn's end, with messages for it: a second would take them.
+            [to] if let Some(model) = self.alias_switch(subject, to)
+                && chat.model_next.as_ref().is_some_and(|next| *next != model)
+                && !self.queue_of(subject).is_empty() =>
+            {
+                Plan::Refuse(NEXT_TAKEN)
+            }
             [to] if let Some(model) = self.alias_switch(subject, to) => {
                 Plan::Switch { model, text: untagged(text, to) }
             }
@@ -495,6 +505,20 @@ mod tests {
         assert!(!effects.iter().any(|e| matches!(e, Effect::AgentSend { .. })), "{effects:?}");
         assert!(next_model(&m, &two).is_some_and(|id| id.contains("fable")));
         assert_eq!(texts(&m, &two), ["check it"]);
+    }
+
+    #[test]
+    fn a_second_alias_never_takes_the_messages_of_the_first() {
+        let (mut m, two) = mid_turn();
+        typed(&mut m, "@fable review it");
+        m.update(Action::TalkSend);
+        let fable = next_model(&m, &two);
+        typed(&mut m, "@fable and the docs");
+        m.update(Action::TalkSend);
+        typed(&mut m, "@opus test it");
+        assert_eq!(m.update(Action::TalkSend), [Effect::Notice { text: NEXT_TAKEN.into() }]);
+        assert_eq!((draft(&m).as_str(), next_model(&m, &two)), ("@opus test it", fable));
+        assert_eq!(texts(&m, &two), ["review it", "and the docs"]);
     }
 
     #[test]
