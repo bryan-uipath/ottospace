@@ -24,7 +24,61 @@ pub(crate) struct Main {
     pub(crate) name: String,
     /// Where to dial: `host:port`.
     pub(crate) addr: String,
+    /// Where else, in order: its address on another network (home, work).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) others: Vec<String>,
     pub(crate) pin: Pin,
+}
+
+/// The most addresses a main has: each is waited for in turn.
+const MOST_ADDRS: usize = 8;
+
+impl Main {
+    pub(crate) fn addrs(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.addr).chain(&self.others)
+    }
+
+    /// Its addresses in one line.
+    pub(crate) fn listed(&self) -> String {
+        self.addrs().cloned().collect::<Vec<_>>().join(", ")
+    }
+
+    /// `addr` dialed too, after the rest.
+    pub(crate) fn add_addr(&mut self, addr: &str) -> Result<(), String> {
+        let port = addr.rsplit_once(':').filter(|(host, _)| !host.is_empty()).and_then(|(_, p)| p.parse::<u16>().ok());
+        if port.is_none_or(|p| p == 0) || addr.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(format!("{addr:?}: an address is host:port"));
+        }
+        if self.addrs().any(|a| a == addr) {
+            return Err(format!("{addr} is one of its addresses already"));
+        }
+        if self.addrs().count() >= MOST_ADDRS {
+            return Err(format!("{MOST_ADDRS} addresses at most: remove one first"));
+        }
+        self.others.push(addr.into());
+        Ok(())
+    }
+
+    /// `addr` dialed no more. Its last stays: with none it could never connect.
+    pub(crate) fn drop_addr(&mut self, addr: &str) -> Result<(), String> {
+        if !self.addrs().any(|a| a == addr) {
+            return Err(format!("{addr} is not one of its addresses"));
+        }
+        if self.others.is_empty() {
+            return Err("its only address: add another first, or remove the Mac".into());
+        }
+        match self.others.iter().position(|a| a == addr) {
+            Some(at) => drop(self.others.remove(at)),
+            None => self.addr = self.others.remove(0),
+        }
+        Ok(())
+    }
+
+    /// Paired again, as `was` before: its addresses kept, the one it was paired at first.
+    pub(crate) fn keep_addrs(&mut self, was: &Main) {
+        let kept = was.addrs().filter(|a| **a != self.addr).take(MOST_ADDRS - 1);
+        self.others = kept.cloned().collect();
+    }
 }
 
 impl Home {
@@ -261,7 +315,7 @@ mod tests {
 
     fn main(name: &str, key: u8) -> Main {
         let pin = Pin { peer: [key; 32], pairing: [0; 32], state: PinState::Active, written: 0 };
-        Main { name: name.into(), addr: "h:1".into(), pin }
+        Main { name: name.into(), addr: "h:1".into(), others: Vec::new(), pin }
     }
 
     #[test]
@@ -282,6 +336,37 @@ mod tests {
         let two = find_main(&mains, "b").unwrap_err();
         assert!(two.contains("2 mains are named b") && two.contains(&fingerprint(&[2; 32])), "{two}");
         assert!(find_main(&mains, "c").is_err());
+    }
+
+    #[test]
+    fn a_main_has_an_address_a_network() {
+        let mut m = main("a", 1);
+        for bad in ["", "h", ":1", "h:", "h:0", "h:70000", "h 2:1", "h:1\n"] {
+            assert!(m.add_addr(bad).is_err(), "{bad:?}");
+        }
+        assert!(m.add_addr("h:1").unwrap_err().contains("already"));
+        assert!(m.drop_addr("h:1").unwrap_err().contains("only address"));
+        m.add_addr("w:1").unwrap();
+        m.add_addr("[fe80::1]:7879").unwrap();
+        // The first gone, the next is.
+        m.drop_addr("h:1").unwrap();
+        assert_eq!(m.listed(), "w:1, [fe80::1]:7879");
+        assert!(m.drop_addr("h:1").is_err());
+        // Paired again at another network's, or at one it has.
+        let mut again = main("a", 1);
+        again.keep_addrs(&m);
+        assert_eq!(again.listed(), "h:1, w:1, [fe80::1]:7879");
+        let mut same = Main { addr: "w:1".into(), ..main("a", 1) };
+        same.keep_addrs(&again);
+        assert_eq!(same.listed(), "w:1, h:1, [fe80::1]:7879");
+        while m.addrs().count() < MOST_ADDRS {
+            m.add_addr(&format!("n{}:1", m.others.len())).unwrap();
+        }
+        assert!(m.add_addr("more:1").unwrap_err().contains("at most"));
+        // A file from before has one.
+        let old = serde_json::to_value(main("a", 1)).unwrap();
+        assert!(old.get("others").is_none(), "none: not written");
+        assert_eq!(serde_json::from_value::<Main>(old).unwrap().addrs().count(), 1);
     }
 
     #[test]

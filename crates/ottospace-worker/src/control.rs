@@ -88,7 +88,7 @@ pub(crate) fn status(home: &Home) -> Result<(), String> {
     }
     println!("not running");
     for m in home.mains()? {
-        println!("main {} [fp:{}] ({}): pin {:?}", m.name, home::fingerprint(&m.pin.peer), m.addr, m.pin.state);
+        println!("main {} [fp:{}] ({}): pin {:?}", m.name, home::fingerprint(&m.pin.peer), m.listed(), m.pin.state);
     }
     Ok(())
 }
@@ -132,6 +132,17 @@ pub(crate) fn forget(home: &Home, main: &str) -> Result<(), String> {
     journal.append(&record).map_err(|e| e.to_string())?;
     home.update_main(&key, &pairing, None)?;
     print(Reply::ended(&survivors))
+}
+
+/// `address add|remove <main> <host:port>`: where a main is dialed. A running worker takes it up within a second.
+pub(crate) fn address(home: &Home, main: &str, addr: &str, add: bool) -> Result<(), String> {
+    home.edit_mains(|mains| {
+        let key = home::find_main(mains.iter(), main)?;
+        let main = mains.iter_mut().find(|m| m.pin.peer == key).ok_or("this main is not paired here")?;
+        if add { main.add_addr(addr) } else { main.drop_addr(addr) }
+    })?;
+    println!("{addr}: {}", if add { "added" } else { "removed" });
+    Ok(())
 }
 
 /// Shows the policy, or replaces it from a JSON file: this machine's user's change (`Local`),

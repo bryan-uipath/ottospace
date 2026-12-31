@@ -2836,7 +2836,8 @@ field, or `ottospace-worker pair <address>`), which shows a code; type it in the
 groups of seven, masked; a paste takes the whole code), Continue ↵. Both show six digits, and the
 dialog what the worker lets this Mac do (its grants to write or run; the rest behind Everything else
 it allows): when they match, Allow on the worker, then Pair here; esc is Doesn't match. The code is good for one pairing within
-two minutes. The listener takes `workers.port` on loopback and the checked interfaces only while a
+two minutes. On another network too (home, work), add this Mac's address there on the worker (Add address… in its window, or
+`ottospace-worker address add <mac> <address>`): it tries each, with no new pairing. The listener takes `workers.port` on loopback and the checked interfaces only while a
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says

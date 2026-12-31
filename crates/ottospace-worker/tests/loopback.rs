@@ -1489,6 +1489,25 @@ fn the_window_gives_each_runner_a_level() {
     }
 }
 
+/// Home, then work: the Mac's address there added, not paired again. Another machine has its home address at work.
+#[test]
+fn a_main_is_found_on_its_other_network() {
+    let (mut w, conn) = World::started("networks", 3_600_000, false);
+    let address = |w: &World, verb: &str, at: &str| w.command(&["address", verb, "test-main", at]).output().unwrap();
+    let home_at = w.addr();
+    let home = std::mem::replace(&mut w.listener, TcpListener::bind("127.0.0.1:0").unwrap());
+    drop(conn);
+    // Not the Mac: it ends whatever dials it.
+    std::thread::spawn(move || home.incoming().for_each(drop));
+    assert!(address(&w, "add", &w.addr()).status.success());
+    drop(w.accept());
+    // Its last address stays; the other may go.
+    assert!(w.status().contains(&format!("{home_at}, {}", w.addr())), "{}", w.status());
+    assert!(address(&w, "remove", &home_at).status.success());
+    assert!(!address(&w, "remove", &w.addr()).status.success());
+    drop(w.accept());
+}
+
 /// Start at login: unset until chosen; on writes the entry that starts this worker (macOS: a
 /// LaunchAgent; Linux: an enabled systemd user unit; Windows: a Run value; a test run's in its home); off removes it.
 #[test]
