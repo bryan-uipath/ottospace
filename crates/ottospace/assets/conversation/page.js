@@ -326,7 +326,7 @@
     d.appendChild(el("span", "pane", r.pane ? "pane " + r.pane : "its own window"));
     if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
     // Its looks' pictures, each by its own entry's id.
-    if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }
+    if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, said: l.said, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }
     return d;
   }
 
@@ -338,9 +338,9 @@
       if (p === false) return;
       if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
       const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
-      img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
+      img.src = p.src; img.alt = r.said || "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
       if (p.anim) img.dataset.anim = "";
-      img.title = "Show it big";
+      img.title = (r.said ? r.said + " · " : "") + "Show it big";
       s.appendChild(img);
     });
     return s;

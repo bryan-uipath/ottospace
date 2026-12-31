@@ -876,6 +876,8 @@ pub struct Uses {
 pub struct LookPicture {
     pub id: u64,
     pub born: u64,
+    /// The use it shows, e.g. `Clicked`: a repeat has none, so its place in the row does not tell.
+    pub said: String,
     #[serde(skip)]
     pub image: Pasted,
 }
@@ -923,13 +925,19 @@ pub fn uses(items: &[&Item]) -> Vec<Uses> {
     let mut out: Vec<Uses> = Vec::new();
     for (n, item) in items.iter().enumerate() {
         let Entry::Notice(Notice::AppUsed { what, app, pane, refused, picture, .. }) = &item.entry else { continue };
-        let look = picture.iter().map(|image| LookPicture { id: item.id, born: item.born, image: image.clone() });
         let app = match app.as_str() {
             crate::agent_mode::WEB_PAGE => "Web page",
             crate::agent_mode::NO_NAME => "App",
             name => name,
         };
         let step = Step { words: crate::act::words(*what), times: 1, acts: what.acts() };
+        let look = picture.iter().map(|image| LookPicture {
+            id: item.id,
+            born: item.born,
+            said: step.said(),
+            image: image.clone(),
+        });
+        let look: Vec<_> = look.collect();
         let joins = |run: &&mut Uses| {
             run.items.end == n && run.pane == *pane && run.app == app && run.refused.is_none() && refused.is_none()
         };
@@ -948,7 +956,7 @@ pub fn uses(items: &[&Item]) -> Vec<Uses> {
             pane: *pane,
             steps: vec![step],
             refused: refused.clone(),
-            looks: look.collect(),
+            looks: look,
         });
     }
     out
