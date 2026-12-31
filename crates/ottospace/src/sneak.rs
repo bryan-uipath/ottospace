@@ -877,8 +877,7 @@ impl Workspace {
             // `project:` with no name is the group of no project.
             ("project" | "project-done", _) => {
                 let project = Some(name.to_string()).filter(|name| !name.is_empty());
-                self.click_project(project, kind == "project-done", window, cx);
-                None
+                Some(Action::ToggleProject { project, done: kind == "project-done" })
             }
             ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
             // A Routines group's heading, by its repository (none: global).
@@ -905,10 +904,8 @@ impl Workspace {
             }
             ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
-                if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
-                    self.click_heading(heading, window, cx);
-                }
-                None
+                let heading = serde_json::from_value(serde_json::json!(name)).ok();
+                heading.map(|heading| Action::ToggleGroup { heading })
             }
             ("task-snooze" | "task-hold" | "task-dismiss" | "task-clear", _) => {
                 if let Some(id) = number {

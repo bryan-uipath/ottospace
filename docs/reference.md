@@ -2850,13 +2850,13 @@ splits them (a file staged and changed again is in both; a conflict is unstaged)
 branch's change, **Branch**, from its pull request's base, else from the default branch (from the
 merge base), with `+n −m`. A heading folds its files (a click or ↵). Each group is a tree, as GitHub draws a
 pull request's files: folders open, folders first, then files, by name; a folder holding only one
-folder shares its line (`crates/app/src`). The heading's base is a button (`vs #684 ▾`, or `b` in list mode): its
+folder shares its line (`crates/app/src`). Under the branch's, its base is a button (`vs #684 ▾`, or `b` in list mode): its
 menu reads the change from another base, everywhere it shows (this section, Review lists, the city, the
 second display): this pull request alone (the default), with each parent in turn, with all under it, the
 last commit (`HEAD~1`); with no pull request, the default branch or the last commit. A pick shows
 the button in the accent colour and lasts while its branch is checked out; a parent that merged
-takes its pick back to the default, said under the heading. The heading has the pull request
-shown as a button too, its icon and number (`#991`), a stack's icon and place for a stacked one (on
+takes its pick back to the default, said under it. Beside it is the pull request
+shown, a button, its icon and number (`#991`), a stack's icon and place for a stacked one (on
 another's branch, or another on its: `#685 3/4`), from the open pull requests Repos reads (also
 while Changes is open). Its ▾ menu lists the stack in order and the checkout's task's other pull
 requests (its brief names them, open in the same repository), each with its title, the one shown

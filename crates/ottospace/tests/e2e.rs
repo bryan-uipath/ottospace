@@ -6467,10 +6467,10 @@ fn a_remote_device_reads_a_tasks_name_needs_line_and_brief() {
 }
 
 /// A done task's row offers Clear alone: the user's click takes it off the list and Undo puts it
-/// back; a client's is refused. Each heading's fold mark, name and count share one middle.
+/// back; a client's is refused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_done_row_offers_clear_and_headings_share_a_middle() {
+fn a_done_row_offers_clear() {
     let otto = Otto::launch("clear");
     for (title, state) in [("open", "running"), ("finished", "done")] {
         otto.call(json!({"cmd": "task_add", "title": title, "priority": 2, "state": state}));

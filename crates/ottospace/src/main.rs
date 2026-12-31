@@ -8856,7 +8856,7 @@ impl Workspace {
     fn task_undo_line(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let notice = self.task_offer()?;
         let line = self.undo_line("task-undo", notice.moved.title());
-        Some(line.on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx))))
+        Some(line.mb_1().on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx))))
     }
 
     /// ⌘J: the next task that needs you.
@@ -10236,12 +10236,6 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A click on a heading of the Tasks section folds or unfolds it.
-    pub(crate) fn click_heading(&mut self, heading: Heading, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::ToggleGroup { heading }, self.input, window, cx);
-        cx.notify();
-    }
-
     /// A click on a button of a task's row, by the button's name: `task-snooze` (its menu), `task-dismiss`
     /// (Done, or Cancel on one never started) or `task-clear` (a done task's, as Done). Each offers to be undone.
     pub(crate) fn click_row_button(&mut self, button: &str, id: TaskId, window: &Window, cx: &mut Context<Self>) {
@@ -10343,7 +10337,7 @@ impl Workspace {
             group.push(self.session_row(row, None, self.model.list == Some(listed), cx));
             listed += 1;
         }
-        rows.extend(well(group, 4.));
+        rows.extend(well(group, 0.));
         rows
     }
 
@@ -10354,6 +10348,7 @@ impl Workspace {
         let peek = self.model.hidden_peek;
         let line = div()
             .id("sessions-hidden")
+            .mt_1()
             .px_2()
             .text_xs()
             .text_color(rgb(theme::MUTED))
@@ -10462,7 +10457,7 @@ impl Workspace {
                 group.push(self.session_row(&card.row, Some(card), self.model.list == Some(listed), cx));
                 listed += 1;
             }
-            rows.extend(well(group, 4.));
+            rows.extend(well(group, 0.));
         }
         // Nothing listed: say so, with the button that files a task.
         let empty = rows.is_empty().then(|| {
@@ -10481,7 +10476,7 @@ impl Workspace {
         let notice = self.task_undo_line(cx);
         let sessions = self.render_sessions(listed, cx);
         let hidden = self.hidden_line(cx);
-        let list = div().id("tasks").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
+        let list = div().id("tasks").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(notice).children(empty).children(rows);
         let list =
             self.bars.tracked("tasks", list.children(sessions).children(hidden), &self.list_scroll, theme::RAISED);
@@ -13974,6 +13969,7 @@ impl Render for Workspace {
                     | Mark::Routine(_)
                     | Mark::Factory(_)
                     | Mark::Applet(_)
+                    | Mark::Change(_)
                     | Mark::Skill(_)
                     | Mark::Project(_)
                     | Mark::Past(_)

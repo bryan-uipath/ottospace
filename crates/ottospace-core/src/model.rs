@@ -11342,9 +11342,9 @@ impl Model {
         let own_move = own_move || matches!(action, Action::CloneDone { .. }) && self.clone.is_some();
         // A to-do's row is its line, another's once lines moved: `todos_read` finds it again.
         let own_move = own_move || matches!(action, Action::SetTodos { .. });
-        // The first files into Changes: `changes_first` starts on one, not on the lone heading.
-        let reads = matches!(action, Action::SetChanges { .. } | Action::ReviewListed { .. });
-        let own_move = own_move || reads && self.sidebar() == Some(Section::Changes) && self.changes_files().is_empty();
+        // The first files into Changes: list mode starts on one, past the headings.
+        let first_files =
+            matches!(action, Action::SetChanges { .. } | Action::ReviewListed { .. }) && self.changes_awaited();
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at)).filter(|_| !own_move);
         // The notice offers back one move. Another move, by key or socket, is not the one it names.
         let moves = matches!(
@@ -11483,6 +11483,9 @@ impl Model {
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
         let stay = |at: usize| at.min(rows.len().saturating_sub(1));
         self.list = self.list.filter(|_| self.sidebar().is_some()).map(|at| followed.unwrap_or_else(|| stay(at)));
+        if first_files && self.list.is_some() && self.changes_drawn() {
+            self.list = Some(self.first_row());
+        }
         effects
     }
 
@@ -13771,7 +13774,7 @@ impl Model {
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::ReviewHead { root, head, listed } => self.review_head(&root, head, listed),
             Action::ReviewListed { root, asked, base, files, cut, head } => {
-                self.changes_first(|m| m.review_listed(root, asked, base, files, cut, head, effects))
+                self.review_listed(root, asked, base, files, cut, head, effects)
             }
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
@@ -13813,7 +13816,7 @@ impl Model {
             Action::DiffCommentsDiscard => self.comments_discard(),
             Action::DiffCommentsUndo => self.comments_undo(effects),
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
-            Action::SetChanges { root, locals } => self.changes_first(|m| m.changes_read(root, locals)),
+            Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::ThemeRead { of, theme } => self.theme_read(of, theme, effects),
             Action::ThemesListed { themes } => self.themes_listed(themes),
@@ -17405,7 +17408,7 @@ impl Model {
         (waits || takes).then_some(takes)
     }
 
-    pub(crate) fn first_row(&self) -> usize {
+    fn first_row(&self) -> usize {
         // The Calendar: the meeting that runs or comes next (`Calendar::first_row`); the shell
         // passes the time in a `Tick` before entering list mode.
         if self.sidebar() == Some(Section::Calendar) {

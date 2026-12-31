@@ -268,17 +268,6 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn click_project(
-        &mut self,
-        project: Option<String>,
-        done: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.dispatch(Action::ToggleProject { project, done }, self.input, window, cx);
-        cx.notify();
-    }
-
     /// The Project view: per project its line (fold mark, its name, the bar of states), its open
     /// tasks under a caption a state, then "Done · n". `listed`: rows of the list before; each line is a row, as list mode walks them.
     pub(crate) fn render_projects(
@@ -292,36 +281,15 @@ impl Workspace {
             let key = group.project.clone().unwrap_or_default();
             let name = group.project.clone().unwrap_or_else(|| "no project".to_string());
             let (project, tip) = (group.project.clone(), group.bar.tip());
-            let selected = self.model.list == Some(*listed);
-            rows.push(
-                div()
-                    .id(gpui::ElementId::Name(format!("project:{key}").into()))
-                    .px_2()
-                    .pt_2()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(rgb(theme::TEXT)))
-                    .when(selected, |d| d.pb_0p5().rounded_md().bg(rgb(theme::SELECTED)))
-                    .children(crate::ui::focus_probe(selected))
-                    .child(crate::ui::fold_mark(!group.folded).text_color(rgb(theme::MUTED)))
-                    .child(crate::cut_text(name).flex_1())
-                    .child(
-                        div()
-                            .id(gpui::ElementId::Name(format!("project-bar:{key}").into()))
-                            .child(bar(group.bar))
-                            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into())))),
-                    )
-                    .relative()
-                    .child(self.controls.mark(format!("project:{key}")))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.click_project(project.clone(), false, window, cx)),
-                    )
-                    .into_any_element(),
-            );
+            let open = group.bar.needs_you + group.bar.running + group.bar.sleeping + group.bar.later;
+            let states = div()
+                .id(gpui::ElementId::Name(format!("project-bar:{key}").into()))
+                .child(bar(group.bar))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
+            let fold = Action::ToggleProject { project, done: false };
+            let head = (!group.folded, *listed);
+            let heading = self.group_heading(format!("project:{key}"), head, (name, open), None, fold, cx);
+            rows.push(heading.child(states).into_any_element());
             *listed += 1;
             if group.folded {
                 continue;
@@ -359,39 +327,17 @@ impl Workspace {
             }
             if group.done > 0 {
                 let project = group.project.clone();
-                let selected = self.model.list == Some(*listed);
-                group_rows.push(
-                    div()
-                        .id(gpui::ElementId::Name(format!("project-done:{key}").into()))
-                        .pl(px(22.))
-                        .py_0p5()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .text_xs()
-                        .text_color(rgb(theme::MUTED))
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(rgb(theme::TEXT)))
-                        .when(selected, |d| d.rounded_md().bg(rgb(theme::SELECTED)))
-                        .children(crate::ui::focus_probe(selected))
-                        .child(crate::ui::fold_mark(group.done_open).text_color(rgb(theme::MUTED)))
-                        .child(format!("Done · {}", group.done))
-                        .relative()
-                        .child(self.controls.mark(format!("project-done:{key}")))
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.click_project(project.clone(), true, window, cx)
-                            }),
-                        )
-                        .into_any_element(),
-                );
+                let fold = Action::ToggleProject { project, done: true };
+                let (head, name) = ((group.done_open, *listed), ("Done".to_string(), group.done));
+                let heading = self.group_heading(format!("project-done:{key}"), head, name, None, fold, cx);
+                group_rows.push(crate::ui::nested(heading, 1).into_any_element());
                 *listed += 1;
                 for row in group.done_rows {
                     group_rows.push(self.task_row(row, *listed, cx));
                     *listed += 1;
                 }
             }
-            rows.extend(crate::well(group_rows, 4.));
+            rows.extend(crate::well(group_rows, 0.));
         }
         rows
     }

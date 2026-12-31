@@ -201,7 +201,7 @@ impl Workspace {
             }
             children.extend(well(group, 0.));
         }
-        // Why the branch group is missing.
+        // Why the branch group is missing: under its heading, open.
         let said = match branch.map(|b| &b.listing) {
             Some(Listing::Reading) | None => Some("Reading the branch's change…".to_string()),
             Some(Listing::NoBase) => Some("No base branch to compare with".into()),
@@ -213,7 +213,8 @@ impl Workspace {
             children.extend(self.area_heading(Area::Branch, pr, 0, listed, cx));
         }
         let unread = said.is_some();
-        children.extend(said.filter(|_| !branch_rows).map(|said| muted(said).into_any_element()));
+        let open = !self.model.is_folded(&ListGroup::Changes(Area::Branch));
+        children.extend(said.filter(|_| !branch_rows && open).map(|said| muted(said).into_any_element()));
         let bar = &self.model.changes_bar;
         let locals = match &bar.locals {
             _ if bar.root.as_deref() != Some(root.as_str()) => Some("Reading the uncommitted files…"),
@@ -232,14 +233,8 @@ impl Workspace {
         self.model.change_pick(self.model.changes_root()?)
     }
 
-    /// The pull request the branch's files are of: picked, or read from its base, not a fallback.
-    fn branch_pr(&self, pr: Option<u32>) -> Option<u32> {
-        let picked = self.changes_pick().is_some_and(|pick| pick.base.is_some());
-        pr.filter(|_| picked || self.model.changes_branch().is_some_and(|b| b.from_pr()))
-    }
-
-    /// An area's heading, which folds its files. The branch's has its pull request's button (`pr_button`) and
-    /// its base's (`b`: its menu), accented while picked; under it, open, what to say of it.
+    /// An area's heading, which folds its files. Under the branch's, open: its pull request's button (`pr_button`)
+    /// and its base's (`b`: its menu), accented while picked, then what to say of it.
     fn area_heading(
         &self,
         area: Area,
@@ -253,7 +248,7 @@ impl Workspace {
         let control = format!("change-group:{}", serde_json::json!(area).as_str().unwrap_or_default());
         let fold = Action::GroupFold { group };
         let head = self.group_heading(control, (open, listed), (area.label().into(), n), None, fold, cx);
-        if area != Area::Branch {
+        if area != Area::Branch || !open {
             return vec![head.into_any_element()];
         }
         let picked = self.changes_pick().is_some_and(|pick| pick.base.is_some());
@@ -279,13 +274,11 @@ impl Workspace {
             .child(div().flex_none().child("▾"))
             .child(self.controls.mark("changes:base"))
             .on_click(cx.listener(|this, _, window, cx| {
-                cx.stop_propagation();
                 this.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, false, window, cx);
             }));
-        let mut all = vec![head.children(self.pr_button(pr, cx)).child(base).into_any_element()];
-        if !open {
-            return all;
-        }
+        // A line of its own: beside the name, a stacked pull request's would cut it.
+        let read = div().px_2().pb_1().flex().items_center().gap_1p5().children(self.pr_button(pr, cx)).child(base);
+        let mut all = vec![head.into_any_element(), read.into_any_element()];
         if self.changes_pick().is_some_and(|pick| pick.gone) {
             all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(PICK_GONE).into_any_element());
         }
@@ -305,7 +298,10 @@ impl Workspace {
         // While the menu has rows it stays, whatever the read says (a commit not here, still reading).
         let root = self.model.changes_root()?;
         let menu = !self.model.stack_prs(root).is_empty();
-        let named = pr.filter(|_| menu || self.branch_pr(pr).is_some());
+        // Picked, or read from its base, not a fallback.
+        let of_pr = self.changes_pick().is_some_and(|pick| pick.base.is_some())
+            || self.model.changes_branch().is_some_and(|b| b.from_pr());
+        let named = pr.filter(|_| menu || of_pr);
         if named.is_none() && !menu {
             return None;
         }
@@ -328,7 +324,7 @@ impl Workspace {
             .child(match (whole, named) {
                 (Some(_), _) => "Whole stack".into(),
                 (_, Some(n)) => format!("#{n}"),
-                _ => String::new(),
+                _ => "Pull requests".into(),
             })
             .children(whole.map(|of| muted(of.to_string())))
             .children(place.map(|(at, of)| muted(format!("{at}/{of}"))))
@@ -339,7 +335,6 @@ impl Workspace {
                     .child(div().flex_none().text_color(rgb(theme::MUTED)).child("▾"))
                     .child(self.controls.mark("changes:pr"))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
                         this.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, false, window, cx);
                     }))
             });
