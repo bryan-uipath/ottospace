@@ -54,9 +54,10 @@ run() {
   status=0
   out="$(cd "$repo" && "$@" 2>&1)" || status=$?
 }
-says() { printf '%s' "$out" | grep -qF -- "$1"; }
+# Never `printf | grep -q`: grep ends at its match, and under load printf then fails (pipefail).
+says() { grep -qF -- "$1" <<<"$out"; }
 # picks <test>: the test is listed (a line of its own, two spaces in).
-picks() { printf '%s\n' "$out" | grep -qx "  $1"; }
+picks() { grep -qx "  $1" <<<"$out"; }
 # A change on a branch off the fixture's main, then back to main for the next case.
 change() {
   git -C "$repo" checkout -q -b "case-$1" main
@@ -166,6 +167,11 @@ check "--smoke: not the area's" sh -c "! printf '%s' \"\$1\" | grep -q '^  the_c
 git -C "$repo" checkout -q case-docs
 run "$for_" main --smoke
 check "--smoke, docs alone: no test" says "no e2e test is affected"
+run "$for_" --main
+check "--main, docs alone: main's set all the same" picks tasks_are_kept_between_runs
+check "--main: smoke" picks splits_are_drawn_where_the_layout_says
+check "--main: broad" picks focus_and_close_follow_the_layout
+check "--main: not the rest" sh -c "! printf '%s' \"\$1\" | grep -q '^  the_calendar_says'" _ "$out"
 git -C "$repo" checkout -q main
 change harness-helper edit "$e2e" 'fn rect(value: &Value) -> [f64; 4] {' $'fn rect(value: &Value) -> [f64; 4] {\n    let _ = 1;'
 run "$for_" main
@@ -279,6 +285,13 @@ check "builds the app before the tests" before "^bundle" "^build"
 check "builds, then runs the picked tests" before "^build" "^start run .*-E test(="
 check "the summary" says "5 tests picked against main"
 check "--wait needs --run" sh -c "cd '$repo' && ! '$for_' main --wait"
+
+echo "# --main --run"
+fresh
+run "$for_" --main --run
+check "exits 0" [ "$status" = 0 ]
+check "runs main's set" sh -c "grep '^start run' '$FAKE_LOG' | grep -q 'test(=tasks_are_kept_between_runs)'"
+check "its summary" says "main's set ("
 
 echo "# --run, every test reached: the full suite, itself"
 git -C "$repo" checkout -q case-unknown
@@ -426,6 +439,9 @@ echo "# a table that names a test there is not"
 mkdir -p "$work/bad"
 cp "$for_" "$work/bad/e2e-for"
 { cat "$root/scripts/e2e-for.areas"; echo "smoke: no_such_test"; } >"$work/bad/e2e-for.areas"
+run "$work/bad/e2e-for" --main
+check "--main fails too" [ "$status" = 1 ]
+check "--main names it" says "the table names no_such_test"
 run "$work/bad/e2e-for" --check
 check "fails" [ "$status" = 1 ]
 check "names it" says "no test no_such_test"

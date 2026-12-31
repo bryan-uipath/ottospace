@@ -193,14 +193,14 @@ Design note: `docs/ai/attention/plan.md`.
   changes in `e2e.rs` (and those using a helper it changes), the areas of its paths
   (`scripts/e2e-for.areas`), a smoke set; a change no test reads (docs alone) none, its summary says
   so. A path the table does not know prints the full suite instead. `--run` runs them under nextest
-  (the full suite there), `--smoke` the smoke set alone, `--ci-size` at CI's window. It builds
+  (the full suite there), `--smoke` the smoke set alone, `--main` what a push to `main` runs (the table's `main:`, smoke and broad sets), `--ci-size` at CI's window. It builds
   first, then takes the machine's one e2e slot (a lock in `~/.cache/ottospace/e2e-for`, every checkout's) for the tests alone. It refuses
   a locked screen, a taken slot, or an e2e run started without it; `--wait` waits instead, in line,
   smallest selection first (over 20 minutes waiting: by arrival). Agents use `--wait`, never a loop
   of their own. It never runs `cargo e2e-apps`. `scripts/test-e2e-for.sh` tests it;
   `scripts/e2e-for --check` fails on a source file the table does not know.
 - A pull request merges on the smoke set alone, `scripts/e2e-for --smoke --run --wait --ci-size`
-  (five tests; docs alone run none): main's run catches the rest (see "CI"), and
+  (five tests; docs alone run none): main's run and the nightly one catch the rest (see "CI"), and
   a red main is fixed before more lands.
 - A test leaves nothing in `$TMPDIR`, pass or fail. An e2e test makes its paths with
   `support::temp`, removed when it ends; a unit test holds a guard that removes its folder on
@@ -260,7 +260,7 @@ Design note: `docs/ai/attention/plan.md`.
 - What `check` does not prove: that `ottospace-mac` and the shell compile (their build scripts run
   `swift build` against Apple's frameworks; GPUI's run `cc` and `bindgen` over the SDK), their
   clippy and unit tests, `cargo e2e`, `cargo e2e-apps`. Those run in
-  `.github/workflows/macos.yml`, the one macOS workflow for tests, on every push to `main` and on a pull request
+  `.github/workflows/macos.yml`, the one macOS workflow for tests, on every push to `main`, nightly and on a pull request
   that asks.
 - `macos.yml`: the app the e2e tests run (`.github/actions/web-bundle`), clippy `-D unused` over the workspace and `-D unreachable_pub` on
   `ottospace-mac`, `cargo test --workspace`, the remote worker's tests as their own step (worker-core,
@@ -268,12 +268,15 @@ Design note: `docs/ai/attention/plan.md`.
   up to three tries, a test that passes on a retry is listed as flaky), then `cargo e2e-apps` (after e2e, never beside it: it takes the keyboard). Each
   suite is a step that does not stop the next; the last step fails the job if any failed, and the
   summary lists each suite's outcome and the failed tests. A full run takes two runners (`part`: 1 has clippy, the unit
-  tests and half of `cargo e2e`, 2 the other half and `cargo e2e-apps`), a pull request's subset one.
-- On `main`, `ci.yml` calls it on every push (a newer push cancels the older run, so a burst of
+  tests and half of `cargo e2e`, 2 the other half and `cargo e2e-apps`), main's set and a pull request's subset one.
+- On `main`, `ci.yml` calls it on every push, `cargo e2e` by main's set (`scripts/e2e-for --main`: about 80 tests, 10 min; what
+  belongs in it: `scripts/e2e-for.areas`) (a newer push cancels the older run, so a burst of
   merges tests the newest tip). While it or `check` fails, `main-red` keeps one issue of its own (never one a person opened), "main is red":
   the failed tests and `git log <last green>..HEAD`; it closes when both pass again and opens again at the next red (a re-run of an
   older push leaves it alone) (`issues: write` and
   `actions: read` on that job only). A red main is fixed before more lands.
+- `.github/workflows/nightly.yml`, nightly and by hand (`gh workflow run nightly.yml`): `macos.yml` with every e2e test, on two
+  runners. A test outside main's set fails here first; not in "main is red".
 - On a pull request, `.github/workflows/e2e.yml`, by label: `pr-e2e` runs `macos.yml` with the e2e
   tests `scripts/e2e-for` selects from the diff (all of them when the diff reaches every test), no
   app-window suite; `pr-e2e-apps` adds `cargo e2e-apps`. One job either way. Another label tests
@@ -284,7 +287,7 @@ Design note: `docs/ai/attention/plan.md`.
 - `.github/workflows/reliability.yml`, by hand: `cargo e2e` and `cargo e2e-apps` five
   times each, tallied; each `cargo e2e` run a job on its own runner (a VM loses its GPU about 2 h
   in), their folders tallied together; `cargo e2e-apps`' runs on one. macOS runners are scarce: use it to
-  repeat one suspect test (`test`). Main's CI lists `cargo e2e`'s flaky tests; it runs `cargo e2e-apps` once, with no retry. Never on pull requests.
+  repeat one suspect test (`test`). The nightly run lists `cargo e2e`'s flaky tests (main's those of its set); each runs `cargo e2e-apps` once, with no retry. Never on pull requests.
 - A change that touches only `docs/`, `site/`, `site-src/`, `.ottospace/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs only
   `ci.yml`'s `check`, `duped.yml` and `pr-title.yml` on the pull request (`site-src/city-wasm/`: `site-city.yml` too), and after such a push `main-latest`
   trails `main` by docs commits.

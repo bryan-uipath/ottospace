@@ -118,8 +118,8 @@ Design: [docs/ai/e2e-reliability.md](docs/ai/e2e-reliability.md).
   shared by every checkout) for the tests; it exits 2 on a taken slot, a locked screen or an e2e
   run started without it. `--wait` waits in line instead (smallest selection first; after 20
   minutes waiting, by arrival), one line saying for what. A pull request merges on the smoke set,
-  `scripts/e2e-for --smoke --run --wait --ci-size`, its summary pasted: main's run
-  catches the rest. For a risky change, drop `--smoke`.
+  `scripts/e2e-for --smoke --run --wait --ci-size`, its summary pasted: main's run and the nightly one
+  catch the rest. For a risky change, drop `--smoke`.
 - `OTTOSPACE_E2E_WINDOW=<w>x<h> cargo e2e -- <test>` runs one test at another window size.
 - `scripts/e2e-repeat 5 [filter]` runs the suite 5 times and tallies each test's failures,
   the slowest tests and the slowest waits (`--apps` for `cargo e2e-apps`, which takes the
@@ -320,9 +320,9 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   --workspace`, the remote worker's tests (worker-core, its unit and loopback tests) as their own
   step, `cargo e2e` under cargo-nextest (a failed test is tried twice more, and one that
   then passes is listed as flaky in the summary, with the slowest tests and waits; failure folders
-  are an artifact), then `cargo e2e-apps`. A full run is split over two runners, each with its own build;
+  are an artifact), then `cargo e2e-apps`. A full run (`nightly.yml`, nightly and by hand) is split over two runners, each with its own build;
   each suite runs though an earlier one failed, and the summary names the failed tests. On every
-  push to `main` (`ci.yml` calls it; a newer push cancels the run). While main's or `check` fails, the issue
+  push to `main` with main's set of e2e tests, `scripts/e2e-for --main` (`ci.yml` calls it; a newer push cancels the run). While main's or `check` fails, the issue
   "main is red" lists the failed tests and the commits since the last green run; it closes itself.
 - `.github/workflows/e2e.yml`, on pull requests with the label `pr-e2e`: `macos.yml` with the e2e
   tests `scripts/e2e-for` selects from the diff (all of them when the diff reaches every test), no app-window
