@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use gpui::Context;
 use ottospace_core::model::desktop::{Running, one_running};
 use ottospace_core::settings::Installed;
+use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Axis, Origin};
 use ottospace_mac::{ax, capture, icon};
 
@@ -156,10 +157,10 @@ impl Workspace {
         }
     }
 
-    /// The window `open_app` hosts, of the app `name`.
-    pub(crate) fn app_target(&self, name: &str, which: Which) -> Result<capture::Target, String> {
-        let pid = match which {
-            Which::Main => self.one_named(name)?,
+    /// The window `open_app` hosts, of the app `name`, for `task`'s agent if it asked.
+    pub(crate) fn app_target(&self, name: &str, which: Which, task: Option<TaskId>) -> Result<capture::Target, String> {
+        let Running { pid, window } = match which {
+            Which::Main => self.one_named(name, task)?,
             Which::Window(id) => {
                 let pid = capture::owner(id).filter(|pid| *pid != std::process::id() as i32);
                 let pid = pid.ok_or_else(|| format!("no window {id}: `windows` lists them"))?;
@@ -168,22 +169,34 @@ impl Workspace {
                 if !names.iter().flatten().any(|own| own == name) {
                     return Err(format!("window {id} is not one of {name}'s"));
                 }
-                pid
+                Running { pid, window: Some(id) }
             }
-            Which::Process(pid) => pid,
+            Which::Process(pid) => Running { pid, window: None },
         };
         // By pid, not by name: another process may share the canary's name.
         if self.host_only.is_some_and(|only| only != pid) {
             return Err(NOT_THIS_RUNS.into());
         }
-        let Which::Window(id) = which else { return capture::find_pid(pid, window_managed) };
-        let named = ax::Window::standard_of(pid).into_iter().find(|w| w.id() == Some(id) && marks::hostable(w));
-        capture::target(named.ok_or_else(|| format!("window {id} may not be put in a pane"))?)
+        let Some(id) = window else { return capture::find_pid(pid, window_managed) };
+        capture::target(
+            ax::Window::find(pid, id)
+                .filter(marks::hostable)
+                .ok_or_else(|| format!("window {id} may not be put in a pane"))?,
+        )
     }
 
-    /// The process `name` means (`one_running`).
-    fn one_named(&self, name: &str) -> Result<i32, String> {
-        let pids = match self.host_only {
+    /// Why `task`'s agent may take no window of process `pid`: another agent of its call has one in a pane, while
+    /// they work apart.
+    pub(crate) fn app_apart(&self, pid: i32, task: Option<TaskId>) -> Result<(), String> {
+        let Some(task) = task else { return Ok(()) };
+        let mut held = self.hosted.iter().filter(|(_, h)| h.pid == pid);
+        held.try_for_each(|(pane, _)| self.model.apart(*pane, Caller::Task(task)))?;
+        Ok(())
+    }
+
+    /// The process `name` means (`one_running`), with its window if several share the name.
+    fn one_named(&self, name: &str, task: Option<TaskId>) -> Result<Running, String> {
+        let mut pids: Vec<i32> = match self.host_only {
             // A test may name a second process, seen beside its own, never hosted.
             Some(pid) if capture::name_of(pid).as_deref() == Some(name) => {
                 let beside = std::env::var("OTTOSPACE_HOST_BESIDE").ok().and_then(|pid| pid.parse().ok());
@@ -193,9 +206,15 @@ impl Workspace {
             None => capture::pids(name)?,
         };
         // Alone, its windows are not asked for here.
-        let window = |pid| ax::Window::main_where(pid, window_managed).and_then(|w| w.id());
-        let several = pids.len() > 1;
-        let running = pids.into_iter().map(|pid| Running { pid, window: several.then(|| window(pid)).flatten() });
-        one_running(name, &running.collect::<Vec<_>>())
+        if let [pid] = pids[..] {
+            return Ok(Running { pid, window: None });
+        }
+        // One another agent of the call has is no choice, nor told of.
+        if pids.iter().any(|pid| self.app_apart(*pid, task).is_ok()) {
+            pids.retain(|pid| self.app_apart(*pid, task).is_ok());
+        }
+        let window = |pid| ax::Window::main_where(pid, marks::hostable).and_then(|w| w.id());
+        let running: Vec<Running> = pids.iter().map(|pid| Running { pid: *pid, window: window(*pid) }).collect();
+        one_running(name, &running)
     }
 }

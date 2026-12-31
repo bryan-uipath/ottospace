@@ -46,16 +46,15 @@ pub struct Running {
 
 /// The process `open_app` means by `name` alone: the only one, else the only one with a window. Several: refused,
 /// each one's window named, never one picked silently.
-pub fn one_running(name: &str, running: &[Running]) -> Result<i32, String> {
-    let shown: Vec<(i32, u32)> = running.iter().filter_map(|r| Some((r.pid, r.window?))).collect();
+pub fn one_running(name: &str, running: &[Running]) -> Result<Running, String> {
+    let shown: Vec<(Running, u32)> = running.iter().filter_map(|r| Some((*r, r.window?))).collect();
     match (running, &shown[..]) {
         ([], _) => Err(format!("{name} is not running")),
-        ([only], _) => Ok(only.pid),
-        (_, [(pid, _)]) => Ok(*pid),
+        (_, [(only, _)]) => Ok(*only),
         // None may go in a pane: the shell says why of the first.
-        ([first, ..], []) => Ok(first.pid),
+        ([first, ..], []) => Ok(*first),
         (_, several) => {
-            let each: Vec<String> = several.iter().map(|(pid, id)| format!("{id} (pid {pid})")).collect();
+            let each: Vec<String> = several.iter().map(|(r, id)| format!("{id} (pid {})", r.pid)).collect();
             let (n, each) = (several.len(), each.join(", "));
             Err(format!("{name} runs {n} times: name a `window`, an id from `windows`. Their main ones: {each}"))
         }
@@ -1247,9 +1246,9 @@ mod tests {
         let run = |pid, window| Running { pid, window };
         let one = |running: &[Running]| one_running("Studio", running);
         assert_eq!(one(&[]), Err("Studio is not running".into()));
-        assert_eq!(one(&[run(12, None)]), Ok(12), "alone: the shell says it has no window");
-        assert_eq!(one(&[run(12, None), run(34, Some(52))]), Ok(34), "only one has a window");
-        assert_eq!(one(&[run(12, None), run(34, None)]), Ok(12));
+        assert_eq!(one(&[run(12, None)]), Ok(run(12, None)), "alone: the shell says it has no window");
+        assert_eq!(one(&[run(12, None), run(34, Some(52))]), Ok(run(34, Some(52))), "only one has a window");
+        assert_eq!(one(&[run(12, None), run(34, None)]), Ok(run(12, None)));
         let why = one(&[run(12, Some(41)), run(34, Some(52))]).unwrap_err();
         assert!(why.contains("runs 2 times") && why.contains("41 (pid 12), 52 (pid 34)"), "{why}");
     }

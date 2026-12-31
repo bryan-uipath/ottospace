@@ -7417,13 +7417,9 @@ impl Workspace {
             return Err("window hosting is off in e2e runs".into());
         }
         let (name, which) = app;
-        let target = self.app_target(name, which)?;
+        let target = self.app_target(name, which, task)?;
         // An app another agent of the task's call has, any window of it, while they work apart: refused.
-        if let Some(task) = task {
-            let pid = target.window.pid();
-            let mut held = self.hosted.iter().filter(|(_, h)| h.pid == pid);
-            held.try_for_each(|(pane, _)| self.model.apart(*pane, Caller::Task(task)))?;
-        }
+        self.app_apart(target.window.pid(), task)?;
         // Already in a pane: go to it (and its tab) instead of doing nothing.
         if let Some((pane, _)) = self.hosted.iter().find(|(_, h)| h.window_id == target.id) {
             let pane = *pane;
