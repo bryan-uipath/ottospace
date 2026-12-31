@@ -2184,7 +2184,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 | `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. P4 and lower run slower then even if they are the only ones. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed; Run slower in a task's menu slows one until you undo it (design: docs/ai/full-speed.md) |
 | `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click) what may finish it (⌃Space) and its other uses in the file, from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
-| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. You may add work to a queue; nothing runs yet (design: docs/ai/factories.md) |
+| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
 
@@ -2492,7 +2492,7 @@ away, as deleting the routine does. Kept in `routines.json`.
 
 Factories (the `factories` flag) lists files that say how work goes from one agent to the next: each `.yml` of
 `~/.ottospace/factories`, then of each listed repository's `.ottospace/factories`, under its name. Nothing
-runs yet. A row says how many stations it has; its hover each station and where an item goes next. A file with
+runs until you turn one on. A row says how many stations it has; its hover each station and where an item goes next. A file with
 something wrong is red and says how many problems; its hover says them all. A click or ↵ opens it.
 
 A factory's file opens as its city: a building for each station (violet finds work, slate holds it, pink works on it or
@@ -2505,11 +2505,18 @@ lines of the file. Edit in its header, or ⌃G, shows the file's text, and Previ
 
 A queue's card lists the work packets that wait there, the next to go first. **Add work** writes one (↵ keeps it and
 starts the next, Esc ends); Next puts one before the others; × drops it. Each step is written to the factory's log in
-`~/.ottospace/factory-runs` before it shows, so the work is there after a restart. Only you change it, never an agent.
+`~/.ottospace/factory-runs` before it shows, so the work is there after a restart. Only you change it, and an agent only what became of the packet it was sent.
+
+**Turn on**, top left, lets the factory's agents work; asked first: it names those that run without permission prompts, and what changed since it was last on. Then ▶ on a
+packet sends it to the agent after its queue, in a new worktree of the repository; its hover says why one can't start (off,
+the file's limits). The agent's station lights, and its card lists what it works on: click one for its conversation, Stop puts
+it back in its queue. Done, it goes on to the next station with what its agent said and its pull request; **Done** there
+takes it out. A packet the agent could not do is back in its queue, with why. **Turn off** starts no more; what runs goes on.
+Change the file or one of its agents, and nothing starts until you turn it on again. Reviewers and landing do not run yet.
 
 Where work waits, a station grows a floor for each item (twelve at most; its name has the count): amber waits for you, cyan is
 being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. The
-movement is only in **Play demo** for now, about a minute of made-up work, as nothing else runs yet: items ride the belts (white
+movement is only in **Play demo** for now, about a minute of made-up work: items ride the belts (white
 onward, red sent back, green landing). It never changes a file or starts anything; under Reduce Motion it is one still.
 
 A station is a saved agent (`agent:`), and may say more: `prompt:` what to do there, beside what the agent's own file
@@ -3416,7 +3423,7 @@ first brainstorm:
 [sessions-seamless.md](ai/sessions-seamless.md): one conversation wherever it runs: one identity, terminal ↔ Taloplex, one writer at a time, what cannot carry across. Design note, not built.
 [session-send.md](ai/session-send.md): an agent drafts a message to another task or session, the person sends it from its row in the conversation, to tasks Taloplex runs only (Copy for the rest); fenced as another agent's, drawn as its own message in both transcripts. Built.
 
-[factories.md](ai/factories.md): files that connect routines, agents, queues and gates; listed and checked, nothing runs yet.
+[factories.md](ai/factories.md): files that connect routines, agents, queues and gates, and the runs the user starts.
 
 [routines.md](ai/routines.md): routines and agents from ottobot, in stages, toward Taloplex subsuming it.
 

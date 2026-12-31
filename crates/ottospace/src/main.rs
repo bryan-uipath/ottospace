@@ -5304,7 +5304,7 @@ impl Workspace {
                         continue;
                     };
                     let Some(link) = Link::parse(&pr) else {
-                        let _ = reply.send(control::error("pr: a GitHub pull request's URL, owner/repo#12 or 12"));
+                        let _ = reply.send(control::error(crate::factories::BAD_PR));
                         continue;
                     };
                     let links = vec![Link { own: true, ..link }];
@@ -5312,6 +5312,15 @@ impl Workspace {
                     let own = self.model.tasks.get(id).map(|task| task.prs.iter().filter(|link| link.own));
                     let own: Vec<&Link> = own.into_iter().flatten().collect();
                     let _ = reply.send(serde_json::json!({ "ok": true, "task": id, "prs": own }).to_string());
+                    continue;
+                }
+                Request::FactoryResult { done, summary, pr, output } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("factory_result requires a live task pass"));
+                        continue;
+                    };
+                    let said = self.factory_result(id, (done, summary, pr, output), window, cx);
+                    let _ = reply.send(said.map_or_else(|why| control::error(&why), |()| r#"{"ok":true}"#.into()));
                     continue;
                 }
                 Request::AgentMemory { note, key, scope } => {

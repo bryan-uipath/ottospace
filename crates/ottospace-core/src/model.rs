@@ -268,6 +268,10 @@ pub struct Confirm {
     /// Not the quit question: "Turn on config.ts?" for the text of this SHA-256 (`config_ts`). In the state as `true`.
     #[serde(serialize_with = "named")]
     pub config_ts: Option<String>,
+    /// Not the quit question: "Turn on this factory?" for this file and its agents as they are (`factory_run`). In the
+    /// state as `true`.
+    #[serde(serialize_with = "named")]
+    pub factory: Option<(String, crate::factory_log::Prints)>,
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
@@ -341,6 +345,7 @@ impl Confirm {
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
+            _ if self.factory.is_some() => ("Cancel", "Turn on"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
@@ -401,6 +406,9 @@ impl Confirm {
         if self.config_ts.is_some() {
             return "Turn on config.ts?".into();
         }
+        if self.factory.is_some() {
+            return "Turn on this factory?".into();
+        }
         match &self.reviews()[..] {
             [] => {}
             [one] => return format!("Submit review to PR #{}?", one.of.number),
@@ -424,7 +432,7 @@ impl Confirm {
 
     /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || !self.review.is_empty() || self.config_ts.is_some()
+        self.destroys() || !self.review.is_empty() || self.config_ts.is_some() || self.factory.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -3845,6 +3853,11 @@ pub enum Action {
         file: String,
         log: Result<Vec<crate::factory_log::Entry>, String>,
     },
+    /// What agent `task` said of the work packet it was sent (`factory_result`), checked (`Model::packet_answer`).
+    FactoryResult {
+        task: TaskId,
+        given: crate::model::factory_run::Given,
+    },
     /// `Effect::FactoryLog` is on disk: only now is it so. The shell's alone.
     FactoryLogged {
         file: String,
@@ -5336,6 +5349,7 @@ impl Action {
             | Action::SetFactories { .. }
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
+            | Action::FactoryResult { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -6303,6 +6317,7 @@ impl Action {
             | Action::SetFactories { .. }
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
+            | Action::FactoryResult { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -7830,6 +7845,7 @@ pub mod dispatch_rows;
 pub mod editing;
 pub mod editor;
 mod explorer;
+pub mod factory_run;
 pub mod finish;
 pub mod goto;
 pub mod kept_comments;
@@ -11013,6 +11029,9 @@ impl Model {
         self.settle_web_address();
         self.settle_applet_cards(&mut effects);
         self.settle_packet();
+        if ticked {
+            self.settle_timeouts(&mut effects);
+        }
         self.settle_name();
         self.settle_design(&mut effects);
         self.settle_opened_behind();
@@ -11569,6 +11588,8 @@ impl Model {
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
         let config_stands = config.is_some_and(|hash| self.config_ts_asks(hash));
+        let factory = self.confirm.as_ref().and_then(|c| c.factory.as_ref());
+        let factory_stands = factory.is_some_and(|of| self.factory_asks(of));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -11595,6 +11616,8 @@ impl Model {
                 None if let Some(id) = &confirm.applet => self.applets.owns(id),
                 // "Turn on config.ts?" goes once the file is another.
                 None if confirm.config_ts.is_some() => config_stands,
+                // "Turn on this factory?" once it or an agent of it is.
+                None if confirm.factory.is_some() => factory_stands,
                 None if !confirm.review.is_empty() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
@@ -11883,6 +11906,7 @@ impl Model {
                         // Its time is over: the next start is the person's.
                         self.later.fired.retain(|fired| fired.task != making.task);
                         self.call_refused(making.task, making.why.as_deref().unwrap_or("git refused it"));
+                        self.packet_unmade(making.task, "git could not make its worktree", effects);
                     }
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);
@@ -13660,6 +13684,11 @@ impl Model {
                 self.confirm = None;
                 self.config_ts_turn_on(hash, true, effects);
             }
+            // Yes to "Turn on this factory?".
+            Action::QuitConfirm if let Some(of) = self.confirm.as_ref().and_then(|c| c.factory.clone()) => {
+                self.confirm = None;
+                self.factory_turn_on(of, effects);
+            }
             // Yes to "Submit review?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 let reviews = self.confirm.take().map(|c| c.review).unwrap_or_default();
@@ -14328,31 +14357,7 @@ impl Model {
                     }
                 }
             }
-            Action::TaskStop { id } => {
-                self.reply_off(&id);
-                if let Some(task) = id.task() {
-                    self.move_drop(task);
-                    self.back_drop(task, effects);
-                    self.call_stop(task, effects);
-                }
-                // A resume waiting on its read is asked for no more, nor a switch of view.
-                self.awaiting.retain(|subject| *subject != id);
-                self.resume_reads.retain(|task| Subject::Task(*task) != id);
-                self.switching.retain(|subject| *subject != id);
-                self.continuing.retain(|task| Subject::Task(*task) != id);
-                self.runs_here.retain(|task| Subject::Task(*task) != id);
-                self.handing.retain(|handing| Subject::Task(handing.task) != id);
-                if self.agent_runs(&id) {
-                    // Its end is the stop asked for, not an error; and it is not over until it exits.
-                    if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {
-                        chat.transcript.stopping = true;
-                    }
-                    if !self.ending.contains(&id) {
-                        self.ending.push(id.clone());
-                    }
-                    effects.push(Effect::StopAgent { task: id });
-                }
-            }
+            Action::TaskStop { id } => self.task_stop(id, effects),
             Action::TalkFront { task } => {
                 if self.task_space(task) == *self.space() && self.members(self.space()).contains(&task) {
                     self.set_front(task);
@@ -14502,7 +14507,8 @@ impl Model {
                 let log = log.and_then(|entries| crate::factory_log::State::replay(&entries));
                 self.factories.logs.insert(file, log);
             }
-            Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry),
+            Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry, effects),
+            Action::FactoryResult { task, given } => self.packet_result(task, given, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
@@ -15034,7 +15040,7 @@ impl Model {
                         let skills = if authoring.is_some() { Vec::new() } else { skills };
                         // The box's images go with the first message of a new session, never a resumed one.
                         let images = task.images.clone();
-                        let bypass = self.routine_bypasses(task);
+                        let bypass = self.routine_bypasses(task) || self.packet_bypasses(task);
                         // Its persona's instructions, after a model pick rewrote its `@agent`.
                         let persona = task.persona.as_deref();
                         let persona =
@@ -15044,6 +15050,8 @@ impl Model {
                             let saved = launch.instructions.clone().or(persona.map(str::to_string));
                             let instructions = joined(authoring, saved);
                             let permission = task.permission;
+                            let model = factory_run::Of::model(task).cloned().or(launch.model);
+                            let launch = agents::Launch { model, ..launch };
                             agents::Launch { skills, body, images, bypass, instructions, effort, permission, ..launch }
                         });
                         // Where it works: the worktree its agent moved into, else its folder.
@@ -15611,6 +15619,33 @@ impl Model {
             self.awaiting.push(subject.clone());
             let past = self.past_wanted(subject);
             effects.push(Effect::ReadSession { runner, id, past });
+        }
+    }
+
+    /// Its agent's end asked for, with all that waits to start it.
+    pub(crate) fn task_stop(&mut self, id: Subject, effects: &mut Vec<Effect>) {
+        self.reply_off(&id);
+        if let Some(task) = id.task() {
+            self.move_drop(task);
+            self.back_drop(task, effects);
+            self.call_stop(task, effects);
+        }
+        // A resume waiting on its read is asked for no more, nor a switch of view.
+        self.awaiting.retain(|subject| *subject != id);
+        self.resume_reads.retain(|task| Subject::Task(*task) != id);
+        self.switching.retain(|subject| *subject != id);
+        self.continuing.retain(|task| Subject::Task(*task) != id);
+        self.runs_here.retain(|task| Subject::Task(*task) != id);
+        self.handing.retain(|handing| Subject::Task(handing.task) != id);
+        if self.agent_runs(&id) {
+            // Its end is the stop asked for, not an error; and it is not over until it exits.
+            if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {
+                chat.transcript.stopping = true;
+            }
+            if !self.ending.contains(&id) {
+                self.ending.push(id.clone());
+            }
+            effects.push(Effect::StopAgent { task: id });
         }
     }
 
@@ -20991,6 +21026,7 @@ mod tests {
         Action::SetFactories { .. },
         Action::SetFactoryLog { .. },
         Action::FactoryLogged { .. },
+        Action::FactoryResult { .. },
         Action::SetApplets { .. },
         Action::SetSkills { .. },
         Action::SetHistory { .. },
@@ -21880,6 +21916,7 @@ mod tests {
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetFactories { on: true, listed: Vec::new() },
             Action::SetFactoryLog { file: "/f/a.yml".into(), log: Ok(Vec::new()) },
+            Action::FactoryResult { task: 1, given: Default::default() },
             Action::FactoryLogged {
                 file: "/f/a.yml".into(),
                 entry: crate::factory_log::State::default().add("todo", "a", 1).unwrap(),
