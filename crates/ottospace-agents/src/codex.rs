@@ -659,8 +659,12 @@ impl Codex {
     fn server_request(&mut self, id: Value, method: &str, params: &Value, out: &mut Output) {
         let claim = params["reason"].as_str().unwrap_or("");
         let ask = match method {
-            // Only in a thread held to its pins; a name of another namespace is another's tool.
-            "item/tool/call" if self.tools.any() && self.thread.is_some() && params["namespace"].is_null() => {
+            // Only in its thread, held to its pins; a name of another namespace is another's tool.
+            "item/tool/call"
+                if self.tools.any()
+                    && self.thread.as_deref().is_some_and(|thread| params["threadId"] == thread)
+                    && params["namespace"].is_null() =>
+            {
                 match attach::heard_dynamic(id, params, self.tools) {
                     attach::Heard::Reply(line) => out.replies.push(line),
                     attach::Heard::Attach(call, file) => out.events.push(Event::Attach { call, file }),
@@ -753,8 +757,9 @@ pub(crate) fn describe(item: &Value) -> Option<(String, Station, String, Untrust
             (label.clone(), station::classify(&tool, None), label, Untrusted::json(&item["arguments"], MAX_DETAIL))
         }
         "dynamicToolCall" => {
-            // Such tools are ours alone, named as Claude's is (`evidence::TOOL`).
-            let label = station::tool_label(&format!("mcp__{}__{}", attach::SERVER, text("tool")));
+            // Ours is named as Claude's is (`evidence::TOOL`).
+            let ours = attach::ours(item).then(|| format!("mcp__{}__{}", attach::SERVER, text("tool")));
+            let label = station::tool_label(ours.as_deref().unwrap_or(text("tool")));
             (label.clone(), Station::Other, label, Untrusted::json(&item["arguments"], MAX_DETAIL))
         }
         "webSearch" => ("web_search".into(), Station::Network, "web_search".into(), detail(text("query"))),
@@ -995,7 +1000,7 @@ impl Wire for Codex {
                 };
                 Ok(vec![self.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Asked::Other)])
             }
-            Input::Attached { call, said } => Ok(vec![attach::told_dynamic(&call, &said)]),
+            Input::Attached { call, said } => Ok(vec![attach::told(&call, &said)]),
             // `RunnerSpec::structured.side_question` is false: none is offered.
             Input::SideQuestion { .. } => Err(Refused("Codex takes no side questions yet")),
             Input::ReadLimits if self.thread.is_none() => {
@@ -1518,10 +1523,17 @@ mod tests {
         let mut other = sent(&good);
         other["params"]["namespace"] = json!("another");
         assert!(refused(codex.read(&other.to_string())));
+        let mut other = sent(&good);
+        other["params"]["threadId"] = json!("another");
+        assert!(refused(codex.read(&other.to_string())), "another thread's");
+        let label = |item: Value| describe(&item).unwrap().0;
+        assert_eq!(label(json!({"type": "dynamicToolCall", "tool": attach::TOOL})), ottospace_core::evidence::TOOL);
+        let elsewhere = json!({"type": "dynamicToolCall", "tool": attach::TOOL, "namespace": "another"});
+        assert_ne!(label(elsewhere), ottospace_core::evidence::TOOL);
         let mut none = pinned(&new, false);
         none.thread = Some(UUID.into());
         assert!(refused(none.read(&good)));
-        let machines = json!({"id": 1, "method": "item/tool/call", "params": {"tool": "machines", "arguments": {}}});
+        let machines = json!({"id": 1, "method": "item/tool/call", "params": {"threadId": UUID, "tool": "machines", "arguments": {}}});
         let out = codex.read(&machines.to_string());
         assert!(out.events.is_empty() && sent(&out.replies[0])["result"]["success"] == false, "{out:?}");
         let tools = attach::Tools { evidence: false, queries: true };

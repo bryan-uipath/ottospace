@@ -7,7 +7,7 @@
 use ottospace_core::evidence::{Kind, Role};
 use serde_json::{Value, json};
 
-use crate::mcp::{self, Served};
+use crate::mcp::{self, Back, Served};
 
 /// Named as this Mac's own server and tool are: a transcript draws its row as a proof's (`evidence::TOOL`).
 pub(crate) const SERVER: &str = "ottospace_task";
@@ -55,15 +55,7 @@ pub struct Attach {
 
 /// The call that attached or asked it, answered once by `Input::Attached`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Call {
-    request: Value,
-    id: Value,
-}
-
-enum Asked {
-    Attach(Attach),
-    Query(Query),
-}
+pub struct Call(Back);
 
 pub(crate) enum Heard {
     Reply(String),
@@ -83,37 +75,30 @@ pub(crate) fn heard(request: &Value, message: &Value, tools: Tools) -> Heard {
         Served::Reply(line) => return Heard::Reply(line),
         Served::Call(asked) => asked,
     };
-    let call = Call { request: asked.request, id: asked.id };
-    to_hear(call, asked_of(&asked.name, &asked.arguments, tools), told)
+    let call = Call(Back::Control { request: asked.request, id: asked.id });
+    called(call, &asked.name, &asked.arguments, tools)
 }
 
 /// `heard`, by Codex: its `item/tool/call` of request `id`.
 pub(crate) fn heard_dynamic(id: Value, params: &Value, tools: Tools) -> Heard {
-    let call = Call { request: Value::Null, id };
-    to_hear(call, asked_of(&params["tool"], &params["arguments"], tools), told_dynamic)
+    called(Call(Back::Rpc { id }), &params["tool"], &params["arguments"], tools)
 }
 
-/// `asked`, or its refusal as `told` says it.
-fn to_hear(call: Call, asked: Result<Asked, String>, told: fn(&Call, &Result<String, String>) -> String) -> Heard {
-    match asked {
-        Ok(Asked::Attach(attach)) => Heard::Attach(call, attach),
-        Ok(Asked::Query(query)) => Heard::Query(call, query),
-        Err(why) => Heard::Reply(told(&call, &Err(why))),
-    }
-}
-
-/// What a call of `name` with `given` asks, or why it is refused.
-fn asked_of(name: &Value, given: &Value, tools: Tools) -> Result<Asked, String> {
+/// What `call` of tool `name` with `given` asks, or its refusal.
+fn called(call: Call, name: &Value, given: &Value, tools: Tools) -> Heard {
+    let refused = |call: &Call, why: String| Heard::Reply(told(call, &Err(why)));
     let names = tools.names();
     match name.as_str().filter(|name| names.contains(name)) {
-        Some(TOOL) => read(given)
-            .map(Asked::Attach)
-            .ok_or_else(|| "not attached: it takes path, kind, summary, subject and role".into()),
-        Some(MACHINES) => Ok(Asked::Query(Query::Machines)),
-        Some(TASK_NEW) => filed(given)
-            .map(Asked::Query)
-            .ok_or_else(|| "no task filed: it takes line, body and machine, each a text".into()),
-        _ => Err(format!("refused: only {}", names.join(", "))),
+        Some(TOOL) => match read(given) {
+            Some(attach) => Heard::Attach(call, attach),
+            None => refused(&call, "not attached: it takes path, kind, summary, subject and role".into()),
+        },
+        Some(MACHINES) => Heard::Query(call, Query::Machines),
+        Some(TASK_NEW) => match filed(given) {
+            Some(query) => Heard::Query(call, query),
+            None => refused(&call, "no task filed: it takes line, body and machine, each a text".into()),
+        },
+        _ => refused(&call, format!("refused: only {}", names.join(", "))),
     }
 }
 
@@ -139,14 +124,13 @@ fn read(given: &Value) -> Option<Attach> {
 
 /// The line that gives `call` its answer.
 pub(crate) fn told(call: &Call, said: &Result<String, String>) -> String {
-    mcp::told(&call.request, &call.id, said)
+    mcp::told(&call.0, said)
 }
 
-/// `told`, to Codex.
-pub(crate) fn told_dynamic(call: &Call, said: &Result<String, String>) -> String {
-    let (Ok(text) | Err(text)) = said;
-    let result = json!({ "contentItems": [{ "type": "inputText", "text": text }], "success": said.is_ok() });
-    json!({ "id": call.id, "result": result }).to_string()
+/// Whether Codex's `dynamicToolCall` `item` is of a tool of these: a thread begun elsewhere may have others.
+pub(crate) fn ours(item: &Value) -> bool {
+    let named = item["tool"].as_str().is_some_and(|tool| [TOOL, MACHINES, TASK_NEW].contains(&tool));
+    named && item["namespace"].is_null()
 }
 
 /// `thread/start`'s `dynamicTools`: `tools`.
