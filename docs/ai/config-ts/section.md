@@ -1,6 +1,6 @@
 # `section`: Skills, rebuilt on `config.ts`
 
-2026-12-30. Slice 9 of [plan.md](plan.md). Step 1 is built; Skills on it (steps 2 and 3) is not.
+2026-12-30. Slice 9 of [plan.md](plan.md). Steps 1 and 2 are built; the Rust section is still there (step 3).
 
 Bryan: "maybe we can delegate a new task to replace our skills viewer with a custom app, primarily as an exercise to extend our API and
 pull out 'bespoke' functionality".
@@ -51,7 +51,10 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 - Measured: a read of `config.builtins.ts` took 61 ms at the median, 162 at most, 205 the first time (bun 1.3.10, 30 runs, the Mac at a load
   of 85; `plan.md` has 20 ms on a quiet one). At one in 10 s that is under 1 % of one core, and none while closed.
 - The rows before stay up while it runs, and if it fails, with one line over them that says why. A first opening is empty until it
-  answers: the one place it is slower than Rust, which must be measured in step 2.
+  answers, the one place it is slower than Rust: 376 ms at the median against 62 (seven starts of a dev build, from the click to rows in the
+  state, a Mac at a load of 35 to 75). Opened again, its rows are there at once.
+- To settle in step 3: that first opening, e.g. by one read of Taloplex's own sections once it has started; and on a change of workspace, the rows
+  of the one before stay until the read ends, where Rust drops them at once.
 - Late rows (of another workspace, a file since reloaded, or a section closed since) are dropped, and asked for again.
 - An Undo of a reload keeps the open section, with its rows, until the text put back says what it registers.
 - Not chosen: running again only when an answer it asked for changed. It cannot see what `shell.cmd` read.
@@ -88,8 +91,8 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 | One that did not read | `tone: "error"`, `detail` |
 | Read on opening, on another workspace, each 10 s | above |
 
-## For Bryan, before step 3
+## Decided by Bryan, for step 3
 
 `config_ts` is experimental, off by default; Skills is there for everyone. Deleting the Rust section would take Skills from all who have
-not turned the flag on. Recommended: **built-in sections run without the flag**, which then guards only the user's own file. Else the flag
-becomes a preview, on by default. Steps 1 and 2 need neither.
+not turned the flag on. So **built-in sections run without the flag**, which then guards the user's own file and the built-in commands. It lands
+with the deletion: before it, all would see Skills twice.

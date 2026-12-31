@@ -1,0 +1,24 @@
+# Skills twice, each on the same made-up home: the section in Rust, then the one of `config.builtins.ts` (`config_ts` flag),
+# read by the app's own bun. In no workspace, then in a repository with a skill of its own.
+{"env":{"OTTOSPACE_FEATURES":"config_ts","OTTOSPACE_BUN":"{REPO}/target/web/ottospace.app/Contents/Helpers/bun","OTTOSPACE_SKILLS_HOME":"{REPO}/scripts/shots/skills/user"}}
+{"cmd":"split","kind":"empty"}
+{"until":"config_ts.sections","len":1}
+{"write": "repos/app/.claude/skills/ship-it/SKILL.md", "text": "---\nname: ship-it\ndescription: Ship this repository's release.\n---\n\nMade up.\n"}
+{"commit": "repos/app"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/app"}
+{"cmd":"section","section":"skills","as":"user"}
+{"until":"skills_bar.rows","len":8}
+{"settle":400}
+{"shot":"rust"}
+{"hover":{"rect":"skills_bar.rows.4.row"}}
+{"settle":800}
+{"shot":"rust-hover"}
+{"cmd":"section","section":{"own":0},"as":"user"}
+{"until":"config_ts.sections.0.rows","len":14}
+{"settle":400}
+{"shot":"config-ts"}
+{"hover":{"rect":"config_ts.sections.0.rows.9.row"}}
+{"settle":800}
+{"shot":"config-ts-hover"}

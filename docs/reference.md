@@ -2704,6 +2704,9 @@ skills. The state's `skills_bar` gives `on`, `workspace` (the workspace has a fo
 `runner`, `scope`, `linked`, `broken` and rect, never a name, description or path. In a test run
 `OTTOSPACE_SKILLS_HOME` stands for your home; none named, none is read.
 
+With `config_ts` on, **Skills (config.ts)** is under it: the same list, from the file that comes with Taloplex
+(`config.builtins.ts`), to become the only one.
+
 ### History
 
 History, last at the rail's foot, lists the past Claude Code and Codex sessions
