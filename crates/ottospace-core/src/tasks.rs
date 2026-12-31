@@ -928,12 +928,12 @@ impl State {
     }
 }
 
-/// A routine's or a factory's run: no one watches it, and it may ask nothing. So it is told only what its file says.
-pub fn unattended(&self) -> bool {
-    self.routine.is_some()
-}
-
 impl Task {
+    /// A routine's or a factory's run: no one watches it, and it may ask nothing. So it is told only what its file says.
+    pub fn unattended(&self) -> bool {
+        self.routine.is_some() || self.packet.is_some()
+    }
+
     /// Whose it is: its persona, else (filed before personas were kept) its `@agent` tag.
     pub fn who(&self) -> Option<&str> {
         self.persona.as_deref().or(self.agent.as_deref())
