@@ -1002,7 +1002,12 @@ mod tests {
             assert!(jobs.outgoing(WorkerId(1), connected).is_empty());
         }
         assert!(jobs.unsent(1));
-        jobs.captured(1, " and its brief", &[image(1)], &["a picture".into()]);
+        jobs.captured(
+            1,
+            " and its brief",
+            &[Image { media: ottospace_agents::Media::Png, bytes: vec![7] }],
+            &["a picture".into()],
+        );
         jobs.wait(1, false);
         on_disk(&mut jobs);
         assert!(jobs.outgoing(WorkerId(1), false).is_empty(), "kept as sent first");

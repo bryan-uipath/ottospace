@@ -95,10 +95,10 @@ mod tests {
         assert_eq!(given.images.iter().map(|i| i.bytes.len()).collect::<Vec<_>>(), [100]);
         assert_eq!(given.left, ["the picture 2.annotated.png"]);
         assert!(given.text.contains("in order: `1.annotated.png`.") && given.text.contains("Material 1"));
-        for here in [dir.to_str().unwrap(), "/Users/ana", "Payroll", "Open in"] {
+        for here in [dir.to_str().unwrap(), "/Users/ana", "Payroll"] {
             assert!(!given.text.contains(here), "{here}: this Mac's alone");
         }
-        assert!(given.text.contains("directory: app"));
+        assert!(given.text.contains("directory: app") && given.text.contains("tabs: (not sent"));
         // As many as the worker takes with the pasted ones; a link to another file is not its picture.
         assert_eq!(Given::of(&shown(brief(1)), 16).left, ["the picture 1.annotated.png"]);
         std::fs::remove_file(dir.join("2.annotated.png")).unwrap();
