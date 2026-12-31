@@ -2184,7 +2184,7 @@ fn queue_when(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Optio
     match () {
         _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
         // Another program's session: ↵ cannot send here until Take over.
-        _ if chat.transcript.watched && !chat.transcript.live => Some("waiting for you: take over here first"),
+        _ if m.held_away(chat) => Some("waiting for you: take over here first"),
         _ if chat.lined => Some("once there's room, by priority: ⌘↵ sends now"),
         _ if chat.held && m.reply_waits(&chat.subject) => Some("waiting for you: ↵ waits for room"),
         _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),

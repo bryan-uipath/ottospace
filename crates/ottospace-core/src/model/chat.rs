@@ -1916,6 +1916,13 @@ impl Model {
         found.is_some_and(|found| self.in_use(found))
     }
 
+    /// True if `chat`'s session is another program's, its composer closed until Take over: also one taken
+    /// since its file was read (nothing new in it, so not `watched` yet).
+    pub(crate) fn held_away(&self, chat: &Chat) -> bool {
+        let ours = chat.transcript.live || self.agent_runs(&chat.subject);
+        !ours && (chat.transcript.watched || self.watched_elsewhere(&chat.subject))
+    }
+
     /// True if the watched session may be taken over here now: idle, and its runner can go on
     /// with an idle session (`attach.take_over_when_idle`). Taking over is the user's click on
     /// it, which resumes it.
@@ -2312,7 +2319,7 @@ impl Model {
                 }
                 // An empty ↵ with messages waiting: its agent goes on, then gets them; with no room, they
                 // wait in line, where they stay.
-                if blank && waits && chat.queued.is_none() && !chat.lined {
+                if blank && waits && chat.queued.is_none() && !chat.lined && chat.images.is_empty() {
                     chat.held = false;
                     self.end_snooze(&subject);
                     if self.reply_waits(&subject) {
@@ -3701,6 +3708,11 @@ pub(in crate::model) mod tests {
             chat.transcript.watched = false;
         }
         assert_eq!(when(&m), Some("waiting for you: ↵ on an empty box sends the next"));
+        // An image pasted: the box is not empty, and the queue stays.
+        let image = crate::tasks::Pasted::new("0123456789abcdef", "png").unwrap();
+        m.chat_mut(&one).unwrap().images.push(image);
+        assert_eq!((m.update(Action::TalkSend), texts(&m, &one)), (vec![], vec!["yes".to_string()]));
+        m.chat_mut(&one).unwrap().images.clear();
         // Not listed: where it started is read first.
         let mut up = m.update(Action::TalkSend);
         let read = Action::SessionRead { runner: "claude".into(), id: session.into(), found: None, past: Vec::new() };
