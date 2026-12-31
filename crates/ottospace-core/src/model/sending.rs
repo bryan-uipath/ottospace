@@ -447,6 +447,14 @@ impl Model {
         })
     }
 
+    /// The machine task `id` moves to, from the user's Move until it is there or the move fails.
+    pub(super) fn moving_to(&self, id: TaskId) -> Option<WorkerId> {
+        let sending = self.sending.iter().find(|m| m.task == id).map(|m| m.worker);
+        // Only picked, nothing sent: not moving yet.
+        let asked = || self.handing(id).filter(|handing| handing.armed).and_then(|h| self.mover(&h.to.key));
+        sending.or_else(asked)
+    }
+
     /// Whether its messages wait for the move.
     pub(super) fn move_holds(&self, id: TaskId) -> bool {
         self.sending.iter().any(|m| m.task == id && m.stage.leaving()) || self.returning.iter().any(|r| r.task == id)
@@ -582,6 +590,38 @@ pub(super) mod tests {
             let row = if stage == JobState::Sent { MoveStage::Sending } else { went(branch.map(String::from)) };
             assert_eq!(rows(&m, &two)[1], row);
         }
+    }
+
+    /// Its machine lists it from the user's Move on, not only once its work is there; a failed one leaves.
+    #[test]
+    fn a_moving_task_is_listed_under_its_machine() {
+        let (mut m, two, id) = live();
+        let there = |m: &Model| {
+            let rows = m.tasks_there(ATLAS, 1);
+            (
+                rows.iter().map(|row| (row.id, row.fact.as_deref() == Some("moving here"))).collect(),
+                m.machine_counts(ATLAS),
+            )
+        };
+        let moving = (vec![(id, true)], Some("1 moving here".to_string()));
+        assert_eq!(there(&m), (vec![], None));
+        m.update(Action::TaskMove { task: id, to: ATLAS });
+        assert_eq!(there(&m), moving, "its agent saves a handoff");
+        m.open_section(crate::model::Section::Machines, &mut Vec::new());
+        m.update(Action::MachineOpen { worker: ATLAS });
+        assert!(m.task_listed(id), "its menu opens there");
+        handoff(&mut m, &two);
+        assert_eq!(there(&m), moving, "its agent ends");
+        m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert_eq!(there(&m), moving, "its work goes");
+        m.update(Action::WorkSent { task: id, sent: Ok(moved()) }.sent_by(Origin::System));
+        assert_eq!(there(&m).0, [(id, false)], "there");
+        // One stopped before it went is this Mac's alone again.
+        let (mut m, _, id) = live();
+        m.update(Action::TaskMove { task: id, to: ATLAS });
+        assert_eq!(there(&m).0, [(id, true)]);
+        m.move_drop(id);
+        assert_eq!(there(&m), (vec![], None));
     }
 
     pub(in crate::model) fn job(stage: JobState, branch: Option<&str>) -> crate::workers::Job {

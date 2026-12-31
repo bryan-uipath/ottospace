@@ -45065,6 +45065,8 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
         std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("task_handoff"))
     });
     assert!(rig.stdin().is_empty(), "nothing runs there yet");
+    // Its machine lists it already.
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["counts"], "1 moving here");
     otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "half done-7f3a"}));
     let stdin = otto.wait_for("the agent there told", |_| Some(rig.stdin()).filter(|s| s.contains("<handoff>")));
     assert!(stdin.contains("half done-7f3a") && stdin.contains("fix it"), "{stdin}");
