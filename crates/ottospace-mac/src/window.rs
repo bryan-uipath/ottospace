@@ -104,13 +104,18 @@ pub unsafe fn visible(ns_view: *mut c_void) -> bool {
     view.window().is_some_and(|window| window.occlusionState().contains(NSWindowOcclusionState::Visible))
 }
 
-/// Whether the screen is locked, as the login session says.
+/// Whether the screen is locked, or another user's is on show, as the login session says. The rule is the worker's
+/// (`ottospace-worker`'s `screen.rs`): in doubt, locked.
 pub fn screen_locked() -> bool {
-    let Some(session) = CGSessionCopyCurrentDictionary() else { return false };
-    let key = CFString::from_static_str("CGSSessionScreenIsLocked");
-    // SAFETY: a dictionary of CF objects by CFString; what it gives lives as long as it does.
-    let value = unsafe { (session.value(std::ptr::from_ref::<CFString>(&key).cast()) as *const CFType).as_ref() };
-    value.and_then(|value| value.downcast_ref::<CFBoolean>()).is_some_and(CFBoolean::value)
+    let Some(session) = CGSessionCopyCurrentDictionary() else { return true };
+    let says = |key: &'static str| {
+        let key = CFString::from_static_str(key);
+        // SAFETY: a dictionary of CF objects by CFString; what it gives lives as long as it does.
+        let value = unsafe { (session.value(std::ptr::from_ref::<CFString>(&key).cast()) as *const CFType).as_ref() };
+        value.map(|value| value.downcast_ref::<CFBoolean>().map(CFBoolean::value))
+    };
+    says("kCGSSessionOnConsoleKey") != Some(Some(true))
+        || !matches!(says("CGSSessionScreenIsLocked"), None | Some(Some(false)))
 }
 
 /// True while the view has the keyboard: its window's first responder.

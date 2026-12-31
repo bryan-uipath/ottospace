@@ -4004,9 +4004,9 @@ const MAKERS: &[Make] = &[
                 } else {
                     Err(g.text())
                 };
-                Step::ItemSaid { ask: g.rng.below(4) as u64, now: g.m.now, said }
+                Step::ItemSaid { now: g.m.now, said }
             }
-            21 => Step::ItemClick { id: g.name(&["one", "two"]).into() },
+            21 => Step::ItemClick { id: g.name(&["one", "two"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
@@ -6736,6 +6736,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some((name, notes)) = &confirm.board => m.routines.board_has(name, notes),
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
+            None if let Some(ids) = &confirm.config_ts_items => !ids.is_empty() && m.items_ask(ids),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };

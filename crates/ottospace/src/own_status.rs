@@ -3,18 +3,12 @@
 
 use gpui::{AnyView, Context, Div, Stateful, Window, div, prelude::*, px, svg};
 use ottospace_core::model::config_ts::Step;
-use ottospace_core::model::own_status::{Icon, MOST, Place, Tone};
-use ottospace_core::{Action, Origin, theme};
+use ottospace_core::model::own_status::{Icon, LOCKED_MS, MOST, Place, Tone};
+use ottospace_core::{Action, Axis, Origin, theme};
 
 use crate::look::rgb;
-use crate::status_bar::width;
+use crate::status_bar::{GAP, ICON, width};
 use crate::{Tooltip, Workspace, cut_text, loop_ms, now_ms, rect};
-
-/// An icon with its gap, and the gap between two segments.
-const ICON: f32 = 12. + 6.;
-const GAP: f32 = 12.;
-/// While the screen is locked, how long until the next look.
-const LOCKED_MS: u64 = 30_000;
 
 fn icon_of(icon: Icon) -> &'static str {
     match icon {
@@ -42,9 +36,8 @@ impl Workspace {
     pub(crate) fn tick_status_items(&mut self, window: &Window, cx: &mut Context<Self>) {
         let now = now_ms();
         let from = self.config_ts.looks.look(now, loop_ms());
-        let drawn = MOST - self.status_fit.get().items_hidden;
         self.config_ts.items_at = None;
-        let Some((at, id)) = self.model.item_next(drawn, now) else { return };
+        let Some((at, id)) = self.model.item_next(self.status_fit.get().items_hidden, now) else { return };
         let (at, id) = (at.max(from), id.to_string());
         // SAFETY: GPUI's own view, on the main thread.
         if !crate::ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) }) {
@@ -83,8 +76,7 @@ impl Workspace {
             Some(Tone::Dim) | None => theme::MUTED,
         };
         let dim = place.dim || place.tone() == Some(Tone::Dim);
-        let tip =
-            place.hover(|ms| ottospace_core::calendar::clock(ms, ottospace_mac::time::utc_offset((ms / 1_000) as i64)));
+        let tip = place.hover(|ms| ottospace_core::calendar::clock(ms, crate::calendar::zone_offset(ms)));
         let icon = place.item.and_then(|item| item.icon).map(icon_of);
         let icon = icon.map(|path| svg().path(path).size(px(12.)).flex_none().text_color(rgb(color)));
         let id = place.own.id.clone();
@@ -106,8 +98,14 @@ impl Workspace {
             .when(place.waits || place.opens(), |d| {
                 // The item drawn: another in its place by the click is not the one clicked.
                 d.cursor_pointer().child(self.controls.mark(control(at))).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.dispatch(Action::ConfigTs(Step::ItemClick { id: id.clone() }), this.input, window, cx);
+                    move |this, e: &gpui::ClickEvent, window, cx| {
+                        let axis = if e.modifiers().shift { Axis::Down } else { Axis::Right };
+                        this.dispatch(
+                            Action::ConfigTs(Step::ItemClick { id: id.clone(), axis }),
+                            this.input,
+                            window,
+                            cx,
+                        );
                         cx.notify();
                     },
                 ))
@@ -118,7 +116,7 @@ impl Workspace {
     pub(crate) fn click_status_item(&mut self, at: usize, window: &Window, cx: &mut Context<Self>) {
         let id = self.model.status_items(now_ms()).get(at).map(|place| place.own.id.clone());
         if let Some(id) = id {
-            self.dispatch(Action::ConfigTs(Step::ItemClick { id }), self.input, window, cx);
+            self.dispatch(Action::ConfigTs(Step::ItemClick { id, axis: Axis::Right }), self.input, window, cx);
         }
     }
 

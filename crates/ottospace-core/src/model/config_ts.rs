@@ -9,6 +9,7 @@ use super::own_status::{self, Allowed, Item, OwnStatus};
 use super::{Action, Confirm, Effect, Model, Origin};
 use crate::applets::{Call, Refused, stored};
 use crate::ax::truncate;
+use crate::layout::Axis;
 use crate::notice::{Kind, Notice};
 use crate::spoken::one_line;
 
@@ -80,10 +81,10 @@ pub enum Step {
     SectionRows { ask: u64, now: u64, said: Result<Vec<Row>, String> },
     /// The status item `id` is due (`Model::item_next`): it is read.
     ItemRead { id: String },
-    /// What the read `ask` said, `now` (ms).
-    ItemSaid { ask: u64, now: u64, said: Result<Option<Item>, String> },
-    /// The user clicked the item `id`: what it opens; for one that waits, the question.
-    ItemClick { id: String },
+    /// What that read said, `now` (ms).
+    ItemSaid { now: u64, said: Result<Option<Item>, String> },
+    /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
+    ItemClick { id: String, axis: Axis },
     /// The command `title`, which runs, opens a file in the viewer.
     Open { title: String, path: String },
 }
@@ -321,6 +322,10 @@ impl Model {
                 if let Some(hash) = config.on.clone().filter(|_| !config.runs) {
                     config.runs = true;
                     effects.push(Effect::ConfigTsRun { hash });
+                }
+                // The ids it was a yes to could not be kept: it is still to this text's alone.
+                if self.config_ts.ran.is_some() {
+                    self.items_settle_yes(&mut Vec::new());
                 }
                 self.config_ts_try(effects);
             }

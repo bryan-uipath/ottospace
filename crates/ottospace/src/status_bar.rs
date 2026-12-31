@@ -29,8 +29,8 @@ use crate::{Mark, Tooltip, Workspace, cut_text, mark, now_ms};
 /// How long `git status` may take.
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Between segments (`gap_3`), and an icon with its gap.
-const GAP: f32 = 12.;
-const ICON: f32 = 12. + 6.;
+pub(crate) const GAP: f32 = 12.;
+pub(crate) const ICON: f32 = 12. + 6.;
 
 /// A folder's checkout: the branch, and whether it has changes not committed.
 #[derive(Clone, Debug, PartialEq)]

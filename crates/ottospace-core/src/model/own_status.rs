@@ -9,10 +9,9 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::config_ts::Step;
-use super::{Confirm, Effect, Model};
+use super::{Confirm, Effect, Kind, Model};
 use crate::awake::Power;
 use crate::ax::truncate;
-use crate::layout::Axis;
 use crate::spoken::one_line;
 
 /// The most items with a place.
@@ -21,13 +20,14 @@ const TITLE: usize = 80;
 const TEXT: usize = 80;
 const FAILED: usize = 300;
 const HOVER: usize = 1000;
-const HOVER_LINES: usize = 12;
 const LEAST_EVERY: u64 = 10_000;
 const MOST_EVERY: u64 = 86_400_000;
 /// On battery none is read more often.
 const BATTERY_EVERY: u64 = 300_000;
 /// After the Mac wakes, its network needs a moment.
 const WOKEN_MS: u64 = 10_000;
+/// While the screen is locked, how long until the next look.
+pub const LOCKED_MS: u64 = 30_000;
 
 /// An item as registered.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -108,7 +108,6 @@ struct Of {
 struct Asked {
     id: String,
     of: Of,
-    ask: u64,
 }
 
 #[derive(Debug, Default)]
@@ -126,7 +125,6 @@ pub(crate) struct OwnStatuses {
     held: BTreeMap<String, Held>,
     /// The read that goes on: one at a time.
     asked: Option<Asked>,
-    asks: u64,
 }
 
 /// An item's place in the bar.
@@ -167,15 +165,18 @@ impl Place<'_> {
     /// The hover, `at` saying a time of day.
     pub fn hover(&self, at: impl Fn(u64) -> String) -> String {
         if self.waits {
-            return format!("{}\nRuns by itself, {}, once you let it: click", self.own.title, every(self.own.every));
+            return format!("{}\nWaits to run by itself, {}\nClick to let it", self.own.title, every(self.own.every));
         }
         let failed = self.failed.map(|why| match self.read {
             Some(read) => format!("Not read since {}: {why}", at(read)),
             None => format!("Can't read: {why}"),
         });
         let read = self.read.filter(|_| failed.is_none()).map(|read| format!("Read at {}", at(read)));
+        // The whole text, where its place may cut it.
+        let text = self.item.map(|item| &item.text).filter(|text| text.chars().count() > self.own.chars.into());
         let hover = self.item.and_then(|item| item.hover.clone());
-        let all = [failed, Some(self.own.title.clone()), hover, read];
+        let click = self.opens().then(|| "Click to open it".to_string());
+        let all = [failed, Some(self.own.title.clone()), text.cloned(), hover, read, click];
         all.into_iter().flatten().collect::<Vec<_>>().join("\n")
     }
 }
@@ -205,6 +206,8 @@ impl Looks {
         if self.ahead.replace(ahead).is_some_and(|was| ahead > was + 5_000) {
             self.from = now + WOKEN_MS;
         }
+        // The clock put back does not hold them for as long.
+        self.from = self.from.min(now + LOCKED_MS);
         self.from
     }
 
@@ -226,14 +229,16 @@ pub(super) fn registered(all: Vec<OwnStatus>) -> Vec<OwnStatus> {
     all.into_iter().take(MOST).map(kept).collect()
 }
 
+/// A hover's text as kept: 12 lines and `most` characters at most.
+pub(super) fn hover_of(text: &str, most: usize) -> String {
+    let all: Vec<String> = text.lines().take(12).map(one_line).collect();
+    truncate(&all.join("\n"), most)
+}
+
 fn cleaned(item: Item) -> Item {
-    let lines = |text: String| {
-        let all: Vec<String> = text.lines().take(HOVER_LINES).map(one_line).collect();
-        truncate(&all.join("\n"), HOVER)
-    };
     Item {
         text: truncate(&one_line(&item.text), TEXT),
-        hover: item.hover.map(lines),
+        hover: item.hover.map(|text| hover_of(&text, HOVER)),
         open: item.open.filter(|open| crate::viewer::sound(open) || crate::calendar::joinable(open)),
         ..item
     }
@@ -270,9 +275,9 @@ impl Model {
         .collect()
     }
 
-    /// The item to read next and when, of the first `drawn`: the one due longest first; 0: at once. None while one is read,
-    /// or the bar is not on show.
-    pub fn item_next(&self, drawn: usize, now: u64) -> Option<(u64, &str)> {
+    /// The item to read next and when, but for the last `hidden`, which have no room: the one due longest first; 0: at once.
+    /// None while one is read, or the bar is not on show.
+    pub fn item_next(&self, hidden: usize, now: u64) -> Option<(u64, &str)> {
         if self.own_statuses.asked.is_some() || self.config_ts_pending() || self.zen.is_some() || self.curtain.is_some()
         {
             return None;
@@ -282,7 +287,8 @@ impl Model {
             Some(held) if held.of == self.item_of(own) && held.ended <= now => held.ended + self.item_every(own),
             _ => 0,
         };
-        let own = self.config_ts_statuses().iter().take(drawn).filter(|own| !self.item_waits(own));
+        let all = self.config_ts_statuses();
+        let own = all.iter().take(all.len().saturating_sub(hidden)).filter(|own| !self.item_waits(own));
         own.map(|own| (at(own), own.id.as_str())).min_by_key(|(at, _)| *at)
     }
 
@@ -291,10 +297,9 @@ impl Model {
         self.config_ts_statuses().iter().filter(|own| self.item_waits(own)).collect()
     }
 
-    /// "Let these run by themselves?" stands: each still waits.
+    /// "Let these run by themselves?" stands: what waits is what it lists.
     pub(super) fn items_ask(&self, ids: &[String]) -> bool {
-        let waiting = self.items_waiting();
-        ids.iter().all(|id| waiting.iter().any(|own| own.id == *id))
+        self.items_waiting().iter().map(|own| &own.id).eq(ids)
     }
 
     /// The user lets `ids` run by themselves.
@@ -322,15 +327,11 @@ impl Model {
                     return;
                 };
                 let Some(hash) = of.hash.clone() else { return };
-                self.own_statuses.asks += 1;
-                let ask = self.own_statuses.asks;
-                self.own_statuses.asked = Some(Asked { id: id.clone(), of, ask });
-                effects.push(Effect::ConfigTsItem { hash, id, ask });
+                self.own_statuses.asked = Some(Asked { id: id.clone(), of });
+                effects.push(Effect::ConfigTsItem { hash, id });
             }
-            Step::ItemSaid { ask, now, said } => {
-                let Some(Asked { id, of, .. }) = self.own_statuses.asked.take_if(|asked| asked.ask == ask) else {
-                    return;
-                };
+            Step::ItemSaid { now, said } => {
+                let Some(Asked { id, of }) = self.own_statuses.asked.take() else { return };
                 // Of another text or workspace by now, or no longer there: dropped, and read again.
                 let now_of = self.config_ts_statuses().iter().find(|own| own.id == id).map(|own| self.item_of(own));
                 if now_of.as_ref() != Some(&of) {
@@ -347,7 +348,7 @@ impl Model {
                     Err(why) => held.failed = Some(truncate(&one_line(&why), FAILED)),
                 }
             }
-            Step::ItemClick { id } => {
+            Step::ItemClick { id, axis } => {
                 let places = self.status_items(0);
                 let Some(place) = places.iter().find(|place| place.own.id == id) else { return };
                 if place.waits {
@@ -360,9 +361,10 @@ impl Model {
                 let open = place.item.filter(|_| place.opens()).and_then(|item| item.open.clone());
                 match open {
                     Some(path) if path.starts_with('/') => {
-                        self.open_file(path, Axis::Right, None, false, None, false, effects)
+                        self.open_file(path, axis, None, false, None, false, effects)
                     }
-                    Some(url) => self.link_open(url, None, false, Axis::Right, effects),
+                    // Checked as it was read, by a rule of its own (`joinable`): not a chat's link.
+                    Some(url) => self.web_pane_open(Kind::Web { url, profile: None }, None, axis, effects),
                     None => {}
                 }
             }
@@ -380,6 +382,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Axis;
     use crate::model::config_ts::Registered;
     use crate::model::{Action, Origin};
 
@@ -419,8 +422,8 @@ mod tests {
     /// Reads `id`, which says `said` at `now`.
     fn read(m: &mut Model, id: &str, now: u64, said: Result<Option<Item>, &str>) {
         let asked = step(m, Step::ItemRead { id: id.into() }, Origin::System);
-        let [Effect::ConfigTsItem { ask, .. }] = asked[..] else { panic!("{asked:?}") };
-        step(m, Step::ItemSaid { ask, now, said: said.map_err(String::from) }, Origin::System);
+        assert!(matches!(asked[..], [Effect::ConfigTsItem { .. }]), "{asked:?}");
+        step(m, Step::ItemSaid { now, said: said.map_err(String::from) }, Origin::System);
     }
 
     fn text(text: &str) -> Result<Option<Item>, &'static str> {
@@ -430,26 +433,26 @@ mod tests {
     #[test]
     fn the_one_due_longest_is_read_first_one_at_a_time_and_every_from_its_end() {
         let (mut m, _) = on(vec![own("a", 5 * M), own("b", M)], all(&["a", "b"]));
-        assert_eq!(m.item_next(4, 0), Some((0, "a")));
+        assert_eq!(m.item_next(0, 0), Some((0, "a")));
         let asked = step(&mut m, Step::ItemRead { id: "a".into() }, Origin::System);
-        assert_eq!(asked, [Effect::ConfigTsItem { hash: "a".into(), id: "a".into(), ask: 1 }]);
-        assert_eq!(m.item_next(4, 0), None, "one at a time");
+        assert_eq!(asked, [Effect::ConfigTsItem { hash: "a".into(), id: "a".into() }]);
+        assert_eq!(m.item_next(0, 0), None, "one at a time");
         assert_eq!(step(&mut m, Step::ItemRead { id: "b".into() }, Origin::System), []);
-        step(&mut m, Step::ItemSaid { ask: 1, now: M, said: Ok(None) }, Origin::System);
-        assert_eq!(m.item_next(4, M), Some((0, "b")));
-        assert_eq!(m.item_next(1, M), Some((6 * M, "a")), "one not drawn is not read");
+        step(&mut m, Step::ItemSaid { now: M, said: Ok(None) }, Origin::System);
+        assert_eq!(m.item_next(0, M), Some((0, "b")));
+        assert_eq!((m.item_next(1, M), m.item_next(2, M)), (Some((6 * M, "a")), None), "one not drawn is not read");
         read(&mut m, "b", M, text("x"));
-        assert_eq!(m.item_next(4, M), Some((2 * M, "b")));
-        assert_eq!(m.item_next(4, 0), Some((0, "a")), "the clock was put back");
+        assert_eq!(m.item_next(0, M), Some((2 * M, "b")));
+        assert_eq!(m.item_next(0, 0), Some((0, "a")), "the clock was put back");
     }
 
     #[test]
     fn on_battery_none_is_read_more_than_every_five_minutes() {
         let (mut m, _) = on(vec![own("a", M)], all(&["a"]));
         read(&mut m, "a", 0, text("x"));
-        assert_eq!(m.item_next(4, 0), Some((M, "a")));
+        assert_eq!(m.item_next(0, 0), Some((M, "a")));
         m.update(Action::SetPower { power: Power::Battery, battery: None }.sent_by(Origin::System));
-        assert_eq!(m.item_next(4, 0), Some((5 * M, "a")));
+        assert_eq!(m.item_next(0, 0), Some((5 * M, "a")));
         assert!(!m.status_items(15 * M)[0].dim && m.status_items(15 * M + 1)[0].dim, "old at three times as much");
     }
 
@@ -458,18 +461,20 @@ mod tests {
         let (mut m, _) = on(vec![own("a", M)], all(&["a"]));
         m.update(Action::Split { axis: Axis::Right, kind: crate::Kind::Terminal });
         m.update(Action::Zen.sent_by(Origin::User));
-        assert!(m.zen.is_some() && m.item_next(4, 0).is_none());
+        assert!(m.zen.is_some() && m.item_next(0, 0).is_none());
         let mut looks = Looks::default();
         assert_eq!((looks.look(1_000, 500), looks.look(61_000, 60_500)), (0, 0));
         // An hour asleep.
         assert_eq!(looks.look(3_661_000, 60_600), 3_661_000 + WOKEN_MS);
         assert_eq!(looks.look(3_662_000, 61_600), 3_661_000 + WOKEN_MS);
+        // Then the clock is put back by an hour.
+        assert_eq!(looks.look(62_000, 61_700), 62_000 + LOCKED_MS);
     }
 
     #[test]
     fn a_yes_from_before_items_runs_none_until_the_user_lets_them() {
         let (mut m, effects) = on(vec![own("a", M), own("b", M)], Allowed::default());
-        assert_eq!((effects, m.item_next(4, 0)), (vec![], None));
+        assert_eq!((effects, m.item_next(0, 0)), (vec![], None));
         assert_eq!(step(&mut m, Step::ItemRead { id: "a".into() }, Origin::System), []);
         let place = &m.status_items(0)[0];
         assert!(
@@ -479,15 +484,15 @@ mod tests {
                 && place.hover(|_| String::new()).contains("every 1m")
         );
         // A client's click asks nothing.
-        step(&mut m, Step::ItemClick { id: "a".into() }, Origin::Socket);
+        step(&mut m, Step::ItemClick { id: "a".into(), axis: Axis::Down }, Origin::Socket);
         assert!(m.confirm.is_none());
-        step(&mut m, Step::ItemClick { id: "a".into() }, Origin::User);
+        step(&mut m, Step::ItemClick { id: "a".into(), axis: Axis::Down }, Origin::User);
         assert!(m.confirm.as_ref().is_some_and(|c| c.deliberate() && !c.destroys() && !c.quits()));
         m.update(Action::QuitConfirm.sent_by(Origin::Socket));
         assert!(m.confirm.is_some(), "nor answers");
         let yes = m.update(Action::QuitConfirm.sent_by(Origin::User));
         assert!(yes.contains(&Effect::ConfigTsItems { ids: vec!["a".into(), "b".into()] }), "{yes:?}");
-        assert!(m.confirm.is_none() && m.item_next(4, 0) == Some((0, "a")));
+        assert!(m.confirm.is_none() && m.item_next(0, 0) == Some((0, "a")));
     }
 
     #[test]
@@ -495,11 +500,21 @@ mod tests {
         let (mut m, effects) = on(vec![own("a", M)], Allowed::All);
         assert_eq!(effects, [Effect::ConfigTsItems { ids: vec!["a".into()] }]);
         read(&mut m, "a", 0, text("x"));
+        // Not kept on disk, so it is `All` as read again: still to that text alone.
+        let again = Some("a".to_string());
+        let read_again =
+            Step::Read { file: again.clone(), on: again, reloads: true, saved: false, items: Allowed::All };
+        step(&mut m, read_again, Origin::System);
         save(&mut m, "b", vec![own("a", M), own("new", M)]);
         assert_eq!(m.items_waiting().iter().map(|own| own.id.as_str()).collect::<Vec<_>>(), ["new"]);
-        assert_eq!(m.item_next(4, 1), Some((0, "a")), "another text: read again");
+        assert_eq!(m.item_next(0, 1), Some((0, "a")), "another text: read again");
         assert_eq!(m.status_items(1)[0].text(), "x", "what it said stays meanwhile");
         assert!(m.config_ts_reloaded().is_some_and(|(card, _)| card.text.contains("waits for your click")));
+        // A question that lists one goes as a save adds another: its yes would be to less than it shows.
+        step(&mut m, Step::ItemClick { id: "new".into(), axis: Axis::Right }, Origin::User);
+        assert_eq!(m.confirm.as_ref().map(Confirm::title).as_deref(), Some("Let this run by itself?"));
+        save(&mut m, "c", vec![own("a", M), own("new", M), own("more", M)]);
+        assert!(m.confirm.is_none() && m.items_waiting().len() == 2);
     }
 
     #[test]
@@ -539,25 +554,28 @@ mod tests {
         let (mut m, _) = on(vec![own("a", M)], all(&["a"]));
         step(&mut m, Step::ItemRead { id: "a".into() }, Origin::System);
         save(&mut m, "b", vec![own("a", M)]);
-        step(&mut m, Step::ItemSaid { ask: 1, now: 5, said: text("x").map_err(String::from) }, Origin::System);
-        assert_eq!((m.status_items(5)[0].item, m.item_next(4, 5)), (None, Some((0, "a"))));
+        step(&mut m, Step::ItemSaid { now: 5, said: text("x").map_err(String::from) }, Origin::System);
+        assert_eq!((m.status_items(5)[0].item, m.item_next(0, 5)), (None, Some((0, "a"))));
         read(&mut m, "a", 5, text("x"));
         step(&mut m, Step::Toggle, Origin::User);
-        assert!(m.status_items(5).is_empty() && m.item_next(4, 5).is_none() && m.own_statuses.held.is_empty());
+        assert!(m.status_items(5).is_empty() && m.item_next(0, 5).is_none() && m.own_statuses.held.is_empty());
     }
 
     #[test]
     fn only_the_users_click_opens_and_only_a_page_or_a_file() {
         let (mut m, _) = on(vec![own("a", M)], all(&["a"]));
-        for (open, opens) in
-            [("https://example.com/a", true), ("/tmp/a.md", true), ("file:///etc", false), ("http://a.b/", false)]
-        {
+        for (open, opens) in [
+            ("https://example.com/a?q=is%3Aopen%20x", true),
+            ("/tmp/a.md", true),
+            ("file:///etc", false),
+            ("http://a.b/", false),
+        ] {
             read(&mut m, "a", 0, Ok(Some(Item { text: "x".into(), open: Some(open.into()), ..Item::default() })));
             assert_eq!(m.status_items(0)[0].opens(), opens, "{open}");
             let before = m.panes.len();
-            step(&mut m, Step::ItemClick { id: "a".into() }, Origin::Socket);
+            step(&mut m, Step::ItemClick { id: "a".into(), axis: Axis::Down }, Origin::Socket);
             assert_eq!(m.panes.len(), before, "a client's");
-            let effects = step(&mut m, Step::ItemClick { id: "a".into() }, Origin::User);
+            let effects = step(&mut m, Step::ItemClick { id: "a".into(), axis: Axis::Down }, Origin::User);
             assert_eq!(m.panes.len() > before || !effects.is_empty(), opens, "{open}: {effects:?}");
         }
     }

@@ -352,7 +352,14 @@ impl Confirm {
             _ if self.board.is_some() => ("Keep them", "Delete notes"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
-            _ if self.config_ts_items.is_some() => ("Not now", "Let them run"),
+            _ if self.config_ts_items.is_some() => (
+                "Cancel",
+                if self.config_ts_items.as_ref().is_some_and(|ids| ids.len() == 1) {
+                    "Let it run"
+                } else {
+                    "Let them run"
+                },
+            ),
             _ if self.factory.is_some() => ("Cancel", "Turn on"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
@@ -417,8 +424,8 @@ impl Confirm {
         if self.config_ts.is_some() {
             return "Turn on config.ts?".into();
         }
-        if self.config_ts_items.is_some() {
-            return "Let these run by themselves?".into();
+        if let Some(ids) = &self.config_ts_items {
+            return if ids.len() == 1 { "Let this run by itself?" } else { "Let these run by themselves?" }.into();
         }
         if self.factory.is_some() {
             return "Turn on this factory?".into();
@@ -6800,7 +6807,6 @@ pub enum Effect {
     ConfigTsItem {
         hash: String,
         id: String,
-        ask: u64,
     },
     /// Keep the ids of the status items that may run by themselves.
     ConfigTsItems {
@@ -11772,7 +11778,7 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         let target = crate::links::target(&url, None).or_else(|| crate::links::page(&url, None));
-        let mut kind = match target {
+        let kind = match target {
             Some(crate::links::Target::Web(url)) if browser => return effects.push(Effect::OpenWeb { url }),
             Some(crate::links::Target::Web(url)) => Kind::Web { url, profile: None },
             // As if the user typed its path in a web pane's address; a machine's page, sealed.
@@ -11782,6 +11788,17 @@ impl Model {
             },
             _ => return,
         };
+        self.web_pane_open(kind, pane, axis, effects);
+    }
+
+    /// A page the caller has judged, in the pane open on it, else a new one beside `pane`.
+    pub(crate) fn web_pane_open(
+        &mut self,
+        mut kind: Kind,
+        pane: Option<PaneId>,
+        axis: Axis,
+        effects: &mut Vec<Effect>,
+    ) {
         // A pane takes the keyboard: the list and the rail give it up.
         (self.list, self.rail_focus) = (None, None);
         // A pane already open on it is focused, not opened again: one on show first.

@@ -13,7 +13,7 @@ use crate::{Mark, SECTIONS, Tooltip, Workspace, cut_text, now_ms, rect, row_meta
 fn icon_of(icon: Icon) -> &'static str {
     match icon {
         Icon::Book => "icons/skills.svg",
-        Icon::Clock => "icons/history.svg",
+        Icon::Clock => "icons/routines.svg",
         Icon::Folder => "icons/folder.svg",
         Icon::List => "icons/tasks.svg",
         Icon::Robot => "icons/robot.svg",

@@ -160,6 +160,14 @@ export function status(title: string, { every, id, on = [], item, chars = 12 }: 
 const ITEM_ICONS = ["check", "x", "warning", "clock", "robot", "web"];
 const ITEM_TONES = ["dim", "warning", "error"];
 
+/** An address as Taloplex takes it (`calendar::joinable`), e.g. `/東京` encoded; null for one it would not open. */
+function page(open: string): string | null {
+  if (!URL.canParse(open)) return null;
+  const url = new URL(open);
+  const href = url.href.replace(/["'<>\\`{}|^]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  return url.username || url.password || href.length > 2000 ? null : href;
+}
+
 /** What an item's `item` gave, if it is right: `host.ts` asks. */
 export function checkedItem(given: any): Item | null {
   if (given == null) return null;
@@ -172,7 +180,9 @@ export function checkedItem(given: any): Item | null {
   if (open != null && !(typeof open === "string" && /^(https:\/\/|\/)/.test(open))) {
     throw wrong("its open is neither an https:// address nor a full path");
   }
-  return { text: text.toWellFormed(), icon, tone, hover: hover?.toWellFormed(), open: open?.toWellFormed() };
+  const opens = open?.startsWith("https://") ? page(open) : open?.toWellFormed();
+  if (opens === null) throw wrong("its open is no address Taloplex opens");
+  return { text: text.toWellFormed(), icon, tone, hover: hover?.toWellFormed(), open: opens };
 }
 
 /** The calls that go on now. */

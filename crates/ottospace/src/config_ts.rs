@@ -35,7 +35,7 @@ const FILE: &str = "config.ts";
 /// Beside the text turned on: each save is reloaded; and what the last Undo took back.
 const RELOAD: &str = "reload";
 const UNDONE: &str = "undone.ts";
-/// And the ids of the status items that may run by themselves, as JSON; `"all"`: those of the text just turned on.
+/// And the ids of the status items that may run by themselves, as JSON; `{"all":"<hash>"}`: those of the text of that hash, just turned on.
 const ITEMS: &str = "items.json";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
 const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
@@ -94,8 +94,8 @@ enum For {
     Call(Option<String>, String),
     /// The rows of a section, by title, as asked by this number: of a text as `Call`'s.
     Rows(Option<String>, String, u64),
-    /// A status item, by id, as asked by this number: of the text of this hash.
-    Item(String, String, u64),
+    /// A status item, by id: of the text of this hash.
+    Item(String, String),
 }
 
 impl Default for ConfigTs {
@@ -165,7 +165,7 @@ fn turn_on(home: &Path, asked: &str, reloads: bool) -> Result<(), String> {
         .and_then(|()| config::removed(std::fs::remove_file(dir.join(ITEMS))))
         .and_then(|()| config::write_private(&dir, FILE, text.as_bytes()))
         // The question said that its status items run by themselves.
-        .and_then(|()| config::write_private(&dir, ITEMS, b"\"all\""))
+        .and_then(|()| config::write_private(&dir, ITEMS, serde_json::json!({ "all": asked }).to_string().as_bytes()))
         .and_then(|()| if reloads { config::write_private(&dir, RELOAD, b"") } else { Ok(()) });
     kept.map_err(|err| format!("config.ts is not on: {err}"))
 }
@@ -179,8 +179,12 @@ fn turn_off(home: &Path) -> Result<(), String> {
 /// The status items that may run by themselves: none, where the yes is from before there were any.
 fn items_let(home: &Path) -> Allowed {
     let kept = std::fs::read_to_string(on_dir(home).join(ITEMS)).unwrap_or_default();
+    let on = || text(&on_dir(home)).map(|text| hash(&text));
     match serde_json::from_str(&kept) {
-        Ok(serde_json::Value::String(all)) if all == "all" => Allowed::All,
+        // To that text alone: one kept since by a reload is another.
+        Ok(serde_json::Value::Object(all)) if all.get("all").and_then(|of| of.as_str()) == on().as_deref() => {
+            Allowed::All
+        }
         Ok(ids) => Allowed::These(serde_json::from_value(ids).unwrap_or_default()),
         Err(_) => Allowed::default(),
     }
@@ -422,19 +426,15 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
-    let reads = match of {
-        Some(Of::Rows) => Some("rows"),
-        Some(Of::Item) => Some("item"),
-        _ => None,
+    let (reads, timeout) = match of {
+        Some(Of::Command) => (None, CALL_TIMEOUT),
+        Some(Of::Rows) => (Some("rows"), TIMEOUT),
+        Some(Of::Item) => (Some("item"), ITEM_TIMEOUT),
+        None => (None, TIMEOUT),
     };
     command.args(["--no-install", "host.ts"]).args(title).args(reads).current_dir(&dir.0).env("NO_COLOR", "1");
     // Its full path, whatever the app was given: the run is in another folder.
     command.envs(config::settings_dir().map(|home| ("OTTOSPACE_HOME", home)));
-    let timeout = match of {
-        Some(Of::Command) => CALL_TIMEOUT,
-        Some(Of::Item) => ITEM_TIMEOUT,
-        _ => TIMEOUT,
-    };
     command.stdin(match call {
         Some((.., answers)) => {
             let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
@@ -624,8 +624,8 @@ impl Workspace {
             Effect::ConfigTsRows { hash, title, ask } => {
                 return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask));
             }
-            Effect::ConfigTsItem { hash, id, ask } => {
-                return self.run_config_ts(home, For::Item(hash.clone(), id.clone(), *ask));
+            Effect::ConfigTsItem { hash, id } => {
+                return self.run_config_ts(home, For::Item(hash.clone(), id.clone()));
             }
             Effect::ConfigTsItems { ids } => {
                 let kept = config::write_private(&on_dir(&home), ITEMS, serde_json::json!(ids).to_string().as_bytes());
@@ -695,9 +695,9 @@ impl Workspace {
                 let _ = tx.send((Step::SectionRows { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
-            if let For::Item(_, id, ask) = what {
+            if let For::Item(_, id) = what {
                 let said = kept.and_then(|text| item(&bun()?, &text, &id, answers, &quits));
-                let _ = tx.send((Step::ItemSaid { ask, now: crate::now_ms(), said }, String::new()));
+                let _ = tx.send((Step::ItemSaid { now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             let call = title.as_deref().map(|title| (title, answers));
@@ -759,6 +759,9 @@ mod tests {
         assert_eq!(items_let(&home), Allowed::default(), "a yes that did not say so");
         turn_on(&home, &hash("one"), true).unwrap();
         assert_eq!(items_let(&home), Allowed::All);
+        // A reload kept another text before the ids were: no yes to its items.
+        keep(&home, "two").unwrap();
+        assert_eq!(items_let(&home), Allowed::default());
         config::write_private(&on_dir(&home), ITEMS, br#"["ci"]"#).unwrap();
         assert_eq!(items_let(&home), Allowed::These(vec!["ci".into()]));
         config::write_private(&on_dir(&home), ITEMS, b"{").unwrap();

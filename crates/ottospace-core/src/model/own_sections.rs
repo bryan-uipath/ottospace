@@ -182,10 +182,7 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
                 under: over.first().map(|key| key.to_string()),
                 title,
                 detail: row.detail.map(|text| truncate(&one_line(&text), TITLE)),
-                hover: row.hover.map(|text| {
-                    let all: Vec<String> = text.lines().take(12).map(one_line).collect();
-                    truncate(&all.join("\n"), HOVER)
-                }),
+                hover: row.hover.map(|text| super::own_status::hover_of(&text, HOVER)),
                 icon: row.icon,
                 tone: row.tone,
                 open: row.open.filter(|path| crate::viewer::sound(path)),
