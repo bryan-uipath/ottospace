@@ -1345,7 +1345,7 @@
   // The new-task box (`TaskBox`): closed, one line; open, the field in its inset with one row (+, the mic,
   // comment, what it points at, Start), then the dropdowns and the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "+": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { "=": "Its name; none: its page's title", ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
+  const PICK_TIP = { "=": "Its name; none: its page's title", ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
   const BOX_CHIPS = 2; // as `chat_page::BOX_CHIPS`
   function boxEl(f) {
     const t = f.task;
@@ -1448,7 +1448,7 @@
       if (p.badge) b.appendChild(icon(p.badge, "ti"));
       b.appendChild(el("span", "l", p.label));
       if (p.branch) b.appendChild(el("span", "b", "· " + p.branch));
-      b.dataset.more = p.mark; b.title = PICK_TIP[p.mark];
+      b.dataset.more = p.mark; b.title = PICK_TIP[p.mark] + (p.mark === ">" && t.flips ? " · ⌥⌘N this checkout or its own" : "");
       picks.appendChild(b);
     }
     const over = ctl(el("span", "pick over", "…"), "picker:…");

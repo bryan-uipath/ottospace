@@ -83,6 +83,11 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// The notes could not be read: said in the empty rows' place.
+    pub fn troubled(&self) -> bool {
+        self.trouble.is_some()
+    }
+
     pub fn new() -> Self {
         let (asks, inbox) = channel::<Ask>();
         let (done, reads) = channel();
@@ -131,6 +136,14 @@ pub(crate) fn trash(path: &Path) -> Result<(), String> {
         None => ottospace_mac::trash::trash(path),
     }
 }
+
+/// The section's rows with nothing in it: each way to start, its id, words, key and what it adds.
+pub(crate) const EMPTY: [(&str, &str, Option<&str>, Add); ottospace_core::projects::EMPTY_ROWS] = [
+    ("project", "New project", None, Add::Project),
+    ("idea", "Jot an idea", Some("⌘I"), Add::Idea),
+    ("todo", "New to-do", None, Add::Todo),
+    ("folder", "Use my notes folder…", None, Add::Folder),
+];
 
 impl Workspace {
     /// The notes folder to the core, set up once named, and a read of it while its names show
@@ -565,23 +578,15 @@ impl Workspace {
     /// The section with nothing in it: what it is for, and each way to start.
     fn projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
         let say = |text: &'static str| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
-        let rows = [
-            ("project", "New project", None, Add::Project),
-            ("idea", "Jot an idea", Some("⌘I"), Add::Idea),
-            ("todo", "New to-do", None, Add::Todo),
-            ("folder", "Use my notes folder…", None, Add::Folder),
-        ];
-        let row = |(id, label, key, add): (&'static str, &'static str, Option<&'static str>, Add)| {
-            self.empty_row(format!("projects-empty:{id}"), label, key).on_click(
-                cx.listener(move |this, _, window, cx| this.row_menu_act(Action::ProjectAdd { add }, window, cx)),
-            )
-        };
+        let rows = (EMPTY.into_iter().enumerate())
+            .map(|(at, (id, label, key, _))| self.empty_add(at, format!("projects-empty:{id}"), label, key, cx));
+        let rows: Vec<_> = rows.collect();
         div()
             .flex()
             .flex_col()
             .gap_1()
             .child(say("A project keeps a note and its tasks together. An area is one with no end.").pb_1())
-            .children(rows.map(row))
+            .children(rows)
             .child(say("Each is a folder of Markdown on this Mac, yours to edit anywhere.").pt_1())
             .into_any_element()
     }

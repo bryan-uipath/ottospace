@@ -2590,12 +2590,12 @@ Taloplex makes the call (`/usr/bin/curl`), never the page. What an app reads or 
 names each other one it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
 looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
 
-**Make one.** + in the section's header (with none yet, its one row, + New app) opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
+**Make one.** + in the section's header (with none yet, its one row, + New app, by a click or ↵) opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
 
 | Picker | |
 |---|---|
 | name | The app's name. With none, its page's title is |
-| `>` | Where it lives: Global (`~/.ottospace/apps`), or a repository's checkout (its `.ottospace/apps`; you commit it) |
+| `>` | Where it lives: a repository's checkout (its `.ottospace/apps`; you commit it), or Global, the default (`~/.ottospace/apps`) |
 | `@` | The model that builds it and makes its later changes: Claude's alone, `sonnet` unless you pick |
 
 Or name an HTML file there (its path,

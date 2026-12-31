@@ -43,6 +43,9 @@ pub const NAME_TAKEN: &str = "There is a project or area of that name";
 /// The longest name typed for a new project, in characters.
 const MAX_NAME: usize = 80;
 
+/// The section's rows while nothing is in it: a project, an idea, a to-do, the notes folder.
+pub const EMPTY_ROWS: usize = 4;
+
 /// What the section's + adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Add {
@@ -926,6 +929,15 @@ impl crate::model::Model {
             To::Folder(path) if self.repo_listed(path) => Some(self.place_key(path)),
             _ => None,
         })
+    }
+
+    /// Nothing in the section: no project, no to-do, no name being typed.
+    pub(crate) fn projects_empty(&self) -> bool {
+        let typed = {
+            use crate::marks::MarkInput::{Project, Todo};
+            matches!(self.mark_input, Some(Project { set: None, .. } | Todo { .. }))
+        };
+        !typed && self.project_headings().is_empty() && self.projects.todos.groups().is_empty()
     }
 
     /// List mode's rows: each heading, then its rows unless it is folded; under an unfolded one its

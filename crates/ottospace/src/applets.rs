@@ -594,8 +594,9 @@ impl Workspace {
 
     /// The Apps section: the workspace's repository's under its name, then Global, each a heading that folds over a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
     pub(crate) fn render_applets_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let home = config::user_home();
         let apps = &self.model.applets.listed;
-        let empty = apps.is_empty().then(|| self.empty_add(Section::Apps, "New app", "applets-empty:add", cx));
+        let empty = apps.is_empty().then(|| self.empty_add(0, "applets-empty:add".into(), "New app", None, cx));
         // `at`: its place among the apps (controls, marks); `listed`: among the list's rows.
         let row = |at: usize, listed: usize, cx: &mut Context<Self>| {
             self.virtual_row(Some(listed), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
@@ -633,11 +634,13 @@ impl Workspace {
         for of in apps.chunk_by(|a, b| a.about.repo == b.about.repo) {
             let repo = of[0].about.repo.clone();
             let name = repo.clone().unwrap_or_else(|| "Global".into());
-            let tip = if repo.is_some() { format!("{name}/{}", applets::IN_REPO) } else { "~/.ottospace/apps".into() };
             let group = self.model.apps_group(repo.as_deref());
-            let control = match &group {
-                ListGroup::Apps(Some(folder)) => format!("applet-group:{folder}"),
-                _ => "applet-group:".into(),
+            let (control, tip) = match &group {
+                ListGroup::Apps(Some(folder)) => {
+                    let tip = crate::routines::short(&format!("{folder}/{}", applets::IN_REPO), &home);
+                    (format!("applet-group:{folder}"), tip)
+                }
+                _ => ("applet-group:".into(), "~/.ottospace/apps".into()),
             };
             let open = !self.model.is_folded(&group);
             let fold = Action::GroupFold { group };

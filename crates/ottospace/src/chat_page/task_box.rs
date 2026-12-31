@@ -221,6 +221,7 @@ impl Workspace {
                     .chain(m.compose_note().filter(|_| briefs).map(String::from))
                     .collect(),
                 picks: picks.collect(),
+                flips: m.compose_flips(),
                 chips: chips.collect(),
                 caps: if m.compose_hint().is_some() { m.tag_keys().collect() } else { Vec::new() },
                 goes,
