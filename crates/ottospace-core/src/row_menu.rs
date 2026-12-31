@@ -133,6 +133,8 @@ pub enum Item {
     CallMode(crate::call_mode::Mode),
     /// Slowed work pushed to full speed, or back: its `full_speed::Work::id`.
     FullSpeed(u32),
+    /// A task's commands slowed by the user, or no longer (`full_speed`).
+    RunSlower,
     /// A row of a city's layers menu.
     CityLayer(crate::city_layers::Pick),
     /// A notice said before, by its number (`notice::Log`): ↵ copies its words.
@@ -302,6 +304,7 @@ impl Item {
             Item::Awake(_) => "awake",
             Item::CallMode(_) => "call_mode",
             Item::FullSpeed(_) => "full_speed",
+            Item::RunSlower => "run_slower",
             Item::CityLayer(_) => "city_layer",
             Item::Notice(_) => "notice",
             Item::Task(_) => "task",
@@ -403,6 +406,7 @@ impl Item {
             Item::Awake(_) => "Stay awake",
             Item::CallMode(_) => "Call mode",
             Item::FullSpeed(_) => "Full speed",
+            Item::RunSlower => "Run slower",
             Item::CityLayer(_) => "Layer",
             Item::Notice(_) => "Notice",
             Item::Task(_) => "Task",
@@ -642,6 +646,7 @@ impl Model {
                     .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
                     .chain(project)
                     .chain(levels)
+                    .chain(self.slowable(*id).then_some(Item::RunSlower))
                     .chain(self.move_items(*id))
                     .chain(self.cancels(*id).then_some(Item::CancelTask))
                     .chain(self.can_stop(*id).then_some(Item::StopAgent))
@@ -916,6 +921,9 @@ impl Model {
             Item::CallMode(pick) => self.call_mode.label(pick),
             // By name where it stands beside others.
             Item::FullSpeed(id) => self.pace_label(id, menu.row == MenuOf::CallMode),
+            Item::RunSlower if Self::menu_task(&menu.row).is_some_and(|id| self.slower(id)) => {
+                format!("✓ {}", item.label())
+            }
             Item::CityLayer(pick) => self.city_layers.label(pick),
             Item::Notice(n) => self.notice_log.get(n).map(|past| past.line(&self.zone)).unwrap_or_default(),
             // Its name and level: `Slack · See`.
@@ -1273,6 +1281,7 @@ impl Model {
                 return Some(Action::CopyPath { path: self.notice_log.get(*n)?.notice.text.clone() });
             }
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
+            (row, Item::RunSlower) => return Some(Action::TaskSlow { id: Self::menu_task(row)? }),
             (_, Item::FullSpeed(work)) => return Some(Action::WorkPush { work: *work }),
             (MenuOf::CallMode, Item::CallMode(mode)) => return Some(Action::CallMode { mode: *mode }),
             (MenuOf::CityLayers(_), Item::CityLayer(pick)) => {
@@ -1611,6 +1620,7 @@ impl Model {
             | Action::AwakeUnlocked { .. }
             | Action::CallMode { .. }
             | Action::WorkPush { .. }
+            | Action::TaskSlow { .. }
             | Action::CityLayers { .. }) => self.act(action, effects),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).
@@ -1971,10 +1981,11 @@ mod tests {
         assert_eq!(order(&m), [ListRow::Task(1), ListRow::Task(2)]);
         m.update(open(ListRow::Task(2).into(), false));
         let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
-        let want: Vec<Item> = std::iter::once(Item::Rename).chain(PRIORITIES.map(Item::Priority)).collect();
+        let want: Vec<Item> =
+            std::iter::once(Item::Rename).chain(PRIORITIES.map(Item::Priority)).chain([Item::RunSlower]).collect();
         assert_eq!(items, want);
         let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
-        assert_eq!(labels, ["Rename", "P1 · urgent", "P2", "✓ P3 · default", "P4", "P5"]);
+        assert_eq!(labels, ["Rename", "P1 · urgent", "P2", "✓ P3 · default", "P4", "P5", "Run slower"]);
         m.update(Action::RowMenuChoose { index: Some(1) });
         assert!(m.row_menu().is_none());
         assert_eq!(m.tasks.get(2).map(|task| task.priority), Some(1));
@@ -1983,7 +1994,7 @@ mod tests {
         m.tasks.set_priority(1, 9);
         m.update(open(ListRow::Task(1).into(), false));
         let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
-        assert_eq!(items.last().map(|item| m.menu_label(*item)).as_deref(), Some("✓ P9"));
+        assert!(items.iter().any(|item| m.menu_label(*item) == "✓ P9"));
     }
 
     /// The header's `P3 ▾`: the levels alone, only while its conversation shows.

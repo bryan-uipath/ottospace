@@ -588,6 +588,7 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::CityLayer(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
+                | ottospace_core::row_menu::Item::RunSlower
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::MoveTo(_)

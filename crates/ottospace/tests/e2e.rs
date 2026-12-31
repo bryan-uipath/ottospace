@@ -16015,6 +16015,46 @@ fn call_mode_lists_heavy_work_and_a_push_gives_it_full_speed() {
     otto.wait_for("it slowed again", |o| (call(o)["paced"] == json!(["slowed"]) && slowed()).then_some(()));
 }
 
+/// With `full_speed`, the user's Run slower in a task's menu slows what its agent runs, light work too, and
+/// a second pick ends it; at P4, the Mac busy (made up), it is slowed with no pick.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_runs_slower_from_its_menu_and_at_p4() {
+    if ottospace_mac::process::in_background(std::process::id() as i32) {
+        return eprintln!("skipped: call mode slows this test run");
+    }
+    let busy = [("OTTOSPACE_FEATURES", "full_speed"), ("OTTOSPACE_SYSTEM_USAGE", r#"{"cpu":96}"#)];
+    let otto = Otto::launch_with("run-slower", &busy);
+    otto.call(json!({"cmd": "task_add", "title": "Made-up build", "priority": 3, "state": "running"}));
+    otto.call(json!({"cmd": "task_open", "id": 1}));
+    otto.call(json!({"cmd": "split"}));
+    let line = "(exec -a claude /bin/bash -c 'sleep 90 & echo agent-command=$!; wait')\r";
+    otto.call(json!({"cmd": "type", "text": line}));
+    let command = otto.wait_for("the agent's command", |o| {
+        let text = o.call(json!({"cmd": "capture", "pane": 1}))["text"].as_str()?.to_string();
+        text.lines().find_map(|l| l.trim().strip_prefix("agent-command=")?.parse::<i32>().ok())
+    });
+    let _kill = Kill(ottospace_mac::process::group(command).unwrap());
+    let slowed = || ottospace_mac::process::in_background(command);
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let pick = |label: &str| {
+        let p = at(otto.wait_for("the row", |o| o.control_opt("task:1")), 0.3, 0.5);
+        for action in ["down", "up"] {
+            otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+        }
+        let menu = otto.drawn()["row_menu"].clone();
+        let item = menu["items"].as_array().and_then(|items| items.iter().find(|item| item["label"] == label));
+        otto.user_click(at(rect(&item.unwrap_or_else(|| panic!("no {label}: {menu}"))["rect"]), 0.5, 0.5));
+    };
+    assert!(!slowed(), "at full speed by the rules");
+    pick("Run slower");
+    otto.wait_for("it slowed", |_| slowed().then_some(()));
+    pick("✓ Run slower");
+    otto.wait_for("its full speed", |_| (!slowed()).then_some(()));
+    pick("P4");
+    otto.wait_for("it slowed at P4", |_| slowed().then_some(()));
+}
+
 /// Auto keeps the Mac awake for an armed routine's run within 12 hours, no agent at work; its
 /// menu says when the run is.
 #[test]
