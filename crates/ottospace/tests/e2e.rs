@@ -27448,7 +27448,7 @@ fn an_agent_reads_behind_the_curtain_and_what_is_there_keeps_drawing() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_cursor_shows_over_a_desktop_window_it_acts_on() {
-    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps,desktop_act")];
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps,desktop_act,side_rail")];
     let (_root, record, env) = native_setup("window-cursor", &[], &extra);
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = Otto::launch_with("window-cursor", &pairs);
@@ -27490,8 +27490,30 @@ fn a_tasks_cursor_shows_over_a_desktop_window_it_acts_on() {
         (&json!([360.0, 265.0]), &json!("T1"), &json!(true)),
         "{ghost}"
     );
+    // Taken once: another act runs no new sparks round it.
+    assert_eq!(ghost["surges"], 1, "{ghost}");
+    otto.call(press.clone());
+    assert_eq!(otto.wait_for("its next act", cursor)["surges"], 1);
+    // The rail on the second display holds the app, a click there going to the task.
+    let two = [
+        json!({"uid": "a", "frame": [0, 0, 1600, 1000], "scale": 2}),
+        json!({"uid": "b", "frame": [1600, 0, 1600, 1000]}),
+    ];
+    otto.call(json!({"cmd": "displays_set", "displays": two, "main": "a"}));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3199.0, 500.0], "now": now}));
+    }
+    let used = otto.wait_for("the app in the rail", |o| {
+        o.controls().into_iter().find(|(id, _)| id == "side-rail:agent-0").map(|(_, rect)| rect)
+    });
+    otto.call(json!({"cmd": "key", "keys": "cmd-l", "as": "user"}));
+    let home = |o: &Otto| o.call(json!({"cmd": "state"}))["home"].is_object();
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
+    assert!(home(&otto));
+    otto.user_click(at(used, 0.5, 0.5));
+    otto.wait_for("its task", |o| (!home(o)).then_some(()));
     // Mail over it: hidden within a look or two, then back.
-    let shown = |o: &Otto| !o.drawn()["window_act_rects"]["1"].is_null();
+    let shown = |o: &Otto| !o.drawn()["window_act_rects"]["1"]["cursor"].is_null();
     otto.call(json!({"cmd": "desktop_fixture", "windows": [mail, notes]}));
     otto.wait_for("hidden", |o| (!shown(o)).then_some(()));
     otto.call(json!({"cmd": "desktop_fixture", "windows": [notes, mail]}));
@@ -27505,7 +27527,13 @@ fn a_tasks_cursor_shows_over_a_desktop_window_it_acts_on() {
     otto.call(json!({"cmd": "desktop_fixture", "windows": [edge, top, notes]}));
     let page = |o: &Otto| rect_opt(&o.drawn()["window_act_rects"]["1"]["page"]).filter(|page| page[0] > 100.0);
     assert_eq!(otto.wait_for("in the clear part", page), [150.0, 140.0, 550.0, 360.0]);
-    otto.wait_for("gone by itself", |o| (!shown(o)).then_some(()));
+    // Gone by itself, the window still its task's, until the user goes into it.
+    let claimed = |o: &Otto| o.drawn()["window_act_rects"]["1"]["claimed"] == true;
+    otto.wait_for("gone by itself", |o| (!shown(o) && claimed(o)).then_some(()));
+    let mut entered = notes.clone();
+    entered["front"] = json!(true);
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [entered, mail]}));
+    otto.wait_for("the user's again", |o| (!claimed(o)).then_some(()));
 }
 
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
