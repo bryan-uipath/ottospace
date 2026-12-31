@@ -562,10 +562,10 @@ Turn config.ts On or Off (App, also in the Taloplex menu; the `config_ts` flag) 
 (`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), run by the bun in the app. It runs as you, so only your
 key or click answers:
 
-- **Turn on and reload on save** (⌘↵): each save is run about a second later and is on if it registers without an error. A card says which commands came or
+- **Reload on save** (⌘↵): each save is run about a second later and is on if it registers without an error. A card says which commands came or
   went, and its Undo puts the file back (what you undid stays in `~/.ottospace/config-on/undone.ts`). A save that fails changes nothing: the version before
   still runs, and a card says why. Any agent or program that can edit the file can then run code as you, with no other question.
-- **Turn on this version only** (⌘⇧↵): change the file and it is off, a notice says so once, until you turn it on again, even if you put the old text back.
+- **This version only** (⌘⇧↵): change the file and it is off, a notice says so once, until you turn it on again, even if you put the old text back.
 
 What runs is a copy of the text that is on, never the file half-written. A file that goes is off either way. To choose the other, turn it off and on. Keep it one file: `./other` and npm packages are not found, and a file imported by its
 full path is not watched for changes.

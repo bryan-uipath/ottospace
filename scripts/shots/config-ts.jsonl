@@ -23,6 +23,8 @@
 {"settle":300}
 {"shot":"failed"}
 {"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
 {"write":"home/config.ts","text":"// Standup\n"}
 {"until":"config_ts.commands","is":3}
 {"until":"toast.cards.0.kind","is":"config_ts_reloaded"}

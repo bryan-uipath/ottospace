@@ -340,7 +340,7 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
-            _ if self.config_ts.is_some() => ("Cancel", "Turn on and reload on save"),
+            _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
@@ -359,7 +359,7 @@ impl Confirm {
     /// A yes to less, between the two: "Turn on config.ts?" as it is now, not each save after.
     pub fn less(&self) -> Option<Answer> {
         self.config_ts.is_some().then_some(Answer {
-            label: "Turn on this version only",
+            label: "This version only",
             action: Action::ConfigTs(config_ts::Step::ThisVersion),
             look: Look::Cancel,
             keys: &["⌘", "⇧", "↵"],
