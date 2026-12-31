@@ -15,7 +15,6 @@ impl Model {
     }
 
     /// The folder task `id` starts in on `worker`, by its alias there, or why it cannot start there now.
-    /// Nothing of the task is left behind unsaid: what a worker's `Start` does not carry refuses.
     pub(crate) fn starts_on(&self, id: TaskId, worker: WorkerId) -> Result<String, String> {
         const GONE: &str = "only a task not started yet starts there";
         let w = self.starters(id).into_iter().find(|w| w.id == worker).ok_or(GONE)?;

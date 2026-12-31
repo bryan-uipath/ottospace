@@ -1147,8 +1147,10 @@ pub fn for_a_machine(brief: &Brief) -> Brief {
     brief.open_windows =
         Captured::of(Open { tabs: vec!["(not sent: they stay on the user's Mac)".into()], panes: vec![] });
     for kept in &mut brief.materials {
-        if let Source::Terminal { cwd: Some(cwd), .. } = &mut kept.captured.content.source {
-            *cwd = cwd.trim_end_matches('/').rsplit('/').next().unwrap_or_default().into();
+        if let Source::Terminal { cwd, .. } = &mut kept.captured.content.source {
+            // A path cut short ends in a parent's name, not its own.
+            *cwd = cwd.take().filter(|cwd| !cwd.ends_with('…'));
+            *cwd = cwd.take().map(|cwd| cwd.trim_end_matches('/').rsplit('/').next().unwrap_or_default().into());
         }
     }
     brief

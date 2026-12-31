@@ -267,9 +267,9 @@ impl Jobs {
         self.waits.contains(&id)
     }
 
-    /// Whether task `id` has a job here its worker cannot have.
+    /// Whether task `id` has a job here its worker cannot have, and no moved work's: its agent was told already.
     pub(crate) fn unsent(&self, id: TaskId) -> bool {
-        self.jobs.values().any(|j| j.task == id && j.record.stage == JobState::Unsent)
+        self.jobs.values().any(|j| j.task == id && j.record.stage == JobState::Unsent && j.record.work.is_none())
     }
 
     /// Task `id`'s captures, for its job not sent yet: `text` after its prompt, `images` with it, `left` said.

@@ -734,8 +734,12 @@ impl Workspace {
     ) -> Result<Option<String>, String> {
         let Start::New(launch) = start else { return Err("a worker's session goes on only while it runs".into()) };
         let task_id = subject.task().ok_or("a worker runs tasks only")?;
-        // A moved task's agent has them told already. Still being written: they join its job then (`captures_kept`).
-        let brief = brief.filter(|_| self.model.work_of(task_id).is_none() && !self.workers.jobs.waits(task_id));
+        // A moved task's agent has them told already: its kept job says so after a quit. Still being written: they
+        // join its job then (`captures_kept`).
+        let kept = self.model.tasks.get(task_id).and_then(|task| task.job.as_ref());
+        let resumed = kept.is_some_and(|j| j.resumes() && j.worker == worker && j.work.is_some());
+        let moved = resumed || self.model.work_of(task_id).is_some();
+        let brief = brief.filter(|_| !moved && !self.workers.jobs.waits(task_id));
         let given = brief.map(|_| self.given_of(task_id, launch.images.len())).unwrap_or_default();
         let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;

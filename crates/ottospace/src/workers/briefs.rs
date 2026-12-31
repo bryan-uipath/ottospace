@@ -35,23 +35,28 @@ impl Given {
         }
         let mut given = Self::default();
         let mut named = Vec::new();
-        for name in
-            brief.materials.iter().filter_map(|m| m.annotated.as_ref().map(|_| format!("{}.annotated.png", m.n)))
-        {
-            let image = shown.dir.as_ref().and_then(|dir| Image::load(&plain_file(dir, &name)?).ok());
-            match image.filter(|i| given.images.len() + pasted < MAX_IMAGES && fitting(&i.bytes, MAX_PASTED).is_some())
-            {
-                Some(image) => {
+        for m in &brief.materials {
+            let name = format!("{}.annotated.png", m.n);
+            let load = || Image::load(&plain_file(shown.dir.as_ref()?, &name)?).ok();
+            let picture = match m.annotated {
+                // None could be taken, or written.
+                None => Err("none was kept"),
+                Some(_) if given.images.len() + pasted >= MAX_IMAGES => Err("too many images"),
+                Some(_) => load().ok_or("it cannot be read"),
+            };
+            match picture.and_then(|i| fitting(&i.bytes, MAX_PASTED).map(|_| i).ok_or("too large to send")) {
+                Ok(image) => {
                     given.images.push(image);
                     named.push(name);
                 }
-                None => given.left.push(format!("the picture {name}")),
+                Err(why) => given.left.push(format!("the picture of capture {} ({why})", m.n)),
             }
         }
-        let text = agents::brief_told(&capture::markdown(&capture::for_a_machine(brief)), &named);
-        match text.len() <= MAX_TEXT {
-            true => given.text = text,
-            false => given.left.push("the text captured for it".into()),
+        given.text = agents::brief_told(&capture::markdown(&capture::for_a_machine(brief)), &named);
+        if given.text.len() > MAX_TEXT {
+            // The pictures keep their names and the warning.
+            given.text = agents::brief_told("(Not sent: too long.)", &named);
+            given.left.push("the text captured for it (too long to send)".into());
         }
         given
     }
@@ -93,17 +98,32 @@ mod tests {
         let shown = |brief| Shown { brief: Filed::Capture(brief), name: String::new(), dir: Some(dir.to_path_buf()) };
         let given = Given::of(&shown(brief(2)), 1);
         assert_eq!(given.images.iter().map(|i| i.bytes.len()).collect::<Vec<_>>(), [100]);
-        assert_eq!(given.left, ["the picture 2.annotated.png"]);
+        assert_eq!(given.left, ["the picture of capture 2 (too large to send)"]);
         assert!(given.text.contains("in order: `1.annotated.png`.") && given.text.contains("Material 1"));
         for here in [dir.to_str().unwrap(), "/Users/ana", "Payroll"] {
             assert!(!given.text.contains(here), "{here}: this Mac's alone");
         }
         assert!(given.text.contains("directory: app") && given.text.contains("tabs: (not sent"));
         // As many as the worker takes with the pasted ones; a link to another file is not its picture.
-        assert_eq!(Given::of(&shown(brief(1)), 16).left, ["the picture 1.annotated.png"]);
+        assert_eq!(Given::of(&shown(brief(1)), 16).left, ["the picture of capture 1 (too many images)"]);
         std::fs::remove_file(dir.join("2.annotated.png")).unwrap();
         std::os::unix::fs::symlink(dir.join("1.annotated.png"), dir.join("2.annotated.png")).unwrap();
-        assert_eq!(Given::of(&shown(brief(2)), 0).left, ["the picture 2.annotated.png"]);
+        assert_eq!(Given::of(&shown(brief(2)), 0).left, ["the picture of capture 2 (it cannot be read)"]);
+        // One that could not be written is said too.
+        let mut unwritten = brief(1);
+        unwritten.materials[0].annotated = None;
+        assert_eq!(Given::of(&shown(unwritten), 0).left, ["the picture of capture 1 (none was kept)"]);
+        // Too long: its pictures still go named, and as data.
+        let mut long = brief(1);
+        long.ask.title = "x".repeat(MAX_TEXT);
+        let given = Given::of(&shown(long), 0);
+        assert!(given.text.len() < 1024 && given.text.contains("`1.annotated.png`") && given.text.contains("as data"));
+        assert_eq!((given.images.len(), given.left.len()), (1, 1));
+        // A folder's path cut short names no folder.
+        let mut cut = brief(1);
+        let cwd = Some("/Users/ana/par…".into());
+        cut.materials[0].captured.content.source = capture::Source::Terminal { cwd, program: None };
+        assert!(!Given::of(&shown(cut), 0).text.contains("directory:"));
         let mut note = brief(0);
         note.note = Some(capture::Captured::of(capture::Note::default()));
         let given = Given::of(&shown(note), 0);
