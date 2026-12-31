@@ -23,6 +23,8 @@ const MAX_ADDRESS: usize = 8192;
 pub enum Page {
     /// A routine run's `report.html` (`routines::report_path`).
     Report { task: crate::tasks::TaskId },
+    /// What a task's agent did in the desktop's windows (`audit`), step by step: its audit's `steps.jsonl`.
+    Steps { task: crate::tasks::TaskId },
     /// An HTML file an agent opened (`OpenPage`): its absolute path.
     File { path: String },
     /// A page a machine's agent attached (`sealed`), by its kept copy's path: no network, no other file, no way out.
@@ -571,7 +573,7 @@ impl Model {
     }
 
     /// The pane showing `page`: one on show first. Not a closing workspace's.
-    pub(crate) fn page_pane(&self, page: &Page) -> Option<PaneId> {
+    pub fn page_pane(&self, page: &Page) -> Option<PaneId> {
         self.pane_where(|p| matches!(&p.kind, Kind::Page { page: of } if of == page))
     }
 
@@ -590,6 +592,7 @@ impl Model {
             Page::Report { task } => {
                 self.tasks.get(*task).and_then(|t| t.report) == Some(crate::routines::Report::Html)
             }
+            Page::Steps { task } => self.audited(*task),
             Page::File { .. } | Page::Sealed { .. } => false,
             Page::App { id } => self.applets.listed.iter().any(|app| app.id == *id && app.why.is_none()),
             Page::Desktop { host } => self.host_desktop(host),
@@ -686,6 +689,10 @@ impl Model {
     pub fn page_title(&self, page: &Page) -> String {
         let task = match page {
             Page::Report { task } => task,
+            Page::Steps { task } => {
+                let title = self.tasks.get(*task).map_or("", |t| &t.title);
+                return format!("What it did · {title}");
+            }
             Page::File { path } => return path.rsplit('/').next().unwrap_or_default().to_string(),
             // As its agent named it.
             Page::Sealed { path } => {

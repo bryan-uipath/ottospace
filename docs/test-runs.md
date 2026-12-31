@@ -51,7 +51,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   lists, read only under `OTTOSPACE_E2E`; a test run that names none lists none, never the user's.
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
-  worker it installs, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
+  worker it installs, `OTTOSPACE_WORKER_WINDOWS` for the Windows one, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
   test run's worker says it uses, in place of the machine's: whether it is offered a task does not hang on it. The state's `machines.workers[].worktrees`
   (`list`, `reading`, `why`: a paired machine's, once its row was opened) is a test run's alone.
   The state's `machines.hosts` (`providers`: each `name`, its
@@ -191,7 +191,7 @@ By one gate (`control::test_refusal`).
   `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
   code city's pan).
 - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
-  client is refused (sneak mode, a mark's wait, the quit question, opening
+  client is refused (sneak mode, a name being typed, the quit question, opening
   the sidebar overlay).
   Every key and pointer event a client sends is otherwise the client's. Zoom-out
   is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.

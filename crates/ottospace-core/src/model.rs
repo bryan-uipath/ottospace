@@ -22,7 +22,7 @@ use crate::keys::Mods;
 use crate::layout::{Axis, Dir, Node, Rect, Zone};
 use crate::list::{ListGroup, ListRow};
 use crate::listen::{self, Listening};
-use crate::marks::{self, Extra, MarkId, MarkInput, MarkOf, MarkRef, Marks, Need};
+use crate::marks::{self, MarkInput, Marks};
 use crate::progress;
 use crate::repos::{self, Repo};
 use crate::runner::{RunnerId, Support};
@@ -50,7 +50,7 @@ pub enum Kind {
     /// A shell on a PTY. The shell crate owns the process.
     Terminal,
     /// Another app's window, by its window-server id. `bundle` and `name` say whose it is, e.g.
-    /// `com.tinyspeck.slackmacgap` and `Slack`: a mark finds the app again by them.
+    /// `com.tinyspeck.slackmacgap` and `Slack`: a record finds the app again by them.
     App {
         window: u32,
         title: String,
@@ -165,7 +165,7 @@ pub enum Mode {
     Sneak,
     /// The quit question: ↵ quits, any other key cancels.
     Confirm,
-    /// A mark has the keyboard: the jump prefix waits for a letter, or a row for its name or letter.
+    /// A name or a comment being typed in place has the keyboard (`MarkInput`).
     Mark,
     /// A frozen picture of a pane is drawn on: drags circle, a click places a note. Or of the
     /// window, for a bug report: drags box, and a comment is typed for each.
@@ -268,6 +268,8 @@ pub struct Confirm {
     /// state as `true`: its id is made from its name.
     #[serde(serialize_with = "named")]
     pub applet: Option<String>,
+    /// Not the quit question: "Delete its record?" for what this task's agent did in the desktop's windows (its audit).
+    pub audit: Option<TaskId>,
     /// Not the quit question: "Turn on config.ts?" for the text of this SHA-256 (`config_ts`). In the state as `true`.
     #[serde(serialize_with = "named")]
     pub config_ts: Option<String>,
@@ -347,6 +349,7 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.board.is_some() => ("Keep them", "Delete notes"),
+            _ if self.audit.is_some() => ("Keep it", "Delete record"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
             _ if self.factory.is_some() => ("Cancel", "Turn on"),
@@ -404,6 +407,9 @@ impl Confirm {
         if self.board.is_some() {
             return "Delete all its notes?".into();
         }
+        if self.audit.is_some() {
+            return "Delete this task's record?".into();
+        }
         if self.note.is_some() {
             return "Delete it from your notes?".into();
         }
@@ -436,6 +442,7 @@ impl Confirm {
             || self.note.is_some()
             || self.applet.is_some()
             || self.board.is_some()
+            || self.audit.is_some()
     }
 
     /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
@@ -818,7 +825,6 @@ impl Left {
 pub enum Section {
     Tasks,
     Repos,
-    Marks,
     /// Today's meetings. Only while a calendar feed is set (`Model::sections`).
     Calendar,
     /// The notes folder's projects and areas. Only while there is a home.
@@ -853,7 +859,6 @@ impl Section {
             Section::Factories => "factories",
             Section::Apps => "apps",
             Section::Calendar => "calendar",
-            Section::Marks => "marks",
             Section::Changes => "changes",
             Section::History => "history",
             Section::Machines => "machines",
@@ -872,7 +877,6 @@ impl Section {
             Section::Factories => "Factories",
             Section::Apps => "Apps",
             Section::Calendar => "Calendar",
-            Section::Marks => "Marks",
             Section::Changes => "Changes",
             Section::History => "History",
             Section::Machines => "Machines",
@@ -882,15 +886,7 @@ impl Section {
 
     /// Drawn in the left rail's foot, the tools, under its divider: not a place of work.
     pub fn tool(self) -> bool {
-        matches!(
-            self,
-            Section::Calendar
-                | Section::Marks
-                | Section::Changes
-                | Section::History
-                | Section::Machines
-                | Section::Own(_)
-        )
+        matches!(self, Section::Calendar | Section::Changes | Section::History | Section::Machines | Section::Own(_))
     }
 }
 
@@ -2396,96 +2392,25 @@ pub enum Action {
         paths: Vec<String>,
         unreadable: usize,
     },
-    /// Replace the marks: with those kept on disk at start, or with this run's merged with
-    /// another's (`marks::merge`). `extra`: the file's keys this build does not know.
-    RestoreMarks {
-        marks: Vec<marks::Mark>,
-        extra: Extra,
-    },
-    /// Mark a pane or a tab; one that is marked takes the name and letter given. `uid`: the new
-    /// mark's name for good, made up by the shell. `cwds`: each terminal's directory now, as
-    /// the shell crate read it.
-    MarkAdd {
-        of: MarkOf,
-        name: Option<String>,
-        key: Option<char>,
-        uid: String,
-        cwds: Vec<(PaneId, String)>,
-    },
-    /// Mark what is not marked; take the mark off what is.
-    MarkToggle {
-        of: MarkOf,
-        uid: String,
-        cwds: Vec<(PaneId, String)>,
-    },
-    /// Each app pane's window title as it is now: the shell reads them before a mark is made
-    /// or gone to, so a mark records the title of now, not of when the window was hosted.
-    Titles {
-        titles: Vec<(PaneId, String)>,
-    },
     /// The shell could not fill a rebuilt tab's empty pane: why.
     Unfilled {
         pane: PaneId,
         why: String,
     },
-    /// Put the last removed mark back.
-    MarkUndo,
-    /// `u` in list mode: in Marks, `MarkUndo`; else `TaskUndo`.
+    /// `u` in list mode: `TaskUndo`.
     ListUndo,
-    MarkRemove {
-        mark: MarkRef,
-    },
-    MarkRename {
-        mark: MarkRef,
-        name: String,
-    },
-    /// Go to a mark: to its pane or tab if that is open now, else open it. `axis`: where a new
-    /// pane goes if the focused one is not empty.
-    MarkGo {
-        mark: MarkRef,
-        axis: Axis,
-    },
-    /// The window the shell hosted for a pane mark is in `pane`.
-    MarkBind {
-        mark: MarkId,
-        pane: PaneId,
-    },
-    /// What the marks need (`Marks::needs`) that the shell did not find on this machine.
-    MarksChecked {
-        missing: Vec<Need>,
-    },
     /// Show `kind` in an empty pane, in whichever tab it is. Focus stays where it is: a rebuilt
     /// tab's app pane gets its window when the app has one.
     Fill {
         pane: PaneId,
         kind: Kind,
     },
-    /// The jump prefix: wait for a mark's letter, or stop waiting.
-    MarkPrefix,
-    /// Start typing a mark's name or letter in its row.
-    MarkEdit {
-        mark: MarkRef,
-        field: marks::Field,
-    },
-    /// Typed text, for whatever a mark waits for.
-    MarkType {
-        text: String,
-    },
-    MarkBackspace,
     /// Keep the typed name.
     MarkSubmit,
     /// Esc: a conversation the name's keys came from has them back.
     MarkCancel,
     /// A press outside the field: as `MarkCancel`, but the keyboard goes where the press says.
     MarkLeave,
-    /// `MarkEdit` for the selected row, if it is a mark.
-    ListMarkEdit {
-        field: marks::Field,
-    },
-    /// Move the selected mark down (positive) or up the list. On any other row: `ListMove`.
-    ListReorder {
-        delta: i32,
-    },
     /// The capture key: freeze a picture of a pane (default: the live one, else the focused
     /// one) and annotate it, as a pill of the new-task box. The box opens if it
     /// is closed, with `draft` as its name; the new-task box's line moves there. A live app is
@@ -3712,6 +3637,14 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
+    /// The shell's: the audits on disk now, by name (`audit::shown`).
+    AuditsRead {
+        there: std::collections::BTreeSet<String>,
+    },
+    /// *Delete record…* on a task's steps: its audit goes from disk, asked first. Only the user's.
+    AuditDelete {
+        task: TaskId,
+    },
     /// The shell's: how far a task's use of desktop window `window` is.
     WindowUsed {
         task: TaskId,
@@ -4213,7 +4146,7 @@ pub enum Action {
         path: String,
     },
     /// The features that are on, as the settings say (`features`). What a feature turned off
-    /// shows goes from view; what it keeps (marks, pins) stays as it is.
+    /// shows goes from view; what it keeps (pins) stays as it is.
     SetFeatures {
         features: Features,
     },
@@ -4659,6 +4592,9 @@ pub enum Origin {
     Worker(crate::workers::WorkerId),
 }
 
+/// How long a window left open goes on with the models its CLIs listed (`models_tick`).
+const MODELS_MS: u64 = 6 * 60 * 60_000;
+
 /// An action and who sent it: what `Model::update` takes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Envelope {
@@ -4815,12 +4751,6 @@ impl Action {
                 | Action::PaneTabStep { .. }
                 | Action::PaneTabAt { .. }
                 | Action::CloseTab { .. }
-                | Action::MarkToggle { .. }
-                | Action::MarkGo { .. }
-                | Action::MarkPrefix
-                | Action::MarkEdit { .. }
-                | Action::ListMarkEdit { .. }
-                | Action::ListReorder { .. }
                 | Action::CaptureBack
                 | Action::WorkbookNew { .. }
                 | Action::WorkbookEdit { .. }
@@ -4882,9 +4812,6 @@ impl Action {
             | Action::QuitAsked { .. }
             | Action::QuitGo { .. }
             | Action::SpaceHideAsked { .. }
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
-            | Action::ListMarkEdit { .. }
             | Action::CaptureStart { .. }
             | Action::CaptureTitle
             | Action::CaptureBack
@@ -5170,25 +5097,12 @@ impl Action {
             | Action::CopyAnswer { .. }
             | Action::PaneDrop { .. }
             | Action::TalkDrop { .. }
-            | Action::RestoreMarks { .. }
-            | Action::Titles { .. }
             | Action::Unfilled { .. }
-            | Action::MarkUndo
             | Action::ListUndo
-            | Action::MarkAdd { .. }
-            | Action::MarkToggle { .. }
-            | Action::MarkRemove { .. }
-            | Action::MarkRename { .. }
-            | Action::MarkGo { .. }
-            | Action::MarkBind { .. }
-            | Action::MarksChecked { .. }
             | Action::Fill { .. }
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkSubmit
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::ListReorder { .. }
             | Action::CaptureFacts { .. }
             | Action::CaptureContent { .. }
             | Action::CaptureTaken { .. }
@@ -5334,6 +5248,8 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
+            | Action::AuditDelete { .. }
             | Action::LayoutUndo
             | Action::AskBarClose
             | Action::AskBarHover { .. }
@@ -5661,7 +5577,7 @@ impl Action {
 
     /// The feature the action is of: while it is off the action does nothing, whoever sent it
     /// (`Model::update`). `None`: of no flag. Every action is named, with no catch-all: a new
-    /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
+    /// one must say. What only loads data (pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
@@ -5680,6 +5596,7 @@ impl Action {
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
             Action::PageOpen { page: web::Page::Desktop { .. } } => Some(Feature::Workers),
+            Action::PageOpen { page: web::Page::Steps { .. } } | Action::AuditDelete { .. } => Some(Feature::DesktopApps),
             Action::PageOpen { page: web::Page::App { .. } }
             | Action::Design { .. }
             | Action::AppletNew
@@ -5809,6 +5726,7 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
             | Action::LayoutUndo
             | Action::AskBarOpen
             | Action::AskBarClose
@@ -5866,18 +5784,11 @@ impl Action {
             | Action::ViewerComment { .. }
             | Action::SpeechCompare(_)
             | Action::ProfileRulesClose => None,
-            // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
-            Action::MarkType { .. }
-            | Action::MarkBackspace
+            // Any name typed in place, or data a restore reads.
             | Action::MarkSubmit
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::ListMarkEdit { .. }
-            | Action::ListReorder { .. }
             | Action::ListUndo
-            | Action::RestoreMarks { .. }
-            | Action::MarksChecked { .. }
-            | Action::Titles { .. }
             | Action::Fill { .. }
             | Action::Unfilled { .. } => None,
             Action::ToggleSection { .. }
@@ -5942,15 +5853,6 @@ impl Action {
             | Action::MoveAnswer { .. }
             | Action::SessionUnhide { .. }
             | Action::HiddenPeek { .. }
-            | Action::MarkAdd { .. }
-            | Action::MarkToggle { .. }
-            | Action::MarkUndo
-            | Action::MarkRemove { .. }
-            | Action::MarkRename { .. }
-            | Action::MarkGo { .. }
-            | Action::MarkBind { .. }
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
             | Action::ListenStart { .. }
             | Action::ListenToggle { .. }
             | Action::ListenPause { .. }
@@ -6929,6 +6831,11 @@ pub enum Effect {
     TrashRoutine {
         file: String,
     },
+    /// Delete `task`'s audit from disk, the folder `name` (the user's Delete record…).
+    AuditDelete {
+        task: TaskId,
+        name: String,
+    },
     /// Move this app of the user's to the Trash, with what it keeps and its draft (their Delete app…).
     AppletTrash {
         id: String,
@@ -7545,17 +7452,14 @@ pub enum Effect {
         path: String,
     },
     /// Host a window of this app: the one titled `title`, else as `marks::pick_window` says; an
-    /// app that is not running is started. `into`: the empty pane it fills (`Action::Fill`),
-    /// else a new pane (`Action::Open` along `axis`). `mark`: the pane mark to bind to that pane.
+    /// app that is not running is started. `into`: the empty pane it fills (`Action::Fill`).
     /// `launch`: false leaves an app that is not running as it is, and the pane waits (a
     /// restored layout's, unless `restore_apps`).
     HostWindow {
-        mark: Option<MarkId>,
         bundle: Option<String>,
         name: String,
         title: String,
-        into: Option<PaneId>,
-        axis: Axis,
+        into: PaneId,
         launch: bool,
     },
     /// Start Fresh: remove `layout.json`, and write none this run.
@@ -7989,6 +7893,9 @@ pub struct Model {
     /// the state yet: titles are the user's.
     #[serde(skip)]
     pub(crate) desktop: desktop::Desktop,
+    /// The audits on disk (`audit_name`): whose task's menu offers what it did. Never in the state: they name folders.
+    #[serde(skip)]
+    pub(crate) audits: std::collections::BTreeSet<String>,
     /// The Ask panel while open. Not in the state yet.
     #[serde(skip)]
     pub(crate) ask_bar: Option<ask_bar::AskBar>,
@@ -8442,7 +8349,7 @@ pub struct Model {
     /// Sneak mode's labels, while it is on.
     #[serde(skip)]
     pub sneak: Option<Sneak>,
-    /// The marks. Not in the state as they are kept: `mark_rows` is what it shows.
+    /// The panes of rebuilt tabs that are still empty.
     #[serde(skip)]
     pub marks: Marks,
     /// The workbooks. Not in the state as they are kept: `workbook_rows` is what it shows.
@@ -8542,7 +8449,7 @@ pub struct Model {
     /// Why the last clone failed while the dialog was hidden: said when it opens again.
     #[serde(skip)]
     clone_last: Option<String>,
-    /// What a mark waits for, while one has the keyboard. Also a workbook's name being typed.
+    /// The name or comment being typed in place, while it has the keyboard.
     pub mark_input: Option<MarkInput>,
     /// What the new-task box holds of captures, if any: `compose` is its title.
     pub capture: Option<Collection>,
@@ -8625,6 +8532,9 @@ pub struct Model {
     /// The CLIs were asked once, answered or not: who starts a task is not read before (`later_now`).
     #[serde(skip)]
     models_heard: bool,
+    /// The first tick after the last `ReadModels`: `MODELS_MS` later they are asked again.
+    #[serde(skip)]
+    models_since: Option<u64>,
     /// The last `ReadModels` asked: only its answer counts.
     #[serde(skip)]
     models_asked: u64,
@@ -9033,6 +8943,7 @@ impl Default for Model {
             zen: None,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
+            audits: Default::default(),
             side_rail: side_rail::SideRail::default(),
             language: language::Language::default(),
             config_ts: Default::default(),
@@ -9243,6 +9154,7 @@ impl Default for Model {
             resume_reads: Vec::new(),
             talk_titles: Vec::new(),
             glance: None,
+            models_since: None,
             models: agents::Models::default(),
             models_named: Default::default(),
             models_found: Default::default(),
@@ -9514,7 +9426,7 @@ impl Model {
 
     /// Nothing but the focused pane would take a key: no mode, field, box or menu holds it.
     pub(crate) fn keys_to_pane(&self) -> bool {
-        // An open text field (the slot dialog's title words, a mark's name) has the keys.
+        // An open text field (the slot dialog's title words, a tab's name) has the keys.
         let free = self.mode() == Mode::Normal
             && !self.holds_keyboard()
             && self.focus_edit.is_none()
@@ -9575,8 +9487,6 @@ impl Model {
             // Only the user's Undo brings a closing workspace back: no client selects its tab or moves its panes.
             _ if origin == Origin::Socket && self.touches_closing(action) => Some(workbook::CLOSING),
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
-            // A page opens by the user's act: no client's go brings a marked tab's back.
-            Action::MarkGo { mark, .. } if self.mark_opens_page(mark) => Some(crate::marks::PAGES_USERS),
             // Only ottospace records what a task did in an app: no client forges or hides a row.
             // The user's is ignored (`app_used`): the shell sends it as its own.
             Action::AppUsed { .. } | Action::AppPictured { .. } | Action::PageUsed { .. }
@@ -9853,12 +9763,8 @@ impl Model {
             | Action::ProjectMade { .. } => Some(crate::projects::USERS_ALONE),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
             // The section closed would end the typing: the rest would go to a terminal.
             | Action::ToggleSection { .. }
             | Action::CloseSidebar
@@ -10114,12 +10020,8 @@ impl Model {
             Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Workbook { .. })) =>
             {
                 Some(workbook::USERS_ALONE)
@@ -10129,24 +10031,16 @@ impl Model {
             Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Tab { .. })) =>
             {
                 Some(tab_name::USERS_ALONE)
             }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Task { .. })) =>
             {
                 Some(crate::tasks::RENAMES_USERS)
@@ -10216,59 +10110,39 @@ impl Model {
             }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Address { .. })) =>
             {
                 Some(web::USERS_ALONE)
             }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Comment { .. })) =>
             {
                 Some(diff_comments::USERS_ALONE)
             }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkCancel
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Design { .. } | MarkInput::Name { .. })) =>
             {
                 Some(design::USERS_ALONE)
             }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Packet { .. })) =>
             {
                 Some(crate::factory_log::USERS_ALONE)
             }
             Action::FieldEdit { .. }
             | Action::MarkSubmit
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Board { .. })) =>
             {
                 Some(crate::routine_board::USERS_ALONE)
@@ -10310,12 +10184,8 @@ impl Model {
             Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only Taloplex reads its files"),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
-            | Action::MarkType { .. }
-            | Action::MarkBackspace
             | Action::MarkCancel
             | Action::MarkLeave
-            | Action::MarkPrefix
-            | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) =>
             {
                 Some(repos::USERS_ALONE)
@@ -10614,8 +10484,6 @@ impl Model {
             {
                 Some(CONFIRM_UP)
             }
-            // A key a client presses is input to the wait, as a label's letter is to sneak mode.
-            Action::MarkPrefix | Action::MarkEdit { .. } | Action::ListMarkEdit { .. } => None,
             action if self.mark_input.is_some() && action.takes_keyboard() => Some(marks::INPUT_ON),
             // The palette runs any command as the user's: no client opens it, types in it, moves
             // in it or chooses. Nor does a client close it from under the user.
@@ -10864,8 +10732,6 @@ impl Model {
                 Some(false)
             }
             Action::RepoClick { path, .. } if self.repo_space(path, true).is_some() => Some(false),
-            // A mark that opens nothing takes no keyboard.
-            Action::MarkGo { mark, .. } if !self.mark_goes(mark) => None,
             // Nor does a branch's field that would not open: no such repository, no folder for it.
             Action::WorktreeEdit { repo }
                 if self.repo_dirs.worktrees.is_none() || !self.repos.iter().any(|r| r.path == *repo) =>
@@ -10885,8 +10751,6 @@ impl Model {
             | Action::IdeaOpen { workspace: Some(_), .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
-            | Action::MarkGo { .. }
-            | Action::MarkEdit { .. }
             | Action::WorkbookEdit { .. }
             | Action::TabEdit { .. }
             | Action::TaskRename { .. }
@@ -11048,7 +10912,7 @@ impl Model {
         }
         // A call that ended reports on its task: no move of it is left to offer back (seed 283).
         let undo = self.tasks.can_undo();
-        self.undo_offer = self.undo_offer.filter(|offer| undo || offer.moved == Moved::MarkRemoved);
+        self.undo_offer = self.undo_offer.filter(|_| undo);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
         self.settle_selected();
@@ -11231,8 +11095,8 @@ impl Model {
             }
             return effects;
         }
-        // An edit is for the field that has the keyboard now. With none (a mark waits for a
-        // letter over the filter), it ends the wait as any move of the user's does, and types nothing.
+        // An edit is for the field that has the keyboard now. With none (the field is
+        // hidden), it ends the typing as any move of the user's does, and types nothing.
         let unfielded = matches!(action, Action::FieldEdit { .. }) && self.field().is_none();
         // Sneak mode ends on the user's own moves. A socket client's request and news never end
         // it, or the next letter of a label would reach a terminal: the labels follow what is
@@ -11260,23 +11124,11 @@ impl Model {
         if user && !own && !zooms {
             self.zoom = None;
         }
-        // A mark's wait for a letter or a name ends the same way, and for the same reason.
-        let own_mark = matches!(
-            action,
-            Action::MarkPrefix
-                | Action::MarkEdit { .. }
-                | Action::ListMarkEdit { .. }
-                | Action::MarkType { .. }
-                | Action::MarkBackspace
-                | Action::MarkSubmit
-                | Action::MarkCancel
-                | Action::MarkLeave
-                | Action::AppWheel { .. }
-        );
-        // A name being typed is a text field: an edit of it is the wait's own, too.
-        let renaming = self.mark_input.as_ref().is_some_and(|input| input.text().is_some());
-        // So is a copy from it (⌘C, ⌘X): the name typed so far stays.
-        let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        // A name being typed ends the same way, and for the same reason.
+        // An edit of it is its own, too. So is a copy from it (⌘C, ⌘X): the name typed so far stays.
+        let own_mark =
+            matches!(action, Action::MarkSubmit | Action::MarkCancel | Action::MarkLeave | Action::AppWheel { .. })
+                || (self.mark_input.is_some() && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Design's buttons leave its line the keyboard: the next change is typed at once.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Design { .. })) && matches!(action, Action::Design { .. }));
@@ -11317,7 +11169,7 @@ impl Model {
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         // Right ⌥ leaves what is typed; the mic's button too, in the editor: it takes the words.
         let own_mark = own_mark
-            || (renaming && matches!(action, Action::DictateKey { .. } | Action::DictateCancel))
+            || (self.mark_input.is_some() && matches!(action, Action::DictateKey { .. } | Action::DictateCancel))
             || (self.editor_keys() && matches!(action, Action::DictateToggle { .. }));
         if user && !own_mark {
             self.design_untype();
@@ -11505,7 +11357,6 @@ impl Model {
                 | Action::ListSnooze { .. }
                 | Action::ListHold
                 | Action::ListDismiss
-                | Action::ListReorder { .. }
                 | Action::TaskUndo
                 | Action::ListUndo
                 | Action::ToggleSection { .. }
@@ -11599,6 +11450,7 @@ impl Model {
             self.later_fires(&mut effects);
             self.resume_tick(self.now, &mut effects);
             self.wake_tick(self.now);
+            self.models_tick(&mut effects);
         }
         self.settle_placed(&held, placed);
         // A workspace the user took off the row closes; one whose Undo ran out goes.
@@ -11625,13 +11477,7 @@ impl Model {
         self.start_past_limit = false;
         self.settle_capture(&mut effects);
         // Nor is there one to offer once it is taken back, or an agent's report made it stale.
-        // The offer to put a mark back goes with the mark it would put back.
-        let of_mark = self.undo_offer.is_some_and(|offer| offer.moved == Moved::MarkRemoved);
-        let stale = match of_mark {
-            true => self.marks.removed().is_none(),
-            false => moves || !self.tasks.can_undo(),
-        };
-        if stale {
+        if moves || !self.tasks.can_undo() {
             self.undo_offer = None;
         }
         // A measure is of the layout it was taken in. Once a split of its tab moves or a pane
@@ -11687,6 +11533,7 @@ impl Model {
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
         let config_stands = config.is_some_and(|hash| self.config_ts_asks(hash));
+        let audited = self.confirm.as_ref().and_then(|c| c.audit).is_some_and(|id| self.audited(id));
         let factory = self.confirm.as_ref().and_then(|c| c.factory.as_ref());
         let factory_stands = factory.is_some_and(|of| self.factory_asks(of));
         let panes = &self.panes;
@@ -11711,6 +11558,8 @@ impl Model {
                 None if confirm.routine.is_some() => routine_listed,
                 // "Delete all its notes?" goes once none of them is left.
                 None if let Some((name, notes)) = &confirm.board => self.routines.board_has(name, notes),
+                // "Delete this task's record?" goes once none is kept.
+                None if confirm.audit.is_some() => audited,
                 // "Delete it?" goes once it is not listed.
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
                 // "Delete this app?" too.
@@ -12324,7 +12173,6 @@ impl Model {
                 let tab = self.tabs.remove(index);
                 // A closed tab's id is used again: no dismissal taken back may link the new one.
                 self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|id| *id != tab.id));
-                self.marks.forget_tab(tab.id);
                 for id in self.with_stacked(tab.layout.as_ref().map(Node::leaves).unwrap_or_default()) {
                     self.close_pane(id, effects);
                 }
@@ -12469,14 +12317,14 @@ impl Model {
             // Not under the key reference or the quit question: the field is hidden there.
             Action::FieldEdit { .. } if self.field().is_none() => {}
             // To the field that has the keyboard: more than one can be open (the box's line
-            // beside a note, a filter or a mark's name).
+            // beside a note, a filter or a tab's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
-                    "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                    | "name" | "packet" | "board",
+                    "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
+                    | "packet" | "board",
                 ) => {
-                    if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
-                        text.apply(edit);
+                    if let Some(input) = &mut self.mark_input {
+                        input.text_mut().apply(edit);
                     }
                     self.comment_typed(effects);
                 }
@@ -13143,7 +12991,6 @@ impl Model {
                         self.act(Action::SessionClick { runner, id }, effects);
                     }
                 }
-                Some(ListRow::Mark(id)) => self.mark_go(id, axis, effects),
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
                 // The selection stays on the project: the same key folds it again.
@@ -13196,10 +13043,6 @@ impl Model {
             Action::ListDismiss => {
                 if let Some(id) = self.selected_task() {
                     self.dismiss(id, None, effects);
-                }
-                // On a mark's row the same key removes the mark.
-                if let Some(id) = self.selected_mark() {
-                    self.mark_remove(id);
                 }
             }
             Action::OpenPicker { axis, new_tab, mut items } => {
@@ -13759,6 +13602,17 @@ impl Model {
                 self.confirm = None;
                 self.board_drop(&name, |note| notes.contains(&note.id), effects);
             }
+            // Yes to "Delete this task's record?".
+            Action::QuitConfirm if let Some(task) = self.confirm.as_ref().and_then(|c| c.audit) => {
+                self.confirm = None;
+                let name = self.audit_name(task);
+                if self.audits.remove(&name) {
+                    if let Some(chat) = self.chat_mut(&crate::talk::Subject::Task(task)) {
+                        chat.transcript.uses_forgotten();
+                    }
+                    effects.push(Effect::AuditDelete { task, name });
+                }
+            }
             // Yes to "Delete it?": a file or folder of the notes, to the Trash.
             Action::QuitConfirm if let Some(path) = self.confirm.as_ref().and_then(|c| c.note.clone()) => {
                 self.confirm = None;
@@ -13807,13 +13661,7 @@ impl Model {
             Action::QuitConfirm if self.confirm.is_some() => self.ask_quit(effects),
             Action::QuitConfirm | Action::QuitCancel => {}
             Action::Quit => self.ask_quit(effects),
-            Action::RestoreMarks { marks, extra } => self.restore_marks(marks, extra),
-            Action::MarkAdd { of, name, key, uid, cwds } => self.mark_add(of, name, key, uid, &cwds),
-            Action::MarkToggle { of, uid, cwds } => self.mark_toggle(of, uid, &cwds),
-            Action::Titles { titles } => self.retitle(titles),
             Action::Unfilled { pane, why } => self.unfilled(pane, why),
-            Action::MarkUndo => self.mark_undo(),
-            Action::ListUndo if self.sidebar() == Some(Section::Marks) => self.mark_undo(),
             // Nothing in Routines to take back: not the tasks' last move either.
             Action::ListUndo
                 if matches!(
@@ -13829,23 +13677,6 @@ impl Model {
                     )
                 ) => {}
             Action::ListUndo => self.later_undo(),
-            Action::MarkRemove { mark } => {
-                if let Some(id) = self.marks.find(&mark) {
-                    self.mark_remove(id);
-                }
-            }
-            Action::MarkRename { mark, name } => {
-                if let Some(id) = self.marks.find(&mark) {
-                    self.marks.rename(id, &name);
-                }
-            }
-            Action::MarkGo { mark, axis } => {
-                if let Some(id) = self.marks.find(&mark) {
-                    self.mark_go(id, axis, effects);
-                }
-            }
-            Action::MarkBind { mark, pane } => self.mark_bind(mark, pane),
-            Action::MarksChecked { missing } => self.marks.set_missing(missing),
             Action::Fill { pane, kind } => {
                 let empty = self.panes.iter_mut().find(|p| p.id == pane && p.kind == Kind::Empty);
                 if let Some(empty) = empty {
@@ -13853,14 +13684,6 @@ impl Model {
                     effects.push(Effect::Opened(pane));
                 }
             }
-            Action::MarkPrefix => self.mark_prefix(),
-            Action::MarkEdit { mark, field } => {
-                if let Some(id) = self.marks.find(&mark) {
-                    self.mark_edit(id, field);
-                }
-            }
-            Action::MarkType { text } => self.mark_type(&text, effects),
-            Action::MarkBackspace => self.mark_backspace(),
             Action::MarkSubmit => {
                 self.mark_submit(effects);
                 self.rename_closed(effects);
@@ -13874,11 +13697,6 @@ impl Model {
                 self.design_untype();
                 self.name_typed();
                 self.mark_input = None;
-            }
-            Action::ListMarkEdit { field } => {
-                if let Some(id) = self.selected_mark() {
-                    self.mark_edit(id, field);
-                }
             }
             Action::RestoreLayout { layout, gone, home, launch } => {
                 self.layout_restore(*layout, &gone, home, launch, effects)
@@ -14023,14 +13841,6 @@ impl Model {
             Action::RowMenuChoose { index } => self.row_menu_choose(index, effects),
             Action::RowMenuClose => self.row_menu = None,
             Action::WorkbookUndo => self.workbook_undo(effects),
-            Action::ListReorder { delta } => match self.selected_mark() {
-                // The selection goes with the mark.
-                Some(id) => {
-                    self.marks.shift(id, delta);
-                    self.list = self.marks.list.iter().position(|mark| mark.id == id);
-                }
-                None => self.act(Action::ListMove { delta }, effects),
-            },
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
@@ -14128,6 +13938,7 @@ impl Model {
             }
             Action::RecheckModels { told } => {
                 self.models_asked += 1;
+                self.models_since = None;
                 let asked = self.models_asked;
                 // A later ask's answer supersedes: the user's is still said, by that one.
                 self.models_told = (told || self.models_told.is_some()).then_some(asked);
@@ -14524,6 +14335,8 @@ impl Model {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
+            | Action::AuditDelete { .. }
             | Action::LayoutUndo => {}
             action @ (Action::AskBarOpen
             | Action::AskBarClose
@@ -14930,7 +14743,7 @@ impl Model {
     }
 
     /// The features on from now. What one turned off shows goes: its section, its rail cell,
-    /// its wait for a letter or a name, its filter, its commands in the palette.
+    /// a name being typed, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
         if !self.features.on(Feature::ConfigTs) {
@@ -15518,6 +15331,9 @@ impl Model {
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
     /// it starts: `saved agent · codex gpt-6-astra`, `saved agent · no runner`.
     pub(crate) fn agent_kind(&self, name: &str) -> String {
+        if let Some(detail) = self.alias_detail(name) {
+            return detail;
+        }
         let kind = agents::kind(name);
         let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name));
         let Some(saved) = saved.filter(|_| self.is_saved(name)) else { return kind };
@@ -15815,6 +15631,14 @@ impl Model {
         &self.models
     }
 
+    /// Asks the CLIs again every `MODELS_MS`, so a model released reaches a window left open.
+    fn models_tick(&mut self, effects: &mut Vec<Effect>) {
+        // Never before the start's own ask.
+        if self.models_asked > 0 && self.now >= self.models_since.get_or_insert(self.now).saturating_add(MODELS_MS) {
+            self.act(Action::RecheckModels { told: false }, effects);
+        }
+    }
+
     /// Each runner's models again: the settings', the CLI's, its own (`Models::with`). The `@`
     /// names the shell read hold the settings' and built-in lists: a CLI's replaces them.
     fn models_again(&mut self) {
@@ -15829,8 +15653,17 @@ impl Model {
         }
         if !self.models_found.is_empty() && !self.known.names.agents.is_empty() {
             let names = std::mem::take(&mut self.known.names.agents);
-            self.known.names.agents = agents::names(&self.models, names);
+            self.known.names.agents = self.names_now(names, &was);
         }
+    }
+
+    /// `names` as the shell read them, on the models listed now: the aliases of its lists, and of `was`, go
+    /// with them; a saved agent's name never.
+    fn names_now(&self, mut names: Vec<String>, was: &agents::Models) -> Vec<String> {
+        let shells = agents::Models::with(Some(&self.models_named), &Default::default());
+        let old: Vec<String> = was.aliases().into_iter().chain(shells.aliases()).map(|(name, ..)| name).collect();
+        names.retain(|name| self.is_saved(name) || !old.iter().any(|alias| alias.eq_ignore_ascii_case(name)));
+        agents::names(&self.models, names)
     }
 
     /// `ModelsRead`: each list read kept; one not read leaves the last. The user's recheck is told.
@@ -16216,7 +16049,7 @@ impl Model {
     }
 
     /// What a `^reference` may name in the box's line, each with a word of detail: every tab,
-    /// every pane that shows something, every mark, and the installed apps that are not
+    /// every pane that shows something, and the installed apps that are not
     /// running. What the line already points at keeps the name it has there.
     pub fn ref_candidates(&self) -> Vec<(Ref, String)> {
         self.named_refs(&self.compose_refs)
@@ -16263,7 +16096,7 @@ impl Model {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
                     let program = info.and_then(|info| info.program.clone());
-                    // As a mark of the pane is named: its directory, else `shell`.
+                    // Its directory, else `shell`.
                     let name = cwd.as_deref().and_then(marks::directory_name).unwrap_or("shell").to_string();
                     let name = self.shell_title(pane.id).unwrap_or(name);
                     let place = cwd.as_deref().map(|cwd| short(self.home.as_deref(), cwd)).unwrap_or_default();
@@ -16278,13 +16111,6 @@ impl Model {
                     found.push((reference, format!("app pane · {title}")));
                 }
             }
-        }
-        let known = |row: &marks::MarkRow| self.marks.get(row.id).is_some_and(|mark| self.asker_knows(mark));
-        for mark in self.mark_rows().into_iter().filter(known) {
-            found.push((
-                Ref { id: Some(mark.id as u32), ..blank(RefKind::Mark, &mark.name) },
-                format!("mark · {}", mark.kind),
-            ));
         }
         let mut closed = closed_apps(&self.installed.0, &self.installed.1);
         closed.sort_by_key(|app| app.name.to_lowercase());
@@ -16891,6 +16717,12 @@ impl Model {
         cut: bool,
     ) -> Option<TaskId> {
         let mut draft = match &known {
+            // Its names are the shell's: a family only a CLI lists (`@astra`) is known here.
+            Some(known) if !self.models_found.is_empty() && !known.names.agents.is_empty() => {
+                let mut known = known.clone();
+                known.names.agents = self.names_now(known.names.agents, &self.models);
+                self.draft_knowing(line, &known, false)
+            }
             Some(known) => self.draft_knowing(line, known, false),
             None => self.draft(line),
         };
@@ -17636,12 +17468,6 @@ impl Model {
         .into_iter()
         .flatten()
         .min()
-    }
-
-    /// Everything the marks need: what the shell looks for on this machine
-    /// (`Action::MarksChecked` says what it did not find).
-    pub fn needs(&self) -> Vec<Need> {
-        self.marks.needs()
     }
 
     /// The row list mode starts on: the first that is not a heading.
@@ -18954,14 +18780,13 @@ impl Model {
         }
     }
 
-    /// The text field that is open, and whose it is: a mark's name being typed, the picker's
+    /// The text field that is open, and whose it is: a name being typed, the picker's
     /// filter, else the new-task box. It may be under the key reference or the quit question: see `field`.
     pub fn open_field(&self) -> Option<(&'static str, &Field)> {
         if let Some(words) = self.slot_words() {
             return Some(("slot", words));
         }
         match &self.mark_input {
-            Some(MarkInput::Rename { text, .. }) => return Some(("mark", text)),
             Some(MarkInput::Workbook { text, .. }) => return Some(("workbook", text)),
             Some(MarkInput::Tab { text, .. }) => return Some(("tab", text)),
             Some(MarkInput::Task { text, .. }) => return Some(("task", text)),
@@ -18985,7 +18810,7 @@ impl Model {
         picker.or(palette).or(note).or(self.compose.as_ref().map(|field| ("compose", field)))
     }
 
-    /// A field by whose it is: `picker`, `note`, `mark` or `compose`. Two can show at once
+    /// A field by whose it is: `picker`, `note`, `tab` or `compose`. Two can show at once
     /// (the box's line, and a note or a filter), so the shell asks for each by name.
     pub fn field_of(&self, of: &str) -> Option<&Field> {
         match of {
@@ -19000,10 +18825,6 @@ impl Model {
             "card" => self.city_card_field(),
             "btw" => self.btw_field(),
             "slot" => self.slot_words(),
-            "mark" => match &self.mark_input {
-                Some(MarkInput::Rename { text, .. }) => Some(text),
-                _ => None,
-            },
             "worktree" => match &self.mark_input {
                 Some(MarkInput::Worktree { text, .. }) => Some(text),
                 _ => None,
@@ -19059,7 +18880,7 @@ impl Model {
         if let Some(words) = self.slot_words() {
             return (!self.keys).then_some(("slot", words));
         }
-        // Each field in its own mode: a mark's name while it is typed, a note on a capture in
+        // Each field in its own mode: a name while it is typed, a note on a capture in
         // annotate mode.
         let of = match self.mode() {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Workbook { .. })) => "workbook",
@@ -19077,7 +18898,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Name { .. })) => "name",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Packet { .. })) => "packet",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Board { .. })) => "board",
-            Mode::Mark => "mark",
+            Mode::Mark => return None,
             Mode::Pick => "picker",
             Mode::Palette => "palette",
             Mode::Clone => "clone",
@@ -19162,7 +18983,6 @@ impl Model {
             // Each repository's name, then its rows unless it is folded.
             Some(Section::Repos) => self.repo_list_rows(),
             Some(Section::Tasks) => self.task_list_rows(self.tasks_view, false),
-            Some(Section::Marks) => self.marks.list.iter().map(|mark| ListRow::Mark(mark.id)).collect(),
             Some(Section::Calendar) => self.calendar.agenda(),
             Some(Section::Projects) => self.project_list_rows(),
             // Each group's heading, then its routines unless it is folded.
@@ -19201,7 +19021,11 @@ impl Model {
             Some(Section::History) => {
                 self.history_shown().into_iter().map(|s| ListRow::Past(s.runner.clone(), s.id.clone())).collect()
             }
-            Some(Section::Agents) => self.group_rows(&self.personas(), |p| p.group(), |p| p.rows()),
+            Some(Section::Agents) => {
+                let mut rows = self.group_rows(&self.personas(), |p| p.group(), |p| p.rows());
+                rows.extend((!self.aliases().is_empty()).then_some(ListRow::Group(ListGroup::Latest)));
+                rows
+            }
             Some(Section::Changes) => {
                 let row = |((area, path), _): &(crate::changes::Row, _)| vec![ListRow::Change(*area, path.clone())];
                 let mut rows = self.group_rows(&self.changes_files(), |((area, _), _)| ListGroup::Changes(*area), row);
@@ -20253,7 +20077,6 @@ impl Model {
         }
         let tab = self.tabs.remove(index);
         self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|id| *id != tab.id));
-        self.marks.forget_tab(tab.id);
         for id in self.with_stacked(tab.layout.as_ref().map(Node::leaves).unwrap_or_default()) {
             self.close_pane(id, effects);
         }
@@ -20267,7 +20090,6 @@ impl Model {
         self.detach(id);
         self.copy_asks.remove(&id);
         self.copy_always.remove(&id);
-        self.marks.forget_pane(id);
         if self.live == Some(id) {
             self.live = None;
         }
@@ -20997,28 +20819,12 @@ mod tests {
         Action::CopyAnswer { .. },
         Action::PaneDrop { .. },
         Action::TalkDrop { .. },
-        Action::RestoreMarks { .. },
-        Action::Titles { .. },
         Action::Unfilled { .. },
-        Action::MarkUndo,
         Action::ListUndo,
-        Action::MarkAdd { .. },
-        Action::MarkToggle { .. },
-        Action::MarkRemove { .. },
-        Action::MarkRename { .. },
-        Action::MarkGo { .. },
-        Action::MarkBind { .. },
-        Action::MarksChecked { .. },
         Action::Fill { .. },
-        Action::MarkPrefix,
-        Action::MarkEdit { .. },
-        Action::MarkType { .. },
-        Action::MarkBackspace,
         Action::MarkSubmit,
         Action::MarkCancel,
         Action::MarkLeave,
-        Action::ListMarkEdit { .. },
-        Action::ListReorder { .. },
         Action::CaptureStart { .. },
         Action::BugStart { .. },
         Action::CityCamera { .. },
@@ -21184,6 +20990,8 @@ mod tests {
         Action::DesktopGrant { .. },
         Action::WindowPlace { .. },
         Action::WindowUsed { .. },
+        Action::AuditsRead { .. },
+        Action::AuditDelete { .. },
         Action::WindowTile { .. },
         Action::AppOpen { .. },
         Action::LayoutUndo,
@@ -21816,28 +21624,12 @@ mod tests {
             Action::CopyAnswer { pane: 1, ask: 1, answer: copy_ask::Answer::Copy, now: 0 },
             Action::PaneDrop { pane: 1, paths: vec![text()], unreadable: 0 },
             Action::TalkDrop { paths: vec![text()], unreadable: 0 },
-            Action::RestoreMarks { marks: Vec::new(), extra: Extra::new() },
-            Action::Titles { titles: Vec::new() },
             Action::Unfilled { pane: 1, why: text() },
-            Action::MarkUndo,
             Action::ListUndo,
-            Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: None, uid: text(), cwds: Vec::new() },
-            Action::MarkToggle { of: MarkOf::Tab(None), uid: text(), cwds: Vec::new() },
-            Action::MarkRemove { mark: MarkRef::Place(0) },
-            Action::MarkRename { mark: MarkRef::Place(0), name: text() },
-            Action::MarkGo { mark: MarkRef::Place(0), axis: Right },
-            Action::MarkBind { mark: 1, pane: 1 },
-            Action::MarksChecked { missing: Vec::new() },
             Action::Fill { pane: 1, kind: app(1) },
-            Action::MarkPrefix,
-            Action::MarkEdit { mark: MarkRef::Place(0), field: marks::Field::Name },
-            Action::MarkType { text: text() },
-            Action::MarkBackspace,
             Action::MarkSubmit,
             Action::MarkCancel,
             Action::MarkLeave,
-            Action::ListMarkEdit { field: marks::Field::Key },
-            Action::ListReorder { delta: 1 },
             Action::CaptureStart { pane: None, draft: text(), word: text(), facts: Vec::new(), images: true },
             Action::BugStart {
                 word: text(),
@@ -22064,6 +21856,8 @@ mod tests {
             Action::DesktopWindows { windows: Vec::new() },
             Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
             Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
+            Action::AuditsRead { there: Default::default() },
+            Action::AuditDelete { task: 1 },
             Action::WindowUsed {
                 task: 1,
                 window: 1,
@@ -23514,10 +23308,13 @@ mod tests {
                     Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
                     Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
-                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
+                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } | Action::AuditsRead { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(desktop::SHELLS_ALONE)
                     }
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    Action::AuditDelete { .. } => Some(crate::audit::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
@@ -24108,9 +23905,9 @@ mod tests {
         assert_eq!(m.sidebar(), None);
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!(m.sidebar(), Some(Section::Tasks));
-        m.update(Action::ToggleSection { section: Section::Marks });
-        assert_eq!(m.sidebar(), Some(Section::Marks));
-        m.update(Action::ToggleSection { section: Section::Marks });
+        m.update(Action::ToggleSection { section: Section::Machines });
+        assert_eq!(m.sidebar(), Some(Section::Machines));
+        m.update(Action::ToggleSection { section: Section::Machines });
         assert_eq!(m.sidebar(), None);
         m.update(Action::ToggleSection { section: Section::Repos });
         m.update(Action::CloseSidebar);
@@ -28675,14 +28472,14 @@ mod tests {
         keys(&mut m, "fix @");
         let rows = m.dropdown().unwrap().rows;
         let details: Vec<&str> = rows.iter().map(|row| row.detail.as_str()).collect();
-        assert_eq!(offered(&m)[..3], ["claude", "claude-fable-5-2", "claude-opus-5-5"]);
+        assert_eq!(offered(&m)[..3], ["claude", "fable", "opus"]);
         assert_eq!(
-            (details[0], details[1], details[6], details[14]),
-            ("runner", "claude model", "codex model", "saved agent")
+            (details[0], details[2], details[5], details[14], details[22]),
+            ("runner", "claude · opus-5.5", "claude model", "codex model", "saved agent")
         );
         // A word of the name finds it: `opus`, `gpt`.
         keys(&mut m, "opus");
-        assert_eq!(offered(&m), ["claude-opus-5-5"]);
+        assert_eq!(offered(&m), ["opus", "claude-opus-5-5"]);
         m.update(Action::ComposeComplete);
         // A model that is not listed is a tag as typed.
         keys(&mut m, "@codex-gpt-7");
@@ -29286,7 +29083,7 @@ mod tests {
         m.update(Action::OpenCompose { text: "fix zoom >old @ana".into() });
         let picks = m.compose_picks();
         assert_eq!(picks.wheres, ["app"]);
-        assert_eq!(picks.whos[..3], ["claude", "claude-fable-5-2", "claude-opus-5-5"]);
+        assert_eq!(picks.whos[..3], ["claude", "fable", "opus"]);
         // WHERE and WHO are the pickers' own: the line's tags of theirs go, nothing is written in.
         m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
         m.update(Action::ComposePick { mark: '@', name: Some("codex-gpt-6-astra".into()) });
@@ -29517,7 +29314,7 @@ mod tests {
         assert_eq!((open(&m), m.composing()), (None, true));
         // ↵ with no list open does what the pickers say.
         let plan = m.compose_plan().expect("open");
-        assert_eq!((plan.agent.as_str(), plan.dir.as_deref()), ("claude-fable-5-2", Some("app")));
+        assert_eq!((plan.agent.as_str(), plan.dir.as_deref()), ("fable", Some("app")));
         let effects = without_panes(m.update(Action::ComposeEnter));
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
         // The task filed is the pickers' too.
@@ -35286,10 +35083,13 @@ mod tests {
                     Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
                     Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
-                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
+                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } | Action::AuditsRead { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(desktop::SHELLS_ALONE)
                     }
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    Action::AuditDelete { .. } => Some(crate::audit::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),

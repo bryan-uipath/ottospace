@@ -41,6 +41,8 @@ pub(crate) mod job;
 pub(crate) mod keys;
 mod looks;
 pub(crate) mod proof;
+pub(crate) mod query;
+mod there;
 mod work;
 
 use keys::{Book, Paired};
@@ -773,6 +775,9 @@ impl Workspace {
                         if version >= ottospace_link::msg::ATTACHES {
                             self.send_to(worker, vec![ToWorker::TakesEvidence]);
                         }
+                        if version >= ottospace_link::msg::QUERIES {
+                            self.send_to(worker, vec![ToWorker::TakesQueries]);
+                        }
                         let out = self.workers.jobs.outgoing(worker, true);
                         self.send_to(worker, out);
                     }
@@ -897,6 +902,12 @@ impl Workspace {
         self.dispatch(Action::WorkerLost { worker, at }, Origin::System, window, cx);
     }
 
+    /// `worker`'s connection now, once up.
+    fn conn_of(&self, worker: WorkerId) -> Option<ConnId> {
+        let up = |c: &Conn| matches!(&c.state, State::Up { worker: w, .. } if *w == worker);
+        self.workers.conns.iter().find(|(_, c)| up(c)).map(|(id, _)| *id)
+    }
+
     /// Sealed and sent to `worker`, if its link is up.
     pub(crate) fn send_to(&mut self, worker: WorkerId, msgs: Vec<ToWorker>) {
         let up = self
@@ -930,6 +941,9 @@ impl Workspace {
             };
             let said = Action::TreesSaid { worker, list: Some(trees.into_iter().map(tree).collect()), why };
             return drop(self.dispatch(said, Origin::System, window, cx));
+        }
+        if let ToMain::Query { job, n, query } = msg {
+            return self.worker_asks((worker, job), n, query, window, cx);
         }
         if matches!(msg, ToMain::Evidence { .. } | ToMain::EvidencePart { .. }) {
             let (back, sent) = self.workers.proofs.heard(worker, &msg, |job| self.workers.jobs.task(worker, job));
@@ -1209,8 +1223,11 @@ impl Workspace {
     fn tick_hosts(&mut self, window: &Window, cx: &mut Context<Self>) {
         let paired = self.workers.book.iter().flat_map(|b| b.paired.iter().filter(|p| !p.revoked));
         let providers = &self.model.workers_reach.providers;
-        let with = |host: &HostId| Some((host.clone(), providers.get(&host.provider)?.clone()));
-        let wanted: Vec<_> = paired.filter_map(|p| p.host.as_ref().and_then(with)).collect();
+        let with = |p: &keys::Paired| {
+            let (host, os) = (p.host.as_ref()?, os_of(&p.os));
+            Some((host.clone(), hosts::Reach { provider: providers.get(&host.provider)?.clone(), os }))
+        };
+        let wanted: Vec<_> = paired.filter_map(with).collect();
         match &self.workers.keys {
             // This Mac's own port, never another program's.
             Some(keys) if self.workers.listens(Some(loopback(self.model.workers_reach.port()))) => {
@@ -1287,6 +1304,12 @@ impl Workspace {
         self.host_vars_go(of, does, window, cx);
     }
 
+    /// How the machine set up as a worker is reached. `None`: its provider is gone, or its worker.
+    pub(crate) fn host_reach(&self, host: &HostId) -> Option<hosts::Reach> {
+        let provider = self.model.workers_reach.providers.get(&host.provider)?.clone();
+        Some(hosts::Reach { provider, os: self.model.host_worker(host)?.os })
+    }
+
     fn host_vars_go(
         &mut self,
         (host, ask): (HostId, u64),
@@ -1294,9 +1317,9 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let provider = self.model.workers_reach.providers.get(&host.provider).cloned();
-        match does.and_then(|does| Ok((does, provider.ok_or("Its provider is gone")?))) {
-            Ok((does, provider)) => self.workers.hosts.variables(host, ask, does, provider),
+        let reach = self.host_reach(&host);
+        match does.and_then(|does| Ok((does, reach.ok_or("Its provider is gone")?))) {
+            Ok((does, reach)) => self.workers.hosts.variables(host, ask, does, reach),
             Err(why) => {
                 self.dispatch(Action::HostVarsSaid { ask, result: Some(Err(why)) }, Origin::System, window, cx);
             }
@@ -1391,26 +1414,34 @@ impl Workspace {
         login: Login,
         vars: &[(&str, String)],
     ) -> std::io::Result<crate::Terminal> {
-        self.host_terminal(host, |p| hosts::sign_in(p, host, login), ottospace_core::hosts::NOT_SIGNED_IN, vars)
+        let login_as;
+        let there = match login {
+            Login::Runner(runner) => {
+                login_as = format!("login {}", runner.spec().terminal.program);
+                there::There::Worker(&login_as)
+            }
+            Login::GitHub => there::There::SignInGitHub,
+        };
+        self.host_terminal(host, &there, ottospace_core::hosts::NOT_SIGNED_IN, vars)
     }
 
     /// `Effect::HostShell`: a login shell there.
     pub(crate) fn shell_terminal(&self, host: &HostId, vars: &[(&str, String)]) -> std::io::Result<crate::Terminal> {
-        self.host_terminal(host, |p| hosts::shell(p, host), ottospace_core::hosts::SHELL_ENDED, vars)
+        self.host_terminal(host, &there::There::Shell, ottospace_core::hosts::SHELL_ENDED, vars)
     }
 
-    /// `argv`'s program on `host`; ended by an error, `ended` is said under its words, which stay to be read.
+    /// A terminal at `there` on `host`; ended by an error, `ended` is said under its words, which stay to be read.
     fn host_terminal(
         &self,
         host: &HostId,
-        argv: impl FnOnce(&Provider) -> Result<Vec<String>, String>,
+        there: &there::There,
         ended: &str,
         vars: &[(&str, String)],
     ) -> std::io::Result<crate::Terminal> {
         // The program's folder first on the login shell's `PATH`; each word a parameter.
         const RUN: &str = r#"export PATH="$1:$PATH"; no="$2"; shift 2; "$@" || { echo; echo "$no"; read -r _; }"#;
-        let provider = self.model.workers_reach.providers.get(&host.provider);
-        let argv = provider.ok_or_else(|| "its provider is gone".to_string()).and_then(argv);
+        let reach = self.host_reach(host).ok_or_else(|| "its provider is gone".to_string());
+        let argv = reach.and_then(|reach| hosts::terminal(&reach, host, there));
         let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
         let mut argv = argv.unwrap_or_else(failed);
         argv.insert(1, ended.into());

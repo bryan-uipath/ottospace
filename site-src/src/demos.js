@@ -120,7 +120,7 @@ const ic = (n, cls = '') => `<svg class="ic ${cls}" aria-hidden="true"><use href
 const ID = Object.fromEntries(['Red','Indigo','Orange','Pink','Lime','Purple','Tan','Teal'].map(n => [n.toLowerCase(), `var(--t-Identity${n})`]));
 const DOT = { need: 'var(--warn)', run: 'var(--run)', done: 'var(--ok)', later: 'var(--t-ScrollThumbHeld)' };
 const badge = (colour, state, icon = 'folder') => `<span class="tb" style="color:${ID[colour] ?? colour}">${ic(icon)}${state ? `<i style="background:${DOT[state]}"></i>` : ''}</span>`;
-const RAIL = ['repos', 'projects', 'tasks', 'agents', 'routines'], LOW = ['marks', 'changes'];
+const RAIL = ['repos', 'projects', 'tasks', 'agents', 'routines'], LOW = ['changes'];
 // The shown conversation's usage limits: how much is used, a tick at the time gone.
 const LIMITS = [['5h', 38, 75], ['wk', 22, 40]].map(([n, used, gone]) => `<span class="lim">${n}<i style="--u:${used}%;--g:${gone}%"></i>${used}%</span>`).join('');
 const pane = (id, title, body, o = {}) => `<section class="pane ${o.cls ?? ''}" data-pane="${id}" data-tab="${esc(o.tab ?? title)}" aria-label="${esc(o.tab ?? title)}">${o.head ?? `<header class="ph"><b>${title}</b>${o.right ?? ''}<span class="x">×</span></header>`}<div class="pb">${body}</div></section>`;

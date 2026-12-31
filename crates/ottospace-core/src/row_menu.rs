@@ -157,6 +157,8 @@ pub enum Item {
     /// A task row's: off the list, never started (`Model::cancels`); or its running agent stopped.
     CancelTask,
     StopAgent,
+    /// What its agent did in the desktop's windows (`audit`).
+    Steps,
     /// A task that waits to start by itself, at a time or for room: started now.
     StartNow,
     /// A task not started: started on that paired machine.
@@ -318,6 +320,7 @@ impl Item {
             Item::Brief => "brief",
             Item::CancelTask => "cancel_task",
             Item::StopAgent => "stop_agent",
+            Item::Steps => "what_it_did",
             Item::StartNow => "start_now",
             Item::StartOn(_) => "start_on",
             Item::Front(_) => "front",
@@ -421,6 +424,7 @@ impl Item {
             Item::Brief => "Brief another agent…",
             Item::CancelTask => "Cancel task",
             Item::StopAgent => "Stop agent",
+            Item::Steps => "What it did",
             Item::StartNow => "Start now",
             Item::StartOn(_) => "Start on a machine",
             Item::Front(_) => "Front",
@@ -650,6 +654,7 @@ impl Model {
                     .chain(self.starters(*id).into_iter().map(|w| Item::StartOn(w.id)))
                     .chain([Item::Rename])
                     .chain(self.briefable(*id).then_some(Item::Brief))
+                    .chain(self.audited(*id).then_some(Item::Steps))
                     .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
                     .chain(project)
                     .chain(levels)
@@ -1416,6 +1421,9 @@ impl Model {
             (MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), Item::CancelTask) => {
                 return Some(Action::RowDismiss { id: *id });
             }
+            (MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), Item::Steps) => {
+                return Some(Action::PageOpen { page: crate::model::web::Page::Steps { task: *id } });
+            }
             (MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), Item::StopAgent) => {
                 return Some(Action::TaskStop { id: crate::talk::Subject::Task(*id) });
             }
@@ -2172,7 +2180,7 @@ mod tests {
             m.update(open(row.clone(), false));
             assert!(m.row_menu().is_some(), "{row:?}: no menu");
             m.update(Action::RowMenuChoose { index: Some(0) });
-            assert!(m.mark_input.as_ref().and_then(MarkInput::text).is_some(), "{row:?}: no name typed");
+            assert!(m.mark_input.is_some(), "{row:?}: no name typed");
             m.update(Action::MarkCancel);
             m.update(Action::OpenCompose { text: String::new() });
             assert_eq!(m.compose_line().map(String::as_str), Some("half"), "{row:?}: line kept");

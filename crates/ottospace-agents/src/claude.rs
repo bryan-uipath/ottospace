@@ -185,8 +185,8 @@ pub struct Claude {
     wakes: Vec<(String, WakeCall)>,
     /// A thought's `thinking_tokens` was said, and nothing whole has come since.
     thinking: bool,
-    /// It has `attach`'s tool.
-    attaches: bool,
+    /// Those of `attach`'s it has.
+    tools: attach::Tools,
 }
 
 /// A call whose result says when the agent wakes. Seen in 2.1.356: `ScheduleWakeup`'s
@@ -307,8 +307,8 @@ impl Claude {
     }
 
     /// One started with `attach::allow`.
-    pub(crate) fn attaching() -> Self {
-        Self { attaches: true, ..Self::default() }
+    pub(crate) fn with_tools(tools: attach::Tools) -> Self {
+        Self { tools, ..Self::default() }
     }
 
     fn record(&mut self, record: &Value, out: &mut Output) {
@@ -606,10 +606,11 @@ impl Claude {
     fn control(&mut self, record: &Value, out: &mut Output) {
         let Some(id) = request_id(record) else { return };
         let request = &record["request"];
-        if self.attaches && request["subtype"] == "mcp_message" && request["server_name"] == attach::SERVER {
-            match attach::heard(&record["request_id"], &request["message"]) {
+        if self.tools.any() && request["subtype"] == "mcp_message" && request["server_name"] == attach::SERVER {
+            match attach::heard(&record["request_id"], &request["message"], self.tools) {
                 attach::Heard::Reply(line) => out.replies.push(line),
                 attach::Heard::Attach(call, file) => out.events.push(Event::Attach { call, file }),
+                attach::Heard::Query(call, query) => out.events.push(Event::Query { call, query }),
             }
             return;
         }

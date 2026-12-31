@@ -1,0 +1,28 @@
+# ⌘↵ in the conversation of a task in line (`max_running_tasks`, 1 here): its Start agent says the key and it starts
+# (before: Done said it, and it was done). chat-page-queue's stand-in `claude`.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"write":"home/settings.json","first":true,"text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"session_dirs\": {\"claude\": [\"{ROOT}/sessions/claude\"]}, \"restore_layout\": false, \"max_running_tasks\": {\"working\": 1}}"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the retry loop >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"until":"drawer.page.foot.draft","is":true}
+{"click":"talk:field"}
+{"cmd":"key","keys":"g o space o n enter","as":"user"}
+{"until":"drawer.page.rows.working","is":true}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"s t o p space t h e space c r a s h space p 2 cmd-alt-n enter","as":"user"}
+{"settle":500}
+{"section":"tasks"}
+{"settle":800}
+{"click":"task:2","at":[0.3,0.3]}
+{"until":"state.talk.task","is":2}
+{"until":"drawer.page.foot.draft","is":true}
+{"click":"talk:field"}
+{"settle":800}
+{"shot":"waiting"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"sleep_ms":2000}
+{"shot":"pressed"}

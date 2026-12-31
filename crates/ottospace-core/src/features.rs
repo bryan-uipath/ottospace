@@ -136,7 +136,7 @@ pub const RETIRED: &[&str] = &[
 pub const ORPHANED: &[&str] = &["apps_section"];
 
 /// Of `RETIRED`, the flags whose feature was removed.
-const REMOVED: &[&str] = &["multi_monitor", "decisions", "decision_sources"];
+const REMOVED: &[&str] = &["multi_monitor", "decisions", "decision_sources", "marks"];
 
 /// Of `RETIRED`, the flags that are settings now, and each one's key; until the file has it, an opt-out by
 /// the flag holds (`settings::Briefing::of`, `Settings::read`).
@@ -624,6 +624,7 @@ mod tests {
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
         assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
+        assert!(retired("marks", RETIRED).unwrap().contains("was removed"));
         assert!(retired("task_names", RETIRED).unwrap().contains("a setting now: set summarize.task_names"));
         assert!(retired("warm_target", RETIRED).unwrap().contains("a setting now: set warm_target instead"));
     }

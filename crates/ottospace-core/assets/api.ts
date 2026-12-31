@@ -82,6 +82,8 @@ export type Skill = {
   scope: "workspace" | "global";
   /** The `Runner.name` of each that loads it. */
   runners: string[];
+  /** Its folder as listed, a full path, links not followed. */
+  at: string;
   /** Its `SKILL.md`, a full path, links followed. */
   file: string;
   /** The folder it really is in, if it is listed through a link. */

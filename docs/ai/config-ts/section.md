@@ -88,7 +88,7 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 | `docs/reference.md` says | By |
 |---|---|
 | A heading per scope, the workspace's first, folding; a runner's name in each | nested `rows` |
-| A linked one dimmed, with its icon | `tone`, `icon` |
+| A linked one dimmed, with its icon (until 2026-12-31, below) | `tone`, `icon` |
 | Description, where it really is, file, on hover | `hover` |
 | Click or ↵ opens `SKILL.md`; list-mode keys | `open` |
 | One that did not read | `tone: "error"`, `detail` |
@@ -99,3 +99,10 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 `config_ts` is experimental, off by default; Skills is there for everyone. Deleting the Rust section would take Skills from all who have
 not turned the flag on. So **built-in sections run without the flag**, which then guards the user's own file and the built-in commands. Skills now
 needs the app's bun. A first run of the file that fails, as on a Mac too busy at login, is tried again every 10 s.
+
+## Skills by who loads them
+
+2026-12-31. Bryan: "the Agents - 75 is a little confusing", "un clear why some are greyed out", "a design that could generalize to more
+runners", "maybe a 'common' and then 'runners only'". So groups are by who loads a skill, not by whose folder: Common (two or more), then
+`<title> only` for each of `runners.list()`. A new runner in `RunnerId` gets its icon and its group with no change to the file. One row
+a name; copies of it that are not alike say `differs` and unfold. A link is no longer dim: its hover names it.
