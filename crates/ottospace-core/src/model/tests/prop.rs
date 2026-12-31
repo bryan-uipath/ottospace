@@ -4114,6 +4114,7 @@ const MAKERS: &[Make] = &[
             crate::agent_mode::Level::Act,
         ]),
     },
+    |g| Action::AuditDelete { task: g.rng.below(4) as u32 },
     |g| Action::AuditsRead { there: (0..g.rng.below(4)).map(|n| format!("{n}-0")).collect() },
     |g| Action::WindowUsed {
         task: g.task(),
@@ -4124,12 +4125,14 @@ const MAKERS: &[Make] = &[
             crate::model::desktop::UseStep::Served,
             crate::model::desktop::UseStep::Refused("covered".into()),
             crate::model::desktop::UseStep::Acted {
+                asked: 1,
                 target: Some(Rect { x: 4., y: 8., w: 30., h: 12. }),
                 typed: Some("Lisbon".into()),
                 status: Some("Filling the form".into()),
                 failed: None,
             },
             crate::model::desktop::UseStep::Acted {
+                asked: 1,
                 target: Some(Rect { x: f32::NAN, y: 0., w: 1., h: 1. }),
                 typed: None,
                 status: None,
@@ -6723,6 +6726,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None if let Some((name, notes)) = &confirm.board => m.routines.board_has(name, notes),
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
+            None if let Some(id) = confirm.audit => m.audited(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
@@ -10994,6 +10998,10 @@ impl Run {
                 // A routine's file to the Trash: only the user's yes to "Delete this routine?".
                 Effect::TrashRoutine { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
+                }
+                // A task's audit: only the user's yes to "Delete this task's record?".
+                Effect::AuditDelete { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} deleted an audit")
                 }
                 // An app's: only the user's yes to "Delete this app?", no pane of it left to write its data.
                 Effect::AppletTrash { id } => {
@@ -19587,6 +19595,21 @@ fn a_named_pane_moved_to_the_second_display_shows_its_tab() {
         }
         .sent_by(Origin::User),
         Action::SideRail(crate::model::side_rail::Act::Move { pane: Some(2) }).sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Deleting a task's record asks its own question, never the quit's, whose rows it has none of (seed 3).
+#[test]
+fn deleting_a_record_is_not_the_quit_question() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AuditsRead { there: ["0-0".to_string()].into() }.sent_by(Origin::System),
+        Action::AuditDelete { task: 0 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

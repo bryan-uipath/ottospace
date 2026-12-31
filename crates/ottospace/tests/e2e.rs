@@ -27446,16 +27446,80 @@ fn a_tasks_menu_opens_what_its_agent_did() {
     assert_eq!(state["state"]["focused"], pane["id"], "its keys step it");
     assert!(!state.to_string().contains("a.png"), "no step in the state");
     assert!(state["state"]["audits"].is_null(), "nor its folder");
+    let control = |id: &str| format!("steps:{}:{id}", pane["id"]);
     // The page has both, each a control; → is on the last one, so it goes nowhere.
-    otto.wait_for("its rows", |o| {
-        o.control_opt("steps:row-4102444800000").and(o.control_opt("steps:row-4102444801000"))
-    });
-    otto.wait_for("its next", |o| o.control_opt("steps:next"));
+    otto.wait_for("its rows", |o| o.control_opt(&control("row-0")).and(o.control_opt(&control("row-1"))));
+    otto.wait_for("its next", |o| o.control_opt(&control("next")));
     otto.call(json!({"cmd": "key", "keys": "right", "as": "user"}));
-    otto.wait_for("the last step", |o| o.control_opt("steps:next").is_none().then_some(()));
-    otto.user_click(at(otto.control("steps:prev"), 0.5, 0.5));
-    otto.wait_for("the first again", |o| o.control_opt("steps:next"));
+    otto.wait_for("the last step", |o| o.control_opt(&control("next")).is_none().then_some(()));
+    otto.user_click(at(otto.control(&control("prev")), 0.5, 0.5));
+    otto.wait_for("the first again", |o| o.control_opt(&control("next")));
     assert!(state["page_stops"].as_array().is_none_or(Vec::is_empty), "{}", state["page_stops"]);
+    // Delete record…: asked first; Esc keeps it, ⌘↵ deletes it, and the task stays.
+    let confirm = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["confirm"]["audit"].clone();
+    let delete = || {
+        otto.user_click(at(otto.control(&control("delete")), 0.5, 0.5));
+        otto.wait_for("asked", |o| (confirm(o) == 1).then_some(()));
+    };
+    delete();
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    assert!(confirm(&otto).is_null() && audit.exists());
+    delete();
+    otto.call(json!({"cmd": "key", "keys": "cmd-enter", "as": "user"}));
+    otto.wait_for("deleted", |o| (!audit.exists() && o.control_opt(&control("next")).is_none()).then_some(()));
+    let tasks = otto.call(json!({"cmd": "state"}))["state"]["tasks"].to_string();
+    assert!(tasks.contains("slides"), "{tasks}");
+}
+
+/// A row of a conversation opens its use's step, beside; its turn's line, the turn's first act or refusal.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_conversations_row_opens_its_step_of_what_it_did() {
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps,desktop_act")];
+    // Its turn ends at once: its uses after it are the turn's.
+    let turn = r#"{"type":"assistant","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","message":{"content":[{"type":"text","text":"Read."}]}}
+{"type":"result","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","subtype":"success","is_error":false}"#;
+    let (root, record, env) = native_setup("row-step", &[("turn1.jsonl", turn.into())], &extra);
+    let settings = root.join("home/settings.json");
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    kept["desktop_grants"] = json!({"com.example.notes": "see"});
+    std::fs::write(&settings, kept.to_string()).unwrap();
+    let otto = launch_env("row-step", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        let text = std::fs::read_to_string(record.join("pass")).ok()?;
+        text.ends_with('\n').then(|| text.trim().to_string())
+    });
+    let display = json!({"uid": "a", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "a"}));
+    let notes = json!({"id": 1, "pid": 10, "app": "com.example.notes", "name": "Notes", "title": "", "front": false,
+        "frame": {"x": 0.0, "y": 100.0, "w": 600.0, "h": 400.0}});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [notes]}));
+    // A read, a press refused at See, a read: three rows.
+    let read = json!({"cmd": "window_read", "window": 1, "pass": pass}).to_string();
+    let served = |what: &str| otto.wait_for(what, |o| (o.raw(&read)["ok"] == true).then_some(()));
+    served("a read");
+    let press = json!({"cmd": "window_press", "window": 1, "ref": 1, "pass": pass}).to_string();
+    let refused = otto.raw(&press);
+    assert_eq!(refused["ok"], false, "{refused}");
+    std::thread::sleep(Duration::from_millis(1_100));
+    served("another");
+    let last = |o: &Otto| Some(drawn_by_id(o, "chat-step:1:")).filter(|rows| rows.len() == 3)?.pop();
+    let (_, row) = otto.wait_for("the rows", last);
+    otto.user_click(at(row, 0.5, 0.5));
+    let pane = otto.wait_for("its pane", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array()?.clone();
+        panes.into_iter().find(|p| p["kind"]["page"] == json!({"source": "steps", "task": 1}))?["id"].as_u64()
+    });
+    let on = |o: &Otto, id: &str| o.control_opt(&format!("steps:{pane}:{id}")).is_some();
+    otto.wait_for("the last step", |o| (on(o, "prev") && !on(o, "next")).then_some(()));
+    // The turn's line: what was refused, in the same pane.
+    let (_, line) = otto.wait_for("the turn's line", |o| drawn_by_id(o, "chat-acted:1:").pop());
+    otto.user_click(at(line, 0.5, 0.5));
+    otto.wait_for("the refusal", |o| (on(o, "prev") && on(o, "next")).then_some(()));
 }
 
 /// Behind the Curtain, or ottospace filling the display, a granted app's window is read, and ottospace's window is

@@ -1002,10 +1002,14 @@ Under the Curtain, or with Taloplex filling the display, nothing is pressed or f
   a step. A pane lists the steps; ← and → (or ↑ ↓) go through them, each act's window before and after with the
   control outlined, each refusal's reason. **Acts** leaves out the reads. A step under the Curtain, or behind Taloplex
   filling the display, says so. A click on a picture shows it big. Only you can open it. Needs the web build.
+- **From the conversation**: a click on what it did in an app's own window (`Pressed`, `Read`) opens that step. A turn
+  that pressed, filled in or was refused something ends in a line, `Studio · 4 acts, 1 refused`: a click opens its first.
+- **Delete record…**, in that pane: asks, then deletes the task's steps and their pictures, those in
+  the conversation too. Its words stay.
 - **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture, and an act's outcome, may come in a second line of the
   same `at`), and the pictures, readable by your
   account alone. A window that did not change has one picture for all its steps.
-- **Kept**: 7 days, or until you clear or dismiss the task (one to two minutes after, so an Undo has it back). A
+- **Kept**: 7 days, or until you delete it, or clear or dismiss the task (one to two minutes after, so an Undo has it back). A
   client's dismissal keeps it. About 5,000 steps and 1,000 pictures a task: refusals go first, then the oldest.
 - **What it is not**: proof against an agent. No tool gives an agent these files, but one with a shell runs as
   you and could read or change them. A picture shows what the window showed, a password in clear too.
