@@ -307,18 +307,10 @@ impl Workspace {
                         Heading::Sleeping => group.bar.sleeping,
                         _ => group.bar.later,
                     };
-                    group_rows.push(
-                        div()
-                            .pl(px(22.))
-                            .pt_1()
-                            .text_xs()
-                            .text_color(rgb(theme::MUTED))
-                            .child(format!("{} · {count}", heading.title()))
-                            .into_any_element(),
-                    );
+                    group_rows.push(crate::skills::sub_heading(heading.title(), Some(count)).into_any_element());
                 }
                 let fold = row.fold.take();
-                group_rows.push(self.task_row(row, *listed, cx));
+                group_rows.push(self.task_row(row, *listed, 0, cx));
                 *listed += 1;
                 if let Some(fold) = &fold {
                     group_rows.push(self.run_fold_row(fold, self.model.list == Some(*listed), cx));
@@ -333,7 +325,7 @@ impl Workspace {
                 group_rows.push(crate::ui::nested(heading, 1).into_any_element());
                 *listed += 1;
                 for row in group.done_rows {
-                    group_rows.push(self.task_row(row, *listed, cx));
+                    group_rows.push(self.task_row(row, *listed, 1, cx));
                     *listed += 1;
                 }
             }

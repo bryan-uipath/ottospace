@@ -45562,12 +45562,12 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
     otto.wait_for("its menu again", |o| Some(o.drawn()["row_menu"].clone()).filter(|m| !m.is_null()));
     otto.user_key("down enter");
     otto.wait_for("back to its own", |o| read(o, 1, 0));
-    // The heading folds its files, but for its buttons; again unfolds them.
+    // The heading folds its files and its buttons; again unfolds them.
     let fold = |hid: bool| {
         otto.user_click(at(otto.control("change-group:branch"), 0.1, 0.5));
         otto.wait_for("folded or not", |o| {
             let bar = o.drawn()["changes_bar"].clone();
-            (bar["rows"][0]["row"].is_null() == hid && !bar["pr_button"].is_null()).then_some(())
+            (bar["rows"][0]["row"].is_null() == hid && bar["pr_button"].is_null() == hid).then_some(())
         });
     };
     fold(true);

@@ -10461,7 +10461,7 @@ impl Workspace {
             let mut group = Vec::new();
             for mut row in section.rows {
                 let fold = row.fold.take();
-                group.push(self.task_row(row, listed, cx));
+                group.push(self.task_row(row, listed, 0, cx));
                 listed += 1;
                 if let Some(fold) = &fold {
                     group.push(self.run_fold_row(fold, self.model.list == Some(listed), cx));
@@ -10504,7 +10504,7 @@ impl Workspace {
     /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (its priority before it unless P3) and one fact
     /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
-    fn task_row(&self, row: TaskRow, at: usize, cx: &Context<Self>) -> AnyElement {
+    fn task_row(&self, row: TaskRow, at: usize, depth: usize, cx: &Context<Self>) -> AnyElement {
         // Reserve the title and each detail line, including offscreen pending cards.
         let lines = usize::from(row.thinking.is_some() || row.live.is_some())
             + row.pending.len()
@@ -10513,7 +10513,7 @@ impl Workspace {
             + usize::from(row.needs);
         self.virtual_row(Some(at), None, ROW + TASK_LINE * lines as f32, cx, move |this, cx| {
             let task = this.model.tasks.get(row.id).expect("task listed this frame");
-            this.task_row_body(task, &row, this.model.list == Some(at), cx)
+            ui::nested(this.task_row_body(task, &row, this.model.list == Some(at), cx), depth)
         })
     }
 

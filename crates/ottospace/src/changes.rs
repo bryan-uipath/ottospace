@@ -125,7 +125,7 @@ impl Workspace {
         };
         let name = self.model.repo_names().find(|(_, path)| *path == root).map(|(name, _)| name.to_string());
         let pr = self.model.shown_pr(&root).map(|pr| pr.number);
-        children.push(muted(name.unwrap_or_default()).into_any_element());
+        children.push(muted(name.unwrap_or_default()).mb_1().into_any_element());
         let files = std::rc::Rc::new(self.model.changes_files());
         let branch = self.model.changes_branch();
         let counts: std::collections::HashMap<&str, (u32, u32)> = branch
@@ -138,9 +138,9 @@ impl Workspace {
         for (area, lines) in trees(&rows) {
             let n = lines.iter().filter(|line| matches!(line, Tree::File { .. })).count();
             let open = !self.model.is_folded(&ListGroup::Changes(area));
-            children.extend(self.area_heading(area, pr, n, listed, cx));
+            children.push(self.area_heading(area, n, listed, cx));
             listed += 1;
-            let mut group = Vec::new();
+            let mut group = if area == Area::Branch && open { self.branch_lines(pr, cx) } else { Vec::new() };
             for line in lines.into_iter().filter(|_| open) {
                 let (at, depth) = match line {
                     Tree::Folder { name, depth } => {
@@ -209,12 +209,15 @@ impl Workspace {
             Some(Listing::Read { .. } | Listing::Unlisted) => None,
         };
         // With no branch row, its heading still holds the base: another may have some.
-        if !branch_rows {
-            children.extend(self.area_heading(Area::Branch, pr, 0, listed, cx));
-        }
         let unread = said.is_some();
-        let open = !self.model.is_folded(&ListGroup::Changes(Area::Branch));
-        children.extend(said.filter(|_| !branch_rows && open).map(|said| muted(said).into_any_element()));
+        if !branch_rows {
+            children.push(self.area_heading(Area::Branch, 0, listed, cx));
+            if !self.model.is_folded(&ListGroup::Changes(Area::Branch)) {
+                let mut group = self.branch_lines(pr, cx);
+                group.extend(said.map(|said| muted(said).into_any_element()));
+                children.extend(well(group, 0.));
+            }
+        }
         let bar = &self.model.changes_bar;
         let locals = match &bar.locals {
             _ if bar.root.as_deref() != Some(root.as_str()) => Some("Reading the uncommitted files…"),
@@ -233,24 +236,18 @@ impl Workspace {
         self.model.change_pick(self.model.changes_root()?)
     }
 
-    /// An area's heading, which folds its files. Under the branch's, open: its pull request's button (`pr_button`)
-    /// and its base's (`b`: its menu), accented while picked, then what to say of it.
-    fn area_heading(
-        &self,
-        area: Area,
-        pr: Option<u32>,
-        n: usize,
-        listed: usize,
-        cx: &mut Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
+    /// An area's heading, which folds its files.
+    fn area_heading(&self, area: Area, n: usize, listed: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let group = ListGroup::Changes(area);
         let open = !self.model.is_folded(&group);
         let control = format!("change-group:{}", serde_json::json!(area).as_str().unwrap_or_default());
         let fold = Action::GroupFold { group };
-        let head = self.group_heading(control, (open, listed), (area.label().into(), n), None, fold, cx);
-        if area != Area::Branch || !open {
-            return vec![head.into_any_element()];
-        }
+        self.group_heading(control, (open, listed), (area.label().into(), n), None, fold, cx).into_any_element()
+    }
+
+    /// What the branch's heading opens, over its files: its pull request's button (`pr_button`) and its base's
+    /// (`b`: its menu), accented while picked, then what to say of it.
+    fn branch_lines(&self, pr: Option<u32>, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let picked = self.changes_pick().is_some_and(|pick| pick.base.is_some());
         let colour = if picked { theme::PRIMARY } else { theme::MUTED };
         let base = div()
@@ -276,9 +273,9 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, false, window, cx);
             }));
-        // A line of its own: beside the name, a stacked pull request's would cut it.
+        // Not on the heading: a stacked pull request's would cut its name.
         let read = div().px_2().pb_1().flex().items_center().gap_1p5().children(self.pr_button(pr, cx)).child(base);
-        let mut all = vec![head.into_any_element(), read.into_any_element()];
+        let mut all = vec![read.into_any_element()];
         if self.changes_pick().is_some_and(|pick| pick.gone) {
             all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(PICK_GONE).into_any_element());
         }
