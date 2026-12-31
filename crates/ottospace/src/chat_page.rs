@@ -1090,7 +1090,7 @@ impl Workspace {
         // On every tab of a call the header is its task's; the tab's own: Stop, view, faces and context.
         let place = &self.model.hosted(subject);
         let unread = Transcript::default();
-        let task_t = self.page_transcript(place).map_or(&unread, |(t, _)| t);
+        let task_t = self.model.kept_transcript(place).unwrap_or(&unread);
         let lanes = self.model.lanes(place);
         let title = match place {
             Subject::Task(id) => self.model.tasks.get(*id)?.title.clone(),
@@ -2561,7 +2561,7 @@ impl Workspace {
             | Ask::Now
             | Ask::Chip(_) => {}
             Ask::Pr { browser } => {
-                if let Some(path) = self.chat_checkout(subject) {
+                if let Some(path) = self.chat_checkout(&self.model.hosted(subject)) {
                     self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
                 }
             }

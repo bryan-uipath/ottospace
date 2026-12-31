@@ -1449,6 +1449,12 @@ impl Workspace {
         use ottospace_core::chat_page::HeadState;
         let host = &self.model.hosted(subject);
         let lanes = self.model.lanes(host);
+        if lanes.is_empty() {
+            return None;
+        }
+        // The tab's sub-agents, while the lights are open; a sub-agent's view has its own.
+        let own = !self.model.dial_collapsed(host) && self.model.chat(subject).is_some_and(|c| c.drilled().is_none());
+        let faces = own.then(|| self.faces_row(subject, None, cx)).flatten();
         let tab = |lane: ottospace_core::board::Lane| {
             let who = rgb(lane.colour);
             let need = lane.state == HeadState::Need;
@@ -1471,12 +1477,6 @@ impl Workspace {
                     drop(this.dispatch(Action::TalkLane { task }, this.input, window, cx))
                 }))
         };
-        if lanes.is_empty() {
-            return None;
-        }
-        // The tab's sub-agents, while the lights are open; a sub-agent's view has its own.
-        let own = !self.model.dial_collapsed(host) && self.model.chat(subject).is_some_and(|c| c.drilled().is_none());
-        let faces = own.then(|| self.faces_row(subject, None, cx)).flatten();
         let tabs = div().flex().children(lanes.into_iter().map(tab));
         Some(div().child(tabs).children(faces.map(|faces| faces.px_3().py_1())))
     }

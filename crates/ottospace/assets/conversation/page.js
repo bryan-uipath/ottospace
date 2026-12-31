@@ -1875,7 +1875,7 @@
       list.appendChild(el("div", "hint", "esc closes"));
       rows.addEventListener("scroll", report, { passive: true });
     }
-    if (row) row.replaceWith(fresh); else box.insertBefore(fresh, box.querySelector(":scope > .r3"));
+    if (row) row.replaceWith(fresh); else box.insertBefore(fresh, box.querySelector(":scope > .r3, :scope > .strip"));
     // Long, the list scrolls within what is left of the page under it (the hint's 30px kept).
     const rows = fresh.querySelector(".fswitch .rows");
     if (rows) rows.style.maxHeight = Math.max(40, Math.min(260, innerHeight - rows.getBoundingClientRect().top - 30)) + "px";
@@ -1901,7 +1901,7 @@
       t.appendChild(el("span", LED[l.state]));
     }
     // Over the tab's own faces and strip: no tab moves as another is picked.
-    if (box) box.replaceWith(fresh); else headBox.insertBefore(fresh, headBox.querySelector(":scope > .under, :scope > .strip"));
+    if (box) box.replaceWith(fresh); else headBox.insertBefore(fresh, headBox.querySelector(":scope > .faces, :scope > .strip"));
     fitLanes();
   }
   function fitLanes() {
@@ -1946,11 +1946,7 @@
     }
     drawLanes(h.lanes);
     // In a call the faces are the picked tab's: under the tabs.
-    let under = headBox.querySelector(":scope > .under");
-    if (h.lanes.length && h.faces) {
-      under ??= headBox.insertBefore(el("div", "under"), headBox.querySelector(":scope > .strip"));
-      drawFaces(under, h.faces);
-    } else if (under) under.remove();
+    drawFaces(headBox, h.lanes.length ? h.faces : null);
     drawTip();
   }
 

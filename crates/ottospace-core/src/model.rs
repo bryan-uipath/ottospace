@@ -15011,7 +15011,8 @@ impl Model {
     pub fn talk_note(&self) -> Option<String> {
         let subject = &self.lane(&self.talk.as_ref()?.task);
         // Its members have the task: its tabs say so. A member's own tab says how it ended.
-        if subject.task().is_some_and(|id| self.call_waits(id) || self.member_over(id)) {
+        let over = |id| self.tasks.host(id) != id && self.member_settled(self.tasks.host(id), id);
+        if subject.task().is_some_and(|id| self.call_waits(id) || over(id)) {
             return None;
         }
         if self.agent_runs(subject) || self.agent_would(subject).is_some() || self.session_unread(subject) {

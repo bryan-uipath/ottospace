@@ -165,6 +165,11 @@ impl Workspace {
         Some(self.model.chat(subject)?.transcript.dial_ended(crate::now_ms(), self.model.watched_ended(subject)))
     }
 
+    /// As the header shows it: while a call's members work, the one at work's (as `chat_page_head`).
+    fn head_dial(&self, subject: &Subject) -> Option<Dial> {
+        self.model.call_at_work(subject).map_or_else(|| self.dial_of(subject), |(of, _)| self.dial_of(&of))
+    }
+
     fn glyph(&self, subject: &Subject, dial: &Dial, text: f32) -> Div {
         let glyph = self.model.runner_of(subject).map_or("•", |runner| runner.spec().glyph);
         div()
@@ -287,7 +292,7 @@ impl Workspace {
 
     /// The marker beside the header's badge while the dial is collapsed; a click opens it.
     pub(crate) fn dial_marker(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let dial = self.dial_of(subject).filter(|_| self.model.dial_collapsed(subject))?;
+        let dial = self.head_dial(subject).filter(|_| self.model.dial_collapsed(subject))?;
         let tip: gpui::SharedString =
             [dial.lines.now.clone(), dial.ring.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n").into();
         Some(
@@ -309,7 +314,7 @@ impl Workspace {
     /// used (dimmer when not lit), filled while a call runs there, with a bar under it for its
     /// use; a red dot for a failure since the user's last message.
     pub(crate) fn talk_lights(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
-        let dial = self.dial_of(subject).filter(|_| !self.model.dial_collapsed(subject))?;
+        let dial = self.head_dial(subject).filter(|_| !self.model.dial_collapsed(subject))?;
         let picture = match subject.task().and_then(|id| self.task_badge(id, PICTURE)) {
             Some(badge) => badge,
             None => div()

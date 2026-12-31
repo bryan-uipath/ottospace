@@ -95,11 +95,6 @@ impl Model {
         task.permission.filter(|_| waits && !self.takes_mode(name))
     }
 
-    /// Task `id` is a call's member that answered, or is out.
-    pub(super) fn member_over(&self, id: TaskId) -> bool {
-        self.tasks.get(id).and_then(|task| task.member_of).is_some_and(|host| self.member_settled(host, id))
-    }
-
     pub(super) fn member_settled(&self, host: TaskId, id: TaskId) -> bool {
         let board = self.tasks.get(host).and_then(|task| task.board.as_ref());
         board.and_then(|call| call.member(id)).is_none_or(Member::settled)
