@@ -230,6 +230,7 @@ mod typing;
 mod typing_log;
 mod ui;
 mod unsaved;
+mod usage_read;
 mod uses;
 mod viewer;
 mod viewer_picture;
@@ -698,6 +699,7 @@ impl AssetSource for Assets {
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
             "icons/city-follow.svg" => Some(include_bytes!("../assets/icons/city-follow.svg")),
             "icons/city-reset.svg" => Some(include_bytes!("../assets/icons/city-reset.svg")),
+            "icons/refresh.svg" => Some(include_bytes!("../assets/icons/refresh.svg")),
             "icons/stack.svg" => Some(include_bytes!("../assets/icons/stack.svg")),
             "icons/merged.svg" => Some(include_bytes!("../assets/icons/merged.svg")),
             "icons/layout.svg" => Some(include_bytes!("../assets/icons/layout.svg")),
@@ -1696,6 +1698,8 @@ struct Workspace {
     city_changes: RefCell<HashMap<String, city::Changes>>,
     /// Each repository's pull requests as its own city draws them (`city::pulls`).
     city_pulls: RefCell<HashMap<String, std::rc::Rc<city::pulls::Pulls>>>,
+    /// The layers of `config.ts` on in a city, by its folder.
+    city_own: RefCell<HashMap<String, std::rc::Rc<city::pins::Pins>>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
     city_wheeled: Cell<Option<(ottospace_core::model::city::At, std::time::Instant)>>,
     /// The district view a roof's breadcrumb framed: shortcuts stay off while the camera holds it.
@@ -2681,6 +2685,7 @@ impl Workspace {
             city_glides: Cell::new(0),
             city_changes: RefCell::default(),
             city_pulls: RefCell::default(),
+            city_own: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_crumb: Cell::new(None),
             city_frames: Cell::new(0),
@@ -3271,6 +3276,7 @@ impl Workspace {
                 }
                 Effect::ReadSession { runner, id, past } => agents.extend(self.read_session(runner, id, *past)),
                 Effect::ReadModels { asked, runners } => self.read_models(*asked, runners, window, cx),
+                Effect::ReadUsage { asked, runners } => self.read_usage(*asked, runners, window, cx),
                 Effect::HostSlot { pane, pid, window: id } => self.host_slot(*pane, *pid, *id, window, cx),
                 Effect::WatchSlots { apps } => {
                     self.slot_watch = apps.clone();
@@ -3430,6 +3436,7 @@ impl Workspace {
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsRows { .. }
+                | Effect::ConfigTsPins { .. }
                 | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {

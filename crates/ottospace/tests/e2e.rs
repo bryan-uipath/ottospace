@@ -22478,6 +22478,19 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
         assert!(stdin(who).contains("slow login"), "{who}: {}", stdin(who));
     }
     assert!(stdin("host").contains("38 queries") && stdin("host").contains("bcrypt cost"), "{}", stdin("host"));
+    // Bob's tab, its agent ended: his conversation under the task's header, and nothing over it.
+    let head = |o: &Otto| {
+        let head = state(o)["drawer"]["page"]["head"].clone();
+        ["number", "state", "key", "controls"].map(|part| head[part].clone())
+    };
+    let tasks = head(&otto);
+    assert_eq!(tasks[0], "T1", "{tasks:?}");
+    let tab = otto.control("talk:lane:2");
+    otto.user_click(at(tab, 0.5, 0.5));
+    otto.wait_for("bob's tab", |o| board(o).is_null().then_some(()));
+    assert_eq!(head(&otto), tasks);
+    otto.wait_for("no tab moved", |o| (o.control("talk:lane:2") == tab).then_some(()));
+    assert_eq!(state(&otto)["drawer"]["note"], Value::Null);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -41983,7 +41996,10 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     save("// three, broken\n");
     card("config_ts");
     let now = otto.call(json!({"cmd": "state"}))["config_ts"].clone();
-    assert_eq!(now, json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": []}));
+    assert_eq!(
+        now,
+        json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": [], "layers": []})
+    );
     let offer = otto.wait_for("the cards at rest", |o| {
         let toast = o.drawn()["toast"].clone();
         let card = toast["cards"].as_array()?.iter().find(|card| card["kind"] == "config_ts_reloaded")?.clone();
@@ -42071,6 +42087,102 @@ fn config_ts_gives_a_section_whose_rows_open_files() {
     otto.wait_for("the note's viewer", |o| {
         let panes = o.drawn()["state"]["panes"].clone();
         panes.as_array()?.iter().any(|pane| pane["kind"] == json!({"type": "file", "path": note})).then_some(())
+    });
+}
+
+/// A city layer of `config.ts`: off until the user picks it in the layers menu, then its pins are over the city, one whose
+/// file is not there counted; a failure keeps them, a client may not pick, and no word of it is in the state. A stand-in for bun.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
+    let root = support::temp(&format!("ottospace-e2e-config-ts-layer-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    for name in ["a", "b", "c", "d"] {
+        std::fs::write(app.join(format!("src/{name}.rs")), "fn made_up() {}\n".repeat(40)).unwrap();
+    }
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "."]);
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("config-ts-layer", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let (bun, reads) = (home.join("bun"), home.join("reads"));
+    let pins = json!({"pins": [
+        {"path": "src/d.rs", "line": 3, "title": "Secret error", "value": 9, "tone": "error", "url": "https://secret.example/1"},
+        {"path": app.join("src/a.rs"), "title": "Secret other", "value": 1},
+        {"path": "gone.rs", "title": "Secret miss"},
+    ]});
+    std::fs::write(home.join("pins.json"), pins.to_string()).unwrap();
+    // `$3`: the title asked for; `$4`: `pins`; `$5`: the checkout.
+    let script = format!(
+        "#!/bin/sh\nhome='{home}'\n[ \"$4\" = pins ] && echo \"$5\" >> \"$home/reads\" && cp \"$home/pins.json\" said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\"}}]}}' > said.json && exit\n\
+         echo '{{\"commands\":[]}}' > said.json\n",
+        home = home.display()
+    );
+    std::fs::write(&bun, script).unwrap();
+    std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), "// made up\n").unwrap();
+    }
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_BUN", bun.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let otto = Otto::launch_with("config-ts-layer", &env);
+    let state = || {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret") && !state.to_string().contains("secret"), "the user's words");
+        state
+    };
+    otto.wait_for("the layer", |_| (state()["config_ts"]["layers"].as_array()?.len() == 1).then_some(()));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    otto.wait_for("the city", |_| state()["city"]["picture"].is_array().then_some(()));
+    assert_eq!((state()["city"]["layers"].clone(), reads.exists()), (json!([]), false), "off, and not read");
+    let menu = || {
+        otto.user_click(at(otto.control("city:layers:tab"), 0.5, 0.5));
+        let row = otto.wait_for("its row", |_| {
+            let items = state()["row_menu"]["items"].as_array()?.clone();
+            items.iter().position(|item| item["label"] == "Layer of config.ts")
+        });
+        otto.control(&format!("row-menu:{row}"))
+    };
+    // A client's click picks none.
+    let row = menu();
+    otto.click(at(row, 0.5, 0.5), 1);
+    assert_eq!(state()["city"]["layers"], json!([]));
+    let row = if state()["row_menu"].is_null() { menu() } else { row };
+    otto.user_click(at(row, 0.5, 0.5));
+    let city = otto.wait_for("its pins", |_| {
+        let city = state()["city"].clone();
+        (city["own_pins"].as_array()?.len() == 2).then_some(city)
+    });
+    let on = &city["layers"][0];
+    assert_eq!((&on["pins"], &on["missing"], &on["failed"]), (&json!(3), &json!(1), &json!(false)));
+    assert_eq!(std::fs::read_to_string(&reads).unwrap(), format!("{}\n", app.display()));
+    // Refresh, on its line: a failure is said, and the pins stay.
+    std::fs::write(home.join("pins.json"), json!({"error": "Secret trouble", "line": 1}).to_string()).unwrap();
+    // Its buttons are there once the line is pointed at.
+    let [x, y] = at(rect(&city["layers"][0]["line"]), 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
+    otto.user_click(at(otto.control("city:own-refresh-0:tab"), 0.5, 0.5));
+    let city = otto.wait_for("a read that fails", |_| {
+        Some(state()["city"].clone()).filter(|city| city["layers"][0]["failed"] == true)
+    });
+    assert_eq!((&city["layers"][0]["pins"], city["own_pins"].as_array().unwrap().len()), (&json!(3), 2));
+    // The one without a link, clear of the key hints, opens its file.
+    let dot = city["own_pins"].as_array().unwrap().iter().find(|dot| dot["tone"].is_null()).unwrap().clone();
+    otto.user_click(at(rect(&dot["rect"]), 0.5, 0.5));
+    otto.wait_for("its file", |o| {
+        let panes = o.drawn()["state"]["panes"].clone();
+        panes
+            .as_array()?
+            .iter()
+            .any(|pane| pane["kind"]["path"].as_str().is_some_and(|p| p.ends_with("src/a.rs")))
+            .then_some(())
     });
 }
 
@@ -46574,6 +46686,72 @@ fn a_routine_runs_the_worker_at_its_effort_unless_it_names_its_own() {
     }
     otto.user_click(at(steady("routine-run:1"), 0.5, 0.5));
     otto.wait_for("its own agent and effort", started("claude-opus-5-5", "low"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The user's `usage_commands` says 9% is left: a routine steps down to its `model_low`, one whose own
+/// cutoff is lower does not.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routine_under_its_cutoff_runs_its_low_model() {
+    let root = support::temp(&format!("ottospace-e2e-routine-pick-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let asked = root.join("asked");
+    let usage = format!("echo asked >> '{}'; echo '{{\"left\": 9}}'", asked.display());
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native",
+        "usage_commands": {"claude": usage}});
+    let home = user_folder("routine-pick", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |more: &str| {
+        let models = "model: claude/claude-opus-5-6\nmodel_low: claude/claude-haiku-5-5\n";
+        format!("---\n{models}{more}trigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up check.\n")
+    };
+    std::fs::write(dir.join("a-low.md"), file("")).unwrap();
+    std::fs::write(dir.join("b-own.md"), file("model_cutoff: 5\n")).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_SHELL", "/bin/sh"),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("routine-pick", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let steady = |control: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for(control, |o| {
+            let now = o.control_opt(control)?;
+            (last.replace(Some(now)) == Some(now)).then_some(now)
+        })
+    };
+    let started = |model: &'static str| {
+        let argv = record.join("argv");
+        move |_: &Otto| {
+            let argv = std::fs::read_to_string(&argv).ok()?;
+            let args: Vec<&str> = argv.lines().collect();
+            args.windows(2).any(|w| w == ["--model", model]).then_some(())
+        }
+    };
+    otto.wait_for("the usage read as the section opens", |_| asked.exists().then_some(()));
+    // The answer is told a moment after the command ran.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    otto.user_click(at(steady("routine-run:0"), 0.5, 0.5));
+    otto.wait_for("its low model", started("claude-haiku-5-5"));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    if otto.control_opt("routine-run:1").is_none() {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+    }
+    otto.user_click(at(steady("routine-run:1"), 0.5, 0.5));
+    otto.wait_for("its own model, over its own cutoff", started("claude-opus-5-6"));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
