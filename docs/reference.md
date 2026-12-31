@@ -998,6 +998,10 @@ picture of the window as it was (none of a refused one, or without Screen Record
 one right before it (`before`) and one right after (`picture`), the control and where it was, and the text put there.
 Under the Curtain, or with Taloplex filling the display, nothing is pressed or filled unless the one before is kept.
 
+- **See it**: **What it did** in the task's menu (a right click on its row, or ⋯ in its conversation), once there is
+  a step. A pane lists the steps; ← and → (or ↑ ↓) go through them, each act's window before and after with the
+  control outlined, each refusal's reason. **Acts** leaves out the reads. A step under the Curtain, or behind Taloplex
+  filling the display, says so. A click on a picture shows it big. Only you can open it. Needs the web build.
 - **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture, and an act's outcome, may come in a second line of the
   same `at`), and the pictures, readable by your
   account alone. A window that did not change has one picture for all its steps.

@@ -1477,6 +1477,8 @@ struct Workspace {
     curtain: curtain::Answers,
     /// The audits the last sweep found over (`sweep_audits`).
     audits_over: BTreeSet<String>,
+    /// The steps' pages open (`steps_tell`).
+    steps: audit::Pages,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,
     /// A ⌘ shortcut on its way through GPUI, logged once it is taken (`key_arrived`).
@@ -2329,7 +2331,7 @@ impl Workspace {
                         this.sync_behind(window);
                         // A minute.
                         if ticks.every(3750, 0) {
-                            this.sweep_audits(cx);
+                            this.sweep_audits(window, cx);
                         }
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
@@ -2590,6 +2592,7 @@ impl Workspace {
             awake_holds: 0,
             curtain: Default::default(),
             audits_over: BTreeSet::new(),
+            steps: Default::default(),
             stall_log: event_log::Streak::default(),
             key_pending: None,
             echo_draw: None,
@@ -2816,6 +2819,7 @@ impl Workspace {
                         }
                         this.local_heard(window, cx);
                         this.applets_heard(window, cx);
+                        this.steps_heard(cx);
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
@@ -10170,6 +10174,10 @@ impl Workspace {
         {
             return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
         }
+        // Its steps: gone with the task's audit, so never kept.
+        if let ottospace_core::model::web::Page::Steps { task } = page {
+            return self.steps_file(*task).filter(|file| file.is_file());
+        }
         // Its flag off, an app closes.
         // So does one that is a link now.
         if matches!(page, ottospace_core::model::web::Page::App { id } if !self.model.applets.on || self.applet_linked(id))
@@ -10186,6 +10194,7 @@ impl Workspace {
             }
             ottospace_core::model::web::Page::App { id } => self.applet_page(id),
             ottospace_core::model::web::Page::File { .. }
+            | ottospace_core::model::web::Page::Steps { .. }
             | ottospace_core::model::web::Page::Sealed { .. }
             | ottospace_core::model::web::Page::Desktop { .. } => None,
         };
@@ -11622,6 +11631,13 @@ impl Workspace {
                     Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
                     None => {
                         let body = self.web_body(id, &url, cx);
+                        let body = match self.steps.rects.get(&id) {
+                            Some(rects) => {
+                                let marks = self.controls.marks(rects.clone());
+                                div().relative().size_full().child(body).child(marks).into_any_element()
+                            }
+                            None => body,
+                        };
                         let body = match self.render_applet_card(id, cx) {
                             Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
                             None => body,
@@ -11636,7 +11652,11 @@ impl Workspace {
                     }
                 },
                 None => {
-                    div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its file is gone").into_any_element()
+                    let gone = match page {
+                        ottospace_core::model::web::Page::Steps { .. } => "Its steps are no longer kept",
+                        _ => "Its file is gone",
+                    };
+                    div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(gone).into_any_element()
                 }
             }
         } else if let Kind::Conversation { subject } = &pane.kind {
