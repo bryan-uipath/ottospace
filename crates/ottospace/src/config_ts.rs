@@ -85,8 +85,8 @@ enum For {
     Call(Option<String>, String),
     /// The rows of a section, by title, as asked by this number: of a text as `Call`'s.
     Rows(Option<String>, String, u64),
-    /// The pins, or heat, of a city layer, by title, likewise, for the checkout at this folder.
-    Pins(Option<String>, String, u64, String),
+    /// The pins, or heat, of a city layer, by title, likewise, for the checkout at this folder, its button at this place run before.
+    Pins(Option<String>, String, u64, String, Option<u8>),
 }
 
 impl Default for ConfigTs {
@@ -345,7 +345,7 @@ impl Answers {
 enum Of<'a> {
     Command,
     Rows,
-    Pins(&'a str, &'a str),
+    Pins(&'a str, &'a str, Option<u8>),
 }
 
 /// Runs `text`, then its command `call` if one is named, with what it may ask, for the titles it registers. `Err`: why
@@ -371,16 +371,17 @@ fn rows(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicBoo
     }
 }
 
-/// Runs `text`, then `pins`, or `heat`, of its city layer `title` for `repo` (its folder and name).
+/// Runs `text`, then `pins`, or `heat`, of its city layer `title` for `repo` (its folder and name), and before it the
+/// layer's button `action`, if one is named.
 fn pins(
     bun: &Path,
     text: &str,
     title: &str,
-    repo: (&str, &str),
+    (repo, action): ((&str, &str), Option<u8>),
     answers: Answers,
     quits: &AtomicBool,
 ) -> Result<Vec<Pin>, String> {
-    match said(bun, text, Some((Of::Pins(repo.0, repo.1), title, answers)), Some(quits))? {
+    match said(bun, text, Some((Of::Pins(repo.0, repo.1, action), title, answers)), Some(quits))? {
         Said::Pins { pins } => Ok(pins),
         _ => Err("it gave no pins".into()),
     }
@@ -396,15 +397,21 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
+    let button = if let Some(Of::Pins(.., button)) = of { button } else { None }.map(|at| at.to_string());
     let reads = match of {
         Some(Of::Rows) => vec!["rows"],
-        Some(Of::Pins(folder, name)) => vec!["pins", folder, name],
+        Some(Of::Pins(folder, name, _)) => ["pins", folder, name].into_iter().chain(button.as_deref()).collect(),
         Some(Of::Command) | None => Vec::new(),
     };
     command.args(["--no-install", "host.ts"]).args(title).args(reads).current_dir(&dir.0).env("NO_COLOR", "1");
     // Its full path, whatever the app was given: the run is in another folder.
     command.envs(config::settings_dir().map(|home| ("OTTOSPACE_HOME", home)));
-    let timeout = if matches!(of, Some(Of::Command | Of::Pins(..))) { CALL_TIMEOUT } else { TIMEOUT };
+    let timeout = match of {
+        // The button's, then the read's.
+        Some(Of::Pins(.., Some(_))) => 2 * CALL_TIMEOUT,
+        Some(Of::Command | Of::Pins(..)) => CALL_TIMEOUT,
+        _ => TIMEOUT,
+    };
     command.stdin(match call {
         Some((.., answers)) => {
             let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
@@ -578,8 +585,9 @@ impl Workspace {
             Effect::ConfigTsRows { hash, title, ask } => {
                 return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask));
             }
-            Effect::ConfigTsPins { hash, title, folder, ask } => {
-                return self.run_config_ts(home, For::Pins(hash.clone(), title.clone(), *ask, folder.clone()));
+            Effect::ConfigTsPins { hash, title, folder, ask, action } => {
+                let what = For::Pins(hash.clone(), title.clone(), *ask, folder.clone(), *action);
+                return self.run_config_ts(home, what);
             }
             Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
             Effect::ConfigTsKeyTaken { text } => return self.key_notice = Some(text.clone()),
@@ -607,7 +615,7 @@ impl Workspace {
         let named =
             |dir: &str| self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir));
         let workspace = folder.map(named);
-        let repo = if let For::Pins(.., dir) = &what { named(dir) } else { String::new() };
+        let repo = if let For::Pins(.., dir, _) = &what { named(dir) } else { String::new() };
         let open = title.clone().map(|title| {
             let tx = tx.clone();
             Box::new(move |path| {
@@ -650,8 +658,9 @@ impl Workspace {
                 let _ = tx.send((Step::SectionRows { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
-            if let For::Pins(_, title, ask, folder) = what {
-                let said = kept.and_then(|text| pins(&bun()?, &text, &title, (&folder, &repo), answers, &quits));
+            if let For::Pins(_, title, ask, folder, action) = what {
+                let of = ((folder.as_str(), repo.as_str()), action);
+                let said = kept.and_then(|text| pins(&bun()?, &text, &title, of, answers, &quits));
                 let _ = tx.send((Step::LayerPins { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }

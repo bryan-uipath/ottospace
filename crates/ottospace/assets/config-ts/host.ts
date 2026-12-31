@@ -1,5 +1,6 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
-// `rows`, or with `pins`, a folder and its repository's name the city layer's `pins` or `heat`. Says what the file registered, the
+// `rows`, or with `pins`, a folder and its repository's name the city layer's `pins` or `heat`,
+// a button of it at the place after them run first. Says what the file registered, the
 // rows, the pins, or what failed, in `said.json`.
 import { writeFileSync } from "node:fs";
 import {
@@ -17,7 +18,7 @@ import {
 } from "taloplex";
 
 type Said =
-  | { commands: Command[]; sections: Section[]; layers: { title: string; heat: boolean }[] }
+  | { commands: Command[]; sections: Section[]; layers: { title: string; heat: boolean; actions: string[] }[] }
   | { rows: Row[] }
   | { pins: Pin[] }
   | { error: string; line?: number };
@@ -39,7 +40,7 @@ function fail(thrown: any): never {
 process.on("unhandledRejection", fail);
 process.on("uncaughtException", fail);
 
-const [title, reads, folder = "", name = ""] = process.argv.slice(2);
+const [title, reads, folder = "", name = "", button] = process.argv.slice(2);
 try {
   await import("./config.ts");
   if (reads === "rows") {
@@ -54,6 +55,10 @@ try {
     if (!chosen) throw new Error("config.ts did not register it this time");
     begin();
     const repo = { name, folder };
+    if (button !== undefined) {
+      await Object.values(chosen.actions ?? {})[Number(button)](repo);
+      await idle();
+    }
     const said = chosen.heat ? pinned(await chosen.heat(repo), true) : pinned(await chosen.pins(repo));
     await idle();
     end({ pins: said });
@@ -68,4 +73,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections, layers: layers.map(({ title, heat }) => ({ title, heat: !!heat })) });
+end({ commands: registered, sections, layers: layers.map(({ title, heat, actions }) => ({ title, heat: !!heat, actions: Object.keys(actions ?? {}) })) });

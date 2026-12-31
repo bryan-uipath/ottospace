@@ -23,14 +23,19 @@ use crate::viewer::Lines;
 const MOST: usize = 8;
 const MOST_PINS: usize = 500;
 const MOST_HEATS: usize = 20_000;
+/// The most buttons a layer has on its line.
+const MOST_ACTIONS: usize = 2;
 
 /// A layer as registered.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct OwnLayer {
     pub title: String,
     /// It gives heat, not pins: a ground, one at most in a city.
     #[serde(default)]
     pub heat: bool,
+    /// The names of its buttons (`actions`): what one runs is asked by its place.
+    #[serde(default)]
+    pub actions: Vec<String>,
 }
 
 /// A pin as `pins` gives it, or a heat (`value` its own, no `tone` or `url`), then cleaned: its `path` from the checkout's top.
@@ -116,7 +121,13 @@ pub(crate) struct OwnLayers {
 
 /// `all` as kept: the first `MOST`, cut and on one line.
 pub(super) fn registered(all: Vec<OwnLayer>) -> Vec<OwnLayer> {
-    all.into_iter().take(MOST).map(|own| OwnLayer { title: truncate(&one_line(&own.title), TITLE), ..own }).collect()
+    let named = |text: String| truncate(&one_line(&text), TITLE);
+    let kept = |own: OwnLayer| OwnLayer {
+        title: named(own.title),
+        actions: own.actions.into_iter().take(MOST_ACTIONS).map(named).collect(),
+        ..own
+    };
+    all.into_iter().take(MOST).map(kept).collect()
 }
 
 /// `pins` cleaned, for the checkout at `folder`: a full path is cut to it, one outside it stays, and is in no city.
@@ -222,11 +233,17 @@ impl Model {
                     if self.own_layer(layer).is_some_and(|own| own.layer.heat) {
                         self.city_heat_off(&folder);
                     }
-                    self.layer_read(folder, layer, effects);
+                    self.layer_read(folder, layer, None, effects);
                 }
             }
             Step::LayerRefresh { folder, layer } if self.city_layer_on(&folder, layer).is_some() => {
-                self.layer_read(folder, layer, effects)
+                self.layer_read(folder, layer, None, effects)
+            }
+            Step::LayerAct { folder, layer, action } if self.city_layer_on(&folder, layer).is_some() => {
+                let there = self.own_layer(layer).is_some_and(|own| usize::from(action) < own.layer.actions.len());
+                if there {
+                    self.layer_read(folder, layer, Some(action), effects);
+                }
             }
             Step::LayerPins { ask, now, said } => {
                 // Off since, asked again or of a text no longer on: another answer is on its way, or none is wanted.
@@ -268,8 +285,8 @@ impl Model {
         }
     }
 
-    /// Asks for the pins of `layer` in the city of `folder`: those it has stay until it answers.
-    fn layer_read(&mut self, folder: String, layer: u16, effects: &mut Vec<Effect>) {
+    /// Asks for the pins of `layer`, its button `action` run first, in the city of `folder`: those it has stay until it answers.
+    fn layer_read(&mut self, folder: String, layer: u16, action: Option<u8>, effects: &mut Vec<Effect>) {
         let Some(own) = self.own_layer(layer) else { return };
         // A text that has not said yet what it registers is not asked: `own_layers_settle` is, once it has.
         if self.config_ts_pending() && !own.built_in {
@@ -281,7 +298,7 @@ impl Model {
         let ask = self.own_layers.asks;
         let on = self.own_layers.on.entry((folder.clone(), layer)).or_default();
         (on.ask, on.reading, on.hash, on.ground) = (ask, true, hash.clone(), heat);
-        effects.push(Effect::ConfigTsPins { hash, title, folder, ask });
+        effects.push(Effect::ConfigTsPins { hash, title, folder, ask, action });
     }
 
     /// After what is registered changed: numbers for new titles, those gone off, and those of another text read again.
@@ -301,7 +318,7 @@ impl Model {
         };
         let again: Vec<(String, u16)> = self.own_layers.on.iter().filter_map(other).collect();
         for (folder, layer) in again {
-            self.layer_read(folder, layer, effects);
+            self.layer_read(folder, layer, None, effects);
         }
     }
 
@@ -384,7 +401,7 @@ mod tests {
         step(m, Step::Read { file: Some(hash.into()), on: Some(hash.into()), reloads: false, saved: true });
         let layers = titles
             .iter()
-            .map(|title| OwnLayer { title: title.to_string(), heat: title.starts_with("Trace") })
+            .map(|title| OwnLayer { title: title.to_string(), heat: title.starts_with("Trace"), actions: vec![] })
             .collect();
         let said = Ok(Registered { layers, ..Registered::default() });
         step(m, Step::Ran { hash: hash.into(), said, taken: vec![] })
@@ -400,7 +417,13 @@ mod tests {
     }
 
     fn read(hash: &str, ask: u64) -> [Effect; 1] {
-        [Effect::ConfigTsPins { hash: Some(hash.into()), title: "Sentry".into(), folder: DIR.into(), ask }]
+        [Effect::ConfigTsPins {
+            hash: Some(hash.into()),
+            title: "Sentry".into(),
+            folder: DIR.into(),
+            ask,
+            action: None,
+        }]
     }
 
     fn held(m: &Model) -> &On {
@@ -415,6 +438,7 @@ mod tests {
             for act in [
                 Step::Layer { folder: DIR.into(), layer: 0 },
                 Step::LayerRefresh { folder: DIR.into(), layer: 0 },
+                Step::LayerAct { folder: DIR.into(), layer: 0, action: 0 },
                 Step::PinOpen { folder: DIR.into(), layer: 0, read: 0, pin: 0, browser: true, beside: None },
             ] {
                 assert_eq!(m.refusal(&Action::ConfigTs(act), origin), Some(crate::city_layers::USERS_ALONE));
@@ -474,7 +498,7 @@ mod tests {
         pick(&mut m);
         answer(&mut m, 1, Ok(r#"[{"path": "a.rs"}]"#));
         step(&mut m, Step::Read { file: Some("b".into()), on: Some("a".into()), reloads: true, saved: true });
-        let layers = vec![OwnLayer { title: "Sentry".into(), heat: false }];
+        let layers = vec![OwnLayer { title: "Sentry".into(), ..OwnLayer::default() }];
         let said = Ok(Registered { layers, ..Registered::default() });
         let effects = step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });
         assert!(effects.contains(&read("b", 2)[0]), "{effects:?}");
@@ -488,6 +512,33 @@ mod tests {
         assert_eq!(on(&mut m, "a", &["Sentry"]).last(), Some(&read("a", 3)[0]));
         on(&mut m, "c", &[]);
         assert!(m.city_layers_on(DIR).is_empty() && m.own_layers().is_empty());
+    }
+
+    #[test]
+    fn a_button_runs_for_a_layer_that_is_on_and_its_answer_is_a_read() {
+        let mut m = Model::default();
+        step(&mut m, Step::Read { file: Some("a".into()), on: Some("a".into()), reloads: false, saved: true });
+        let actions = ["Choose\ntrace…", "Clear", "One too many"].map(String::from).to_vec();
+        let layers = vec![OwnLayer { title: "Sentry".into(), heat: false, actions }];
+        let said = Ok(Registered { layers, ..Registered::default() });
+        step(&mut m, Step::Ran { hash: "a".into(), said, taken: vec![] });
+        assert_eq!(m.own_layer(0).unwrap().layer.actions, ["Choose trace…", "Clear"]);
+        let act = |m: &mut Model, action| user(m, Step::LayerAct { folder: DIR.into(), layer: 0, action });
+        assert!(act(&mut m, 0).is_empty(), "off");
+        pick(&mut m);
+        let ran = Effect::ConfigTsPins {
+            hash: Some("a".into()),
+            title: "Sentry".into(),
+            folder: DIR.into(),
+            ask: 2,
+            action: Some(1),
+        };
+        assert_eq!((act(&mut m, 1), act(&mut m, 2)), (vec![ran], vec![]));
+        // The read it was picked with is late: the one after the button counts.
+        answer(&mut m, 1, Ok("[]"));
+        assert!(held(&m).reading);
+        answer(&mut m, 2, Ok(r#"[{"path": "a.rs"}]"#));
+        assert_eq!((held(&m).reading, held(&m).pins.len()), (false, 1));
     }
 
     #[test]
@@ -552,7 +603,8 @@ mod tests {
         let text = |m: &mut Model, hash: &str, heat: [bool; 3]| {
             step(m, Step::Read { file: Some(hash.into()), on: Some(hash.into()), reloads: false, saved: true });
             let all = ["Sentry", "Trace", "Trace 2"].into_iter().zip(heat);
-            let layers = all.map(|(title, heat)| OwnLayer { title: title.into(), heat }).collect();
+            let layers =
+                all.map(|(title, heat)| OwnLayer { title: title.into(), heat, ..OwnLayer::default() }).collect();
             let said = Ok(Registered { layers, ..Registered::default() });
             step(m, Step::Ran { hash: hash.into(), said, taken: vec![] });
         };

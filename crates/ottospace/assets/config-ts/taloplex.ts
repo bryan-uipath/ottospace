@@ -122,9 +122,16 @@ export function checked(all: unknown): Row[] {
 }
 
 /** What it gives, for the checkout the city is of: run as you pick the layer there, on Refresh, and once this file is another. 60 seconds at most. */
-export type CityLayerOptions =
+export type CityLayerOptions = {
+  /**
+   * Buttons on its line in the city, by name, 2 at most: one runs as you press it, and may ask what `pins` may; then the layer
+   * is read again. Two minutes at most for both.
+   */
+  actions?: Record<string, (repo: Repo) => unknown>;
+} & (
   | { /** Its dots. */ pins: (repo: Repo) => Pin[] | Promise<Pin[]>; heat?: never }
-  | { /** Its buildings' colours, from slate to coral, in place of Taloplex's own. */ heat: (repo: Repo) => Heat[] | Promise<Heat[]>; pins?: never };
+  | { /** Its buildings' colours, from slate to coral, in place of Taloplex's own. */ heat: (repo: Repo) => Heat[] | Promise<Heat[]>; pins?: never }
+);
 
 export type CityLayer = { title: string } & CityLayerOptions;
 
@@ -139,8 +146,13 @@ export function cityLayer(title: string, options: CityLayerOptions): void {
   if (typeof options[given[0]] !== "function") throw new Error(`cityLayer "${title}": its ${given[0]} is not a function`);
   if (layers.some((known) => known.title === title)) throw new Error(`cityLayer "${title}" is there twice`);
   if (layers.length === 8) throw new Error(`cityLayer "${title}": there are 8 already`);
+  const actions = Object.entries(options.actions ?? {}).map(([name, run]) => {
+    if (typeof run !== "function") throw new Error(`cityLayer "${title}": its action "${name}" is not a function`);
+    return [titled("an action of cityLayer", name), run] as const;
+  });
+  if (actions.length > 2) throw new Error(`cityLayer "${title}": ${actions.length} actions, over the 2 it may have`);
   const [kind] = given;
-  layers.push({ title, [kind]: options[kind] } as CityLayer);
+  layers.push({ title, [kind]: options[kind], actions: Object.fromEntries(actions) } as CityLayer);
 }
 
 /** What a layer's `pins`, or its `heat`, gave, if it is right: `host.ts` asks. */
