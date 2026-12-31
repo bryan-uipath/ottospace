@@ -4586,6 +4586,9 @@ pub enum Origin {
     Worker(crate::workers::WorkerId),
 }
 
+/// How long a window left open goes on with the models its CLIs listed (`models_tick`).
+const MODELS_MS: u64 = 6 * 60 * 60_000;
+
 /// An action and who sent it: what `Model::update` takes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Envelope {
@@ -8513,6 +8516,9 @@ pub struct Model {
     /// The CLIs were asked once, answered or not: who starts a task is not read before (`later_now`).
     #[serde(skip)]
     models_heard: bool,
+    /// The first tick after the last `ReadModels`: `MODELS_MS` later they are asked again.
+    #[serde(skip)]
+    models_since: Option<u64>,
     /// The last `ReadModels` asked: only its answer counts.
     #[serde(skip)]
     models_asked: u64,
@@ -9124,6 +9130,7 @@ impl Default for Model {
             resume_reads: Vec::new(),
             talk_titles: Vec::new(),
             glance: None,
+            models_since: None,
             models: agents::Models::default(),
             models_named: Default::default(),
             models_found: Default::default(),
@@ -11414,6 +11421,7 @@ impl Model {
             self.later_fires(&mut effects);
             self.resume_tick(self.now, &mut effects);
             self.wake_tick(self.now);
+            self.models_tick(&mut effects);
         }
         self.settle_placed(&held, placed);
         // A workspace the user took off the row closes; one whose Undo ran out goes.
@@ -13901,6 +13909,7 @@ impl Model {
             }
             Action::RecheckModels { told } => {
                 self.models_asked += 1;
+                self.models_since = None;
                 let asked = self.models_asked;
                 // A later ask's answer supersedes: the user's is still said, by that one.
                 self.models_told = (told || self.models_told.is_some()).then_some(asked);
@@ -15292,6 +15301,9 @@ impl Model {
     /// What `name` is, for its dropdown row: `runner`, `claude model`, or a saved agent with what
     /// it starts: `saved agent · codex gpt-6-astra`, `saved agent · no runner`.
     pub(crate) fn agent_kind(&self, name: &str) -> String {
+        if let Some(detail) = self.alias_detail(name) {
+            return detail;
+        }
         let kind = agents::kind(name);
         let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name));
         let Some(saved) = saved.filter(|_| self.is_saved(name)) else { return kind };
@@ -15589,6 +15601,14 @@ impl Model {
         &self.models
     }
 
+    /// Asks the CLIs again every `MODELS_MS`, so a model released reaches a window left open.
+    fn models_tick(&mut self, effects: &mut Vec<Effect>) {
+        // Never before the start's own ask.
+        if self.models_asked > 0 && self.now >= self.models_since.get_or_insert(self.now).saturating_add(MODELS_MS) {
+            self.act(Action::RecheckModels { told: false }, effects);
+        }
+    }
+
     /// Each runner's models again: the settings', the CLI's, its own (`Models::with`). The `@`
     /// names the shell read hold the settings' and built-in lists: a CLI's replaces them.
     fn models_again(&mut self) {
@@ -15603,8 +15623,17 @@ impl Model {
         }
         if !self.models_found.is_empty() && !self.known.names.agents.is_empty() {
             let names = std::mem::take(&mut self.known.names.agents);
-            self.known.names.agents = agents::names(&self.models, names);
+            self.known.names.agents = self.names_now(names, &was);
         }
+    }
+
+    /// `names` as the shell read them, on the models listed now: the aliases of its lists, and of `was`, go
+    /// with them; a saved agent's name never.
+    fn names_now(&self, mut names: Vec<String>, was: &agents::Models) -> Vec<String> {
+        let shells = agents::Models::with(Some(&self.models_named), &Default::default());
+        let old: Vec<String> = was.aliases().into_iter().chain(shells.aliases()).map(|(name, ..)| name).collect();
+        names.retain(|name| self.is_saved(name) || !old.iter().any(|alias| alias.eq_ignore_ascii_case(name)));
+        agents::names(&self.models, names)
     }
 
     /// `ModelsRead`: each list read kept; one not read leaves the last. The user's recheck is told.
@@ -16658,6 +16687,12 @@ impl Model {
         cut: bool,
     ) -> Option<TaskId> {
         let mut draft = match &known {
+            // Its names are the shell's: a family only a CLI lists (`@astra`) is known here.
+            Some(known) if !self.models_found.is_empty() && !known.names.agents.is_empty() => {
+                let mut known = known.clone();
+                known.names.agents = self.names_now(known.names.agents, &self.models);
+                self.draft_knowing(line, &known, false)
+            }
             Some(known) => self.draft_knowing(line, known, false),
             None => self.draft(line),
         };
@@ -18930,7 +18965,11 @@ impl Model {
             Some(Section::History) => {
                 self.history_shown().into_iter().map(|s| ListRow::Past(s.runner.clone(), s.id.clone())).collect()
             }
-            Some(Section::Agents) => self.group_rows(&self.personas(), |p| p.group(), |p| p.rows()),
+            Some(Section::Agents) => {
+                let mut rows = self.group_rows(&self.personas(), |p| p.group(), |p| p.rows());
+                rows.extend((!self.aliases().is_empty()).then_some(ListRow::Group(ListGroup::Latest)));
+                rows
+            }
             Some(Section::Changes) => {
                 let row = |((area, path), _): &(crate::changes::Row, _)| vec![ListRow::Change(*area, path.clone())];
                 let mut rows = self.group_rows(&self.changes_files(), |((area, _), _)| ListGroup::Changes(*area), row);
@@ -28364,14 +28403,14 @@ mod tests {
         keys(&mut m, "fix @");
         let rows = m.dropdown().unwrap().rows;
         let details: Vec<&str> = rows.iter().map(|row| row.detail.as_str()).collect();
-        assert_eq!(offered(&m)[..3], ["claude", "claude-fable-5-2", "claude-opus-5-5"]);
+        assert_eq!(offered(&m)[..3], ["claude", "fable", "opus"]);
         assert_eq!(
-            (details[0], details[1], details[6], details[14]),
-            ("runner", "claude model", "codex model", "saved agent")
+            (details[0], details[2], details[5], details[14], details[22]),
+            ("runner", "claude · opus-5.5", "claude model", "codex model", "saved agent")
         );
         // A word of the name finds it: `opus`, `gpt`.
         keys(&mut m, "opus");
-        assert_eq!(offered(&m), ["claude-opus-5-5"]);
+        assert_eq!(offered(&m), ["opus", "claude-opus-5-5"]);
         m.update(Action::ComposeComplete);
         // A model that is not listed is a tag as typed.
         keys(&mut m, "@codex-gpt-7");
@@ -28975,7 +29014,7 @@ mod tests {
         m.update(Action::OpenCompose { text: "fix zoom >old @ana".into() });
         let picks = m.compose_picks();
         assert_eq!(picks.wheres, ["app"]);
-        assert_eq!(picks.whos[..3], ["claude", "claude-fable-5-2", "claude-opus-5-5"]);
+        assert_eq!(picks.whos[..3], ["claude", "fable", "opus"]);
         // WHERE and WHO are the pickers' own: the line's tags of theirs go, nothing is written in.
         m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
         m.update(Action::ComposePick { mark: '@', name: Some("codex-gpt-6-astra".into()) });
@@ -29206,7 +29245,7 @@ mod tests {
         assert_eq!((open(&m), m.composing()), (None, true));
         // ↵ with no list open does what the pickers say.
         let plan = m.compose_plan().expect("open");
-        assert_eq!((plan.agent.as_str(), plan.dir.as_deref()), ("claude-fable-5-2", Some("app")));
+        assert_eq!((plan.agent.as_str(), plan.dir.as_deref()), ("fable", Some("app")));
         let effects = without_panes(m.update(Action::ComposeEnter));
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
         // The task filed is the pickers' too.

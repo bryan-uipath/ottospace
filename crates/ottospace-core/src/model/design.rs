@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use super::web::Page;
 use super::{Confirm, Effect, Kind, Model, PaneId};
-use crate::agents;
 use crate::applets::{App, BUILDER, MAX_APPS, Make, Spot, Start};
 use crate::edit::Field;
 use crate::marks::MarkInput;
@@ -294,7 +293,7 @@ impl Model {
             return Err("say what it should do");
         }
         let draft = self.compose_draft().unwrap_or_default();
-        let model = match draft.agent.as_deref().map(|name| agents::read(name, &self.models)) {
+        let model = match draft.agent.as_deref().map(|name| self.builder(name)) {
             Some(agent) if agent.runner != Some(BUILDER) => return Err("only a Claude model builds an app: pick one"),
             agent => agent.and_then(|agent| agent.model),
         };
@@ -906,7 +905,9 @@ mod tests {
         let rows = |m: &Model, mark| m.picker_rows(mark).into_iter().map(|row| row.name).collect::<Vec<_>>();
         assert_eq!(m.compose_pickers(), [NAME, '>', '@']);
         assert_eq!(rows(&m, '>'), ["canvas", "Global"]);
-        assert!(rows(&m, '@').iter().skip(1).all(|name| name.starts_with("claude-")), "{:?}", rows(&m, '@'));
+        // Its default, the builder's other aliases, then its models.
+        assert_eq!(rows(&m, '@')[..4], ["sonnet", "fable", "opus", "haiku"]);
+        assert!(rows(&m, '@').iter().skip(4).all(|name| name.starts_with("claude-")), "{:?}", rows(&m, '@'));
         let shown = |m: &Model| m.compose_shown().into_iter().map(|shown| shown.label).collect::<Vec<_>>();
         assert_eq!(shown(&m), ["name", "Global", "sonnet"]);
 
