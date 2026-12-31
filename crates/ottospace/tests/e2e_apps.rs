@@ -180,7 +180,8 @@ fn under(x: f64, y: f64) -> String {
         format!("{name} ({}) layer {} [{:.0}, {:.0}, {:.0}, {:.0}]", w.pid, w.layer, f.x, f.y, f.w, f.h)
     });
     let there: Vec<String> = there.collect();
-    format!("at {x:.0},{y:.0}: {}; the pointer is at {}", there.join(", "), out(Command::new("cliclick").arg("p")))
+    let at = ottospace_mac::wheel::pointer();
+    format!("at {x:.0},{y:.0}: {}; the pointer is at {:.0},{:.0}", there.join(", "), at.x, at.y)
 }
 
 /// `click_at` until `done`, the click's first effect: again every 3 s, as a hosted runner now and
@@ -189,13 +190,15 @@ fn click_until(what: &str, front: u32, (x, y, double): (f64, f64, bool), done: i
     click_at(x, y, double);
     let clicked = std::cell::Cell::new(Instant::now());
     wait_or(what, in_front, || {
-        // `done` last: asking for the front app is slow, and the click may land meanwhile.
-        let again = clicked.get().elapsed() > Duration::from_secs(3) && front_app().0 == front;
+        // `done` last: `under` and asking for the front app are slow, and the click may land meanwhile.
+        let late = clicked.get().elapsed() > Duration::from_secs(3);
+        let seen = late.then(|| under(x, y)).unwrap_or_default();
+        let again = late && front_app().0 == front;
         if done() {
             return Some(());
         }
         if again {
-            report(&format!("{what}: nothing came of the click, clicking again; {}", under(x, y)));
+            report(&format!("{what}: nothing came of the click, clicking again; {seen}"));
             click_at(x, y, double);
             clicked.set(Instant::now());
         }
