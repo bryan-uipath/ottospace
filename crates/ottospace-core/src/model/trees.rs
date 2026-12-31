@@ -66,28 +66,23 @@ impl Tree {
 }
 
 impl Model {
-    /// `worker`'s Repos, or `repo` in them, opened or closed. Opened, its worktrees are read.
-    pub(super) fn fold_repos(&mut self, worker: WorkerId, repo: Option<String>, effects: &mut Vec<Effect>) {
-        let known = |repo: &String| self.machine_repos(worker).contains(repo);
-        if !self.workers.iter().any(|w| w.id == worker) || !repo.as_ref().is_none_or(known) {
+    /// `repo` in `worker`'s Repos, opened or closed.
+    pub(super) fn fold_repo(&mut self, worker: WorkerId, repo: String) {
+        if !self.machine_repos(worker).contains(&repo) {
             return;
         }
-        let whole = repo.is_none();
         let at = (worker, repo);
         if self.machine_repos_open.contains(&at) {
             self.machine_repos_open.retain(|open| *open != at);
         } else {
             self.machine_repos_open.push(at);
-            if whole {
-                self.read_trees(worker, effects);
-            }
         }
     }
 
-    /// Whether `worker`'s Repos are open under its open row, or with `repo`, that one in them.
-    pub fn repos_open(&self, worker: WorkerId, repo: Option<&str>) -> bool {
+    /// Whether `repo` is open under `worker`'s open row.
+    pub fn repo_open(&self, worker: WorkerId, repo: &str) -> bool {
         self.machines_open.contains(&worker)
-            && self.machine_repos_open.iter().any(|(of, open)| *of == worker && open.as_deref() == repo)
+            && self.machine_repos_open.iter().any(|(of, open)| *of == worker && open == repo)
     }
 
     /// The repositories `worker` shares, by name, and any else a worktree on it is of.
@@ -100,10 +95,10 @@ impl Model {
         names
     }
 
-    /// `worker`'s are read again, if its Repos are open and its link up.
+    /// `worker`'s are read again, if its row is open and its link up.
     pub(super) fn read_trees(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
         let up = self.workers.iter().any(|w| w.id == worker && w.link == Link::Up);
-        if !up || !self.repos_open(worker, None) {
+        if !up || !self.machines_open.contains(&worker) {
             return;
         }
         let trees = self.trees.entry(worker).or_default();
@@ -188,8 +183,7 @@ impl Model {
         let up = self.workers.iter().any(|w| w.id == worker && w.link == Link::Up);
         let free = self.trees.get(&worker).is_some_and(|t| t.going.is_none());
         let fits = |t: &Tree| !t.busy && t.changes.is_some() && self.tree_task(worker, t).is_none_or(|t| !t.undone());
-        let shown = self.repos_open(worker, None) && self.repos_open(worker, Some(alias));
-        up && free && shown && self.listed_tree(worker, alias, name).is_some_and(fits)
+        up && free && self.repo_open(worker, alias) && self.listed_tree(worker, alias, name).is_some_and(fits)
     }
 
     /// Its row's words: who has it, then what only it holds.
@@ -247,18 +241,18 @@ mod tests {
         }
     }
 
-    fn fold(repo: Option<&str>) -> Action {
-        Action::MachineRepos { worker: ATLAS, repo: repo.map(str::to_string) }
+    fn fold(repo: &str) -> Action {
+        Action::MachineRepos { worker: ATLAS, repo: repo.into() }
     }
 
-    /// Machines shown, atlas up, its Repos and `app` in them opened: read once.
+    /// Machines shown, atlas up, its row and `app` in it opened: read once.
     fn opened() -> Model {
         let mut m = crate::model::workers::tests::paired();
         m.workers[0].link = Link::Up;
         m.update(Action::ToggleSection { section: Section::Machines });
-        assert!(m.update(Action::MachineOpen { worker: ATLAS }).is_empty(), "its Repos closed");
-        assert_eq!(m.update(fold(None)), [Effect::TreesRead { worker: ATLAS, gone: None }]);
-        assert!(m.update(fold(Some("app"))).is_empty());
+        let open = m.update(Action::MachineOpen { worker: ATLAS });
+        assert_eq!(open, [Effect::TreesRead { worker: ATLAS, gone: None }]);
+        assert!(m.update(fold("app")).is_empty());
         m
     }
 
@@ -270,16 +264,16 @@ mod tests {
         m.trees[&ATLAS].list.iter().flatten().map(|t| t.name.as_str()).collect()
     }
 
-    /// Read as its Repos open, and again when a job there moves; asked for meanwhile, once more after.
+    /// Read as its row opens, and again when a job there moves; asked for meanwhile, once more after.
     #[test]
-    fn a_machines_worktrees_are_read_while_its_repos_are_open() {
+    fn a_machines_worktrees_are_read_while_its_row_is_open() {
         let mut m = opened();
         let id = crate::model::workers::tests::on_atlas(&mut m, JobState::Running);
         assert!(said(&mut m, vec![tree("two"), tree("one"), tree("\u{1b}[31m")]).len() == 1, "read once more");
         assert_eq!(names(&m), ["one", "two"], "one whose name is not plain is none of ours");
         assert!(said(&mut m, vec![tree("one")]).is_empty());
         assert!(said(&mut m, Vec::new()).is_empty() && names(&m) == ["one"], "nobody asked");
-        m.update(fold(None));
+        m.update(Action::MachineOpen { worker: ATLAS });
         let job = m.tasks.get(id).and_then(|t| t.job.clone());
         let moved = Action::TaskJob { task: id, job };
         assert!(m.update(moved.sent_by(Origin::System)).is_empty(), "closed: not read");
@@ -292,25 +286,25 @@ mod tests {
         m.workers[0].aliases = vec!["web".into(), "app".into()];
         said(&mut m, vec![tree("one"), Tree { alias: "Old".into(), ..tree("two") }]);
         assert_eq!(m.machine_repos(ATLAS), ["app", "Old", "web"], "one shared no more: its worktree is there");
-        assert!(m.repos_open(ATLAS, Some("app")) && !m.repos_open(ATLAS, Some("web")));
-        m.update(fold(Some("web")).sent_by(Origin::Socket));
-        m.update(fold(Some("gone")));
-        assert!(!m.repos_open(ATLAS, Some("web")) && !m.repos_open(ATLAS, Some("gone")));
+        assert!(m.repo_open(ATLAS, "app") && !m.repo_open(ATLAS, "web"));
+        m.update(fold("web").sent_by(Origin::Socket));
+        m.update(fold("gone"));
+        assert!(!m.repo_open(ATLAS, "web") && !m.repo_open(ATLAS, "gone"));
         // A question goes with the repository it is in.
         m.update(Action::HostAsk { ask: Some(Ask::Tree(ATLAS, "app".into(), "one".into())) });
         assert!(m.tree_asked(ATLAS).is_some());
-        m.update(fold(Some("app")));
+        m.update(fold("app"));
         assert_eq!((m.tree_asked(ATLAS), m.tree_may_go(ATLAS, "app", "one")), (None, false));
         // Its row closed, they are not on show; open again, they are read again.
         let row = Action::MachineOpen { worker: ATLAS };
-        assert!(m.update(row.clone()).is_empty() && !m.repos_open(ATLAS, None));
+        assert!(m.update(row.clone()).is_empty() && m.machines_open.is_empty());
         assert_eq!(m.update(row), [Effect::TreesRead { worker: ATLAS, gone: None }]);
         // Open again after a restart, once its worker is back.
-        m.update(fold(Some("web")));
+        m.update(fold("web"));
         let restore = |layout| Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false };
         let mut back = Model::default();
         back.update(restore(Box::new(m.layout_file(&[], &[], 0))).sent_by(Origin::System));
-        assert!(back.repos_open(ATLAS, None) && back.repos_open(ATLAS, Some("web")));
+        assert!(back.repo_open(ATLAS, "web"));
         back.update(Action::WorkersRestore { workers: Vec::new(), jobs: Vec::new() }.sent_by(Origin::System));
         assert!(back.machine_repos_open.is_empty(), "its worker gone");
     }
@@ -355,7 +349,7 @@ mod tests {
         assert!(!m.trees[&ATLAS].reading);
     }
 
-    /// Its link back: read again, by open Repos alone.
+    /// Its link back: read again, by open rows alone.
     #[test]
     fn open_repos_are_read_again_once_its_link_is_back() {
         let mut m = opened();
@@ -370,7 +364,9 @@ mod tests {
             moves: true,
             gives: true,
             limits: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
         };
         let back = m.update(Action::WorkerSaid { worker: ATLAS, said: hello }.sent_by(Origin::Worker(ATLAS)));
         assert!(back.contains(&Effect::TreesRead { worker: ATLAS, gone: None }), "{back:?}");

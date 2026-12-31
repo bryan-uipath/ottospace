@@ -94,6 +94,13 @@ impl Workspace {
         // Fn counts as a modifier the core has no name for: with it no key is a yes.
         let mods = Mods { shift: m.shift || m.function, ..crate::mods(m) };
         match () {
+            _ if let Some(less) = confirm.less()
+                && origin == Origin::User
+                && key.key == "enter"
+                && mods == (Mods { cmd: true, shift: true, ..Mods::default() }) =>
+            {
+                Some(less.action)
+            }
             _ if confirm.deliberate() => Confirm::answer_delete(&key.key, mods, origin),
             _ => Confirm::answer(&key.key, mods, origin),
         }
@@ -121,11 +128,11 @@ impl Workspace {
         (0..rows).filter_map(|at| marks.get(&crate::Mark::QuitRow(at)).copied().map(crate::rect)).collect()
     }
 
-    /// Where the question's buttons are drawn: its way out, its yes, its ×. Empty: no question.
+    /// Where the question's buttons are drawn: its way out, its yes, its ×, its yes to less. Empty: no question.
     pub fn confirm_buttons(&self) -> Vec<[f32; 4]> {
         let marks = self.marks.borrow();
         let drawn = |at| marks.get(&crate::Mark::ConfirmButton(at)).copied().map(crate::rect);
-        if self.model.confirm.is_none() { Vec::new() } else { (0..3).filter_map(drawn).collect() }
+        if self.model.confirm.is_none() { Vec::new() } else { (0..4).filter_map(drawn).collect() }
     }
 
     /// The question, centred over the workspace (`ui::dialog`): its title, one sentence, what it
@@ -202,6 +209,16 @@ impl Workspace {
                 .children(draft.then(|| div().child("It has a draft you have not kept")));
             let says = "It moves to the Trash, with its versions and what it keeps. Its panes close.";
             (format!("Delete {}?", self.model.applets.name(id)), says, Some(body))
+        } else if confirm.config_ts.is_some() {
+            // "Turn on config.ts?": its file, that it changed since it was on, and what each yes is to.
+            let changed = self.model.config_ts_status() == ottospace_core::model::config_ts::Status::Changed;
+            let body = muted()
+                .child(div().font_family(crate::terminal::font_family()).child("~/.ottospace/config.ts"))
+                .children(changed.then(|| div().child("It changed since you turned it on")))
+                .child("Reload on save: each save runs at once, so any agent or program that can edit the file can run code as you.")
+                .child("This version only: once the file changes, it is off until you turn it on again.");
+            let says = "It runs as you, with your files and network, and can read your windows' titles.";
+            (confirm.title(), says, Some(body))
         } else if !confirm.review.is_empty() {
             // "Submit review to PR #7?": each comment's place and first line, those of several pull requests
             // under each one's number.
@@ -332,17 +349,24 @@ impl Workspace {
             }
             [] => purpose.into(),
         };
-        let answers = confirm.answers().into_iter().enumerate().map(|(at, answer)| {
+        // Three buttons take a form's width.
+        let width = if confirm.less().is_some() { ui::dialog::FORM } else { ui::dialog::QUESTION };
+        let [no, yes] = confirm.answers();
+        let answers = [
+            Some((0, "confirm:no", no)),
+            confirm.less().map(|less| (3, "confirm:less", less)),
+            Some((1, "confirm:yes", yes)),
+        ];
+        let answers = answers.into_iter().flatten().map(|(at, id, answer)| {
             let kind = match answer.look {
                 Look::Cancel => ui::Button::Secondary(answer.label.into()),
                 Look::Primary => ui::Button::Primary(answer.label.into()),
                 Look::Destroys => ui::Button::DangerPrimary(answer.label.into()),
             };
-            let id = if at == 0 { "confirm:no" } else { "confirm:yes" };
             let action = answer.action;
             ui::dialog::action(id, kind, answer.keys, ui::State::Rest)
                 .child(self.controls.mark(id.to_string()))
-                .child(crate::mark(&self.marks, crate::Mark::ConfirmButton(at as u8)))
+                .child(crate::mark(&self.marks, crate::Mark::ConfirmButton(at)))
                 .on_click(cx.listener(move |this, _, window, cx| this.confirm_answered(action.clone(), window, cx)))
                 .into_any_element()
         });
@@ -351,7 +375,7 @@ impl Workspace {
             .child(crate::mark(&self.marks, crate::Mark::ConfirmButton(2)))
             .on_click(cx.listener(|this, _, window, cx| this.confirm_answered(Action::QuitCancel, window, cx)));
         let panel = ui::dialog::frame(
-            ui::dialog::QUESTION,
+            width,
             title,
             (!purpose.is_empty()).then_some(purpose),
             close,

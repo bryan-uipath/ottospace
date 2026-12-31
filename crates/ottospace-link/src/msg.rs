@@ -3,6 +3,8 @@
 //! a new variant there fails to compile until it is carried here. Changes only by adding, and a
 //! peer that reads a message it does not know ends the session: a new message needs `Hello.version`.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::Key;
@@ -67,7 +69,7 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 10;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
@@ -80,6 +82,12 @@ pub const GIVES: u32 = 5;
 pub const OWNS: u32 = 6;
 /// The first version that lists its worktrees and removes one (`ReadTrees`, `DropTree`).
 pub const TREES: u32 = 7;
+/// The first version whose user gives each runner a level (`Hello.access`).
+pub const LEVELS: u32 = 8;
+/// The first version whose `Start` takes a level for its job alone (`mode`: `ask`, `auto`, `full`).
+pub const TASKS: u32 = 9;
+/// The first version whose jobs' agents attach evidence (`TakesEvidence`).
+pub const ATTACHES: u32 = 10;
 /// The most worktrees a `Trees` lists.
 pub const MAX_TREES: usize = 200;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
@@ -116,6 +124,19 @@ pub struct Tree {
     pub commits: u32,
 }
 
+/// A file a job's agent attached (`ottospace_core::evidence`): `kind` and `role` its words for them, `name` the
+/// file's, never a path. Untrusted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Evidence {
+    pub kind: String,
+    pub name: String,
+    pub summary: String,
+    pub subject: Option<String>,
+    pub role: Option<String>,
+    /// In bytes: its parts are that many.
+    pub size: u64,
+}
+
 /// The worker's first message after `IK`. `pairing` and `pin`: its pin, for reconciliation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
@@ -134,6 +155,12 @@ pub struct Hello {
     /// Agents there may do anything its user can, in its home folder too (`HOME_ALIAS`).
     #[serde(default)]
     pub full: bool,
+    /// What each runner, by its name, does unasked (`auto`, `full`); one not in it asks. From `LEVELS` on.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub access: BTreeMap<String, String>,
+    /// A job may be given more than its runner's level (`Start.mode`). From `TASKS` on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raises: bool,
 }
 
 /// A user's answer to a pending approval. Bound to the request: a stale one is refused.
@@ -267,6 +294,21 @@ pub enum ToWorker {
         alias: String,
         name: String,
         changes: u32,
+    },
+    /// This main keeps evidence (`ATTACHES` or later): said on each connection, before its `Start`s. A job started
+    /// without it has no tool to attach any.
+    TakesEvidence,
+    /// `EvidencePart` `part` of piece `n` is written: the next may come.
+    EvidenceGot {
+        job: JobId,
+        n: u64,
+        part: u32,
+    },
+    /// Piece `n` is kept, or `why` it is not: no more of it is sent.
+    EvidenceKept {
+        job: JobId,
+        n: u64,
+        why: Option<String>,
     },
     /// Events up to `seq` are in.
     Ack {
@@ -432,6 +474,21 @@ pub enum ToMain {
     Trees {
         trees: Vec<Tree>,
         why: Option<String>,
+    },
+    /// A file `job`'s agent attached, its parts to follow: only to a main that said `TakesEvidence` on this
+    /// connection. `n` numbers it: a new one of the job means the one before was given up.
+    Evidence {
+        job: JobId,
+        n: u64,
+        what: Evidence,
+    },
+    /// Part `part` (from 0) of piece `n`, base64: the next once the main `EvidenceGot` it.
+    EvidencePart {
+        job: JobId,
+        n: u64,
+        part: u32,
+        data: String,
+        last: bool,
     },
     /// A routine's run, bounded: the main checks them before it writes them.
     Artifacts {

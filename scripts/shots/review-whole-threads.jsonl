@@ -1,6 +1,6 @@
 # Each pull request's review threads on the whole stack, `ga`: one whose line a later one changed says so. One, then
 # whole. Made-up content.
-{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "pr_threads,pr_post"}}
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "pr_threads,pr_post,-side_rail"}}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}
 {"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}

@@ -76,10 +76,15 @@ pub struct Server {
 
 impl Server {
     /// Starts `command`, an absolute program with its arguments, for the files in `folders`. `wake` is
-    /// called after each event, on a thread of ours.
-    pub fn start(command: Command, folders: Vec<PathBuf>, options: Value, wake: fn()) -> io::Result<Self> {
+    /// called after each event, on a thread of ours. `options` and `settings`: `Known`'s.
+    pub fn start(
+        command: Command,
+        folders: Vec<PathBuf>,
+        [options, settings]: [Value; 2],
+        wake: fn(),
+    ) -> io::Result<Self> {
         let Launched { stdin, stdout, tree, ending, .. } = launch(command)?;
-        let client = Client::new(folders);
+        let client = Client::new(folders, settings);
         let (writes, queue) = mpsc::channel();
         let _ = writes.send(vec![client.opening(std::process::id(), options)]);
         let client = Arc::new(Mutex::new(client));

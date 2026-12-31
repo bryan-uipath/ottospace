@@ -72,9 +72,11 @@ impl Model {
         let talks = |subject: &Subject| self.talk_pane(subject) == Some(stage);
         match row {
             MenuOf::Pane(id) | MenuOf::Title(id) | MenuOf::Link(_, Some(id)) => *id == stage,
-            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::Snooze(id) | MenuOf::Start(id, _) => {
-                talks(&Subject::Task(*id))
-            }
+            MenuOf::Task(id)
+            | MenuOf::HeadProject(id)
+            | MenuOf::HeadPriority(id)
+            | MenuOf::Snooze(id)
+            | MenuOf::Start(id, _) => talks(&Subject::Task(*id)),
             MenuOf::Model(subject) | MenuOf::Effort(subject) | MenuOf::Permission(subject) => talks(subject),
             _ => false,
         }

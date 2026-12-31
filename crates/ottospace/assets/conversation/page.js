@@ -315,7 +315,7 @@
   }
 
   // A run of the task's uses of an app pane: the robot, the app, each step a chip (`Clicked ×2`),
-  // the pane; refused, why.
+  // the pane (0: a window in none); refused, why.
   function uses(r) {
     const d = el("div", "uses" + (r.refused == null ? "" : " refused"));
     d.appendChild(icon("robot", "ic"));
@@ -323,7 +323,7 @@
     const steps = el("span", "steps");
     for (const [said, acts] of r.steps) steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
     d.appendChild(steps);
-    d.appendChild(el("span", "pane", "pane " + r.pane));
+    d.appendChild(el("span", "pane", r.pane ? "pane " + r.pane : "its own window"));
     if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
     // Its looks' pictures, each by its own entry's id.
     if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }
@@ -1028,7 +1028,7 @@
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
   function think(w) {
     if (w.wakes != null) return asleep(w);
-    // Waiting on a background task, no turn: a breathing ● (`breathe`), its words, its clock; nothing to stop.
+    // Waiting on a background task, or its machine away: a breathing ● (`breathe`), its words, its clock; nothing to stop.
     const d = el("div", w.waits ? "think waits" : "think");
     const g = el("span", "glyph", spun("think", w.waits || reduced()));
     if (!w.waits) g.dataset.spin = "think";
@@ -1345,7 +1345,7 @@
   // The new-task box (`TaskBox`): closed, one line; open, the field in its inset with one row (+, the mic,
   // comment, what it points at, Start), then the dropdowns and the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "+": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
+  const PICK_TIP = { "=": "Its name; none: its page's title", ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
   const BOX_CHIPS = 2; // as `chat_page::BOX_CHIPS`
   function boxEl(f) {
     const t = f.task;
@@ -1424,7 +1424,7 @@
     inset.appendChild(row);
     c.appendChild(inset);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
-    // No room here: what ↵ does, and the machine that would start it now.
+    // No room here: what ↵ does, the machine that would start it now, and Start now, over the limit.
     if (t.waits) {
       const w = el("div", "boxwaits");
       w.appendChild(el("span", "w", t.waits.line));
@@ -1434,6 +1434,10 @@
         b.dataset.there = t.waits.on; b.title = "Starts it on " + t.waits.on + ", which takes no place here";
         w.appendChild(b);
       }
+      const now = ctl(el("span", "there"), "compose-now");
+      now.appendChild(el("span", "n", "Start now")); now.appendChild(el("kbd", null, "⌘↵"));
+      now.dataset.act = "now"; now.title = "Starts it at once, over the limit";
+      w.appendChild(now);
       c.appendChild(w);
     }
     // Each dropdown: what ↵ uses, muted while the default; those with no room behind "…" (`fitBox`).
@@ -1718,9 +1722,18 @@
     });
   }
 
+  // The machine it runs on: its link's dot, its name and state.
+  function machine(m) {
+    const d = el("span", "machine " + m.link);
+    d.appendChild(el("i", "dot"));
+    d.appendChild(document.createTextNode(m.name + " · " + m.said));
+    return d;
+  }
+
   // Where it runs: the place cut to fit, the pull request after it never cut (it is a button).
   function placeLine(h) {
     const p = h.place, line = el("span", "place");
+    if (h.machine) line.appendChild(machine(h.machine));
     if (!p) return line;
     const where = line.appendChild(el("span", "where"));
     where.title = p.full;
@@ -1759,6 +1772,7 @@
     const row = ctl(el("div", "compact"), "talk:head");
     row.appendChild(el("span", LED[h.state]));
     const t = row.appendChild(el("b", null, h.title)); t.title = h.tip; number(h, t);
+    if (h.machine) row.appendChild(machine(h.machine));
     const s = h.status;
     row.appendChild(icon(s.act || STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
@@ -1876,7 +1890,7 @@
   // across pushes so the line can turn and the dots flare; a change of shape draws it anew.
   function drawHead(h) {
     const first = !head || headOf !== key || !headBox.firstChild;
-    const shape = h && [h.collapsed, h.badge, h.title, h.prompt, h.tip, JSON.stringify(h.place), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
+    const shape = h && [h.collapsed, h.badge, h.title, h.prompt, h.tip, JSON.stringify(h.place), JSON.stringify(h.machine), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
     const wasShape = head && head.shape;
     head = h ? { ...h, shape } : null;
     headOf = key;

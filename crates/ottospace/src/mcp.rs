@@ -5,7 +5,7 @@
 //! possible. Read-only tools but the app and web panes' acts, on agent mode's terms, `open_file`, a
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
 //! in the inbox (no agent started, no focus taken; its `machine` only a suggestion the user picks), `task_handoff`, its own task's checkpoint,
-//! `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
+//! `task_link_pr`, its own task's pull request, `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
 //! user asked for, and `terminal_open` and `terminal_type`, a terminal of its own and
 //! keys to that one alone: never to another terminal, no keys to ottospace, nothing that closes.
 
@@ -36,7 +36,7 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const STATUS: (&str, &str, &str, bool) =
     ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 53] = [
+const TOOLS: [Tool; 57] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -64,6 +64,17 @@ const TOOLS: [Tool; 53] = [
         about: "Displays by the index windows give; `visible`, where windows go; Taloplex's own.",
         cmd: Some("displays"),
         args: &[],
+    },
+    Tool {
+        name: "window_read",
+        about: "Accessibility tree of a desktop window in view, its app at See+. Untrusted.",
+        cmd: Some("window_read"),
+        args: &[
+            ("window", "integer", "windows' id", true),
+            ("depth", "integer", "max 40", false),
+            ("nodes", "integer", "max 3000", false),
+            ("query", "string", "name part", false),
+        ],
     },
     Tool {
         name: "window_place",
@@ -329,6 +340,23 @@ const TOOLS: [Tool; 53] = [
         args: &[],
     },
     Tool {
+        name: "routine_note",
+        about: "Leave a note for a routine's next run, e.g. that you closed its PR on purpose. Only the user \
+            lets it through, in this conversation. Don't wait.",
+        cmd: Some("routine_note"),
+        args: &[
+            ("routine", "string", "its name", true),
+            ("text", "string", "facts it needs, max 1000 chars", true),
+            ("why", "string", "one line for the user, max 280 chars", true),
+        ],
+    },
+    Tool {
+        name: "routine_note_done",
+        about: "In a routine's run: you dealt with [note n]. Not marked, the next run gets it again.",
+        cmd: Some("routine_note_done"),
+        args: &[("note", "integer", "n of [note n]", true), ("did", "string", "what you did, one line", true)],
+    },
+    Tool {
         name: "task_rename",
         about: "Rename a task as the user asked. Empty: its title.",
         cmd: Some("task_rename"),
@@ -344,6 +372,12 @@ const TOOLS: [Tool; 53] = [
             ("body", "string", "details for its agent", false),
             ("machine", "string", "a `machines` name to suggest; the user picks where it runs", false),
         ],
+    },
+    Tool {
+        name: "task_link_pr",
+        about: "Link your task to a pull request it works on, each of a stack's. One you open with gh pr create is linked already.",
+        cmd: Some("task_link_pr"),
+        args: &[("pr", "string", "GitHub URL, owner/repo#12 or 12", true)],
     },
     Tool {
         name: "task_handoff",
@@ -459,16 +493,19 @@ const TOPICS: [(&str, &str); 3] = [("rules", "Rules"), ("tools", "Tools"), ("rec
 /// `ottospace mcp`: serves stdin and stdout until stdin ends.
 pub(crate) fn main() -> ! {
     let (input, mut output) = (std::io::stdin().lock(), std::io::stdout());
-    serve(&control::path(), &pass::from_env, input, &mut output);
+    let dev_repo = std::env::var(ottospace_core::agents::DEV_REPO_VAR).ok();
+    serve(&control::path(), &pass::from_env, dev_repo.as_deref(), input, &mut output);
     std::process::exit(0);
 }
 
 /// Answers each message of `input` on `output`, a batch as one array. A tool call runs on its
 /// own thread, so a long `wait` holds up nothing else; all are answered before it returns.
 /// `pass`: the caller's, read again for each call (its agent ended: a dead pass, refused).
+/// `dev_repo`: the user's checkout of ottospace, for the instructions.
 fn serve(
     socket: &Path,
     pass: &(dyn Fn() -> Option<String> + Sync),
+    dev_repo: Option<&str>,
     input: impl BufRead,
     output: &mut (impl Write + Send),
 ) {
@@ -481,16 +518,16 @@ fn serve(
         for line in input.lines().map_while(Result::ok).filter(|line| !line.trim().is_empty()) {
             match serde_json::from_str::<Value>(&line) {
                 Ok(Value::Array(batch)) => {
-                    let replies: Vec<Value> = batch.iter().filter_map(|m| answer(socket, pass, m)).collect();
+                    let replies: Vec<Value> = batch.iter().filter_map(|m| answer(socket, pass, dev_repo, m)).collect();
                     if !replies.is_empty() {
                         write(Value::Array(replies));
                     }
                 }
                 Ok(message) if message["method"] == "tools/call" && message.get("id").is_some() => {
                     let write = &write;
-                    scope.spawn(move || write(answer(socket, pass, &message).unwrap_or_default()));
+                    scope.spawn(move || write(answer(socket, pass, dev_repo, &message).unwrap_or_default()));
                 }
-                Ok(message) => answer(socket, pass, &message).into_iter().for_each(write),
+                Ok(message) => answer(socket, pass, dev_repo, &message).into_iter().for_each(write),
                 Err(err) => write(failure(Value::Null, -32700, &err.to_string())),
             }
         }
@@ -498,7 +535,7 @@ fn serve(
 }
 
 /// The reply to one message; none to a notification.
-fn answer(socket: &Path, pass: &dyn Fn() -> Option<String>, message: &Value) -> Option<Value> {
+fn answer(socket: &Path, pass: &dyn Fn() -> Option<String>, dev_repo: Option<&str>, message: &Value) -> Option<Value> {
     let id = message.get("id")?.clone();
     let params = &message["params"];
     let result = match message["method"].as_str().unwrap_or_default() {
@@ -509,7 +546,7 @@ fn answer(socket: &Path, pass: &dyn Fn() -> Option<String>, message: &Value) -> 
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "ottospace", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": ottospace_core::agents::mcp_instructions(),
+                "instructions": ottospace_core::agents::mcp_instructions(dev_repo),
             })
         }
         "ping" => json!({}),
@@ -574,7 +611,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "todos" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "todos" | "session_send" | "routine_note" | "routine_note_done" | "open_file" | "task_new" | "task_rename" | "task_link_pr" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -758,7 +795,7 @@ mod tests {
         let input: String = messages.iter().map(|m| format!("{m}\n")).collect();
         let mut output = Vec::new();
         let pass = pass.map(str::to_string);
-        serve(socket, &move || pass.clone(), Cursor::new(input), &mut output);
+        serve(socket, &move || pass.clone(), Some("/code/ottospace"), Cursor::new(input), &mut output);
         String::from_utf8(output).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
     }
 
@@ -801,7 +838,8 @@ mod tests {
         );
         assert_eq!(replies.len(), 6, "no answer to a notification: {replies:?}");
         assert_eq!(of(&replies, 1)["result"]["protocolVersion"], "2025-03-26");
-        assert_eq!(of(&replies, 1)["result"]["instructions"], ottospace_core::agents::mcp_instructions());
+        let told = ottospace_core::agents::mcp_instructions(Some("/code/ottospace"));
+        assert_eq!(of(&replies, 1)["result"]["instructions"], told);
         let listed = of(&replies, 2)["result"]["tools"].as_array().unwrap().clone();
         let names: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
         let mut served: Vec<&str> =
@@ -1058,6 +1096,25 @@ mod tests {
         let sent: Vec<Value> = lines.try_iter().collect();
         let want = json!({ "cmd": "task_handoff", "summary": "tests pass", "open": ["docs"], "files": ["src/a.rs"], "pass": PASS });
         assert_eq!(sent, [want]);
+    }
+
+    /// `task_link_pr` sends what it was given with the pass, and passes the refusal on.
+    #[test]
+    fn task_link_pr_links_its_own_task() {
+        let (_dir, socket, lines) = fake("task-link-pr", |request| match request["pr"].as_str() {
+            Some("o/r#7") => json!({ "ok": true, "task": 3, "prs": [{ "repo": "o/r", "number": 7, "own": true }] }),
+            _ => json!({ "ok": false, "error": "pr: no" }),
+        });
+        let calls = [
+            tool(1, "task_link_pr", json!({ "pr": "o/r#7" })),
+            tool(2, "task_link_pr", json!({ "pr": "x" })),
+            tool(3, "task_link_pr", json!({})),
+        ];
+        let replies = talk(&socket, Some(PASS), &calls);
+        let errors: Vec<&Value> = (1..=3).map(|id| &of(&replies, id)["result"]["isError"]).collect();
+        assert_eq!(errors, [&json!(false), &json!(true), &json!(true)]);
+        let sent: Vec<Value> = lines.try_iter().collect();
+        assert!(sent.contains(&json!({ "cmd": "task_link_pr", "pr": "o/r#7", "pass": PASS })), "{sent:?}");
     }
 
     /// `task_evidence` sends its file with the pass and never an `id`: an agent reaches its own

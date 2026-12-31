@@ -451,7 +451,15 @@ impl Model {
         let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
         match self.agent_start(&subject).filter(|_| !self.agent_runs(&subject)) {
             Some(start) => self.launch(subject, start, brief, effects),
-            None => self.tasks.set_state(id, State::NeedsYou),
+            None => {
+                self.tasks.set_state(id, State::NeedsYou);
+                // Nothing to answer it: over in this step, not at whatever comes next.
+                if self.run_over(id)
+                    && let Some(call) = self.board(id)
+                {
+                    call.phase = Phase::Over;
+                }
+            }
         }
     }
 

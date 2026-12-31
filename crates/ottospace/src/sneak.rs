@@ -16,7 +16,7 @@ use gpui::{
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::hosts::{Ask, VarsDo};
-use ottospace_core::list::ListRow;
+use ottospace_core::list::{ListGroup, ListRow};
 use ottospace_core::marks::Field;
 use ottospace_core::model::city::At;
 use ottospace_core::model::city_card::CardStep;
@@ -25,6 +25,7 @@ use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
+use ottospace_core::viewer::RoutineTab;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::look::rgb;
@@ -165,6 +166,15 @@ impl Controls {
         let here = painted.controls.get(id).map(|(shown, ..)| *shown);
         // A moved pane's, in the side rail's window: its menu opens there.
         here.or_else(|| painted.beside.values().find_map(|drawn| drawn.get(id)).map(|(shown, ..)| *shown))
+    }
+
+    /// Each button of a permission card drawn, and where (`sneak::permission`).
+    pub fn permissions(&self) -> BTreeMap<String, serde_json::Value> {
+        let drawn = self.drawn_with("applet-").into_iter().chain(self.drawn_with("local-"));
+        drawn
+            .filter(|(id, _)| ottospace_core::sneak::permission(id))
+            .map(|(id, at)| (id, crate::rect(at).into()))
+            .collect()
     }
 
     /// Each control drawn whose id starts with `prefix`, and where.
@@ -476,6 +486,12 @@ impl Workspace {
             ("city-card", "close") => Some(Action::CityCard { step: CardStep::Close }),
             ("done-undo", _) => number.map(|pane| Action::DoneBack { pane }),
             ("changes", "fetch") => self.model.changes_root().map(|root| Action::StackFetch { root: root.to_string() }),
+            ("changes", "update") => {
+                self.model.changes_root().map(|root| Action::StackUpdate { root: root.to_string() })
+            }
+            ("changes", "update:why") => {
+                self.model.changes_root().map(|root| Action::StackUpdateWhy { root: root.to_string() })
+            }
             ("changes", "base") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }
@@ -558,11 +574,10 @@ impl Workspace {
                 }
                 None
             }
-            ("machine" | "machine-remove" | "machine-repos", _) => {
+            ("machine" | "machine-remove", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 worker.map(|worker| match kind {
                     "machine" => Action::MachineOpen { worker },
-                    "machine-repos" => Action::MachineRepos { worker, repo: None },
                     _ => Action::HostDo { ask: Ask::Remove(worker) },
                 })
             }
@@ -595,20 +610,32 @@ impl Workspace {
                 })
             }
             ("host-cancel" | "host-keep" | "machine-keep" | "tree-keep", _) => Some(Action::HostAsk { ask: None }),
-            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone" | "host-access", _) => {
+            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-sign-in-too" | "host-clone", _) => {
                 let host = number.and_then(|at| self.model.host_rows().into_iter().nth(at as usize));
                 host.and_then(|host| {
                     Some(match kind {
                         "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
-                        "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
+                        "host-sign-in" | "host-sign-in-too" => {
+                            let nth = usize::from(kind == "host-sign-in-too");
+                            Action::HostSignIn { login: *self.model.host_logins(&host).get(nth)?, host }
+                        }
                         "host-clone" => Action::HostClone { host },
-                        // The question its row shows.
-                        "host-access" => Action::HostDo { ask: self.model.hosts.asked.clone()? },
                         "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
                         _ => Action::HostDo { ask: Ask::Connect(host) },
                     })
                 })
             }
+            // An agent's level, as its click: its menu. Its number: `agent_nth`.
+            ("host-access", _) => {
+                if let Some(menu) = number.and_then(|nth| self.access_menu(nth as usize)) {
+                    self.open_row_menu(menu, true, window, cx);
+                }
+                None
+            }
+            ("host-access-yes", _) => match self.model.hosts.asked.clone() {
+                Some(ask @ Ask::Access(..)) => Some(Action::HostDo { ask }),
+                _ => None,
+            },
             ("host-unclone", _) => {
                 let hosts = &self.model.hosts;
                 let remote = number.and_then(|key| hosts.clones.iter().find(|r| r.key() == key));
@@ -650,14 +677,10 @@ impl Workspace {
                 self.routines_pause(window, cx);
                 None
             }
-            ("bar", "add") => {
+            ("bar" | "routines-empty" | "applets-empty", "add") => {
                 if let Some(section) = self.model.sidebar() {
                     self.bar_add(section, window, cx);
                 }
-                None
-            }
-            ("routines-empty", "add") => {
-                self.bar_add(ottospace_core::Section::Routines, window, cx);
                 None
             }
             ("projects-empty", what) => {
@@ -779,11 +802,16 @@ impl Workspace {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 drawn.flatten().map(|name| Action::RoutineDiff { name })
             }
-            // Its `notes`, by its row's place: its memory opens.
-            ("routine-notes", _) => {
+            // Its `notes` or `board`, by its row's place: its memory opens, or the notes left for its next run.
+            ("routine-notes" | "routine-board", _) => {
+                let tab = if kind == "routine-board" { RoutineTab::Board } else { RoutineTab::Memory };
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
-                drawn.flatten().and_then(|name| crate::routines::view(&name, true))
+                drawn.flatten().and_then(|name| crate::routines::view(&name, tab))
             }
+            // A note's button on its routine's board, by its number: `routine-note:3:leave`, `:drop`.
+            ("routine-note", _) => name.split_once(':').and_then(|(note, act)| {
+                Some(Action::RoutineNoteAnswer { note: note.parse().ok()?, keep: act == "leave" })
+            }),
             // A routine's run's row, by its task: it opens.
             ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // Its ⋯, by its task: its menu, the keys on Discuss.
@@ -794,14 +822,14 @@ impl Workspace {
                 }
                 None
             }
-            // The run that last wrote a routine's notes, over its Memory tab: it opens.
-            ("notes-writer", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
-            // A routine viewer's File or Memory tab.
+            // The run that last wrote a routine's notes, over its Memory tab, or handled one on its Board: it opens.
+            ("notes-writer" | "note-run", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
+            // A routine viewer's tab.
             ("viewer-tab", _) => name.split_once(':').and_then(|(pane, tab)| {
-                Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), memory: Some(tab == "memory") })
+                Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), tab: Some(RoutineTab::named(tab)?) })
             }),
             // A machine's + New task, by its place.
-            ("machine-task", _) => {
+            ("machine-task" | "machine-new", _) => {
                 if let Some(w) = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id) {
                     self.machine_new_task(w, window, cx);
                 }
@@ -843,7 +871,13 @@ impl Workspace {
             }
             // Its ⋯, by the same: its menu, the keys on Archive.
             ("projects-menu" | "applet-menu", _) => {
-                let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
+                let at = name.parse().ok();
+                // An app's is its place among the apps, as drawn: headings are rows of the list too.
+                let app = |at: usize| Some(ListRow::Applet(self.model.applets.listed.get(at)?.id.clone()));
+                let row = match kind {
+                    "applet-menu" => at.and_then(app),
+                    _ => at.and_then(|at| self.model.list_rows().into_iter().nth(at)),
+                };
                 if let Some(row) = row {
                     self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
                 }
@@ -866,6 +900,14 @@ impl Workspace {
                 group.map(|group| Action::ProjectGroupFold { group })
             }
             ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
+            ("agent-group", "built-in") => Some(Action::GroupFold { group: ListGroup::BuiltIn }),
+            ("agent-group", _) => Some(Action::GroupFold { group: ListGroup::Saved }),
+            // By its repository (none: global).
+            ("applet-group" | "factory-group", _) => {
+                let repo = Some(name.to_string()).filter(|name| !name.is_empty());
+                let of = if kind == "applet-group" { ListGroup::Apps } else { ListGroup::Factories };
+                Some(Action::GroupFold { group: of(repo) })
+            }
             ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
                 if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
@@ -1007,12 +1049,6 @@ impl Workspace {
                     // A pane's tab: shown, or closed.
                     ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
                     ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
-                    ("local-allow" | "local-block" | "local-later", Some(pane)) => {
-                        self.click_local(kind.trim_start_matches("local-"), pane, window, cx)
-                    }
-                    ("applet-allow" | "applet-deny", Some(pane)) => {
-                        self.click_applet_card(kind.trim_start_matches("applet-"), pane, window, cx)
-                    }
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
                     // A file pane's title: its menu, the keys on its first item.
                     ("title", Some(pane)) => {

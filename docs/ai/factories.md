@@ -1,10 +1,10 @@
 # Factories
 
 A factory is a file that connects routines, agents, queues and gates: a routine finds work, each finding
-is an item, and the item goes from node to node until a pull request lands or it comes to the user.
+is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
-Built (`factories` flag): files are read, checked and listed. **Nothing runs.** Next: the graph drawn, a
-kept backlog, then arming and runs, each a pull request of its own.
+Built (`factories` flag): files are read, checked, listed and drawn as a city; the user adds work to its queues, kept in
+its log. **Nothing runs.** Next: arming and runs, each a pull request of its own.
 
 ## Files
 
@@ -22,7 +22,7 @@ limits:                    # each optional
   runs_per_day: 12
   open_items: 30
 
-nodes:
+stations:
   e2e:
     routine: e2e-nightly   # keeps its own cron
     trust: internal        # internal | external (the default)
@@ -37,6 +37,7 @@ nodes:
     agent: fixer           # ~/.ottospace/agents/fixer.md
     worktree: new
     unasked: true          # no permission prompts; false by default
+    machine: atlas         # one of Machines; left out, this Mac
     timeout: 90m
     attempts: 2
     to: review
@@ -44,7 +45,15 @@ nodes:
   review:
     agent: reviewer
     access: read           # read | write (the default)
-    worktree: fix          # the one that node made
+    worktree: fix          # the one that station made
+    machine: atlas         # where that worktree is
+    prompt: |              # what to do here, beside what the agent's own file says
+      Check it against the design system first.
+    output:                # what it must hand on: a JSON Schema
+      type: object
+      required: [findings]
+      properties:
+        findings: { type: array, items: { type: string } }
     on: { approve: land, changes: fix }
     rounds: 2              # then it goes to the user
 
@@ -53,26 +62,41 @@ nodes:
     release: ask
 ```
 
+## Who, what to do, what to hand on
+
+- `agent:` is who: a saved agent, its runner, model and what its file always tells it.
+- `prompt:` is what to do at this station. It adds to the agent's file, never replaces it. A `routine:` takes one too.
+- `output:` is what an agent or routine must hand on. A result is an object, so a list is a field of it.
+  Known words: `type`, `description`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `enum`.
+- `model:` (`claude/opus@high`) runs that agent on another model here. With no `agent:`, `model:` and `prompt:` are enough.
+
+When factories run: `output:` becomes the input schema of the tool the agent hands its result to, which refuses
+another shape and says why, so the agent corrects it in the same turn. Never JSON in its last message.
+
+A YAML alias (`*fix`) is that text, never what it names: a few could make gigabytes of a small file from a clone.
+
 ## What is refused
 
-All of a file's problems are said at once, each with its node.
+All of a file's problems are said at once, each with its station.
 
-- A `*`, in a comment too: a YAML alias could make gigabytes of a small file from a clone.
-- Over 100 `[` and `{`: how long deep nesting takes to parse grows with its square.
+- Over 300 `[` and `{`: how long deep nesting takes to parse grows with its square.
 - A key it does not know: never ignored, so a typo is no silent default.
-- A node that is not exactly one of `routine`, `queue`, `agent`, `gate`; an agent without exactly one of `to`, `on`.
-- A name that is not there: a node, a routine, a saved agent, an agent with no runner.
-- A node nothing leads to. A queue is a start: the user can add items by hand.
-- A loop no node of which has `rounds`.
-- A worktree an item can get to before the node that makes it.
+- A station that is not exactly one of `routine`, `queue`, `agent`, `gate` (or `model` with `prompt`); an agent without exactly one of `to`, `on`.
+- A key of a station left blank, a model not wholly understood (one alone, no list), a word of `output` it does not know,
+  an `enum` of another type.
+- A name that is not there: a station, a routine, a saved agent, an agent with no runner.
+- A station nothing leads to. A queue is a start: the user can add items by hand.
+- A loop no station of which has `rounds`.
+- A worktree an item can get to before the station that makes it.
 - `trust: external` that can reach an agent that writes without a queue with `release: ask` before it.
 - `access: read` on a Codex agent. Codex's read-only sandbox is passed by the user's own command rules and a trusted
   repository's `.codex`; it waits for a `CODEX_HOME` of its own.
-- `machine:`. Placement is not built, and it must never silently mean this Mac.
+- `machine:` with a name no paired machine has, or on a station that is no agent: it must never silently mean this Mac.
+- `worktree: fix` on another machine than `fix`'s: the worktree is not there.
 
 A link in a factories folder is not listed: opening it would show what it leads to.
 
-If a node does not read, the graph's rules wait for it: they would report its hole.
+If a station does not read, the graph's rules wait for it: they would report its hole.
 
 ## Where
 
@@ -81,3 +105,46 @@ If a node does not read, the graph's rules wait for it: they would report its ho
 | Rules, list | `ottospace-core/src/factories.rs` (`Factory::check`) |
 | Reading | `ottospace-routines/src/factories.rs` |
 | Section | `ottospace/src/factories.rs` |
+| City: where each thing stands, what is under the pointer | `ottospace-core/src/factory_city.rs` |
+| City: the work in it, the demo | `ottospace-core/src/factory_work.rs` |
+| Log: what an entry says, what they add up to | `ottospace-core/src/factory_log.rs` |
+| Log: on disk | `ottospace/src/factory_store.rs` |
+| City: its picture, names, cards | `ottospace/src/factory_floor.rs` |
+
+## City
+
+A factory's file is shown as a city in its viewer. The stations on the longest way from a routine stand in front, left to
+right; the others behind. A way back (`changes: fix`) runs behind the row. It is drawn by the code city's renderer
+(`boxes_gpu`), and its repository's own code city, the same plan and boxes, stands where the gate's belt ends. A station
+clicked opens its card, and the file's text at its lines at the right.
+
+## Work in the city
+
+`factory_work.rs` says what work a city shows (`Work`: items on belts, what each station holds, which run); the shell only
+draws it. Two sources:
+
+- **Now** (`Work::now`): a routine that runs lights its station, and a queue holds the packets its log says wait there.
+  Nothing else runs yet, so nothing else is drawn.
+- **Demo** (`Demo`): made-up work through the file's own stations, belts and `runs_at_once`, the same each time, on the
+  shared clock (`Anim::FactoryDemo`). Labelled as made up. It ends when its file
+  changes.
+
+A pile is a floor for each item, so the tallest station is the bottleneck. Amber only where the user is waited for (a queue or
+gate with `release: ask`): a tall slate tower is a slow station, a tall amber one is the user's to answer.
+
+## Log
+
+A factory's work is its log and nothing else: `<home>/factory-runs/<file's name>-<hash of its path>/log.jsonl`, an
+`Entry` a line. What is so now is the log replayed whole; what was so at some moment is less of it (rewind, later).
+
+- **On disk, then so.** The core asks for an entry (`Effect::FactoryLog`); the shell writes and syncs it; only then does
+  the state change (`Action::FactoryLogged`). A write that fails changes nothing and says so.
+- **Only added to.** Entries are numbered with no gap. A torn last line was never so, and is dropped. Any other line that
+  does not read, or an entry of a kind this version does not know, stops the log: its card says why, and the file is
+  left as it is. It is never started over.
+- **One writer.** The file is locked while the app runs: a second Taloplex on the same home shows no work and says why.
+- **Private.** 0600 in a 0700 folder outside every repository. A packet's title is never in the socket's state.
+- **The user's alone**, for now: an agent or a client adds, moves or drops nothing.
+- A packet whose station went from the file shows in the first queue: none is out of sight.
+
+Not yet: how old or large a log may grow. It holds only what the user types until something runs.

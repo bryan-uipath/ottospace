@@ -164,6 +164,8 @@ pub enum Did {
     Asked,
     Allowed,
     Refused,
+    /// The card's ×: not now, no answer.
+    Later,
     /// The user's answer, yes or no.
     TakenBack,
 }
@@ -291,7 +293,7 @@ impl Log {
             keep = hour.texts.len() < LINES && hour.texts.insert(hash(&of.text));
         }
         // The user's answers are theirs to make: no asking of the app's keeps one out.
-        let capped = !matches!(said, Said::Permission { did: Did::Allowed | Did::Refused | Did::TakenBack, .. });
+        let capped = !matches!(said, Said::Permission { did, .. } if *did != Did::Asked);
         let (fields, key) = said.told();
         if let Some((_, n)) = key.as_ref().and_then(|key| hour.again.get_mut(key)) {
             *n += times;
@@ -454,7 +456,7 @@ mod tests {
         let told = Log::default().hear(&who(), &of(Ok(502), 90).unwrap(), 0).0;
         let want = json!({ "app": "1a2b3c4d", "draft": false, "repo": false, "host": "a.example.com", "gh": false,
             "status": 502, "code": null, "ms": 90, "bytes": 10 });
-        assert_eq!(told, [("app_fetch", want)]);
+        assert_eq!(told, Some(("app_fetch", want)));
     }
 
     #[test]
@@ -535,7 +537,7 @@ mod tests {
         let said = |did| Said::Permission { host: "a.example.com".into(), line: None, did };
         let told = |log: &mut Log, did| (0..30).filter(|_| log.hear(&who, &said(did), 0).0.is_some()).count();
         assert_eq!(told(&mut log, Did::Asked), LINES);
-        assert_eq!([Did::Allowed, Did::Refused, Did::TakenBack].map(|did| told(&mut log, did)), [30; 3]);
+        assert_eq!([Did::Allowed, Did::Refused, Did::Later, Did::TakenBack].map(|did| told(&mut log, did)), [30; 4]);
     }
 
     #[test]

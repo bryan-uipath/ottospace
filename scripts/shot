@@ -486,6 +486,10 @@ class Instance:
                 "the window drew no frame in 60 s. Is the screen locked or asleep? A locked screen draws "
                 "nothing; unlock it and run again"
             )
+        # One made-up display, never the user's: a second one adds the side rail, and changes what a new task opens.
+        if scenario:
+            one = {"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2}
+            self.ok({"cmd": "displays_set", "displays": [one], "main": "built-in"})
 
     def wait(self, what, check, timeout=TIMEOUT, fail=True):
         start = time.time()
@@ -549,7 +553,8 @@ class Instance:
             ident, f = path_get(t, "source.id"), t.get("frame") or {}
             if ident:
                 found[ident] = [f["x"], f["y"], f["w"], f["h"]]
-        return found
+        # A permission card's buttons have no label.
+        return {**found, **(reply.get("permission_buttons") or {})}
 
     def control(self, ident, at):
         if isinstance(ident, dict):

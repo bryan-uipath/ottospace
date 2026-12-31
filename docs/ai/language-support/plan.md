@@ -7,7 +7,7 @@ Reverses "Not building: LSP, plugins" in [editor/plan.md](../editor/plan.md).
 
 1. **Language features first**, then more of VS Code's API: custom webviews, debug adapters, perhaps sidebar views and commands.
 2. **Order:** hover, go to definition, completion, then code lenses, document highlights and the like.
-3. **TypeScript ships first, then Rust.**
+3. **TypeScript ships first, then Rust.** 2026-12-29: Rust waits; TypeScript is polished first, in diffs too, for reviews.
 4. **The extensions to aim for: TypeScript, Rust, UiPath Maestro.** Maestro is **much later**: C and B wait until asked
    for again. Its first milestone then is a `.flow` edited and saved (C3).
 5. **About 4 GB of memory** for ottospace's own Rust is fine.
@@ -112,7 +112,7 @@ What follows:
 
 **bun for `config.ts`, Node for language servers.** They look like one need and are not:
 
-- `config.ts` is our contract: a small API we choose. bun fits (runs TypeScript, 58 MB), as its plan says (`docs/ai/config-ts/plan.md`, on the local branch `config-ts-plan`).
+- `config.ts` is our contract: a small API we choose. bun fits (runs TypeScript, 58 MB), as its plan says (`docs/ai/config-ts/plan.md`).
 - Extensions are written and tested for Node. bun already fails on the first one tried. The cause is not known.
 - Node is 141 MB. Do not bundle it: use the one on `PATH`, else say which server needs it. Later, fetch a pinned one
   the first time something needs it, if people lack it. C needs Node for certain, so decide by C1.
@@ -128,8 +128,8 @@ What the two can share is the launcher: a child on pipes, killed when late, rest
 - **Shell**: draws the popup; carries out `Effect::Lsp…`.
 - **Colours stay tree-sitter's.** No TextMate grammars.
 
-**Attention.** Nothing covers the text unasked: hover is a key (`K` in vim's Normal, one more for everyone) or ⌘ held
-over a word. Completion is ⌃Space first; as you type is a setting, later. (⌃Space may be macOS's input-source key; ⌃N is
+**Attention.** Nothing covers the text unasked, but A4d's list: hover is a key (`K` in vim's Normal, one more for everyone) or ⌘ held
+over a word. Completion is ⌃Space, and as you type (the user asked, 2026-12-30), a setting: `editor.suggest_as_you_type`, on. (⌃Space may be macOS's input-source key; ⌃N is
 the editor's own.)
 
 **Memory** (A0). One server a repository and language, its worktrees as folders of it, only those with a file open. It starts
@@ -157,8 +157,13 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | A2 | **Hover, for TypeScript**: the server's path in settings, trust, the memory limit. Built: ⌘Y and `K`; ⌘ held over a word is not | e2e with the fake; pictures |
 | A3 | **Go to definition**: F12, `gd`, ⌘-click; back by ⌃- and ⌃O. Built. No way forward again; the first place where several are named | e2e with the fake; pictures |
 | A3b | **Rust**, on the same: one server for a repository's worktrees | memory with two worktrees |
-| A4 | **Completion** on ⌃Space or ⌥Esc: filter, accept, undo. Built, for TypeScript. No snippets, no auto-import (such offers are left out), not as you type | core property test; typing latency unchanged |
-| A5 | **Document highlights**: the word's other places, once the caret rests | e2e; no frames at rest |
+| A4 | **Completion** on ⌃Space or ⌥Esc: filter, accept, undo. Built, for TypeScript | core property test; typing latency unchanged |
+| A4b | **Status bar**: the focused file's server, off, starting, working, ready or stopped. Built | core test; e2e |
+| A4c | **In a diff**: the hover (`gh`, `K`, ⌘Y) on a line that is in the file as it is now, in a pane and the code view. The file is read, or its editor's text taken, and the row found in it by its number and its words. Go to definition from one: the file itself opens among the panes, ⌃- and ⌃O come back to the diff, the code view too. Built | core test; e2e |
+| A4d | **Completion as you type**: asked as a word is begun, or after a `.`, of a server that is ready, and shown only with something to offer. ↵ is a line break until part of a word is typed that it would finish; vim's Esc leaves Insert at once. Closed, it stays so until the next word | core tests; e2e |
+| A4e | **Imports**: an offer of another file or package is listed after those in scope. Taken, the word is typed at once and its import asked for (`completionItem/resolve`, of the text as it is then; asked again if that changed), then added away from the caret: one undo with the word, the rows on show where they were. Built | core tests; real TypeScript 7; e2e |
+| A4f | **Snippets**: what TypeScript 7 sends with `snippetSupport` and its settings answered (`workspace/configuration`: `suggest.classMemberSnippets`, `suggest.objectLiteralMethodSnippets`, `preferences.jsxAttributeCompletionStyle`): a class's or an object's methods, a `switch`'s cases, a JSX attribute's value. TypeScript 7.0 sends the last two alone. ⇥ ⇧⇥ go between its places, each marked, until the last, Esc, or the caret is elsewhere; what a method's types import is added with it, one undo. Left out: one number's places filled in together, variables. Built | core tests; real TypeScript 7.0 and 7.1; e2e |
+| A5 | **Document highlights**: the word's other places in its file, once the caret has rested on it for 150 ms, in files and diffs. Asked only of a server that is ready: it starts none and shows no card. One place alone is not lit | e2e; no frames at rest |
 | A6 | **Code lenses**, in the insets comments use, off until turned on: they add rows | e2e; layout still while they load |
 | A7 | Errors in the gutter; references; rename; signature help. One PR each | e2e |
 

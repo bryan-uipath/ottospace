@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # A made-up TypeScript server, for the picture and `a_word_is_explained_by_the_users_language_server`:
-# it says what `hover.json` beside it holds for the word asked about, else only its name, where one is defined,
-# and offers what the file declares and its fields.
+# it says what `hover.json` beside it holds for the word asked about, else only its name, where one is defined and used,
+# and offers what the file declares, its fields, a `switch`'s cases as a snippet, and what the files beside it export, which an `import` line is added for.
 use strict;
 use warnings;
 use JSON::PP;
@@ -46,7 +46,7 @@ while (defined(my $header = <STDIN>)) {
     my ($method, $id, $params) = @$message{qw(method id params)};
     my $file = $params->{textDocument}{uri};
     if ($method eq 'initialize') {
-        answer($id, {capabilities => {textDocumentSync => 1, hoverProvider => JSON::PP::true, definitionProvider => JSON::PP::true, completionProvider => {}}});
+        answer($id, {capabilities => {textDocumentSync => 1, hoverProvider => JSON::PP::true, definitionProvider => JSON::PP::true, documentHighlightProvider => JSON::PP::true, completionProvider => {}}});
     } elsif ($method eq 'textDocument/didOpen') {
         $texts{$file} = $params->{textDocument}{text};
     } elsif ($method eq 'textDocument/didChange') {
@@ -57,14 +57,44 @@ while (defined(my $header = <STDIN>)) {
             my ($kind, $name) = defined $1 ? ({const => 6, function => 3, type => 7}->{$1}, $2) : (5, $3);
             push @items, {label => $name, kind => $kind} unless $seen{$name}++;
         }
+        # A `switch`'s cases, one for each of the file's `type A = "a" | "b";`.
+        if ($texts{$file} =~ /\bswitch \(/ && $texts{$file} =~ /^type \w+ = (".*");$/m) {
+            my ($n, @cases) = (0, split / \| /, $1);
+            my $text = join("\n", map { $n++; "case $_:\$$n" } @cases);
+            push @items, {label => "case $cases[0]: ...", kind => 15, insertText => $text, insertTextFormat => 2};
+        }
+        my $dir = dirname($file) =~ s{^file://}{}r;
+        for my $path (glob "$dir/*.ts") {
+            open(my $lines, '<', $path) or next;
+            my $from = './' . basename($path, '.ts');
+            while (<$lines>) {
+                next unless /^export (?:async )?(const|function|type) (\w+)/ && !$seen{$2}++;
+                push @items, {label => $2, kind => {const => 6, function => 3, type => 7}->{$1}, sortText => '16', labelDetails => {description => $from}, data => {autoImport => {name => $2}, source => $from}};
+            }
+        }
         answer($id, {isIncomplete => JSON::PP::false, items => \@items});
-    } elsif ($method =~ /^textDocument\/(hover|definition)$/) {
+    } elsif ($method eq 'completionItem/resolve') {
+        my $top = {line => 0, character => 0};
+        my $line = qq(import { $params->{label} } from "$params->{data}{source}";\n);
+        answer($id, {%$params, additionalTextEdits => [{range => {start => $top, end => $top}, newText => $line}]});
+    } elsif ($method =~ /^textDocument\/(hover|definition|documentHighlight)$/) {
         my $asked = $1;
         my $line = (split /\n/, $texts{$file}, -1)[$params->{position}{line}];
         my $at = $params->{position}{character};
         my $word;
         while ($line =~ /(\w+)/g) {
             $word = $1 if $-[0] <= $at && $at < $+[0];
+        }
+        if ($asked eq 'documentHighlight') {
+            my ($n, @uses) = (0);
+            for my $text (defined $word ? split /\n/, $texts{$file}, -1 : ()) {
+                while ($text =~ /\b\Q$word\E\b/g) {
+                    push @uses, {range => {start => {line => $n, character => $-[0]}, end => {line => $n, character => $+[0]}}};
+                }
+                $n++;
+            }
+            answer($id, \@uses);
+            next;
         }
         if ($asked eq 'definition') {
             answer($id, defined $word ? defined_at($file, $word) : undef);

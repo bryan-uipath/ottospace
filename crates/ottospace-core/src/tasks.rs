@@ -176,7 +176,7 @@ pub struct TaskRow {
     /// The machine it is on, in place of `worktree`; none: this Mac.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
-    /// Its heavy work runs slower, or at full speed by the user's push (`full_speed`).
+    /// Its agent's commands run slower, or at full speed by the user's push (`full_speed`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pace: Option<crate::full_speed::Pace>,
     /// The cards its conversation waits on, a line each under it: the first `PENDING_LINES`;
@@ -483,6 +483,10 @@ pub struct Task {
     /// Its agent's permission mode, the user's pick or what it went on to after one. `None`: the CLI's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
+    /// Its level on its worker, for itself alone: the user's pick at ↵, its job's to keep. Its file, which an agent
+    /// could write, has only that it asks (`stricter`).
+    #[serde(default, skip_serializing_if = "stricter::none", with = "stricter")]
+    pub access: Option<crate::workers::Access>,
     /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::workers::WorkerId>,
@@ -654,6 +658,9 @@ pub struct Task {
     /// new one's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_draft: Option<String>,
+    /// What the user named the routine or agent its agent writes (`box_name`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_name: Option<String>,
     /// A bug report saved for later: the user's start makes its new worktree of `repo` first
     /// (`Model::bug_saved_start`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -671,6 +678,12 @@ pub struct Task {
     /// The report its run wrote, as found when its turn last ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<crate::routines::Report>,
+    /// The pull requests it is linked to (`pr_links`), kept once its worktree and branch are gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_each")]
+    pub prs: Vec<crate::pr_links::Link>,
+    /// Its session was read for them, or has no file to read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prs_read: bool,
     /// Keys this build does not know, written back as they were: a later build's (its tabs and
     /// layout, say) survive a write by this one.
     #[serde(flatten)]
@@ -1297,6 +1310,7 @@ impl Tasks {
             persona: None,
             effort,
             permission: None,
+            access: None,
             machine: None,
             suggested: None,
             alias: None,
@@ -1333,12 +1347,15 @@ impl Tasks {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            draft_name: None,
             bug_saved: false,
             fresh: None,
             dispatched: false,
             verdict: None,
             report: None,
             handoff: None,
+            prs: Vec::new(),
+            prs_read: false,
             runs: Vec::new(),
             waits: None,
             notes: None,
@@ -1395,6 +1412,13 @@ impl Tasks {
     pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
         if let Some(task) = self.get_mut(id) {
             task.agent_draft = Some(name);
+        }
+    }
+
+    /// What the user named the routine or agent it writes.
+    pub fn set_draft_name(&mut self, id: TaskId, name: String) {
+        if let Some(task) = self.get_mut(id) {
+            task.draft_name = Some(name);
         }
     }
 
@@ -1536,6 +1560,13 @@ impl Tasks {
         }
     }
 
+    /// Its level on its worker: `None`, its runner's there.
+    pub fn set_access(&mut self, id: TaskId, access: Option<crate::workers::Access>) {
+        if let Some(task) = self.get_mut(id) {
+            task.access = access;
+        }
+    }
+
     /// Its agent's permission mode: `None`, the CLI's own.
     pub fn set_permission(&mut self, id: TaskId, permission: Option<crate::agents::Permission>) {
         if let Some(task) = self.get_mut(id) {
@@ -1546,6 +1577,10 @@ impl Tasks {
     /// The worker it runs on: `None`, this Mac.
     pub fn set_machine(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
         if let Some(task) = self.get_mut(id) {
+            // More than its runner's was for the machine it was picked on.
+            if task.machine != machine {
+                task.access = task.access.filter(|access| *access == crate::workers::Access::Ask);
+            }
             task.machine = machine;
             // A job is its worker's: none here or on another.
             if task.job.as_ref().is_some_and(|j| Some(j.worker) != machine) {
@@ -1775,6 +1810,29 @@ impl Tasks {
                 task.unsnooze();
             }
         }
+    }
+}
+
+/// `Task::access` as its file has it: `ask`, or nothing. More would be an agent's to write; read back, *auto* asks and
+/// *full access* is its runner's level: never more than was picked.
+pub(crate) mod stricter {
+    use super::*;
+    use crate::workers::Access;
+
+    pub(crate) fn kept(access: Option<Access>) -> Option<Access> {
+        access.filter(|a| *a != Access::Full).map(|_| Access::Ask)
+    }
+
+    pub(crate) fn none(access: &Option<Access>) -> bool {
+        kept(*access).is_none()
+    }
+
+    pub(crate) fn serialize<S: serde::Serializer>(_: &Option<Access>, to: S) -> Result<S::Ok, S::Error> {
+        Access::Ask.serialize(to)
+    }
+
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Access>, D::Error> {
+        Ok(Option::<String>::deserialize(from)?.map(|_| Access::Ask))
     }
 }
 
@@ -2037,6 +2095,7 @@ mod tests {
             persona: None,
             effort: None,
             permission: None,
+            access: None,
             machine: None,
             suggested: None,
             alias: None,
@@ -2073,12 +2132,15 @@ mod tests {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            draft_name: None,
             bug_saved: false,
             fresh: None,
             dispatched: false,
             verdict: None,
             report: None,
             handoff: None,
+            prs: Vec::new(),
+            prs_read: false,
             runs: Vec::new(),
             waits: None,
             notes: None,

@@ -123,7 +123,8 @@ fn cast<'a>(layout: &Layout, windows: &[&'a Seen]) -> (Vec<Option<&'a Seen>>, us
     };
     fill(&|spot, s| spot.window == s.window);
     let known = fill(&Spot::names);
-    fill(&|spot, s| spot.kind == s.subrole);
+    // Never a dialog for another: an alert is not the chat.
+    fill(&|spot, s| spot.kind == "AXStandardWindow" && spot.kind == s.subrole);
     (cast, known)
 }
 
@@ -325,6 +326,10 @@ mod tests {
         dialog[0].subrole = "AXDialog".into();
         let settings = save(&[], &seen(&[(5, "", "Settings", BIG), (6, "", "Call", SIDE)]));
         assert_eq!(goes(&of(&settings, &dialog)), [(8, SIDE)]);
+        // Nor an alert the chat, a dialog too.
+        let mut chat = seen(&[(6, "", "Call", BIG), (7, "", "Meeting chat", SIDE)]);
+        chat[1].subrole = "AXDialog".into();
+        assert_eq!(goes(&of(&save(&[], &chat), &dialog)), [(8, BIG)]);
     }
 
     #[test]

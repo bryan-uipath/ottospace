@@ -4,8 +4,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Div, ParentElement, Styled, div, px};
-use ottospace_core::curtain::board::{self, Row};
+use ottospace_core::curtain::board::{self, Machine, Row};
 use ottospace_core::curtain::{Count, Curtain};
+use ottospace_core::load::Heat;
 use ottospace_core::theme;
 
 use crate::look::rgb;
@@ -17,10 +18,12 @@ const COUNTED: Duration = Duration::from_secs(1);
 /// A working agent's block, a shade each blink: green, as the cursor alone is blue.
 const SHADES: [f32; 4] = [1., 0.7, 0.4, 0.7];
 
-/// The rows last counted, and the time then: for which city, when.
+/// The rows and machines last counted, and the time then: for which city, when.
 #[derive(Default)]
 pub(super) struct Board {
     pub(super) rows: Vec<Row>,
+    /// Empty with the `workers` flag off.
+    pub(super) machines: Vec<Machine>,
     clock: String,
     at: Option<(Instant, String)>,
     /// Its next frame is on a timer.
@@ -50,14 +53,16 @@ impl Workspace {
         }
         let (city, now) = (city.to_string(), now_ms());
         let rows = self.model.curtain_board(&city);
+        let machines = self.model.curtain_machines(&rows, now, &self.status_usage);
         let clock = ottospace_core::calendar::clock(now, crate::calendar::zone_offset(now));
         let board = &mut self.curtain.board;
-        let changed = (&board.rows, &board.clock) != (&rows, &clock);
-        (board.rows, board.clock, board.at) = (rows, clock, Some((Instant::now(), city)));
+        let changed = (&board.rows, &board.machines, &board.clock) != (&rows, &machines, &clock);
+        (board.rows, board.machines, board.clock) = (rows, machines, clock);
+        board.at = Some((Instant::now(), city));
         changed
     }
 
-    /// Every repository with an agent over all of `base`, sized by its display's `size` (`board::wide`): read from afar.
+    /// Every repository with an agent, then every machine, over all of `base`, sized by its display's `size` (`board::wide`): read from afar.
     pub(super) fn curtain_board_drawn(
         &self,
         base: Div,
@@ -68,20 +73,31 @@ impl Workspace {
         let wide = board::wide(size.0, size.1);
         let calm = crate::dial::calm();
         let now = now_ms();
-        let look = board::look(curtain.listed, curtain.turn.since, now, calm);
+        let (rows, machines) = (&self.curtain.board.rows, &self.curtain.board.machines);
+        let two = !machines.is_empty();
+        let look = board::look(curtain.listed, curtain.turn.since, now, two, calm);
         self.curtain_board_wake(curtain, cx);
-        let rows = &self.curtain.board.rows;
+        let (rows_fit, machines_fit) = board::fit(rows.len(), machines.len());
         let of = |share: f32| px(wide * share / 100.);
         let cursor = || div().flex_none().w(of(1.05)).h(of(1.95)).bg(rgb(theme::PRIMARY));
-        let typed: String = board::COMMAND.chars().take(look.typed).collect();
-        let command = div()
-            .flex()
-            .items_center()
-            .h(of(3.4))
-            .text_size(of(2.9))
-            .text_color(rgb(theme::TEXT))
-            .child(typed)
-            .children((look.rows == 0).then(|| div().w(of(1.75)).h(of(3.2)).bg(rgb(theme::PRIMARY))));
+        // `typed` letters of `text`, its cursor after them while it has one.
+        let command = |text: &str, typed: usize, cursor: bool| {
+            let typed: String = text.chars().take(typed).collect();
+            div()
+                .flex()
+                .items_center()
+                .h(of(3.4))
+                .text_size(of(2.9))
+                .text_color(rgb(theme::TEXT))
+                .child(typed)
+                .children(cursor.then(|| div().w(of(1.75)).h(of(3.2)).bg(rgb(theme::PRIMARY))))
+        };
+        // Closer with machines under them: both lists fit.
+        let tall = if two { 3.4 } else { 4.1 };
+        let count = |wide: f32, n: usize, words: &str, color: theme::Token| {
+            let said = div().flex_none().w(of(wide)).flex().justify_end().text_color(rgb(color));
+            said.opacity(if n == 0 { 0.35 } else { 1. }).child(format!("{n} {words}"))
+        };
         let line = |at: usize, row: &Row| {
             let name = row.dir.as_ref().map(|dir| self.curtain.names.get(dir).cloned().unwrap_or_default());
             let name = name.unwrap_or_else(|| ELSEWHERE.into());
@@ -94,15 +110,11 @@ impl Workspace {
             // Hollow: there, not at work.
             let hollow = || size().border(of(0.15)).border_color(rgb(theme::Token::SkylineGrew));
             let shade = |n: usize| if calm { 1. } else { SHADES[(look.beat as usize + at * 3 + n * 2) % 4] };
-            let count = |wide: f32, n: usize, words: &str, color: theme::Token| {
-                let said = div().flex_none().w(of(wide)).flex().justify_end().text_color(rgb(color));
-                said.opacity(if n == 0 { 0.35 } else { 1. }).child(format!("{n} {words}"))
-            };
             let asks = if row.count.needs_you == 0 { theme::MUTED } else { theme::WARNING };
             div()
                 .flex()
                 .items_center()
-                .h(of(4.1))
+                .h(of(tall))
                 .child(div().flex_none().w(of(1.8)).children((row.here && look.cursor).then(cursor)))
                 .child(
                     div()
@@ -132,11 +144,49 @@ impl Workspace {
                     asks,
                 ))
         };
-        let shown = board::page(rows).into_iter().take(look.rows).enumerate().map(|(at, row)| line(at, row));
+        let agents = |n: usize| count(13.7, n, if n == 1 { "agent" } else { "agents" }, theme::MUTED);
+        // In the rows' columns: a dot a core, as in the status bar, then CPU, memory and agents. Not up: its state.
+        let machine = |m: &Machine| {
+            let dot = |c: &u8| div().flex_none().size(of(1.15)).rounded_full().bg(rgb(theme::heat(Heat::of(*c))));
+            let share = |wide: f32, n: Option<u8>, words: &str| {
+                let said = div().flex_none().w(of(wide)).flex().justify_end().text_color(rgb(theme::MUTED));
+                said.children(n.map(|n| format!("{n}% {words}")))
+            };
+            let name = div().flex_none().w(of(30.)).overflow_hidden().whitespace_nowrap().child(m.name.clone());
+            let load = div().flex().flex_1().min_w_0().whitespace_nowrap().gap(of(0.45));
+            div()
+                .flex()
+                .items_center()
+                .h(of(tall))
+                .pl(of(1.8))
+                .child(name.text_color(rgb(if m.away.is_none() { theme::TEXT } else { theme::MUTED })))
+                .child(load.text_color(rgb(theme::MUTED)).children(m.cores.iter().map(dot)).children(m.away.clone()))
+                .child(share(9.7, m.cpu, "CPU"))
+                .child(share(13.2, m.memory, "memory"))
+                .child(agents(m.agents))
+        };
+        let listed = two.then(|| {
+            let (on, off) = board::shown(machines, machines_fit);
+            let more = (!off.is_empty()).then(|| {
+                let line = div().flex().items_center().justify_between().h(of(tall)).pl(of(1.8));
+                let said = div().text_color(rgb(theme::MUTED)).child(format!("{} more", off.len()));
+                line.child(said).child(agents(off.iter().map(|m| m.agents).sum()))
+            });
+            let shown = on.into_iter().map(machine).chain(more).take(look.machines);
+            let typing = look.machines == 0 && look.machines_typed > 0;
+            let command = command(board::MACHINES, look.machines_typed, typing);
+            div().mt(of(2.2)).child(command).child(div().mt(of(1.4)).flex().flex_col().children(shown))
+        });
+        let shown = board::page(rows, rows_fit).into_iter().take(look.rows).enumerate().map(|(at, row)| line(at, row));
         let sum = |of: fn(&Count) -> usize| rows.iter().map(|row| of(&row.count)).sum::<usize>();
         let (working, waiting, needs) = (sum(|n| n.working), sum(|n| n.waiting), sum(|n| n.needs_you));
         let repos = rows.iter().filter(|row| row.dir.is_some()).count();
         let many = if repos == 1 { "repository" } else { "repositories" };
+        let on = match machines.len() {
+            0 => String::new(),
+            1 => "1 machine, ".into(),
+            n => format!("{n} machines, "),
+        };
         // With the rows: nothing is counted before the command has run.
         let foot = div()
             .mt_auto()
@@ -146,7 +196,7 @@ impl Workspace {
             .text_size(of(1.35))
             .text_color(rgb(theme::MUTED))
             .child(
-                div().flex().child(format!("{repos} {many}, {working} working, {waiting} waiting, ")).child(
+                div().flex().child(format!("{repos} {many}, {on}{working} working, {waiting} waiting, ")).child(
                     div()
                         .text_color(rgb(if needs == 0 { theme::MUTED } else { theme::WARNING }))
                         .child(format!("{needs} {}", if needs == 1 { "needs you" } else { "need you" })),
@@ -166,15 +216,17 @@ impl Workspace {
             .font_family(crate::terminal::font_family())
             .text_size(of(1.75))
             .text_color(rgb(theme::TEXT))
-            .child(command)
-            .child(div().mt(of(2.6)).flex().flex_col().children(shown))
+            .child(command(board::COMMAND, look.typed, look.rows == 0))
+            .child(div().mt(of(if two { 1.4 } else { 2.6 })).flex().flex_col().children(shown))
+            .children(listed)
             .child(foot);
         base.relative().overflow_hidden().bg(super::ground()).child(all)
     }
 
     /// Its next frame (`board::wake`) on a timer, in its own windows alone. None once lifted: the fade's draw it.
     fn curtain_board_wake(&self, curtain: &Curtain, cx: &mut Context<Self>) {
-        let due = board::wake(curtain.listed, curtain.turn.since, now_ms(), crate::dial::calm());
+        let two = !self.curtain.board.machines.is_empty();
+        let due = board::wake(curtain.listed, curtain.turn.since, now_ms(), two, crate::dial::calm());
         let Some(at) = due.filter(|_| self.model.curtain.is_some()) else { return };
         if self.curtain.board.waits.replace(true) {
             return;

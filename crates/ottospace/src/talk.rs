@@ -149,15 +149,15 @@ pub(crate) fn resumed(
 }
 
 /// ottospace's MCP server for the task's agent whose pass is `pass`: this program, its socket and
-/// the pass's file (`agents::mcp_args`). None: a path that is not text.
-pub(crate) fn mcp_server(pass: &crate::pass::Live) -> Option<agents::McpServer> {
+/// the pass's file, and the user's checkout of ottospace (`agents::mcp_args`). None: a path that is not text.
+pub(crate) fn mcp_server(pass: &crate::pass::Live, dev_repo: Option<String>) -> Option<agents::McpServer> {
     let program = std::env::current_exe().ok()?.to_string_lossy().into_owned();
     // Whole: a relative one would be read from the agent's folder, not ottospace's. Always given,
     // a path that is not text as near as text goes: what the context dot says was sent.
     let whole = |path: &std::path::Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let socket = whole(&crate::control::path()).to_string_lossy().into_owned();
     let pass_file = whole(pass.file()).to_string_lossy().into_owned();
-    Some(agents::McpServer { program, socket, pass_file })
+    Some(agents::McpServer { program, socket, pass_file, dev_repo })
 }
 
 /// How a conversation is named in the state reply: a task's id,
@@ -213,7 +213,7 @@ impl Workspace {
         // The agent can ask for its task's brief over the socket, as in a task's own terminals; its
         // pass says the request is the agent's own. Its MCP server carries the same pass.
         let pass = task.map(|_| crate::pass::Live::mint()).transpose()?;
-        let server = pass.as_ref().and_then(mcp_server);
+        let server = pass.as_ref().and_then(|pass| mcp_server(pass, self.model.bug_repo.clone()));
         let (command, session, model) = match start {
             Start::New(launch) => {
                 let session = new_uuid().ok_or("no random bytes for a session id")?;
@@ -527,8 +527,8 @@ impl Workspace {
             }
             return true;
         }
-        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`, `chat-todo:…:add`.
-        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move" | "chat-todo") {
+        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`, `chat-todo:…:add`, `chat-note:…:leave`.
+        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move" | "chat-todo" | "chat-note") {
             let mut parts = name.rsplitn(3, ':');
             let (act, id) = (parts.next(), parts.next().and_then(|id| id.parse().ok()));
             if let Some((act, id)) = act.and_then(ottospace_core::chat_page::RowAct::named).zip(id) {
@@ -750,6 +750,10 @@ impl Workspace {
                 self.done(id, window, cx);
                 return true;
             }
+            ("talk", "talk-priority", _) if let Some(id) = place => {
+                self.open_row_menu(MenuOf::HeadPriority(id), false, window, cx);
+                return true;
+            }
             ("talk", "talk-more", _) if let Some(id) = place => {
                 self.open_row_menu(MenuOf::Task(id), false, window, cx);
                 return true;
@@ -819,11 +823,15 @@ impl Workspace {
             }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             // As its click: an open picker's list closes first, its row not taken.
-            ("compose-start" | "compose-there", _, _) => {
+            ("compose-start" | "compose-there" | "compose-now", _, _) => {
                 if self.model.picker_menu().is_some() {
                     self.dispatch(Action::ComposePicker { mark: None }, self.input, window, cx);
                 }
-                if kind == "compose-there" { Action::ComposeThere } else { Action::ComposeEnter }
+                match kind {
+                    "compose-there" => Action::ComposeThere,
+                    "compose-now" => Action::ComposeSubmit { open: true },
+                    _ => Action::ComposeEnter,
+                }
             }
             _ => return false,
         };
@@ -1344,7 +1352,7 @@ impl Workspace {
             }
             _ => None,
         };
-        // Snooze, the turn's Stop while one runs, then Done.
+        // Its priority, Snooze, the turn's Stop while one runs, then Done.
         let mut finish = self.finish_buttons(place, cx);
         let done = finish.pop_if(|_| self.model.finish(place).is_some_and(|b| b.done));
         // One line, the rest on hover with the facts.
@@ -1394,10 +1402,12 @@ impl Workspace {
                 .text_color(rgb(theme::MUTED))
                 .child(line)
         });
-        // Chat · Terminal at the left, the actions at the right.
+        // Chat · Terminal at the left, the actions at the right; narrow, they wrap: Done is never cut.
         let controls = div()
-            .h(px(32.))
+            .min_h(px(32.))
             .flex()
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap_2()
             .children(self.view_switch(subject, cx))

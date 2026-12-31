@@ -455,7 +455,7 @@ pub struct Working {
     pub label: String,
     pub elapsed_ms: u64,
     pub tokens: Option<String>,
-    /// No turn runs: it waits on a background task (`Transcript::waiting`). Its ● breathes; nothing to stop.
+    /// It waits on a background task (`Transcript::waiting`) with no turn, or its machine is away. Its ● breathes; nothing to stop.
     pub waits: bool,
     /// No turn runs: it sleeps, and wakes itself then (ms since 1970; the page counts down).
     /// `label` is why. Its Wake now is `TalkWake`.
@@ -480,6 +480,8 @@ pub struct Look<'a> {
     pub activity: bool,
     /// This conversation's row with the user's last answer (`model::wins`).
     pub win: Option<(u64, WinMark)>,
+    /// Its machine's link is down: what the working line says then, and since when (`Worker::away`).
+    pub away: Option<(&'a str, u64)>,
 }
 
 /// The page's view of `t`: the native drawer's rows, decided the same way (`transcript::groups`:
@@ -587,7 +589,17 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         waits: false,
         wakes: Some(wake.at),
     });
-    let working = turn.or(waiting).or(asleep);
+    // Its machine away: what it did last is not what it does now. The clock is the link's.
+    let working = turn.or(waiting).or(asleep).map(|working| match look.away {
+        Some((label, since)) => Working {
+            label: label.to_string(),
+            elapsed_ms: look.now.saturating_sub(since),
+            tokens: None,
+            waits: true,
+            wakes: None,
+        },
+        None => working,
+    });
     // A card the agent took back while its turn still runs is drawn stale; at the turn's end, a row.
     // A message sent into the turn meanwhile does not end it.
     for row in &mut rows {
@@ -1329,6 +1341,8 @@ pub enum RowAct {
     Stay,
     Add,
     Skip,
+    Leave,
+    Drop,
 }
 
 impl Serialize for RowAct {
@@ -1354,12 +1368,14 @@ impl RowAct {
             RowAct::Stay => "stay",
             RowAct::Add => "add",
             RowAct::Skip => "skip",
+            RowAct::Leave => "leave",
+            RowAct::Drop => "drop",
         }
     }
 
     pub fn named(name: &str) -> Option<RowAct> {
         use RowAct::*;
-        [Send, Copy, Decline, Set, Keep, Move, Stay, Add, Skip].into_iter().find(|act| act.name() == name)
+        [Send, Copy, Decline, Set, Keep, Move, Stay, Add, Skip, Leave, Drop].into_iter().find(|act| act.name() == name)
     }
 
     pub fn label(self) -> &'static str {
@@ -1372,7 +1388,8 @@ impl RowAct {
             RowAct::Move => "Move",
             RowAct::Stay => "Stay here",
             RowAct::Add => "Add to-do",
-            RowAct::Skip => "Dismiss",
+            RowAct::Skip | RowAct::Drop => "Dismiss",
+            RowAct::Leave => "Leave it",
         }
     }
 
@@ -1389,6 +1406,8 @@ impl RowAct {
             RowAct::Stay => Action::MoveAnswer { revision, go: false },
             RowAct::Add => Action::TodoAnswer { revision, add: true },
             RowAct::Skip => Action::TodoAnswer { revision, add: false },
+            RowAct::Leave => Action::RoutineNoteAnswer { note: id, keep: true },
+            RowAct::Drop => Action::RoutineNoteAnswer { note: id, keep: false },
         }
     }
 }
@@ -1488,6 +1507,22 @@ pub(crate) fn agent_rows(m: &crate::model::Model, subject: &crate::talk::Subject
             act: RowAct::Add,
             ready: true,
             refuse: RowAct::Skip,
+        },
+    }));
+    rows.extend(m.board_asks(task).map(|note| FootRow {
+        who: format!("Suggests a note for the routine {}", m.routines.board_named(&note.routine)),
+        colour: task_colour(m, Some(task)),
+        reply: None,
+        text: clean(&note.text),
+        status: crate::drafts::Status::Pending.said(),
+        asks: RowAsks {
+            of: "note",
+            id: note.id,
+            why: clean(&note.why),
+            advice: crate::routine_board::ADVICE.into(),
+            act: RowAct::Leave,
+            ready: true,
+            refuse: RowAct::Drop,
         },
     }));
     rows
@@ -1811,7 +1846,7 @@ pub struct TaskBox {
     pub tags: Vec<(usize, usize, char)>,
     /// The call its line makes (`calls` flag): its steps under the field, its cost under the row.
     pub call: Option<crate::model::call_box::BoxCall>,
-    /// No room here: ↵ puts it in line, ⌃↵ starts it on the machine named.
+    /// No room here: ↵ puts it in line, ⌃↵ starts it on the machine named, ⌘↵ here at once.
     pub waits: Option<crate::model::box_waits::Waits>,
 }
 
@@ -2144,6 +2179,7 @@ pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Hand
 fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
     match () {
         _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
+        _ if chat.lined => Some("once there's room, by priority: ⌘↵ sends now"),
         _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
         _ if !chat.transcript.live => Some("once the agent runs again"),
         _ => None,
@@ -2226,6 +2262,8 @@ pub struct Head {
     /// The title's hover: the title whole, then the agent's facts.
     pub tip: String,
     pub place: Option<Place>,
+    /// The machine it runs on, its link's state beside it; none: this Mac, or one removed.
+    pub machine: Option<Machine>,
     /// The controls row's buttons, in order: Track, Hide, Snooze, Stop, Done.
     pub controls: Vec<Control>,
     /// Chat | Terminal: `Some(able)`, greyed while it cannot switch (a turn runs, a card waits).
@@ -2295,6 +2333,34 @@ pub struct Place {
     pub pr_merged: bool,
     pub branch: Option<String>,
     pub full: String,
+}
+
+/// The machine a task runs on, as the place line says it: `atlas · online`, `atlas · offline · 12m`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Machine {
+    pub name: String,
+    pub said: String,
+    pub link: MachineLink,
+}
+
+/// Its dot, as its row in Machines: green up, amber back soon, grey offline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineLink {
+    Up,
+    Soon,
+    Off,
+}
+
+pub fn machine(worker: &crate::workers::Worker, now: u64) -> Machine {
+    use crate::workers::State;
+    let (link, said) = match worker.state(now) {
+        // Busy is this task itself, mostly: up is what matters here.
+        State::Online | State::Busy => (MachineLink::Up, "online".into()),
+        State::Connecting | State::Reconnecting => (MachineLink::Soon, worker.state_text(now)),
+        State::Offline { .. } => (MachineLink::Off, worker.state_text(now)),
+    };
+    Machine { name: worker.name.clone(), said, link }
 }
 
 /// A button of the header, by its native id (`talk-done`): its words, key hint and hover.
@@ -2453,6 +2519,21 @@ pub fn readout(t: &Transcript, now: u64, ended: Option<crate::activity::Ended>) 
     let act = t.calling_act().filter(|_| state == HeadState::Run && calling.is_some());
     let context = dial.context.zip(dial.ring.clone()).map(|(used, tip)| ContextBar { used, level: dial.level, tip });
     Readout { state, dots: dots.to_vec(), status: StatusLine { icon, act, tone, text, time, key }, spent, context }
+}
+
+/// `readout` while its machine `name` is away: no station is known to run, so none is lit, and no clock.
+/// One that waits on the user, or is over, stays as it is.
+pub fn readout_away(readout: &mut Readout, name: &str) {
+    if readout.state != HeadState::Run {
+        return;
+    }
+    readout.state = HeadState::Idle;
+    for dot in readout.dots.iter_mut().filter(|dot| dot.lit == DotLit::On) {
+        dot.lit = DotLit::Used;
+    }
+    let status = &mut readout.status;
+    (status.act, status.tone, status.time) = (None, Tone::Idle, None);
+    (status.text, status.key) = (format!("Waiting for {name}"), "away".into());
 }
 
 /// A header control the page may name: a button on show, Chat | Terminal, the drawer's arrows, the
@@ -2636,6 +2717,8 @@ pub enum Ask {
     Switch,
     /// Its *Start on* a machine, while it would wait here.
     There,
+    /// Start now: the line's task starts over the limit (`Action::ComposeSubmit`).
+    Now,
     /// A chip's ×, by its id.
     Chip(String),
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
@@ -2792,6 +2875,7 @@ impl Ask {
             | Ask::Tag(_)
             | Ask::Switch
             | Ask::There
+            | Ask::Now
             | Ask::Chip(_) => Reach::Act,
         }
     }
@@ -3003,7 +3087,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let shown = view.foot.as_ref().is_some_and(|foot| foot.picks.iter().any(|chip| chip.id == kind));
             if shown { Ok(Ask::StartPick(pick)) } else { Err(format!("no {kind} on show")) }
         }
-        Some(kind @ ("open" | "more" | "over" | "sheet" | "tag" | "switch" | "there" | "chip")) => {
+        Some(kind @ ("open" | "more" | "over" | "sheet" | "tag" | "switch" | "there" | "now" | "chip")) => {
             let foot = view.foot.as_ref().ok_or("no new-task box")?;
             box_ask(kind, &value, foot, foot.task.as_ref().ok_or("no new-task box")?)
         }
@@ -3236,7 +3320,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     return (rest == key && !view.asks.is_empty()).then_some(());
                 }
                 // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`, `chat-move:…:move|stay`, `chat-todo:…:add|skip`.
-                let asks = ["draft", "setting", "move", "todo"].into_iter();
+                let asks = ["draft", "setting", "move", "todo", "note"].into_iter();
                 let asks =
                     asks.filter_map(|of| Some((of, name.strip_prefix("chat-")?.strip_prefix(of)?.strip_prefix(':')?)));
                 if let Some((of, rest)) = asks.last() {
@@ -3380,6 +3464,7 @@ fn box_ask(kind: &str, value: &Value, foot: &Foot, task: &TaskBox) -> Result<Ask
         {
             Ok(Ask::There)
         }
+        "now" if task.waits.is_some() => Ok(Ask::Now),
         "chip" => {
             let id = value["id"].as_str().ok_or("no chip")?;
             let on = task.chips.iter().any(|chip| chip.id == id);
@@ -3411,6 +3496,7 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
         "compose-attach" | "compose-sheet" | "compose-tags" => !task.idle,
         "compose-comment" => foot.comment,
         "compose-switch" => task.goes.is_some(),
+        "compose-now" => task.waits.is_some(),
         "compose-there" => task.waits.as_ref().is_some_and(|waits| waits.on.is_some()),
         _ => task.chips.iter().any(|chip| chip.id == name),
     }
@@ -3536,6 +3622,7 @@ mod tests {
             still: false,
             activity: true,
             win: None,
+            away: None,
         }
     }
 
@@ -4211,6 +4298,7 @@ mod tests {
         assert!(asked(json!({"t": "tag", "mark": "p1"})).is_err(), "typed, not a mark");
         assert!(asked(json!({"t": "switch"})).is_err(), "it goes to the workspace on show");
         assert!(asked(json!({"t": "there"})).is_err(), "there is room here");
+        assert!(asked(json!({"t": "now"})).is_err(), "there is room here");
         for on in [None, Some("atlas".to_string())] {
             let mut view = view.clone();
             let offers = on.is_some();
@@ -4219,6 +4307,7 @@ mod tests {
             let there =
                 |name: &str| ask(&json!({"t": "there", "on": name, "key": "box"}).to_string(), &view, "box").ok();
             assert_eq!((there("atlas"), there("birch")), (offers.then_some(Ask::There), None));
+            assert_eq!(ask(&json!({"t": "now", "key": "box"}).to_string(), &view, "box"), Ok(Ask::Now));
         }
         let chip = asked(json!({"t": "chip", "id": "compose-folder-clear"}));
         assert_eq!(chip, Ok(Ask::Chip("compose-folder-clear".into())));
@@ -4246,6 +4335,7 @@ mod tests {
             "compose-pen",
             "compose-switch",
             "compose-there",
+            "compose-now",
             "place-box",
             "talk-done",
             "talk-image:1",
@@ -4561,6 +4651,8 @@ mod tests {
             RowAct::Stay,
             RowAct::Add,
             RowAct::Skip,
+            RowAct::Leave,
+            RowAct::Drop,
         ] {
             assert_eq!(RowAct::named(act.name()), Some(act));
         }
@@ -4693,6 +4785,7 @@ mod tests {
             prompt: None,
             tip: String::new(),
             place: None,
+            machine: None,
             controls: vec![done],
             view: Some(true),
             drawer: false,
@@ -4778,6 +4871,7 @@ mod tests {
             prompt: None,
             tip: String::new(),
             place: None,
+            machine: None,
             controls: Vec::new(),
             view: None,
             drawer: false,
@@ -5207,5 +5301,25 @@ mod tests {
         anothers["by"] = json!(2);
         assert!(asked(&shown, anothers).is_err(), "another agent's card of the same ticket");
         assert!(asked(&shown, rects("talk:ask-other")).is_err());
+    }
+
+    /// A turn whose machine is away says that, with the link's clock and nothing to stop; its station is dim.
+    #[test]
+    fn a_turn_on_a_machine_that_is_away_says_so_not_what_it_last_ran() {
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(Event::TurnStarted, 1_000);
+        let shut = |_| false;
+        let away = Some(("atlas is offline", 2_000));
+        let shown = view(&t, &Look { now: 62_000, away, ..look(&shut, &shut) }).working.expect("a line");
+        assert_eq!((shown.label.as_str(), shown.elapsed_ms, shown.waits), ("atlas is offline", 60_000, true));
+        let mut r = readout(&t, 62_000, None);
+        assert_eq!(r.state, HeadState::Run);
+        readout_away(&mut r, "atlas");
+        assert_eq!((r.state, r.status.text.as_str(), &r.status.time), (HeadState::Idle, "Waiting for atlas", &None));
+        assert!(r.dots.iter().all(|dot| dot.lit != DotLit::On));
+        r.state = HeadState::Need;
+        readout_away(&mut r, "atlas");
+        assert_eq!(r.state, HeadState::Need, "a card still waits on the user");
     }
 }

@@ -365,6 +365,10 @@ fn said(why: Refused) -> &'static str {
     }
 }
 
+/// What the router is told of `config.ts` while its flag is on.
+const OWN_COMMANDS: &str = "a command of the user's own: new_task, its text also asking to add it to ~/.ottospace/config.ts, \
+run `ottospace config check`, and ask the user to turn it on if it is not\n";
+
 impl Model {
     /// What the router is told: the words and the note fenced as untrusted data, the context as
     /// facts, and the candidates (open tasks, titles fenced too; repositories; saved agents).
@@ -443,6 +447,9 @@ impl Model {
             input.push_str(if self.projects.on { "ideas: yes\nto-dos: yes\n" } else { "ideas: no\nto-dos: no\n" });
             input.push_str(&format!("windows of: {}\n", self.ask_windows_said()));
             input.push_str(&self.ask_here_said());
+            if self.features.on(crate::features::Feature::ConfigTs) {
+                input.push_str(OWN_COMMANDS);
+            }
         }
         input
     }
@@ -1806,6 +1813,14 @@ mod tests {
         let tasks: serde_json::Value = serde_json::from_str(tasks.unwrap_or_default()).unwrap_or_default();
         assert_eq!(tasks, serde_json::json!({ "id": 1, "title": "Rebase it", "state": "triaged" }), "{input}");
         assert!(input.contains("repos: app\nagents: Bob\n"), "{input}");
+        // The user's own Ask, with the flag on, is told of config.ts; a device's say is not.
+        let own = |m: &Model, machines| {
+            m.remote_say_input("hi", &Context { machines, ..Context::default() }, ALL, &plain).contains("config.ts")
+        };
+        assert!(own(&m, true) && !own(&m, false));
+        let mut off = model();
+        off.features = off.features.with(crate::features::Feature::ConfigTs, false);
+        assert!(!own(&off, true));
         // A context that names nothing known says nothing of it.
         let stray = Context { task: Some(9), pane: Some(99), repo: Some("web".into()), ..Context::default() };
         assert!(!m.remote_say_input("hi", &stray, ALL, &plain).contains("looking at"));

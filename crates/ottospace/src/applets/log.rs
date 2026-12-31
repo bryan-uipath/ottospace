@@ -15,6 +15,8 @@ pub(super) struct Told {
     log: Log,
     /// Each app that shows and has not said it drew: since when, and whether that is told.
     pub(super) waits: HashMap<PaneId, (u64, bool)>,
+    /// Apps with a first error kept, for their ⋯ (`tick_applets`).
+    pub(super) erred: Vec<String>,
 }
 
 impl Workspace {
@@ -55,6 +57,9 @@ impl Workspace {
                 let _ = config::write_mode(&dir, FILE, text.as_bytes(), Some(0o600));
             };
             let _ = self.applets.calls.send(Work::Then(Box::new(write)));
+            if self.model.applets.listed.iter().any(|app| app.id == id && !app.about.errors) {
+                self.applets.log.erred.push(id.into());
+            }
         }
     }
 

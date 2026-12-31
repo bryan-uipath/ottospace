@@ -20,6 +20,9 @@ pub mod grants;
 mod graphql;
 pub mod log;
 
+/// The types of what a page may call, for those who write one: the builder, and `config.ts`, which shares them.
+pub const API: &str = include_str!("../assets/api.ts");
+
 /// The most apps listed: a folder is input.
 pub const MAX_APPS: usize = 200;
 /// How much of a page is looked at for its title, in bytes: every app's, at each read of the folder.
@@ -46,9 +49,40 @@ pub enum Start {
     File { path: String },
 }
 
+/// A new app as the box says it: what from, and where and how it is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Make {
+    pub start: Start,
+    /// The user's name for it. None: its page's title, whatever that becomes.
+    pub name: Option<String>,
+    /// The Claude model that builds it, now and later. None: the shell's own.
+    pub model: Option<String>,
+    /// The checkout it is kept in (`IN_REPO`) and its repository's name. None: the user's own.
+    pub repo: Option<(String, String)>,
+}
+
+impl From<Start> for Make {
+    fn from(start: Start) -> Self {
+        Self { start, name: None, model: None, repo: None }
+    }
+}
+
+/// Whose models build apps: the builder's tools are this CLI's (`ottospace_agents::build`).
+pub(crate) const BUILDER: crate::runner::RunnerId = crate::runner::RunnerId::Claude;
+
+/// The builder's model where the app names none: the fastest of those tried that got each change right
+/// (`docs/ai/apps/plan.md`).
+pub(crate) const BUILDS: &str = "sonnet";
+
+/// The longest name of an app, in characters.
+pub const MAX_NAME: usize = 80;
+
 impl Start {
-    /// What the + line says: an HTML file by its path alone (`~/wheel.html`, `/tmp/a wheel.htm`), else words.
+    /// What the box's line says: an HTML file by its path alone (`~/wheel.html`, `/tmp/a wheel.htm`, or as a file
+    /// attached is written, `/tmp/a\ wheel.htm`), else words.
     pub(crate) fn said(text: String) -> Self {
+        let one = crate::compose::path_shaped(&text) && crate::compose::spaced(&text).len() == 1;
+        let text = if one { crate::compose::unescape(&text) } else { text };
         let path = text.starts_with('/') || text.starts_with("~/");
         // A second one in it: a sentence. e.g. `~/a.html but like ~/b.html`.
         let (path, end) = (path && !text.contains(" /") && !text.contains(" ~/"), text.to_ascii_lowercase());
@@ -123,6 +157,8 @@ pub struct About {
     pub uses: Vec<grants::Line>,
     /// Its page erred: there is a file of it (`log::FILE`).
     pub errors: bool,
+    /// `app.json`'s `model`: the Claude model that builds it.
+    pub model: Option<String>,
 }
 
 /// A repository's own apps, inside it: `<checkout>/.ottospace/apps/<folder>`.
@@ -178,11 +214,17 @@ pub struct Apps {
     /// The name of each app listed so far: one open in another workspace is not on this one's list.
     names: BTreeMap<String, String>,
     /// What new apps were made from, by id, until their first change is in the draft.
-    pub(crate) first: BTreeMap<String, Start>,
+    pub(crate) first: BTreeMap<String, Make>,
+    /// The model each app listed so far names, as `names`.
+    models: BTreeMap<String, Option<String>>,
+    /// Asked of the shell, until it says: a second ↵ makes no second one.
+    pub(crate) making: Option<Make>,
     /// The user's answers to what apps ask to do (`<home>/apps.json`).
     pub kept: grants::Kept,
     /// What is asked of them now, oldest first.
     pub cards: Vec<grants::Card>,
+    /// Lines the user put off (×), by pane: not asked there again until they click in the app, or open it anew.
+    pub(crate) put_off: Vec<(crate::PaneId, grants::Line)>,
 }
 
 impl Apps {
@@ -190,7 +232,7 @@ impl Apps {
     pub fn set(&mut self, on: bool, mut listed: Vec<App>) {
         listed.retain(|app| is_id(&app.id));
         for app in &mut listed {
-            app.name = crate::ax::truncate(&crate::spoken::one_line(&app.name), 80);
+            app.name = crate::ax::truncate(&crate::spoken::one_line(&app.name), MAX_NAME);
             if app.name.trim().is_empty() {
                 app.name = app.id.clone();
             }
@@ -203,6 +245,8 @@ impl Apps {
             *seen <= MAX_APPS
         });
         self.names.extend(listed.iter().map(|app| (app.id.clone(), app.name.clone())));
+        self.models.extend(listed.iter().map(|app| (app.id.clone(), app.about.model.clone())));
+        self.making = self.making.take().filter(|_| on);
         (self.on, self.listed) = (on, listed);
     }
 
@@ -214,6 +258,16 @@ impl Apps {
     /// The user's answers for app `id`, as its row's ⋯ lists them.
     pub fn answered(&self, id: &str) -> &[grants::Answer] {
         self.kept.grants.get(id).map_or(&[], |answers| answers.lines())
+    }
+
+    /// Whether the user put a card of `pane`'s off.
+    pub fn put_off(&self, pane: crate::PaneId) -> bool {
+        self.put_off.iter().any(|(of, _)| *of == pane)
+    }
+
+    /// The model that builds app `id`.
+    pub(crate) fn builder(&self, id: &str) -> String {
+        self.models.get(id).cloned().flatten().unwrap_or_else(|| BUILDS.into())
     }
 
     /// App `id`'s name, else its id.
@@ -233,7 +287,8 @@ pub fn is_id(id: &str) -> bool {
 pub enum Refused {
     BadInput,
     TooBig,
-    /// What it keeps could not be read or written; or a call not to be made here or now, or that did not go through.
+    /// What it keeps could not be read or written; or a call not to be made here or now (the user's × too), or that
+    /// did not go through.
     Unavailable,
     /// It does not list it in `uses`, or the user said no.
     NotApproved,
@@ -399,19 +454,15 @@ pub fn ask(line: &str) -> Option<Ask> {
     let line: Value = serde_json::from_str(line).ok()?;
     let token = line["token"].as_str().filter(|t| t.len() == 16 && t.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let (token, id) = (token.to_string(), line["id"].as_u64()?);
-    let key = || match line["key"].as_str() {
-        Some(key) if !key.is_empty() && key.len() <= MAX_KEY => Ok(key.to_string()),
-        _ => Err(Refused::BadInput),
-    };
     let call = match line["op"].as_str() {
         Some("ready") => Ok(Call::Ready),
         Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
         Some("error") => line["value"].as_str().ok_or(Refused::BadInput).and_then(log::Failure::read).map(Call::Error),
-        Some("unsent") => key().and_then(|op| {
+        Some("unsent") => key(&line).and_then(|op| {
             let code = line["value"].as_str().and_then(Refused::of);
             code.and_then(|code| log::Said::refused(&op, code)).map(Call::Unsent).ok_or(Refused::BadInput)
         }),
-        Some("log") => key().and_then(|name| {
+        Some("log") => key(&line).and_then(|name| {
             let value = line["value"].as_str().ok_or(Refused::BadInput)?;
             log::Entry::read(&name, value).map(Call::Log)
         }),
@@ -419,19 +470,31 @@ pub fn ask(line: &str) -> Option<Ask> {
             let parts = line["value"].as_str().and_then(|text| serde_json::from_str::<Vec<Part>>(text).ok());
             parts.filter(|parts| parts.len() <= 64).map(|parts| Call::Parts { parts }).ok_or(Refused::BadInput)
         }
-        Some("get") => key().map(|key| Call::Get { key }),
-        Some("set") => key().and_then(|key| {
-            let value = line["value"].as_str().ok_or(Refused::BadInput)?;
-            if value.len() > MAX_VALUE { Err(Refused::TooBig) } else { Ok(Call::Set { key, value: value.into() }) }
-        }),
         Some("fetch") => {
             line["value"].as_str().ok_or(Refused::BadInput).and_then(fetch::Request::read).map(Call::Fetch)
         }
-        _ => Err(Refused::BadInput),
+        _ => stored(&line),
     };
     let doc = line["doc"].as_str().unwrap_or_default().to_string();
     let op = ["get", "set", "fetch"].into_iter().find(|op| line["op"] == *op);
     Some(Ask { token, id, doc, op, call })
+}
+
+fn key(line: &Value) -> Result<String, Refused> {
+    let key = line["key"].as_str().filter(|key| !key.is_empty() && key.len() <= MAX_KEY);
+    key.map(String::from).ok_or(Refused::BadInput)
+}
+
+/// A line as a call of the store, a page's or `config.ts`'s.
+pub(crate) fn stored(line: &Value) -> Result<Call, Refused> {
+    match line["op"].as_str() {
+        Some("get") => Ok(Call::Get { key: key(line)? }),
+        Some("set") => {
+            let (key, value) = (key(line)?, line["value"].as_str().ok_or(Refused::BadInput)?);
+            if value.len() > MAX_VALUE { Err(Refused::TooBig) } else { Ok(Call::Set { key, value: value.into() }) }
+        }
+        _ => Err(Refused::BadInput),
+    }
 }
 
 /// The theme's colours an app is told, by variable: `var(--taloplex-ground)`.
@@ -450,11 +513,43 @@ const INKS: [(&str, Token); 12] = [
     ("error", theme::ERROR),
 ];
 
+/// Colours that came after the names before (`--otto-…`): told by the new one alone.
+const LATER_INKS: [(&str, Token); 8] = [
+    ("needs-you", theme::NEEDS_YOU),
+    ("running", theme::RUNNING),
+    ("sleeping", theme::SLEEPING),
+    ("on-accent", theme::ON_ACCENT),
+    ("danger", theme::CONFIRM),
+    ("focus", theme::LIST),
+    ("thumb-hover", theme::SCROLL_THUMB_HOVER),
+    ("thumb-held", theme::SCROLL_THUMB_HELD),
+];
+
+/// The shell's sizes an app is told, in points: `var(--taloplex-space-2)`.
+const SIZES: [(&str, f32); 13] = [
+    ("space-0-5", theme::SPACE_0_5),
+    ("space-1", theme::SPACE_1),
+    ("space-1-5", theme::SPACE_1_5),
+    ("space-2", theme::SPACE_2),
+    ("space-3", theme::SPACE_3),
+    ("space-4", theme::SPACE_4),
+    ("text-2xs", theme::TEXT_2XS),
+    ("text-xs", theme::TEXT_XS),
+    ("text-row", theme::TEXT_ROW),
+    ("text-sm", theme::TEXT_SM),
+    ("radius-sm", theme::RADIUS_SM),
+    ("radius-md", theme::RADIUS_MD),
+    ("control", theme::CONTROL),
+];
+
 /// The style before an app's own: `theme`'s colours, and a page in them until the app says more.
 /// Values are numbers printed: no text of a theme's file.
 pub fn css(theme: &Theme) -> String {
-    let inks: String =
-        INKS.iter().map(|(name, token)| format!("--taloplex-{name}:#{:06x};", theme.hex(*token))).collect();
+    let inks: String = INKS
+        .iter()
+        .chain(&LATER_INKS)
+        .map(|(name, token)| format!("--taloplex-{name}:#{:06x};", theme.hex(*token)))
+        .collect();
     // The names before: each follows its new one. The page's ground and words take them, as an app of then may set its own.
     let old: String = INKS.iter().map(|(name, _)| format!("--otto-{name}:var(--taloplex-{name});")).collect();
     let kind = if theme.is_light() { "light" } else { "dark" };
@@ -462,6 +557,12 @@ pub fn css(theme: &Theme) -> String {
         ":root{{color-scheme:{kind};{inks}{old}}}body{{margin:0;background:var(--otto-ground);color:var(--otto-text);\
          font:14px/1.5 -apple-system,system-ui,sans-serif}}"
     )
+}
+
+/// The sizes, the same in every theme: apart from `css`, which a theme change replaces.
+pub fn sizes() -> String {
+    let sizes: String = SIZES.iter().map(|(name, points)| format!("--taloplex-{name}:{points}px;")).collect();
+    format!(":root{{{sizes}}}")
 }
 
 /// What an app keeps: JSON values by key, each as the page wrote it (no number read and rounded).
@@ -521,7 +622,7 @@ mod tests {
         assert!(!page.contains("<script>"), "{page}");
         assert_eq!(title(&page).as_deref(), Some("Tea </title><script> &lt; more"));
     }
-    use crate::list::ListRow;
+    use crate::list::{ListGroup, ListRow};
     use crate::model::web::Page;
     use crate::model::{Action, Kind, Model, Origin, Section};
 
@@ -570,6 +671,13 @@ mod tests {
     }
 
     #[test]
+    fn each_refusal_is_in_the_types() {
+        for refused in [Refused::BadInput, Refused::TooBig, Refused::Unavailable, Refused::NotApproved, Refused::Busy] {
+            assert!(API.contains(&format!("| \"{}\"", refused.code())), "{refused:?}");
+        }
+    }
+
+    #[test]
     fn a_store_keeps_each_value_as_it_was_written_and_reads_its_own_text() {
         let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
         let mut store = Store::default();
@@ -596,12 +704,15 @@ mod tests {
     fn an_apps_colours_are_the_themes() {
         let css = css(&Theme::DARK);
         assert!(css.starts_with(":root{color-scheme:dark;--taloplex-ground:#09090b;"), "{css}");
-        assert!(css.contains("--taloplex-error:#ff8484;--otto-ground:var(--taloplex-ground);"), "{css}");
+        assert!(css.contains("--taloplex-thumb-held:#71717a;--otto-ground:var(--taloplex-ground);"), "{css}");
         assert!(
             css.contains("--otto-error:var(--taloplex-error);}body{margin:0;background:var(--otto-ground);"),
             "{css}"
         );
         assert!(super::css(&Theme::LIGHT).starts_with(":root{color-scheme:light;"));
+        let sizes = sizes();
+        assert!(sizes.starts_with(":root{--taloplex-space-0-5:2px;--taloplex-space-1:4px;"), "{sizes}");
+        assert!(sizes.ends_with("--taloplex-radius-md:6px;--taloplex-control:22px;}"), "{sizes}");
     }
 
     #[test]
@@ -624,7 +735,9 @@ mod tests {
         m.update(open);
         let names: Vec<&str> = m.applets.listed.iter().map(|a| a.name.as_str()).collect();
         assert_eq!((m.sidebar(), names), (Some(Section::Apps), vec!["draw it", "notes", "Wheel"]));
-        assert_eq!(m.list_rows(), ["draw", "notes", "wheel"].map(|id| ListRow::Applet(id.into())));
+        let mut rows = vec![ListRow::Group(ListGroup::Apps(None))];
+        rows.extend(["draw", "notes", "wheel"].map(|id| ListRow::Applet(id.into())));
+        assert_eq!(m.list_rows(), rows);
 
         let page = Page::App { id: "wheel".into() };
         m.update(Action::PageOpen { page: page.clone() });
@@ -642,6 +755,34 @@ mod tests {
     }
 
     #[test]
+    fn a_repositorys_apps_come_first_and_each_group_folds_by_click_and_key() {
+        let mut m = Model::default();
+        let theirs = App { about: About { repo: Some("canvas".into()), ..About::default() }, ..app("bench", "Bench") };
+        let listed = vec![app("draw", "Draw"), theirs];
+        m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps });
+        let head = |repo: Option<&str>| ListRow::Group(ListGroup::Apps(repo.map(String::from)));
+        let row = |id: &str| ListRow::Applet(id.into());
+        assert_eq!(m.list_rows(), [head(Some("canvas")), row("bench"), head(None), row("draw")]);
+        // List mode starts on an app; a fold over it moves it to the heading, where ↵ unfolds.
+        assert_eq!(m.list, Some(1));
+        m.update(Action::GroupFold { group: ListGroup::Apps(Some("canvas".into())) });
+        assert_eq!((m.list_rows(), m.list), (vec![head(Some("canvas")), head(None), row("draw")], Some(0)));
+        m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
+        assert_eq!((m.list_rows().len(), m.list), (4, Some(0)));
+    }
+
+    #[test]
+    fn a_first_read_into_list_mode_starts_on_an_app_not_its_heading() {
+        let mut m = Model::default();
+        m.update(Action::SetApplets { on: true, listed: Vec::new() }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps });
+        assert_eq!(m.list, Some(0));
+        m.update(Action::SetApplets { on: true, listed: vec![app("draw", "Draw")] }.sent_by(Origin::System));
+        assert_eq!((m.list_rows().len(), m.list), (2, Some(1)));
+    }
+
+    #[test]
     fn a_path_alone_in_the_line_is_a_file_and_all_else_is_words() {
         for file in ["~/tools/wheel.html", "/tmp/My wheel.HTM"] {
             assert_eq!(Start::said(file.into()), Start::File { path: file.into() });
@@ -649,6 +790,8 @@ mod tests {
         for words in ["a tea timer", "/tmp/wheel.txt", "~/a.html but like ~/b.html", "wheel.html"] {
             assert_eq!(Start::said(words.into()), Start::Words { words: words.into() });
         }
+        // As a file attached is written in the line.
+        assert_eq!(Start::said("~/a\\ wheel.html".into()), Start::File { path: "~/a wheel.html".into() });
     }
 
     #[test]
@@ -720,10 +863,10 @@ mod tests {
         let many = (0..=MAX_APPS).map(|n| of(&repo_id(&format!("b{n}"), "1a2b3c4d5e"), "Bench"));
         m.update(set(many.chain([app("a", "A")]).collect()));
         assert_eq!((m.applets.listed.len(), m.applets.listed[MAX_APPS].id.as_str()), (MAX_APPS + 1, "a"));
-        let start = Start::Words { words: "a tea timer".into() };
+        let make = Make::from(Start::Words { words: "a tea timer".into() });
         let mut effects = Vec::new();
-        m.applet_make(start.clone(), &mut effects);
-        assert_eq!(effects, [crate::Effect::AppletMake { start }]);
+        m.applet_make(make.clone(), &mut effects);
+        assert_eq!(effects, [crate::Effect::AppletMake { make }]);
     }
 
     #[test]

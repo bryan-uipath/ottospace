@@ -182,15 +182,22 @@ pub(crate) fn theme_script() -> String {
     format!("window.__ottoTheme({})", serde_json::json!(ottospace_core::applets::css(crate::look::theme())))
 }
 
-/// What comes before an app's own page: `taloplex`, and the theme's colours.
+/// How an app looks until it says otherwise.
+const PARTS: &str = include_str!("../assets/applet/parts.css");
+
+/// What comes before an app's own page: `taloplex`, the theme's colours, then the sizes and parts, which no theme changes.
 /// `doc` names this document, by which its asks are known; `design`: it is loaded in Design.
 fn app_head(theme: &ottospace_core::theme::Theme, doc: &str, design: bool) -> String {
     let (otto, css) = (include_str!("../assets/applet/otto.js"), ottospace_core::applets::css(theme));
+    let sizes = ottospace_core::applets::sizes();
+    let rest = format!(
+        "<script>{otto}</script><style id=otto-theme>{css}</style><style>@layer taloplex {{ {sizes}{PARTS} }}</style>"
+    );
     // Its lines, so that an error's is told as the app's own file has it.
-    let above = otto.matches('\n').count() + css.matches('\n').count();
+    let above = rest.matches('\n').count();
     let says =
         format!("<script>window.__ottoDoc=\"{doc}\";window.__ottoLoad={design};window.__ottoAbove={above}</script>");
-    format!("<!doctype html><meta charset=utf-8>{says}<script>{otto}</script><style id=otto-theme>{css}</style>")
+    format!("<!doctype html><meta charset=utf-8>{says}{rest}")
 }
 
 /// The most a page of ours reads of its file.
@@ -639,10 +646,10 @@ mod cef_pages {
         }
 
         /// A step of a frame within the page: go or stop, never the user's (they navigate the page, not its
-        /// frames). To a name not checked it goes, its request held (`Framed`).
-        fn frame_step(&self, url: &str) -> ::std::os::raw::c_int {
-            use ottospace_core::ax_web::{Hop, hop};
-            self.reach.is_some_and(|reach| matches!(hop(url, reach), Hop::Stop(_))).into()
+        /// frames). To a name not checked it goes, its request held (`Framed`). `page`: what the main frame shows.
+        fn frame_step(&self, url: &str, page: &str) -> ::std::os::raw::c_int {
+            use ottospace_core::ax_web::{Hop, frame_hop};
+            self.reach.is_some_and(|reach| matches!(frame_hop(url, page, reach), Hop::Stop(_))).into()
         }
 
         /// A step held for its name's lookup, off the main thread, one at a time.
@@ -2032,6 +2039,12 @@ mod cef_pages {
         }
     }
 
+    /// The address `browser`'s main frame shows, on any thread; none: empty.
+    fn main_url(browser: Option<&mut Browser>) -> String {
+        let main = browser.and_then(|browser| browser.main_frame());
+        main.map(|main| CefString::from(&main.url()).to_string()).unwrap_or_default()
+    }
+
     /// Frames' lookups under way, over every page, and the most at once: past it, a frame's request is refused.
     static LOOKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     const LOOKING_MOST: usize = 32;
@@ -2046,16 +2059,16 @@ mod cef_pages {
             // reason 213: CEF names the address's origin as the asker), or is lost if the frame never loaded.
             fn on_before_resource_load(
                 &self,
-                _browser: Option<&mut Browser>,
+                browser: Option<&mut Browser>,
                 _frame: Option<&mut cef::Frame>,
                 request: Option<&mut Request>,
                 callback: Option<&mut Callback>,
             ) -> ReturnValue {
-                use ottospace_core::ax_web::{Hop, agent_resolved, hop};
+                use ottospace_core::ax_web::{Hop, agent_resolved, frame_hop};
                 use std::sync::atomic::Ordering::Relaxed;
                 let (Some(request), Some(callback)) = (request, callback) else { return ReturnValue::CANCEL };
                 let Some(asked) = Checked::of(&self.checked).reach else { return ReturnValue::CONTINUE };
-                let host = match hop(&CefString::from(&request.url()).to_string(), asked) {
+                let host = match frame_hop(&CefString::from(&request.url()).to_string(), &main_url(browser), asked) {
                     Hop::Go => return ReturnValue::CONTINUE,
                     Hop::Stop(_) => return ReturnValue::CANCEL,
                     Hop::Look(host) => host,
@@ -2108,7 +2121,7 @@ mod cef_pages {
             // Each step of a page a task holds, checked at its profile's reach (`Guard::step`).
             fn on_before_browse(
                 &self,
-                _browser: Option<&mut Browser>,
+                browser: Option<&mut Browser>,
                 frame: Option<&mut cef::Frame>,
                 request: Option<&mut Request>,
                 user_gesture: ::std::os::raw::c_int,
@@ -2122,7 +2135,7 @@ mod cef_pages {
                 let mut painted = self.painter.frame.borrow_mut();
                 match main {
                     true => painted.guard.step(&url, is_redirect != 0, (get, user_gesture != 0)),
-                    false => painted.guard.frame_step(&url),
+                    false => painted.guard.frame_step(&url, &main_url(browser)),
                 }
             }
 
@@ -3457,6 +3470,14 @@ mod cef_pages {
             }
         }
 
+        /// Whether pane `pane`'s page still shows a local file: the pane's address is the new one as soon as
+        /// it is typed, the page only once its server answers.
+        pub(crate) fn on_file(&self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            let main = pages.get(&pane).and_then(|page| page.browser.main_frame());
+            main.is_some_and(|main| CefString::from(&main.url()).to_string().starts_with("file:"))
+        }
+
         /// Whether pane `pane`'s page is open.
         pub(crate) fn is_open(&self, pane: PaneId) -> bool {
             matches!(self, Pages::Running(pages) if pages.contains_key(&pane))
@@ -4497,6 +4518,19 @@ mod cef_pages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name the head does not give would draw as nothing; a colour by value no theme could change; and a rule
+    /// out of the layer, or `!important`, would beat the app's own.
+    #[test]
+    fn an_apps_parts_use_the_heads_names_and_give_way_to_the_apps_own() {
+        let head = app_head(&ottospace_core::theme::Theme::DARK, "", false);
+        for used in PARTS.split("var(").skip(1).filter_map(|rest| rest.split([')', ',']).next()) {
+            assert!(head.contains(&format!("{used}:")), "{used}");
+        }
+        assert!(PARTS.contains(".taloplex-row"));
+        assert!(!PARTS.contains("!important") && !PARTS.contains("rgb") && !PARTS.contains(['<', '#']));
+        assert!(head.contains("<style>@layer taloplex { :root{--taloplex-space-0-5:2px;"), "all of it in the layer");
+    }
 
     #[test]
     fn a_desktops_page_loads_what_is_under_its_secret_alone() {

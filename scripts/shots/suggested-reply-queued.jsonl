@@ -1,0 +1,27 @@
+# A suggested choice sent with no room (`max_running_tasks`, 1 here, another task at work): it waits in the
+# queue, and the choices go. The web bundle, as chat-page-brief.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the made-up login redirect so it keeps the return path >app"}
+{"cmd":"task_new","line":"tidy the changelog >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.foot.chips","is":2}
+{"write":"busy-on","text":""}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.rows.working","is":true}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"until":"drawer.page.foot.chips","is":2}
+{"settle":800}
+{"shot":"choices"}
+{"click":"talk:suggest:0"}
+{"until":"drawer.page.foot.draft","is":true}
+{"settle":500}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"drawer.page.foot.queued","is":1}
+{"settle":800}
+{"shot":"queued"}

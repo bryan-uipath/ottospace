@@ -11,8 +11,10 @@ use gpui::{Context, Window};
 use ottospace_core::evidence::{self, Kind, Proof, Role};
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin};
+use ottospace_link::msg::ToWorker;
 use serde_json::{Value, json};
 
+use crate::workers::proof::Sent;
 use crate::{Workspace, child, collect, config, control, now_ms};
 
 /// A `task_evidence` request's fields.
@@ -155,32 +157,70 @@ impl Workspace {
                 verdict: copied.verdict,
                 text,
             };
-            let file = proof.file.clone();
-            let answer = this.update_in(cx, |this, window, cx| {
-                let error = this.error.clone();
-                // Before it is added: the oldest may go to make room.
-                let old: Vec<Proof> = this.model.evidence.of(task).cloned().collect();
-                let replaced = evidence::replaces(&old, &proof);
-                this.dispatch(Action::EvidenceAdd { proof: Box::new(proof) }, Origin::Socket, window, cx);
-                let kept = this.model.evidence.of(task).find(|p| p.file == file).cloned();
-                let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
-                // Its index not written: kept for now, gone after a restart. Say so.
-                let unsaved = this.error.as_ref().filter(|e| this.error != error && e.starts_with("evidence:"));
-                match (kept, unsaved) {
-                    (Some(_), Some(why)) => control::error(&format!("{why}: kept until Taloplex quits, not saved")),
-                    (Some(p), None) => {
-                        let mut row = placed(&this.model, task, p.n, copied.tree.as_deref()).unwrap_or_default();
-                        (row["replaced"], row["same"]) = (json!(replaced), json!(false));
-                        json!({ "ok": true, "evidence": row }).to_string()
-                    }
-                    // Refused (its task gone meanwhile): its copy goes.
-                    (None, _) => {
-                        let _ = std::fs::remove_file(dir.join(&file));
-                        control::error("the evidence was not kept: its task is gone")
-                    }
+            let answer = this.update_in(cx, |this, window, cx| match this.add_proof(proof, window, cx) {
+                Ok((n, replaced)) => {
+                    let mut row = placed(&this.model, task, n, copied.tree.as_deref()).unwrap_or_default();
+                    (row["replaced"], row["same"]) = (json!(replaced), json!(false));
+                    json!({ "ok": true, "evidence": row }).to_string()
                 }
+                Err(why) => control::error(&why),
             });
             let _ = reply.send(answer.unwrap_or_else(|_| control::error("Taloplex closed")));
+        })
+        .detach();
+    }
+
+    /// `proof`, its copy in its task's folder, added to the record: its number and those it replaces, or why not.
+    fn add_proof(&mut self, proof: Proof, window: &Window, cx: &mut Context<Self>) -> Result<(u32, Vec<u32>), String> {
+        let (task, file, error) = (proof.task, proof.file.clone(), self.error.clone());
+        // Before it is added: the oldest may go to make room.
+        let old: Vec<Proof> = self.model.evidence.of(task).cloned().collect();
+        let replaced = evidence::replaces(&old, &proof);
+        self.dispatch(Action::EvidenceAdd { proof: Box::new(proof) }, Origin::Socket, window, cx);
+        let Some(n) = self.model.evidence.of(task).find(|p| p.file == file).map(|p| p.n) else {
+            // Refused (its task gone meanwhile): its copy goes.
+            let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
+            let _ = std::fs::remove_file(dir.join(&file));
+            return Err("the evidence was not kept: its task is gone".into());
+        };
+        // Its index not written: kept for now, gone after a restart. Say so.
+        match self.error.as_ref().filter(|e| self.error != error && e.starts_with("evidence:")) {
+            Some(why) => Err(format!("{why}: kept until Taloplex quits, not saved")),
+            None => Ok((n, replaced)),
+        }
+    }
+
+    /// A piece a job's agent attached on its worker, all of it here: kept as one attached here is, and the worker
+    /// told. The newest of its subject again, name and bytes: that piece (its answer was lost on the way).
+    pub(crate) fn keep_sent(&mut self, sent: Sent, window: &Window, cx: &mut Context<Self>) {
+        let Sent { from, n, proof, mut file } = sent;
+        let dir = config::evidence_dir().map(|dir| dir.join(proof.task.to_string()));
+        let at = now_ms();
+        let old: Vec<Proof> = self.model.evidence.of(proof.task).cloned().collect();
+        let newest = evidence::replaces(&old, &proof).into_iter().max();
+        let newest = old.into_iter().find(|p| Some(p.n) == newest && p.name == proof.name && p.tree.is_none());
+        let (kind, kept) = (proof.kind, copy_name(&proof.name, at));
+        let work = cx.background_executor().spawn(async move {
+            let dir = dir.ok_or("no folder to keep evidence in")?;
+            copy(&mut file, &dir, &kept).map_err(|err| format!("it could not be written: {err}"))?;
+            if newest.is_some_and(|p| identical(&dir.join(p.file), &dir.join(&kept))) {
+                let _ = std::fs::remove_file(dir.join(&kept));
+                return Ok(None);
+            }
+            let verdict = (kind == Kind::Tests).then(|| verdict_of(&dir.join(&kept))).flatten();
+            Ok::<_, String>(Some((kept, verdict)))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let made = work.await;
+            this.update_in(cx, |this, window, cx| {
+                let added = made.and_then(|made| match made {
+                    Some((file, verdict)) => this.add_proof(Proof { file, verdict, at, ..proof }, window, cx).map(drop),
+                    None => Ok(()),
+                });
+                this.workers.proofs.kept(&from);
+                let (worker, job) = from;
+                this.send_to(worker, vec![ToWorker::EvidenceKept { job, n, why: added.err() }]);
+            })
         })
         .detach();
     }
@@ -333,7 +373,8 @@ fn verdict_in(tail: &str) -> Option<evidence::Verdict> {
     let summary = |l: &&str| l.contains("Summary [") && (l.contains(" test run:") || l.contains(" tests run:"));
     if let Some(line) = plain.lines().rev().find(summary) {
         let passed = count(line, "passed")?;
-        let failed = ["failed", "timed out", "exec failed"].iter().filter_map(|w| count(line, w)).sum();
+        let mut failed = ["failed", "timed out", "exec failed"].iter().filter_map(|w| count(line, w));
+        let failed = failed.try_fold(0u32, |sum, n| sum.checked_add(n))?;
         return Some(evidence::Verdict { passed, failed });
     }
     // cargo's, each binary's, added up; a line cut short or not cargo's says nothing.
@@ -382,16 +423,20 @@ fn attach(path: &str, checkout: Option<&Path>, home: Option<&Path>, dir: &Path, 
         return Err(too_big());
     }
     let name = path.rsplit('/').next().unwrap_or_default().to_string();
-    let ext = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
-    // Unique in its folder: two attaches in one millisecond get two copies.
-    static SEQ: AtomicU32 = AtomicU32::new(0);
-    let file = format!("{at}-{}.{ext}", SEQ.fetch_add(1, Ordering::Relaxed));
+    let file = copy_name(&name, at);
     // A file still growing (a log being written) stops at the cap, refused.
     let copied = copy(&mut opened.take(evidence::MAX_BYTES + 1), dir, &file);
     match copied.map_err(|err| format!("evidence: could not copy {path}: {err}"))? {
         n if n > evidence::MAX_BYTES => Err(too_big()),
         _ => Ok(Copied { name, file, commit: None, dirty: false, tree: None, verdict: None }),
     }
+}
+
+/// What `name`'s copy is called, unique in its folder: two attaches in one millisecond get two.
+fn copy_name(name: &str, at: u64) -> String {
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+    format!("{at}-{}.{ext}", SEQ.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Piece `n` of task `task` as an attach replies it: its row and where it landed on the shelf,
@@ -556,6 +601,8 @@ mod tests {
         assert_eq!(super::verdict_in(one), Some(Verdict { passed: 0, failed: 1 }));
         let hung = "     Summary [  9.0s] 3 tests run: 1 passed, 1 timed out, 1 exec failed, 0 skipped\n";
         assert_eq!(super::verdict_in(hung), Some(Verdict { passed: 1, failed: 2 }));
+        let absurd = "     Summary [  9.0s] 3 tests run: 1 passed, 1 timed out, 4294967295 failed, 0 skipped\n";
+        assert_eq!(super::verdict_in(absurd), None, "never wrapped to none failed");
         let colour = "     Summary [  1.0s] 2 tests run: \x1b[32m1\x1b[0m passed, \x1b[31m1\x1b[0m failed\n";
         assert_eq!(super::verdict_in(colour), Some(Verdict { passed: 1, failed: 1 }));
         assert_eq!(super::verdict_in("test result: FAILED. 12 passed;\n"), None, "cut short");

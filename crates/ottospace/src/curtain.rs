@@ -101,8 +101,9 @@ pub struct Answers {
     told_lost: Option<Instant>,
     /// Times brought back in front (`counts.curtain_fronts`); a test run brings none.
     pub fronts: u64,
-    /// What the windows last drew: the counts and prompt, which has them, the blur, and the rest.
-    drawn: Option<(String, bool, Vec<bool>, bool, Shows)>,
+    /// What the windows last drew: the counts and prompt, which has them, the blur, the rest, and whether what
+    /// is behind draws on (`Model::keeps_behind`).
+    drawn: Option<(String, bool, Vec<bool>, bool, Shows, bool)>,
     /// What the window's own curtain last drew besides the counts and prompt.
     shown: Option<Shows>,
     /// The windows last wanted over the displays: a lift fades them.
@@ -328,7 +329,8 @@ impl Workspace {
         let curtain = self.model.curtain.filter(|_| !want.is_empty());
         let drawn = curtain.map(|c| {
             let prompts = want.iter().map(|cover| cover.prompt).collect();
-            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), self.curtain_shows(&c))
+            let (shows, behind) = (self.curtain_shows(&c), self.model.keeps_behind());
+            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), shows, behind)
         });
         let redraw = drawn != self.curtain.drawn;
         self.curtain.drawn = drawn;
@@ -374,7 +376,8 @@ impl Workspace {
         };
         // Fading in as drawn: the whole window, its blur too.
         let veil = face::veil(curtain.since, now_ms(), crate::dial::calm());
-        cover_alpha(window, veil, false);
+        let most = if self.model.keeps_behind() { ottospace_mac::window::LETS_BEHIND_DRAW as f32 } else { 1. };
+        cover_alpha(window, veil.min(most), false);
         let moved =
             cx.listener(move |ws, e: &gpui::MouseMoveEvent, window, cx| ws.curtain_moved(Some(at), e, window, cx));
         let base = div().size_full().on_any_mouse_down(cx.listener(stirred)).on_mouse_move(moved);
@@ -570,15 +573,20 @@ impl Workspace {
                     serde_json::json!({ "name": name, "working": city.count.working, "waiting": city.count.waiting, "needs_you": city.count.needs_you,
                         "typed": turn.typed, "dark": turn.dark })
                 });
-                let look = rules::board::look(c.listed, c.turn.since, now_ms(), crate::dial::calm());
+                let machines = &self.curtain.board.machines;
+                let two = !machines.is_empty();
+                let look = rules::board::look(c.listed, c.turn.since, now_ms(), two, crate::dial::calm());
                 let row = |row: &rules::board::Row| {
                     let name = row.dir.as_ref().and_then(|dir| self.curtain.names.get(dir));
                     serde_json::json!({ "name": name, "working": row.count.working, "waiting": row.count.waiting, "needs_you": row.count.needs_you, "here": row.here })
                 };
                 let listed = &self.curtain.board.rows;
                 let rows: Vec<_> = listed.iter().map(row).collect();
-                let shown = look.rows.min(rules::board::page(listed).len());
-                let board = (!rows.is_empty()).then(|| serde_json::json!({ "typed": look.typed, "typing": look.rows == 0, "in": shown, "cursor": look.cursor, "rows": rows }));
+                let fit = rules::board::fit(listed.len(), machines.len());
+                let shown = look.rows.min(rules::board::page(listed, fit.0).len());
+                let machine = |m: &rules::board::Machine| serde_json::json!({ "name": m.name, "away": m.away, "cpu": m.cpu, "memory": m.memory, "load": crate::status_bar::heats(&m.cores), "agents": m.agents });
+                let machines = two.then(|| serde_json::json!({ "typed": look.machines_typed, "typing": look.machines_typed > 0 && look.machines == 0, "in": look.machines.min(fit.1), "rows": machines.iter().map(machine).collect::<Vec<_>>() }));
+                let board = (!rows.is_empty()).then(|| serde_json::json!({ "typed": look.typed, "typing": look.rows == 0, "in": shown, "cursor": look.cursor, "rows": rows, "machines": machines }));
                 serde_json::json!({ "board": board, "note": shows.note, "low_battery": shows.low, "drift": [shows.drift.0, shows.drift.1], "city": city })
             }
             None => serde_json::Value::Null,

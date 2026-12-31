@@ -21,6 +21,8 @@ thread_local! {
 /// The menu's width, and an item's height, in points.
 const WIDTH: f32 = 150.;
 const ITEM: f32 = 31.;
+/// What a line under an item's label adds to it.
+const SAYS: f32 = 14.;
 /// An item's room beside its label: its padding and the list's, both sides, and its border.
 const PAD: f32 = 28.;
 /// The status bar's height: the menu stays above it.
@@ -53,6 +55,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Start(_, pick) => Some(format!("talk:{}", pick.control())),
         MenuOf::Permission(_) => Some("talk:talk-mode".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
+        MenuOf::HeadPriority(_) => Some("talk:talk-priority".into()),
         MenuOf::Task(_) | MenuOf::HeadProject(_) => Some("talk:talk-more".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
@@ -95,6 +98,10 @@ impl Workspace {
             MenuOf::Host(id) => {
                 let at = self.model.host_rows().iter().position(|h| h == id)?;
                 return Some(format!("host-more:{at}"));
+            }
+            MenuOf::Access(id, runner) => {
+                let at = self.model.workers.iter().position(|w| w.host.as_ref() == Some(id))?;
+                return Some(format!("host-access:{}", crate::machines::agent_nth(at, *runner)));
             }
             MenuOf::Row(ListRow::Applet(id)) => {
                 let at = self.model.applets.listed.iter().position(|app| app.id == *id)?;
@@ -238,15 +245,15 @@ impl Workspace {
                 let routine = self.model.row_menu().and_then(|(menu, items)| {
                     match (&menu.row, items.get(index.or(menu.selected)?)) {
                         (MenuOf::Row(ListRow::Routine(name)), Some(Item::RoutineFile)) => {
-                            crate::routines::view(name, false)
+                            crate::routines::view(name, ottospace_core::viewer::RoutineTab::File)
                         }
                         (MenuOf::Row(ListRow::RoutineRun(task)), Some(Item::Discuss)) => {
                             crate::routines::discuss(&self.model, *task)
                         }
                         (MenuOf::Row(ListRow::Applet(id)), Some(Item::Discuss)) => self.applet_discuss(id),
                         // The user's alone: it is the app's words.
-                        (MenuOf::Row(ListRow::Applet(id)), Some(Item::AppletErrors)) if self.input == Origin::User => {
-                            self.applet_errors(id)
+                        (of, Some(Item::AppletErrors)) if self.input == Origin::User => {
+                            self.model.menu_applet(of).and_then(|id| self.applet_errors(id))
                         }
                         _ => None,
                     }
@@ -254,6 +261,9 @@ impl Workspace {
                 // A machine's New task…, as its button.
                 if self.input == Origin::User && matches!(stood, Some(Action::MachineNewTask { .. })) {
                     self.read_for_box(cx);
+                }
+                if matches!(stood, Some(Action::ReviewOpen { .. })) {
+                    self.review_opens(window, cx);
                 }
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
                 if let Some(act) = routine {
@@ -366,6 +376,14 @@ impl Workspace {
         let labels: Vec<String> =
             items.iter().map(|item| self.model.menu_label(*item).replace(char::is_control, " ")).collect();
         let longest = labels.iter().map(|text| status_bar::width_at(window, text, rems(0.875))).fold(0., f32::max);
+        // An agent's levels: what each means, under it.
+        let says = |item: Item| match (&menu.row, item) {
+            (MenuOf::Access(_, runner), Item::Level(to)) => Some(to.says(*runner)),
+            _ => None,
+        };
+        let under = items.iter().filter_map(|item| says(*item));
+        let longest = under.map(|text| status_bar::width_at(window, text, rems(0.75))).fold(longest, f32::max);
+        let tall = if matches!(menu.row, MenuOf::Access(..)) { ITEM + SAYS } else { ITEM };
         // ‹'s list: a dot and its gap before each name.
         let longest = longest + if menu.row == MenuOf::Back { 16. } else { 0. };
         let room = f32::from(view.width) - 8.;
@@ -385,7 +403,7 @@ impl Workspace {
         let (width, cut) = (WIDTH.max(longest + PAD).min(room), longest + PAD > room);
         let left = dots.x.min(f32::from(view.width) - width - 4.).max(4.);
         // Taller than the window: as tall as it, its items scrolling (a long list of agents).
-        let full = items.len() as f32 * ITEM + 10.;
+        let full = items.len() as f32 * tall + 10.;
         let height = full.min(f32::from(view.height) - 8.);
         let under = dots.y + dots.h + 2.;
         let top = if under + height > f32::from(view.height) - FOOT { (dots.y - height - 2.).max(4.) } else { under };
@@ -440,7 +458,7 @@ impl Workspace {
             div()
                 .id(("row-menu", index))
                 .relative()
-                .min_h(px(ITEM))
+                .min_h(px(tall))
                 .px_2()
                 .flex()
                 .flex_col()
@@ -454,6 +472,10 @@ impl Workspace {
                 .when(icon.is_some(), |d| d.flex_row().items_center().justify_start().gap_2())
                 .children(icon)
                 .child(div().whitespace_nowrap().when(cut, |d| d.overflow_hidden().text_ellipsis()).child(label))
+                .children(
+                    says(items[index])
+                        .map(|text| div().whitespace_nowrap().text_xs().text_color(rgb(theme::MUTED)).child(text)),
+                )
                 .when_some(why.map(gpui::SharedString::from), |d, why| {
                     d.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(why.clone()))))
                 })
@@ -570,12 +592,14 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::CityLayer(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
+                | ottospace_core::row_menu::Item::RunSlower
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::MoveTo(_)
                 | ottospace_core::row_menu::Item::StartOn(_)
                 | ottospace_core::row_menu::Item::DesktopApp(_)
                 | ottospace_core::row_menu::Item::Grant(_)
+                | ottospace_core::row_menu::Item::Level(_)
                 | ottospace_core::row_menu::Item::Front(_) => self.model.menu_label(*item),
                 item => item.label().into(),
             };

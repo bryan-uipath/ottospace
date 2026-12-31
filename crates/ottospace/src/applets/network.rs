@@ -216,7 +216,7 @@ fn sent(
     // `-q` first: no `.curlrc` of the user's applies.
     curl.args(["-q", "--config", "-"]);
     let time = Duration::from_secs(fetch::MAX_SECS + 2);
-    let said = crate::child::run_fed(curl, Some(config), time, fetch::MAX_ANSWER + 1, &|| stop.load(SeqCst))
+    let said = crate::child::run_fed(curl, Some(config), time, fetch::MAX_ANSWER + 1, &|| stop.load(SeqCst), false)
         .map_err(|_| Refused::Unavailable)?;
     // Over the cap by what was read, or by what curl was told of it (63).
     if said.out.len() as u64 > fetch::MAX_ANSWER || said.code == Some(63) {
@@ -242,7 +242,8 @@ fn by_gh(asked: Asked, stop: &AtomicBool) -> Result<Answer, Refused> {
     let stop = || stop.load(SeqCst);
     // Over by the headers too: a few KB.
     let most = fetch::MAX_ANSWER + (64 << 10);
-    let said = crate::child::run_fed(command, asked.body, time, most, &stop).map_err(|_| Refused::Unavailable)?;
+    let said =
+        crate::child::run_fed(command, asked.body, time, most, &stop, false).map_err(|_| Refused::Unavailable)?;
     // gh fails on a 404, and on GraphQL's own errors: an answer all the same.
     let (status, body) = gh::answered(&said.out).ok_or(Refused::Unavailable)?;
     if body.len() as u64 > fetch::MAX_ANSWER || said.out.len() as u64 >= most {
@@ -364,21 +365,35 @@ impl Workspace {
         }
     }
 
-    /// A button of `pane`'s card, clicked or by its sneak label (`applet-<name>:<pane>`).
-    pub(crate) fn click_applet_card(&mut self, name: &str, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
+    /// A button of `pane`'s card (`applet-<name>:<pane>`), clicked: it has no sneak label (`sneak::permission`).
+    fn click_applet_card(&mut self, name: &str, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
         let first = |card: &&applets::grants::Card| card.pane == pane;
         let card = self.model.applets.cards.iter().find(first);
         let Some((n, card)) = card.and_then(|card| Some((*card.calls.first()?, card.clone()))) else { return };
         let seen = self.applets.network.seen.borrow().get(&(pane, n)).copied();
         if seen.is_some_and(|since| since.elapsed() >= ARMED) {
-            self.dispatch(Action::AppletAnswer { pane, n, allowed: name == "allow" }, self.input, window, cx);
+            // × is no answer: neither yes nor no.
+            let (allowed, did) = match name {
+                "allow" => (Some(true), Did::Allowed),
+                "block" => (Some(false), Did::Refused),
+                _ => (None, Did::Later),
+            };
+            self.dispatch(Action::AppletAnswer { pane, n, allowed }, self.input, window, cx);
             // Only the user's is taken: the card is then gone.
             if !self.model.applets.cards.iter().any(|card| card.calls.first() == Some(&n)) {
-                let did = if name == "allow" { Did::Allowed } else { Did::Refused };
                 let said = Said::Permission { host: card.line.host.clone(), line: Some(card.line), did };
                 self.applet_said(&self.applet_who(&card.app, Some(pane)), &said);
             }
             cx.notify();
+        }
+    }
+
+    /// The user's press in `pane`'s page, before the page hears it: an app may ask again for what they put off.
+    pub(crate) fn applet_pressed(&mut self, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
+        // While a picture is annotated the page gets no press (`web_body`).
+        let heard = self.input == Origin::User && self.model.annotated().is_none();
+        if heard && self.model.applets.put_off(pane) {
+            self.dispatch(Action::AppletClicked { pane }, self.input, window, cx);
         }
     }
 
@@ -390,19 +405,23 @@ impl Workspace {
         let mut seen = self.applets.network.seen.borrow_mut();
         seen.retain(|(of, n), _| cards.iter().any(|card| card.pane == *of && card.calls.first() == Some(n)));
         seen.entry((pane, n)).or_insert_with(Instant::now);
-        let button = |name: &'static str, look: ui::Button| {
-            ui::dialog::action(("applet-card", usize::from(name == "allow")), look, &[], ui::State::Rest)
-                .child(self.controls.mark(format!("applet-{name}:{pane}")))
-                .on_click(cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                    this.click_applet_card(name, pane, window, cx);
-                }))
-                .into_any_element()
+        let mark = |name: &str| self.controls.mark(format!("applet-{name}:{pane}"));
+        let click = |name: &'static str| {
+            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                this.click_applet_card(name, pane, window, cx);
+            })
         };
-        let (no, yes) = (ui::Button::Secondary("Don't allow".into()), ui::Button::Primary("Allow".into()));
-        let actions = ui::dialog::actions(None, None, vec![button("deny", no), button("allow", yes)]);
+        let button = |id: &'static str, name: &'static str, look: ui::Button| {
+            let action = ui::dialog::action(id, look, &[], ui::State::Rest);
+            action.child(mark(name)).on_click(click(name)).into_any_element()
+        };
+        let close = ui::dialog::close("applet-later", ui::State::Rest).child(mark("later")).on_click(click("later"));
+        let block = button("applet-block", "block", ui::Button::Secondary("Block".into()));
+        let allow = button("applet-allow", "allow", ui::Button::Primary("Allow".into()));
+        let actions = ui::dialog::actions(None, None, vec![block, allow]);
         let title = card.title(self.model.applets.name(&card.app));
         let words = card.consequence();
-        let card = ui::dialog::frame(ui::dialog::QUESTION, title, Some(words.into()), div(), None, actions);
+        let card = ui::dialog::frame(ui::dialog::QUESTION, title, Some(words.into()), close, None, actions);
         let place = div().absolute().top_0().left_0().w_full().p(px(theme::SPACE_2)).flex();
         Some(place.child(card.max_w_full().occlude()))
     }

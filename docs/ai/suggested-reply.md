@@ -29,7 +29,8 @@ likely answer. It fills nothing by itself: you take it, edit it, send it.
   draft untrusted (`Chat::untrusted`, as btw's "Use as my answer"): out of the state until emptied.
 - **Stale is gone.** Shown only for the brief of the reply that needs you now (`brief`), while the
   shown composer is empty and free (no card, Deny's message, btw or editor). A new turn, a sent
-  message or anything typed hides it; emptying the composer shows it again.
+  message, anything typed or an answer of yours in the queue hides it; emptying the composer (or
+  taking the answer out of the queue) shows it again.
 - **The core decides** which key takes it (`Model::suggestion_key`: ⇥ for a reply, ⌥1–3 for
   choices) and what goes in; the shell draws ghost and chips and sends the key or click.
 
@@ -37,6 +38,7 @@ likely answer. It fills nothing by itself: you take it, edit it, send it.
 
 - Core: parse and clean (`summary`); ⇥ and ⌥n only while shown; a client's take refused; never
   sent; stale on a new reply; not without both flags (`model/names.rs`). Property: a maker for
-  each take, `check_briefs` (a suggestion only over an empty draft, a recommended choice it has).
+  each take, `check_briefs` (a suggestion only over an empty draft with no answer queued, a
+  recommended choice it has).
 - e2e: `a_briefs_suggested_reply_is_taken_into_the_composer_by_the_users_tab_or_option_digit`, the
   `OTTOSPACE_TASK_SUMMARY` stand-in answering the extended JSON with both flags on.
