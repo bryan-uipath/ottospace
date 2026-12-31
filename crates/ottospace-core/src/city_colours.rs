@@ -150,10 +150,11 @@ pub fn tints(atlas: &Atlas, blocks: &[Block], rule: &FolderColours) -> Vec<Optio
 
 /// As `tints`, each building by its heat, one with none too: in place of its folder's colour and its commits'.
 pub fn heated(atlas: &Atlas, blocks: &[Block], heat: &Heat) -> Vec<Option<(u32, u32)>> {
+    let most = heat.hottest(atlas).map_or(1., |(_, share)| share);
     let colour = |b: &Block| {
         let place = atlas.places.get(b.place.filter(|_| b.kind == Kind::Building)?)?;
-        let warm = heat.files.get(place.id.trim_end_matches('/'));
-        let top = crate::strata::heat(warm.map_or(0., |warm| warm.share));
+        let share = heat.of(&place.id).map_or(0., |warm| warm.share / most);
+        let top = crate::strata::heat(share as f32);
         Some((top, crate::palette::dim(top, 0xffffff)))
     };
     blocks.iter().map(colour).collect()
@@ -195,9 +196,11 @@ mod tests {
     fn heat_colours_each_building_by_its_share_one_with_none_slate() {
         let plan = atlas(&repo(&[("a/hot.rs".into(), 10), ("a/warm.rs".into(), 10), ("b.rs".into(), 10)]));
         let warm = |share| crate::model::own_layers::Warm { share, ..Default::default() };
-        let files = [("a/hot.rs".to_string(), warm(1.)), ("a/warm.rs".to_string(), warm(0.25))].into();
+        let files =
+            [("a/hot.rs".to_string(), warm(2.)), ("a/warm.rs".to_string(), warm(0.5)), ("gone.rs".into(), warm(1e20))]
+                .into();
         let blocks = scene(&plan, &[], 1., &View::default()).blocks;
-        let tints = heated(&plan, &blocks, &Heat { files, hottest: None });
+        let tints = heated(&plan, &blocks, &Heat { files });
         let of = |id: &str| {
             let at = blocks.iter().position(|b| b.place == plan.index(id)).unwrap();
             tints[at].map(|(top, _)| top)

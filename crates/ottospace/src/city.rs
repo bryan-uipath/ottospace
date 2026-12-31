@@ -5937,8 +5937,7 @@ fn beacon(
         }
     }
     // Its hottest, in its layer's words.
-    let path = place.id.trim_end_matches('/');
-    if let Some(warm) = made.key.heat.as_ref().filter(|_| !folder).and_then(|heat| heat.0.files.get(path)) {
+    if let Some(warm) = made.key.heat.as_ref().filter(|_| !folder).and_then(|heat| heat.0.of(&place.id)) {
         text.push_str(&format!(" · {}", warm.said));
     }
     let line = loop {

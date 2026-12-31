@@ -2729,7 +2729,7 @@ a `value` (the largest is the largest dot, and the five largest are named), a `t
 (⌘: in your browser), else the file at its line. Pins close together are one dot, their values added; a click on it lists them.
 
 A layer may give `heat` in place of `pins`: each a `path`, a `value` from 0, and if you like a `line` and a `title`, at most 20,000. Those of one file add up, and its
-building goes from slate through violet to coral as it nears the hottest file's; pointed at, it names its own hottest. Heat takes the place of Commit colours, Hot spots
+building goes from slate through violet to coral as it nears the hottest file's in the city; pointed at, it names its own hottest. Heat takes the place of Commit colours, Hot spots
 and Fixes in that city, until you pick one of them there. For example, where the time went in a CPU profile (`node --cpu-prof`, or a trace saved in Chrome), each
 sample charged to your own function nearest the top of its stack, so a library's time is its caller's. Run Choose a trace from the palette, then pick Trace:
 

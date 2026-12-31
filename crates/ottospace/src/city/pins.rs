@@ -44,6 +44,7 @@ struct Layer {
 struct Found {
     places: Vec<Option<usize>>,
     missing: usize,
+    hottest: Option<String>,
 }
 
 /// A checkout's layers to draw, and each pin's place in the plan they were found in.
@@ -78,17 +79,23 @@ impl Pins {
                 // By the plan's files, not a search for each of up to 20,000.
                 Some(heat) => {
                     let files = plan.places.iter().filter(|place| !place.group);
-                    let there = files.filter(|place| heat.files.contains_key(place.id.trim_end_matches('/'))).count();
-                    Found { missing: heat.files.len().saturating_sub(there), ..Found::default() }
+                    let there = files.filter(|place| heat.of(&place.id).is_some()).count();
+                    let hottest = heat.hottest(plan).map(|(path, _)| path.to_string());
+                    Found { missing: heat.files.len().saturating_sub(there), hottest, ..Found::default() }
                 }
                 None => {
                     let places: Vec<_> = layer.pins.iter().map(|pin| file_at(plan, &pin.path)).collect();
-                    Found { missing: places.iter().filter(|place| place.is_none()).count(), places }
+                    Found { missing: places.iter().filter(|place| place.is_none()).count(), places, hottest: None }
                 }
             };
             *kept = (now, Rc::new(self.layers.iter().map(of).collect()));
         }
         kept.1.clone()
+    }
+
+    fn hottest(&self, id: u16, plan: &Arc<Atlas>) -> Option<String> {
+        let at = self.layers.iter().position(|layer| layer.id == id)?;
+        self.places(plan)[at].hottest.clone()
     }
 
     /// How many of the layer `id`'s pins, or files with heat, are not in the city.
@@ -367,7 +374,7 @@ impl Workspace {
                 let clock = calendar::clock(read, self.model.zone.at(read));
                 let what = if heat.is_some() { "file" } else { "pin" };
                 tip.push(format!("{count} {what}{}{out} · read at {clock}", if count == 1 { "" } else { "s" }));
-                tip.extend(heat.and_then(|heat| heat.hottest.as_ref()).map(|path| format!("Hottest: {path}")));
+                tip.extend(pins.hottest(id, plan).map(|path| format!("Hottest: {path}")));
             }
             if on.reading {
                 tip.push("Reading…".into());
