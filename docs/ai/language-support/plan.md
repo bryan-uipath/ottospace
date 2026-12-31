@@ -165,7 +165,8 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | A4f | **Snippets**: what TypeScript 7 sends with `snippetSupport` and its settings answered (`workspace/configuration`: `suggest.classMemberSnippets`, `suggest.objectLiteralMethodSnippets`, `preferences.jsxAttributeCompletionStyle`): a class's or an object's methods, a `switch`'s cases, a JSX attribute's value. TypeScript 7.0 sends the last two alone. ⇥ ⇧⇥ go between its places, each marked, until the last, Esc, or the caret is elsewhere; what a method's types import is added with it, one undo. Left out: one number's places filled in together, variables. Built | core tests; real TypeScript 7.0 and 7.1; e2e |
 | A5 | **Document highlights**: the word's other places in its file, once the caret has rested on it for 150 ms, in files and diffs. Asked only of a server that is ready: it starts none and shows no card. One place alone is not lit | e2e; no frames at rest |
 | A6 | **Code lenses**, in the insets comments use, off until turned on: they add rows | e2e; layout still while they load |
-| A7 | Errors in the gutter; references; rename; signature help. One PR each | e2e |
+| A7a | **Errors and warnings** underlined in the files on show, diffs too: pulled (`textDocument/diagnostic`) once a text has rested for 400 ms, and again when another open file changes or the server says files on disk did (`workspace/diagnostic/refresh`; it watches them itself). F8, `]d`; the status bar's count | e2e; no frames at rest |
+| A7b | References; rename; signature help. One PR each | e2e |
 
 A lens is often a command the *extension* carries out, not the server (rust-analyzer's Run). A6 does the few we know
 (show references, run in a terminal) and hides the rest until C.

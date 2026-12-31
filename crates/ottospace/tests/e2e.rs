@@ -34534,11 +34534,13 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
         "TypeScript"
     );
     // Written since: the next is of the text as it is now.
-    std::fs::write(repo.join("tides.ts"), "sail;\ntide;\nharbour;\ntide;\n").unwrap();
+    std::fs::write(repo.join("tides.ts"), "sail;\ntide;\nharbour;\ntide;\nconst tug: string = 1;\n").unwrap();
     until("the diff read again", &|s| {
         let id = s["state"]["focused"].to_string();
-        s["state"]["viewers"][&id]["read"]["rows"] == 5
+        s["state"]["viewers"][&id]["read"]["rows"] == 6
     });
+    // What is wrong on its last line, by itself.
+    until("its fault", &|s| s["language"]["problems"] == json!([[5, 6, 9, "error"]]));
     otto.user_key("g g K");
     says("const sail");
     // `tide`'s two uses, past the row removed between them.
@@ -34579,6 +34581,52 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     let at = rect(&gone()["viewers"][rail]["caret_rect"]);
     click_with(&otto, [at[0] + 2., at[1] + at[3] / 2.], &["cmd"], true);
     gone();
+}
+
+/// What a server finds wrong (`language`) is marked by itself, and again as the text is typed right; F8 and the status
+/// bar's count go to the next, its words beside it. A client's F8 goes nowhere.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn what_is_wrong_is_marked_and_gone_to() {
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/language-hover/bin/tsc");
+    let home = user_folder("problems", "{}");
+    std::fs::create_dir_all(home.join("harbour/.git")).unwrap();
+    let repo = home.join("harbour").canonicalize().unwrap();
+    let settings = json!({
+        "restore_layout": false,
+        "editor": {"language_servers": {"typescript": tsc}},
+        "language_repos": [repo],
+    });
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let file = repo.join("tides.ts");
+    std::fs::write(&file, "tug;\nconst tug: string = 1;\nconst ebb = 2;\n").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
+    let (otto, _) = editor_viewer_with("problems", &file, 3, &env);
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
+    };
+    let status = |s: &Value, text: &str| s["status_bar"]["language"]["text"] == text;
+    let marks = json!([[1, 6, 9, "error"], [2, 6, 9, "hint"]]);
+    // The server starts once the user is in the file.
+    otto.user_key("down up");
+    until("the marks", &|s| s["language"]["problems"] == marks && status(s, "TypeScript: 1 error"));
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "f8"}).to_string())["ok"], false, "a client's");
+    let said = |s: &Value| {
+        let words = s["language"]["wrong"][0].as_str().unwrap_or_default();
+        words.contains("not assignable") && rect_opt(&s["language"]["rect"]).is_some_and(|card| card[2] > 40.)
+    };
+    let there = |s: &Value| said(s) && view(s, 2)["cursor"] == 11;
+    otto.user_key("f8");
+    until("the error's words", &there);
+    otto.user_key("escape down down");
+    // From the terminal beside too.
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    otto.call(json!({"cmd": "focus", "pane": 2}));
+    otto.user_click(at(otto.control("status:language"), 0.5, 0.5));
+    until("them again", &there);
+    // Made right: `string` to `strings`, which the server takes.
+    otto.user_key("escape cmd-right left left left left left s");
+    until("the hint alone", &|s| s["language"]["problems"] == json!([[2, 6, 9, "hint"]]) && status(s, "TypeScript"));
 }
 
 /// A word's definition (`language`): ⌘-click and F12 go to it, in a file not open yet too, the caret on it and
@@ -41910,7 +41958,7 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     save("// three, broken\n");
     card("config_ts");
     let now = otto.call(json!({"cmd": "state"}))["config_ts"].clone();
-    assert_eq!(now, json!({"status": "on", "commands": 3, "reloads": true, "current": false}));
+    assert_eq!(now, json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": []}));
     let offer = otto.wait_for("the cards at rest", |o| {
         let toast = o.drawn()["toast"].clone();
         let card = toast["cards"].as_array()?.iter().find(|card| card["kind"] == "config_ts_reloaded")?.clone();
@@ -41920,6 +41968,80 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     is("on", 2);
     assert_eq!(std::fs::read_to_string(home.join("config.ts")).unwrap(), "// made up\n");
     assert_eq!(std::fs::read_to_string(home.join("config-on/undone.ts")).unwrap(), "// three, broken\n");
+}
+
+/// A section of `config.ts`: its button opens a list its `rows` give, read by bun while it is open. A heading folds, a
+/// click opens the row's file, a failure keeps the rows, and no word of it is in the state. A stand-in for bun.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_gives_a_section_whose_rows_open_files() {
+    let home = user_folder("config-ts-section", r#"{"restore_layout": false}"#);
+    let (bun, note, reads) = (home.join("bun"), home.join("note.md"), home.join("reads"));
+    std::fs::write(&note, "# A made-up note\n").unwrap();
+    let rows = json!({"rows": [{"title": "Madeup", "rows": [
+        {"title": "Under", "rows": [{"title": "Secret note", "open": note, "icon": "link", "tone": "dim"}]},
+    ]}, {"title": "Alone"}]});
+    std::fs::write(home.join("rows.json"), rows.to_string()).unwrap();
+    // `$3`: the title asked for; `$4`: `rows`, a section's.
+    let script = format!(
+        "#!/bin/sh\nhome='{home}'\n[ \"$4\" = rows ] && echo \"$3\" >> \"$home/reads\" && cp \"$home/rows.json\" said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"sections\":[{{\"title\":\"Secret list\",\"icon\":\"book\"}}]}}' > said.json && exit\n\
+         echo '{{\"commands\":[]}}' > said.json\n",
+        home = home.display()
+    );
+    std::fs::write(&bun, script).unwrap();
+    std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // On already, as the user's yes left it.
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), "// made up\n").unwrap();
+    }
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_BUN", bun.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("config-ts-section", &env);
+    let state = || {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state["config_ts"]["sections"][0].clone()
+    };
+    let kinds = |own: &Value| -> Vec<String> {
+        let rows = own["rows"].as_array().cloned().unwrap_or_default();
+        rows.iter().map(|row| row["kind"].as_str().unwrap_or_default().to_string()).collect()
+    };
+    otto.wait_for("the section", |_| state()["own"].is_u64().then_some(()));
+    assert!(!reads.exists(), "read while it is closed");
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    let all = ["heading", "name", "row", "row"];
+    let own = otto
+        .wait_for("its rows", |_| Some(state()).filter(|own| kinds(own) == all && own["rows"][2]["row"].is_array()));
+    assert_eq!((&own["built_in"], &own["failed"], &own["rows"][0]["count"]), (&json!(false), &json!(false), &json!(1)));
+    // Its heading folds and unfolds.
+    otto.user_click(at(otto.control("own-group:0"), 0.5, 0.5));
+    otto.wait_for("the fold", |_| (kinds(&state()) == ["heading", "row"]).then_some(()));
+    otto.user_click(at(otto.control("own-group:0"), 0.5, 0.5));
+    let own = otto.wait_for("the rows again", |_| {
+        Some(state()).filter(|own| kinds(own) == all && own["rows"][2]["row"].is_array())
+    });
+    // A failure is said, and the rows stay.
+    std::fs::write(home.join("rows.json"), json!({"error": "Secret trouble", "line": 1}).to_string()).unwrap();
+    // Closed and opened again, it is read at once.
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    let own_failed = otto.wait_for("a read that fails", |_| Some(state()).filter(|own| own["failed"] == true));
+    assert_eq!(
+        (kinds(&own_failed), std::fs::read_to_string(&reads).unwrap().lines().count() >= 2),
+        (kinds(&own), true)
+    );
+    // Drawn under the line that says why: aimed at anew.
+    let row = rect(&state()["rows"][2]["row"]);
+    otto.user_click(at(row, 0.3, 0.5));
+    otto.wait_for("the note's viewer", |o| {
+        let panes = o.drawn()["state"]["panes"].clone();
+        panes.as_array()?.iter().any(|pane| pane["kind"] == json!({"type": "file", "path": note})).then_some(())
+    });
 }
 
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
@@ -42617,9 +42739,16 @@ done
             (now["state"]["compose"] == "" && now["compose_applet"] == true).then_some(())
         });
     };
-    // With none yet, its one row is the +.
+    // With none yet, its one row is the +: a click, or ↵ on it in list mode.
     otto.user_click(at(otto.control("applets-empty:add"), 0.5, 0.5));
     otto.wait_for("the box, from the row", |_| (state()["compose_applet"] == true).then_some(()));
+    otto.user_key("escape");
+    if state()["mode"] != "list" {
+        otto.user_key("cmd-ctrl-e");
+    }
+    assert_eq!((&state()["mode"], &state()["state"]["list"]), (&json!("list"), &json!(0)));
+    otto.user_key("enter");
+    otto.wait_for("the box, by ↵", |_| (state()["compose_applet"] == true).then_some(()));
     otto.user_key("escape");
     opened();
     otto.user_key("escape");
@@ -42638,7 +42767,9 @@ done
         let rows = open["compose_picker"]["rows"].as_array().unwrap().clone();
         let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
         let at = names.iter().position(|name| name.starts_with(starts)).unwrap_or_else(|| panic!("{names:?}"));
-        (0..at).for_each(|_| drop(otto.user_key("down")));
+        let from = open["compose_picker"]["selected"].as_u64().unwrap() as usize;
+        let key = if at < from { "up" } else { "down" };
+        (0..at.abs_diff(from)).for_each(|_| drop(otto.user_key(key)));
         otto.user_key("enter");
         names[at].to_string()
     };
@@ -43892,7 +44023,7 @@ fn rig_result() -> String {
 }
 
 /// What a job's agent attaches on its worker is on its task's shelf here: the picture whole, more than one part
-/// of the link, a log's verdict; the same file again the piece it was; no page yet. Its calls are proof rows.
+/// of the link, a log's verdict; the same file again the piece it was; a page, which opens sealed. Its calls are proof rows.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_paired_workers_agent_attaches_evidence_kept_here() {
@@ -43917,7 +44048,7 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     turn.extend(attach("e1", "after.png", "screenshot", false));
     turn.extend(attach("e2", "test.log", "tests", false));
     turn.extend(attach("e3", "after.png", "screenshot", false));
-    turn.extend(attach("e4", "page.html", "html", true));
+    turn.extend(attach("e4", "page.html", "html", false));
     // Another folder's file of that name, then the first again: the newest shows, a third piece.
     turn.extend(attach("e5", "red/test.log", "tests", false));
     turn.extend(attach("e6", "test.log", "tests", false));
@@ -43937,7 +44068,18 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     std::fs::write(work.join("test.log"), "test result: ok. 12 passed; 0 failed\n").unwrap();
     std::fs::create_dir(work.join("red")).unwrap();
     std::fs::write(work.join("red/test.log"), "test result: FAILED. 11 passed; 1 failed\n").unwrap();
-    std::fs::write(work.join("page.html"), "<p>made-up</p>").unwrap();
+    // Tries each way out, saying how it was opened; all of it is a link.
+    let (port, seen) = dev_server();
+    let page = r#"<!doctype html><title>Made up</title><a href="OUT/link" style="position:fixed;inset:0">made-up</a>
+        <script>
+        const out = "OUT/" + location.protocol.slice(0, -1);
+        fetch(out + "-fetch", { mode: "no-cors" }).catch(() => {});
+        navigator.sendBeacon(out + "-beacon");
+        window.open(out + "-open");
+        new Image().src = out + "-image";
+        setTimeout(() => { location.href = out + "-left"; }, 500);
+    </script>"#;
+    std::fs::write(work.join("page.html"), page.replace("OUT", &format!("http://127.0.0.1:{port}"))).unwrap();
     git(&work, &["init", "-q"]);
     git(&work, &["add", "."]);
     git(&work, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base"]);
@@ -43947,27 +44089,57 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
             rig.stdin().lines().find(|l| l.contains(&format!(r#""request_id":"{id}""#))).map(str::to_string)
         })
     };
-    for id in ["e1", "e2", "e3", "e5", "e6"] {
+    for id in ["e1", "e2", "e3", "e4", "e5", "e6"] {
         assert!(answer(id).contains(r#""isError":false"#), "{id}: {}", answer(id));
     }
-    assert!(answer("e4").contains(r#""isError":true"#), "{}", answer("e4"));
     let listed = otto.call(json!({"cmd": "task_evidence", "id": 1}));
     let rows = listed["evidence"].as_array().unwrap();
     let names: Vec<_> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["after.png", "test.log", "test.log", "test.log"], "{listed}");
+    assert_eq!(names, ["after.png", "test.log", "page.html", "test.log", "test.log"], "{listed}");
     assert!(rows.iter().all(|r| r["status"] == "unknown"), "{listed}");
     assert_eq!(std::fs::read(rows[0]["path"].as_str().unwrap()).unwrap(), shot);
     assert_eq!((&rows[1]["verdict"]["passed"], &rows[1]["commit"]), (&json!(12), &Value::Null));
-    assert_eq!((&listed["shelf"]["see"], &listed["shelf"]["check"]), (&json!([1]), &json!(4)), "{listed}");
+    assert_eq!((&listed["shelf"]["see"], &listed["shelf"]["check"]), (&json!([1]), &json!(5)), "{listed}");
     // The newest call that attached each, a proof row of the piece here.
     let proofs = otto.wait_for("its proof rows", |_| {
         let chat = rig.chat();
         let entries = chat["transcript"]["entries"].as_array()?;
         let proofs: Vec<Value> =
             entries.iter().filter(|e| e["proof"].is_object()).map(|e| e["proof"]["n"].clone()).collect();
-        (proofs.len() == 4).then_some(proofs)
+        (proofs.len() == 5).then_some(proofs)
     });
-    assert_eq!(proofs, [json!(2), json!(1), json!(3), json!(4)]);
+    assert_eq!(proofs, [json!(2), json!(1), json!(3), json!(4), json!(5)]);
+    // Its page, opened by its path as an agent would: sealed, and a click on its link goes nowhere.
+    let kept = PathBuf::from(rows[2]["path"].as_str().unwrap());
+    otto.call(json!({"cmd": "open_file", "path": kept}));
+    let panes = |kind: &str| -> Vec<Value> {
+        let panes = otto.call(json!({"cmd": "state"}))["state"]["panes"].as_array().unwrap().clone();
+        panes.into_iter().filter(|p| p["kind"]["type"] == kind).collect()
+    };
+    let sealed = panes("page");
+    assert_eq!((sealed.len(), &sealed[0]["kind"]["page"]["source"]), (1, &json!("sealed")), "{sealed:?}");
+    assert!(panes("web").is_empty());
+    let place = otto.bounds(&[sealed[0]["id"].as_u64().unwrap()])[0];
+    std::thread::sleep(Duration::from_secs(2));
+    otto.user_click(at(place, 0.5, 0.7));
+    // Framed by a page of this Mac's own: not loaded there. A copy that is no machine's is, and gets out: what the
+    // sealed one was kept from.
+    let own = rig.wdir.join("own.html");
+    std::fs::copy(&kept, &own).unwrap();
+    let frame = |name: &str, of: &Path| {
+        let page = rig.wdir.join(name);
+        std::fs::write(&page, format!("<iframe src='file://{}'></iframe>", of.display())).unwrap();
+        otto.call(json!({"cmd": "open_file", "path": page}));
+    };
+    frame("frames-sealed.html", &kept);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(*seen.lock().unwrap(), Vec::<String>::new());
+    frame("frames-own.html", &own);
+    let asked = otto.wait_for("the page as a file reaches the server", |_| {
+        let seen = seen.lock().unwrap().clone();
+        seen.iter().any(|path| path.starts_with("/file-")).then_some(seen)
+    });
+    assert!(asked.iter().all(|path| !path.starts_with("/ottospace") && path != "/link"), "{asked:?}");
 }
 
 /// A task tagged `%atlas` runs on that paired worker (the real `ottospace-worker` over loopback,

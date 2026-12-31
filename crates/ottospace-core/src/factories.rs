@@ -404,7 +404,8 @@ impl Factories {
             factory.problems.iter_mut().for_each(|problem| *problem = clean(problem));
         }
         listed.sort_by_key(|f| {
-            (f.group().is_none(), f.group().map(str::to_string), f.name.to_lowercase(), f.file.clone())
+            let group = f.group().map(crate::repos::by_name);
+            (group.is_none(), group, f.name.to_lowercase(), f.file.clone())
         });
         (self.on, self.listed) = (on, listed);
     }
@@ -652,6 +653,15 @@ mod tests {
                 ("ready-to-land · you release".into(), None),
             ]
         );
+    }
+
+    #[test]
+    fn repositories_are_in_the_order_of_their_names_as_routines_are() {
+        let of = |repo: &str| Factory { repo: Some(repo.into()), own: true, name: "x".into(), ..Factory::default() };
+        let mut factories = Factories::default();
+        factories.set(true, vec![of("/a/Web"), of("/z/api"), Factory::default()]);
+        let groups: Vec<_> = factories.listed.iter().map(Factory::group).collect();
+        assert_eq!(groups, [Some("/z/api"), Some("/a/Web"), None]);
     }
 
     #[test]

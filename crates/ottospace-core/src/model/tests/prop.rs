@@ -1727,7 +1727,7 @@ const MAKERS: &[Make] = &[
     |g| Action::Enter { pane: g.pane() },
     |_| Action::Leave,
     |g| {
-        let section = g.rng.pick(&[Section::Tasks, Section::Repos, Section::Marks]);
+        let section = g.rng.pick(&[Section::Tasks, Section::Repos, Section::Marks, Section::Own(0), Section::Own(1)]);
         Action::ToggleSection { section }
     },
     |_| Action::CloseSidebar,
@@ -3972,16 +3972,31 @@ const MAKERS: &[Make] = &[
     },
     |g| g.desktop_windows(),
     |g| {
-        use crate::model::config_ts::{Own, Step};
+        use crate::model::config_ts::{Own, Registered, Step};
+        use crate::model::own_sections::{Icon, OwnSection, Row};
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
         };
+        let registered = |g: &mut Gen| {
+            let title = g.name(&["Mine", "Skills"]).to_string();
+            let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
+            Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] } }
+        };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(13) {
+        Action::ConfigTs(match g.rng.below(17) {
+            13 | 14 => Step::SectionRead,
+            15 => {
+                let row =
+                    |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
+                let under = vec![row(g, None), row(g, None)];
+                let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };
+                Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, said }
+            }
+            16 => Step::Open { title: g.text(), path: "/s/a.md".into() },
             9 => Step::ThisVersion,
             10 => Step::Undo,
-            11 => Step::Tried { hash: hash(g), said: Ok(vec![own(g)]), taken: vec![] },
+            11 => Step::Tried { hash: hash(g), said: Ok(registered(g)), taken: vec![] },
             12 => Step::Tried { hash: hash(g), said: Err(g.text()), taken: vec![] },
             8 => {
                 let known = g.m.config_ts_keys();
@@ -3991,10 +4006,10 @@ const MAKERS: &[Make] = &[
                 };
                 Step::Key { title, built_in }
             }
-            7 => Step::BuiltIn { said: Ok(vec![own(g)]) },
+            7 => Step::BuiltIn { said: Ok(registered(g)) },
             0 | 1 => Step::Toggle,
             2 => Step::Ran { hash: hash(g), said: Err(g.text()), taken: vec![] },
-            3 => Step::Ran { hash: hash(g), said: Ok(vec![own(g)]), taken: vec![("cmd-ctrl-t".into(), g.text())] },
+            3 => Step::Ran { hash: hash(g), said: Ok(registered(g)), taken: vec![("cmd-ctrl-t".into(), g.text())] },
             4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => {
                 let (file, on) = (g.rng.coin().then(|| hash(g)), g.rng.coin().then(|| hash(g)));
@@ -4005,11 +4020,20 @@ const MAKERS: &[Make] = &[
     |g| {
         use crate::model::completion::Offer;
         use crate::model::language::{Doing, Edit, Place, Spot, Step, Use};
+        use crate::model::problems::{Fault, Level};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(21) {
+        Action::Language(match g.rng.below(25) {
+            21 => Step::Problem { delta: g.rng.below(5) as i32 - 2 },
+            22 => Step::Again { repo },
+            23 | 24 => {
+                let mut place = || [g.rng.below(6), g.rng.below(9)];
+                let fault = |from, to, level| Fault { from, to, level, text: "wrong".into() };
+                let faults = vec![fault(place(), place(), Level::Error), fault(place(), place(), Level::Hint)];
+                Step::Faults { ask, faults: Ok(faults), utf16: g.rng.coin() }
+            }
             0 | 1 => Step::Hover,
             20 => Step::Stop { back: g.rng.coin() },
             15 => Step::Start,
@@ -4250,6 +4274,7 @@ const MAKERS: &[Make] = &[
         };
         let some = |g: &mut Gen| (0..g.rng.below(5)).map(|_| project(g)).collect();
         Action::SetProjects {
+            unread: false,
             on: g.rng.coin(),
             listed: some(g),
             areas: some(g),
@@ -4417,9 +4442,10 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
-        page: match g.rng.below(3) {
+        page: match g.rng.below(4) {
             0 => crate::model::web::Page::Report { task: g.task() },
             1 => crate::model::web::Page::Desktop { host: g.host_id() },
+            2 => crate::model::web::Page::Sealed { path: "/w/1-0.sealed.html".into() },
             _ => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
         },
     },
@@ -5799,6 +5825,7 @@ fn check(m: &Model) -> Result<(), String> {
     }
     // A language server runs only where the user turned it on, two at most.
     let wanted = m.language_wanted();
+    ensure!(m.problems_fit(), "a mark is past its file's text, or within a character");
     ensure!(wanted.len() <= 2 && wanted.iter().all(|w| m.language_on(&w.repo)), "servers: {wanted:?}");
     // Under the code view no key goes to a pane.
     if m.code_here() {
@@ -6104,6 +6131,18 @@ fn check(m: &Model) -> Result<(), String> {
         m.sidebar() == Some(Section::Skills) || m.rail_focus == Some(zones::RailFocus::Left(Section::Skills));
     ensure!(!skills_shown || m.skills.on, "the Skills section with no home");
     ensure!(m.skills.rows().len() == m.skills.listed.len(), "skill rows");
+    // A section of `config.ts` is open, or has the rail's keyboard, only while it is registered.
+    let own = |section| matches!(section, Section::Own(_));
+    let on_rail =
+        m.sections().into_iter().map(|section| Some(zones::RailFocus::Left(section))).any(|f| f == m.rail_focus);
+    ensure!(
+        !m.sidebar().is_some_and(own) || m.sections().contains(&m.sidebar().unwrap_or(Section::Tasks)),
+        "a section that is gone is open"
+    );
+    ensure!(
+        !matches!(m.rail_focus, Some(zones::RailFocus::Left(Section::Own(_)))) || on_rail,
+        "the keys on a section that is gone"
+    );
     let order: Vec<_> = m.skills.listed.iter().map(|s| (s.scope, s.runner)).collect();
     ensure!(order.is_sorted(), "skills out of order: {order:?}");
 
@@ -8628,6 +8667,7 @@ impl Run {
         if let Some((sidebar, field)) = beside {
             let asked = match &action {
                 Action::ToggleSection { section: Section::Calendar } if !m.calendar.on => Some(sidebar),
+                Action::ToggleSection { section: Section::Own(id) } if m.own_section(*id).is_none() => Some(sidebar),
                 Action::ToggleSection { section } => Some((sidebar != Some(*section)).then_some(*section)),
                 Action::CloseSidebar => Some(None),
                 _ => None,
@@ -11440,6 +11480,16 @@ impl Run {
                     },
                     "{origin:?}'s {action:?} runs {title:?} of config.ts"
                 ),
+                // The rows of the section that is open alone, of the text turned on or Taloplex's own.
+                Effect::ConfigTsRows { hash, title, .. } => {
+                    let Some(Section::Own(id)) = m.sidebar() else {
+                        return Err(format!("{action:?} reads no section"));
+                    };
+                    let shown = m
+                        .own_section(id)
+                        .is_some_and(|own| own.section.title == *title && own.built_in == hash.is_none());
+                    ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
+                }
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
                 }
@@ -12526,6 +12576,7 @@ fn code(sent: &Envelope) -> String {
         ("os", "Os"),
         ("link", "WorkerLink"),
         ("said", "WorkerSays"),
+        ("icon", "crate::model::own_sections::Icon"),
         ("found", "crate::dispatch"),
         ("sought", "crate::dispatch::Sought"),
         ("looks", "crate::dispatch"),
@@ -12798,7 +12849,7 @@ fn code(sent: &Envelope) -> String {
             '[' | '{' | '(' => {
                 let sizes = matches!(
                     field.as_deref(),
-                    Some("content" | "outer" | "window" | "at" | "to" | "size" | "stamp" | "over")
+                    Some("content" | "outer" | "window" | "at" | "from" | "to" | "size" | "stamp" | "over")
                 );
                 out += if c == '[' && !sizes { "vec![" } else { &token };
                 outer.push(field.clone());
@@ -12845,6 +12896,14 @@ fn code(sent: &Envelope) -> String {
                 out += &format!("crate::workers::{token}")
             }
             _ if matches!(token.as_str(), "Use" | "Edit") => out += &format!("crate::model::language::{token}"),
+            _ if token == "Fault" => out += "crate::model::problems::Fault",
+            _ if out.starts_with("Action::Language") && matches!(token.as_str(), "Error" | "Warning" | "Hint") => {
+                out += &format!("crate::model::problems::Level::{token}")
+            }
+            _ if matches!(token.as_str(), "Own" | "Registered") && text.get(end + 1) == Some(&'{') => {
+                out += &format!("crate::model::config_ts::{token}")
+            }
+            _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
@@ -13331,8 +13390,13 @@ fn a_call_nothing_answers_is_over_in_its_own_step() {
 /// An idea not written waits in a task: the user's Send there keeps it.
 #[test]
 fn an_idea_not_kept_is_sent_again_from_its_task() {
-    let projects =
-        Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: Some(("/raw/ideas".into(), vec![])) };
+    let projects = Action::SetProjects {
+        unread: false,
+        on: true,
+        listed: vec![],
+        areas: vec![],
+        ideas: Some(("/raw/ideas".into(), vec![])),
+    };
     replay(&[
         Action::AskIdeaFiled { ask: 0, text: "a made-up idea".into(), filed: Err("no room".into()) }
             .sent_by(Origin::System),
@@ -13687,7 +13751,8 @@ fn a_client_files_the_users_line_without_its_untold_project() {
     let project =
         Project { path: path.into(), title: "".into(), note: None, modified: 6000, front: Default::default() };
     replay(&[
-        Action::SetProjects { on: false, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
+        Action::SetProjects { unread: false, on: false, listed: vec![project], areas: vec![], ideas: None }
+            .sent_by(Origin::User),
         Action::ProjectNewTask { path: path.into() }.sent_by(Origin::User),
         Action::ComposeTag { mark: '^' }.sent_by(Origin::System),
         Action::ComposeSubmit { open: true }.sent_by(Origin::System),
@@ -13903,7 +13968,8 @@ fn a_projects_link_shows_the_tab_that_has_its_page() {
     let front = Front { links, ..Default::default() };
     let project = Project { path: "/projects/0".into(), title: "x".into(), note: None, modified: 1, front };
     replay(&[
-        Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
+        Action::SetProjects { unread: false, on: true, listed: vec![project], areas: vec![], ideas: None }
+            .sent_by(Origin::User),
         Action::LinkOpen { url: url(), pane: Some(0), browser: false }.sent_by(Origin::User),
         Action::SpaceHistory { steps: -1 }.sent_by(Origin::System),
         Action::ProjectLink { path: "/projects/0".into(), at: 0, axis: Axis::Right }.sent_by(Origin::User),

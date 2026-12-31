@@ -410,8 +410,9 @@ name is taken out and the conversation says so. Not built: removing one once its
 
 ## 12. Evidence from a machine
 
-Built for Claude, for pictures, video and test logs (there `attach.rs`, version 10; here `workers/proof.rs`). A
-job's agent attaches a file there; it is a piece on the task's shelf here, as `task_evidence`'s are.
+Built for Claude, for pictures, video, test logs and `html` pages (there `attach.rs`, version 10; here
+`workers/proof.rs`). A job's agent attaches a file there; it is a piece on the task's shelf here, as
+`task_evidence`'s are.
 
 - **The agent's act, a file at a time:** a `task_evidence` tool of the worker's own, over the pipes it holds to
   the CLI (as `lookups.rs`; Codex: a dynamic tool): `path`, `kind`, `summary`, `subject`, `role`. It attaches
@@ -432,15 +433,17 @@ job's agent attaches a file there; it is a piece on the task's shelf here, as `t
 - **Here:** untrusted, so all of it is checked again: `evidence::refusal` on the fields, a size over `MAX_BYTES`
   refused before a byte is written, no more bytes than it said, its name never a path. Written whole into the
   task's evidence folder or not at all, only for the task whose job that is. No tree: its status is unknown.
-- **An `html` page is opened sealed:** its `Proof` says it came from a machine, and such a page is never
-  `file://`, nor in the browser. It is a page of ours (`ottospace://local/…`, as a routine's report) but in a
-  mode of its own, stricter than a report's, which loads public images and opens a clicked link in the browser:
-  `web::local_allows` alone (itself and `data:`), no network, no other file, no logins, and a link opens
-  nothing. Its scripts run. So it must be self-contained, as `Kind::Html` asks already. By whatever way it is
-  opened: the shelf, an agent's `open_file`, a path in a chat. No Chromium: its source.
+- **An `html` page is opened sealed** (`web::Page::Sealed`): its kept copy's name says so (`….sealed.html`,
+  `web::sealed`), though its task or its record is gone, and such a page is never `file://`, nor in the browser. It
+  is a page of ours, at `ottospace://sealed/…`, in a context of its own whose network is shut whole. Stricter than a
+  routine's report, which loads public images and opens a clicked link in the browser: `web::local_allows` alone
+  (itself and `data:`), an app's `APP_POLICY`, no other file, no logins, and a link opens nothing. Its scripts run.
+  So it must be self-contained, as `Kind::Html` asks already. By whatever way it is opened: the shelf, an agent's
+  `open_file`, a path in a chat; typed as an address, or linked to or framed by a page here, it is refused. No
+  Chromium: its source.
 
-Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs~~;
-Codex's tool; then `html`, sealed; then a picture named in a reply drawn in the conversation, once attached.
+Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs;
+`html`, sealed~~; Codex's tool; then a picture named in a reply drawn in the conversation, once attached.
 
 ## Tests
 

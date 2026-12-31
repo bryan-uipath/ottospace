@@ -2532,7 +2532,7 @@ mod tests {
             modified: 1,
             front: Default::default(),
         };
-        let set = Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None };
+        let set = Action::SetProjects { unread: false, on: true, listed: vec![project], areas: vec![], ideas: None };
         m.update(set.sent_by(Origin::System));
         let words = "fix the atlas map";
         submit(&mut m, words);

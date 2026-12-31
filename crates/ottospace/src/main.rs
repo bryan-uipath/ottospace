@@ -168,6 +168,7 @@ mod new_task;
 mod notices;
 mod outline;
 mod overlays;
+mod own_sections;
 mod pane_record;
 mod pane_slide;
 mod pane_tabs;
@@ -964,6 +965,8 @@ enum Mark {
     Applet(usize),
     /// A row of the Skills section, by its place in the list.
     Skill(usize),
+    /// A line of a section `config.ts` gave, by its place in the list.
+    Own(usize),
     /// A row of the History section, by its place in the list.
     Past(usize),
     /// History's look's token strip: the state's `history_usage.rect`.
@@ -1312,6 +1315,8 @@ struct Workspace {
     languages: language::Languages,
     /// The user's `config.ts` as last read, and its runs (`config_ts`).
     config_ts: config_ts::ConfigTs,
+    /// The section of `config.ts` that was open at the last look.
+    own_open: Option<Section>,
     /// Saves being written (`editing`): the file (real path), its save's id, and what the write did.
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Programs waiting for the user to edit a file, and the last one's ticket (`program_edit`).
@@ -2343,6 +2348,7 @@ impl Workspace {
                         this.tick_factories(window, cx);
                         this.tick_applets(window, cx);
                         this.tick_skills(window, cx);
+                        this.tick_own_section(window, cx);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
@@ -2418,6 +2424,7 @@ impl Workspace {
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
         let projects = Action::SetProjects {
+            unread: false,
             on: config::notes_dir().is_some(),
             listed: Vec::new(),
             areas: Vec::new(),
@@ -2502,6 +2509,7 @@ impl Workspace {
             viewers: HashMap::new(),
             languages: Default::default(),
             config_ts: Default::default(),
+            own_open: None,
             saves: Vec::new(),
             program_waits: Vec::new(),
             program_tickets: 0,
@@ -3442,6 +3450,7 @@ impl Workspace {
                 | Effect::ConfigTsUndo
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
+                | Effect::ConfigTsRows { .. }
                 | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
@@ -8843,6 +8852,14 @@ impl Workspace {
         {
             return self.open_rail_more(window, cx);
         }
+        // On an empty section's row ↵ adds, as its click does.
+        if matches!(pressed, Some(ListKey::Open { .. }))
+            && self.model.rail_focus.is_none()
+            && let Some(at) = self.model.empty_selected()
+        {
+            self.empty_act(at, window, cx);
+            return cx.notify();
+        }
         let action = match pressed {
             Some(ListKey::Move(delta)) => Action::ListMove { delta },
             // In Repos: a new worktree of the selected row's repository.
@@ -9492,10 +9509,10 @@ impl Workspace {
         let (mut top, mut tools) = (Vec::new(), Vec::new());
         // A short window: the tools fold into one … (`rail_folded`).
         let folded = self.model.rail_folded();
-        for (i, (section, icon, label)) in SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate() {
+        for (i, section) in sections.into_iter().enumerate() {
             match section.tool() {
-                false => top.push(self.rail_section_cell(i, *section, icon, label, cx)),
-                true if !folded => tools.push(self.rail_section_cell(i, *section, icon, label, cx)),
+                false => top.push(self.rail_section_cell(i, section, cx)),
+                true if !folded => tools.push(self.rail_section_cell(i, section, cx)),
                 true => {}
             }
         }
@@ -9571,25 +9588,21 @@ impl Workspace {
     }
 
     /// A section's cell of the left rail: the open one raised, with an accent bar.
-    fn rail_section_cell(
-        &self,
-        i: usize,
-        section: Section,
-        icon: &'static str,
-        label: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn rail_section_cell(&self, i: usize, section: Section, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (icon, label) =
+            (self.section_icon(section), SharedString::from(self.model.section_title(section).to_string()));
+        let control = if let Section::Own(id) = section { own_sections::rail_id(id) } else { rail_id(&label) };
         let active = self.model.sidebar() == Some(section);
         let accent = active.then_some(theme::PRIMARY);
         let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
         ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
             .child(svg().path(icon).size(px(20.)).text_color(rgb(if active { theme::TEXT } else { theme::MUTED })))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.clone()))))
             .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
             .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
             .children((section == Section::Changes).then(|| self.changes_rail_mark()).flatten())
             .children(self.model.section_marked(section).then(|| self.needs_you_dot(section)))
-            .child(self.controls.mark(rail_id(label)))
+            .child(self.controls.mark(control))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
             }))
@@ -9622,7 +9635,7 @@ impl Workspace {
     /// The bar's header, the same for every section: its name, + where the section can add
     /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
     fn bar_header(&self, section: Section, looks: &Looks, cx: &mut Context<Self>) -> Stateful<Div> {
-        let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
+        let title = self.model.section_title(section).to_string();
         // What + adds, and its sneak id. Marks have nothing to add from here.
         let add = match section {
             Section::Tasks => Some(("New task · ⌘N", "bar:add")),
@@ -9633,7 +9646,7 @@ impl Workspace {
             Section::Apps => Some(("New app", "bar:add")),
             _ => None,
         };
-        let header = ui::panel_header(title)
+        let header = ui::panel_header(&title)
             // Beside the tab row, its foot on the row's line, not the pane headers' under it.
             .when(self.space_tabs_shown(), |d| d.h(px(SPACE_TABS)))
             .child(mark(&self.marks, Mark::BarHeader))
@@ -9708,26 +9721,46 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| drop(this.dispatch(fold.clone(), this.input, window, cx))))
     }
 
-    /// A row of a section with nothing in it yet: a +, what it adds and its key, if any. `mark`: its sneak id.
-    pub(crate) fn empty_row(&self, mark: String, label: &'static str, key: Option<&'static str>) -> Stateful<Div> {
+    /// A row where nothing is yet: a +, what it adds and its key, if any. `mark`: its sneak id.
+    pub(crate) fn empty_row(
+        &self,
+        mark: String,
+        label: &'static str,
+        key: Option<&'static str>,
+        selected: bool,
+    ) -> Stateful<Div> {
         let plus = svg().path("icons/plus.svg").size(px(theme::ICON_SM)).flex_none();
-        sidebar_row(SharedString::from(mark.clone()), false)
+        sidebar_row(SharedString::from(mark.clone()), selected)
             .child(plus.text_color(rgb(theme::PRIMARY)))
             .child(div().flex_1().child(label))
             .children(key.map(row_meta))
             .child(self.controls.mark(mark))
     }
 
-    /// A section with nothing in it yet: one row, its header's + by another name, `mark` its sneak id.
+    /// An empty section's `at`th row (`ListRow::Empty`): its click is ↵ (`empty_act`).
     pub(crate) fn empty_add(
         &self,
-        section: Section,
+        at: usize,
+        mark: String,
         label: &'static str,
-        mark: &'static str,
+        key: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        self.empty_row(mark.into(), label, None)
-            .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
+        self.empty_row(mark, label, key, self.model.list == Some(at))
+            .on_click(cx.listener(move |this, _, window, cx| this.empty_act(at, window, cx)))
+    }
+
+    /// What the open section's `at`th empty row adds: its header's +, or the item of its + menu.
+    fn empty_act(&mut self, at: usize, window: &Window, cx: &mut Context<Self>) {
+        let act = match self.model.sidebar() {
+            Some(Section::Repos) => [Action::RepoPickFolder, Action::CloneOpen].into_iter().nth(at),
+            Some(Section::Projects) => crate::projects::EMPTY.get(at).map(|(.., add)| Action::ProjectAdd { add: *add }),
+            Some(section @ (Section::Routines | Section::Apps)) => return self.bar_add(section, window, cx),
+            _ => None,
+        };
+        if let Some(act) = act {
+            self.row_menu_act(act, window, cx);
+        }
     }
 
     /// The header's +: a new task in Tasks, a repository to list in Repos, a menu in Projects.
@@ -10076,6 +10109,7 @@ impl Workspace {
             Section::Agents => self.render_agents_section(cx).into_any_element(),
             Section::Changes => self.render_changes_section(cx).into_any_element(),
             Section::Machines => self.render_machines_section(cx).into_any_element(),
+            Section::Own(id) => self.render_own_section(id, cx).into_any_element(),
         });
         self.sidebar_build.set((Some(section), start.elapsed().as_micros() as u64));
         let reveal = self.list_reveal();
@@ -10143,7 +10177,9 @@ impl Workspace {
     /// Page `page`'s file, checked as the report's ▤ checks it, once a page.
     fn page_path(&self, page: &ottospace_core::model::web::Page) -> Option<std::path::PathBuf> {
         // A file's page has its path: checked as `open_file` checks it, nothing kept.
-        if let ottospace_core::model::web::Page::File { path } = page {
+        if let ottospace_core::model::web::Page::File { path } | ottospace_core::model::web::Page::Sealed { path } =
+            page
+        {
             return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
         }
         // Its flag off, an app closes.
@@ -10161,7 +10197,9 @@ impl Workspace {
                 run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html))
             }
             ottospace_core::model::web::Page::App { id } => self.applet_page(id),
-            ottospace_core::model::web::Page::File { .. } | ottospace_core::model::web::Page::Desktop { .. } => None,
+            ottospace_core::model::web::Page::File { .. }
+            | ottospace_core::model::web::Page::Sealed { .. }
+            | ottospace_core::model::web::Page::Desktop { .. } => None,
         };
         // Only a file found is kept: one written later is found then. Kept, it stays its page's while an
         // editor puts a new one in its place.
@@ -10910,15 +10948,8 @@ impl Workspace {
                 .gap_1()
                 // The +'s two items, each a row: no menu to open first.
                 .children(
-                    [
-                        ("add", "Add a local folder…", Action::RepoPickFolder),
-                        ("clone", "Clone from GitHub…", Action::CloneOpen),
-                    ]
-                    .map(|(id, label, action)| {
-                        self.empty_row(format!("repos-empty:{id}"), label, None).on_click(
-                            cx.listener(move |this, _, window, cx| this.row_menu_act(action.clone(), window, cx)),
-                        )
-                    }),
+                    [(0, "add", "Add a local folder…"), (1, "clone", "Clone from GitHub…")]
+                        .map(|(at, id, label)| self.empty_add(at, format!("repos-empty:{id}"), label, None, cx)),
                 )
                 .child(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child("Or drop its folder here."))
                 .into_any_element(),
@@ -12763,7 +12794,9 @@ impl Workspace {
                     MarkInput::Rename { .. }
                     | MarkInput::Workbook { .. }
                     | MarkInput::Tab { .. }
-                    | MarkInput::Task { .. },
+                    | MarkInput::Task { .. }
+                    // Its box says its keys (`compose_tip`).
+                    | MarkInput::Name { .. },
                 ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
@@ -12771,7 +12804,6 @@ impl Workspace {
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
-                Some(MarkInput::Name { .. }) => ("", "↵ name it · esc cancels"),
                 Some(MarkInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Board { .. }) => ("", "↵ leave it, then the next · ⇧↵ new line · esc ends"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
@@ -14036,6 +14068,7 @@ impl Render for Workspace {
                     | Mark::Applet(_)
                     | Mark::Change(_)
                     | Mark::Skill(_)
+                    | Mark::Own(_)
                     | Mark::Project(_)
                     | Mark::Past(_)
                     | Mark::HistoryUsage

@@ -619,6 +619,7 @@ impl Model {
         self.comments_moved(file, &splices);
         self.additions_moved(file, &splices);
         self.stops_moved(file, &splices, now.is_none());
+        self.problems_moved(file, &splices);
         let Some(doc) = self.buffers.get(file) else { return };
         let buffer = &doc.buffer;
         for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_deref() == Some(file)) {
@@ -985,6 +986,7 @@ impl Model {
         self.buffers.insert(file.to_string(), doc);
         if fresh {
             self.stops_reread(file);
+            self.language.problems.reread(file);
         }
     }
 
@@ -1804,7 +1806,7 @@ mod tests {
             front: Default::default(),
         };
         let ideas = Some(("/n/raw/ideas".to_string(), vec![page]));
-        let set = Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas };
+        let set = Action::SetProjects { unread: false, on: true, listed: vec![], areas: vec![], ideas };
         m.update(set.sent_by(Origin::System));
         let open = Action::ProjectOpen { path: IDEA.into(), axis: Axis::Right };
         m.update(open.clone());
@@ -1902,6 +1904,7 @@ mod tests {
         let mut m = Model::default();
         m.update(
             Action::SetProjects {
+                unread: false,
                 on: true,
                 listed: vec![],
                 areas: vec![],

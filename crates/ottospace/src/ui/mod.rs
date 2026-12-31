@@ -250,10 +250,12 @@ pub(crate) fn chip(text: impl Into<SharedString>, accent: Option<theme::Token>) 
 }
 
 /// A list row's kind. `Normal`: a sidebar section's row, `ROW` tall, its title in full colour.
+/// `Inert`: as it, but a click does nothing, so no hover and no pointer.
 /// `Dim`: a row under a heading (a checkout), muted until the pointer or the keys are on it.
 #[derive(Clone, Copy)]
 pub(crate) enum Row {
     Normal,
+    Inert,
     Dim,
 }
 
@@ -299,11 +301,14 @@ pub(crate) fn list_row(id: impl Into<ElementId>, row: Row, state: State) -> Stat
     let focused = state == State::Focus;
     let d = d.children(focus_probe(focused));
     match row {
-        Row::Normal => {
+        Row::Normal | Row::Inert => {
             let d = d.min_h(px(ROW)).px(px(theme::SPACE_2)).flex().items_center().gap(px(theme::SPACE_2));
             let d = d.text_color(rgb(theme::TEXT));
-            states(d, state, |s| s.bg(rgb(theme::SELECTED)), None)
-                .when(focused, |row| row.bg(rgb(theme::SELECTED)).border_color(rgb(theme::LIST)))
+            let d = match row {
+                Row::Inert => d.cursor_default(),
+                _ => states(d, state, |s| s.bg(rgb(theme::SELECTED)), None),
+            };
+            d.when(focused, |row| row.bg(rgb(theme::SELECTED)).border_color(rgb(theme::LIST)))
         }
         Row::Dim => {
             // Room on the left for the row's icon.

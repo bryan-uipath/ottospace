@@ -178,7 +178,7 @@ impl Workspace {
         let now = now_ms();
         let ordered = self.model.routines.ordered();
         let empty = (ordered.is_empty() && self.model.routines.dir.is_some())
-            .then(|| self.empty_add(Section::Routines, "New routine", "routines-empty:add", cx));
+            .then(|| self.empty_add(0, "routines-empty:add".into(), "New routine", None, cx));
         let (mut children, mut rows) = (Vec::new(), Vec::new());
         let drawn = ordered.iter().map(|entry| match entry {
             Entry::Routine(routine) => Some(routine.name.clone()),

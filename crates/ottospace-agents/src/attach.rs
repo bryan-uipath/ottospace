@@ -75,18 +75,17 @@ pub(crate) fn told(call: &Call, said: &Result<String, String>) -> String {
     mcp::told(&call.request, &call.id, said)
 }
 
-/// No `html` yet: its page needs a view of its own there (§12).
 fn tool() -> Value {
     json!({
         "name": TOOL,
         "description": "Attach a file of your worktree as proof of your work: it is shown with the task on the user's \
-            own machine, where a path here opens nothing. Before/after screenshots, a demo video, a test log. One file \
-            a call.",
+            own machine, where a path here opens nothing. Before/after screenshots, a demo video, a test log, an html \
+            page of its own (styles, scripts and pictures inline: it loads nothing). One file a call.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "path": { "type": "string", "description": "A file in your worktree, git-ignored or not" },
-                "kind": { "type": "string", "enum": ["tests", "screenshot", "demo"] },
+                "kind": { "type": "string", "enum": ["tests", "screenshot", "demo", "html"] },
                 "summary": { "type": "string", "description": "What it shows, one line" },
                 "subject": { "type": "string", "description": "What it is of, a short name: a newer one replaces it" },
                 "role": { "type": "string", "enum": ["before", "after"], "description": "A side of a pair of one subject" },

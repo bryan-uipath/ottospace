@@ -88,7 +88,7 @@ pub enum Kind {
     /// one; a restart brings it back empty.
     WebTools { of: PaneId },
     /// A page of ottospace's own drawn by Chromium (`web::Page`): a local file the shell checks, the
-    /// network shut. Never made from an action's kind: only `PageOpen`.
+    /// network shut. Never made from an action's kind: `PageOpen`, or a machine's page (`web::file_kind`).
     Page { page: web::Page },
     /// A conversation: a task's, or a session's no task owns, drawn as the drawer
     /// draws it. Never made from an action's kind: the shown conversation's opening makes it
@@ -839,6 +839,8 @@ pub enum Section {
     History,
     /// Paired worker machines, remote UIs and trusted networks. Only with the `workers` flag.
     Machines,
+    /// One `config.ts` or `config.builtins.ts` gave (`own_sections`), by its number.
+    Own(u16),
 }
 
 impl Section {
@@ -858,10 +860,11 @@ impl Section {
             Section::Changes => "changes",
             Section::History => "history",
             Section::Machines => "machines",
+            Section::Own(_) => "own",
         }
     }
 
-    /// Its words, as its cell's tooltip: `Skills`.
+    /// Its words, as its cell's tooltip: `Skills`. One of `config.ts` has its own: `Model::section_title`.
     pub fn label(self) -> &'static str {
         match self {
             Section::Repos => "Repos",
@@ -877,6 +880,7 @@ impl Section {
             Section::Changes => "Changes",
             Section::History => "History",
             Section::Machines => "Machines",
+            Section::Own(_) => "Your section",
         }
     }
 
@@ -890,6 +894,7 @@ impl Section {
                 | Section::Changes
                 | Section::History
                 | Section::Machines
+                | Section::Own(_)
         )
     }
 }
@@ -3830,6 +3835,8 @@ pub enum Action {
     /// read). The shell's alone.
     SetProjects {
         on: bool,
+        /// The notes could not be read: the section says why, with no row to start one.
+        unread: bool,
         listed: Vec<crate::projects::Project>,
         areas: Vec<crate::projects::Project>,
         ideas: Option<crate::projects::Ideas>,
@@ -6784,6 +6791,13 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
     },
+    /// Run `rows` of its section `title`, which is open (`config_ts::Step::SectionRows`). No `hash`: one of
+    /// `config.builtins.ts`.
+    ConfigTsRows {
+        hash: Option<String>,
+        title: String,
+        ask: u64,
+    },
     /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
     ConfigTsKeyTaken {
         text: String,
@@ -7801,7 +7815,9 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod language;
 mod machine_room;
+pub mod own_sections;
 pub mod pane_record;
+pub mod problems;
 pub mod rail;
 pub mod rail_commits;
 pub mod rail_places;
@@ -7963,7 +7979,10 @@ pub struct Model {
     config_ts_calls: Vec<String>,
     /// What `config.builtins.ts` registered. Ask `config_ts_built_in()`.
     #[serde(skip)]
-    config_ts_built_in: Vec<config_ts::Own>,
+    config_ts_built_in: config_ts::Registered,
+    /// The sections of both, as read.
+    #[serde(skip)]
+    own: own_sections::OwnSections,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -9008,7 +9027,8 @@ impl Default for Model {
             language: language::Language::default(),
             config_ts: Default::default(),
             config_ts_calls: Vec::new(),
-            config_ts_built_in: Vec::new(),
+            config_ts_built_in: Default::default(),
+            own: Default::default(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -11733,12 +11753,12 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         let target = crate::links::target(&url, None).or_else(|| crate::links::page(&url, None));
-        let url = match target {
+        let mut kind = match target {
             Some(crate::links::Target::Web(url)) if browser => return effects.push(Effect::OpenWeb { url }),
-            Some(crate::links::Target::Web(url)) => url,
-            // As if the user typed its path in a web pane's address.
-            Some(crate::links::Target::Page(path)) if !browser => match web::address(&path) {
-                Some(url) => url,
+            Some(crate::links::Target::Web(url)) => Kind::Web { url, profile: None },
+            // As if the user typed its path in a web pane's address; a machine's page, sealed.
+            Some(crate::links::Target::Page(path)) if !browser => match web::file_kind(&path) {
+                Some(kind) => kind,
                 None => return,
             },
             _ => return,
@@ -11747,13 +11767,19 @@ impl Model {
         (self.list, self.rail_focus) = (None, None);
         // A pane already open on it is focused, not opened again: one on show first.
         // Not a closing workspace's: focusing it would cancel the user's close.
-        match self.web_pane(|of| of == url) {
+        let open = match &kind {
+            Kind::Web { url, .. } => self.web_pane(|of| of == url),
+            page => self.pane_where(|p| p.kind == *page),
+        };
+        match open {
             Some(id) => self.focus(id, effects),
             // A pane on show only: one of another tab would switch tabs.
             None => {
                 let beside = pane.filter(|pane| self.shown_panes().contains(pane));
-                let profile = self.web_profile_here();
-                self.open(Kind::Web { url, profile }, axis, beside, effects);
+                if let Kind::Web { profile, .. } = &mut kind {
+                    *profile = self.web_profile_here();
+                }
+                self.open(kind, axis, beside, effects);
             }
         }
     }
@@ -12403,6 +12429,8 @@ impl Model {
             Action::ToggleSection { section: Section::History } if !self.history.on => {}
             // Nor Machines with the `workers` flag off.
             Action::ToggleSection { section: Section::Machines } if !self.features.on(Feature::Workers) => {}
+            // Nor one `config.ts` no longer gives.
+            Action::ToggleSection { section: Section::Own(id) } if self.own_section(id).is_none() => {}
             // Nor Changes where the code view is in its place.
             Action::ToggleSection { section: Section::Changes } if self.features.on(Feature::SideRail) => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
@@ -13125,6 +13153,11 @@ impl Model {
                 Some(ListRow::ProjectGroup(group)) => self.act(Action::ProjectGroupFold { group }, effects),
                 Some(ListRow::Group(group)) => self.act(Action::GroupFold { group }, effects),
                 Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
+                Some(ListRow::Own(key)) => {
+                    if let Some(open) = self.own_open(&key, axis) {
+                        self.act(open, effects)
+                    }
+                }
                 Some(ListRow::Applet(id)) => self.act(Action::PageOpen { page: web::Page::App { id } }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
@@ -13160,7 +13193,7 @@ impl Model {
                     Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
                     effects,
                 ),
-                Some(ListRow::RoutineFile(_)) | None => {}
+                Some(ListRow::RoutineFile(_) | ListRow::Empty(_)) | None => {}
             },
             Action::ListSnooze { until } => {
                 if let Some(id) = self.selected_task() {
@@ -13805,6 +13838,7 @@ impl Model {
                             | Section::Changes
                             | Section::History
                             | Section::Machines
+                            | Section::Own(_)
                     )
                 ) => {}
             Action::ListUndo => self.later_undo(),
@@ -14530,15 +14564,15 @@ impl Model {
                 self.list_back(selected);
             }
             Action::SetTodos { note, listed } => self.todos_read(note, listed),
-            Action::SetProjects { on, listed, areas, ideas } => {
+            Action::SetProjects { on, unread, listed, areas, ideas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
-                let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
+                let was_empty = self.sidebar() == Some(Section::Projects) && self.nothing_listed();
                 // A read reorders rows: list mode stays on its own, as SetHistory's.
                 let kept = self.list_row();
-                self.projects.on = on;
+                (self.projects.on, self.projects.unread) = (on, unread);
                 self.projects.set(listed, areas, ideas);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -14547,10 +14581,10 @@ impl Model {
             }
             Action::SetRoutines { dir, listed, broken } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
-                let was_empty = self.sidebar() == Some(Section::Routines) && self.list_rows().is_empty();
+                let was_empty = self.sidebar() == Some(Section::Routines) && self.nothing_listed();
                 self.routines.dir = dir;
                 self.routines.set(listed, broken);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !self.routines.on() {
@@ -14566,7 +14600,7 @@ impl Model {
                 self.factories.set(on, listed);
                 self.factories_read(first);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -14582,12 +14616,12 @@ impl Model {
             Action::FactoryResult { task, given } => self.packet_result(task, given, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
-                let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
+                let was_empty = self.sidebar() == Some(Section::Apps) && self.nothing_listed();
                 let kept = self.list_row();
                 self.applets.set(on, listed);
                 self.applet_uses_read(effects);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -14921,6 +14955,7 @@ impl Model {
         if !self.features.on(Feature::ConfigTs) {
             self.config_ts = Default::default();
         }
+        self.own_settle();
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -16957,7 +16992,10 @@ impl Model {
             Section::Changes => !self.features.on(Feature::SideRail),
             _ => true,
         };
-        zones::SECTIONS.into_iter().filter(set).collect()
+        // Those of `config.ts` are after Skills.
+        let own = |after: Section| if after == Section::Skills { self.own_sections() } else { Vec::new() };
+        let own = |after| own(after).into_iter().map(|own| Section::Own(own.id));
+        zones::SECTIONS.into_iter().flat_map(|s| Some(s).filter(set).into_iter().chain(own(s))).collect()
     }
 
     /// Run now: the routine's run filed as a task (its name the title, its instructions the body,
@@ -19070,9 +19108,31 @@ impl Model {
         all
     }
 
+    /// How many rows the open section has with nothing in it: each a way to start.
+    fn empty_rows(&self) -> usize {
+        match self.sidebar() {
+            Some(Section::Repos) if self.repos.is_empty() && !self.repo_dirs.fixed => 2,
+            Some(Section::Projects) if self.projects_empty() => crate::projects::EMPTY_ROWS,
+            Some(Section::Routines) if self.routines.ordered().is_empty() && self.routines.dir.is_some() => 1,
+            Some(Section::Apps) if self.applets.listed.is_empty() => 1,
+            _ => 0,
+        }
+    }
+
+    /// The open section lists nothing: no row, or its empty ones alone.
+    fn nothing_listed(&self) -> bool {
+        self.list_rows().iter().all(|row| matches!(row, ListRow::Empty(_)))
+    }
+
+    /// The empty section's row list mode is on.
+    pub fn empty_selected(&self) -> Option<usize> {
+        self.list.filter(|at| *at < self.empty_rows())
+    }
+
     /// The rows of the open section, top to bottom, as the secondary bar draws them.
     pub fn list_rows(&self) -> Vec<ListRow> {
         match self.sidebar() {
+            Some(_) if self.empty_rows() > 0 => (0..self.empty_rows()).map(ListRow::Empty).collect(),
             // Each repository's name, then its rows unless it is folded.
             Some(Section::Repos) => self.repo_list_rows(),
             Some(Section::Tasks) => self.task_list_rows(self.tasks_view, false),
@@ -19127,6 +19187,7 @@ impl Model {
                 }
                 rows
             }
+            Some(Section::Own(id)) => self.own_list_rows(id),
             Some(Section::Machines) | None => Vec::new(),
         }
     }
@@ -22005,7 +22066,7 @@ mod tests {
             },
             Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
-            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
+            Action::SetProjects { unread: false, on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
             Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -33357,7 +33418,7 @@ mod tests {
         let mut m = Model::default();
         // Opt-in: nothing is listed until the user adds it.
         m.update(Action::ToggleSection { section: Section::Repos });
-        assert!(m.list_rows().is_empty());
+        assert_eq!(m.list_rows(), [ListRow::Empty(0), ListRow::Empty(1)], "a folder, a clone");
         m.update(Action::SetRepoDirs {
             dirs: repos::RepoDirs { dirs: vec![dir("~/w/app", "/code/app")], ..Default::default() },
         });

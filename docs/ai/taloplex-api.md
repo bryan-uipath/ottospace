@@ -17,8 +17,8 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 
 ## Who has what
 
-`config.ts` here is a command you ran, or an offered action you pressed. A rule (`when`) has `windows.list` alone.
-The file's top level has `command` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
+`config.ts` here is a command you ran, an offered action you pressed, or the `rows` of a section that is open: those have what a command has but `open.file`, as nobody pressed anything. A rule (`when`) has `windows.list` alone.
+The file's top level has `command`, `section` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
 
 | Call | An app | `config.ts` | Built |
 |---|---|---|---|
@@ -37,7 +37,9 @@ The file's top level has `command` and `shell.cmd` alone: it also runs where no 
 | `tasks.propose` | as you click; never a draft or a widget | yes | no |
 | `ai.ask` | once allowed | yes | no |
 | `editor.open`, `files.read`, `on("ran")` | the app's own files | no: it has your files, and `shell.cmd` | no |
-| `section`, `open.file` | to be settled with the Skills section, their first use | yes | no |
+| `section` | no: its place is its pane, and its page would have to run while it is closed | yes | `config.ts` |
+| `open.file` | not yet: `editor.open` has its own files | yes, in a command alone | `config.ts` |
+| `workspace.current` | not yet: once allowed, as a path is yours | yes | `config.ts` |
 | `open.html` | no: it is a page | yes | no |
 | `windows.place` | not yet | yes, as you run a command | no |
 | `when` | no: it shows only in its pane | yes | no |
