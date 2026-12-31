@@ -769,12 +769,12 @@ impl Workspace {
 
     /// The user's Reload (`Effect::PageReload`): the stopped page closes, and opens again at the
     /// next sync. A conversation's is told it all again.
-    pub(crate) fn page_reload(&mut self, pane: Option<PaneId>) {
+    pub(crate) fn page_reload(&mut self, pane: Option<PaneId>, window: &Window, cx: &mut Context<Self>) {
         let host = match pane {
             None => ChatHost::Talk,
             Some(pane) if self.drawer.kept.borrow().contains_key(&pane) => ChatHost::Pane(pane),
             Some(pane) => {
-                self.applet_reopened(pane);
+                self.applet_reopened(pane, window, cx);
                 return self.web.reopen(pane);
             }
         };

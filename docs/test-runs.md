@@ -403,6 +403,8 @@ By one gate (`control::test_refusal`).
 - State field `local_access`: web pages asking to load from this Mac or the local network (`asks`: `pane`,
   `site`, `target` `this_mac` or `network`) and the panes whose site has an answer kept (`kept`). Null outside a
   test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
+- State field `permission_buttons`: where each button of a permission card is, by id (those, and an app's
+  `applet-allow:<pane>`, `applet-block:<pane>`, `applet-later:<pane>`): none has a sneak label. Null outside a test run.
 - State field `drawer.page.card_drawn`: whether the page painted the shown conversation's waiting card, so a key
   may answer it. Null outside a test run.
 - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many

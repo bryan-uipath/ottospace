@@ -2446,6 +2446,9 @@ impl Workspace {
         if let Some(arms) = config::read_later_arms() {
             model.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
         }
+        if let Some(kept) = config::read_applet_grants() {
+            model.update(Action::SetAppletGrants { kept }.sent_by(Origin::System));
+        }
         model.update(Action::SetZone { zone: calendar::zone(now_ms()) }.sent_by(Origin::System));
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
         model.update(Action::RestoreEvidence { kept: config::load_evidence() }.sent_by(Origin::System));
@@ -3586,7 +3589,7 @@ impl Workspace {
                 Effect::OpenPr { .. } => {}
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
-                Effect::PageReload { pane } => self.page_reload(*pane),
+                Effect::PageReload { pane } => self.page_reload(*pane, window, cx),
                 Effect::AppletMake { make } => self.applet_make(make.clone(), window, cx),
                 Effect::Design { id, job } => self.design_job(*id, job, window, cx),
                 Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
@@ -3675,6 +3678,13 @@ impl Workspace {
                 Effect::SaveLaterArms { arms } => {
                     if let Err(err) = config::save_later_arms(arms) {
                         self.error = Some(format!("later.json: {err}"));
+                    }
+                }
+                Effect::AppletMay { n, may } => self.applet_may(*n, *may),
+                Effect::AppletStop { app, host } => self.applet_stop(app, host),
+                Effect::SaveAppletGrants { kept } => {
+                    if let Err(err) = config::save_applet_grants(kept) {
+                        self.error = Some(format!("apps.json: {err}"));
                     }
                 }
                 Effect::SaveRoutineArms { kept } => {
@@ -6840,6 +6850,8 @@ impl Workspace {
             "page_stops": self.page_stops(),
             // Test runs only: pages asking to load from this Mac or the local network, and panes with an answer kept.
             "local_access": std::env::var_os("OTTOSPACE_E2E").map(|_| self.local_json()),
+            // Test runs only: where the buttons of permission cards are, which no sneak label says.
+            "permission_buttons": std::env::var_os("OTTOSPACE_E2E").map(|_| self.controls.permissions()),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
@@ -8556,7 +8568,11 @@ impl Workspace {
             body = body
                 .on_mouse_down(
                     button,
-                    cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        // Not the second press of a double click on ×, which lands on the page under it.
+                        if e.click_count == 1 {
+                            this.applet_pressed(id, window, cx);
+                        }
                         send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
                     }),
                 )
@@ -11597,6 +11613,10 @@ impl Workspace {
                     Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
                     None => {
                         let body = self.web_body(id, &url, cx);
+                        let body = match self.render_applet_card(id, cx) {
+                            Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
+                            None => body,
+                        };
                         match self.design_bar(id, cx) {
                             Some(bar) => {
                                 let page = div().flex_1().min_h_0().child(body);
