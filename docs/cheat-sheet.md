@@ -10,7 +10,7 @@ ottospace            # opens on the Repos list
 
 - First run: grant your terminal Accessibility (Taloplex will not start without it) and Screen Recording (for app panes), in System Settings ▸ Privacy & Security.
 - Repos lists each repository's name over its checkouts, one line each: a dot (lit while an agent works there, amber while a task there needs you, one pulse per commit), the branch, `default` on the repository's own folder. The chevron (or a click on the name) folds a repository; a count shows while folded, and a dot after it while something there works (amber: needs you). → at a name's end, always shown, goes to its own folder's workspace, as a click on its `default` row, folded or not, and opens the new-task box there for that repository. Point at a name: + makes a worktree (an existing branch, or a new one from HEAD), the trash stops listing it. Click a row: the workspace of that checkout (its default worktree, else one with a task there), else a new, empty workspace for it, named for its branch: its city, and no terminal until you open one. A workspace's new terminals and tasks start in its default worktree; tasks of one workspace in different worktrees name theirs on their rows. A task whose agent makes a worktree and works there follows it (its workspace too, when it is its one task). A row a task works in carries the task's badge until it is done (Terminal, on hover, opens a terminal anyway). A worktree the new-task box made says `done`, its dot an ×, once its tasks are done and its pull request merged (or it never had one); so does any other whose own pull request merged at its commit, not locked and with nothing in it: click × to delete it (asked first). A done task shows only in Tasks' Done: not on a row, nor on the top row, where its workspace stays under its name.
-- The status bar's far left names the mode only where nothing else shows where keys go: `APP`, `LIST`, `SELECT` (⌘⇧C), `GO TO` (⌘' waits), `LETTER` (a mark waits for its letter). Else a dimmed `NORMAL`: a palette, a question or a field shows itself. After it, where you are (the folder, `~/code/app · main ●`, a dot for changes in a checkout listed in Repos; a click copies the path), its right end the Mac's load (`CPU 23% ●●●● · GPU 8% · Mem 22.4/36 GB · 412 GB free`, a dot a core, amber or red when high; its hover names the three tasks using the most CPU and the most memory; with the `network_usage` flag `↓ 1.2 ↑ 0.3 MB/s` follows, and the hover's tasks moving the most), the next meeting (`Team sync in 12 min`, `now · Join`) and the agents (`● 2 working · ● 1 needs you`, `● 3 working · 1 in a terminal` with an agent at work in a terminal; a click goes to the next that needs you, one on `in a terminal` to that agent), the phone (call mode: agents' commands run slower while you are in a call; a click: Off, Auto, On, and each task slowed: a pick runs it at full speed; with `full_speed`, P4 and lower are slowed while the Mac is busy and the Curtain is not up, and **Run slower** in a task's menu slows another), ☕ (a click: Off, Auto, On for 1/4/8 hours, Keep screen unlocked), and the robot (a click: each desktop app's Off or See for agents); `1 page behind` shows while an agent uses a web page not on show (a click goes there); the version is under About Taloplex (⌘⇧P, or the app menu) and the hover of the bar's empty middle.
+- The status bar's far left names the mode only where nothing else shows where keys go: `APP`, `LIST`, `SELECT` (⌘⇧C). Else a dimmed `NORMAL`: a palette, a question or a field shows itself. After it, where you are (the folder, `~/code/app · main ●`, a dot for changes in a checkout listed in Repos; a click copies the path), its right end the Mac's load (`CPU 23% ●●●● · GPU 8% · Mem 22.4/36 GB · 412 GB free`, a dot a core, amber or red when high; its hover names the three tasks using the most CPU and the most memory; with the `network_usage` flag `↓ 1.2 ↑ 0.3 MB/s` follows, and the hover's tasks moving the most), the next meeting (`Team sync in 12 min`, `now · Join`) and the agents (`● 2 working · ● 1 needs you`, `● 3 working · 1 in a terminal` with an agent at work in a terminal; a click goes to the next that needs you, one on `in a terminal` to that agent), the phone (call mode: agents' commands run slower while you are in a call; a click: Off, Auto, On, and each task slowed: a pick runs it at full speed; with `full_speed`, P4 and lower are slowed while the Mac is busy and the Curtain is not up, and **Run slower** in a task's menu slows another), ☕ (a click: Off, Auto, On for 1/4/8 hours, Keep screen unlocked), and the robot (a click: each desktop app's Off or See for agents); `1 page behind` shows while an agent uses a web page not on show (a click goes there); the version is under About Taloplex (⌘⇧P, or the app menu) and the hover of the bar's empty middle.
 - A card at the window's bottom right, over the status bar (a toast), is a notice, its left edge and glyph coloured: red an error, amber a warning (`▲`) or a meeting that started (`◷`), blue information. Up to three stack, the most pressing at the foot, the others upward, then `+N more`; nothing moves for them. × dismisses a card, Esc the lowest one; a settings problem offers Open settings, a meeting Join.
 - Stuck in an app? Click Taloplex's rail or top bar, or press F18 (see [the return key](reference.md#the-return-key)); `"return_caps_lock": true` makes Caps Lock the return key while Taloplex runs (no capitals lock meanwhile). The status bar names the keys in use.
 
@@ -93,7 +93,7 @@ ottospace            # opens on the Repos list
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 | Zen: this pane alone, full screen | ⌘⇧↵ (again, or the button in its header, to leave); ⌘] and ⌘⌥ arrows show the next pane |
 
-## The bar on the left (Repos, Tasks, Calendar, Marks, Routines, Skills, Changes, Projects; History while sessions are read)
+## The bar on the left (Repos, Tasks, Calendar, Routines, Skills, Changes, Projects; History while sessions are read)
 
 | I want to | Do |
 |---|---|
@@ -165,24 +165,6 @@ workspace; tabs of nothing (a dismissed task's, a client's) go to the workspace 
 | Go to it | Go-to (⌘P), its name, ↵ |
 | Rename it | Right click its item on the top row (or its …) ▸ Rename |
 
-## Marks
-
-A mark is a named way back to a pane or a whole tab. It is kept between runs.
-
-| I want to | Do |
-|---|---|
-| Mark the focused pane / the tab on show | Mark Pane (Pane menu) / Mark Tab (View menu), or the palette. Again takes the mark off. A marked pane or tab shows ◆ |
-| Go to a mark | ⌘' then its letter · ⌘⌥1 … ⌘⌥9 for the first nine · click it in Marks on the rail |
-| Give a mark a letter, rename it, remove it | In Marks: click its letter box, ✎ or ×. Or ⌘⌃E, then `m`, `r`, `x` |
-| Put back a mark I took off | Undo on the line at the top of Marks (six seconds), or ⌘⌃E on Marks, then `u`. Marking the same pane or tab again puts back the same mark |
-| Reorder marks | ⌘⌃E on Marks, then ⇧J / ⇧K |
-
-Open now (a dot in the list): its tab comes forward and its pane takes focus. Else it is opened
-again: a terminal in the directory it was in when marked, an app's window by its title, a tab with
-its splits. A mark whose directory is gone or whose app is not installed says so; a tab opens with
-what can be opened, and its other panes are empty and say why. Marks are kept in
-`~/.ottospace/marks.json`.
-
 Which keys you use is counted in `~/.ottospace/keys.json` (your own presses only). Help ▸ Reset
 Key Counts forgets it.
 
@@ -234,7 +216,7 @@ Key Counts forgets it.
 | Call several agents (`calls` flag) | Two to four tags: `@bob @alice why is login slow? >app`. Each answers alone, then the picker's agent makes the change. `+shared` among the tags lets them see each other's terminals and pages. A mode picked is every agent's that has modes |
 | Add files to the task | Drag them from Finder onto the box, click +, or copy in Finder and ⌘V: each becomes a `/path` |
 | Run the agent in a folder | Type `~/`, `/` or (with a `>repo`) `./`, and take a folder from the dropdown: "runs in ~/notes/ ×" shows it. The path stays in the title |
-| Point the task at a tab, a pane, a mark or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |
+| Point the task at a tab, a pane or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |
 | A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) gives it its own, in the same folder or a new worktree; ⌥⌘N first (`Existing branch`, `this workspace`), or an empty workspace, puts it where you are, tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
 | Answer an agent from its code city | Click it while it needs you: its card opens beside it. `a` allow, `d` deny, `m` deny with a message, or 1–9 and ↵; Esc closes it, answering nothing; Open conversation goes there |
 | The next task that needs me | ⌘J: its space and chat; again: the one after |
@@ -337,7 +319,7 @@ setting takes its default.
 
 `capture_key`: the key that captures the pane in use (`"off"` for none). `return_double_cmd`: `false` turns ⌘⌘ (Ask) off. `return_caps_lock`: `true` makes Caps Lock the return key while Taloplex runs. `hide_dock`: `true` hides the Dock while Taloplex runs. `capture`: `keep_images` `false` writes no picture; `ax` `false` reads no accessibility tree for a capture.
 
-The Calendar section (at the rail's foot under the divider, with Skills and Marks, only while `calendar_ics` is set) draws a day as Outlook's day view: blocks as tall as they last, overlaps side by side, over an hour free pressed into a band (`2 h free`), all-day events in a strip at the top, and now's line across in the accent colour with the time; it opens with now in view, and ⌘⌃E starts on the meeting that runs (else the next); `‹ ›` in its header (← → in list mode) go a day back and on, 7 each way, `Today` (`t`) comes back; ↵ or `Join` opens a meeting's link. Its rail cell has an amber dot near a meeting, a filled badge while its notice stands.
+The Calendar section (at the rail's foot under the divider, with Skills, only while `calendar_ics` is set) draws a day as Outlook's day view: blocks as tall as they last, overlaps side by side, over an hour free pressed into a band (`2 h free`), all-day events in a strip at the top, and now's line across in the accent colour with the time; it opens with now in view, and ⌘⌃E starts on the meeting that runs (else the next); `‹ ›` in its header (← → in list mode) go a day back and on, 7 each way, `Today` (`t`) comes back; ↵ or `Join` opens a meeting's link. Its rail cell has an amber dot near a meeting, a filled badge while its notice stands.
 
 `calendar_ics`: your calendar's feed (an `https://` link or a file) for the [meeting timeline](reference.md#meeting-timeline): a band of the workday (`calendar_workday`, `"09:00-17:00"`) above the status bar, hover a block for its details (now's tick: the next meeting and when the feed was read), a pulse from 10 minutes before, and at the start, if you are in no call (or still in an earlier one), a meeting notice on a toast (Join, × to dismiss) and a notification. `calendar_notify: false` turns alerts off; `calendar_notify_for: "links"` alerts only meetings with a meeting link; `calendar_email` (your address in the feed) leaves out meetings you declined; `calendar_hide_free: true` leaves out free entries (a feed without attendees); `calendar_colors` colours by title (`[{"match": "1:1", "color": "teal"}]`). On the band calls sit in lanes over faint blocks of time held; a block that starts with `Focus` or `Deep Work` and has no call link is green.
 

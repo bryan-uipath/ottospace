@@ -1,6 +1,7 @@
 # Marks
 
-Status: built. The owner's ask: "bookmark certain panes / tabs (ie, a notes tab, a slack tab) -
+Status: **removed** (2026-12-30), barely used. This note says what it was; the API it would need to come back in
+`config.ts` is in [config-ts/marks.md](config-ts/marks.md). The owner's ask: "bookmark certain panes / tabs (ie, a notes tab, a slack tab) -
 maybe a 'marks' in the left pane".
 
 A mark is a named, saved way back to a pane or a whole tab. This note says what a mark is made of,

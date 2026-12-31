@@ -191,7 +191,7 @@ By one gate (`control::test_refusal`).
   `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
   code city's pan).
 - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
-  client is refused (sneak mode, a mark's wait, the quit question, opening
+  client is refused (sneak mode, a name being typed, the quit question, opening
   the sidebar overlay).
   Every key and pointer event a client sends is otherwise the client's. Zoom-out
   is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.
