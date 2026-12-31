@@ -1,9 +1,27 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
-// `rows`. Says what the file registered, the rows, or what failed, in `said.json`.
+// `rows`, or with `pins`, a folder and its repository's name the city layer's `pins`. Says what the file registered, the
+// rows, the pins, or what failed, in `said.json`.
 import { writeFileSync } from "node:fs";
-import { type Command, type Row, type Section, begin, checked, idle, registered, sections } from "taloplex";
+import {
+  type CityLayer,
+  type Command,
+  type Pin,
+  type Row,
+  type Section,
+  begin,
+  checked,
+  idle,
+  layers,
+  pinned,
+  registered,
+  sections,
+} from "taloplex";
 
-type Said = { commands: Command[]; sections: Section[] } | { rows: Row[] } | { error: string; line?: number };
+type Said =
+  | { commands: Command[]; sections: Section[]; layers: CityLayer[] }
+  | { rows: Row[] }
+  | { pins: Pin[] }
+  | { error: string; line?: number };
 
 function end(said: Said): never {
   writeFileSync(`${import.meta.dir}/said.json`, JSON.stringify(said));
@@ -22,16 +40,23 @@ function fail(thrown: any): never {
 process.on("unhandledRejection", fail);
 process.on("uncaughtException", fail);
 
-const [title, rows] = process.argv.slice(2);
+const [title, reads, folder = "", name = ""] = process.argv.slice(2);
 try {
   await import("./config.ts");
-  if (rows === "rows") {
+  if (reads === "rows") {
     const chosen = sections.find((section) => section.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
     begin();
     const said = checked(await chosen.rows());
     await idle();
     end({ rows: said });
+  } else if (reads === "pins") {
+    const chosen = layers.find((layer) => layer.title === title);
+    if (!chosen) throw new Error("config.ts did not register it this time");
+    begin();
+    const said = pinned(await chosen.pins({ name, folder }));
+    await idle();
+    end({ pins: said });
   } else if (title !== undefined) {
     const chosen = registered.find((command) => command.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
@@ -43,4 +68,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections });
+end({ commands: registered, sections, layers });

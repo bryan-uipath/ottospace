@@ -406,7 +406,7 @@ pub(super) mod tests {
         m.viewers.get_mut(&pane).unwrap().select = Some([3, 5]);
         keys(&mut m, "c");
         m.update(Action::FieldEdit { edit: Edit::Insert("mine".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         read(&mut m, pane, vec![thread("A", false, &["why?"])]);
         placed(&mut m, pane, &[("A", [4, 4])]);
         keys(&mut m, "escape");
@@ -427,7 +427,7 @@ pub(super) mod tests {
         keys(&mut m, "] n");
         assert_eq!(m.focused_thread(pane).map(|c| c.rows), Some([2, 4]));
         keys(&mut m, "r tab");
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         assert_eq!(m.drawn_comments(pane)[0].to, Audience::Pr);
         // `x` folds it: it is not the user's to delete, so no Undo either.
         keys(&mut m, "x");
@@ -442,7 +442,7 @@ pub(super) mod tests {
         m.viewers.get_mut(&pane).unwrap().select = Some([2, 2]);
         keys(&mut m, "c");
         m.update(Action::FieldEdit { edit: Edit::Insert("mine".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(m.space_comments().iter().map(|c| c.said.clone()).collect::<Vec<_>>(), [vec!["mine".to_string()]]);
         assert_eq!(m.drawn_comments(pane).len(), 2);
         // The bubble there goes to the user's own.

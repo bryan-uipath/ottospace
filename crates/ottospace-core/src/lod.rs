@@ -82,8 +82,6 @@ pub struct Detail {
     pub since: Vec<Option<u64>>,
 }
 
-/// `wanted` merged: strongest first, each into the first dot under `DOT_MERGE_PT` from it, by
-/// distance on screen (`size` points), else a dot of its own.
 /// The box round `blocks`, if any.
 fn span<'a>(mut blocks: impl Iterator<Item = &'a Block>) -> Option<Block> {
     let first = *blocks.next()?;
@@ -94,35 +92,49 @@ fn span<'a>(mut blocks: impl Iterator<Item = &'a Block>) -> Option<Block> {
     }))
 }
 
-fn merge_dots(mut wanted: Vec<(Status, [f32; 2], u32, Member, f32)>, size: [f32; 2]) -> Vec<Dot> {
-    wanted.sort_by_key(|(s, ..)| std::cmp::Reverse(s.strength()));
-    let pt = |at: [f32; 2]| [at[0] * size[0], at[1] * size[1]];
-    let cell = |p: [f32; 2]| ((p[0] / DOT_MERGE_PT).floor() as i64, (p[1] / DOT_MERGE_PT).floor() as i64);
-    // Each cell's dots: a dot within `DOT_MERGE_PT` is in its own cell or one beside it.
+/// `points` that stand as one, the first the strongest: each joins the first group whose first is under `apart` from it,
+/// else makes its own.
+pub fn merge(points: &[[f32; 2]], apart: f32) -> Vec<Vec<usize>> {
+    let cell = |p: [f32; 2]| ((p[0] / apart).floor() as i64, (p[1] / apart).floor() as i64);
+    // Each cell's groups: one under `apart` away is in its own cell or one beside it.
     let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = Default::default();
-    let mut dots: Vec<Dot> = Vec::new();
-    for (status, at, lines, member, fade) in wanted {
-        let p = pt(at);
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (i, &p) in points.iter().enumerate() {
         let (cx, cy) = cell(p);
         let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).find_map(|c| {
-            cells.get(&c)?.iter().copied().find(|&d| {
-                let q = pt(dots[d].at);
-                (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) < DOT_MERGE_PT * DOT_MERGE_PT
+            cells.get(&c)?.iter().copied().find(|&g| {
+                let q = points[groups[g][0]];
+                (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) < apart * apart
             })
         });
         match near {
-            Some(d) => {
-                (dots[d].files, dots[d].lines) = (dots[d].files + 1, dots[d].lines + lines);
-                dots[d].members.push(member);
-                dots[d].fade = dots[d].fade.max(fade);
-            }
+            Some(g) => groups[g].push(i),
             None => {
-                cells.entry((cx, cy)).or_default().push(dots.len());
-                dots.push(Dot { at, status, files: 1, lines, members: vec![member], fade });
+                cells.entry((cx, cy)).or_default().push(groups.len());
+                groups.push(vec![i]);
             }
         }
     }
-    dots
+    groups
+}
+
+/// `wanted` merged: strongest first, each into the first dot under `DOT_MERGE_PT` from it, by
+/// distance on screen (`size` points), else a dot of its own.
+fn merge_dots(mut wanted: Vec<(Status, [f32; 2], u32, Member, f32)>, size: [f32; 2]) -> Vec<Dot> {
+    wanted.sort_by_key(|(s, ..)| std::cmp::Reverse(s.strength()));
+    let points: Vec<[f32; 2]> = wanted.iter().map(|(_, at, ..)| [at[0] * size[0], at[1] * size[1]]).collect();
+    let dot = |group: Vec<usize>| {
+        let (status, at, ..) = wanted[group[0]];
+        Dot {
+            at,
+            status,
+            files: group.len(),
+            lines: group.iter().map(|i| wanted[*i].2).sum(),
+            members: group.iter().map(|i| wanted[*i].3).collect(),
+            fade: group.iter().map(|i| wanted[*i].4).fold(0., f32::max),
+        }
+    };
+    merge(&points, DOT_MERGE_PT).into_iter().map(dot).collect()
 }
 
 impl Tree {

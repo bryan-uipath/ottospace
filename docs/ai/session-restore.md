@@ -76,7 +76,7 @@ The file is `layout.json`, not `session.json`, and a pane is kept as a workbook 
   false` → neither read nor written. File ▸ Start Fresh → the file is removed and not written
   again this run.
 - **Not built from the design below**: the second-instance lock, the placeholder `Kind` (an
-  empty pane that waits, `marks::Unfilled`, stands for it), window matching by id and title,
+  empty pane that waits, `records::Unfilled`, stands for it), window matching by id and title,
   OSC 7.
 
 ## Layer 1: `session.json` (the design)

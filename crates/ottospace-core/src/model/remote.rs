@@ -1372,6 +1372,7 @@ mod tests {
             last_due: None,
             next_fire: Some(9),
             model: None,
+            pick: Default::default(),
             agent: None,
             effort: None,
             permission: Some(BYPASS.into()),

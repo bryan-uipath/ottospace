@@ -1371,7 +1371,7 @@ impl Model {
     }
 
     /// Whether a machine is paired (flag on): the new-task box offers one, a task's card says where it runs.
-    pub(super) fn machines_offered(&self) -> bool {
+    pub fn machines_offered(&self) -> bool {
         self.features.on(crate::features::Feature::Workers) && !self.workers.is_empty()
     }
 
@@ -1591,6 +1591,59 @@ pub(super) mod tests {
         let off = Features::all().with(Feature::Workers, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!((machine(&m, there), machine(&m, here)), ((None, None), (None, None)), "the flag off");
+    }
+
+    /// The Machine view: this Mac first, then each paired machine in Machines' order, a removed one last; each folds
+    /// alone, apart from a project of its name.
+    #[test]
+    fn the_machine_view_groups_tasks_by_where_they_run() {
+        use crate::list::ListRow;
+        use crate::model::TasksView;
+        use crate::tasks::State;
+        let mut m = paired();
+        let studio = Worker { id: WorkerId(4), name: "studio".into(), ..atlas() };
+        m.update(Action::WorkerPaired { worker: studio }.sent_by(Origin::User));
+        let on = [Some(7), Some(4), Some(9), None, None, Some(9)];
+        let ids = on.map(|machine| {
+            let id = m.file("a task".into(), 3, State::Captured);
+            m.tasks.set_machine(id, machine.map(WorkerId));
+            id
+        });
+        m.update(Action::TaskSetState { id: ids[4], state: State::Running });
+        m.update(Action::TaskSetState { id: ids[5], state: State::Done });
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        let saved = m.update(Action::TasksView { view: TasksView::Machine });
+        assert_eq!(saved, [Effect::SaveTasksView { view: TasksView::Machine }]);
+        let name = |name: &str| Some(name.to_string());
+        let (head, task) = (ListRow::Machine, ListRow::Task);
+        let done = ListRow::MachineDone(name("atlas"));
+        let rows = [
+            head(None),
+            task(ids[4]),
+            task(ids[3]),
+            head(name("atlas")),
+            task(ids[2]),
+            done.clone(),
+            head(name("studio")),
+            task(ids[1]),
+            head(name("a removed machine")),
+            task(ids[0]),
+        ];
+        assert_eq!(m.list_rows(), rows);
+        let groups = m.machine_groups(0);
+        assert_eq!((groups[1].bar.later, groups[1].done, groups[1].rows[0].machine.clone()), (1, 1, None));
+        // ↵ on atlas's Done line opens it; on atlas itself folds it, and no project of that name.
+        m.list = m.list_rows().iter().position(|row| *row == done);
+        m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
+        assert_eq!(m.machine_groups(0)[1].done_rows.len(), 1);
+        m.list = Some(3);
+        m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
+        assert_eq!((m.list_rows()[4].clone(), m.folded_projects.len()), (head(name("studio")), 0));
+        // The flag off: State, the pick kept for when it is on again.
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!((m.tasks_shown(), m.tasks_view), (TasksView::State, TasksView::Machine));
+        assert!(matches!(m.list_rows()[0], ListRow::Heading(_)));
     }
 
     /// `machines` lists this Mac, then each worker: its load while up, its started tasks, its
@@ -2306,7 +2359,7 @@ pub(super) mod tests {
         m.update(Action::MachineOpen { worker: at }.sent_by(Origin::User));
         assert!(menu(&mut m, runs) && !menu(&mut m, done) && !menu(&mut m, here));
         // Its name is typed there, and goes with its row.
-        let naming = |m: &Model| matches!(m.mark_input, Some(crate::marks::MarkInput::Task { .. }));
+        let naming = |m: &Model| matches!(m.inline_input, Some(crate::inline_input::InlineInput::Task { .. }));
         let rename = |m: &mut Model| {
             m.row_menu_open(MenuOf::Row(ListRow::Task(runs)), None, false);
             let at = m.row_menu().unwrap().1.iter().position(|item| *item == Item::Rename).unwrap();
