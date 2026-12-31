@@ -42076,7 +42076,7 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     save("// three, broken\n");
     card("config_ts");
     let now = otto.call(json!({"cmd": "state"}))["config_ts"].clone();
-    assert_eq!(now, json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": []}));
+    assert_eq!(now, json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": [], "items": []}));
     let offer = otto.wait_for("the cards at rest", |o| {
         let toast = o.drawn()["toast"].clone();
         let card = toast["cards"].as_array()?.iter().find(|card| card["kind"] == "config_ts_reloaded")?.clone();
@@ -42205,7 +42205,9 @@ fn config_ts_puts_items_in_the_status_bar_once_the_user_lets_them_run() {
     otto.click(click(), 1);
     assert!(state()["state"]["confirm"].is_null(), "a client's click asked");
     otto.user_click(click());
-    otto.wait_for("the question", |_| (state()["state"]["confirm"]["config_ts_items"] == true).then_some(()));
+    // `state`, not a pointer move: the question refuses a client's.
+    let asked = || otto.call(json!({"cmd": "state"}))["state"]["confirm"]["config_ts_items"] == true;
+    otto.wait_for("the question", |_| asked().then_some(()));
     otto.user_key("cmd-enter");
     let own = otto.wait_for("the first read", |_| Some(item()).filter(|own| own["read"] == true));
     assert_eq!((&own["waits"], &own["dim"], &own["opens"]), (&json!(false), &json!(false), &json!(true)));
