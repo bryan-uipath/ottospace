@@ -232,6 +232,8 @@ struct Worker<'h> {
     /// Each main's task moving here, one at a time, and how many there were.
     moves: BTreeMap<Key, Move>,
     moved: u64,
+    /// Each main's look (`Move::n`) whose git runs, stopped for a move or not: one a main.
+    looking: HashMap<Key, u64>,
     /// Files jobs' agents attached, each job's first on its way, and how many there were.
     attached: BTreeMap<(Key, JobId), VecDeque<Sending>>,
     attaches: u64,
@@ -350,6 +352,7 @@ impl<'h> Worker<'h> {
             making: BTreeMap::new(),
             reading: BTreeMap::new(),
             moved: 0,
+            looking: HashMap::new(),
             lifeline,
             nonce: home::random(),
             screen,
@@ -1113,6 +1116,8 @@ impl Worker<'_> {
         match look {
             // Never in the way of a move, one half sent either.
             true if self.moves.get(&main).is_some_and(|on| !on.stage.looks()) => return Err(MOVING.into()),
+            // One stopped for a move has its git still: many never run.
+            true if self.looking.contains_key(&main) && !self.moves.contains_key(&main) => return Err(MOVING.into()),
             true => {}
             false => self.look_away(main),
         }
@@ -1139,6 +1144,9 @@ impl Worker<'_> {
             let _ = tx.send(In::Taken { main, n, work, base });
         });
         taking.map_err(|e| format!("no room to take it: {e}"))?;
+        if look {
+            self.looking.insert(main, n);
+        }
         self.moves.insert(
             main,
             Move { n, job: job.clone(), path, stage: Stage::Taking { ask, link, commits, stale: false, look } },
@@ -1148,7 +1156,8 @@ impl Worker<'_> {
 
     /// A job's work is taken: said, then its first part.
     fn taken(&mut self, main: Key, n: u64, work: Result<(Snapshot, Vec<u8>, usize), String>, base: Option<String>) {
-        // None of that number: its main was removed meanwhile.
+        self.looking.retain(|of, look| (*of, *look) != (main, n));
+        // None of that number: its main was removed meanwhile, or a move stopped it.
         if self.moves.get(&main).is_none_or(|m| m.n != n) {
             return;
         }
@@ -2642,6 +2651,12 @@ mod tests {
         // A move stops it, and it stops none.
         assert!(!taking(&mut w, "a") && !w.moves[&main].stage.looks());
         assert_eq!(w.fetched(main, &id("j"), 2, vec!["a".repeat(40)], true).unwrap_err(), MOVING);
+        // Nor does another begin while the one it stopped has its git.
+        let last = w.moves.remove(&main).map(|on| on.n).unwrap();
+        w.looking.insert(main, last);
+        assert_eq!(w.fetched(main, &id("j"), 2, vec!["a".repeat(40)], true).unwrap_err(), MOVING);
+        w.taken(main, last, Err("stopped".into()), None);
+        assert!(w.looking.is_empty());
         giving(&mut w, true);
         let was = w.policy.clone();
         w.policy_changed(&was);
