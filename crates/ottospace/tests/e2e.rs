@@ -29559,6 +29559,11 @@ fn ctrl_g_edits_the_draft_in_the_editor_and_sends_nothing() {
         otto.wait_for("the caret a line down", |o| rect_opt(&view(o)["caret_rect"]).filter(|now| now[1] > caret[1]));
     assert!(lower[0] > caret[0], "{lower:?} after {caret:?}");
     assert_eq!(chat(&otto)["draft_chars"], 6, "the draft waits");
+    // Alone on the display by its button, and back by the way out's.
+    let on = otto.user_click(at(otto.control("talk:editor-zen"), 0.5, 0.5));
+    assert_eq!((&on["editor"]["zen"], &on["editor"]["keys"]), (&json!(true), &json!(true)), "{on}");
+    let off = otto.user_click(at(otto.control("zen:leave"), 0.5, 0.5));
+    assert_eq!((&off["editor"]["zen"], &off["editor"]["keys"]), (&json!(false), &json!(true)), "{off}");
     // Back in the composer, which has the keyboard; nothing sent.
     let back = otto.user_key("ctrl-g");
     let chat_now = &back["drawer"]["native"]["chats"]["1"];
@@ -29645,32 +29650,34 @@ fn ctrl_g_edits_the_new_task_line_in_the_editor() {
     });
 }
 
-/// ⌘⇧↵ in ⌃G's editor on a new task: the editor alone over the whole window, typed in; its button or the
-/// key puts it back in its box, and ⌃G puts the text back from either.
+/// ⌘⇧↵ in ⌃G's editor on a new task: the editor alone over the whole window, typed in; the key again puts it
+/// back in its box, and ⌃G puts the text back from either.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn zen_shows_the_new_tasks_editor_alone() {
-    let otto = Otto::launch("editor-zen");
+    let otto = Otto::launch_paged("editor-zen", &[]);
     otto.call(json!({"cmd": "split"}));
     otto.user_key("cmd-n");
     otto.user_key("f i x");
     otto.user_key("ctrl-g");
-    let boxed = otto.control("talk:editor-text");
+    let lines = |what: &str, fits: &dyn Fn([f64; 4]) -> bool| {
+        otto.wait_for(what, |o| rect_opt(&o.drawn()["viewers"][DRAFT]["lines_rect"]).filter(|at| fits(*at)))
+    };
+    let boxed = lines("the text in its box", &|_| true);
     let zen = |reply: &Value| (reply["editor"]["zen"].clone(), reply["state"]["fill_display"].clone());
-    assert_eq!(zen(&otto.call(json!({"cmd": "key", "keys": "cmd-shift-enter"}))).0, false, "not a client's");
+    assert_eq!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-enter"}"#)["ok"], false, "not a client's");
     let on = otto.user_key("cmd-shift-enter");
     assert_eq!(zen(&on), (json!(true), json!(true)), "{on}");
-    let text = otto.control("talk:editor-text");
     let height = on["window"][3].as_f64().unwrap();
-    assert!(text[2] > boxed[2] && text[1] + text[3] >= height - 4., "{text:?} in {height}, was {boxed:?}");
-    assert!(otto.control_opt("pane:1").is_none(), "no pane beside it");
+    lines("the text over the window", &|at| at[1] < boxed[1] && at[2] > boxed[2] && at[1] + at[3] >= height - 4.);
+    let drawn = otto.drawn();
+    assert_eq!((&drawn["frames"], &drawn["overlays"]["box"]), (&json!({}), &Value::Null), "nothing beside it");
     otto.user_key("enter m o r e");
-    // Its way out: the box again, still being written.
-    let off = otto.user_click(at(otto.control("zen:leave"), 0.5, 0.5));
-    assert_eq!(zen(&off), (json!(false), json!(false)));
-    assert_eq!(otto.control("talk:editor-text"), boxed);
-    // In by its button, out by ⌃G: the text in the box, nothing filed.
-    assert_eq!(zen(&otto.user_click(at(otto.control("talk:editor-zen"), 0.5, 0.5))).0, true);
+    // Out: the box again, still being written.
+    assert_eq!(zen(&otto.user_key("cmd-shift-enter")), (json!(false), json!(false)));
+    lines("the text in its box again", &|at| at == boxed);
+    // In, and out by ⌃G: the text in the box, nothing filed.
+    assert_eq!(zen(&otto.user_key("cmd-shift-enter")).0, true);
     let back = otto.user_key("ctrl-g");
     assert_eq!((&back["editor"], &back["state"]["compose"]), (&Value::Null, &json!("fix\nmore")));
     assert_eq!(back["state"]["fill_display"], false);
