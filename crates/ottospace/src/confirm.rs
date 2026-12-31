@@ -239,7 +239,7 @@ impl Workspace {
                     (!unasked.is_empty()).then(|| warn(format!("Without permission prompts: {}", unasked.join(", ")))),
                 );
             let name = factory.map_or("this factory", |factory| &factory.name);
-            let says = "You send its agents each packet from a queue. If its file or an agent changes, it is off until you turn it on again.";
+            let says = "What its routines find waits in its queue. You send its agents each packet. If its file or an agent changes, it is off until you turn it on again.";
             (format!("Turn on {name}?"), says, Some(body))
         } else if !confirm.review.is_empty() {
             // "Submit review to PR #7?": each comment's place and first line, those of several pull requests

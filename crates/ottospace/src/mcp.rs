@@ -381,13 +381,14 @@ const TOOLS: [Tool; 58] = [
     },
     Tool {
         name: "factory_result",
-        about: "Only if told you are a factory's station: end your work packet, once.",
+        about: "Only if told to: end your factory packet, or hand over a routine's findings.",
         cmd: Some("factory_result"),
         args: &[
             ("done", "boolean", "false: you could not", true),
             ("summary", "string", "what you did, or why not", true),
             ("pr", "string", "its pull request", false),
             ("output", "object", "the fields you were asked for", false),
+            ("packets", "packets", "", false),
         ],
     },
     Tool {
@@ -597,6 +598,11 @@ fn tools() -> Vec<Value> {
                         "text":{"type":"string"}, "replace":{"type":"boolean"}, "button":{"enum":["left", "right"]}, "key":{"type":"string"},
                         "gone":{"type":"boolean"}, "pattern":{"type":"string"}, "timeout_ms":{"type":"integer"},
                     }}}),
+                    // `ottospace_core::factory_log::Finding`.
+                    "packets" => json!({"type":"array", "maxItems":ottospace_core::factory_log::MAX_FOUND, "items":{"type":"object",
+                        "required":["title", "key", "about"], "additionalProperties":false, "properties":{
+                        "title":{"type":"string"}, "key":{"type":"string"}, "about":{"type":"string"},
+                    }}}),
                     // `ottospace_core::model::tour::Stop`.
                     "stops" => json!({"type":"array", "minItems":1, "maxItems":ottospace_core::model::tour::MAX_STOPS, "items":{"type":"object",
                         "required":["file", "line", "title", "text"], "additionalProperties":false, "properties":{
@@ -731,6 +737,7 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
             "any" => true,
             // Its own words say which step is wrong and how.
             "steps" => parses::<ottospace_core::web_steps::Step>(value).map_err(own)?,
+            "packets" => parses::<ottospace_core::factory_log::Finding>(value).map_err(own)?,
             "stops" => parses::<ottospace_core::model::tour::Stop>(value).map_err(own)?,
             "whom" => value.is_object() && serde_json::from_value::<crate::control::SendTo>(value.clone()).is_ok(),
             _ => value.is_string(),
@@ -1274,6 +1281,7 @@ mod tests {
                         "whom" => json!({ "task": 1 }),
                         "array" => json!(["Wait"]),
                         "object" => json!({ "risk": "low" }),
+                        "packets" => json!([{"title": "t", "key": "k", "about": "why"}]),
                         "stops" => json!([{"file": "a.rs", "line": 1, "title": "t", "text": "why"}]),
                         "steps" => json!([{"do": "click", "target": {"role": "menuitem", "name": "Debug"}}]),
                         _ => json!("^done$"),

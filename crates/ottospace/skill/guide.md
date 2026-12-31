@@ -132,6 +132,7 @@ task_evidence {}
 task_handoff {"summary":"Retry fix done; docs left","open":["docs/reference.md"],"verify":["cargo test"]}
 task_link_pr {"pr":"https://github.com/o/r/pull/12"}
 factory_result {"done":true,"summary":"The menu says Settings","pr":"o/r#12"}
+factory_result {"done":true,"summary":"Two tests fail on main","packets":[{"title":"The menu test reads the old name","key":"the_menu_opens","about":"tests/menu.rs:41: Setings"}]}
 agent_memory {"key":"terse","note":"The user wants terse PR bodies"}
 comment_reply {"comment":12,"text":"Renamed; the test covers it."}
 review_tour {"checkout":"/Users/me/code/app","stops":[{"file":"src/retry.rs","line":42,"title":"The limit counts the last try","text":"`<` became `<=`: a caller that passed one more now tries once too often."}]}
@@ -153,6 +154,8 @@ review_tour {"checkout":"/Users/me/code/app","stops":[{"file":"src/retry.rs","li
 - `task_handoff`: `summary` up to 2000 characters, each list up to 20 items of 500, 8000 in all.
 - `factory_result`: only when you were told you are a factory's station. Ends your work packet, once: `done` false if you
   could not, with why; `output`, each field you were asked for. An error says what to mend: call it again.
+  Told so as a routine's run: `packets`, each thing to fix, [] if none; `key` stays the same at every run for the same
+  thing. At most 50. The reply counts the `new`, the `known` (there already, or refused by the user) and those `over` the limit.
 - `task_link_pr` links your task to a pull request, so the user finds the task by it (⌘P). Those you open
   with `gh pr create` or `gh stack submit`, and your worktree's branch's, are linked already. Use it for the
   others you work on: one taken over from another task, a stack's opened elsewhere. One call each.

@@ -5314,13 +5314,13 @@ impl Workspace {
                     let _ = reply.send(serde_json::json!({ "ok": true, "task": id, "prs": own }).to_string());
                     continue;
                 }
-                Request::FactoryResult { done, summary, pr, output } => {
+                Request::FactoryResult { done, summary, pr, output, packets } => {
                     let Caller::Task(id) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("factory_result requires a live task pass"));
                         continue;
                     };
-                    let said = self.factory_result(id, (done, summary, pr, output), window, cx);
-                    let _ = reply.send(said.map_or_else(|why| control::error(&why), |()| r#"{"ok":true}"#.into()));
+                    let said = self.factory_result(id, (done, summary, pr, output, packets), window, cx);
+                    let _ = reply.send(said.map_or_else(|why| control::error(&why), |said| said.to_string()));
                     continue;
                 }
                 Request::AgentMemory { note, key, scope } => {

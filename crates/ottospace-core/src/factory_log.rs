@@ -2,7 +2,7 @@
 //! now is the log replayed whole (`State::replay`), and what was so then is less of it: there is no second store.
 //! Pure: the shell writes an entry, and only once it is on disk is it `apply`ed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +19,11 @@ pub type PacketId = u64;
 /// How much of a title is kept, in characters.
 pub const MAX_TITLE: usize = 200;
 
+/// How much of a finding's key and of what it says is kept, in characters, and how many a run hands over.
+pub const MAX_KEY: usize = 200;
+pub const MAX_ABOUT: usize = 4000;
+pub const MAX_FOUND: usize = 50;
+
 pub const USERS_ALONE: &str = "only the user changes a factory's work";
 
 /// One line of the log.
@@ -32,6 +37,29 @@ pub struct Entry {
     pub event: Event,
 }
 
+/// One thing a routine's run found to do.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Finding {
+    pub title: String,
+    /// The same at each run for the same thing, e.g. a failing test's name.
+    pub key: String,
+    /// What whoever works on it needs: evidence, `file:line`, links.
+    pub about: String,
+}
+
+/// What a routine's last run handed over.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub at: u64,
+    pub new: usize,
+    /// Left out: there already, or refused by the user.
+    pub known: usize,
+    /// Left out: more than `open_items`.
+    pub over: usize,
+    pub said: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Event {
@@ -40,6 +68,17 @@ pub enum Event {
         packet: PacketId,
         station: String,
         title: String,
+    },
+    /// A run of routine station `from` put `packets` in queue `to`, numbered on from the last.
+    Found {
+        from: String,
+        to: String,
+        /// They may hold outsiders' words (`trust: external`).
+        external: bool,
+        packets: Vec<Finding>,
+        known: usize,
+        over: usize,
+        said: String,
     },
     /// Before the others of its queue, or in its turn again.
     Urgent {
@@ -120,9 +159,41 @@ pub struct Packet {
     /// How the last try ended, and in which words.
     pub last: Option<(How, String)>,
     pub pr: Option<String>,
+    /// The routine station that found it, and what it said of it. None: the user typed it.
+    pub found: Option<Origin>,
+}
+
+/// Where a packet came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    pub from: String,
+    pub external: bool,
+    pub key: String,
+    pub about: String,
+}
+
+/// Keys and titles compared: case and spacing say nothing.
+fn alike(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 impl Packet {
+    fn new(id: PacketId, station: &str, title: &str, found: Option<Origin>) -> Packet {
+        Packet {
+            id,
+            title: title.into(),
+            station: station.into(),
+            urgent: false,
+            rejected: false,
+            finished: false,
+            run: None,
+            attempts: 0,
+            last: None,
+            pr: None,
+            found,
+        }
+    }
+
     pub fn open(&self) -> bool {
         !self.rejected && !self.finished
     }
@@ -136,6 +207,8 @@ pub struct State {
     pub on: Option<Prints>,
     /// When each try started.
     pub starts: Vec<u64>,
+    /// What each routine station's last run handed over.
+    pub found: BTreeMap<String, Found>,
     /// The last entry's number.
     last: u64,
 }
@@ -164,6 +237,34 @@ impl State {
         (!title.is_empty()).then(|| self.next(Event::Added { packet, station: station.into(), title }, at))?
     }
 
+    /// Which of `found` are new here, how many are there already or the user refused, and how many are past `most` open.
+    /// One done before and found again is new.
+    pub fn sift(&self, found: Vec<Finding>, most: Option<u32>) -> (Vec<Finding>, usize, usize) {
+        let stays = |packet: &&Packet| packet.rejected || !packet.finished;
+        let there = self.packets.values().filter(stays);
+        let mut keys = BTreeSet::new();
+        let mut titles = BTreeSet::new();
+        for packet in there {
+            keys.extend(packet.found.as_ref().map(|found| alike(&found.key)));
+            titles.insert(alike(&packet.title));
+        }
+        let all = found.len();
+        let mut new: Vec<Finding> = found
+            .into_iter()
+            .filter(|one| {
+                // Both, always: `&&` would leave the second unsaid.
+                let (key, title) = (keys.insert(alike(&one.key)), titles.insert(alike(&one.title)));
+                key && title
+            })
+            .collect();
+        let known = all - new.len();
+        let open = self.packets.values().filter(|packet| packet.open()).count();
+        let room = most.map_or(usize::MAX, |most| (most as usize).saturating_sub(open));
+        let over = new.len().saturating_sub(room);
+        new.truncate(room);
+        (new, known, over)
+    }
+
     pub fn apply(&mut self, entry: &Entry) -> Result<(), String> {
         if entry.n != self.last + 1 {
             return Err(format!("entry {} after {}", entry.n, self.last));
@@ -175,19 +276,17 @@ impl State {
                 if *packet != self.packets.len() as PacketId + 1 {
                     return Err(format!("entry {}: packet {packet} is out of turn", entry.n));
                 }
-                let new = Packet {
-                    id: *packet,
-                    title: title.clone(),
-                    station: station.clone(),
-                    urgent: false,
-                    rejected: false,
-                    finished: false,
-                    run: None,
-                    attempts: 0,
-                    last: None,
-                    pr: None,
-                };
-                self.packets.insert(*packet, new);
+                self.packets.insert(*packet, Packet::new(*packet, station, title, None));
+            }
+            Event::Found { from, to, external, packets, known, over, said } => {
+                for one in packets {
+                    let (key, about) = (one.key.clone(), one.about.clone());
+                    let origin = Origin { from: from.clone(), external: *external, key, about };
+                    let id = self.packets.len() as PacketId + 1;
+                    self.packets.insert(id, Packet::new(id, to, &one.title, Some(origin)));
+                }
+                let (new, known, over) = (packets.len(), *known, *over);
+                self.found.insert(from.clone(), Found { at: entry.at, new, known, over, said: said.clone() });
             }
             Event::Urgent { packet, on } => self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.urgent = *on,
             Event::Rejected { packet } => {

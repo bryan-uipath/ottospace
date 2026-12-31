@@ -41444,6 +41444,92 @@ fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
     city("changed", &|c| c["power"] == "Changed");
 }
 
+/// What a routine's run finds goes to its factory's queue by itself: each finding a packet that rides there, none twice.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_factorys_routine_fills_its_queue() {
+    let home =
+        user_folder("factory-feed", r#"{"restore_layout": false, "conversation_view": "native", "sessions": false}"#);
+    let (app, bin, record) = (home.join("app"), home.join("bin"), home.join("record"));
+    for dir in [&app, &bin, &record, &home.join("agents"), &home.join("factories"), &home.join("routines")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let app = app.canonicalize().unwrap();
+    assert!(Command::new("git").arg("-C").arg(&app).args(["init", "-q"]).status().unwrap().success());
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    std::fs::write(home.join("agents/made-up-fixer.md"), "---\nrunner: claude\n---\nFix it.\n").unwrap();
+    std::fs::write(
+        home.join("routines/nightly.md"),
+        "---\nname: nightly\ntrigger:\n  cron: \"30 6 * * *\"\n---\nMade up.\n",
+    )
+    .unwrap();
+    let file = home.join("factories/a.yml");
+    let text = format!(
+        "version: 1\nname: made-up\nrepo: {}\nstations:\n  tests:\n    routine: nightly\n    to: todo\n  todo:\n    \
+         queue: priority\n    to: fix\n  fix:\n    agent: made-up-fixer\n    worktree: new\n    to: land\n  land:\n    \
+         gate: ready-to-land\n",
+        app.display()
+    );
+    std::fs::write(&file, text).unwrap();
+    let ottospace = support::app();
+    let packet = |n: u32| json!({"title": format!("Broken {n}"), "key": format!("test_{n}"), "about": "a.rs:1"});
+    let found = |all: &[u32]| {
+        let packets: Vec<Value> = all.iter().map(|n| packet(*n)).collect();
+        json!({"cmd": "factory_result", "done": true, "summary": format!("{all:?}"), "packets": packets}).to_string()
+    };
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "factories"),
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", record.to_str().unwrap()),
+        ("FAKE_CTL", &found(&[1, 2, 3])),
+        ("FAKE_OTTOSPACE", ottospace.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("factory-feed", &env);
+    otto.call(json!({"cmd": "repo_add", "path": app.to_str().unwrap()}));
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    otto.call(json!({"cmd": "section", "section": "routines", "as": "user"}));
+    let city = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| is(&o.call(json!({"cmd": "state"}))["viewers"]["2"]["factory"]).then_some(()))
+    };
+    let click = |control: &str| otto.user_click(at(otto.control(control), 0.5, 0.5));
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok().filter(|text| text.ends_with('\n'));
+    let reply = |name: &str| {
+        let said = otto.wait_for(name, |_| read(name));
+        serde_json::from_str::<Value>(said.trim()).unwrap()
+    };
+
+    city("off", &|c| c["stations"] == 4 && c["power"] == "Off");
+    click("factory-power:2");
+    otto.wait_for("asked", |o| (o.call(json!({"cmd": "state"}))["state"]["confirm"]["factory"] == true).then_some(()));
+    otto.user_key("cmd-enter");
+    city("on", &|c| c["power"] == "On");
+    click("routine-run:0");
+    otto.wait_for("its run", |_| read("starts"));
+    // ▶ shows the run: back to the city.
+    click("top:back");
+    city("its routine lit", &|c| c["running"] == 1);
+    std::fs::write(record.join("ask-1"), "").unwrap();
+    // On their way, then there.
+    city("riding", &|c| c["moving"].as_u64() > Some(0) && c["held"][1].as_u64() < Some(3));
+    city("there", &|c| c["held"] == json!([0, 3, 0, 0]) && c["moving"] == 0);
+    assert_eq!(reply("ctl-own-1"), json!({"ok": true, "new": 3, "known": 0, "over": 0}));
+    assert!(read("ctl-none-1").is_none_or(|said| said.contains("live task pass")));
+    let told = otto.wait_for("what it was told", |_| read("stdin"));
+    assert!(told.contains("factory_result") && told.contains("Made up."), "{told}");
+
+    let log = || {
+        let runs = std::fs::read_dir(home.join("factory-runs")).unwrap().next().unwrap().unwrap().path();
+        let log = std::fs::read_to_string(runs.join("log.jsonl")).unwrap();
+        log.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>()
+    };
+    // The made-up pass and none added nothing.
+    assert_eq!(log().iter().map(|entry| entry["t"].clone()).collect::<Vec<_>>(), ["on", "found"]);
+}
+
 /// A factory's file is its city, its repository's own city in it: a station's card by a click, 2D, a comment on a
 /// station that has its lines, its text by the user's ⌃G, and drawn anew when the file changes.
 #[test]

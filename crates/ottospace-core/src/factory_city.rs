@@ -68,6 +68,21 @@ pub struct Belt {
     pub laid: Vec<Solid>,
 }
 
+impl Belt {
+    /// The spot `gone` along it, on the ground (x, z).
+    pub(crate) fn at(&self, gone: f32) -> Option<[f32; 2]> {
+        let mut left = gone;
+        for w in self.way.windows(2) {
+            let long = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            if left <= long {
+                return Some([0, 1].map(|i| w[0][i] + (w[1][i] - w[0][i]) * left / long.max(1e-6)));
+            }
+            left -= long;
+        }
+        self.way.last().copied()
+    }
+}
+
 /// Each station's column (how many steps from a start) and row (0: the main line, in front).
 fn cells(factory: &Factory) -> Vec<(usize, usize)> {
     let stations = &factory.stations;
@@ -240,16 +255,7 @@ impl Plan {
     /// Where an item on a belt is: a block on it.
     pub fn item(&self, moving: &Moving) -> Option<Solid> {
         let belt = self.belts.get(moving.belt)?;
-        let mut left = moving.gone;
-        let mut at = *belt.way.last()?;
-        for w in belt.way.windows(2) {
-            let long = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-            if left <= long {
-                at = [0, 1].map(|i| w[0][i] + (w[1][i] - w[0][i]) * left / long.max(1e-6));
-                break;
-            }
-            left -= long;
-        }
+        let at = belt.at(moving.gone)?;
         let (half, low) = (ITEM * self.cell, belt.laid.first()?.max[1]);
         Some(Solid { min: [at[0] - half, low, at[1] - half], max: [at[0] + half, low + 2. * half, at[1] + half] })
     }
