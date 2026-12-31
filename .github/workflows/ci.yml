@@ -121,6 +121,10 @@ jobs:
           if [ "$newest" != "$GITHUB_RUN_ID" ]; then echo "a newer run ($newest) speaks for main"; exit 0; fi
           # macOS failed with no suite named: a timeout, or a step outside the suites.
           [ "$RESULT" = success ] || [ -n "$FAILED" ] || FAILED="macOS: $RESULT, no suite named: see the run"
+          # Which runners failed: one that died before its suites names none, and the other's list would hide it.
+          macs="$(gh run view "$GITHUB_RUN_ID" --json jobs \
+            --jq '[.jobs[] | select((.name | startswith("macos")) and .conclusion != "success").name] | join(", ")')"
+          [ -z "$macs" ] || FAILED="$(printf 'failed on: %s\n%s' "$macs" "$FAILED")"
           [ "$CHECK" = success ] || FAILED="$(printf 'check (Linux): %s\n%s' "$CHECK" "$FAILED")"
           # Only an issue this job wrote: anyone can open one with the title, or thirty (the
           # search asks for the author too, so theirs cannot fill the page). gh names the

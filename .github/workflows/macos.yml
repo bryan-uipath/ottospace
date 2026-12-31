@@ -4,7 +4,7 @@ name: macOS
 # e2e test) and by e2e.yml on a labelled pull request (the tests its diff selects). One build a runner:
 # clippy, unit tests, e2e, then the app-window suite. Each
 # suite is its own step that does not stop the next; the last step fails the job if any failed,
-# and the summary says which. A full run is shared by two runners (`part`), a subset takes one.
+# and the summary says which.
 on:
   workflow_call:
     inputs:
@@ -120,13 +120,14 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           set -o pipefail
-          full() { cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked --partition "slice:$PART/2"; }
           if [ "$SUBSET" = true ]; then
             # The full suite itself when the diff reaches every test (a dependency, the harness, a
             # path its table does not know).
             scripts/e2e-for "$(git rev-parse HEAD^1)" --run --ci-size
           else
-            full
+            # The worker its tests start: part 2 has no unit tests before it that built it.
+            cargo build -p ottospace-worker --locked &&
+              cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked --partition "slice:$PART/2"
           fi 2>&1 | tee "$RUNNER_TEMP/logs/e2e.log"
       - name: E2E summary
         if: ${{ !cancelled() }}
@@ -180,7 +181,7 @@ jobs:
           cargo --locked e2e-apps canarys --nocapture 2>&1 | tee "$RUNNER_TEMP/logs/transcript.log"
       # Each failed app-window test's folder, as e2e-failures is for cargo e2e.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ inputs.apps && matrix.part != 1 && !cancelled() }}
+        if: ${{ inputs.apps && !cancelled() }}
         with:
           name: e2e-apps-failures
           path: ${{ runner.temp }}/apps/failures
@@ -188,7 +189,7 @@ jobs:
           retention-days: 14
       # The sharpness test's crops: a parked pane's picture, and its live window cropped alike.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ inputs.apps && matrix.part != 1 && !cancelled() }}
+        if: ${{ inputs.apps && !cancelled() }}
         with:
           name: sharp
           path: ${{ runner.temp }}/sharp
