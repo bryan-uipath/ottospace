@@ -6,6 +6,7 @@
 //! panic. `driver::Driver` runs the process. Everything a model or a tool wrote is `Untrusted`:
 //! shown in the drawer, never in the control socket's state. Design: `docs/ai/agent-runners.md`.
 
+pub mod apps;
 pub mod attach;
 pub mod build;
 pub mod claude;
@@ -293,6 +294,11 @@ pub enum Input {
         call: attach::Call,
         said: Result<String, String>,
     },
+    /// The answer to `Event::Apps`, or why there is none.
+    AppsTold {
+        call: apps::Call,
+        said: Result<String, String>,
+    },
     /// A side question ("btw", `RunnerSpec::structured.side_question`): answered from the
     /// session's context with no tools, never written to it. `history`: the earlier questions
     /// and answers of the same side thread, in order. `id` pairs it with its `Side*` events.
@@ -414,6 +420,11 @@ pub enum Event {
     Attach {
         call: attach::Call,
         file: attach::Attach,
+    },
+    /// A worker's job reads other apps' windows (`Tools::apps`): answered by `Input::AppsTold`.
+    Apps {
+        call: apps::Call,
+        ask: apps::Ask,
     },
     /// The CLI no longer waits for that answer.
     PermissionClosed {
@@ -623,9 +634,18 @@ pub fn structured(
     Some((argv, wire))
 }
 
+/// The tools of ours a worker's job has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tools {
+    /// `task_evidence` (`attach`).
+    pub attaches: bool,
+    /// `windows` and `window_read` (`apps`).
+    pub apps: bool,
+}
+
 /// `structured`, held to `access` on the worker's settings alone (`RunnerSpec::confined`): Claude by its
-/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `attaches`: it has `task_evidence`
-/// (`attach`; Claude alone as yet).
+/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `tools`: ours it has (Claude
+/// alone as yet).
 pub fn confined(
     runner: RunnerId,
     cwd: &Path,
@@ -633,12 +653,17 @@ pub fn confined(
     start: &Start,
     (access, write): (Access, bool),
     added: Vec<String>,
-    attaches: bool,
+    tools: Tools,
 ) -> Option<(Argv, Box<dyn Wire>)> {
     let (argv, wire) = structured(runner, cwd, model, start, added)?;
     match runner {
-        RunnerId::Claude if attaches => Some((attach::allow(argv), Box::new(claude::Claude::attaching()))),
-        RunnerId::Claude => Some((argv, wire)),
+        RunnerId::Claude if tools == Tools::default() => Some((argv, wire)),
+        RunnerId::Claude => {
+            let mut servers: Vec<(&str, &[&str])> = Vec::new();
+            servers.extend(tools.attaches.then_some((attach::SERVER, &[attach::TOOL][..])));
+            servers.extend(tools.apps.then_some((apps::SERVER, &apps::TOOLS[..])));
+            Some((mcp::allow_all(argv, &servers), Box::new(claude::Claude::with(tools))))
+        }
         RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write)?))),
     }
 }

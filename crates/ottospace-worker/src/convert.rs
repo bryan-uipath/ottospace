@@ -10,6 +10,8 @@ use ottospace_link::msg;
 /// What the worker does with one event.
 pub(crate) enum Carried {
     Ev(msg::Event),
+    /// Its agent reads other apps' windows.
+    Apps(ottospace_agents::apps::Call, ottospace_agents::apps::Ask),
     /// A permission request: the policy decides who answers.
     Ask {
         ticket: Ticket,
@@ -99,6 +101,7 @@ pub(crate) fn carry(event: Event) -> Carried {
             return Carried::Limits { windows: windows.into_iter().map(window).collect(), whole };
         }
         Event::Attach { call, file } => return Carried::Attach(call, file),
+        Event::Apps { call, ask } => return Carried::Apps(call, ask),
         Event::SideStarted { .. }
         | Event::SideAnswer { .. }
         | Event::SideFailed { .. }

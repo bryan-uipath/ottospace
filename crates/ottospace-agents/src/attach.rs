@@ -9,7 +9,7 @@ use crate::mcp::{self, Served};
 
 /// Named as this Mac's own server and tool are: a transcript draws its row as a proof's (`evidence::TOOL`).
 pub(crate) const SERVER: &str = "ottospace_task";
-const TOOL: &str = "task_evidence";
+pub(crate) const TOOL: &str = "task_evidence";
 
 /// A file its agent attaches, in its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,11 +32,6 @@ pub struct Call {
 pub(crate) enum Heard {
     Reply(String),
     Attach(Call, Attach),
-}
-
-/// `argv` with this server and its tool, allowed.
-pub(crate) fn allow(argv: crate::Argv) -> crate::Argv {
-    mcp::allow(argv, SERVER, &[TOOL])
 }
 
 /// What control request `request`'s `message` asks. A call that is not the tool's is refused here.

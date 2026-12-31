@@ -1,6 +1,6 @@
 //! A tool server of ours in a Claude Code session: MCP over the pipes the app already holds to the CLI
 //! (`mcp_message` control lines, an `sdk` server of its `--mcp-config`). No process, socket or file of its own.
-//! `lookups` and `attach` are its users.
+//! `lookups`, `attach` and `apps` are its users.
 
 use serde_json::{Value, json};
 
@@ -21,9 +21,19 @@ pub(crate) struct Asked {
 }
 
 /// `argv` with a server of ours named `server`, and its `tools` allowed.
-pub(crate) fn allow(mut argv: crate::Argv, server: &str, tools: &[&str]) -> crate::Argv {
-    let config = json!({ "mcpServers": { server: { "type": "sdk", "name": server } } }).to_string();
-    let allowed: Vec<String> = tools.iter().map(|tool| format!("mcp__{server}__{tool}")).collect();
+pub(crate) fn allow(argv: crate::Argv, server: &str, tools: &[&str]) -> crate::Argv {
+    allow_all(argv, &[(server, tools)])
+}
+
+/// `allow` for several, in one config: none, `argv` as it is.
+pub(crate) fn allow_all(mut argv: crate::Argv, servers: &[(&str, &[&str])]) -> crate::Argv {
+    if servers.is_empty() {
+        return argv;
+    }
+    let named = servers.iter().map(|(name, _)| (name.to_string(), json!({ "type": "sdk", "name": name })));
+    let config = json!({ "mcpServers": named.collect::<serde_json::Map<_, _>>() }).to_string();
+    let allowed = servers.iter().flat_map(|(server, tools)| tools.iter().map(move |t| format!("mcp__{server}__{t}")));
+    let allowed: Vec<String> = allowed.collect();
     argv.args.extend(["--mcp-config".into(), config, "--allowedTools".into(), allowed.join(",")]);
     argv
 }

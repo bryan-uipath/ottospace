@@ -462,6 +462,20 @@ version 11).
   here it says so; offline, the last one stays and says it is old.
 - **An older worker** (`Hello.version` under 11): the view says to set the machine up again.
 
+## 14. Apps on a worker
+
+An agent testing a Windows app reads it where it runs. First slice (2026-12-31), Windows and Claude Code alone:
+
+- **Tools:** `windows` (id, app, title) and `window_read` (a window's controls as an outline, or the part under a
+  name), over the CLI's own pipes as evidence (§12). They press, raise, focus and move nothing.
+- **Who may:** `Policy::apps`, by the program's file name (`ottospace-worker apps allow uipath.studio.exe`), this
+  machine's user alone. Password managers and system settings never. A read of an allowed app is not asked; another
+  app's window is told as none. Never while locked; a read under way as it locks, or as the policy changes, is not given.
+- **A job started with no app allowed has no such tools:** allow it, then start the task.
+- **Seen:** UiPath Studio, its web flow canvas too (nodes, their names, buttons), 200 lines in about 2 s.
+- **Not yet:** pictures (`window_look`), `window_press` and `window_set` (each asked on the main), the apps in the
+  worker's window, Codex.
+
 ## Tests
 
 - **Link:** every pairing path, replay, malformed and oversized frames, `IK` pinned and unknown.

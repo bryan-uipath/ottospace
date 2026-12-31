@@ -43,7 +43,7 @@ pub fn hex(bytes: &[u8]) -> String {
 /// The one permission mode a job may name: `bypassPermissions`.
 pub const BYPASS: &str = "bypass";
 
-/// Apps never on the allowlist: password managers and system settings, by bundle id prefix.
+/// Apps never on the allowlist: password managers and system settings, by bundle id prefix (Windows: file name).
 const NEVER_APPS: &[&str] = &[
     "com.apple.systempreferences",
     "com.apple.settings",
@@ -55,6 +55,17 @@ const NEVER_APPS: &[&str] = &[
     "com.lastpass.",
     "com.dashlane.",
     "org.keepassxc.",
+    // Windows: by file name.
+    "1password.exe",
+    "bitwarden.exe",
+    "lastpass.exe",
+    "dashlane.exe",
+    "keepass.exe",
+    "keepassxc.exe",
+    "credentialuibroker.exe",
+    "systemsettings.exe",
+    "regedit.exe",
+    "mmc.exe",
 ];
 
 /// A folder the worker grants, by its alias: the main names the alias, never the path.
@@ -184,8 +195,10 @@ pub enum Tool<'a> {
     },
     Shell,
     Network,
-    /// The app of this bundle id.
+    /// The app of this bundle id (Windows: its program's file name).
     App(&'a str),
+    /// The same, only read: its windows' titles and controls.
+    See(&'a str),
     Other,
 }
 
@@ -390,10 +403,19 @@ impl Policy {
             },
             Tool::Network if self.network => Decision::AskMain,
             Tool::Network => Decision::Deny(Why::Network),
+            Tool::See(id) if !self.sees(id) => Decision::Deny(Why::App),
+            Tool::See(_) if host.locked => Decision::Deny(Why::Locked),
+            // The user allowed the app here: a read changes nothing, so it is not asked each time.
+            Tool::See(_) => Decision::Allow,
             Tool::App(id) if !self.apps.iter().any(|a| a == id) => Decision::Deny(Why::App),
             Tool::App(_) if host.locked => Decision::Deny(Why::Locked),
             Tool::App(_) | Tool::Other => Decision::AskMain,
         }
+    }
+
+    /// Whether `app` is on the allowlist, in any case: a file name on Windows has none.
+    pub fn sees(&self, app: &str) -> bool {
+        !never(app) && self.apps.iter().any(|a| a.eq_ignore_ascii_case(app))
     }
 
     /// The local user's change: decided, then the revision bumped. Returns the new revision.
@@ -627,6 +649,20 @@ mod tests {
     /// Both folders read and write, the shell asked.
     fn shell_on() -> Policy {
         Policy { folders: vec![folder("app", true), folder("docs", true)], ..Policy::default() }
+    }
+
+    #[test]
+    fn an_allowed_app_is_read_unasked_and_never_while_locked() {
+        let p = Policy { apps: vec!["UiPath.Studio.exe".into(), "1Password.exe".into()], ..policy() };
+        let bound = p.folders[0].path.clone();
+        let says = |app, host| {
+            let tool = Tool::See(app);
+            p.decide(&Request::Tool { runner: "claude", alias: "app", bound: &bound, tool }, MAIN, host)
+        };
+        assert_eq!(says("uipath.studio.exe", HERE), Decision::Allow);
+        assert_eq!(says("notepad.exe", HERE), Decision::Deny(Why::App));
+        assert_eq!(says("1password.exe", HERE), Decision::Deny(Why::App), "never, though listed");
+        assert_eq!(says("uipath.studio.exe", Host { locked: true, ..HERE }), Decision::Deny(Why::Locked));
     }
 
     #[test]

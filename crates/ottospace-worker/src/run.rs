@@ -59,6 +59,8 @@ use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
 const RING: usize = 4096;
 const TICK: Duration = Duration::from_millis(25);
 const VITALS: Duration = Duration::from_secs(5);
+/// The most reads of other apps' windows at once, all jobs'.
+const SEEING: usize = 4;
 /// How long a write to a main may block before it is dropped.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The most of a request the main is asked to approve: it sees all it approves.
@@ -102,6 +104,14 @@ type Lifeline = ();
 
 /// What the threads hand the loop.
 pub(crate) enum In {
+    /// A job's read of other apps' windows ended; `rev`: the policy it was let under.
+    Seen {
+        main: Key,
+        job: JobId,
+        call: agents::apps::Call,
+        rev: u64,
+        said: Result<String, String>,
+    },
     Up {
         main: Key,
         link: u64,
@@ -237,6 +247,8 @@ struct Worker<'h> {
     /// Files jobs' agents attached, each job's first on its way, and how many there were.
     attached: BTreeMap<(Key, JobId), VecDeque<Sending>>,
     attaches: u64,
+    /// Reads of other apps' windows under way.
+    seeing: usize,
     /// New tasks' own worktrees being made.
     making: BTreeMap<(Key, JobId), Making>,
     /// Mains whose worktrees are read on a thread, one at a time each, and the folder one removes first.
@@ -349,6 +361,7 @@ impl<'h> Worker<'h> {
             moves: BTreeMap::new(),
             attached: BTreeMap::new(),
             attaches: 0,
+            seeing: 0,
             making: BTreeMap::new(),
             reading: BTreeMap::new(),
             moved: 0,
@@ -616,6 +629,16 @@ impl Worker<'_> {
                 for frame in frames {
                     self.frame(main, link, &frame);
                 }
+            }
+            In::Seen { main, job, call, rev, said } => {
+                self.seeing -= 1;
+                // Locked, or the policy changed, while it was read: what it read is not given.
+                let said = match (self.host.locked, rev == self.policy.rev) {
+                    (true, _) => Err(Why::Locked.text().into()),
+                    (_, false) => Err("what may be read changed meanwhile: try again".into()),
+                    _ => said,
+                };
+                self.input(main, &job, Input::AppsTold { call, said });
             }
             In::Frame { main, link, frame } => self.frame(main, link, &frame),
             In::Down { main, link } => {
@@ -1231,6 +1254,37 @@ impl Worker<'_> {
         self.send(main, &ToMain::Part { job, n, data, last });
     }
 
+    /// A job's agent reads other apps' windows: each app decided by the policy, read off this thread, as an app
+    /// may be slow to say.
+    fn see(&mut self, main: Key, job: JobId, call: agents::apps::Call, ask: agents::apps::Ask) {
+        let refused = match self.jobs.get(&main, &job).cloned() {
+            None => "that job is not known there",
+            Some(_) if self.seeing >= SEEING => "too many reads at once: try again",
+            Some(_) if self.host.locked => Why::Locked.text(),
+            Some(j) => {
+                self.seeing += 1;
+                let (policy, host, tx) = (of_job(&self.policy, &j), self.host, self.tx.clone());
+                let rev = self.policy.rev;
+                std::thread::spawn(move || {
+                    let may = |app: &str| {
+                        let tool = Tool::See(app);
+                        let request =
+                            Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
+                        match policy.decide(&request, Origin::Main(main), host) {
+                            Decision::Allow => Ok(()),
+                            Decision::Deny(why) => Err(why.text().to_string()),
+                            Decision::AskMain | Decision::AskLocal => Err(Why::NobodyHere.text().to_string()),
+                        }
+                    };
+                    let said = crate::apps::answer(&ask, &may);
+                    let _ = tx.send(In::Seen { main, job, call, rev, said });
+                });
+                return;
+            }
+        };
+        self.input(main, &job, Input::AppsTold { call, said: Err(refused.into()) });
+    }
+
     /// A job's agent attaches a file: checked here, sent once those before it are kept. Refused at once with no
     /// main to take it: nothing waits for one.
     fn attach(&mut self, main: Key, job: JobId, call: Call, file: Attach) {
@@ -1522,7 +1576,9 @@ impl Worker<'_> {
                 let write = whole || self.policy.folder(&j.spec.alias).is_some_and(|f| f.write);
                 // Only where a file may go and there is a main to take it (§12).
                 let attaches = j.dir.is_some() && self.conns.get(&main).is_some_and(|conn| conn.evidence);
-                agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args, attaches)
+                let apps = crate::apps::CAN && !self.policy.apps.is_empty();
+                let tools = agents::Tools { attaches, apps };
+                agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args, tools)
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
             .and_then(|(argv, wire)| {
@@ -1695,6 +1751,7 @@ impl Worker<'_> {
             Carried::Ask { ticket, tool, station, label, detail, questions } => {
                 self.ask(main, job, ticket, (tool, station, label, detail, questions));
             }
+            Carried::Apps(call, ask) => self.see(main, job, call, ask),
             Carried::Attach(call, file) => self.attach(main, job, call, file),
             Carried::Closed(ticket) => {
                 let Some(live) = self.live.get_mut(&(main, job.clone())) else { return };

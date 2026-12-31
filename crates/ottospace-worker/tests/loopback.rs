@@ -1865,3 +1865,60 @@ fn a_jobs_agent_attaches_files_of_its_worktree_as_evidence() {
     assert!(!seen.iter().any(|m| matches!(m, ToMain::Evidence { .. })), "{seen:#?}");
     nothing(&mut conn);
 }
+
+/// A job's agent has `windows` and `window_read` once its machine's user allowed an app, and is told only of that
+/// app's windows: one not allowed reads as none.
+#[cfg(windows)]
+#[test]
+fn a_jobs_agent_reads_only_the_apps_allowed_here() {
+    let mut w = World::new("apps");
+    w.pair();
+    w.grant(60_000);
+    let allowed = w.command(&["apps", "allow", "Ow-Not-Open.exe"]).output().unwrap();
+    assert!(allowed.status.success(), "{}", String::from_utf8_lossy(&allowed.stderr));
+    let call = |id: &str, name: &str, arguments: &str| {
+        format!(
+            r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_apps","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}}}}}"#
+        )
+    };
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    let calls = [call("a1", "windows", "{}"), call("a2", "window_read", r#"{"window":65552}"#)];
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    conn.send(&ToWorker::Start {
+        job: JobId("apps-0001".into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 2,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    });
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    let fake = w.dir.0.join("fake");
+    let answered = |id: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let said = std::fs::read_to_string(fake.join("stdin")).unwrap_or_default();
+            if let Some(line) = said.lines().find(|line| line.contains(&format!(r#""request_id":"{id}""#))) {
+                return line.to_string();
+            }
+            assert!(Instant::now() < deadline, "{id} was never answered: {said}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // A locked screen (a runner with no desktop) refuses both: also nothing read.
+    let windows = answered("a1");
+    assert!(windows.contains("no window of an app you may read is open") || windows.contains("locked"), "{windows}");
+    // Read once it answered: it is written as the fake starts.
+    let argv = std::fs::read_to_string(fake.join("argv")).unwrap();
+    assert!(argv.contains("mcp__ottospace_apps__windows,mcp__ottospace_apps__window_read"), "{argv}");
+    let read = answered("a2");
+    assert!(read.contains(r#""isError":true"#), "{read}");
+}
