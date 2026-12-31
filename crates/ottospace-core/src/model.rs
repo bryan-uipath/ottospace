@@ -17050,7 +17050,16 @@ impl Model {
         self.tasks.set_folder(id, Some(dir));
         let (agent, effort) = self.routine_tell(id, routine, by);
         self.assign(id, Assign { agent, effort, ..Assign::default() });
+        self.routine_filed_as(id);
         id
+    }
+
+    /// What run `id` was filed with, as `assign` kept it: an alias as its model, a saved agent (the default,
+    /// too) as its persona.
+    fn routine_filed_as(&mut self, id: TaskId) {
+        if let Some((task, filed)) = self.tasks.get(id).zip(self.routines.filed.get_mut(&id)) {
+            (filed.who, filed.persona) = ((task.agent.clone(), task.effort.clone()), task.persona.clone());
+        }
     }
 
     /// Run `id` is asked what `routine`'s file says, where its findings go as its factory is now, and
@@ -17097,6 +17106,9 @@ impl Model {
             }
         };
         self.assign(id, Assign { agent, effort, paths, resolved, skills });
+        if by.is_some() {
+            self.routine_filed_as(id);
+        }
     }
 
     /// The armed routines due now fire (`Routines::due`), each once per scheduled time: the one
@@ -17224,11 +17236,15 @@ impl Model {
     fn routine_who(&self, routine: &crate::routines::Routine) -> (Option<String>, Option<String>) {
         let whole = routine.agent.clone().filter(|name| self.is_saved(name));
         let agent = whole.clone().or_else(|| routine.agent());
+        self.routine_at(agent, routine.efforts(whole.is_some()))
+    }
+
+    /// `agent` at the first of `levels` its model takes.
+    fn routine_at(&self, agent: Option<String>, levels: Vec<String>) -> (Option<String>, Option<String>) {
         let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
         let launch = agents::launch(agent.as_deref(), default, models, saved, String::new());
         let takes = launch.map(|launch| models.levels(launch.runner, launch.model.as_deref())).unwrap_or_default();
-        let effort = routine.efforts(whole.is_some()).into_iter().find(|level| takes.contains(level));
-        (agent, effort)
+        (agent, levels.into_iter().find(|level| takes.contains(level)))
     }
 
     /// The routine `name`'s latest run: its newest task.

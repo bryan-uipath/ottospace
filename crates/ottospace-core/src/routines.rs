@@ -1405,6 +1405,19 @@ pub(crate) mod tests {
         assert!(!m.routine_bypasses(&other), "for another agent than it was filed for, it asks");
         // Its first keeps its alias, as `@investigate` starts it.
         assert_eq!(run(&mut m, agent(None, two, None), 72, 12), (Claude, "opus".into(), "high".into()));
+        // Each level the routine asks for, before the model's own: `ultra` it lacks, then its agent's tag's.
+        let tagged = Routine { agent: Some("investigate@medium".into()), effort: Some("ultra".into()), ..ci.clone() };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![tagged.clone()], broken: Vec::new() };
+        run(&mut m, agent(None, two, None), 12, 72);
+        m.update(set.sent_by(Origin::System));
+        let who = m.routine_picked(&tagged).who;
+        assert_eq!(who, (Some("codex-gpt-6-astra".into()), Some("medium".into())));
+        // One model, no choice: as filed, it still asks nothing.
+        assert_eq!(run(&mut m, agent(None, "claude/claude-opus-5-6", None), 9, 9).1, "claude-opus-5-6");
+        // A first that names no runner is passed over; one of another runner than the file's starts on its own.
+        assert_eq!(run(&mut m, agent(None, "investigate | codex/gpt-6-astra", None), 72, 9).0, Codex);
+        let odd = agent(Some("claude"), "codex/gpt-6-astra | claude/claude-opus-5-6", None);
+        assert_eq!(run(&mut m, odd, 20, 80).0, Codex);
         // One model with a `model_low`; `runner:` names a bare id's.
         let low = agent(Some("claude"), "claude-opus-5-6", Some("claude-haiku-5-5"));
         assert_eq!(run(&mut m, low, 9, 72).1, "claude-haiku-5-5");
@@ -1414,6 +1427,27 @@ pub(crate) mod tests {
             m.routine_runner(&ci),
             "agent investigate, its model codex/gpt-6-astra; under 15% left, codex/gpt-6-luna"
         );
+    }
+
+    /// A routine of `agent: opus`, or of a default that is a saved agent: filed as `assign` keeps it.
+    #[test]
+    fn an_armed_run_of_an_alias_or_a_saved_default_asks_nothing() {
+        use crate::model::{Action, Model, Origin};
+        for (agent, default) in [(Some("opus"), None), (None, Some("bob"))] {
+            let mut m = Model::default();
+            m.models.claude = vec!["claude-opus-5-6".into()];
+            let (default_to, shows) = (default.map(String::from), crate::transcript::View::Native);
+            m.update(Action::SetAgents { claude: None, codex: None, default: default_to, effort: None, shows });
+            let bob = agents::Saved::new("bob".into(), Some("claude"), None, "Be Bob.");
+            m.update(Action::SetSavedAgents { saved: vec![bob], dir: None }.sent_by(Origin::System));
+            let ci = Routine { agent: agent.map(String::from), permission: Some(BYPASS.into()), ..cron("ci", None) };
+            let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+            m.update(set.sent_by(Origin::System));
+            m.update(Action::RoutineArm { name: "ci".into(), on: true });
+            m.update(Action::RoutineRun { name: "ci".into() });
+            let run = m.routine_last("ci").expect("a run");
+            assert!(m.routine_bypasses(run), "{agent:?} {default:?}: {:?} {:?}", run.agent, run.persona);
+        }
     }
 
     /// A run at work passes the time over as it comes, though its reading is still to come.
