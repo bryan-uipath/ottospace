@@ -185,7 +185,7 @@ mod creds {
     }
 }
 
-/// DPAPI, user scope: the blob opens only for this Windows account (on this machine, or where its
+/// DPAPI, user scope (the machine's where only that can be: `set`): the blob opens only for this Windows account (on this machine, or where its
 /// roaming profile goes), never prompting. It hides nothing from another process of this account.
 #[cfg(windows)]
 mod dpapi {
@@ -193,7 +193,7 @@ mod dpapi {
 
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
-        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_LOCAL_MACHINE, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
     };
 
     use crate::home;
@@ -209,11 +209,11 @@ mod dpapi {
         format!("no secure store: DPAPI refused to {what} ({})", std::io::Error::last_os_error())
     }
 
-    /// `seal` true: protect; false: unprotect. The output copied, then freed.
-    fn call(bytes: &[u8], seal: bool) -> Option<Vec<u8>> {
+    /// `seal` true: protect; false: unprotect, whatever its scope. The output copied, then freed.
+    fn call(bytes: &[u8], seal: bool, scope: u32) -> Option<Vec<u8>> {
         let (input, entropy) = (blob(bytes), blob(ENTROPY));
         let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
-        let (none, flags) = (std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN);
+        let (none, flags) = (std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN | scope);
         // SAFETY: the blobs point at live slices; the output is allocated by DPAPI, freed below.
         let ok = unsafe {
             if seal {
@@ -233,11 +233,14 @@ mod dpapi {
     }
 
     pub(super) fn get(path: &Path) -> Result<Option<Vec<u8>>, String> {
-        home::read(path)?.map(|sealed| call(&sealed, false).ok_or_else(|| offline("open it"))).transpose()
+        home::read(path)?.map(|sealed| call(&sealed, false, 0).ok_or_else(|| offline("open it"))).transpose()
     }
 
     pub(super) fn set(path: &Path, key: &[u8]) -> Result<(), String> {
-        let sealed = call(key, true).ok_or_else(|| offline("seal it"))?;
+        // Over SSH with a key, Windows has no password to open the user's scope with: the machine's then,
+        // the home's DACL (this user and SYSTEM) alone keeping it from the machine's other users.
+        let machine = || crate::win::over_network().then(|| call(key, true, CRYPTPROTECT_LOCAL_MACHINE)).flatten();
+        let sealed = call(key, true, 0).or_else(machine).ok_or_else(|| offline("seal it"))?;
         home::write_private(path, &sealed).map_err(|e| format!("{}: {e}", path.display()))
     }
 

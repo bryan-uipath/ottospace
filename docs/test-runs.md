@@ -51,7 +51,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   lists, read only under `OTTOSPACE_E2E`; a test run that names none lists none, never the user's.
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
-  worker it installs, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
+  worker it installs, `OTTOSPACE_WORKER_WINDOWS` for the Windows one, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
   test run's worker says it uses, in place of the machine's: whether it is offered a task does not hang on it. The state's `machines.workers[].worktrees`
   (`list`, `reading`, `why`: a paired machine's, once its row was opened) is a test run's alone.
   The state's `machines.hosts` (`providers`: each `name`, its

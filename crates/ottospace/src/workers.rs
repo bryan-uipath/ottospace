@@ -41,6 +41,7 @@ pub(crate) mod job;
 pub(crate) mod keys;
 mod looks;
 pub(crate) mod proof;
+mod there;
 mod work;
 
 use keys::{Book, Paired};
@@ -1209,8 +1210,11 @@ impl Workspace {
     fn tick_hosts(&mut self, window: &Window, cx: &mut Context<Self>) {
         let paired = self.workers.book.iter().flat_map(|b| b.paired.iter().filter(|p| !p.revoked));
         let providers = &self.model.workers_reach.providers;
-        let with = |host: &HostId| Some((host.clone(), providers.get(&host.provider)?.clone()));
-        let wanted: Vec<_> = paired.filter_map(|p| p.host.as_ref().and_then(with)).collect();
+        let with = |p: &keys::Paired| {
+            let (host, os) = (p.host.clone()?, os_of(&p.os));
+            Some((host.clone(), hosts::Reach { provider: providers.get(&host.provider)?.clone(), os }))
+        };
+        let wanted: Vec<_> = paired.filter_map(with).collect();
         match &self.workers.keys {
             // This Mac's own port, never another program's.
             Some(keys) if self.workers.listens(Some(loopback(self.model.workers_reach.port()))) => {
@@ -1287,6 +1291,12 @@ impl Workspace {
         self.host_vars_go(of, does, window, cx);
     }
 
+    /// How the machine set up as a worker is reached. `None`: its provider is gone, or its worker.
+    pub(crate) fn host_reach(&self, host: &HostId) -> Option<hosts::Reach> {
+        let provider = self.model.workers_reach.providers.get(&host.provider)?.clone();
+        Some(hosts::Reach { provider, os: self.model.host_worker(host)?.os })
+    }
+
     fn host_vars_go(
         &mut self,
         (host, ask): (HostId, u64),
@@ -1294,9 +1304,9 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let provider = self.model.workers_reach.providers.get(&host.provider).cloned();
-        match does.and_then(|does| Ok((does, provider.ok_or("Its provider is gone")?))) {
-            Ok((does, provider)) => self.workers.hosts.variables(host, ask, does, provider),
+        let reach = self.host_reach(&host);
+        match does.and_then(|does| Ok((does, reach.ok_or("Its provider is gone")?))) {
+            Ok((does, reach)) => self.workers.hosts.variables(host, ask, does, reach),
             Err(why) => {
                 self.dispatch(Action::HostVarsSaid { ask, result: Some(Err(why)) }, Origin::System, window, cx);
             }
@@ -1403,14 +1413,14 @@ impl Workspace {
     fn host_terminal(
         &self,
         host: &HostId,
-        argv: impl FnOnce(&Provider) -> Result<Vec<String>, String>,
+        argv: impl FnOnce(&hosts::Reach) -> Result<Vec<String>, String>,
         ended: &str,
         vars: &[(&str, String)],
     ) -> std::io::Result<crate::Terminal> {
         // The program's folder first on the login shell's `PATH`; each word a parameter.
         const RUN: &str = r#"export PATH="$1:$PATH"; no="$2"; shift 2; "$@" || { echo; echo "$no"; read -r _; }"#;
-        let provider = self.model.workers_reach.providers.get(&host.provider);
-        let argv = provider.ok_or_else(|| "its provider is gone".to_string()).and_then(argv);
+        let reach = self.host_reach(host).ok_or_else(|| "its provider is gone".to_string());
+        let argv = reach.as_ref().map_err(String::clone).and_then(argv);
         let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
         let mut argv = argv.unwrap_or_else(failed);
         argv.insert(1, ended.into());

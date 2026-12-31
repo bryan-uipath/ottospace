@@ -2804,12 +2804,17 @@ Each is a program and its arguments, run by no shell; a program with no `/` is l
 folders, `~/.local/bin` and nvm's. Only your own settings name one, never a repository.
 
 Show machines lists each, one set up marked as a worker: its row under Workers has all it offers, the repositories
-there by name, and needs no listing. A running Linux one has Connect…, then Connect: Taloplex installs its worker there over
+there by name, and needs no listing. A running Linux or Windows one (x86-64) has Connect…, then Connect: Taloplex installs its worker there over
 that SSH, pairs it with no code, shares the git repositories in its home folder (and one folder down), and starts it
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
 (the row says why while it is down). Set up again…, in its menu (⋯), updates the worker and shares new repositories; not while a task
 runs there. Tasks there run as you, with the sign-ins the machine holds (see below): the machine
 is the boundary, not the worker's policy. Unpair… forgets the worker; the machine itself stays.
+
+On Windows it runs as a scheduled task, `ottospace-worker`, from boot with nobody signed in at its screen; the account SSH
+signs in as must be an administrator, to register it. SSH with a key gives Windows no password to seal the worker's own key
+with, so there the key is sealed for the machine, in a folder only that account (and Windows itself) may open. Codex there must be its
+`codex.exe`: npm's is not found. A Mac is paired by its code instead.
 
 Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude… (open, Sign in… on Claude's row): a
 terminal at the sign-in there, which closes once you have signed in. Asked after Connect, each time its link comes up and at each Refresh; Claude

@@ -393,7 +393,7 @@ A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust
    folder the Mac's tasks may work in.
 
 A branch's build: `gh workflow run windows.yml --ref <branch>`, then its run's
-`ottospace-worker-windows` artifact.
+`ottospace-worker-windows` artifact. The worker alone, built on a Mac or Linux (what the app carries for Connect…): `scripts/worker-windows`.
 
 ## The worker on Linux
 

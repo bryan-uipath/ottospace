@@ -631,6 +631,7 @@ impl Workspace {
             if let Some(worker) = self.model.host_worker(&host.id) {
                 let row = sidebar_row(("host", at), false)
                     .child(crate::home::dot(state_colour(worker, now_ms())))
+                    .child(os_icon(worker.os))
                     .child(cut_text(worker.name.clone()).flex_1())
                     .child(row_meta("worker, above"));
                 rows.push(row.into_any_element());
@@ -640,6 +641,7 @@ impl Workspace {
             let HostParts { ends, dots, under, .. } = self.host_parts(&host.id, at, false, cx);
             let row = sidebar_row(("host", at), false)
                 .child(crate::home::dot(if host.ready { theme::DONE } else { theme::MUTED }))
+                .child(os_icon(host.os))
                 .child(cut_text(host.name.clone()).flex_1())
                 .when(ends.is_empty(), |r| r.child(row_meta(host.status.clone())))
                 .children(ends)

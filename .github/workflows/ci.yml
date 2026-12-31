@@ -80,6 +80,9 @@ jobs:
       # Static, for a Linux with no usual loader or glibc (NixOS): that it links.
       - name: Static worker
         run: cargo build -p ottospace-worker --bin ottospace-worker --locked --target x86_64-unknown-linux-musl
+      # As the app carries it, linked with no Windows: `scripts/web-bundle --release` needs it.
+      - name: Windows worker
+        run: scripts/worker-windows
 
   # Main only: every suite on macOS, `cargo e2e` by main's set. Not after `check`: main's macOS result is wanted even when
   # its formatting fails, and the queue for a Mac is the long wait.
