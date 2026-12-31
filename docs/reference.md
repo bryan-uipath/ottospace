@@ -2483,13 +2483,14 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 `bypass`, `armed` (`off`, `on`, `changed`), `missed` and its board's `asked` and `queued` notes, never a name, file or model (design:
 [routines.md](ai/routines.md)).
 
-**A routine's Board** holds notes for its next run, apart from its Memory (which each run rewrites): a
+**A routine's Board** holds notes for its next run, apart from its Memory (which each run rewrites). Write
+one yourself at its top (↵ leaves it, the field ready for the next; ⇧↵ a new line): the next run does as it says. A
 task's agent leaves one with `routine_note` ("closed on purpose; raise it again only if the error goes
 on"). It asks you first, at its conversation's foot (⌘J goes there) or on the Board: Leave it, or
-Dismiss. Each run is then given the notes in its first message, as data, until one says what it did
+Dismiss. Each run is then given the notes in its first message, an agent's as data, until one says what it did
 (`routine_note_done`); the Board keeps the last ten so handled. The routine's row counts the open ones
 (amber: one waits for you), and `board` on its hover opens them, in place of `notes`. Delete takes any
-away, as deleting the routine does. Kept in `routines.json`.
+away, Delete handled those a run dealt with, Delete all… every one, after asking; deleting the routine does too. Kept in `routines.json`.
 
 ### Factories
 

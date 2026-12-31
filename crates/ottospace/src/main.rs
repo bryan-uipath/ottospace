@@ -8359,6 +8359,7 @@ impl Workspace {
         // Not a click in the name being typed: that places its cursor.
         if self.model.mark_input.is_some()
             && !self.in_mark_name(event.position)
+            && !self.board_press(event.position)
             && !self.design_press(event.position, window, cx)
         {
             self.dispatch(Action::MarkLeave, self.input, window, cx);
@@ -12739,6 +12740,7 @@ impl Workspace {
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Name { .. }) => ("", "↵ name it · esc cancels"),
                 Some(MarkInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
+                Some(MarkInput::Board { .. }) => ("", "↵ leave it, then the next · ⇧↵ new line · esc ends"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
                     ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")

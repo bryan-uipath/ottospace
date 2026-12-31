@@ -1,0 +1,26 @@
+# The user's own note, typed at the top of a routine's board, then in its queue; Delete all… asks. Made-up words.
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"hover":"routine-board:0"}
+{"settle":200}
+{"click":"routine-board:0"}
+{"settle":800}
+{"shot":"rest"}
+{"click":"board-write:1"}
+{"settle":300}
+{"keys_typed":"Skip the login errors until Monday: the fix ships then."}
+{"cmd":"key","keys":"shift-enter","as":"user"}
+{"keys_typed":"Then watch it for a day."}
+{"settle":300}
+{"shot":"typed"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":600}
+{"shot":"queued"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"click":"board-clear:1:all"}
+{"settle":600}
+{"shot":"ask"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"settle":600}
+{"shot":"empty"}
