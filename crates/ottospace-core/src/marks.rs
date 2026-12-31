@@ -702,6 +702,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Action, Origin};
 
     fn window(id: u32, title: &str, main: bool, pane: Option<PaneId>) -> Window {
         Window { id, title: title.into(), main, pane, slot: false }
