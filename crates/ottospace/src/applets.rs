@@ -50,6 +50,8 @@ pub(crate) struct Place {
     alone: PathBuf,
     /// The repository it is of, by name.
     repo: Option<String>,
+    /// Its errors file, as last read (`newest_errors`). None: there is none.
+    errors: Option<PathBuf>,
 }
 
 impl Place {
@@ -57,7 +59,7 @@ impl Place {
     fn own(id: &str) -> Option<Self> {
         let dir = config::applets_dir()?.join(id);
         let data = config::applet_data(id)?;
-        Some(Self { versions: dir.clone(), dir, shared: data.clone(), alone: data.clone(), data, repo: None })
+        Some(Self { versions: dir.clone(), dir, shared: data.clone(), alone: data.clone(), data, repo: None, errors: None })
     }
 
     /// App `id` in `dir`, a folder of a checkout of repository `name`, at `main`.
@@ -65,7 +67,7 @@ impl Place {
         let data = config::applet_data(&ottospace_routines::applets::id_in(main, dir.file_name()?.to_str()?))?;
         // A name no app has: in the main checkout, its id is the shared one.
         let (versions, alone) = (config::applet_history(id)?, config::applet_data(&format!("{id}.alone"))?);
-        Some(Self { dir, shared: data.clone(), alone, data, versions, repo: Some(name.into()) })
+        Some(Self { dir, shared: data.clone(), alone, data, versions, repo: Some(name.into()), errors: None })
     }
 
     fn in_a_repo(&self) -> bool {
@@ -76,6 +78,13 @@ impl Place {
     /// allowed nothing would read what another read with their leave.
     fn apart(&self, asks: bool) -> &Path {
         if asks && self.in_a_repo() { &self.alone } else { &self.shared }
+    }
+
+    /// The newer errors file of the app as kept (`kept`: it lists anything) and of what may be open of it, its draft
+    /// too (`any`): each page's is beside what it keeps (`Bound`), and a draft that adds a host keeps apart.
+    fn newest_errors(&self, kept: bool, any: bool) -> Option<PathBuf> {
+        let files = [kept, any].map(|asks| self.apart(asks).join(FILE));
+        files.into_iter().filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file))).max().map(|at| at.1)
     }
 
     /// An app that was here left data, for all checkouts or this one: a new one by its name would have it.
@@ -271,7 +280,8 @@ fn about(mut place: Place, mut app: App) -> (App, Place) {
     let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
     let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
     place.data = place.apart(asks).into();
-    app.about.errors = place.data.join(FILE).is_file();
+    place.errors = place.newest_errors(!app.about.uses.is_empty(), asks);
+    app.about.errors = place.errors.is_some();
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
     (app, place)
 }
@@ -514,7 +524,7 @@ impl Workspace {
     /// Show errors in app `id`'s ⋯, its row's or its `pane`'s: its file of them, in a viewer beside that pane. At the
     /// newest, the first line: a viewer of it there already is shown, as a routine's.
     pub(crate) fn applet_errors(&self, id: &str, pane: Option<PaneId>) -> Option<Action> {
-        let path = self.applet_place(id)?.data.join(FILE).to_str()?.to_string();
+        let path = self.applet_place(id)?.errors?.to_str()?.to_string();
         let at = Lines::new(1, 1);
         Some(Action::OpenFile { path, axis: Axis::Right, beside: pane, reuse: false, at, owner: None, tab: false })
     }
@@ -772,6 +782,37 @@ mod tests {
         assert_eq!(std::fs::read_to_string(temp.0.join(STORE)).unwrap(), "not ours");
     }
 
+    /// A repository's app that lists nothing keeps its errors for all checkouts; its draft that adds a host, apart.
+    #[test]
+    fn show_errors_is_the_newer_of_the_kept_apps_and_its_drafts() {
+        let temp = Temp(std::env::temp_dir().join(format!("ottospace-applets-errors-{}", std::process::id())));
+        let at = |name: &str| temp.0.join(name);
+        let (shared, alone) = (at("shared"), at("alone"));
+        let repo = Place {
+            dir: at("app"),
+            data: shared.clone(),
+            versions: at("history"),
+            shared: shared.clone(),
+            alone: alone.clone(),
+            repo: Some("wheel".into()),
+            errors: None,
+        };
+        let wrote = |dir: &Path, secs: u64| {
+            std::fs::create_dir_all(dir).unwrap();
+            let file = std::fs::File::create(dir.join(FILE)).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        };
+        assert_eq!(repo.newest_errors(false, true), None);
+        wrote(&shared, 10);
+        assert_eq!(repo.newest_errors(false, true), Some(shared.join(FILE)), "the kept app's, though a draft asks");
+        assert_eq!(repo.newest_errors(true, true), None, "what other checkouts keep is not this one's");
+        wrote(&alone, 20);
+        assert_eq!(repo.newest_errors(false, true), Some(alone.join(FILE)));
+        assert_eq!(repo.newest_errors(false, false), Some(shared.join(FILE)));
+        wrote(&shared, 30);
+        assert_eq!(repo.newest_errors(false, true), Some(shared.join(FILE)));
+    }
+
     /// A repository's page that lists nothing reads what all checkouts keep; one that lists a host after is another
     /// document, with its own, and the first can't use what it did not list as it was opened.
     #[test]
@@ -786,6 +827,7 @@ mod tests {
             shared: shared.clone(),
             alone: alone.clone(),
             repo: Some("wheel".into()),
+            errors: None,
         };
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("index.html"), "a").unwrap();
@@ -871,6 +913,7 @@ mod tests {
             shared: data.join(folder),
             alone: data.join(format!("{folder}.alone")),
             repo: Some("canvas".into()),
+            errors: None,
         };
         let words: Make = Start::Words { words: "a tea timer".into() }.into();
         let made = || make(&apps, &words, |folder| place(folder).keeps()).unwrap().id;
