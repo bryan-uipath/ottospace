@@ -797,6 +797,8 @@ impl Worker<'_> {
                 if let Some(conn) = self.conns.get_mut(&main) {
                     conn.pictures.part((job, op), &data, last);
                 }
+                // A `Renew` waits behind the parts: over a slow link, past a short offline limit.
+                self.live.iter_mut().filter(|((of, _), _)| *of == main).for_each(|(_, live)| live.lease.renew(now));
             }
             ToWorker::Send { job, op, text } => {
                 let images = self.pictures(main, &job, op);

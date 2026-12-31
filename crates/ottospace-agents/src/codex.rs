@@ -296,7 +296,8 @@ impl Codex {
         let thread_request = match start {
             Start::New { .. } => ("thread/start", json!({"cwd": cwd, "model": model})),
             Start::Resume { id } if ottospace_core::agents::is_uuid(id) => {
-                ("thread/resume", json!({"threadId": id, "cwd": cwd, "model": model}))
+                // Its past turns are not read: with their images they may be past a line's cap, and it never starts.
+                ("thread/resume", json!({"threadId": id, "cwd": cwd, "model": model, "excludeTurns": true}))
             }
             Start::Resume { .. } => return None,
         };

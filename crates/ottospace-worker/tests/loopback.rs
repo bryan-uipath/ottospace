@@ -971,6 +971,7 @@ fn codex_runs_held_to_its_level_and_goes_on_with_its_own_session() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let resumed = sent().lines().rfind(|l| l.contains("thread/resume")).unwrap().to_string();
+    assert!(resumed.contains("\"excludeTurns\":true"), "{resumed}");
     assert!(resumed.contains(SESSION) && resumed.contains("\"approvalPolicy\":\"untrusted\""), "{resumed}");
 }
 
@@ -1279,10 +1280,15 @@ fn lease_expiry_ends_every_descendant_it_can_find() {
 fn a_renewed_lease_keeps_the_job() {
     let (w, mut conn) = World::started("renew", 1_000, false);
     w.start(&mut conn, "j1");
-    let until = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < until {
-        conn.send(&ToWorker::Renew { jobs: vec![JobId("j1".into())] });
-        let _ = conn.recv(Duration::from_millis(300));
+    let job = JobId("j1".into());
+    // An image's parts too: a `Renew` waits behind them.
+    let part = ToWorker::Image { job: job.clone(), op: 5, data: "AAAA".into(), last: false };
+    for msg in [ToWorker::Renew { jobs: vec![job] }, part] {
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until {
+            conn.send(&msg);
+            let _ = conn.recv(Duration::from_millis(300));
+        }
     }
     conn.send(&ToWorker::Renew { jobs: vec![JobId("j1".into())] });
     let status = w.command(&["status"]).output().unwrap();

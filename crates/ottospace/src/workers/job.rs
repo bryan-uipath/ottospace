@@ -87,14 +87,10 @@ impl Process for Remote {
 /// `images` as the link carries them, before message `op`.
 fn parts(job: &JobId, op: u64, images: &[Image]) -> impl Iterator<Item = ToWorker> {
     images.iter().flat_map(move |image| {
-        let count = image.bytes.chunks(msg::PART).len();
-        let part = move |(n, bytes): (usize, &[u8])| ToWorker::Image {
-            job: job.clone(),
-            op,
-            data: ottospace_agents::claude::base64(bytes),
-            last: n + 1 == count,
-        };
-        image.bytes.chunks(msg::PART).enumerate().map(part)
+        (0..image.bytes.len().div_ceil(msg::PART) as u32).map(move |n| {
+            let (data, last) = ottospace_moves::take::part(&image.bytes, n);
+            ToWorker::Image { job: job.clone(), op, data, last }
+        })
     })
 }
 
