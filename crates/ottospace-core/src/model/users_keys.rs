@@ -303,33 +303,25 @@ mod tests {
     /// The selected row goes, and the request's slides under the selection: by a client, or by nobody.
     #[test]
     fn a_request_that_slides_under_the_selection_gets_no_keyboard() {
-        let mut slid = 0;
-        let listed = || {
-            let (mut m, of) = listed(Section::Tasks);
-            // Above the request, in its group.
-            let Action::TaskAdd { title, priority, tab, assign, .. } = new_task() else { unreachable!() };
-            let state = crate::tasks::State::Review;
-            m.update(Action::TaskAdd { title, priority, state, tab, assign }.sent_by(Origin::System));
-            // What is done leaves the rows.
-            m.update(Action::ToggleGroup { heading: crate::tasks::Heading::DoneToday });
-            (m, of)
-        };
         for by in [Origin::Socket, Origin::System] {
-            for at in 0..listed().0.list_rows().len() {
-                let (mut m, of) = listed();
-                let asked = ListRow::Task(of.task().unwrap());
-                go_to(&mut m, at);
-                let ListRow::Task(id) = m.list_rows()[at].clone() else { continue };
-                if m.list_rows()[at] == asked {
-                    continue;
-                }
-                m.update(Action::TaskDone { id }.sent_by(by));
-                slid += usize::from(m.list.is_some_and(|at| m.list_rows().get(at) == Some(&asked)));
-                m.update(Action::ListChoose { axis: Axis::Right });
-                assert!(!answers(&m), "{by:?}, row {at}");
-            }
+            let (mut m, of) = listed(Section::Tasks);
+            let asked = of.task().unwrap();
+            // Above the request in its group, and no agent of its own: it can go.
+            let Action::TaskAdd { title, priority, tab, assign, .. } = new_task() else { unreachable!() };
+            let state = crate::tasks::State::NeedsYou;
+            m.update(Action::TaskAdd { title, priority, state, tab, assign }.sent_by(Origin::System));
+            let above = m.tasks.list.iter().map(|task| task.id).max().unwrap();
+            let at = m.list_rows().iter().position(|row| *row == ListRow::Task(above)).unwrap();
+            go_to(&mut m, at);
+            m.update(Action::TaskDismiss { id: above }.sent_by(by));
+            assert_eq!(m.list_rows().get(at), Some(&ListRow::Task(asked)), "slid: {:?}", m.list_rows());
+            assert_eq!(m.list, Some(at));
+            m.update(Action::ListChoose { axis: Axis::Right });
+            assert!(
+                m.talk.as_ref().is_some_and(|talk| talk.open) && !answers(&m),
+                "{by:?}: shown, without the keyboard"
+            );
         }
-        assert!(slid >= 2, "the case is there");
     }
 
     /// Nobody's step slid the request under the selection: a key of the user's that chooses nothing makes it no more
