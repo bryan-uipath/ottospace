@@ -42617,9 +42617,16 @@ done
             (now["state"]["compose"] == "" && now["compose_applet"] == true).then_some(())
         });
     };
-    // With none yet, its one row is the +.
+    // With none yet, its one row is the +: a click, or ↵ on it in list mode.
     otto.user_click(at(otto.control("applets-empty:add"), 0.5, 0.5));
     otto.wait_for("the box, from the row", |_| (state()["compose_applet"] == true).then_some(()));
+    otto.user_key("escape");
+    if state()["mode"] != "list" {
+        otto.user_key("cmd-ctrl-e");
+    }
+    assert_eq!((&state()["mode"], &state()["state"]["list"]), (&json!("list"), &json!(0)));
+    otto.user_key("enter");
+    otto.wait_for("the box, by ↵", |_| (state()["compose_applet"] == true).then_some(()));
     otto.user_key("escape");
     opened();
     otto.user_key("escape");
@@ -42638,7 +42645,9 @@ done
         let rows = open["compose_picker"]["rows"].as_array().unwrap().clone();
         let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
         let at = names.iter().position(|name| name.starts_with(starts)).unwrap_or_else(|| panic!("{names:?}"));
-        (0..at).for_each(|_| drop(otto.user_key("down")));
+        let from = open["compose_picker"]["selected"].as_u64().unwrap() as usize;
+        let key = if at < from { "up" } else { "down" };
+        (0..at.abs_diff(from)).for_each(|_| drop(otto.user_key(key)));
         otto.user_key("enter");
         names[at].to_string()
     };

@@ -2418,6 +2418,7 @@ impl Workspace {
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
         let projects = Action::SetProjects {
+            unread: false,
             on: config::notes_dir().is_some(),
             listed: Vec::new(),
             areas: Vec::new(),
@@ -8843,6 +8844,14 @@ impl Workspace {
         {
             return self.open_rail_more(window, cx);
         }
+        // On an empty section's row ↵ adds, as its click does.
+        if matches!(pressed, Some(ListKey::Open { .. }))
+            && self.model.rail_focus.is_none()
+            && let Some(at) = self.model.empty_selected()
+        {
+            self.empty_act(at, window, cx);
+            return cx.notify();
+        }
         let action = match pressed {
             Some(ListKey::Move(delta)) => Action::ListMove { delta },
             // In Repos: a new worktree of the selected row's repository.
@@ -9708,26 +9717,46 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| drop(this.dispatch(fold.clone(), this.input, window, cx))))
     }
 
-    /// A row of a section with nothing in it yet: a +, what it adds and its key, if any. `mark`: its sneak id.
-    pub(crate) fn empty_row(&self, mark: String, label: &'static str, key: Option<&'static str>) -> Stateful<Div> {
+    /// A row where nothing is yet: a +, what it adds and its key, if any. `mark`: its sneak id.
+    pub(crate) fn empty_row(
+        &self,
+        mark: String,
+        label: &'static str,
+        key: Option<&'static str>,
+        selected: bool,
+    ) -> Stateful<Div> {
         let plus = svg().path("icons/plus.svg").size(px(theme::ICON_SM)).flex_none();
-        sidebar_row(SharedString::from(mark.clone()), false)
+        sidebar_row(SharedString::from(mark.clone()), selected)
             .child(plus.text_color(rgb(theme::PRIMARY)))
             .child(div().flex_1().child(label))
             .children(key.map(row_meta))
             .child(self.controls.mark(mark))
     }
 
-    /// A section with nothing in it yet: one row, its header's + by another name, `mark` its sneak id.
+    /// An empty section's `at`th row (`ListRow::Empty`): its click is ↵ (`empty_act`).
     pub(crate) fn empty_add(
         &self,
-        section: Section,
+        at: usize,
+        mark: String,
         label: &'static str,
-        mark: &'static str,
+        key: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        self.empty_row(mark.into(), label, None)
-            .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
+        self.empty_row(mark, label, key, self.model.list == Some(at))
+            .on_click(cx.listener(move |this, _, window, cx| this.empty_act(at, window, cx)))
+    }
+
+    /// What the open section's `at`th empty row adds: its header's +, or the item of its + menu.
+    fn empty_act(&mut self, at: usize, window: &Window, cx: &mut Context<Self>) {
+        let act = match self.model.sidebar() {
+            Some(Section::Repos) => [Action::RepoPickFolder, Action::CloneOpen].into_iter().nth(at),
+            Some(Section::Projects) => crate::projects::EMPTY.get(at).map(|(.., add)| Action::ProjectAdd { add: *add }),
+            Some(section @ (Section::Routines | Section::Apps)) => return self.bar_add(section, window, cx),
+            _ => None,
+        };
+        if let Some(act) = act {
+            self.row_menu_act(act, window, cx);
+        }
     }
 
     /// The header's +: a new task in Tasks, a repository to list in Repos, a menu in Projects.
@@ -10910,15 +10939,8 @@ impl Workspace {
                 .gap_1()
                 // The +'s two items, each a row: no menu to open first.
                 .children(
-                    [
-                        ("add", "Add a local folder…", Action::RepoPickFolder),
-                        ("clone", "Clone from GitHub…", Action::CloneOpen),
-                    ]
-                    .map(|(id, label, action)| {
-                        self.empty_row(format!("repos-empty:{id}"), label, None).on_click(
-                            cx.listener(move |this, _, window, cx| this.row_menu_act(action.clone(), window, cx)),
-                        )
-                    }),
+                    [(0, "add", "Add a local folder…"), (1, "clone", "Clone from GitHub…")]
+                        .map(|(at, id, label)| self.empty_add(at, format!("repos-empty:{id}"), label, None, cx)),
                 )
                 .child(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child("Or drop its folder here."))
                 .into_any_element(),
@@ -12763,7 +12785,9 @@ impl Workspace {
                     MarkInput::Rename { .. }
                     | MarkInput::Workbook { .. }
                     | MarkInput::Tab { .. }
-                    | MarkInput::Task { .. },
+                    | MarkInput::Task { .. }
+                    // Its box says its keys (`compose_tip`).
+                    | MarkInput::Name { .. },
                 ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
@@ -12771,7 +12795,6 @@ impl Workspace {
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
-                Some(MarkInput::Name { .. }) => ("", "↵ name it · esc cancels"),
                 Some(MarkInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Board { .. }) => ("", "↵ leave it, then the next · ⇧↵ new line · esc ends"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),

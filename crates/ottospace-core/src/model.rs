@@ -3830,6 +3830,8 @@ pub enum Action {
     /// read). The shell's alone.
     SetProjects {
         on: bool,
+        /// The notes could not be read: the section says why, with no row to start one.
+        unread: bool,
         listed: Vec<crate::projects::Project>,
         areas: Vec<crate::projects::Project>,
         ideas: Option<crate::projects::Ideas>,
@@ -13160,7 +13162,7 @@ impl Model {
                     Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
                     effects,
                 ),
-                Some(ListRow::RoutineFile(_)) | None => {}
+                Some(ListRow::RoutineFile(_) | ListRow::Empty(_)) | None => {}
             },
             Action::ListSnooze { until } => {
                 if let Some(id) = self.selected_task() {
@@ -14530,15 +14532,15 @@ impl Model {
                 self.list_back(selected);
             }
             Action::SetTodos { note, listed } => self.todos_read(note, listed),
-            Action::SetProjects { on, listed, areas, ideas } => {
+            Action::SetProjects { on, unread, listed, areas, ideas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
-                let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
+                let was_empty = self.sidebar() == Some(Section::Projects) && self.nothing_listed();
                 // A read reorders rows: list mode stays on its own, as SetHistory's.
                 let kept = self.list_row();
-                self.projects.on = on;
+                (self.projects.on, self.projects.unread) = (on, unread);
                 self.projects.set(listed, areas, ideas);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -14547,10 +14549,10 @@ impl Model {
             }
             Action::SetRoutines { dir, listed, broken } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
-                let was_empty = self.sidebar() == Some(Section::Routines) && self.list_rows().is_empty();
+                let was_empty = self.sidebar() == Some(Section::Routines) && self.nothing_listed();
                 self.routines.dir = dir;
                 self.routines.set(listed, broken);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !self.routines.on() {
@@ -14566,7 +14568,7 @@ impl Model {
                 self.factories.set(on, listed);
                 self.factories_read(first);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -14582,12 +14584,12 @@ impl Model {
             Action::FactoryResult { task, given } => self.packet_result(task, given, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
-                let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
+                let was_empty = self.sidebar() == Some(Section::Apps) && self.nothing_listed();
                 let kept = self.list_row();
                 self.applets.set(on, listed);
                 self.applet_uses_read(effects);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -19070,9 +19072,31 @@ impl Model {
         all
     }
 
+    /// How many rows the open section has with nothing in it: each a way to start.
+    fn empty_rows(&self) -> usize {
+        match self.sidebar() {
+            Some(Section::Repos) if self.repos.is_empty() && !self.repo_dirs.fixed => 2,
+            Some(Section::Projects) if self.projects_empty() => crate::projects::EMPTY_ROWS,
+            Some(Section::Routines) if self.routines.ordered().is_empty() && self.routines.dir.is_some() => 1,
+            Some(Section::Apps) if self.applets.listed.is_empty() => 1,
+            _ => 0,
+        }
+    }
+
+    /// The open section lists nothing: no row, or its empty ones alone.
+    fn nothing_listed(&self) -> bool {
+        self.list_rows().iter().all(|row| matches!(row, ListRow::Empty(_)))
+    }
+
+    /// The empty section's row list mode is on.
+    pub fn empty_selected(&self) -> Option<usize> {
+        self.list.filter(|at| *at < self.empty_rows())
+    }
+
     /// The rows of the open section, top to bottom, as the secondary bar draws them.
     pub fn list_rows(&self) -> Vec<ListRow> {
         match self.sidebar() {
+            Some(_) if self.empty_rows() > 0 => (0..self.empty_rows()).map(ListRow::Empty).collect(),
             // Each repository's name, then its rows unless it is folded.
             Some(Section::Repos) => self.repo_list_rows(),
             Some(Section::Tasks) => self.task_list_rows(self.tasks_view, false),
@@ -22005,7 +22029,7 @@ mod tests {
             },
             Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
-            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
+            Action::SetProjects { unread: false, on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
             Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -33357,7 +33381,7 @@ mod tests {
         let mut m = Model::default();
         // Opt-in: nothing is listed until the user adds it.
         m.update(Action::ToggleSection { section: Section::Repos });
-        assert!(m.list_rows().is_empty());
+        assert_eq!(m.list_rows(), [ListRow::Empty(0), ListRow::Empty(1)], "a folder, a clone");
         m.update(Action::SetRepoDirs {
             dirs: repos::RepoDirs { dirs: vec![dir("~/w/app", "/code/app")], ..Default::default() },
         });

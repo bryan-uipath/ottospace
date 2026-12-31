@@ -113,7 +113,7 @@ move to it.
   right click open the same menu.
 - **Every row is a `ListRow`**: the keys reach all that is drawn.
 - **Hover** gives at least the whole title.
-- **Empty**: one short line, or its + as rows (`empty_row`, `empty_add`: `+ New routine`). **Broken**: the name in `ERROR`, why on hover.
+- **Empty**: one short line, or its + as rows (`empty_add`: `+ New routine`), each a `ListRow` too. **Broken**: the name in `ERROR`, why on hover.
 
 ## Dialogs
 

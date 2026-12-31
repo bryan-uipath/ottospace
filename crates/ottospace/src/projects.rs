@@ -132,6 +132,14 @@ pub(crate) fn trash(path: &Path) -> Result<(), String> {
     }
 }
 
+/// The section's rows with nothing in it: each way to start, its id, words, key and what it adds.
+pub(crate) const EMPTY: [(&str, &str, Option<&str>, Add); ottospace_core::projects::EMPTY_ROWS] = [
+    ("project", "New project", None, Add::Project),
+    ("idea", "Jot an idea", Some("⌘I"), Add::Idea),
+    ("todo", "New to-do", None, Add::Todo),
+    ("folder", "Use my notes folder…", None, Add::Folder),
+];
+
 impl Workspace {
     /// The notes folder to the core, set up once named, and a read of it while its names show
     /// (`projects::due`).
@@ -140,7 +148,13 @@ impl Workspace {
         let dir = notes.as_ref().map(|(dir, _)| dir.clone());
         let changed = dir != self.projects.dir || dir.is_some() != self.model.projects.on;
         if changed {
-            let set = Action::SetProjects { on: dir.is_some(), listed: Vec::new(), areas: Vec::new(), ideas: None };
+            let set = Action::SetProjects {
+                unread: false,
+                on: dir.is_some(),
+                listed: Vec::new(),
+                areas: Vec::new(),
+                ideas: None,
+            };
             self.dispatch(set, Origin::System, window, cx);
             let none = Action::SetNotesFiles { resources: Vec::new(), files: BTreeMap::new() };
             self.dispatch(none, Origin::System, window, cx);
@@ -182,7 +196,12 @@ impl Workspace {
                 Err(why) => (None, Some(why)),
             };
             self.projects.trouble = trouble.or(wrong);
-            self.dispatch(Action::SetProjects { on: true, listed, areas, ideas }, Origin::System, window, cx);
+            self.dispatch(
+                Action::SetProjects { on: true, unread: self.projects.trouble.is_some(), listed, areas, ideas },
+                Origin::System,
+                window,
+                cx,
+            );
             self.dispatch(Action::SetNotesFiles { resources, files }, Origin::System, window, cx);
             let (note, listed) = todos.unzip();
             let set = Action::SetTodos { note, listed: listed.unwrap_or_default() };
@@ -565,23 +584,15 @@ impl Workspace {
     /// The section with nothing in it: what it is for, and each way to start.
     fn projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
         let say = |text: &'static str| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
-        let rows = [
-            ("project", "New project", None, Add::Project),
-            ("idea", "Jot an idea", Some("⌘I"), Add::Idea),
-            ("todo", "New to-do", None, Add::Todo),
-            ("folder", "Use my notes folder…", None, Add::Folder),
-        ];
-        let row = |(id, label, key, add): (&'static str, &'static str, Option<&'static str>, Add)| {
-            self.empty_row(format!("projects-empty:{id}"), label, key).on_click(
-                cx.listener(move |this, _, window, cx| this.row_menu_act(Action::ProjectAdd { add }, window, cx)),
-            )
-        };
+        let rows = (EMPTY.into_iter().enumerate())
+            .map(|(at, (id, label, key, _))| self.empty_add(at, format!("projects-empty:{id}"), label, key, cx));
+        let rows: Vec<_> = rows.collect();
         div()
             .flex()
             .flex_col()
             .gap_1()
             .child(say("A project keeps a note and its tasks together. An area is one with no end.").pb_1())
-            .children(rows.map(row))
+            .children(rows)
             .child(say("Each is a folder of Markdown on this Mac, yours to edit anywhere.").pt_1())
             .into_any_element()
     }
@@ -627,8 +638,7 @@ impl Workspace {
             Some(why) => {
                 Some(div().px_2().text_xs().text_color(rgb(theme::ERROR)).child(why.clone()).into_any_element())
             }
-            None => (headings.is_empty() && typed.is_none() && self.model.projects.todos.groups().is_empty())
-                .then(|| self.projects_empty(cx)),
+            None => self.model.projects_empty().then(|| self.projects_empty(cx)),
         };
         let carried = self.model.reorder().filter(|_| cx.has_active_drag()).and_then(|reorder| match &reorder.item {
             ReorderItem::Project { path } => Some((path.clone(), reorder.to)),
