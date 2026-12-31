@@ -484,6 +484,7 @@ impl Workspace {
             Status::Placing => (theme::MUTED, "Reading this file".into()),
             Status::Runs(Doing::Ready) => (theme::MUTED, "TypeScript's language server is ready".into()),
             Status::Runs(_) => (theme::WARNING, "TypeScript's language server: answers may take a while".into()),
+            Status::Finds(_) => (theme::MUTED, "In this file\nClick, or F8, for the next".into()),
             Status::Stopped(why) => (theme::ERROR, format!("TypeScript's language server stopped: {}", clean(why))),
         };
         let starts = status.starts();
@@ -497,7 +498,7 @@ impl Workspace {
             .child(cut_text(status.text()))
             .child(mark(&self.marks, Mark::StatusLanguage))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-            .when(starts, |d| {
+            .when(starts || matches!(status, Status::Finds(_)), |d| {
                 d.cursor_pointer()
                     .child(self.controls.mark("status:language"))
                     .on_click(cx.listener(|this, _, window, cx| this.click_status("language", window, cx)))
@@ -836,12 +837,18 @@ impl Workspace {
                     self.dispatch(Action::CalendarJoin { id }, self.input, window, cx);
                 }
             }
-            "language" if self.model.language_status().is_some_and(|status| status.starts()) => {
+            "language" => {
+                let status = self.model.language_status();
+                let starts = status.as_ref().is_some_and(Status::starts);
+                if !starts && !matches!(status, Some(Status::Finds(_))) {
+                    return;
+                }
                 // The keyboard may be in the sidebar or a conversation: the word asked about is the file's.
                 if let Some(pane) = self.model.status_pane().map(|pane| pane.id) {
                     self.dispatch(Action::Focus { pane }, self.input, window, cx);
                 }
-                self.dispatch(Action::Language(Step::Start), self.input, window, cx);
+                let step = if starts { Step::Start } else { Step::Problem { delta: 1 } };
+                self.dispatch(Action::Language(step), self.input, window, cx);
             }
             "agents" => self.next_task(window, cx),
             "pages" => {
@@ -892,7 +899,7 @@ impl Workspace {
                     Status::Off(_) => "off",
                     Status::Runs(Doing::Starting) => "starting",
                     Status::Runs(Doing::Working(_)) => "working",
-                    Status::Runs(Doing::Ready) => "ready",
+                    Status::Runs(Doing::Ready) | Status::Finds(_) => "ready",
                     Status::Stopped(_) => "stopped",
                 },
                 "text": test.then(|| status.text()),

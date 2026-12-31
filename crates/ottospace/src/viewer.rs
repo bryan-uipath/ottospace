@@ -30,6 +30,7 @@ use ottospace_core::model::editor::DRAFT;
 use ottospace_core::model::pr_comments::{Of, Placed};
 use ottospace_core::model::pr_post::On;
 use ottospace_core::model::pr_post::counted;
+use ottospace_core::model::problems::Level;
 use ottospace_core::model::rail_review::{RAIL, Reads};
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::moves;
@@ -1409,10 +1410,11 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F12, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
+/// ⌘Y, F12, F8, ⇧F8, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f12" | "alt-escape" | "shift-tab") && !event.is_held).then_some(name)
+    (matches!(name.as_str(), "cmd-y" | "f12" | "f8" | "shift-f8" | "alt-escape" | "shift-tab") && !event.is_held)
+        .then_some(name)
 }
 
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
@@ -2643,6 +2645,8 @@ impl Workspace {
                                 };
                                 let empty = stops.iter().filter(|at| at.is_empty()).map(|at| at.start).filter(here);
                                 lit.stops.extend(empty.map(|at| at - from_line..at - from_line));
+                                let problems = this.model.language_problems(id, at, Some(at as u32));
+                                lit.problems = problems_on(problems, from_line, row.len());
                                 (lit, Rc::<str>::from(line.as_str()))
                             });
                             // The other cursors on it.
@@ -3827,6 +3831,8 @@ struct Lit {
     uses: Vec<std::ops::Range<usize>>,
     /// A snippet's stops on it: one with nothing in it yet is a bar.
     stops: Vec<std::ops::Range<usize>>,
+    /// What a server finds wrong on it, the worst last.
+    problems: Vec<(std::ops::Range<usize>, Level)>,
 }
 
 impl Lit {
@@ -3878,7 +3884,21 @@ fn lit_row(
         }),
         uses: Vec::new(),
         stops: Vec::new(),
+        problems: Vec::new(),
     }
+}
+
+/// As `uses_on`, of a line's `problems`: one of an empty line stays.
+fn problems_on(
+    problems: Vec<(std::ops::Range<usize>, Level)>,
+    from: usize,
+    len: usize,
+) -> Vec<(std::ops::Range<usize>, Level)> {
+    let on = |(at, level): (std::ops::Range<usize>, Level)| {
+        let cut = at.start.saturating_sub(from)..at.end.saturating_sub(from).min(len);
+        (cut.start < cut.end || at.is_empty()).then_some((cut, level))
+    };
+    problems.into_iter().filter_map(on).collect()
 }
 
 /// Those of a line's `uses` that reach a row of it, `len` bytes from `from`: in the row's bytes.
@@ -4003,6 +4023,16 @@ fn lit_canvas(
         if let Some(end) = x(len).filter(|_| lit.broken && high < low && !(under && lit.forward)) {
             let nub = Bounds::from_corners(point(end, high), point(end + px(6.), low));
             window.paint_quad(gpui::fill(nub, colour));
+        }
+        for (at, level) in &lit.problems {
+            let Some((from, to)) = x(at.start).zip(x(at.end)) else { continue };
+            let (color, wavy) = match level {
+                Level::Error => (theme::ERROR, true),
+                Level::Warning => (theme::WARNING, true),
+                Level::Hint => (theme::MUTED, false),
+            };
+            let style = gpui::UnderlineStyle { color: Some(rgb(color).into()), thickness: px(1.), wavy };
+            window.paint_underline(point(from, row.bottom() - px(3.)), (to - from).max(px(6.)), &style);
         }
         if let Some((from, to)) = lit.marked.as_ref().and_then(|r| Some((x(r.start)?, x(r.end)?))) {
             let under = Bounds::from_corners(point(from, row.bottom() - px(2.)), point(to, row.bottom() - px(1.)));
@@ -5022,7 +5052,9 @@ impl DiffCaret {
         let visual = model.viewer_visual(id).map(|(picked, lines)| (if lines { 0..0 } else { picked }, lines));
         let mut lit = lit_row(buffer, caret, row.clone(), goes_on, visual.as_ref());
         let line = this.read(cx).diff_line(id, at as u32);
-        lit.uses = uses_on(model.language_uses(id, at, line), row.start - buffer.line_start(at), row.len());
+        let from = row.start - buffer.line_start(at);
+        lit.uses = uses_on(model.language_uses(id, at, line), from, row.len());
+        lit.problems = problems_on(model.language_problems(id, at, line), from, row.len());
         let y = (insets.insets.shown(at as u32) + part) as f32 * LINE + insets.shift(at as u32);
         let rides = insets.shift(self.motion.line.get());
         let focused = model.keyboard_viewer() == Some(id);

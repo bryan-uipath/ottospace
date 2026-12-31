@@ -3958,11 +3958,20 @@ const MAKERS: &[Make] = &[
     |g| {
         use crate::model::completion::Offer;
         use crate::model::language::{Doing, Edit, Place, Spot, Step, Use};
+        use crate::model::problems::{Fault, Level};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(21) {
+        Action::Language(match g.rng.below(25) {
+            21 => Step::Problem { delta: g.rng.below(5) as i32 - 2 },
+            22 => Step::Again { repo },
+            23 | 24 => {
+                let mut place = || [g.rng.below(6), g.rng.below(9)];
+                let fault = |from, to, level| Fault { from, to, level, text: "wrong".into() };
+                let faults = vec![fault(place(), place(), Level::Error), fault(place(), place(), Level::Hint)];
+                Step::Faults { ask, faults: Some(faults), utf16: g.rng.coin() }
+            }
             0 | 1 => Step::Hover,
             20 => Step::Stop { back: g.rng.coin() },
             15 => Step::Start,
@@ -5721,6 +5730,7 @@ fn check(m: &Model) -> Result<(), String> {
     }
     // A language server runs only where the user turned it on, two at most.
     let wanted = m.language_wanted();
+    ensure!(m.problems_fit(), "a mark is past its file's text, or within a character");
     ensure!(wanted.len() <= 2 && wanted.iter().all(|w| m.language_on(&w.repo)), "servers: {wanted:?}");
     // Under the code view no key goes to a pane.
     if m.code_here() {
@@ -12663,10 +12673,12 @@ fn code(sent: &Envelope) -> String {
             }
             ':' if in_access => out.push(','),
             '[' | '{' | '(' => {
-                let sizes = matches!(
-                    field.as_deref(),
-                    Some("content" | "outer" | "window" | "at" | "to" | "size" | "stamp" | "over")
-                );
+                let place = field.as_deref() == Some("from") && out.contains("problems::Fault");
+                let sizes = place
+                    || matches!(
+                        field.as_deref(),
+                        Some("content" | "outer" | "window" | "at" | "to" | "size" | "stamp" | "over")
+                    );
                 out += if c == '[' && !sizes { "vec![" } else { &token };
                 outer.push(field.clone());
             }
@@ -12708,6 +12720,10 @@ fn code(sent: &Envelope) -> String {
                 out += &format!("crate::workers::{token}")
             }
             _ if matches!(token.as_str(), "Use" | "Edit") => out += &format!("crate::model::language::{token}"),
+            _ if token == "Fault" => out += "crate::model::problems::Fault",
+            _ if out.starts_with("Action::Language") && matches!(token.as_str(), "Error" | "Warning" | "Hint") => {
+                out += &format!("crate::model::problems::Level::{token}")
+            }
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.

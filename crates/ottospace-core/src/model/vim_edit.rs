@@ -3,6 +3,7 @@
 //! this runs. The keys' grammar and motions: `crate::vim_edit`. Design: `docs/ai/editor/plan.md`.
 
 use super::editing::Run;
+use super::language::Step;
 use super::vim_repeat::Extent;
 use super::{Effect, Model, PaneId};
 use crate::caret::{self, Caret};
@@ -284,6 +285,12 @@ impl Model {
                 let key = if matches!(command, Command::Hover) { "cmd-y" } else { "f12" };
                 if let Some(step) = self.language_key(key) {
                     self.language_step(step, effects);
+                }
+                return;
+            }
+            Command::Problem { delta } => {
+                if self.language_key("f8").is_some() {
+                    self.language_step(Step::Problem { delta }, effects);
                 }
                 return;
             }
