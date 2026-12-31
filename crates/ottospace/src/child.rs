@@ -210,6 +210,7 @@ pub fn git_head(dir: &std::path::Path) -> Option<String> {
 pub fn git_dirty(dir: &std::path::Path) -> bool {
     // No filter of the repository's config runs; of a submodule, whose config is its own, only its commit is looked at.
     let Some(mut git) = git_unfiltered(dir) else { return true };
+    git.env("GIT_NO_LAZY_FETCH", "1");
     git.args(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"]);
     run(git, Duration::from_secs(5), 1 << 20).ok().is_none_or(|said| !said.ok || !said.out.trim().is_empty())
 }
@@ -270,6 +271,21 @@ pub fn hooks_off(git: &mut Command, hooks: &[String]) {
 /// (`filter.<name>.clean`, picked by its `.gitattributes`). The user's own, e.g. LFS, still run. None
 /// where not every name is known for sure.
 pub fn git_unfiltered(dir: &std::path::Path) -> Option<Command> {
+    let mut command = git_read(dir);
+    config_env(&mut command, &filters_off(dir)?);
+    Some(command)
+}
+
+/// `git`, or what runs it, reads each (key, value) as its config's.
+pub fn config_env(command: &mut Command, config: &[(String, String)]) {
+    for (n, (key, value)) in config.iter().enumerate() {
+        command.env(format!("GIT_CONFIG_KEY_{n}"), key).env(format!("GIT_CONFIG_VALUE_{n}"), value);
+    }
+    command.env("GIT_CONFIG_COUNT", config.len().to_string());
+}
+
+/// The config that turns off each filter of the repository's own (`git_unfiltered`).
+pub fn filters_off(dir: &std::path::Path) -> Option<Vec<(String, String)>> {
     const MOST: u64 = 64 * 1024;
     let mut config = git_read(dir);
     // Bytes: in a UTF-8 locale a name that is not UTF-8 never matches, and is not listed.
@@ -281,20 +297,13 @@ pub fn git_unfiltered(dir: &std::path::Path) -> Option<Command> {
     if !(said.ok || none) || said.out.len() as u64 >= MOST || said.out.contains(char::REPLACEMENT_CHARACTER) {
         return None;
     }
-    let mut command = git_read(dir);
     let words: Vec<&str> = said.out.split('\0').collect();
     let own = words.chunks_exact(2).filter(|pair| matches!(pair[0], "local" | "worktree"));
     let names: std::collections::BTreeSet<&str> =
         own.filter_map(|pair| Some(pair[1].strip_prefix("filter.")?.rsplit_once('.')?.0)).collect();
     let off = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
-    let mut count = 0;
-    for (name, (key, value)) in names.iter().flat_map(|name| off.map(|set| (name, set))) {
-        command.env(format!("GIT_CONFIG_KEY_{count}"), format!("filter.{name}.{key}"));
-        command.env(format!("GIT_CONFIG_VALUE_{count}"), value);
-        count += 1;
-    }
-    command.env("GIT_CONFIG_COUNT", count.to_string());
-    Some(command)
+    let each = names.iter().flat_map(|name| off.map(|(key, value)| (format!("filter.{name}.{key}"), value.into())));
+    Some(each.collect())
 }
 
 /// A thread of its own that answers jobs with `read`, only the newest of those waiting (a

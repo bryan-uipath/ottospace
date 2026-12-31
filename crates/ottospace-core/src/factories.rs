@@ -238,14 +238,10 @@ impl Station {
 impl Factory {
     /// The ways work goes by itself: from a queue that releases, and to each agent no queue is before: `fix → review`.
     pub fn releases(&self) -> Vec<String> {
-        let goes = |from: &&Station, to: &str| match from.kind {
-            Kind::Queue { auto } => auto,
-            Kind::Agent(_) => self.station(to).is_some_and(|to| to.agent().is_some()),
-            _ => false,
-        };
+        // `starts`: only to an agent.
+        let goes = |from: &Station| matches!(from.kind, Kind::Queue { auto: true } | Kind::Agent(_));
         let ways = self.stations.iter().flat_map(|from| from.to.iter().map(move |(_, to)| (from, to)));
-        let ways =
-            ways.filter(|(from, to)| goes(from, to) && self.station(to).is_some_and(|to| self.starts(to).is_ok()));
+        let ways = ways.filter(|(from, to)| goes(from) && self.station(to).is_some_and(|to| self.starts(to).is_ok()));
         ways.map(|(from, to)| format!("{} → {to}", from.id)).collect()
     }
 
@@ -283,10 +279,10 @@ impl Factory {
         }
     }
 
-    /// `station`'s done work goes to an agent that reads only: it reads the commit, so there must be one.
+    /// An agent that reads only works in `station`'s worktree, next or later: it reads the commit, so there must be one.
     pub fn reviewed(&self, station: &Station) -> bool {
-        let reads = |to: &String| self.station(to).and_then(Station::agent).is_some_and(|agent| agent.read);
-        station.to.iter().any(|(_, to)| reads(to))
+        let reads = |agent: &Agent| agent.read && matches!(&agent.worktree, Worktree::Of(of) if *of == station.id);
+        self.stations.iter().filter_map(Station::agent).any(reads)
     }
 
     /// The repository it is listed under: its own files' alone. None: the user's.

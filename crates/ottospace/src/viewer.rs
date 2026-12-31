@@ -5863,8 +5863,6 @@ mod tests {
         assert!(matches!(read("words.rs"), (Read::Diff { added: 1, .. }, Some(Loaded::Diff(..)))));
     }
 
-    /// A function moved to another file, its first line edited: each file's diff says where the other half
-    /// is, and an edited line has what it was over it.
     /// An agent's checkout asked whether all is committed (`child::git_dirty`): its own filter never runs.
     #[test]
     fn a_checkout_is_asked_what_is_not_committed_with_no_filter_of_its_own() {
@@ -5893,6 +5891,8 @@ mod tests {
         assert!(crate::child::git_dirty(&top.join("none")), "git could not say");
     }
 
+    /// A function moved to another file, its first line edited: each file's diff says where the other half
+    /// is, and an edited line has what it was over it.
     #[test]
     fn a_diff_says_what_only_moved_from_another_file() {
         let dir = dir();

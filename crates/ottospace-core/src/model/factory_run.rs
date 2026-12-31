@@ -136,7 +136,7 @@ fn asked(station: &Station, packet: &Packet) -> String {
     };
     let found = packet.found.as_ref().map(|found| quoted(&packet.title, found)).unwrap_or_default();
     if station.agent().is_some_and(|agent| agent.read) {
-        return reads(station, packet, &fields) + &found;
+        return reads(station, packet, &own, &fields) + &found;
     }
     // Sent back: what is wrong, for the one that made it.
     let review = packet.review.as_ref().filter(|review| review.decision == Decision::Changes);
@@ -161,8 +161,7 @@ fn asked(station: &Station, packet: &Packet) -> String {
 }
 
 /// What an agent that only reads is told, before what was found.
-fn reads(station: &Station, packet: &Packet, fields: &str) -> String {
-    let own = station.prompt.as_deref().map(|prompt| format!("{}\n\n", prompt.trim_end())).unwrap_or_default();
+fn reads(station: &Station, packet: &Packet, own: &str, fields: &str) -> String {
     let said = match &packet.last {
         Some((How::Done, said)) => format!(" Whoever did it says:{}\n\n", marked(said.lines())),
         _ => String::new(),
@@ -176,13 +175,23 @@ fn reads(station: &Station, packet: &Packet, fields: &str) -> String {
     };
     format!(
         "{own}You are station {:?} of a factory: you read finished work and change nothing. It is the commits of the \
-        branch you are on: `git merge-base HEAD origin/HEAD` says where it starts, then `git diff <that> HEAD`. One plain \
+        branch you are on: `git merge-base HEAD origin/HEAD` says where it starts, then \
+        `git diff --no-ext-diff --no-textconv <that> HEAD`. One plain \
         command at a time: `$(…)`, writes and tests are refused. The work packet is:{}\n\n{said}\
         No one watches. When you know, call `factory_result` once with `done: true`, a `summary`, and {decide}{fields}. \
         If you could not read it, call it with `done: false` and why.",
         station.id,
         marked([packet.title.as_str()].into_iter()),
     )
+}
+
+/// Whose worktree a reviewer sent `packet` back about: worked on there, by whichever station it goes to.
+fn sent_back<'a>(factory: &'a Factory, packet: &Packet) -> Option<&'a String> {
+    let review = packet.review.as_ref().filter(|review| review.decision == Decision::Changes)?;
+    match &factory.station(&review.station)?.agent()?.worktree {
+        Worktree::Of(maker) => Some(maker),
+        Worktree::New => None,
+    }
 }
 
 /// Another's words, each line marked.
@@ -443,6 +452,7 @@ impl Model {
     fn packet_tree(&self, factory: &Factory, packet: &Packet, to: &Station) -> Result<Option<String>, String> {
         let maker = match to.agent().map(|agent| &agent.worktree) {
             Some(Worktree::Of(maker)) => maker,
+            _ if let Some(read) = sent_back(factory, packet) => read,
             _ if packet.runs.get(&to.id).is_some_and(|runs| runs.done > 0) => &to.id,
             _ => return Ok(None),
         };
@@ -453,7 +463,9 @@ impl Model {
     /// Where packet `id` was last worked on at `station`, if that worktree is there.
     fn packet_dir(&self, file: &str, id: PacketId, station: &str) -> Option<&String> {
         let of = |task: &&Task| {
-            task.packet.as_ref().is_some_and(|of| of.factory == file && of.packet == id && of.station == station)
+            // Filed by a build that did not say which: only a maker ran then.
+            let at = |of: &Of| of.station == station || of.station.is_empty();
+            task.packet.as_ref().is_some_and(|of| of.factory == file && of.packet == id && at(of))
         };
         let task = self.tasks.list.iter().filter(of).max_by_key(|task| task.id)?;
         task.dir().filter(|dir| self.linked_worktree(dir).is_some())
@@ -473,7 +485,14 @@ impl Model {
             let to = factory.way(at).ok()?;
             self.packet_tree(factory, packet, to).err().map(|why| format!("Can't go: {why}"))
         };
-        self.factory_log(factory)?.holds(factory, at, packet).or_else(gone)
+        // Begun, and nothing goes on: in a queue the work has yet to start.
+        let off = || match self.factory_power(factory) {
+            Power::Off => Some("The factory is off".to_string()),
+            Power::Changed => Some("Its file or an agent changed: turn it on again".into()),
+            Power::On => None,
+        };
+        let holds = self.factory_log(factory)?.holds(factory, at, packet).or_else(gone);
+        holds.or_else(|| at.agent().and_then(|_| off()))
     }
 
     /// Task `id`'s agent changes nothing.
@@ -737,14 +756,13 @@ impl Model {
         }
         let mut decision = given.decision.filter(|_| given.done);
         if let Some(station) = station.filter(|_| given.done) {
-            self.reviewed_answer(factory, station, log.packet(of.packet), given)?;
+            self.reviewed_answer(factory, station, log.packet(of.packet), of.reads, given)?;
         }
-        let next = |decision| station.and_then(|station| station.next(decision)).cloned();
+        let to = station.and_then(|station| station.next(decision)).filter(|_| given.done).cloned();
         // Changes with no way back: the user's.
-        if decision == Some(Decision::Changes) && next(decision).is_none() {
+        if decision == Some(Decision::Changes) && to.is_none() {
             decision = Some(Decision::Escalate);
         }
-        let to = next(decision).filter(|_| given.done);
         let findings = given.findings.iter().map(|one| crate::transcript::clean(one.trim())).collect();
         let how = if given.done { How::Done } else { How::Failed };
         let (pr, output) = (given.pr.clone(), given.output.clone());
@@ -759,6 +777,7 @@ impl Model {
         factory: Option<&Factory>,
         station: &Station,
         packet: Option<&Packet>,
+        read: bool,
         given: &Given,
     ) -> Result<(), String> {
         if given.findings.len() > MAX_FOUND {
@@ -779,13 +798,14 @@ impl Model {
             }
             _ => {}
         }
-        // What it says is of the commit it was started at.
-        let read = station.agent().is_some_and(|agent| agent.read);
+        // What it says is of the commit it was started at, whatever its file says since.
         let commit = packet.and_then(|packet| packet.run.as_ref()?.commit.as_ref());
         if read && (given.head.as_ref() != commit || given.dirty) {
             return Err("the work changed as you read it: say `done: false` and that".into());
         }
-        if factory.is_some_and(|factory| factory.reviewed(station)) && given.dirty {
+        // Sent back, it is in the worktree its reviewer reads again, whichever station it is at.
+        let again = packet.and_then(|packet| packet.review.as_ref()).is_some_and(|r| r.decision == Decision::Changes);
+        if given.dirty && !read && (again || factory.is_some_and(|factory| factory.reviewed(station))) {
             return Err("commit your work first: the next station reads the commit".into());
         }
         Ok(())
@@ -1397,6 +1417,69 @@ mod tests {
         city.answer(review, yes("c1"));
         let review = city.state().packet(1).unwrap().review.clone().unwrap();
         assert_eq!((review.decision, review.commit.as_deref()), (Decision::Approve, Some("c1")));
+    }
+
+    #[test]
+    fn a_reviewer_stays_one_whatever_is_picked_or_edited_since() {
+        let (mut city, review) = City::in_review();
+        let fix =
+            city.m.tasks.list.iter().find(|t| t.packet.as_ref().is_some_and(|of| of.station == "fix")).unwrap().id;
+        let modes = |city: &City, id| city.m.talk_modes(&Subject::Task(id));
+        assert_eq!((modes(&city, fix), modes(&city, review)), (true, false));
+        let mut edited = reviewed();
+        let Kind::Agent(agent) = &mut edited.stations[2].kind else { unreachable!() };
+        (agent.read, agent.worktree) = (false, Worktree::New);
+        city.send(Action::SetFactories { on: true, listed: vec![edited] }.sent_by(Origin::System));
+        let moved = Given { head: Some("c2".into()), ..decided(Decision::Approve, &[]) };
+        assert!(city.m.factory_answer(review, &moved).unwrap_err().contains("changed as you read"));
+    }
+
+    #[test]
+    fn sent_back_to_another_station_it_works_where_the_review_was() {
+        let mut own = reviewed();
+        own.stations[2].to[1].1 = "rework".into();
+        let rework = Station { id: "rework".into(), ..own.stations[1].clone() };
+        own.stations.push(rework);
+        let mut city = City::on_of(own);
+        let effects = city.step(Step::Start(1));
+        city.made(&effects);
+        let fix = city.agent();
+        let tree = city.m.tasks.get(fix).unwrap().dir().cloned();
+        city.answer(fix, given(true, &[]));
+        city.tick(2_000);
+        let review = city.agent();
+        city.answer(review, decided(Decision::Changes, &["a.rs:1: wrong"]));
+        assert!(asked_tree(&city.tick(3_000)).is_none());
+        let rework = city.agent();
+        let task = city.m.tasks.get(rework).unwrap();
+        assert_eq!((task.packet.as_ref().unwrap().station.as_str(), task.dir().cloned()), ("rework", tree));
+        let loose = Given { dirty: true, ..given(true, &[]) };
+        assert!(city.m.factory_answer(rework, &loose).unwrap_err().contains("commit your work"));
+    }
+
+    #[test]
+    fn a_fix_done_once_the_factory_is_off_waits_in_sight() {
+        let mut city = City::on_of(reviewed());
+        let effects = city.step(Step::Start(1));
+        city.made(&effects);
+        let fix = city.agent();
+        city.step(Step::Power(false));
+        city.answer(fix, given(true, &[]));
+        city.tick(2_000);
+        assert_eq!((city.running(), city.work(2).yours, city.work(0).yours), (vec![], 1, 1));
+        // Filed by a build that did not say its station.
+        city.m.tasks.get_mut(fix).unwrap().packet.as_mut().unwrap().station.clear();
+        city.turn_on();
+        city.tick(3_000);
+        assert_eq!((city.running(), city.work(2).yours), (vec![1], 0));
+    }
+
+    #[test]
+    fn work_that_waits_in_a_queue_before_its_review_is_committed_too() {
+        let mut own = reviewed();
+        own.stations[1].to[0].1 = "ready".into();
+        own.stations.push(station("ready", Kind::Queue { auto: true }, "review"));
+        assert!(own.reviewed(&own.stations[1]) && !own.reviewed(&own.stations[2]));
     }
 
     #[test]

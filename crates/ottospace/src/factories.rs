@@ -236,18 +236,21 @@ impl Workspace {
         // A review is of the commit there now.
         let mut entry = entry.clone();
         if let Some(dir) = self.model.packet_reads(file, &entry) {
-            let head = crate::child::git_head(std::path::Path::new(&dir));
+            let dir = std::path::Path::new(&dir);
+            if crate::child::git_dirty(dir) {
+                return self.broke("The review did not start: something in its worktree is not committed".into());
+            }
+            let head = crate::child::git_head(dir);
             let (Event::Started { commit, .. }, Some(head)) = (&mut entry.event, head) else {
                 return self.broke("The factory's work did not change: git can't say what to review".into());
             };
             *commit = Some(head);
         }
-        let entry = &entry;
         let log = self.factories.logs.get_mut(file).ok_or_else(|| "its log is not open".to_string());
-        match log.and_then(|log| log.append(entry)) {
+        match log.and_then(|log| log.append(&entry)) {
             Ok(()) => {
-                self.floor_rides(file, entry);
-                let logged = Action::FactoryLogged { file: file.into(), entry: entry.clone() };
+                self.floor_rides(file, &entry);
+                let logged = Action::FactoryLogged { file: file.into(), entry };
                 self.dispatch(logged, Origin::System, window, cx);
             }
             Err(why) => self.broke(format!("The factory's work did not change: {why}")),

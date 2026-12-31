@@ -265,11 +265,13 @@ impl Workspace {
                     (!unasked.is_empty()).then(|| warn(format!("Without permission prompts: {}", unasked.join(", ")))),
                 );
             let name = factory.map_or("this factory", |factory| &factory.name);
-            let says = match sends.is_empty() {
-                true => {
-                    "What its routines find waits in its queue. You send its agents each packet. If its file or an agent changes, it is off until you turn it on again."
-                }
+            // From a queue of its own accord, not only on from an agent.
+            let auto = factory.is_some_and(|factory| factory.auto_queues().next().is_some());
+            let says = match auto {
                 false => {
+                    "What its routines find waits in its queue. You send each packet on from there. If its file or an agent changes, it is off until you turn it on again."
+                }
+                true => {
                     "What its routines find goes to its agents by itself; what others wrote waits for you. If its file or an agent changes, it is off until you turn it on again."
                 }
             };

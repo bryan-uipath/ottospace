@@ -699,6 +699,15 @@ impl Workspace {
             command.env(crate::pass::VAR, pass.file());
         }
         command.envs(self.run_vars(subject.task(), matches!(start, Start::New(_))));
+        // Its `git status` and `git diff` run no program its repository's config names, but a text conversion.
+        if reads {
+            let filters = dir.and_then(|dir| crate::child::filters_off(std::path::Path::new(dir)));
+            let mut off = filters.ok_or("git can't say which filters its worktree has: the review did not start")?;
+            let own = [("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"), ("diff.external", "")];
+            off.extend(own.map(|(key, value)| (key.into(), value.into())));
+            crate::child::config_env(&mut command, &off);
+            command.env("GIT_PAGER", "cat").env("GIT_OPTIONAL_LOCKS", "0");
+        }
         // An empty key is no key: passed on, the CLI could take it for one and fail.
         if std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|key| key.is_empty()) {
             command.env_remove("ANTHROPIC_API_KEY");
