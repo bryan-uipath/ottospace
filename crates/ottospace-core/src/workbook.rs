@@ -1228,7 +1228,7 @@ mod tests {
     }
 
     /// A tab of a workspace being closed selected again by the user: it is back on the
-    /// row, and its Undo is no longer offered. A client's selection, focus or mark is refused.
+    /// row, and its Undo is no longer offered. A client's selection, focus or entry is refused.
     #[test]
     fn a_closing_workspace_whose_tab_is_selected_is_back() {
         let mut m = Model::default();

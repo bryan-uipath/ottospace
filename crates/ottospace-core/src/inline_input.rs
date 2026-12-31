@@ -170,7 +170,7 @@ pub(crate) fn unique_name(name: &str, unnamed: &str, taken: impl Fn(&str) -> boo
 }
 
 impl Model {
-    /// A name may take the keyboard from normal and list mode only, as sneak mode does.
+    /// A name may take the keyboard from where nothing else is typed, or from another name.
     pub(crate) fn inline_may_start(&self) -> bool {
         matches!(self.mode(), Mode::Normal | Mode::List | Mode::Inline | Mode::Code) && !self.keys
     }

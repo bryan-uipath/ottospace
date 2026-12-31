@@ -219,22 +219,8 @@ impl Workspace {
 
     /// A field opened, closed or lost the keyboard: a drag begun before is over.
     pub fn field_changed_hands(&mut self) {
-        for of in [
-            "compose",
-            "note",
-            "picker",
-            "workbook",
-            "tab",
-            "worktree",
-            "address",
-            "comment",
-            "design",
-            "name",
-            "packet",
-            "board",
-            "inspector",
-            "slot",
-        ] {
+        // Every name typed in place draws in one field: `tab` stands for them.
+        for of in ["compose", "note", "picker", "tab", "inspector", "slot"] {
             self.drawn_of(of).borrow_mut().selecting = false;
         }
         // The new-task box closed: its panel is nowhere, and nothing is pointed at.
@@ -284,7 +270,7 @@ impl Workspace {
                         Some(InlineInput::Comment { .. } | InlineInput::Board { .. })
                     ) =>
             {
-                Action::FieldEdit { edit: ottospace_core::edit::Edit::Insert("\n".into()) }
+                Action::FieldEdit { edit: Edit::Insert("\n".into()) }
             }
             "enter" if !event.is_held => Action::InlineSubmit,
             _ => return,
@@ -303,22 +289,7 @@ impl Workspace {
     /// True if a name is being typed and `position` is in its field: a click there
     /// places the cursor, and does not end the typing.
     pub fn in_inline_field(&self, position: gpui::Point<Pixels>) -> bool {
-        let renaming = self.model.field().is_some_and(|(of, _)| {
-            matches!(
-                of,
-                "workbook"
-                    | "tab"
-                    | "task"
-                    | "worktree"
-                    | "project"
-                    | "address"
-                    | "comment"
-                    | "design"
-                    | "name"
-                    | "packet"
-                    | "board"
-            )
-        });
+        let renaming = Rc::ptr_eq(&self.drawn(), &self.inline_field);
         // A comment's: who sees it, under its field.
         let typed = self.marks.borrow().get(&crate::Mark::ThreadTyped).is_some_and(|at| at.contains(&position));
         (typed && self.model.edits_comment())
@@ -404,7 +375,7 @@ impl Workspace {
         self.render_field_of(of, placeholder, cx)
     }
 
-    /// The field `of` (`compose`, `note`, `picker`, `apps` or `mark`), whether or not it has the keyboard.
+    /// The field `of` (as `Model::field_of`), whether or not it has the keyboard.
     pub fn render_field_of(
         &self,
         of: &'static str,
