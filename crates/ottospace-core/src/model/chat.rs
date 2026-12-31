@@ -4699,6 +4699,7 @@ pub(in crate::model) mod tests {
             role,
             verdict: None,
             text: None,
+            there: None,
         };
         for p in [
             piece(Kind::Screenshot, "chart", Some(Role::Before)),

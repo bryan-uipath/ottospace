@@ -1827,8 +1827,11 @@ fn a_jobs_agent_attaches_files_of_its_worktree_as_evidence() {
         subject: Some("menu".into()),
         role: None,
         size: shot.len() as u64,
+        there: said.there.clone(),
     };
     assert_eq!(said, want);
+    let (path, root) = said.there.unwrap();
+    assert!(path == "a.png" && root.contains("ev-00002"), "in its worktree: {path} {root}");
     let first = part(&mut conn);
     assert_eq!((first.0, first.1, first.2.len(), first.3), (n, 0, msg::PART, false));
     assert!(answered("e3").contains("not a file in your worktree"), "refused while another goes");

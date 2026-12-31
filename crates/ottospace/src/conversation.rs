@@ -76,8 +76,11 @@ pub struct Look {
     /// Each reply's blocks, by entry, with the revision they were made from (`Item::rev`) and the
     /// grammars' queries built by then (`syntax::built`): a fence's lexer colours, made again.
     parsed: HashMap<u64, ((u64, usize), Rc<Vec<Block>>)>,
-    /// A machine's task: what its agent attached (`chat_page::attached`), as `parsed` was made with.
-    attached: Vec<(u64, String, u32)>,
+    /// The machine's pieces kept here as `parsed` was made, by number.
+    pieces: Vec<u32>,
+    /// The piece each reply of a machine's agent shows, by the reply and the path it names: another attached by that
+    /// path later is a later reply's.
+    shown: std::cell::RefCell<HashMap<(u64, String), u32>>,
     /// The user opened the ended agent's stderr (`Drawer::details`).
     details: bool,
     /// Its context dot's list is open: what ottospace added to the agent's run.
@@ -1029,35 +1032,46 @@ impl Workspace {
         for subject in subjects.iter().chain(&self.model.talk_lane()) {
             let Some(chat) = self.model.chat(subject) else { continue };
             let repo = self.repo_of(subject);
-            let (away, pictures) = (self.away(subject), self.pictures_of(subject));
-            let attached = away.map(|task| ottospace_core::chat_page::attached(&self.model, task, &chat.transcript));
+            let task = subject.task();
+            let on = task.and_then(|id| self.model.tasks.get(id)).is_some_and(|task| task.machine.is_some());
+            let away = chat.transcript.away(on);
+            let kept = |p: &ottospace_core::evidence::Proof| p.there.is_some().then_some(p.n);
+            let pieces: Vec<u32> =
+                task.into_iter().flat_map(|id| self.model.evidence.of(id)).filter_map(kept).collect();
+            let evidence = task.and_then(evidence_of);
             let look = self.drawer.looks.entry(subject.clone()).or_default();
-            // A picture may be kept here after the reply that shows it was read.
-            if let Some(attached) = attached.filter(|attached| *attached != look.attached) {
-                look.attached = attached;
-                look.parsed.clear();
-                recoloured = true;
-            }
             let ids: HashSet<u64> = chat.transcript.items().map(|item| item.id).collect();
             look.parsed.retain(|id, _| ids.contains(id));
+            look.shown.get_mut().retain(|(id, _), _| ids.contains(id));
+            // A piece may be kept, or let go, after the reply that names it was read.
+            let changed = look.pieces != pieces;
+            look.pieces = pieces;
             picture(subject, &chat.transcript);
             for item in chat.transcript.items() {
                 let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
                 let made = (item.rev, crate::syntax::built());
-                if look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
+                let away = task.filter(|_| away.contains(&item.id));
+                let again = changed && away.is_some() && text.text().contains("![");
+                if !again && look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
                     continue;
                 }
                 recoloured |= look.parsed.get(&item.id).is_some_and(|((rev, _), _)| *rev == item.rev);
                 let text = ottospace_core::chat_page::settled(text.text(), *streaming);
                 let blocks = match away {
                     Some(task) => markdown::parse_away(text, repo.as_deref(), &|raw| {
-                        let n = ottospace_core::chat_page::attached_as(&look.attached, raw, item.id)?;
+                        let mut shown = look.shown.borrow_mut();
+                        let key = (item.id, raw.to_string());
+                        let n = match shown.get(&key) {
+                            Some(n) => *n,
+                            None => *shown.entry(key).or_insert(self.model.evidence.called(task, raw)?.n),
+                        };
                         Some(crate::evidence::kept_copy(&self.model, task, n)?.to_string_lossy().into_owned())
                     }),
                     None => markdown::parse_reply(text, repo.as_deref(), shared.as_deref()),
                 };
-                images(&blocks, &mut |path| wanted.push((path.to_string(), pictures.clone())));
+                let root = if away.is_some() { &evidence } else { &repo };
+                images(&blocks, &mut |path| wanted.push((path.to_string(), root.clone())));
                 look.parsed.insert(item.id, (made, Rc::new(blocks)));
             }
         }
@@ -1067,7 +1081,16 @@ impl Workspace {
         // Read message images no transcript on show (nor Quick Look) holds are let go.
         let dirs = [crate::config::images_dir(), crate::config::materials_dir()];
         let look = self.model.quick_look.as_ref().map_or(&[][..], |look| &look.pictures[..]);
+        // A machine's piece let go: its picture too.
+        let evidence = crate::config::evidence_dir();
+        let gone = |path: &String| {
+            evidence.as_ref().is_some_and(|dir| Path::new(path).starts_with(dir))
+                && !crate::evidence::keeps(&self.model, path)
+        };
         let kept = |path: &String| {
+            if gone(path) {
+                return look.contains(path);
+            }
             !dirs.iter().flatten().any(|dir| Path::new(path).starts_with(dir))
                 || pictured.iter().any(|(p, _)| p == path)
                 || look.contains(path)
@@ -1168,17 +1191,6 @@ impl Workspace {
             Subject::Task(id) => self.model.tasks.get(*id)?.repo.clone(),
             Subject::Session { runner, id } => self.model.session_repo(runner, id),
         }
-    }
-
-    /// `subject`'s task, if it runs on a machine.
-    fn away(&self, subject: &Subject) -> Option<ottospace_core::tasks::TaskId> {
-        subject.task().filter(|id| self.model.tasks.get(*id).is_some_and(|task| task.machine.is_some()))
-    }
-
-    /// The folder a conversation's pictures may be in: its repository, or a machine's task's kept evidence.
-    fn pictures_of(&self, subject: &Subject) -> Option<String> {
-        let Some(task) = self.away(subject) else { return self.repo_of(subject) };
-        Some(crate::config::evidence_dir()?.join(task.to_string()).to_string_lossy().into_owned())
     }
 
     /// The page painted `card`, and shows: the one gate a key, a label and a client's test pass. Not one
@@ -2740,6 +2752,11 @@ fn may_show(real: &std::path::Path, root: Option<&std::path::Path>) -> bool {
     root.is_some_and(|root| real.starts_with(root)) || shared.is_some_and(|shared| real.starts_with(shared))
 }
 
+/// The folder of `task`'s kept evidence.
+fn evidence_of(task: ottospace_core::tasks::TaskId) -> Option<String> {
+    Some(crate::config::evidence_dir()?.join(task.to_string()).to_string_lossy().into_owned())
+}
+
 /// Reads a local image for a thumbnail, off the main thread: inside the repository once its
 /// links are resolved, a regular file of at most `MAX_THUMB`, a PNG, JPEG, GIF or WebP by its
 /// first bytes. Never a URL: nothing is fetched.
@@ -2907,7 +2924,7 @@ impl Workspace {
     }
 
     /// Picture `path` of `pictures` (a reply's, as drawn), as its click: Quick Look over them all;
-    /// `cmd`: open beside. Only one in the task's repository or the shared folder.
+    /// `cmd`: open beside. Only one in the task's repository, its kept evidence or the shared folder.
     pub(crate) fn open_picture(
         &mut self,
         of: &Links,
@@ -2917,12 +2934,14 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let root = match of {
-            Links::Chat(subject) => self.pictures_of(subject).and_then(|root| std::fs::canonicalize(root).ok()),
-            Links::File { .. } => None,
+        let roots = match of {
+            Links::Chat(subject) => [self.repo_of(subject), subject.task().and_then(evidence_of)],
+            Links::File { .. } => [None, None],
         };
+        let roots = roots.map(|root| root.and_then(|root| std::fs::canonicalize(root).ok()));
         let inside = |shown: &String| {
-            let real = std::fs::canonicalize(shown).ok().filter(|real| may_show(real, root.as_deref()))?;
+            let may = |real: &std::path::PathBuf| roots.iter().any(|root| may_show(real, root.as_deref()));
+            let real = std::fs::canonicalize(shown).ok().filter(may)?;
             Some((shown.clone(), real.to_string_lossy().into_owned()))
         };
         let checked: Vec<(String, String)> = pictures.iter().filter_map(inside).collect();

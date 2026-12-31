@@ -544,14 +544,17 @@ impl Builder<'_> {
             }
             TagEnd::Image => {
                 let Some((raw, alt)) = self.image.take() else { return };
+                let picture =
+                    |path: &str| IMAGES.iter().any(|ext| path.to_ascii_lowercase().ends_with(&format!(".{ext}")));
                 let target = match self.attached {
-                    Some(copy) => copy(&raw).map(Target::File).or_else(|| links::target(&raw, None)),
+                    // Of a picture alone: there is no link to another kind's copy.
+                    Some(copy) => {
+                        copy(&raw).filter(|path| picture(path)).map(Target::File).or_else(|| links::target(&raw, None))
+                    }
                     None => links::target(&raw, self.repo),
                 };
                 // Not the checkout's: by its whole path, ottospace's shared folder's (never a relative one).
                 // A picture only: another file there is no link either.
-                let picture =
-                    |path: &str| IMAGES.iter().any(|ext| path.to_ascii_lowercase().ends_with(&format!(".{ext}")));
                 let shared = || match links::target(&raw, self.shared) {
                     Some(Target::File(path))
                         if (raw.starts_with('/') || raw.starts_with("file:")) && picture(&path) =>
@@ -1398,11 +1401,17 @@ mod tests {
 
     #[test]
     fn a_machines_picture_is_its_copy_here_or_its_words() {
-        let copy = |raw: &str| (raw == "out/a.png").then(|| "/home/evidence/7/1.png".to_string());
+        let copy = |raw: &str| match raw {
+            "out/a.png" => Some("/home/evidence/7/1.png".to_string()),
+            "run.log" => Some("/home/evidence/7/2.log".to_string()),
+            _ => None,
+        };
         let blocks = parse_away("![a](out/a.png)\n\n![b](docs/shot.png)\n\n[c](docs/shot.png)", REPO, &copy);
         assert_eq!(blocks[0], Block::Image { path: "/home/evidence/7/1.png".into(), alt: "a".into() });
         let Block::Para(spans) = &blocks[1] else { panic!("{blocks:#?}") };
         assert_eq!((texts(spans).as_str(), &spans[0].link), ("[image: b]", &None), "never this Mac's file");
+        let Block::Para(spans) = &parse_away("![log](run.log)", REPO, &copy)[0] else { panic!() };
+        assert_eq!((texts(spans).as_str(), &spans[0].link), ("[image: log]", &None), "no picture");
     }
 
     #[test]

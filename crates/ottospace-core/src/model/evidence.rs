@@ -141,6 +141,7 @@ mod tests {
             role: None,
             verdict: None,
             text: None,
+            there: None,
         })
     }
 
@@ -397,20 +398,5 @@ mod tests {
         }
         let rows: Vec<u32> = crate::chat_page::proof_rows(&m, id, &t2).into_iter().map(|(_, row)| row.n).collect();
         assert_eq!(rows, [3, 4]);
-    }
-
-    /// A machine's reply shows what its agent attached by that path, as it was when the reply was made.
-    #[test]
-    fn a_reply_shows_the_piece_attached_by_its_path() {
-        use crate::chat_page::attached_as;
-        let all = [(1, "out/a.png".to_string(), 1), (2, "/w/b.png".to_string(), 2), (5, "./out/a.png".to_string(), 3)];
-        let shown = |raw: &str, reply| attached_as(&all, raw, reply);
-        assert_eq!((shown("out/a.png", 3), shown("out/a.png", 6)), (Some(1), Some(3)), "before, then after");
-        assert_eq!((shown("./out/a.png", 3), shown("/w/out/a.png", 3)), (Some(1), Some(1)));
-        assert_eq!((shown("b.png", 3), shown("file:///w/b.png", 3)), (Some(2), Some(2)));
-        assert_eq!(shown("b.png", 1), Some(2), "attached after it was named");
-        for raw in ["a.png", "/w/a.png", "other/b.png", "https://example.com/out/a.png", "../b.png"] {
-            assert_eq!(shown(raw, 6), None, "{raw}");
-        }
     }
 }

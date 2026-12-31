@@ -1639,34 +1639,6 @@ pub(crate) fn drafted<'a>(
     m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))
 }
 
-/// What `raw`, a picture's destination in reply `reply` of a machine's task, was attached as: the newest piece its
-/// agent's calls before the reply gave that path, else a later one. A path is relative to its worktree or whole,
-/// in either.
-pub fn attached_as(attached: &[(u64, String, u32)], raw: &str, reply: u64) -> Option<u32> {
-    // Read as any link: under `/`, a relative one too.
-    let Some(crate::links::Target::File(asked)) = crate::links::target(raw, Some("/")) else { return None };
-    let asked = if raw.starts_with('/') || raw.starts_with("file:") { &asked[..] } else { &asked[1..] };
-    let same = |path: &str| {
-        let (path, asked) = (std::path::Path::new(path), std::path::Path::new(asked));
-        path == asked || (path.is_absolute() != asked.is_absolute() && (path.ends_with(asked) || asked.ends_with(path)))
-    };
-    let mut of = attached.iter().filter(|(_, path, _)| same(path.trim_start_matches("./")));
-    let first = of.next()?;
-    let newest = of.fold(first, |was, now| if now.0 < reply || was.0 > reply { now } else { was });
-    Some(newest.2)
-}
-
-/// Each call of `proof_rows`, by item id, with the path it attached and the piece.
-pub fn attached(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Transcript) -> Vec<(u64, String, u32)> {
-    let pieces: std::collections::BTreeMap<u64, u32> =
-        proof_rows(m, task, t).into_iter().map(|(id, row)| (id, row.n)).collect();
-    let path = |item: &transcript::Item| match &item.entry {
-        Entry::Tool { detail, .. } => crate::evidence::path(detail.text()),
-        _ => None,
-    };
-    t.items().filter_map(|item| Some((item.id, path(item)?, *pieces.get(&item.id)?))).collect()
-}
-
 /// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: the
 /// piece its reply names (`evidence::reply_n`); a call with no reply kept, by what its detail names
 /// (`evidence::link`), the newest piece no other call took.

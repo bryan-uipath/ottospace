@@ -41,7 +41,11 @@ impl Sending {
             return Err(why);
         }
         let (file, size) = open(cwd, &path)?;
-        let what = msg::Evidence { kind: word(&kind), name, summary, subject, role: role.as_ref().map(word), size };
+        // A whole path as `cwd` is, its links resolved.
+        let whole = Path::new(&path).is_absolute().then(|| paths::canonical(cwd, &path)).flatten();
+        let there = [whole.unwrap_or(path), cwd.to_string()].map(|at| at.replace(std::path::MAIN_SEPARATOR, "/"));
+        let (kind, role) = (word(&kind), role.as_ref().map(word));
+        let what = msg::Evidence { kind, name, summary, subject, role, size, there: Some(there.into()) };
         Ok(Self { call, link, n, what, file, sent: None })
     }
 

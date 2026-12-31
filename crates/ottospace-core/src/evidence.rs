@@ -103,6 +103,25 @@ pub struct Proof {
     /// `snippet` only: its lines, drawn under the shelf's tiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// A machine's: its path in the worktree there, and that worktree (`there`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub there: Option<(String, String)>,
+}
+
+/// `path`, as an agent on a machine wrote it, in its worktree `root`: `./out/a.png`, `/w/out/a.png` and
+/// `C:\w\out\a.png` are `out/a.png`. `None`: elsewhere.
+pub fn there(path: &str, root: &str) -> Option<String> {
+    let drive = |path: &str| path.as_bytes().get(1) == Some(&b':');
+    let path = if drive(root) { path.replace('\\', "/") } else { path.to_string() };
+    let path = path.strip_prefix("file://").unwrap_or(&path);
+    // `file:///C:/w`.
+    let path = path.strip_prefix('/').filter(|path| drive(root) && drive(path)).unwrap_or(path);
+    let inner = match path.strip_prefix(root) {
+        Some(rest) => rest.strip_prefix('/')?,
+        None if path.starts_with('/') || (drive(root) && drive(path)) => return None,
+        None => path,
+    };
+    crate::links::normal(&format!("/{inner}")).map(|path| path[1..].to_string())
 }
 
 /// Whether a proof still speaks for the checkout as it is.
@@ -275,14 +294,6 @@ pub(crate) fn link(detail: &str) -> Option<Link> {
     }
 }
 
-/// The path a `task_evidence` call's detail names (`link`), whole.
-pub(crate) fn path(detail: &str) -> Option<String> {
-    match serde_json::from_str::<serde_json::Value>(detail) {
-        Ok(args) if args.is_object() => args["path"].as_str().map(Into::into),
-        _ => Some(detail.trim().to_string()),
-    }
-}
-
 impl Link {
     /// `p` is what a call naming this attached.
     pub(crate) fn names(&self, p: &Proof) -> bool {
@@ -447,6 +458,13 @@ impl Evidence {
         self.list.iter().filter(move |p| p.task == task)
     }
 
+    /// The newest picture of `task`'s its agent on a machine attached by `raw`, a picture's destination in its reply.
+    pub fn called(&self, task: TaskId, raw: &str) -> Option<&Proof> {
+        let raw = crate::links::decode(raw)?;
+        let called = |p: &&Proof| p.there.as_ref().is_some_and(|(at, root)| there(&raw, root).as_ref() == Some(at));
+        self.of(task).filter(called).max_by_key(|p| p.n)
+    }
+
     /// Task `task`'s pieces, each with its status as last checked; `None` before a check.
     pub fn statuses(&self, task: TaskId) -> Option<Vec<(&Proof, Status)>> {
         let (_, c) = self.checked.iter().find(|(t, _)| *t == task)?;
@@ -489,6 +507,7 @@ pub(crate) mod tests {
             role: None,
             verdict: None,
             text: None,
+            there: None,
         }
     }
 
@@ -739,5 +758,37 @@ pub(crate) mod tests {
         assert_eq!(named(&pieces, &[1, 3], &[]), [(3, Some(1))], "the before named, one tile");
         assert_eq!(named(&pieces, &[1, 2], &[]), [(3, Some(1)), (2, None)], "both befores drawn");
         assert_eq!(named(&pieces, &[4, 9], &[]), [(4, None)], "a number not kept, left out");
+    }
+
+    /// A reply names a machine's picture by the path it was attached by, however each wrote it: exactly that one.
+    #[test]
+    fn a_machines_piece_is_called_by_its_path_there() {
+        let at = |n, path: &str, root: &str| Proof {
+            n,
+            there: Some((there(path, root).unwrap(), root.into())),
+            ..piece(n, Kind::Screenshot, "menu", None)
+        };
+        let all = [
+            at(1, "./out/a.png", "/w"),
+            at(2, "/w/b.png", "/w"),
+            at(3, "out/../out/a.png", "/w"),
+            at(4, "my shot.png", "/w"),
+        ];
+        let all = Evidence { list: all.into(), ..Default::default() };
+        let task = all.list[0].task;
+        let called = |raw: &str| all.called(task, raw).map(|p| p.n);
+        for raw in ["out/a.png", "./out/a.png", "/w/out/a.png", "file:///w/out/a.png"] {
+            assert_eq!(called(raw), Some(3), "{raw}: the newest");
+        }
+        assert_eq!((called("b.png"), called("my%20shot.png")), (Some(2), Some(4)));
+        for raw in ["a.png", "/w/a.png", "/w2/b.png", "x/b.png", "/b.png", "../b.png", "https://example.com/b.png", ""]
+        {
+            assert_eq!(called(raw), None, "{raw}");
+        }
+        let windows = "C:/w/job";
+        for path in ["out/a.png", "out\\a.png", "C:\\w\\job\\out\\a.png", "file:///C:/w/job/out/a.png"] {
+            assert_eq!(there(path, windows).as_deref(), Some("out/a.png"), "{path}");
+        }
+        assert_eq!((there("D:/a.png", windows), there("C:/w/jobs/a.png", windows)), (None, None));
     }
 }

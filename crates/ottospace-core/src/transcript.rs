@@ -1774,6 +1774,22 @@ impl Transcript {
         self.push(Entry::Notice(Notice::Resumed { here, ended }));
     }
 
+    /// The entries made on a machine, by its moves' rows: `away`, its task is on one now.
+    pub fn away(&self, away: bool) -> std::collections::HashSet<u64> {
+        let moved = |item: &Item| match &item.entry {
+            Entry::Notice(Notice::Move { stage: MoveStage::Moved { .. }, .. }) => Some(true),
+            Entry::Notice(Notice::Move { stage: MoveStage::Back { .. }, .. }) => Some(false),
+            _ => None,
+        };
+        // Before the first move it was at the other end.
+        let mut there = self.items.iter().find_map(moved).map_or(away, |first| !first);
+        let at = |item: &Item| {
+            there = moved(item).unwrap_or(there);
+            there.then_some(item.id)
+        };
+        self.items.iter().filter_map(at).collect()
+    }
+
     /// Its task's move, a row: the one that says it is being sent becomes how that went.
     pub(crate) fn moving(&mut self, to: &str, stage: MoveStage) {
         let entry = Entry::Notice(Notice::Move { to: to.to_string(), stage });
@@ -3666,5 +3682,24 @@ mod tests {
         assert_eq!(By::claude(None), Some(By::Other));
         assert_eq!(Status::named(Some("killed")), Status::Stopped);
         assert_eq!(Status::named(Some("anything")), Status::Other);
+    }
+
+    #[test]
+    fn what_was_said_there_is_told_from_what_was_said_here() {
+        let mut t = Transcript::default();
+        assert!(t.away(true).is_empty());
+        let mut say = |t: &mut Transcript| {
+            t.push(Entry::Assistant { text: Text::new("x"), streaming: false });
+            t.items.back().map(|item| item.id).unwrap_or_default()
+        };
+        let (branch, moved) = (None, |branch| MoveStage::Moved { commits: 0, files: 0, branch });
+        let first = say(&mut t);
+        assert_eq!((t.away(true).contains(&first), t.away(false).contains(&first)), (true, false), "never moved");
+        t.moving("atlas", moved(branch));
+        let second = say(&mut t);
+        t.moving("atlas", MoveStage::Failed { why: "no".into() });
+        let third = say(&mut t);
+        let away = t.away(true);
+        assert_eq!([first, second, third].map(|id| away.contains(&id)), [false, true, true]);
     }
 }
