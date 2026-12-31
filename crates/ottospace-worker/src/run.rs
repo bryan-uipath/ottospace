@@ -17,6 +17,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ottospace_agents::attach::{Attach, Call};
 use ottospace_agents::driver::{Driver, lock};
 use ottospace_agents::{self as agents, Input, Process};
 use ottospace_core::activity::Station;
@@ -37,6 +38,7 @@ use ottospace_worker_core::jobs::{Bind, Job, Jobs, Record, Spec, Start, State};
 use ottospace_worker_core::lease::{Due, Lease};
 use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why, hex};
 
+use crate::attach::{self, Sending};
 use crate::control::{self, Reply, Req};
 use crate::convert::{self, Carried};
 #[cfg(unix)]
@@ -179,6 +181,8 @@ struct Conn {
     stream: TcpStream,
     /// It asked for usage limits: it knows `ToMain::Limits`.
     limits: bool,
+    /// It said it takes evidence.
+    evidence: bool,
 }
 
 /// A job the worker knows this run: running (`driver`), or ended and not yet acked.
@@ -226,6 +230,9 @@ struct Worker<'h> {
     /// Each main's task moving here, one at a time, and how many there were.
     moves: BTreeMap<Key, Move>,
     moved: u64,
+    /// Files jobs' agents attached, each job's first on its way, and how many there were.
+    attached: BTreeMap<(Key, JobId), VecDeque<Sending>>,
+    attaches: u64,
     /// New tasks' own worktrees being made.
     making: BTreeMap<(Key, JobId), Making>,
     /// Mains whose worktrees are read on a thread, one at a time each, and the folder one removes first.
@@ -336,6 +343,8 @@ impl<'h> Worker<'h> {
             live: BTreeMap::new(),
             conns: BTreeMap::new(),
             moves: BTreeMap::new(),
+            attached: BTreeMap::new(),
+            attaches: 0,
             making: BTreeMap::new(),
             reading: BTreeMap::new(),
             moved: 0,
@@ -566,6 +575,7 @@ impl Worker<'_> {
             if now >= last_lease + 250 {
                 last_lease = now;
                 self.leases(now);
+                self.attached_due(now);
             }
             if now >= last_lock + 1_000 {
                 last_lock = now;
@@ -592,7 +602,9 @@ impl Worker<'_> {
                     let _ = stream.shutdown(Shutdown::Both);
                     return;
                 }
-                if let Some(old) = self.conns.insert(main, Conn { link, session, stream, limits: false }) {
+                if let Some(old) =
+                    self.conns.insert(main, Conn { link, session, stream, limits: false, evidence: false })
+                {
                     let _ = old.stream.shutdown(Shutdown::Both);
                 }
                 self.connected(main);
@@ -769,6 +781,19 @@ impl Worker<'_> {
                     self.send(main, &ToMain::Limits { job: job.clone(), windows: said, whole: false });
                 }
                 self.input(main, &job, Input::ReadLimits);
+            }
+            ToWorker::TakesEvidence => {
+                if let Some(conn) = self.conns.get_mut(&main) {
+                    conn.evidence = true;
+                }
+            }
+            ToWorker::EvidenceGot { job, n, part } => self.attached_got(main, job, n, part),
+            ToWorker::EvidenceKept { job, n, why } => {
+                let Some(first) = self.attached_first(main, &job).filter(|s| s.n == n) else { return };
+                // Kept before all of it went: not as it is here.
+                let whole = first.sent.is_some_and(|(part, _)| first.last(part));
+                let why = why.or_else(|| (!whole).then(|| "it did not arrive whole".into()));
+                self.attached_end(main, job, why);
             }
             ToWorker::ReadTrees => self.read_trees(main, None, None),
             ToWorker::DropTree { alias, name, changes } => match self.droppable(main, &alias, &name) {
@@ -1161,6 +1186,104 @@ impl Worker<'_> {
         self.send(main, &ToMain::Part { job, n, data, last });
     }
 
+    /// A job's agent attaches a file: checked here, sent once those before it are kept. Refused at once with no
+    /// main to take it: nothing waits for one.
+    fn attach(&mut self, main: Key, job: JobId, call: Call, file: Attach) {
+        self.attaches += 1;
+        let n = self.attaches;
+        let link = self.conns.get(&main).filter(|conn| conn.evidence).map(|conn| conn.link);
+        let own = self.jobs.get(&main, &job).is_some_and(|j| j.dir.is_some());
+        let key = (main, job.clone());
+        let made = match link {
+            None => Err("not attached: the user's machine is not connected now. Try again later, or go on".into()),
+            Some(_) if !own => Err("not attached: this task has no worktree of its own".into()),
+            Some(_) if self.attached.get(&key).is_some_and(|all| all.len() >= attach::MOST) => {
+                Err("not attached: too many at once".into())
+            }
+            Some(link) => {
+                self.granted(main, &job).and_then(|(_, cwd)| Sending::new(&cwd, file, call.clone(), (link, n)))
+            }
+        };
+        match made {
+            Ok(sending) => {
+                self.attached.entry(key).or_default().push_back(sending);
+                self.attached_next(main, job);
+            }
+            Err(why) => self.input(main, &job, Input::Attached { call, said: Err(why) }),
+        }
+    }
+
+    /// The job's first file, on the connection it was attached on: no other is sent any of it.
+    fn attached_first(&mut self, main: Key, job: &JobId) -> Option<&mut Sending> {
+        let link = self.conns.get(&main)?.link;
+        self.attached.get_mut(&(main, job.clone()))?.front_mut().filter(|first| first.link == link)
+    }
+
+    /// The job's first file begins, if it has not.
+    fn attached_next(&mut self, main: Key, job: JobId) {
+        let first = self.attached_first(main, &job).filter(|s| s.sent.is_none());
+        let Some(said) = first.map(|s| s.said(&job)) else { return };
+        self.send(main, &said);
+        self.attached_part(main, job, 0);
+    }
+
+    fn attached_part(&mut self, main: Key, job: JobId, part: u32) {
+        let Some(first) = self.attached_first(main, &job) else { return };
+        first.sent = Some((part, home::now()));
+        match first.part(&job, part) {
+            Ok(msg) => self.send(main, &msg),
+            Err(why) => self.attached_end(main, job, Some(why)),
+        }
+    }
+
+    /// The main has part `part` of piece `n`: the next. One out of turn changes nothing.
+    fn attached_got(&mut self, main: Key, job: JobId, n: u64, part: u32) {
+        let first = self.attached_first(main, &job);
+        if first.is_some_and(|s| s.n == n && s.sent.is_some_and(|(at, _)| at == part) && !s.last(part)) {
+            self.attached_part(main, job, part + 1);
+        }
+    }
+
+    /// The job's first file is kept, or `why` not: its call is answered, and the next begins.
+    fn attached_end(&mut self, main: Key, job: JobId, why: Option<String>) {
+        let key = (main, job.clone());
+        let Some(all) = self.attached.get_mut(&key) else { return };
+        let ended = all.pop_front();
+        if all.is_empty() {
+            self.attached.remove(&key);
+        }
+        if let Some(Sending { call, .. }) = ended {
+            let said = why.map_or(Ok("attached: the user sees it".into()), |why| Err(format!("not attached: {why}")));
+            self.input(main, &job, Input::Attached { call, said });
+        }
+        self.attached_next(main, job);
+    }
+
+    /// Every file of a job whose main is gone, came back on another connection, or takes too long, fails at once:
+    /// none is sent again by itself, and none waits its own minute.
+    fn attached_due(&mut self, now: u64) {
+        let mut due = Vec::new();
+        for ((main, job), all) in &mut self.attached {
+            let here = self.conns.get(main).map(|conn| conn.link);
+            let first = all.front().filter(|s| here == Some(s.link));
+            let late = first.and_then(|s| s.sent).is_some_and(|(_, at)| now.saturating_sub(at) > attach::WITHIN_MS);
+            all.retain(|s| {
+                let why = match here == Some(s.link) {
+                    true if !late => return true,
+                    true => "the user's machine did not answer",
+                    false => "the user's machine went away meanwhile. Try again later, or go on",
+                };
+                due.push((*main, job.clone(), s.call.clone(), format!("not attached: {why}")));
+                false
+            });
+        }
+        self.attached.retain(|_, all| !all.is_empty());
+        for (main, job, call, why) in due {
+            self.input(main, &job, Input::Attached { call, said: Err(why) });
+            self.attached_next(main, job);
+        }
+    }
+
     fn start(&mut self, main: Key, job: JobId, spec: Spec) {
         // Its worktree is on its way: it starts once it is there. Another under its id is refused, as below.
         let pending = match self.moves.get(&main) {
@@ -1352,7 +1475,9 @@ impl Worker<'_> {
                 args.extend(ottospace_core::agents::effort_args(r, j.spec.effort.as_deref()));
                 args.extend(j.spec.told.iter().flat_map(|text| ottospace_core::agents::told_args(r, text)));
                 let write = whole || self.policy.folder(&j.spec.alias).is_some_and(|f| f.write);
-                agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args)
+                // Only where a file may go and there is a main to take it (§12).
+                let attaches = j.dir.is_some() && self.conns.get(&main).is_some_and(|conn| conn.evidence);
+                agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args, attaches)
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
             .and_then(|(argv, wire)| {
@@ -1525,6 +1650,7 @@ impl Worker<'_> {
             Carried::Ask { ticket, tool, station, label, detail, questions } => {
                 self.ask(main, job, ticket, (tool, station, label, detail, questions));
             }
+            Carried::Attach(call, file) => self.attach(main, job, call, file),
             Carried::Closed(ticket) => {
                 let Some(live) = self.live.get_mut(&(main, job.clone())) else { return };
                 let closed: Vec<Ticket> =
@@ -1725,6 +1851,8 @@ impl Worker<'_> {
             self.jobs.apply(&record);
         }
         self.approvals.end_job(&main, &job);
+        // Its files go no further, and no agent waits for their answers.
+        self.attached.remove(&(main, job.clone()));
         let live = self.live.entry((main, job.clone())).or_insert_with(|| Live::new(None, 0));
         live.driver = None;
         live.tickets.clear();
@@ -1856,6 +1984,7 @@ impl Worker<'_> {
         self.moves.remove(&main);
         self.making.retain(|(m, _), _| *m != main);
         self.live.retain(|(m, _), _| *m != main);
+        self.attached.retain(|(m, _), _| *m != main);
         let journalled = self.journal.append(&record).map_err(|e| format!("journal: {e}"));
         self.jobs.apply(&record);
         if let Some(conn) = self.conns.remove(&main) {
