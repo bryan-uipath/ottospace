@@ -61,6 +61,7 @@ pub struct Listed {
     pub scope: Scope,
     /// Those that load it, by name.
     pub runners: Vec<&'static str>,
+    pub at: String,
     pub file: String,
     pub source: Option<String>,
     pub error: Option<String>,
@@ -82,6 +83,7 @@ pub fn listed(mut read: Vec<Skill>) -> Vec<Listed> {
         folder: skill.runner,
         scope: skill.scope,
         runners: RunnerId::ALL.into_iter().filter(|id| loads(Some(*id), skill.runner)).map(RunnerId::name).collect(),
+        at: skill.at,
         file: skill.file,
         source: skill.source,
         error: skill.why,

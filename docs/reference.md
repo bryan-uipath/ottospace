@@ -2717,10 +2717,11 @@ folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex
 Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
 workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for
 you or for that folder (`~/.claude/plugins/installed_plugins.json`), named `plugin:skill`. A heading
-over the workspace's, by its repository's name, then one over the global ones, each folding (a click or ↵); in each, by
-folder (Agents, Claude, Codex, Claude plugins), then by name. A skill listed through a link (`~/.codex/skills/x` →
-`~/.claude/skills/x`) is dimmed, with a link icon; its hover says where it really is. Hover gives
-the description and file. A click or ↵ opens its `SKILL.md` in a viewer (⇧: below). Read once as Taloplex starts, then only while the section
+over the workspace's, by its repository's name, then one over the global ones, each folding (a click or ↵); in each,
+Common, those two or more agents load, then one group for each agent with skills only it loads (Claude Code only, Codex only).
+Each name is one row, by name, with the icons of the agents that load it. Copies in two folders whose `SKILL.md` is not the same
+say `differs`: the row unfolds to one for each. Hover gives the description, who loads it, each file, and the folders it
+is linked into. A click or ↵ opens its `SKILL.md` in a viewer (⇧: below). Read once as Taloplex starts, then only while the section
 is open (on opening, when the workspace changes, then every 10 s); nothing is written. At most 1,000 skills.
 
 It is [a section as yours can be](#a-section-of-your-own), of `config.builtins.ts`, the file that comes with Taloplex, run by the
