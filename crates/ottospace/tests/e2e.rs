@@ -9054,8 +9054,9 @@ fn an_agent_tag_names_a_runner_and_a_model() {
         std::fs::write(home.join("agents").join(file), "").unwrap();
     }
     let otto = Otto::launch_with("agent-models-set", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
-    let reply = offered(&otto, "@", &["claude", "claude-next-1", "codex", "ana"]);
-    assert_eq!(details(&reply), ["runner", "claude model", "runner", "saved agent · no runner"]);
+    let reply = offered(&otto, "@", &["claude", "next", "claude-next-1", "codex", "ana"]);
+    let said = ["runner", "claude · next-1", "claude model", "runner", "saved agent · no runner"];
+    assert_eq!(details(&reply), said);
     let notice = reply["notice"].as_str().unwrap_or_default();
     assert!(notice.starts_with(r#"settings.json: agent_models: "--yolo" is not a model name"#), "{notice}");
     let _ = std::fs::remove_dir_all(&home);
@@ -9571,7 +9572,11 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
         // ⌘⇧↵, as the line says: for later, with that agent.
         let filed = otto.user_key("cmd-shift-enter");
         let tasks = filed["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
-        assert_eq!(tasks.last().map(|task| task["agent"].clone()), Some(json!(agent)));
+        // An alias is filed as the model it stands for.
+        assert_eq!(
+            (agent.as_str(), tasks.last().map(|task| &task["agent"])),
+            ("fable", Some(&json!("claude-fable-5-2")))
+        );
         // The quick note: the box's choices too, its ⌘↵'s, but no clock: its ↵ files it.
         let quick = otto.user_key("cmd-shift-n");
         assert_eq!((&quick["compose_choices"]["when"], quick["quick_pills"].is_array()), (&Value::Null, true));
