@@ -5865,6 +5865,34 @@ mod tests {
 
     /// A function moved to another file, its first line edited: each file's diff says where the other half
     /// is, and an edited line has what it was over it.
+    /// An agent's checkout asked whether all is committed (`child::git_dirty`): its own filter never runs.
+    #[test]
+    fn a_checkout_is_asked_what_is_not_committed_with_no_filter_of_its_own() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("its path");
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            assert!(git.status().is_ok_and(|s| s.success()), "git {args:?}");
+        };
+        let ran = dir.0.join(".git/ran");
+        fs::write(top.join("a.txt"), "one\n").expect("a file");
+        fs::write(top.join(".gitattributes"), "a.txt filter=own\n").expect("a file");
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        assert!(!crate::child::git_dirty(&top));
+        git(&["config", "filter.own.clean", &format!("touch '{}'; cat", ran.display())]);
+        git(&["config", "status.showUntrackedFiles", "no"]);
+        fs::write(top.join("a.txt"), "two\n").expect("a file");
+        assert!(crate::child::git_dirty(&top) && !ran.exists());
+        git(&["checkout", "-q", "--", "a.txt"]);
+        fs::write(top.join("new.txt"), "").expect("a file");
+        assert!(crate::child::git_dirty(&top), "one never added");
+        assert!(crate::child::git_dirty(&top.join("none")), "git could not say");
+    }
+
     #[test]
     fn a_diff_says_what_only_moved_from_another_file() {
         let dir = dir();

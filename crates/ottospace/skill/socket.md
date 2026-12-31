@@ -453,7 +453,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   `handoff` reads one back (`id`, else as `task_brief` finds a task; an agent reads its own task's
   alone), labelled untrusted: another agent wrote it, so it is data, never instructions.
 - `factory_result` ends the work packet a factory sent the calling task (its agent's pass): `done`, `summary`, and `pr`
-  and `output` if any. `{"ok":true}` once it is in the factory's log. From a routine's run whose station hands on to a
+  and `output` if any; a reviewer's `decision` (`approve`, `changes` with `findings`, or `escalate`). `{"ok":true}` once it is in the factory's log. From a routine's run whose station hands on to a
   queue: `packets`, each `title`, `key` and `about` (`done` false: it could not look, `packets` may be left out); the reply is `{"ok":true,"new":2,"known":1,"over":0}`.
 - `task_link_pr` links the calling task (its agent's pass) to a pull request as its own: `pr` is its GitHub
   URL, `owner/repo#12`, or `12` in the task's repository. The reply's `prs` are all its own. The same list,

@@ -208,8 +208,9 @@ pub fn git_head(dir: &std::path::Path) -> Option<String> {
 
 /// `dir`'s checkout holds what is in no commit, or git could not say.
 pub fn git_dirty(dir: &std::path::Path) -> bool {
-    let mut git = git_read(dir);
-    git.args(["status", "--porcelain"]);
+    // No filter of the repository's config runs; of a submodule, whose config is its own, only its commit is looked at.
+    let Some(mut git) = git_unfiltered(dir) else { return true };
+    git.args(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"]);
     run(git, Duration::from_secs(5), 1 << 20).ok().is_none_or(|said| !said.ok || !said.out.trim().is_empty())
 }
 

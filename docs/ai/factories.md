@@ -4,7 +4,7 @@ A factory is a file that connects routines, agents, queues and gates: a routine 
 is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
 Built (`factories` flag): files are read, checked, listed and drawn as a city; its routines ("Finds") and the user add work
-to its queues, kept in its log, and the user, or the queue itself, sends each to an agent ("Runs"). Next: replaying the log, then reviews.
+to its queues, kept in its log, and the user, or the queue itself, sends each to an agent ("Runs"). A fix goes on to a reviewer by itself ("Reviews"). Next: landing, then replaying the log.
 
 ## Files
 
@@ -164,7 +164,7 @@ A `routine:` whose `to:` is a queue fills it, while its factory is on.
   settings'. Any of them changed: nothing starts until the user turns it on again, a packet whose worktree git still makes too. Off: no more starts, what runs goes on.
   A repository's own factory is never on.
 - **▶ sends a packet**, from its queue's card, to the agent after it. Within `runs_at_once` (none said: one) and
-  `runs_per_day` (the last 24 hours). Not yet: a reviewer, another's worktree, another machine.
+  `runs_per_day` (the last 24 hours). Not yet: another machine.
 - **`release: auto`** (`release_at`): a factory that is on sends the next packet of such a queue, within the same limits;
   one a routine just found ten seconds later, so it is seen to arrive and can be dropped. Its file and the saved agents are looked at
   right before: changed, none goes until the user turns it on again.
@@ -181,6 +181,20 @@ A `routine:` whose `to:` is a queue fills it, while its factory is on.
 - A turn that ends with no answer waits for the user, as a task that asks does. At work longer than `timeout`, it is
   stopped; the time it waits for the user does not count, and their answer starts it again.
 - After a restart a try that was under way waits for the user: that try goes on by itself no more.
+
+## Reviews
+
+An `access: read` agent in another station's worktree reads finished work and changes nothing. Claude only.
+
+- **It starts by itself**, as any agent work comes to with no queue between: turning the factory on says so (`fix → review`,
+  `Factory::releases`). Begun work goes before new work, within the same limits, each review a run. `State::holds` says what waits for the user there.
+- **It can't write** (`agents::reader_args`): `dontAsk`, the tools Read, Grep, Glob and Bash, of ours `factory_result` alone, and no
+  settings, hooks, skills or servers, the user's or the branch's. The shell runs what only reads: no tests. The same when gone on with, and always drawn natively.
+- **It is of a commit.** The entry that starts it has its worktree's (`Started.commit`). `done` from the work before is refused while something is not
+  committed, and a review's if the commit changed as it read. The user sees which one it approved; nothing compares it with a later push yet: landing will.
+- **It decides**: `approve`, on by that way; `changes`, with `findings`, back to the station that made it, in the same worktree, told them as data;
+  `escalate`, or `changes` with no way back, stays there for the user. `rounds` is how many reviews go by themselves; then the user's ▶.
+- Never proof: a reviewer reads what another agent wrote, which may try to talk it round.
 
 ## Log
 
