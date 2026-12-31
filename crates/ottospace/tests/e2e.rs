@@ -41294,7 +41294,8 @@ fn a_factorys_file_is_its_city() {
     let text = |to: &str| {
         format!(
             "version: 1\nname: made-up\nrepo: {}\nstations:\n  todo:\n    queue: priority\n    to: {to}\n  fix:\n    \
-             agent: made-up-fixer\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n",
+             agent: made-up-fixer\n    prompt: |\n      # Here\n      * the *whole* of it\n    output: {{ type: object, \
+             properties: {{ note: {{ type: string }} }} }}\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n",
             app.display()
         )
     };
@@ -41333,6 +41334,27 @@ fn a_factorys_file_is_its_city() {
     // The click on its name gave the pane the keyboard.
     otto.user_key("escape");
     city("its card closed", &|c| c["picked"] == false);
+    // The agent's instructions, folded under the prompt.
+    otto.user_click(at(otto.control("factory-station:2:fix"), 0.5, 0.5));
+    let state = city("its card again", &|c| c["picked"] == true);
+    assert_eq!(state["viewers"]["2"]["factory"]["told"], false);
+    otto.user_click(at(otto.control("factory-told-fold:2"), 0.5, 0.5));
+    city("its agent's instructions", &|c| c["told"] == true);
+    // → there: the agent's own file.
+    otto.user_click(at(otto.control("factory-told-open:2"), 0.5, 0.5));
+    let agent = otto.wait_for("the agent's file", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let pane = state["focus"]["pane"].as_u64().filter(|pane| ![2, 3].contains(pane))?;
+        state["viewers"][pane.to_string()].is_object().then_some(pane)
+    });
+    otto.call(json!({"cmd": "close", "pane": agent}));
+    // → at the prompt: its lines get the keyboard.
+    otto.user_click(at(otto.control("factory-prompt-open:2"), 0.5, 0.5));
+    otto.wait_for("the keyboard in the file's text", |o| {
+        (o.call(json!({"cmd": "state"}))["focus"]["pane"] == 3).then_some(())
+    });
+    otto.user_click(at(b, 0.2, 0.85));
+    city("the ground closed it", &|c| c["picked"] == false);
     otto.user_drag(at(b, 0.2, 0.85), at(b, 0.4, 0.85));
     city("turned", &|c| c["moved"] == true);
     otto.user_click(at(otto.control("factory-2d:2"), 0.5, 0.5));
@@ -41393,10 +41415,10 @@ fn a_factorys_file_is_its_city() {
     let ground = at(rect(&otto.call(json!({"cmd": "state"}))["bounds"]["2"]), 0.9, 0.95);
     // On empty floor: every station's lines, so "add one here" says which file.
     let said = comment([ground[0], ground[1]], "AXButton", 1);
-    assert!(said.contains("a.yml:5-7") && said.contains("a.yml:8-11") && said.contains("The way from todo"), "{said}");
+    assert!(said.contains("a.yml:5-7") && said.contains("a.yml:8-15") && said.contains("The way from todo"), "{said}");
     otto.call(json!({"cmd": "focus", "pane": 2}));
     let said = comment([name[0], name[1] - 30.], "AXGroup", 2);
-    assert!(said.contains("a.yml:8-11") && said.contains("agent: made-up-fixer"), "its lines: {said}");
+    assert!(said.contains("a.yml:8-15") && said.contains("agent: made-up-fixer"), "its lines: {said}");
     assert!(!said.contains("queue: priority"), "its own alone: {said}");
 
     drop(otto);

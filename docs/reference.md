@@ -2491,6 +2491,11 @@ being worked on, slate is in line. In 2D each is a mark at its pad's edge. A rou
 movement is only in **Play demo** for now, about a minute of made-up work, as nothing else runs yet: items ride the belts (white
 onward, red sent back, green landing). It never changes a file or starts anything; under Reduce Motion it is one still.
 
+A station is a saved agent (`agent:`), and may say more: `prompt:` what to do there, beside what the agent's own file
+says; `output:` what it must hand on, a JSON Schema; `model:` another model for it. With no agent, a `model:` and a
+`prompt:` are enough; a `routine:` takes a `prompt:` and an `output:` too. Its card shows the prompt, the agent's
+instructions folded under it; → at either opens its file.
+
 Read while the section or a factory's file is open (on opening, as that file changes, then every 10 s): no link is followed, at most 50 files a folder, 30 stations and
 256 KB a file. The state's `factories_bar` gives counts alone, never a name or path. The format and its rules:
 [factories.md](ai/factories.md).

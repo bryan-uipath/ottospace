@@ -4349,7 +4349,10 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::factory_city::Step;
-        let step = match g.rng.below(10) {
+        let step = match g.rng.below(13) {
+            12 => Step::Agent,
+            10 => Step::Told(g.rng.coin()),
+            11 => Step::Text,
             7 => Step::Write(g.name(&["todo", "later"])),
             8 => Step::Urgent { packet: g.rng.below(4) as u64, on: g.rng.coin() },
             9 => Step::Reject { packet: g.rng.below(4) as u64 },

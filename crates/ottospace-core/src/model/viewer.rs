@@ -129,9 +129,11 @@ impl Model {
         shown.collect()
     }
 
-    /// Who a station's agent `name` is: what runs it, its model, and what its file tells it.
-    pub fn factory_agent(&self, name: &str) -> (crate::agents::Agent, Option<&str>) {
-        (self.agent(name), crate::agents::instructions(name, &self.models, &self.saved_agents))
+    /// Who a station's agent is: what runs it, its model (the station's own first), and what its file tells it.
+    pub fn factory_agent(&self, agent: &crate::factories::Agent) -> (crate::agents::Agent, Option<&str>) {
+        let name = agent.name.as_deref();
+        let who = agent.model.clone().or_else(|| name.map(|name| self.agent(name))).unwrap_or_default();
+        (who, name.and_then(|name| crate::agents::instructions(name, &self.models, &self.saved_agents)))
     }
 
     /// `factory_at`, while its city shows: not turned to its text, opened at a line of it, or typed into.
@@ -151,16 +153,20 @@ impl Model {
         if self.factory_packet(pane, &step, effects) {
             return;
         }
-        let picks = matches!(step, crate::factory_city::Step::Pick(Some(_)));
+        use crate::factory_city::Step;
+        let (picks, opens, agent) = (matches!(step, Step::Pick(Some(_))), step == Step::Text, step == Step::Agent);
         if let Some(canvas) = self.factory_canvas_mut(pane) {
             canvas.step(step);
         }
-        if self.by_user && picks {
-            self.station_text(pane, effects);
+        if !self.by_user {
+            return;
         }
-        // The user's press there gives it the keyboard, on a name or a button too.
-        if self.by_user {
-            self.focus(pane, effects);
+        // In zen a pick is its card alone; an arrow leaves it.
+        let text = if opens || picks && self.zen.is_none() { self.station_text(pane, effects) } else { None };
+        // The user's press there gives it the keyboard, on a name or a button too; one that opens the text, the text.
+        self.focus(text.filter(|_| opens).unwrap_or(pane), effects);
+        if let Some(name) = self.station_agent(pane).filter(|_| agent) {
+            self.agent_open(&format!("@{name}"), false, effects);
         }
     }
 
@@ -291,16 +297,26 @@ impl Model {
         Some(from).filter(shows).or_else(|| self.viewers.keys().copied().find(shows))
     }
 
+    /// The picked station's saved agent.
+    fn station_agent(&self, pane: PaneId) -> Option<String> {
+        let picked = self.factory_canvas(pane).picked?;
+        let station = self.factory_at(pane)?.stations.iter().find(|station| station.id == picked)?;
+        match &station.kind {
+            crate::factories::Kind::Agent(agent) => agent.name.clone(),
+            _ => None,
+        }
+    }
+
     /// The picked station's lines in the file's text at the city's right: a pane of its tab that has the text
-    /// already, brought forward, else a new one. The city keeps the keyboard (`factory_step`). In zen its card alone.
-    fn station_text(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
+    /// already, brought forward, else a new one. The city keeps the keyboard (`factory_step`).
+    fn station_text(&mut self, pane: PaneId, effects: &mut Vec<Effect>) -> Option<PaneId> {
         let picked = self.factory_canvas(pane).picked;
         let found = self.factory_at(pane).and_then(|factory| {
             let station = factory.stations.iter().find(|station| Some(&station.id) == picked.as_ref())?;
             let at = station.lines.and_then(|[first, last]| Lines::new(first, last));
             Some((factory.file.clone(), at))
         });
-        let Some((path, at)) = found.filter(|_| self.zen.is_none()) else { return };
+        let (path, at) = found?;
         // Not another city of the file, nor a tab behind this one: it would cover the city.
         let shows = |id: &PaneId| {
             *id != pane
@@ -319,12 +335,14 @@ impl Model {
                     Some(at) => self.mark_lines(text, at, effects),
                     None => self.viewers.get_mut(&text).into_iter().for_each(|view| view.marked = None),
                 }
+                Some(text)
             }
             None => {
                 let text = self.open(Kind::File { path: path.clone() }, Axis::Right, Some(pane), effects);
                 self.viewers.insert(text, Viewer::at(&path, at, None));
                 self.factory_text(text);
                 effects.push(Effect::ViewFile { pane: text });
+                Some(text)
             }
         }
     }
@@ -1856,6 +1874,58 @@ mod tests {
     }
 
     #[test]
+    fn a_cards_arrows_open_beside_the_city_in_zen_too() {
+        use crate::factories::{Agent, Factory, Kind as Of, Station, Worktree};
+        use crate::factory_city::Step;
+        const FILE: &str = "/w/factories/app.yml";
+        for (zen, step, opened) in [
+            (false, Step::Agent, "/w/agents/fixer.md"),
+            (true, Step::Agent, "/w/agents/fixer.md"),
+            (true, Step::Text, FILE),
+        ] {
+            let mut m = Model::default();
+            open(&mut m, FILE, None, false);
+            let city = m.focused.unwrap_or_default();
+            read(&mut m, city, FILE, 9);
+            let saved = vec![crate::agents::Saved::new("fixer".into(), Some("claude"), None, "Fix it.")];
+            m.update(Action::SetSavedAgents { saved, dir: Some("/w/agents".into()) }.sent_by(Origin::System));
+            let agent = Agent {
+                name: Some("Fixer".into()),
+                model: None,
+                read: false,
+                worktree: Worktree::New,
+                machine: None,
+                unasked: false,
+                timeout_ms: None,
+                attempts: None,
+                rounds: None,
+            };
+            let (kind, to, output) = (Of::Agent(agent), Vec::new(), Vec::new());
+            let fix = Station { id: "fix".into(), kind, to, prompt: None, output, lines: Some([5, 6]) };
+            let listed = vec![Factory { file: FILE.into(), stations: vec![fix], ..Factory::default() }];
+            m.update(Action::SetFactories { on: true, listed }.sent_by(Origin::System));
+            if zen {
+                m.update(Action::Zen);
+            }
+            m.update(Action::FactoryStep { pane: city, step: Step::Pick(Some("fix".into())) });
+            assert_eq!(m.zen.is_some(), zen, "a pick stays in zen");
+            if !zen {
+                // The keyboard is elsewhere: it opens by the city still.
+                m.update(Action::Split { axis: Axis::Down, kind: Kind::Terminal });
+                assert_ne!(m.focused, Some(city));
+            }
+            let step = |origin| Action::FactoryStep { pane: city, step: step.clone() }.sent_by(origin);
+            let panes = m.panes.len();
+            m.update(step(Origin::System));
+            assert_eq!(m.panes.len(), panes, "the user's alone");
+            m.update(step(Origin::User));
+            let kind = m.focused.and_then(|id| m.pane(id)).map(|pane| pane.kind.clone());
+            assert_eq!(kind, Some(Kind::File { path: opened.into() }), "{zen}");
+            assert!(m.zen.is_none() && m.factory_shown(city).is_some());
+        }
+    }
+
+    #[test]
     fn a_factorys_file_is_its_city_until_turned_to_its_text() {
         use crate::factories::{Factory, Kind as Of, Station};
         use crate::factory_city::Step;
@@ -1865,7 +1935,14 @@ mod tests {
         let id = m.focused.unwrap_or_default();
         read(&mut m, id, FILE, 9);
         assert!(m.factory_shown(id).is_none() && !m.viewer_edit_shown(id), "not listed: a file as any");
-        let todo = Station { id: "todo".into(), kind: Of::Queue { auto: false }, to: Vec::new(), lines: Some([5, 6]) };
+        let todo = Station {
+            id: "todo".into(),
+            kind: Of::Queue { auto: false },
+            to: Vec::new(),
+            prompt: None,
+            output: Vec::new(),
+            lines: Some([5, 6]),
+        };
         let listed = vec![Factory { file: FILE.into(), stations: vec![todo], ..Factory::default() }];
         m.update(Action::SetFactories { on: true, listed }.sent_by(Origin::System));
         assert!(m.factory_shown(id).is_some() && m.viewer_edit_shown(id));
@@ -1883,8 +1960,14 @@ mod tests {
             m.update(Action::FactoryStep { pane: id, step });
         }
         assert_eq!((m.panes.len(), m.focused), (panes, Some(id)), "one text");
+        // The card's arrow gives that text the keyboard; what is unfolded folds again with the next card.
+        m.update(Action::FactoryStep { pane: id, step: Step::Told(true) });
+        assert!(m.factory_canvas(id).told);
+        m.update(Action::FactoryStep { pane: id, step: Step::Text });
+        assert_eq!((m.panes.len(), m.focused), (panes, Some(text)));
         m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
         assert_eq!((m.panes.len(), m.factory_canvas(id).picked), (panes, None), "picked again: put down");
+        assert!(!m.factory_canvas(id).told);
         m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
         keys(&mut m, &["escape"]);
         assert_eq!(m.factory_canvas(id).picked, None);
@@ -1938,7 +2021,7 @@ mod tests {
         let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
         m.update(set.sent_by(Origin::System));
         let kind = Of::Routine { name: "CI".into(), external: false };
-        let station = Station { id: "ci".into(), kind, to: Vec::new(), lines: None };
+        let station = Station { id: "ci".into(), kind, to: Vec::new(), prompt: None, output: Vec::new(), lines: None };
         let factory =
             |repo: &str| Factory { repo: Some(repo.into()), stations: vec![station.clone()], ..Factory::default() };
         let lit = |m: &Model, repo| m.factory_work(&factory(repo)).held(0).running.is_some();
@@ -1964,6 +2047,8 @@ mod tests {
             id: id.into(),
             kind: Of::Queue { auto: false },
             to: Vec::new(),
+            prompt: None,
+            output: Vec::new(),
             lines: Some(lines),
         };
         let stations = vec![station("todo", [5, 6]), station("next", [7, 8])];

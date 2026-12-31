@@ -269,6 +269,24 @@ pub struct Agent {
     pub effort: Option<String>,
 }
 
+impl Agent {
+    /// It in a few words: `Claude Code · opus · high`.
+    pub fn said(&self) -> String {
+        let runner = self.runner.map(|runner| runner.spec().display.to_string());
+        let words = [runner, self.model.clone(), self.effort.clone()];
+        words.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    }
+}
+
+/// One `model:` as a saved agent's is written (`claude/opus@high`, `codex`), all of it understood. None: some
+/// of it would be passed over, and a runner's default run unsaid.
+pub fn model(text: &str) -> Option<Agent> {
+    let Saved { runner, model, effort, .. } = Saved::new(String::new(), None, Some(text), "");
+    let (name, _) = split_file(text);
+    let whole = !name.contains(['|', '@', ' ']) && (model.is_some() || RunnerId::named(name).is_some());
+    (whole && runner.is_some()).then_some(Agent { runner, model, effort })
+}
+
 /// A runner and a model typed outright, listed or not: `codex-gpt-7` → (`codex`, `gpt-7`).
 /// The runner's name in small letters, then `-`, then a name (`is_name`).
 pub fn typed(name: &str) -> Option<(RunnerId, &str)> {
