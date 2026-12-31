@@ -21,6 +21,7 @@ use ottospace_core::features::Feature;
 use ottospace_core::model::config_ts::{Ask, Own, Registered, Status, Step, ask, counted};
 use ottospace_core::model::desktop::Listed;
 use ottospace_core::model::own_sections::Row;
+use ottospace_core::projects::READ_EVERY_MS;
 use ottospace_core::{Action, Effect, Origin, skills};
 use ottospace_routines::hash;
 use ottospace_routines::skills::Globals;
@@ -56,8 +57,9 @@ pub(crate) struct ConfigTs {
     pub(crate) read: Option<Stamps>,
     /// The file's stamp as last read: `read` is forgotten to look again, and that is no save.
     file_read: Option<Option<Stamp>>,
-    /// `BUILT_INS` was given to run: once.
-    built_in: bool,
+    /// When Taloplex's own file is run: once, and again a while after a run that failed. None: it runs, or has.
+    built_in_due: Option<u64>,
+    built_in_failed: bool,
     ran: (Sender<Heard>, Receiver<Heard>),
     /// The runs that go on, to end with ottospace.
     runs: Vec<JoinHandle<()>>,
@@ -92,7 +94,8 @@ impl Default for ConfigTs {
             looked: Default::default(),
             read: None,
             file_read: None,
-            built_in: false,
+            built_in_due: Some(0),
+            built_in_failed: false,
             ran: channel(),
             runs: Vec::new(),
             quits: Default::default(),
@@ -460,20 +463,30 @@ impl Workspace {
     pub(crate) fn sync_config_ts(&mut self, window: &Window, cx: &mut Context<Self>) {
         for (step, saved) in self.config_ts.ran.1.try_iter().collect::<Vec<_>>() {
             self.config_ts.saved = saved;
+            // Skills is one of its sections: a Mac too busy as Taloplex starts must not leave it out until the next start.
+            if let Step::BuiltIn { said } = &step {
+                self.config_ts.built_in_due = said.is_err().then(|| crate::now_ms() + READ_EVERY_MS);
+                // Told once: a card closed stays closed, and one that worked since takes it away.
+                if std::mem::replace(&mut self.config_ts.built_in_failed, said.is_err()) && said.is_err() {
+                    continue;
+                }
+                self.config_ts.failed.retain(|(of, _)| of.as_deref() != Some("config.builtins.ts"));
+            }
             self.dispatch(Action::ConfigTs(step), Origin::System, window, cx);
             cx.notify();
         }
         self.bind_config_ts(cx);
+        let Some(home) = config::settings_dir() else { return };
+        // Not in a test run with the app's bun: one of these sets the Mac's Dock.
+        let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
+        if stands_in && self.config_ts.built_in_due.take_if(|due| crate::now_ms() >= *due).is_some() {
+            self.run_config_ts(home.clone(), For::BuiltIns);
+        }
+        // The flag is of the user's own file.
         if !self.model.features.on(Feature::ConfigTs) {
             return;
         }
         self.config_ts_hosted();
-        let Some(home) = config::settings_dir() else { return };
-        // Not in a test run with the app's bun: one of these sets the Mac's Dock.
-        let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
-        if stands_in && !std::mem::replace(&mut self.config_ts.built_in, true) {
-            self.run_config_ts(home.clone(), For::BuiltIns);
-        }
         let now = (file_stamp(&home), config::stamp(&on_dir(&home).join(FILE)));
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
         let held = std::mem::replace(&mut self.config_ts.looked, now) == now;
@@ -567,9 +580,9 @@ impl Workspace {
     /// Runs a text for `what`, off the main thread, if it still is that of its hash. A failure it said before is over.
     fn run_config_ts(&mut self, home: PathBuf, what: For) {
         let title = if let For::Call(_, title) = &what { Some(title.clone()) } else { None };
-        // A section's failure is said in its list, not on a card.
-        let reads = matches!(what, For::Rows(..));
-        self.config_ts.failed.retain(|(of, _)| reads || *of != title);
+        // A section's failure is said in its list, not on a card; one of ours is no news of the user's file.
+        let other = matches!(what, For::Rows(..) | For::BuiltIns);
+        self.config_ts.failed.retain(|(of, _)| other || *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts_hosted();
         // Ours keep apart from the user's.
@@ -867,7 +880,7 @@ command(\"Codes\", async () => {{
             let mut answers = Answers::kept_in(dir.join("data"));
             answers.workspace = here.as_ref().map(|_| "app".into());
             answers.skills = (Some(Globals::of_home(&user)), here);
-            rows(&bun, BUILT_INS, "Skills (config.ts)", answers, &AtomicBool::new(false)).unwrap()
+            rows(&bun, BUILT_INS, "Skills", answers, &AtomicBool::new(false)).unwrap()
         };
         let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
         let all = read(Some(app.clone()));
