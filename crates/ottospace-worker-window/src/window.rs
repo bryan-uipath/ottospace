@@ -105,6 +105,11 @@ fn levels(runner: RunnerId) -> Vec<Access> {
     Access::ALL.into_iter().filter(|a| *a != Access::Auto || auto).collect()
 }
 
+/// Whether `runner` has a row: found here, or given a level though not found now, which must stay seen to be taken back.
+fn has_row(runner: RunnerId, found: &[String], policies: [&Policy; 2]) -> bool {
+    found.iter().any(|n| n == runner.name()) || policies.iter().any(|p| p.level(runner.name()) != Access::Ask)
+}
+
 /// `runner` at `level` in `policy`. The home folder's path is the worker's to fill in (`control::checked`).
 fn give(policy: &mut Policy, runner: RunnerId, level: Access) {
     let home = Folder { alias: HOME_ALIAS.into(), path: String::new(), write: true, bypass: false };
@@ -642,7 +647,7 @@ impl Panel {
     /// (setup), without *Full access*, which is given under Grants and its Save; else a draft.
     fn render_levels(&self, p: &Policy, save: bool, cx: &mut Context<Self>) -> Vec<Div> {
         let Some(state) = &self.state else { return Vec::new() };
-        let here = |r: &RunnerId| state.runners.iter().any(|n| n == r.name());
+        let shown = |r: &RunnerId| has_row(*r, &state.runners, [p, &state.policy]);
         let row_of = |runner: RunnerId| {
             let has = p.level(runner.name());
             let offered = levels(runner).into_iter().filter(|to| !save || *to != Access::Full || has == *to);
@@ -670,7 +675,7 @@ impl Panel {
                 })
                 .children(less.then(|| look::said(look::WARN, "Less than now: stops its tasks running here.")))
         };
-        RunnerId::ALL.into_iter().filter(here).map(row_of).collect()
+        RunnerId::ALL.into_iter().filter(shown).map(row_of).collect()
     }
 
     /// No pairing yet: the Mac's address, then Pair.
@@ -1106,6 +1111,17 @@ mod tests {
         give(&mut p, RunnerId::Codex, Access::Ask);
         give(&mut p, RunnerId::Claude, Access::Ask);
         assert_eq!(p, Policy::default());
+    }
+
+    #[test]
+    fn an_agent_not_found_now_is_shown_while_it_has_a_level() {
+        let (asks, mut given) = (Policy::default(), Policy::default());
+        give(&mut given, RunnerId::Codex, Access::Full);
+        let found = ["claude".to_string()];
+        assert!(has_row(RunnerId::Claude, &found, [&asks, &asks]));
+        assert!(!has_row(RunnerId::Codex, &found, [&asks, &asks]));
+        // In the draft or as saved.
+        assert!(has_row(RunnerId::Codex, &found, [&given, &asks]) && has_row(RunnerId::Codex, &found, [&asks, &given]));
     }
 
     #[test]
