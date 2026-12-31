@@ -11428,6 +11428,9 @@ impl Model {
         let own_move = own_move || matches!(action, Action::CloneDone { .. }) && self.clone.is_some();
         // A to-do's row is its line, another's once lines moved: `todos_read` finds it again.
         let own_move = own_move || matches!(action, Action::SetTodos { .. });
+        // The first files into Changes: list mode starts on one, past the headings.
+        let first_files =
+            matches!(action, Action::SetChanges { .. } | Action::ReviewListed { .. }) && self.changes_awaited();
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at)).filter(|_| !own_move);
         // The notice offers back one move. Another move, by key or socket, is not the one it names.
         let moves = matches!(
@@ -11566,6 +11569,9 @@ impl Model {
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
         let stay = |at: usize| at.min(rows.len().saturating_sub(1));
         self.list = self.list.filter(|_| self.sidebar().is_some()).map(|at| followed.unwrap_or_else(|| stay(at)));
+        if first_files && self.list.is_some() && self.changes_drawn() {
+            self.list = Some(self.first_row());
+        }
         effects
     }
 
@@ -13080,7 +13086,7 @@ impl Model {
                 }
                 // ↵ on a changed file opens it as a click does.
                 Some(ListRow::Change(..)) => {
-                    if let Some(row) = self.list {
+                    if let Some(row) = self.changes_selected() {
                         self.changes_open(row, effects);
                     }
                 }
@@ -19037,7 +19043,14 @@ impl Model {
             }
             Some(Section::Agents) => self.group_rows(&self.personas(), |p| p.group(), |p| p.rows()),
             Some(Section::Changes) => {
-                self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
+                let row = |((area, path), _): &(crate::changes::Row, _)| vec![ListRow::Change(*area, path.clone())];
+                let mut rows = self.group_rows(&self.changes_files(), |((area, _), _)| ListGroup::Changes(*area), row);
+                // The branch's heading holds its base: drawn with no file too.
+                let branch = ListRow::Group(ListGroup::Changes(crate::changes::Area::Branch));
+                if self.changes_root().is_some() && !rows.contains(&branch) {
+                    rows.push(branch);
+                }
+                rows
             }
             Some(Section::Machines) | None => Vec::new(),
         }
