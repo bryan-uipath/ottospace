@@ -1,7 +1,7 @@
 name: CI
 
 # Pull requests and the merge queue: Linux only (`check`), no macOS runner. Pushes to main: also
-# macOS (macos.yml: every suite, `cargo e2e` by main's set; nightly.yml runs it whole), and an issue "main is red" while it fails. A pull
+# macOS (macos.yml: every suite, `cargo e2e` by main's set and what changed; nightly.yml runs it whole), and an issue "main is red" while it fails. A pull
 # request gets a macOS run only by label (e2e.yml).
 on:
   # No path filter on these two: `check` is required on main, and a skipped workflow blocks the merge for good.
@@ -98,7 +98,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha="$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 \
-            --json headSha --jq '.[0].headSha // empty')"
+            --json headSha --jq '.[0].headSha // empty')" ||
+            { echo "::warning::main's last green commit not read: main's set alone"; sha=; }
           echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
 
   # Main only: every suite on macOS, `cargo e2e` by main's set and what changed. Not after `check`: main's macOS result is wanted even when
