@@ -27353,6 +27353,10 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     assert_eq!((&tree["ok"], &tree["id"], &tree["captured"]["count"]), (&json!(true), &json!(1), &json!(1)), "{tree}");
     let soon = ask();
     assert!(soon.contains("less than a second"), "{soon}");
+    // What it read, pictured for the user alone: a file of theirs, none in the reply. Refused, none.
+    let pictures = || std::fs::read_dir(root.join("home/images")).map_or(0, |files| files.count());
+    otto.wait_for("the read's picture", |_| (pictures() == 1).then_some(()));
+    assert!(!tree.to_string().contains(".png"), "{tree}");
     otto.wait_for("a query with no match", |_| {
         let none = read(json!({"cmd": "window_read", "window": 1, "query": "nowhere", "pass": pass}));
         (!none.is_empty() && !none.contains("less than a second")).then_some(())
@@ -28912,7 +28916,7 @@ fn page_server_seen(body: impl Into<String>) -> (u16, std::sync::Arc<std::sync::
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
     const PAGE: &str = "<body style='margin:0'>\
-        <button style='position:absolute;left:100px;top:120px;width:200px;height:60px'>Press me</button>\
+        <button onclick='this.append(1)' style='position:absolute;left:100px;top:120px;width:200px;height:60px'>Press me</button>\
         <input aria-label='Vanishing' oninput='this.remove()' style='position:absolute;left:100px;top:240px'>\
         </body>";
     let (port, seen) = page_server_seen(PAGE);
@@ -28976,6 +28980,13 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         let reads = otto.wait_for("the read's cursor", |o| Some(ghost(o)).filter(|g| !g.is_null()));
         assert_eq!((&reads["to"], &reads["target"]), (&json!("corner"), &Value::Null), "{reads}");
         let read = otto.wait_for("the reads' rows", |o| use_rows(o).filter(|n| *n > 0).map(Some));
+        // What a read and an act left there is pictured for the user, on its own row.
+        let pictures = |o: &Otto| {
+            let state = o.call(json!({"cmd": "state"}));
+            let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].as_array().cloned();
+            entries.iter().flatten().filter(|e| e["kind"] == "notice" && e["images_read"] == 1).count()
+        };
+        otto.wait_for("the read's picture", |o| (pictures(o) > 0).then_some(()));
         // The click: the cursor ends on the button's middle, ringing the box the page drew.
         let clicked = otto.raw(
             &json!({"cmd": "web_click", "pane": page, "ref": button, "status": "Pressing it", "pass": pass})
@@ -29014,14 +29025,13 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         // The click and the typing joined the last read's row (`transcript::uses`).
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(use_rows(&otto), read, "one row for a run of uses");
+        // The field went as it was typed into: a new picture.
+        otto.wait_for("the typing's picture", |o| (pictures(o) > 1).then_some(()));
+        let before = pictures(&otto);
         // A look's picture is on that row too, read and drawn.
         let looked = otto.raw(&json!({"cmd": "app_look", "pane": page, "pass": pass}).to_string());
         assert_eq!(looked["ok"], true, "{looked}");
-        otto.wait_for("the look's picture", |o| {
-            let state = o.call(json!({"cmd": "state"}));
-            let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].as_array()?.clone();
-            entries.iter().any(|entry| entry["kind"] == "notice" && entry["images_read"] == 1).then_some(())
-        });
+        otto.wait_for("the look's picture", |o| (pictures(o) > before).then_some(()));
         assert_eq!(use_rows(&otto), read, "the look joined it");
         // A list's status is said with a step of the whole page too.
         otto.wait_for("the cursor gone", |o| ghost(o).is_null().then_some(()));
@@ -29031,6 +29041,16 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         assert_eq!(listed["ok"], true, "{listed}");
         let said = otto.wait_for("the list's cursor", |o| Some(ghost(o)).filter(|g| !g.is_null()));
         assert_eq!(said["status"], true, "{said}");
+        // Each click of a list changes the page: one picture all the same, of the last.
+        std::thread::sleep(Duration::from_millis(700));
+        let before = pictures(&otto);
+        let click = json!({"do": "click", "target": {"ref": button}});
+        let list = json!({"cmd": "web_steps", "pane": page, "steps": [click, click, click], "pass": pass});
+        let listed = otto.raw(&list.to_string());
+        assert_eq!((&listed["ok"], &listed["failed"]), (&json!(true), &Value::Null), "{listed}");
+        otto.wait_for("the list's picture", |o| (pictures(o) > before).then_some(()));
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(pictures(&otto), before + 1, "one a list");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }

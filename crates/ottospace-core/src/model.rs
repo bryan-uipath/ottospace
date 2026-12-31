@@ -4412,7 +4412,7 @@ pub enum Action {
         refused: Option<String>,
         at: u64,
     },
-    /// The shell's: the picture of the look it recorded at `at` (`AppUsed`), kept as `<id>.<kind>`
+    /// The shell's: the picture of the use it recorded at `at` (`AppUsed`), kept as `<id>.<kind>`
     /// in the private images folder.
     AppPictured {
         task: TaskId,
