@@ -311,14 +311,19 @@ impl Workspace {
 
     /// Where window `id` is now and what is over it, front to back; in a test run by its made-up windows, but
     /// the canary's in an app-window run. None: not on screen, or the screen is locked. `acting`: as
-    /// `seen_on_screen`'s. `past`: a read's, whose main window covers nothing under the Curtain or filling its display.
+    /// `seen_on_screen`'s. `past`: a read's or act's, whose main window covers nothing under the Curtain or filling its display.
     pub(crate) fn seen(&self, id: u32, acting: bool, past: Option<&Window>) -> Option<desktop::Seen> {
         if movable(self.host_only).is_some() {
-            let main = past.filter(|_| self.model.looks_behind()).and_then(crate::comment::own_window);
+            let main = past.and_then(|window| self.past(window));
             return seen_on_screen(id, main, &self.usable_displays(), acting);
         }
         let listed: Vec<_> = self.model.desktop().windows().iter().map(|w| (w.id, w.frame)).collect();
         seen_in(&listed, id)
+    }
+
+    /// Taloplex's main window, while a read or act looks past it.
+    fn past(&self, window: &Window) -> Option<u32> {
+        self.model.looks_behind().then(|| crate::comment::own_window(window)).flatten()
     }
 
     fn usable_displays(&self) -> Vec<Frame> {
@@ -445,7 +450,7 @@ impl Workspace {
         let what = if value.is_some() { AppUse::Set } else { AppUse::Press };
         let caller = self.caller(pass.as_ref());
         let may = |this: &Self| {
-            let seen = this.seen(id, true, None);
+            let seen = this.seen(id, true, Some(window));
             let task = this.model.window_may(caller, id, seen.as_ref())?;
             if this.looks.window_acting.contains_key(&id) {
                 return Err(format!("an act on window {id} is still running: try again in a moment"));
@@ -469,10 +474,12 @@ impl Workspace {
             }
         };
         let gate = Arc::new(AtomicBool::new(true));
-        self.looks.window_acting.insert(id, gate.clone());
+        let unseen = self.model.looks_behind();
+        self.looks.window_acting.insert(id, (gate.clone(), unseen));
         let (at, typed) = (target.at, value.clone());
         let (usable, displays) = (self.usable_displays(), self.model.display_areas());
         let (skip, _) = self.desktop_skip_titled();
+        let main = self.past(window);
         let mut audit = self.audit_act(task, (id, what), &target, value.clone());
         let acted = cx.background_executor().spawn(async move {
             // The screen now, not as last polled.
@@ -488,7 +495,7 @@ impl Workspace {
                     let at = Frame { x: now.x - seen.frame.x, y: now.y - seen.frame.y, ..now };
                     !user_in(seen.frame) && desktop::act_shows(&seen, at, &displays)
                 };
-                seen_on_screen(id, None, &usable, true).is_some_and(shows) && gate.load(Ordering::SeqCst)
+                seen_on_screen(id, main, &usable, true).is_some_and(shows) && gate.load(Ordering::SeqCst)
             };
             // Its size may have changed since the list was read.
             if let (Some((_, step)), Some(now)) = (&mut audit, listed()) {
@@ -507,7 +514,7 @@ impl Workspace {
                 let act = value.as_deref().map_or(ax_press::Act::Press, ax_press::Act::Set);
                 ax_press::act(pid, id, &target.path, (target.role.as_str(), at), act, still)
             };
-            crate::audit::around(audit, shot, press, taken)
+            crate::audit::around(audit, unseen, shot, press, taken)
         });
         cx.spawn_in(window, async move |this, cx| {
             let (done, rest) = acted.await;

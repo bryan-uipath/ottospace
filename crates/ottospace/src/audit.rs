@@ -54,11 +54,16 @@ fn add(dir: &Path, mut step: Step, before: Option<Shot>, picture: Option<Shot>) 
 /// How long an act's window has to show what came of it before its picture after.
 const SETTLES: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// Why an act the user cannot see (`Model::looks_behind`) is not done.
+const UNSEEN: &str = "the user cannot see that window now, and no picture of it could be kept for them (Screen Recording, or the disk): nothing was done";
+
 /// Carries out `act` on a window between two pictures of it (`shot`). Its step is written before it is done, so
-/// a quit in between loses none. How it went, at once, and what is left to run: the second picture, `taken` asked
-/// around it: why there is none (the user is in there).
+/// a quit in between loses none. `unseen`: the user cannot see it now, so no act without the picture before. How it
+/// went, at once, and what is left to run: the second picture, `taken` asked around it: why there is none (the user
+/// is in there).
 pub(crate) fn around(
     audit: Option<(PathBuf, Step)>,
+    unseen: bool,
     shot: impl Fn() -> Shot,
     act: impl FnOnce() -> Result<(), &'static str>,
     taken: impl Fn() -> Option<String>,
@@ -68,7 +73,17 @@ pub(crate) fn around(
         let step = add(&dir, step.clone(), Some(shot()), None).map_err(tell).unwrap_or(step);
         (dir, step)
     });
-    let done = act();
+    let pictured = audit.as_ref().is_some_and(|(_, step)| step.before.is_some());
+    let (done, audit) = if unseen && !pictured {
+        if let Some((dir, step)) = audit {
+            // No control: never tried, so let go with the refusals (`kept`).
+            let none = Step { refused: Some(UNSEEN.into()), control: None, typed: None, no_picture: None, ..step };
+            let _ = add(&dir, none, None, None).map_err(tell);
+        }
+        (Err(UNSEEN), None)
+    } else {
+        (act(), audit)
+    };
     let rest = move || {
         let Some((dir, step)) = audit else { return };
         std::thread::sleep(SETTLES);
@@ -280,18 +295,26 @@ mod tests {
             shows.set(b"on.");
             Ok(())
         };
-        assert_eq!(run(around(act(1), shot, press, || None)), Ok(()));
+        assert_eq!(run(around(act(1), true, shot, press, || None)), Ok(()));
         let step = last();
         assert!(step.before.is_some() && step.picture.is_some() && step.before != step.picture, "{step:?}");
-        assert_eq!(run(around(act(2), shot, || Err("it moved"), || Some("the user took it".into()))), Err("it moved"));
+        let moved = around(act(2), false, shot, || Err("it moved"), || Some("the user took it".into()));
+        assert_eq!(run(moved), Err("it moved"));
         let step = last();
         assert_eq!((step.refused.as_deref(), step.before.is_some(), step.picture), (Some("it moved"), true, None));
         assert!(step.no_picture.is_some_and(|why| why.contains("the user took")));
         // Taken while it was pictured: that picture goes.
         let asked = std::cell::Cell::new(0);
         let taken = || (asked.replace(asked.get() + 1) > 0).then(|| "the user took it".to_string());
-        assert_eq!(run(around(act(3), shot, || Ok(()), taken)), Ok(()));
+        assert_eq!(run(around(act(3), false, shot, || Ok(()), taken)), Ok(()));
         assert_eq!((last().picture, asked.get()), (None, 2));
+        // No picture before: done only where the user can see it.
+        let (done, none) = (std::cell::Cell::new(0), || Err("no Screen Recording".to_string()));
+        let press = || Ok(done.set(done.get() + 1));
+        assert_eq!(run(around(act(5), true, none, press, || None)), Err(UNSEEN));
+        assert_eq!((done.get(), last().refused.as_deref()), (0, Some(UNSEEN)));
+        assert_eq!(run(around(None, true, shot, press, || None)), Err(UNSEEN));
+        assert_eq!((run(around(act(4), false, none, press, || None)), done.get()), (Ok(()), 1));
         // Both pictures of a step stay with it.
         sweep(&root, &BTreeSet::new(), 9);
         let pictures = std::fs::read_dir(&dir).unwrap().flatten();

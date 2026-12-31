@@ -28,6 +28,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   assertion: `counts.awake_holds` counts the holds asked for.
 - `OTTOSPACE_CURTAIN_BOARD` draws in the window what the Curtain's other displays show beside a city (a test
   run covers none): each repository with an agent, and each machine with the `workers` flag, read only under `OTTOSPACE_E2E`.
+- `OTTOSPACE_CURTAIN_COVERS` has the Curtain open its windows over the screens, read only under `OTTOSPACE_E2E`:
+  CI's app-window run alone, never on a Mac someone uses.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
 - `OTTOSPACE_SYSTEM_LOOK` (a file that says `light` or `dark`) is macOS's appearance, for a `theme` that

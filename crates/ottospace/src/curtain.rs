@@ -3,7 +3,7 @@
 //! the password; the answer, the system's, lifts it. A test run asks macOS nothing: it counts the
 //! asks (`counts.auth_asks`) and answers with `auth_answer`. Over the screens, a window of its own
 //! on each display (`float_panel`, raised by `ottospace_mac::window::curtain_panel`), what is
-//! behind blurred under 75% black; a test run opens none and draws it inside its window.
+//! behind blurred under 75% black; a test run opens none (but with `OTTOSPACE_CURTAIN_COVERS`) and draws it inside its window.
 //! While it is up, ⌘Tab, the Dock and the menu bar are kept away (presentation options), and
 //! ottospace is brought back when another app comes forward; a test run sets none and brings
 //! nothing forward: the state's `curtain_guard` and `counts.curtain_fronts` say what it would.
@@ -309,15 +309,15 @@ impl Workspace {
         }
         self.curtain_name(cx);
         let level = self.curtain_level();
-        if std::env::var_os("OTTOSPACE_E2E").is_some() {
+        if !opens_covers() {
             self.curtain.level.0 = level;
         }
         // First: a lift just over closes its windows there, before the windows wanted are read.
         self.curtain_face_wake(cx);
-        let want = match (std::env::var_os("OTTOSPACE_E2E"), &self.curtain.lifting) {
-            (Some(_), _) => Vec::new(),
-            (None, Some(lifting)) if self.model.curtain.is_none() => lifting.covers.clone(),
-            (None, _) => self.model.curtain_covers(),
+        let want = match (opens_covers(), &self.curtain.lifting) {
+            (false, _) => Vec::new(),
+            (true, Some(lifting)) if self.model.curtain.is_none() => lifting.covers.clone(),
+            (true, _) => self.model.curtain_covers(),
         };
         if self.model.curtain.is_some() {
             self.curtain.wanted = want.clone();
@@ -912,6 +912,11 @@ fn cover_alpha(window: &Window, alpha: f32, through: bool) {
         // SAFETY: GPUI's own view, on the main thread.
         unsafe { ottospace_mac::window::curtain_alpha(view, f64::from(alpha), through) };
     }
+}
+
+/// Whether it opens windows over the screens: a test run only with `OTTOSPACE_CURTAIN_COVERS` (CI's app-window run).
+fn opens_covers() -> bool {
+    std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_CURTAIN_COVERS").is_some()
 }
 
 /// Whether its windows blur what is behind them: not under Reduce Transparency. A test run's is
