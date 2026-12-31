@@ -84,7 +84,7 @@ impl Model {
         let menu = |mode| {
             matches!(
                 mode,
-                Mode::List | Mode::Pick | Mode::Palette | Mode::Clone | Mode::Sneak | Mode::Mark | Mode::Confirm
+                Mode::List | Mode::Pick | Mode::Palette | Mode::Clone | Mode::Sneak | Mode::Inline | Mode::Confirm
             )
         };
         let now = self.mode();

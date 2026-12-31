@@ -235,7 +235,7 @@ fn says(
         _ => None,
     };
     if let Some((act, label, edited)) = on_file {
-        let name = crate::marks::directory_name(label).unwrap_or_default();
+        let name = crate::records::directory_name(label).unwrap_or_default();
         return (talk::call_line(&format!("{} {name}", act.verb())), edited);
     }
     let command = |line: Option<&str>| talk::call_line(&crate::gist::command(line?));

@@ -10,8 +10,8 @@ use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window,
 use ottospace_core::applets::{self, About, App, Ask, Call, MAX_STORE, Make, Refused, Start, Store};
 use ottospace_core::calendar::fetch::size;
 use ottospace_core::features::Feature;
+use ottospace_core::inline_input::InlineInput;
 use ottospace_core::list::{ListGroup, ListRow};
-use ottospace_core::marks::MarkInput;
 use ottospace_core::model::web::Page;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, settings, theme};
@@ -671,7 +671,7 @@ impl Workspace {
 
     /// What the new app, routine or agent in the box is called, while it is typed: over the box, at its picker.
     pub(crate) fn render_box_name(&self, right: bool, cx: &mut Context<Self>) -> Option<gpui::Deferred> {
-        self.model.mark_input.as_ref().filter(|input| matches!(input, MarkInput::Name { .. }))?;
+        self.model.inline_input.as_ref().filter(|input| matches!(input, InlineInput::Name { .. }))?;
         let field = self.render_field_of("name", "Named from what it does", cx);
         let field = ui::dialog::text_box(true).w(px(crate::new_task::PICKER_WIDTH)).child(field);
         let field = div().absolute().occlude().text_color(rgb(theme::TEXT)).child(field);

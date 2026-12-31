@@ -12,8 +12,8 @@ use super::threads::Audience;
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::buffer::{Splice, moved_rows};
 use crate::edit::Field;
+use crate::inline_input::InlineInput;
 use crate::insets::Insets;
-use crate::marks::MarkInput;
 use crate::review::Base;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
@@ -448,7 +448,7 @@ impl Model {
     /// The rail's diff has a window of its own: what is open in ottospace's keeps none there from starting.
     pub(super) fn comment_may_start(&self, pane: PaneId) -> bool {
         let asks = matches!(self.mode(), Mode::Confirm | Mode::Sneak | Mode::Annotate);
-        self.mark_input_may_start() || (pane == super::rail_review::RAIL && !asks)
+        self.inline_may_start() || (pane == super::rail_review::RAIL && !asks)
     }
 
     /// The workspace whose comments the tray and ⌘↵ are about: the one on show, or the rail's diff's while it
@@ -599,7 +599,8 @@ impl Model {
             return Vec::new();
         }
         self.comment_quote = None;
-        self.mark_input = Some(MarkInput::Comment { pane: id, comment, reply: false, to, pr: None, tall: false, text });
+        self.inline_input =
+            Some(InlineInput::Comment { pane: id, comment, reply: false, to, pr: None, tall: false, text });
         let typed = self.typed_comment(id).map(|typed| typed.id);
         if let Some(view) = self.viewers.get_mut(&id) {
             view.reveal = typed;
@@ -623,7 +624,7 @@ impl Model {
         lines: Option<[u32; 2]>,
         on: Option<On>,
     ) {
-        let writing = matches!(&self.mark_input, Some(MarkInput::Comment { pane: on, .. }) if *on == pane);
+        let writing = matches!(&self.inline_input, Some(InlineInput::Comment { pane: on, .. }) if *on == pane);
         let picked = self.viewers.get(&pane).and_then(Viewer::selected) == Some(rows);
         // At most a row each, of at most a comment's length: never more of the file than it shows.
         let fits = quote.len() as u64 == u64::from(rows[1] - rows[0]) + 1;
@@ -636,8 +637,8 @@ impl Model {
         let (new, stays) = (old.is_none(), old.is_some_and(|c| !c.moves_to(rows)));
         let was = old.filter(|c| c.for_pr()).and_then(|c| Some(c.spot.as_ref()?.of.number));
         let has = |number: &u32| spots.iter().any(|spot| spot.lines.is_some() && spot.of.number == *number);
-        if let Some(MarkInput::Comment { to, pr, .. }) =
-            self.mark_input.as_mut().filter(|_| writing && picked && !stays)
+        if let Some(InlineInput::Comment { to, pr, .. }) =
+            self.inline_input.as_mut().filter(|_| writing && picked && !stays)
         {
             // The one picked, while its lines are in these.
             *pr = pr.or(was).filter(has);
@@ -751,7 +752,7 @@ impl Model {
         (to, pr): (Audience, Option<u32>),
         words: &str,
     ) {
-        self.mark_input = None;
+        self.inline_input = None;
         let text = words.trim();
         if let Some(id) = comment.filter(|id| self.diff_comments.iter().any(|c| c.id == *id && c.github.is_some())) {
             self.reply_keep(id, text);
@@ -1067,7 +1068,7 @@ impl Model {
     /// The viewer whose comment's field has the keyboard. Not the other window's, left half typed, nor
     /// one typed in the editor: its words are not back in the field yet.
     fn comment_field(&self) -> Option<PaneId> {
-        let Some(MarkInput::Comment { pane, .. }) = self.mark_input else { return None };
+        let Some(InlineInput::Comment { pane, .. }) = self.inline_input else { return None };
         let here = (pane == super::rail_review::RAIL) == self.rail_keys();
         (here && !self.edits_comment()).then_some(pane)
     }
@@ -1075,8 +1076,8 @@ impl Model {
     /// ⌘↵ in a comment's field: kept, and sent alone if it is the agent's.
     pub(super) fn comment_now(&mut self, effects: &mut Vec<Effect>) {
         let Some(typed) = self.comment_field().and_then(|pane| self.typed_comment(pane)) else { return };
-        let said = self.mark_input.as_ref().is_some_and(|input| !input.text().text().trim().is_empty());
-        self.mark_submit(effects);
+        let said = self.inline_input.as_ref().is_some_and(|input| !input.text().text().trim().is_empty());
+        self.inline_submit(effects);
         // No words: what its thread kept before still waits.
         if said {
             self.comments_give(&[typed.id], effects);
@@ -1316,15 +1317,15 @@ impl Model {
                 (view.select, view.delete) = (None, false);
             }
         }
-        if let Some(MarkInput::Comment { pane, .. }) = &self.mark_input
+        if let Some(InlineInput::Comment { pane, .. }) = &self.inline_input
             && (self.pane(*pane).is_none() || self.viewers.get(pane).is_none_or(|view| view.select.is_none()))
         {
-            self.mark_input = None;
+            self.inline_input = None;
         }
         self.settle_editor(effects);
         // An editor's lines are picked for the comment being typed alone.
-        let typing = self.mark_input.as_ref().and_then(|input| match input {
-            MarkInput::Comment { pane, .. } => Some(*pane),
+        let typing = self.inline_input.as_ref().and_then(|input| match input {
+            InlineInput::Comment { pane, .. } => Some(*pane),
             _ => None,
         });
         for (_, view) in self.viewers.iter_mut().filter(|(pane, v)| v.types() && Some(**pane) != typing) {
@@ -1338,7 +1339,7 @@ impl Model {
         if self
             .comment_quote
             .as_ref()
-            .is_some_and(|q| !matches!(&self.mark_input, Some(MarkInput::Comment { pane, .. }) if *pane == q.pane))
+            .is_some_and(|q| !matches!(&self.inline_input, Some(InlineInput::Comment { pane, .. }) if *pane == q.pane))
         {
             self.comment_quote = None;
         }
@@ -1406,7 +1407,7 @@ mod tests {
 
     fn write(m: &mut Model, words: &str) {
         m.update(Action::FieldEdit { edit: Edit::Insert(words.into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
     }
 
     /// Another pull request's diff is its own: its comment says the commit, not the checkout's rows.
@@ -1474,9 +1475,9 @@ mod tests {
             }
             assert!(!m.viewer_takes("c"), "none gone to");
             keys(&mut m, &["c"]);
-            assert!(m.mark_input.is_none());
+            assert!(m.inline_input.is_none());
             keys(&mut m, &["]", "c"]);
-            assert!(m.mark_input.is_none() && m.viewer_takes("c"), "`]c` only goes there");
+            assert!(m.inline_input.is_none() && m.viewer_takes("c"), "`]c` only goes there");
             assert!(m.thread_keyed("c"), "the user's alone");
             keys(&mut m, &["]"]);
             assert!(!m.thread_keyed("c"), "`]c` is anyone's");
@@ -1503,9 +1504,9 @@ mod tests {
         keys(&mut m, &["]", "c", "[", "c", "c"]);
         write(&mut m, "whole");
         keys(&mut m, &["]", "c", "c"]);
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         keys(&mut m, &["[", "c", "c"]);
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         let mut rows: Vec<_> = m.viewer_comments(pane).iter().map(|c| (c.rows, c.said.clone())).collect();
         rows.sort();
         let said = |rows, words: &str| (rows, vec![words.to_string()]);
@@ -1578,7 +1579,7 @@ mod tests {
         keys(&mut m, &["]", "n", "c"]);
         m.update(Action::FieldEdit { edit: Edit::SelectAll });
         m.update(Action::FieldEdit { edit: Edit::Cut });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert!(m.viewer_comments(pane).is_empty());
     }
 
@@ -2006,12 +2007,12 @@ mod tests {
             keys(m, &["c"]);
         };
         field(&mut m, [5, 5]);
-        assert!(m.update(Action::DiffCommentNow.sent_by(Origin::Socket)).is_empty() && m.mark_input.is_some());
+        assert!(m.update(Action::DiffCommentNow.sent_by(Origin::Socket)).is_empty() && m.inline_input.is_some());
         let effects = write(&mut m, "why?");
         let text = sent(&effects).unwrap();
         assert!(text.starts_with("Review comments (1):") && text.contains("why?") && !text.contains("later"), "{text}");
         let waits = |m: &Model| m.space_comments().iter().map(|c| c.said.join("|")).collect::<Vec<_>>();
-        assert!(m.mark_input.is_none() && waits(&m) == ["later"]);
+        assert!(m.inline_input.is_none() && waits(&m) == ["later"]);
         // Its follow-up too, alone.
         let id = m.diff_comments.iter().find(|c| c.said == ["why?"]).unwrap().id;
         m.update(Action::Thread { pane, thread: id, act: crate::model::threads::ThreadAct::Reply });
@@ -2023,7 +2024,7 @@ mod tests {
         // Answered with no words: what that thread kept before is not sent.
         m.update(Action::Thread { pane, thread: id, act: crate::model::threads::ThreadAct::Reply });
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("one more".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         m.update(Action::Thread { pane, thread: id, act: crate::model::threads::ThreadAct::Reply });
         m.update(Action::DiffCommentNow);
         assert_eq!(waits(&m), ["later", "why?|and here?|one more"]);
@@ -2038,7 +2039,7 @@ mod tests {
         // With no words, nothing.
         field(&mut m, [12, 12]);
         assert_eq!(sent(&m.update(Action::DiffCommentNow)), None);
-        assert_eq!((m.diff_comments.len(), m.mark_input.is_none()), (3, true));
+        assert_eq!((m.diff_comments.len(), m.inline_input.is_none()), (3, true));
         // No agent: the new-task box, with it alone.
         let (mut m, pane) = diff();
         comment(&mut m, pane, [1, 1], "later");

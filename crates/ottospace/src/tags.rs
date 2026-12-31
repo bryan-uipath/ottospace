@@ -354,17 +354,17 @@ mod tests {
     #[test]
     fn agents_and_skills_are_read_from_the_folders_given() {
         let dir = temp("names");
-        // No folder: the built-in runners, each with its models.
+        // No folder: the built-in runners, each with its models, a family's newest by its name too.
         let models = Models { claude: vec!["claude-opus-5-5".into()], codex: Vec::new(), efforts: Default::default() };
-        assert_eq!(agents(&models, &[]), ["claude", "claude-opus-5-5", "codex"]);
+        assert_eq!(agents(&models, &[]), ["claude", "opus", "claude-opus-5-5", "codex"]);
         let read_dir = |dir: &Path| agents(&models, &ottospace_routines::agents::read(dir));
-        assert_eq!(read_dir(&dir.join("none")), ["claude", "claude-opus-5-5", "codex"]);
+        assert_eq!(read_dir(&dir.join("none")), ["claude", "opus", "claude-opus-5-5", "codex"]);
         std::fs::create_dir_all(dir.join("agents/sub.md")).unwrap();
         for file in ["reviewer.md", "claude.md", "claude-opus-5-5.md", "codex-reviewer.md", "notes.txt", "ana.md"] {
             std::fs::write(dir.join("agents").join(file), "").unwrap();
         }
         let read = read_dir(&dir.join("agents"));
-        assert_eq!(read, ["claude", "claude-opus-5-5", "codex", "ana", "reviewer"]);
+        assert_eq!(read, ["claude", "opus", "claude-opus-5-5", "codex", "ana", "reviewer"]);
 
         // A skill is a folder with a `SKILL.md`, global or the repository's; only its runner's.
         let skill = |root: &str, name: &str| {

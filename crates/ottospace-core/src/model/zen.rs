@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use super::{Action, Effect, Left, Model, Origin, PaneId};
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 
 /// Why a client's zen is refused: it hides the user's other panes and fills their display.
 pub const USERS_ALONE: &str = "only the user starts or ends zen";
@@ -128,14 +128,14 @@ impl Model {
         }
         let drawer = self.drawer_reads() || self.capture.is_some();
         // A name typed on the top row or in the sidebar, which zen hides (Rename Tab).
-        let named = self.mark_input.as_ref().is_some_and(|input| {
+        let named = self.inline_input.as_ref().is_some_and(|input| {
             let in_pane = matches!(
                 input,
-                MarkInput::Address { .. }
-                    | MarkInput::Comment { .. }
-                    | MarkInput::Design { .. }
-                    | MarkInput::Packet { .. }
-                    | MarkInput::Board { .. }
+                InlineInput::Address { .. }
+                    | InlineInput::Comment { .. }
+                    | InlineInput::Design { .. }
+                    | InlineInput::Packet { .. }
+                    | InlineInput::Board { .. }
             );
             !in_pane
         });
@@ -298,7 +298,7 @@ mod tests {
         m.update(Action::Zen);
         let tab = m.tabs[m.active].id;
         m.update(Action::TabEdit { tab: Some(tab) });
-        assert!(m.mark_input.is_some() && zen(&m).is_none());
+        assert!(m.inline_input.is_some() && zen(&m).is_none());
     }
 
     #[test]
