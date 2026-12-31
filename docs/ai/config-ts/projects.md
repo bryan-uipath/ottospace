@@ -1,289 +1,420 @@
-# Projects, rebuilt on `config.ts`
+# Projects as an extension, and tags anyone can contribute
 
-2026-12-31. Proposed; nothing is built. Bryan: "i think the 'projects' pane (with todos, notes, etc) would be another good candidate to bring over".
-What it does today: [reference.md](../../reference.md), "Projects" and "To-dos". What Skills taught: [section.md](section.md).
+2026-12-31. Proposed; nothing is built. The second version: the first kept the notes, their order, Archive and Trash in Rust.
+
+Bryan: "i'd like for the config.ts / extension to handle archive, trash, and the order - the main thing that should be baked in is the 'projects' primitive for
+tagging, and this pane can contribute projects"; "like todos dont need to belong in core at all"; "a project provider could contribute some extra context when
+tagged"; "maybe that could just be generalized further to a tag provider".
+
+What the section does today: [reference.md](../../reference.md), "Projects" and "To-dos". What Skills taught: [section.md](section.md).
 
 ## The answer
 
-1. **The file says what is there; Rust does it.** `config.builtins.ts` gives the headings, what goes under each and what a row says. The reader, the order,
-   writes to notes, Archive, Trash and Undo stay in Rust, which the new-task box, the week's focus and Tasks use with the section closed.
-2. **What a row does is data, not a function**: `{ call: "todos.tick", with: [id, true] }`. A press starts no bun, so a tick shows in the next frame.
-3. **Two kinds of row Taloplex draws by itself**: a folder's files, and a task. They are live, and a folder is read only once unfolded.
-4. **To-dos are built first, dragging last**, all in one section beside today's, which you alone see until it is as good.
+| Taloplex keeps | The extension has (`config.builtins.ts`) |
+|---|---|
+| **Tags**: `#name` on a task, its place in the new-task box, Tasks by project, the week's focus | **Where the names come from**: the notes folder, read by the file |
+| What an agent is told, and that it is marked as data | **What is said** of a tagged project |
+| Rows, keys, folding, fields, menus, drags, drawn | Which rows, their order, pins, priority, due dates |
+| Moving and writing a file safely: never over unsaved text | Archive, Trash, new projects, front matter, to-dos |
 
-## The API
+So Rust knows no notes, no to-dos, no archive. About 5,400 lines go (with their tests); what comes is general.
 
-Added to `Row` and to `section`'s options; what is there today keeps its meaning.
+**To-dos: agreed, none in core.** Two things outside the section use them, and need a way in: Ask ("remind me to …") and an agent's suggestion. See "To-dos".
+
+## 1. A tag provider
+
+```ts
+type Tag = {
+  name: string;                     // what follows the mark: `offline-sync`
+  title?: string;                   // `Offline sync`
+  kind?: string;                    // a word for people and agents: "project", "area", "ticket"
+  folder?: string;                  // where a task with no repository works
+  note?: string;                    // the file an agent is pointed to
+  links?: string[];                 // the first that is a repository in Repos is where a task starts
+  about?: Record<string, string>;   // given to an agent that asks for the projects: { due: "2027-01-15" }
+};
+
+declare function tags(title: string, how: {
+  mark: "#" | "^";
+  list: () => Tag[] | Promise<Tag[]>;                                              // in the order they are offered
+  context?: (tag: Tag, task: { title: string }) => string | null | Promise<string | null>;   // as a task with it starts
+  every?: string;                                                                  // `5m`, for a list from the network; 10 s if left out
+}): void;
+```
+
+**One provider, two marks**, as the marks mean different things to Taloplex:
+
+| | `#` | `^` |
+|---|---|---|
+| Means | what the task is part of | something it points at |
+| A task has | one | up to 20 |
+| Taloplex does with it | groups Tasks, the week's focus, a place to work, counts open tasks | keeps it, and gives its context |
+| A name nobody lists | is a new project, as today | stays in the title |
+| e.g. | the notes' projects, Linear's | Jira tickets, a customer, past conversations |
+
+- **Not `@`, `>`, `$` or `%`**: those choose what runs and where. Nor a mark of its own: a typed `!word` would change its meaning as a file is turned on.
+- Two providers may share a mark. Of two of one name the first has it, as today.
+- **Tickets become useful**: today a `^` is stored and nothing reads it. `context` is what it lacked.
+
+**Context.** Run once, as the task starts, 5 s at most.
+
+- Its text (8,000 characters at most) goes into the first message, fenced and named as data from that provider, never as the person's words: a ticket may quote anyone.
+- The dot that lists what Taloplex added to a message lists it. Late or failed, the task starts without it, and the dot says so.
+- None for a routine's run, a draft or a task on another machine, as today.
+- With no `context`, an agent gets today's one line: where the note is.
+
+**When `list` runs.** At the start, then every 10 s while names show (the box, Tasks, the focus editor, a section that asks), and after a run of its section.
+The last answer is kept in Taloplex's folder: at the next start names are there at once, and if bun fails they stay. As a list runs by itself, one that a save adds waits for a click, as a
+status item does.
+
+Names, titles and folders are never in the state, and a client's line is not offered them, as today.
+
+## 2. What a section's rows need
 
 ```ts
 type Row = {
-  title: string; key?: string; hover?: string; detail?: string; tone?: "dim" | "error"; runners?: string[]; folded?: boolean;
-  icon?: "link" | "web" | "folder" | { emoji: string } | { file: string };   // file: the icon of that name's kind
-  open?: string;               // a file; new: an https page, or a folder (a terminal there; one in Repos: its workspace)
-  press?: Act;                 // a click or ↵, where `open` does not say it
-  check?: boolean;             // a box before the title; true: struck through. A press flips it at once
-  facts?: Fact[];              // at the row's end, three at most; `detail` is one with no tone
-  actions?: Action[];          // those with an icon show on hover, two at most; all are in its ⋯ and right click
-  drag?: Drag;                 // the last step: "Dragging"
-  rows?: (Row | Files | TaskRow)[];
+  title: string; key?: string; hover?: string; detail?: string; tone?: "dim" | "error"; runners?: string[]; folded?: boolean;   // as today
+  icon?: "link" | "web" | "folder" | "robot" | { emoji: string } | { file: string };   // file: the icon of that name's kind
+  open?: string;              // a file; new: a page, or a folder (a terminal; one in Repos: its workspace)
+  edit?: boolean;             // with `open`: to write on, saving itself, as an idea's page
+  press?: Act;                // a click or ↵, where `open` does not say it
+  check?: boolean;            // a box before the title; a press flips it at once
+  facts?: Fact[];             // at the row's end, three at most
+  actions?: Action[];         // two with an icon show on hover; all are in its ⋯ and right click
+  place?: string;             // rows of one `place` can be dragged among each other
+  rows?: Item[] | "later";    // later: it unfolds, and `rows` is run again with its key in `unfolded`
+  count?: number;             // a heading's, if not how many rows it has
 };
+type Item = Row | { task: number };   // a task, drawn by Taloplex: its title, its state now, a click goes to it
 type Fact = { text?: string; icon?: "pin"; tone?: "warning" | "needs_you" | "error" };
-
-type Files = { files: string };    // a folder's entries, in place: read once on show, unfolding in turn
-type TaskRow = { task: number };   // a task, as Tasks has it: its title, its state now, a click goes to it
-
+type Act =
+  | { run: string; with?: Json[] }                                       // a function in the section's `run`
+  | { call: "tasks.new"; with: [{ project: string }] }                   // the new-task box, filled in: it starts nothing
+  | { call: "settings.pickFolder"; with: [key: "notes_dir"] };
 type Action = { title: string; icon?: "plus" | "file" } & (
-  | { press: Act }
-  | { input: { hint: string; text?: string; again?: boolean }; then: Typed }   // a line typed in the row first; again: then the next one
-  | { choices: Action[] }                                                      // a menu of its own: Priority…
+  | { press: Act; asks?: { title: string; detail?: string; yes: string } }                 // a question first, ⌘↵
+  | { press: Act; input: { hint: string; text?: string; again?: boolean } }                // a line typed in the row first; again: then another
+  | { choices: Action[] }
 );
-
-type SectionOptions = {
+declare function section(title: string, how: {
   icon: "book" | "clock" | "folder" | "list" | "robot" | "web";
-  rows: () => Promise<(Row | Files | TaskRow)[]>;
+  rows: (now: { unfolded: string[]; opened: boolean }) => Item[] | Promise<Item[]>;
   empty?: string;
-  actions?: Action[];                                                  // its header's +; rows too, while it is empty
-  run?: Record<string, (key: string, typed?: string) => unknown>;      // functions of your own, for `{ run: name }`
-  preview?: boolean;                                                   // a built-in shown only with `config_ts` on
-};
+  actions?: Action[];                                   // its header's +; rows too, while it is empty
+  run?: Record<string, (...given: any[]) => unknown>;   // given `with`, then what Taloplex adds: below
+  preview?: boolean;                                    // a built-in shown only with `config_ts` on
+}): void;
+// `opened`: the first read since the section opened; what was kept to undo a click can go.
 ```
 
-An act is a call of the API by its name, or a function of the section's `run`. Both are checked against the call's own type:
+| A press on | Adds, after `with` |
+|---|---|
+| a box | whether it is now ticked |
+| an `input` | the line typed |
+| a drag's end (`run.placed`) | the row's key, and the key it is now before, or null |
+
+- **What is seen comes first, the work after.** A box flips and a dragged row moves in that frame; then `run`. A run took 53 ms at the median, 104 at most ([marks.md](marks.md)).
+  It fails: the row goes back, and a notice says why. An `input` keeps the field and the words.
+- **One at a time, in order**, for a section. Two quick clicks on a box are two runs, each told its own state.
+- 2,000 rows stay the most: what is folded is `later`, so 500 projects are 500 rows.
+- **Read again at once** after a run, and when what it asked Taloplex for changes, at most once a second: Bryan's rule for city layers.
+- A row's fold goes by its own `key` where it has one, so a project that moves from Quiet to Active stays open.
+- `run` acts as a script does (`Origin::Script`), with the person's press behind it. A client's click does nothing, as today.
+
+## 3. Files, safely
+
+The file can use bun's own calls. These know what bun cannot: what you have open and not saved.
 
 ```ts
-type Acts = {
-  "open.file": [path: string];
-  "tasks.new": [how: { project: string }];                    // the new-task box, filled in: it starts nothing
-  "todos.tick": [todo: string, done: boolean];
-  "todos.add": [words: string];
-  "projects.new": [kind: "project" | "area", title: string];
-  "projects.set": [path: string, key: "icon" | "due" | "priority" | "link", value: string];   // "": taken out
-  "projects.place": [path: string, before: string | null];
-  "projects.unpin": [path: string];
-  "projects.promote": [idea: string];
-  "ideas.new": [];
-  "notes.archive": [path: string];                            // with Undo, as today
-  "notes.trash": [path: string];                              // asks first, always
-  "notes.pick": [];                                           // Change notes folder…
+declare const files: {
+  /** Fails if its text is no longer `was` (null: it must not exist), or it has unsaved text. Never half written. */
+  write(path: string, text: string, how: { was: string | null }): Promise<void>;
+  /** Never over one there; makes the folder. Not with unsaved text in it. Panes that show it follow. */
+  move(from: string, to: string): Promise<void>;
+  trash(path: string): Promise<void>;
 };
-type Call<A> = { [K in keyof A]: { call: K; with: Readonly<A[K]> } }[keyof A];
-type Act = Call<Acts> | { run: string };
-type Typed = Call<{ [K in keyof Acts as Acts[K] extends [...any[], string] ? K : never]: Acts[K] extends [...infer First, string] ? First : never }>
-  | { run: string };                                          // what was typed is the last argument
-type Drag = { call: "projects.place"; with: [path: string] };
-
-type Todo = { id: string; words: string; done: boolean; under: string | null };
-type Project = {
-  kind: "project" | "area" | "resource" | "idea";
-  path: string; title: string; note: string | null; folder: boolean;
-  active: boolean; pinned: boolean; used: number;             // ms
-  icon: string | null; priority: 1 | 2 | 3 | null; due: string | null;   // 2027-01-15
-  links: { title: string; text: string; kind: "web" | "folder" | "file"; open: string | null }[];   // null: nothing is there
-  tasks: { id: number; needsYou: boolean }[];                 // open ones, what needs you first
-  unread: string[];                                           // front matter that could not be read
+declare const projects: {
+  /** Each `#` name there is, listed or only on a task, with its open tasks, what needs you first. */
+  list(): Promise<(Tag & { focused: boolean; tasks: { id: number; needsYou: boolean; running: boolean }[] })[]>;
 };
-declare const todos: { list(): Promise<{ note: string | null; todos: Todo[] }> };
-declare const projects: { list(): Promise<Project[]> };       // in Taloplex's order
+declare const settings: { get(key: "notes_dir" | "todo_note"): Promise<string | null> };
+declare function notice(text: string, how?: { undo?: Act }): Promise<void>;
 ```
 
-- **A function is found again by name.** `rows` answers in JSON, so a function in a row is lost. `run` is beside `rows`, as a status item's `run` is beside
-  its `item`; it gets the row's `key`. It runs as a command does: your press, 60 s, a failure said.
-- **After any act the section is read again at once**, not 10 s later.
-- **A box flips as it is pressed**, before the note is written. It stays so until a read begun after the write answers. Not written: it flips back, and says why, as today.
-- A heading's count leaves out what is ticked.
-- **An act that fails while typing keeps the field and the words.**
-- `todos.list` gives the open ones and those ticked since the section opened: today's rule, kept by Rust.
-
-## When it is read
-
-As every section, and also **when what it asked Taloplex for has changed**, at most once a second while it is open: Bryan's rule for city layers. A run's calls
-are noted, so nothing is declared. A section that asked for `projects.list` or `todos.list` keeps Rust's reader of the notes going, as the open section does today.
-
-Due and age are words the file makes, so they are as old as the last read: 10 s at most.
-
-**The limit.** 2,000 rows is too few: five kinds at 500 are 2,500, before links. It goes to 5,000, measured in step 1. Files and tasks do not count: Taloplex adds them.
-(Bryan's notes have 124 entries.)
+`files` and `notice` answer only in what you pressed. An agent at work on a project stops its Archive: the file sees `running` and refuses.
 
 ## Projects on it
 
-Type-checked against the above; about 80 lines in place of some 600 of Rust drawing.
+Checked against the types above, and run on a made-up notes folder. Left out here: links, setting an icon, a priority or a date, Promote, new areas.
 
 ```ts
+const HOME = process.env.OTTOSPACE_HOME!;
+const PINS = `${HOME}/projects.json`;                         // the file there is today: your pins stay
 const DAY = 86_400_000;
-function due(date: string, now = new Date()): Fact & { near: boolean } {
-  const day = new Date(`${date}T00:00`);
+const read = (path: string) => (existsSync(path) && lstatSync(path).isFile() ? readFileSync(path, "utf8") : null);
+const pins = (): string[] => JSON.parse(read(PINS) ?? "{}").placed ?? [];
+const notes = async () => (await settings.get("notes_dir"))!;
+
+type Entry = { path: string; name: string; folder: boolean; note: string | null; title: string; changed: number; front: Record<string, string> };
+
+/** What is in one of the notes' folders: each folder, and each `.md` alone. */
+function entries(dir: string): Entry[] {
+  if (!existsSync(dir)) return [];
+  const found = readdirSync(dir, { withFileTypes: true }).filter((e) => !e.name.startsWith(".") && (e.isDirectory() || (e.isFile() && e.name.endsWith(".md"))));
+  return found.slice(0, 500).map((e): Entry => {
+    const path = `${dir}/${e.name}`;
+    const note = e.isFile() ? path : (["README.md", "index.md"].map((name) => `${path}/${name}`).find(existsSync) ?? null);
+    const text = (note && read(note)) || "";
+    const [, head = ""] = /^---\n([\s\S]*?)\n---/.exec(text) ?? [];
+    const front = Object.fromEntries([...head.matchAll(/^(\w+):[ \t]*([^#\n]*?)[ \t]*(?:#.*)?$/gm)].map(([, key, value]) => [key, value]));
+    const name = e.name.replace(/\.md$/, "");
+    return { path, name, folder: e.isDirectory(), note, title: /^#{1,6} (.+)$/m.exec(text)?.[1] ?? name, changed: statSync(note ?? path).mtimeMs, front };
+  });
+}
+
+/** Pinned first, as you placed them; then priority, due date, title. */
+function ordered(all: Entry[]): Entry[] {
+  const placed = pins();
+  const rank = ({ path, front, title }: Entry) => [placed.includes(path) ? placed.indexOf(path) : 1e6, Number(front.priority) || 9, front.due || "9999", title.toLowerCase()] as const;
+  const less = (a: readonly (string | number)[], b: readonly (string | number)[]) => { const at = a.findIndex((value, i) => value !== b[i]); return at < 0 ? 0 : a[at] < b[at] ? -1 : 1; };
+  return [...all].sort((a, b) => less(rank(a), rank(b)));
+}
+
+tags("Projects", {
+  mark: "#",
+  list: async () => {
+    const dir = await notes();
+    const of = (kind: string, folder: string) => ordered(entries(`${dir}/${folder}`)).map(({ name, title, path, folder, note, front }): Tag => ({
+      name, title, kind, folder: folder ? path : dir, note: note ?? undefined,
+      about: Object.fromEntries(Object.entries(front).filter(([key]) => key === "priority" || key === "due")),
+    }));
+    return [...of("project", "projects"), ...of("area", "areas")];
+  },
+});
+
+function due(date: string): Fact & { near: boolean } {
+  const [day, now] = [new Date(`${date}T00:00`), new Date()];
   const left = Math.round((day.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / DAY);
   if (left < 0) return { text: `${-left}d late`, tone: "error", near: true };
   if (left < 7) return { text: left ? `due ${day.toLocaleDateString("en", { weekday: "short" })}` : "due today", tone: "needs_you", near: true };
-  const year = day.getFullYear() === now.getFullYear();
-  return { text: day.toLocaleDateString("en-GB", year ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" }), near: false };
-}
-const age = (at: number) => {
-  const minutes = Math.floor((Date.now() - at) / 60_000);
-  return minutes < 1 ? "now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
-};
-
-const away = (path: string): Action[] => [
-  { title: "Archive", press: { call: "notes.archive", with: [path] } },
-  { title: "Delete…", press: { call: "notes.trash", with: [path] } },
-];
-const typed = (path: string, key: "icon" | "due" | "link", title: string, hint: string, text?: string): Action =>
-  ({ title, input: { hint, text }, then: { call: "projects.set", with: [path, key] } });
-
-function facts(p: Project): Fact[] {
-  const [waiting, date] = [p.tasks.filter((task) => task.needsYou).length, p.due ? due(p.due) : null];
-  const near = date?.near ? date : null;
-  const last: Fact | null =
-    waiting ? { text: `${waiting} need${waiting === 1 ? "s" : ""} you`, tone: "needs_you" }
-    : near ? null
-    : p.tasks.length ? { text: `${p.tasks.length} open` }
-    : (date ?? { text: age(p.used) });
-  const priority: Fact | null = p.priority && !(waiting && near) ? { text: `P${p.priority}` } : null;
-  return [p.pinned ? { icon: "pin" } satisfies Fact : null, priority, near, last].filter((fact) => fact !== null);
+  return { text: day.toLocaleDateString("en-GB", day.getFullYear() === now.getFullYear() ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" }), near: false };
 }
 
-function row(p: Project): Row {
-  const base: Row = {
-    title: p.title, key: p.path, facts: facts(p),
-    hover: [p.priority && `priority ${p.priority}`, p.pinned && "pinned", p.due && `due ${p.due}`, p.unread.length && `cannot read ${p.unread.join(", ")}`, p.path].filter(Boolean).join("\n"),
-    icon: p.icon ? { emoji: p.icon } : p.folder ? "folder" : { file: p.path },
-  };
-  if (p.kind === "idea") return { ...base, open: p.path, actions: [{ title: "Promote to project…", press: { call: "projects.promote", with: [p.path] } }, ...away(p.path)] };
-  const own = p.kind !== "resource";
-  const actions: Action[] = !own ? away(p.path) : [
-    { title: "New task in it", icon: "plus", press: { call: "tasks.new", with: [{ project: p.path }] } },
-    typed(p.path, "icon", "Icon…", "An emoji", p.icon ?? ""),
-    { title: "Priority…", choices: ["1", "2", "3", ""].map((level) => ({ title: level ? `P${level}` : "None", press: { call: "projects.set", with: [p.path, "priority", level] } })) },
-    typed(p.path, "due", "Due…", "2027-01-15, fri, tomorrow", p.due ?? ""),
-    typed(p.path, "link", "Add link…", "A folder, a file or a page"),
-    ...(p.pinned ? [{ title: "Unpin", press: { call: "projects.unpin", with: [p.path] } } as const] : []),
-    ...away(p.path),
-  ];
-  const drag: Drag | undefined = own ? { call: "projects.place", with: [p.path] } : undefined;
-  if (!p.folder && !p.tasks.length && !p.links.length) return { ...base, open: p.path, actions, drag };
-  const links = p.links.map((link): Row => ({ title: link.title, hover: link.text, icon: link.kind === "file" ? { file: link.text } : link.kind, ...(link.open ? { open: link.open } : { tone: "dim" }) }));
-  const inside: Row | Files = p.folder ? { files: p.path } : { title: p.title, open: p.path };
-  return { ...base, actions, drag, folded: true, rows: [...links, inside, ...p.tasks.map(({ id }) => ({ task: id }))] };
+/** The to-do note: today's, by `todo_note`. */
+async function todoNote(): Promise<string> {
+  const now = new Date();
+  const thursday = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
+  const week = Math.ceil(((thursday.getTime() - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / DAY + 1) / 7);
+  const pattern = (await settings.get("todo_note")) ?? "todo.md";
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const year = pattern.includes("{week}") ? thursday.getUTCFullYear() : now.getFullYear();
+  return `${await notes()}/${pattern.replace("{year}", `${year}`).replace("{week}", String(week).padStart(2, "0")).replace("{date}", date)}`;
 }
 
-const newTodo: Action = { title: "New to-do", icon: "plus", input: { hint: "To do", again: true }, then: { call: "todos.add", with: [] } };
+type Todo = { line: number; words: string; done: boolean; under: string; key: string };
+function todosIn(text: string): Todo[] {
+  let [under, code] = ["", false];
+  const seen = new Map<string, number>();
+  return text.split("\n").flatMap((line, at) => {
+    if (/^\s*(`{3}|~{3})/.test(line)) code = !code;
+    const head = !code && /^#{1,6} (.+)$/.exec(line);
+    if (head) under = /^to-?\s?dos?$/i.test(head[1].trim()) ? "" : head[1].trim();
+    const box = !code && /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\]\s+(.+)$/.exec(line);
+    if (!box) return [];
+    const same = `${under}\n${box[2]}`;
+    seen.set(same, (seen.get(same) ?? 0) + 1);
+    return [{ line: at, words: box[2].trim(), done: box[1] !== " ", under, key: `${same}\n${seen.get(same)}` }];
+  });
+}
+
+const newTodo: Action = { title: "New to-do", icon: "plus", press: { run: "todo" }, input: { hint: "To do", again: true } };
 
 section("Projects", {
   icon: "folder",
   preview: true,
   empty: "A project keeps a note and its tasks together. An area is one with no end.",
   actions: [
-    { title: "New project", input: { hint: "Project name" }, then: { call: "projects.new", with: ["project"] } },
-    { title: "New area", input: { hint: "Area name" }, then: { call: "projects.new", with: ["area"] } },
-    { title: "New idea", press: { call: "ideas.new", with: [] } },
+    { title: "New project", press: { run: "create", with: ["projects"] }, input: { hint: "Project name" } },
     newTodo,
-    { title: "Change notes folder…", press: { call: "notes.pick", with: [] } },
+    { title: "Change notes folder…", press: { call: "settings.pickFolder", with: ["notes_dir"] } },
   ],
-  rows: async () => {
-    const [{ note, todos: items }, all] = [await todos.list(), await projects.list()];
-    const box = (todo: Todo): Row => ({ title: todo.words, key: todo.id, check: todo.done, press: { call: "todos.tick", with: [todo.id, !todo.done] } });
-    const under = [...new Set(items.map((todo) => todo.under))].filter((head) => head !== null);
-    const list: Row = {
-      title: "To do",
-      actions: [...(note ? [{ title: "Open its note", icon: "file", press: { call: "open.file", with: [note] } } as const] : []), newTodo],
-      rows: [
-        ...items.filter((todo) => !todo.under).map(box),
-        ...under.map((head) => ({ title: head, folded: /backlog|someday|done/i.test(head), rows: items.filter((todo) => todo.under === head).map(box) })),
-      ],
+  rows: async ({ unfolded, opened }) => {
+    if (opened) await store.set("ticked", []);
+    const [dir, known, note] = [await notes(), await projects.list(), await todoNote()];
+    const ticked = ((await store.get("ticked")) ?? []) as string[];
+    const away = ({ path, title }: { path: string; title: string }, open = 0): Action[] => [
+      { title: "Archive", press: { run: "archive", with: [path] } },
+      { title: "Delete…", press: { run: "trash", with: [path] }, asks: { title: `Delete ${title}?`, detail: open ? `${open} open tasks keep its name.` : undefined, yes: "Move to Trash" } },
+    ];
+    // A folder's files, read only once it is unfolded; so are the folders in it.
+    const inside = (folder: string): Row[] => readdirSync(folder, { withFileTypes: true }).filter((e) => !e.name.startsWith(".") && (e.isFile() || e.isDirectory())).slice(0, 500)
+      .sort((a, b) => Number(b.name === "README.md") - Number(a.name === "README.md") || Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name, "en", { numeric: true }))
+      .map((e): Row => {
+        const path = `${folder}/${e.name}`;
+        const base: Row = { title: e.name, key: path, actions: away({ path, title: e.name }) };
+        if (!e.isDirectory()) return { ...base, icon: { file: e.name }, open: path };
+        return { ...base, icon: e.name === "ai" ? "robot" : "folder", folded: true, rows: unfolded.includes(path) ? inside(path) : "later" };
+      });
+    const tasksOf = (p: Entry) => known.find(({ name }) => name.toLowerCase() === p.name.toLowerCase());
+    const row = (p: Entry): Row => {
+      const [tasks, date] = [tasksOf(p)?.tasks ?? [], p.front.due ? due(p.front.due) : null];
+      const waiting = tasks.filter((task) => task.needsYou).length;
+      const last: Fact | null =
+        waiting ? { text: `${waiting} need${waiting === 1 ? "s" : ""} you`, tone: "needs_you" }
+        : date?.near ? null
+        : tasks.length ? { text: `${tasks.length} open` }
+        : (date ?? { text: `${Math.floor((Date.now() - p.changed) / DAY)}d` });
+      const pinned = pins().includes(p.path);
+      return {
+        title: p.title, key: p.path, hover: p.path, place: "projects",
+        icon: p.front.icon ? { emoji: p.front.icon } : p.folder ? "folder" : { file: p.path },
+        facts: [pinned && { icon: "pin" as const }, p.front.priority && !(waiting && date?.near) && { text: `P${p.front.priority}` }, date?.near && date, last].filter((fact) => !!fact),
+        actions: [
+          { title: "New task in it", icon: "plus", press: { call: "tasks.new", with: [{ project: p.name }] } },
+          ...(pinned ? [{ title: "Unpin", press: { run: "unpin", with: [p.path] } }] : []),
+          ...away(p, tasks.length),
+        ],
+        ...(p.folder || tasks.length
+          ? { folded: true, rows: unfolded.includes(p.path) ? [...(p.folder ? inside(p.path) : [{ title: p.name, open: p.path }]), ...tasks.map(({ id }) => ({ task: id }))] : "later" }
+          : { open: p.path }),
+      };
     };
-    const group = (title: string, of: Project[], folded = false): Row => ({ title, folded, rows: of.map(row) });
-    const kind = (kind: Project["kind"]) => all.filter((p) => p.kind === kind);
+    const active = (p: Entry) => pins().includes(p.path) || !!p.front.priority || !!p.front.due || Date.now() - p.changed < 30 * DAY || !!tasksOf(p)?.focused || !!tasksOf(p)?.tasks.length;
+    const box = (todo: Todo): Row => ({ title: todo.words, key: todo.key, hover: todo.words, check: todo.done, press: { run: "tick", with: [todo.key] } });
+    const open = todosIn(read(note) ?? "").filter((todo) => !todo.done || ticked.includes(todo.key));
+    const heads = [...new Set(open.map(({ under }) => under))].filter(Boolean);
+    const all = ordered(entries(`${dir}/projects`));
+    const group = (title: string, rows: Item[], more: Partial<Row> = {}): Row => ({ title, rows, count: rows.length, ...more });
     return [
-      list,
-      group("Active", kind("project").filter((p) => p.active)),
-      group("Quiet", kind("project").filter((p) => !p.active), true),
-      group("Areas", kind("area")),
-      group("Resources", kind("resource"), true),
-      group("Ideas", kind("idea")),
+      group("To do", [
+        ...open.filter(({ under }) => !under).map(box),
+        ...heads.map((head) => group(head, open.filter(({ under }) => under === head).map(box), { folded: /backlog|someday|done/i.test(head) })),
+      ], { count: open.filter(({ done }) => !done).length, actions: [{ title: "Open its note", icon: "file", press: { run: "openNote" } }, newTodo] }),
+      group("Active", all.filter(active).map(row)),
+      group("Quiet", all.filter((p) => !active(p)).map(row), { folded: true }),
+      group("Areas", ordered(entries(`${dir}/areas`)).map(row)),
+      group("Resources", inside(`${dir}/resources`), { folded: true }),
     ].filter(({ rows }) => rows?.length);
   },
+  run: {
+    // The note as it is now: its line may have moved since it was drawn.
+    tick: async (key: string, done: boolean) => {
+      const note = await todoNote();
+      const was = read(note) ?? "";
+      const todo = todosIn(was).find((todo) => todo.key === key);
+      if (!todo) throw new Error("that line of your to-do note has changed");
+      const lines = was.split("\n");
+      lines[todo.line] = lines[todo.line].replace(/\[[ xX]\]/, done ? "[x]" : "[ ]");
+      await files.write(note, lines.join("\n"), { was });
+      await store.set("ticked", [...(((await store.get("ticked")) ?? []) as string[]), key].slice(-500));
+    },
+    todo: async (words: string) => {
+      const note = await todoNote();
+      const was = read(note);
+      const lines = (was ?? "").split("\n");
+      const head = lines.findIndex((line) => /^#{1,6} to-?\s?dos?\s*$/i.test(line));
+      if (head < 0) return files.write(note, `${was ? `${was.trimEnd()}\n\n` : ""}## To do\n\n- [ ] ${words}\n`, { was });
+      const next = lines.findIndex((line, at) => at > head && /^#{1,6} /.test(line));
+      let end = next < 0 ? lines.length : next;
+      while (end > head + 1 && !lines[end - 1].trim()) end--;
+      lines.splice(end, 0, ...(end === head + 1 ? [""] : []), `- [ ] ${words}`);
+      await files.write(note, lines.join("\n"), { was });
+    },
+    openNote: async () => open.file(await todoNote()),
+    create: async (kind: "projects" | "areas", title: string) => {
+      const name = title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+      if (!/^\p{L}/u.test(name)) throw new Error("Start the name with a letter: tasks use it as a tag");
+      if ((await projects.list()).some((p) => p.name.toLowerCase() === name && p.kind)) throw new Error("There is a project or area of that name");
+      const note = `${await notes()}/${kind}/${name}/README.md`;
+      await files.write(note, `# ${title}\n\n`, { was: null });
+      await open.file(note, { edit: true });
+    },
+    archive: async (path: string) => {
+      if ((await projects.list()).some((p) => p.folder && `${p.folder}/`.startsWith(`${path}/`) && p.tasks.some((task) => task.running))) throw new Error("An agent works on it: stop it first");
+      const to = path.replace(await notes(), `${await notes()}/archives`);
+      const [, stem, end] = /^(.*?)(\.[^./]+)?$/.exec(to)!;
+      const free = ["", ...Array.from({ length: 98 }, (_, n) => `-${n + 2}`)].map((n) => `${stem}${n}${end ?? ""}`).find((at) => !existsSync(at))!;
+      await files.move(path, free);
+      await notice("Archived", { undo: { run: "move", with: [free, path] } });
+    },
+    move: (from: string, to: string) => files.move(from, to),
+    trash: (path: string) => files.trash(path),
+    unpin: (path: string) => place(pins().filter((pin) => pin !== path)),
+    placed: async (path: string, before: string | null) => {
+      const rest = pins().filter((pin) => pin !== path);
+      const at = before ? rest.indexOf(before) : -1;
+      await place(at < 0 ? [...rest, path] : rest.toSpliced(at, 0, path));
+    },
+  },
 });
+
+async function place(placed: string[]): Promise<void> {
+  const was = read(PINS);
+  await files.write(PINS, JSON.stringify({ version: 1, used: [], ...JSON.parse(was ?? "{}"), placed }), { was });
+}
 ```
 
-## A second use: a section of a person's own
-
-Pull requests that wait for you: a box that hides one, a page on a click, a field, functions of its own. It uses each new piece but files, tasks and dragging.
+## A second provider: tickets
 
 ```ts
-type Pull = { url: string; title: string; number: number; isDraft: boolean };
+type Issue = { key: string; summary: string; status: string; text: string };
+const jira = async (jql: string): Promise<Issue[]> => JSON.parse((await shell.cmd(`my-jira search --json ${JSON.stringify(jql)}`)).out);
 
-section("Reviews", {
-  icon: "web",
-  rows: async () => {
-    const found: Pull[] = JSON.parse((await shell.cmd("gh search prs --review-requested=@me --state=open --json url,title,number,isDraft")).out);
-    const seen = ((await store.get("seen")) ?? {}) as Record<string, string>;
-    return found.map((pull): Row => ({
-      title: pull.title, key: pull.url, open: pull.url, icon: "web",
-      facts: [{ text: `#${pull.number}` }, ...(pull.isDraft ? [{ text: "draft", tone: "warning" } as const] : [])],
-      hover: seen[pull.url],
-      actions: [{ title: "Note…", icon: "file", input: { hint: "What to look at", text: seen[pull.url] }, then: { run: "note" } }],
-    }));
-  },
-  run: {
-    note: async (url, typed = "") => store.set("seen", { ...(((await store.get("seen")) ?? {}) as Record<string, string>), [url]: typed }),
+tags("Tickets", {
+  mark: "^",
+  every: "5m",
+  list: async () => (await jira("assignee = currentUser() AND statusCategory != Done")).map(({ key, summary }) => ({ name: key, title: summary, kind: "ticket" })),
+  context: async ({ name }) => {
+    const [ticket] = await jira(`key = ${name}`);
+    return ticket ? `${ticket.key}: ${ticket.summary} (${ticket.status})\n\n${ticket.text}` : null;
   },
 });
 ```
 
-**And Marks** ([marks.md](marks.md)), if it comes back: rename is an `input`, remove an action, both by `run`; going to one is `press: { call: "place.go", with: [id] }`.
-So `go`, `actions` and `input` of `taloplex-api.md`'s "Sketched" are these; `place`, `notice` and a bound key are still to do.
+`fix the export ^MST-1234 >canvas-app` then starts an agent that has read the ticket. It is the `reference(name, { find, read })` that [marks.md](marks.md) speaks of, under one name.
 
-## Dragging
+## To-dos
 
-**Recommended: for Projects alone.** `drag` takes one call, `projects.place`; the core has the rule of where a row may land (pinned first, areas among areas), and
-the drag there is today. A general one needs each section to say where rows may land, and to answer in the time of a drop; nothing else asks for it.
-Marks moved rows by a key, which an action can do.
+None in Rust: the note's format, today's note, ticking and adding are the 40 lines above. What reaches them from outside:
 
-## Who may
-
-| | |
-|---|---|
-| A row's `press`, an action, a typed line, a drag | The person's own press alone. A client's does nothing, as today |
-| `projects.list`, `todos.list` in `rows` or a command | `config.ts`: it runs as you, and can read those files already |
-| The same, for an app | Not yet: once allowed, as they are your titles and words |
-| An agent | As today: `projects`, and `todos` only with `agents_todos`. `config.ts` gives it no way round: an agent may write the file, but only you turn it on |
-| `notes.trash` | Always asks, whoever's section it is in |
-
-- Titles, paths, words and an act's arguments are never in the state or a bug report. The state has each line's kind, what its press is called, `check`, and where it is drawn.
-- An act goes through the same `Action` as today's click, with today's refusals: unsaved text, a line that changed, a running task.
-
-## Shared with other work
-
-| Piece | Who | |
-|---|---|---|
-| `open` that takes an `https` page | #1989 (status items) | The same word and check; rows use it once it lands |
-| Acts with `run` | #1979, step 5 | This is the first of it. `{ call }` or `{ run }` should be what a status item takes too |
-| `actions` of a city layer: `{ title: function }` | #1981 and what follows | The same word, another shape. A layer's could take a list of `Action` as well, later |
-| Read again as an answer changes | the layers' plan, for Tour | Whichever needs it first builds it for both |
-| `tasks.list` | #1979, step 4 | Not needed here: `projects.list` has each one's open tasks, by id |
-| What Runs… | #2005 | `run` functions are listed there |
+- **Ask** ("remind me to …") writes one today. A command may say it hears that: `command("New to-do", add, { hears: "reminder" })`. Ask still finds the words; the command
+  gets them. Without one, Ask offers a task.
+- **Agents** read open ones and suggest one, with `agents_todos` (off unless turned on; Bryan has it off). Recommended: it goes. An agent can propose a task, and a general
+  "an agent suggests a command" can bring it back for every command, not to-dos alone.
+- **⌘I and ideas** stay in Rust for now, though the section can list them: what you type right after ⌘I must land on the page, and a run of bun is too late for the first keys.
 
 ## Steps
 
-Each is a pull request that ships alone. The new section is titled "Projects (config.ts)" and has `preview`, so it shows only with `config_ts` on, until step 7.
+Each is a pull request that ships alone. Until step 7 the new section is "Projects (config.ts)", with `preview`, and today's stays.
 
-1. **To-dos, shown**: `todos.list`, `check`, `facts`, `preview`, read again on a change. → core tests; a picture beside today's; time from a change to its row.
-2. **Ticked and added**: `press`, `actions`, `input`, `run`; `todos.tick`, `todos.add`. → e2e: a tick is drawn in the next frame, with bun held back; one that cannot be
-   written flips back; a client's click does nothing.
-3. **Projects, shown**: `projects.list`, `Files`, `TaskRow`, icons, folder and page links, 5,000 rows. → e2e; first rows and a full list timed against today's.
-4. **What a project's row does**: the other calls, ⋯ and right click, `choices`.
-5. **Adding**: the header's +, the empty section, and New Project and New To-Do in ⌘P.
-6. **Dragging.**
-7. **Today's drawing goes**, once each line of the reference holds, in pictures side by side, and Bryan says yes. `projects_bar`, its e2e tests and `scripts/shots/projects*` move with it.
+1. **`tags` for `#`, `list` alone**, beside today's reader. → core tests: the box, Tasks, focus and what agents are told are the same from either; names there at a start with no bun.
+2. **`context`, and `^`**. → an e2e test: a made-up ticket's text is in the first message, fenced; one that hangs starts the task 5 s later without it, and says so.
+3. **Rows that show**: `check`, `facts`, icons, `later`, a task's row, `projects.list`. → pictures beside today's; an unfold timed.
+4. **Rows that act**: `press`, `run`, `actions`, `input`, `asks`, `files`, `notice` with Undo. To-dos whole, then new projects, Archive, Trash. → e2e with bun held back: a tick is drawn in the next frame;
+   a file with unsaved text is not moved.
+5. **Dragging** by `place`.
+6. **The rest of today's rows**: links, Icon…, Priority…, Due…, Promote; `hears` for Ask.
+7. **Rust's goes**, once each line of the reference holds, in pictures side by side, and Bryan says yes.
 
-What is not the same after step 7, unless Bryan says otherwise:
+A file of its own for it (`builtins/projects.ts`) comes with step 3: `config.builtins.ts` is one file today, and this is as long as all of it.
 
-- The empty section also offers New area and Change notes folder… by those names (today: four rows, "Jot an idea", "Use my notes folder…").
-- If bun does not run, the last rows stay up with a red line over them; at a first start there are none. Notes, tasks and the new-task box go on.
-- A change on disk shows up to a bun run later (about 60 ms) than today.
+## What is not as today
+
+- An unfolded folder shows after a run of bun, some 50 to 100 ms, not in the next frame.
+- A row's age is its last change; opening one here no longer counts.
+- A row dropped below the pinned ones becomes the last pinned one after the read, not under the pointer.
+- If bun does not run, names, tags and the last rows stay; nothing can be ticked, added or archived until it does.
+- A tick, once pressed, is written some 50 to 100 ms later. A quit waits for it.
+
+## Shared with other work
+
+- **#1981 and what follows (city layers)** has `actions: { title: function }`. The same word, another shape: agree before either is on `main`.
+- **#1979, step 5 (acts)**: `{ run, with }` is the first of it, and what a status item (#1989) should take too. Its `tasks.list` is not needed here.
+- **#1989's rule**, that what a save adds and runs by itself waits for a click, is what `tags` needs.
 
 ## Questions for Bryan
 
-1. **This API?** Mostly: acts as data with a name, and the two kinds of row Taloplex draws.
-2. **To-dos first, inside the new section?** Recommended. They need a box, a field and headings, and prove the tick. Not as a section of their own: that would change today's rail.
-3. **Dragging for Projects alone?** Recommended, as above. The other choice is Pin and Unpin in the menu, with no drag.
+1. **`#` and `^` alone, by one `tags` call?** Recommended.
+2. **May a provider's text go into the first message?** Today only the note's path does, never its words. Recommended: yes, fenced as data. The notes' own provider keeps to the path.
+3. **Does the agents' `todos` tool go?** Recommended, as above.
