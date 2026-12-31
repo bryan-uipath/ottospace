@@ -29895,6 +29895,65 @@ fn stray_taken_over(exec: bool) {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Bug: "enter does nothing and no resume": a task's session, its record left by a process that is
+/// gone and whose pid is root's now (launchd's here), is not "another terminal's". ↵ on the empty
+/// box goes on with it, and the message queued before the restart is sent.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_empty_enter_resumes_a_restored_task_and_sends_its_queue() {
+    let root = support::temp(&format!("ottospace-e2e-queue-resume-{}", std::process::id()));
+    let (repos, claude, fake) = (root.join("repos"), root.join("sessions/claude"), root.join("fake"));
+    fake_repo(&repos.join("app"));
+    let repo = repos.join("app").canonicalize().unwrap();
+    let id = "44444444-4444-4444-8444-444444444444";
+    let file = claude.join("projects").join(ottospace_sessions::claude::slug(&repo)).join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": repo, "sessionId": id});
+    std::fs::write(&file, format!("{user}\n")).unwrap();
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    // Written in 2001: before this launchd started.
+    let left = json!({"pid": 1, "sessionId": id, "status": "idle", "updatedAt": 1_000_000_000_000u64});
+    std::fs::write(claude.join("sessions/1.json"), left.to_string()).unwrap();
+    std::fs::create_dir_all(&fake).unwrap();
+    let settings =
+        json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}, "conversation_view": "native"});
+    let home = user_folder("queue-resume", &settings.to_string());
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    let task = json!({"id": 1, "title": "made-up task", "state": "needs_you", "priority": 3, "repo": repo,
+        "created": 1_794_800_000_000u64, "started_at": 1_794_800_001_000u64, "colour": 0,
+        "session": {"runner": "claude", "id": id, "state": "running"},
+        "queued": [{"id": 1, "text": "made-up queued"}]});
+    std::fs::write(home.join("tasks/1.json"), task.to_string()).unwrap();
+    let fakes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes");
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_AGENTS_DIR", fakes.to_str().unwrap()),
+        ("FAKE_DIR", fake.to_str().unwrap()),
+        ("FAKE_FIXTURES", fake.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("queue-resume", &env);
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.wait_for("the task's row", |o| o.controls().iter().any(|(control, _)| control == "task:1").then_some(()));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    // Its sessions listed as its conversation shows: Resume, no read-only line.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.wait_for("Resume", |o| o.controls().iter().any(|(control, _)| control == "talk:talk-start").then_some(()));
+    assert!(!otto.controls().iter().any(|(control, _)| control == "talk:chat-take-over"), "no read-only line");
+    // The list closed: it lies over the composer.
+    otto.user_key("escape");
+    otto.user_click(at(otto.control("talk:composer"), 0.5, 0.6));
+    otto.user_key("enter");
+    let said = otto.wait_for("the queued message sent", |_| {
+        std::fs::read_to_string(fake.join("stdin")).ok().filter(|said| said.contains("made-up queued"))
+    });
+    assert_eq!(said.matches("made-up queued").count(), 1, "{said}");
+    let argv = std::fs::read_to_string(fake.join("argv")).unwrap();
+    assert!(argv.contains("--resume") && argv.contains(id), "{argv}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The page over a watched session draws no composer: nothing can be written there (before: an empty
 /// box with the model's chip).
 #[test]
@@ -44125,7 +44184,7 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     // Another folder's file of that name, then the first again: the newest shows, a third piece.
     turn.extend(attach("e5", "red/test.log", "tests", false));
     turn.extend(attach("e6", "test.log", "tests", false));
-    turn.extend([rig_text("Hello from atlas."), rig_result()]);
+    turn.extend([rig_text("The menu now: ![made-up](after.png) and ![mine](mine.png)"), rig_result()]);
     let rig = Rig::new("machines-evidence", &[("turn1.jsonl", turn)]);
     let (otto, work) = (rig.otto(), rig.wdir.join("work"));
     // Noise: a picture that does not pack below one part.
@@ -44137,6 +44196,9 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     });
     noise.save(work.join("after.png")).unwrap();
     let shot = std::fs::read(work.join("after.png")).unwrap();
+    // This Mac's own of the names its reply shows: neither is drawn.
+    noise.save(rig.app.join("mine.png")).unwrap();
+    std::fs::write(rig.app.join("after.png"), "made-up").unwrap();
     assert!(shot.len() > 1024 * 1024, "{}", shot.len());
     std::fs::write(work.join("test.log"), "test result: ok. 12 passed; 0 failed\n").unwrap();
     std::fs::create_dir(work.join("red")).unwrap();
@@ -44182,6 +44244,8 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
         (proofs.len() == 5).then_some(proofs)
     });
     assert_eq!(proofs, [json!(2), json!(1), json!(3), json!(4), json!(5)]);
+    // Its reply draws the picture it attached; not one it did not, though this Mac's repository has it.
+    otto.wait_for("the picture in its reply", |_| (rig.chat()["replies"][0]["blocks"]["image"] == 1).then_some(()));
     // Its page, opened by its path as an agent would: sealed, and a click on its link goes nowhere.
     let kept = PathBuf::from(rows[2]["path"].as_str().unwrap());
     otto.call(json!({"cmd": "open_file", "path": kept}));
@@ -44550,6 +44614,44 @@ fn a_workers_conversation_shows_its_usage_limits_by_its_machines_name() {
     });
     assert_eq!((&limits["machine"], &limits["bars"]), (&json!("atlas"), &json!(true)), "{limits}");
     assert_eq!(rig.stdin().matches("get_usage").count(), 1, "once, not each tick");
+}
+
+/// Machine in the Tasks header, once one is paired: this Mac's tasks, then atlas's, each folded by a click and
+/// each with its Done line. The user's pick is written to the settings.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_tasks_section_groups_by_machine_once_one_is_paired() {
+    let home = user_folder("tasks-by-machine", r#"{"features": {"workers": true}}"#);
+    for dir in ["workers", "tasks"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    // The id the app derives from this made-up pin.
+    let atlas = 282578800148737u64;
+    let pin = json!({"peer": vec![1; 32], "pairing": vec![2; 32], "state": "active", "written": 0});
+    let paired = json!([{"name": "atlas", "os": "windows", "arch": "x86_64", "pin": pin}]);
+    std::fs::write(home.join("workers/paired.json"), paired.to_string()).unwrap();
+    for (id, state, machine) in [(1, "captured", Some(atlas)), (2, "captured", None), (3, "done", Some(atlas))] {
+        let created = 1_797_138_829_000u64;
+        let task = json!({"id": id, "title": "made up", "state": state, "created": created, "machine": machine});
+        std::fs::write(home.join(format!("tasks/{id}.json")), task.to_string()).unwrap();
+    }
+    let otto = Otto::launch_with("tasks-by-machine", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    assert!(otto.drawn()["tasks_progress"]["machines"].is_null(), "only while on");
+    // At the default width the three words leave + and the pin in the sidebar.
+    let (pin, bar) = (otto.control("bar:pin"), rect(&otto.drawn()["overlays"]["sidebar"]));
+    assert!(pin[0] + pin[2] <= bar[0] + bar[2], "{pin:?} in {bar:?}");
+    let progress = otto.user_click(at(otto.control("tasks-view:machine"), 0.5, 0.5))["tasks_progress"].clone();
+    let groups = progress["machines"].as_array().unwrap();
+    let said = |g: &Value| json!([g["machine"], g["rows"][0]["id"], g["done"]]);
+    assert_eq!(groups.iter().map(said).collect::<Vec<_>>(), [json!([null, 2, 0]), json!(["atlas", 1, 1])]);
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(written["tasks_view"], "machine");
+    let reply = otto.click(at(otto.control("task-machine-done:atlas"), 0.5, 0.5), 1);
+    assert_eq!(reply["tasks_progress"]["machines"][1]["done_rows"][0]["id"], 3);
+    otto.click(at(otto.control("task-machine:"), 0.5, 0.5), 1);
+    assert_eq!(otto.control_opt("task:2"), None, "this Mac's folded");
+    otto.control("task:1");
 }
 
 /// The box's machine: `%at` completes to the paired worker, which takes the only folder it shares; its picker

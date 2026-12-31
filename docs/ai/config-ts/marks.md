@@ -94,7 +94,8 @@ socket's guide).
 
 1. Marks goes. Its shared parts stay in `marks.rs` under their names, so the diff is deletions. Tests: a layout with Marks open and a task with a mark, written before, still load; `marks.json`
    is byte for byte the same after a run.
-2. `marks.rs` and `MarkInput` get names for what is left. No change in what it does.
+2. What is left gets names of its own: `records.rs`, `inline_input.rs` (`InlineInput`) and the shell's `host_window.rs`. No change in what it does; on
+   the socket it stays `state.mark_input` and `"mode":"mark"`.
 
 Marks is on for everyone, so the first one's title says so (`feat(marks)!: …`).
 

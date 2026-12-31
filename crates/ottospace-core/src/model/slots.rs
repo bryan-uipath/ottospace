@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::{Action, Effect, Kind, Model, PaneId, PickItem};
-use crate::marks::same_app;
+use crate::records::same_app;
 use crate::slot::{self, Look, Matching, Seen, Slot, Status, Test};
 
 /// What the user's ⌘E picked into a waiting slot: only an open of it ends the slot (#776).
@@ -480,7 +480,7 @@ impl Model {
     }
 
     /// True if a slot that waits selects `window`: a restored app pane passes over it
-    /// (`marks::Window::slot`), or it would take the slot's window.
+    /// (`records::Window::slot`), or it would take the slot's window.
     pub fn slot_selects(&self, window: u32) -> bool {
         let waiting = self.slots.iter().filter(|(id, _)| !self.slot_filled(**id)).map(|(_, run)| run);
         waiting.into_iter().any(|run| {
@@ -532,8 +532,8 @@ impl Model {
     }
 
     /// A restored pane's record names a slot: it starts waiting, never filled by an old window id.
-    pub(crate) fn restore_slot(&mut self, id: PaneId, record: &crate::marks::RecordKind) -> bool {
-        let crate::marks::RecordKind::App { bundle, name, extra, .. } = record else { return false };
+    pub(crate) fn restore_slot(&mut self, id: PaneId, record: &crate::records::RecordKind) -> bool {
+        let crate::records::RecordKind::App { bundle, name, extra, .. } = record else { return false };
         let Some(value) = extra.get("slot") else { return false };
         let slot = serde_json::from_value::<Slot>(value.clone()).ok();
         // Written by a newer build: a plain app pane that keeps it as it was.
@@ -1813,7 +1813,7 @@ mod tests {
         let host = |effects: &[Effect]| {
             effects.iter().any(|e| matches!(e, Effect::HostWindow { name, .. } if name == "Meetings"))
         };
-        assert!(!host(&effects) && r.marks.unfilled().iter().all(|u| u.pane != slot));
+        assert!(!host(&effects) && r.unfilled.iter().all(|u| u.pane != slot));
         assert!(effects.contains(&Effect::WatchSlots { apps: vec![(Some(BUNDLE.into()), "Meetings".into())] }));
         let effects = r.update(system(look(vec![seen(7, 1, "Incident review"), seen(7, 5, "Lunch")])));
         assert!(host(&effects) && hosts(&effects).is_empty(), "Automatic offers what is open at a restore");

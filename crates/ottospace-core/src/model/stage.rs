@@ -54,8 +54,8 @@ impl Model {
             super::Mode::Visual => true,
             super::Mode::Talk => talks(),
             // Its page's address, typed in its header.
-            super::Mode::Mark => {
-                matches!(self.mark_input, Some(super::MarkInput::Address { pane, .. }) if Some(pane) == self.stage())
+            super::Mode::Inline => {
+                matches!(self.inline_input, Some(super::InlineInput::Address { pane, .. }) if Some(pane) == self.stage())
             }
             _ => false,
         };

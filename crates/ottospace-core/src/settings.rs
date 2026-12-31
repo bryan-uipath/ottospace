@@ -305,8 +305,8 @@ pub struct Settings {
     /// waits and offers "Open <App>".
     #[serde(default)]
     pub restore_apps: Option<bool>,
-    /// How the Tasks section groups its tasks: `state` (default) or `project`. Written when the
-    /// user picks one in the section's header.
+    /// How the Tasks section groups its tasks: `state` (default), `project` or `machine`. Written
+    /// when the user picks one in the section's header.
     #[serde(default)]
     pub tasks_view: Option<crate::model::TasksView>,
     /// Stay awake: `auto` (default) or `off`. Written when the user picks in the ☕
