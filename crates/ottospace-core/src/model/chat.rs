@@ -1196,7 +1196,9 @@ impl Model {
         let run = self.runs;
         let called = subject.task().is_some_and(|id| self.call_phase(id).is_some());
         let away = subject.task().filter(|id| self.tasks.get(*id).is_some_and(|task| task.machine.is_some()));
-        let there = away.map(|id| self.evidence.newest(id));
+        // The flag off: started here, whatever machine it names still.
+        let there =
+            away.filter(|_| self.features.on(crate::features::Feature::Workers)).map(|id| self.evidence.newest(id));
         if let Some(chat) = self.chat_mut(subject) {
             // Until its next process: one a machine refuses is this Mac's before its last words are read.
             chat.transcript.there = there;

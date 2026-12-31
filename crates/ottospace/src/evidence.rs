@@ -205,7 +205,9 @@ impl Workspace {
         let same = |p: &Proof| {
             p.name == proof.name && p.there == proof.there && p.tree.is_none() && web::sealed(&p.file) == page
         };
-        let newest = old.into_iter().find(|p| Some(p.n) == newest && same(p));
+        // Another attached by its path since: a reply names this one by a number of its own.
+        let since = |p: &Proof| p.there.is_some() && old.iter().any(|later| later.n > p.n && later.there == p.there);
+        let newest = old.iter().find(|p| Some(p.n) == newest && same(p) && !since(p)).cloned();
         let (kind, kept) = (proof.kind, copy_name(&proof.name, at));
         let kept = if page { web::seal(&kept) } else { kept };
         let work = cx.background_executor().spawn(async move {

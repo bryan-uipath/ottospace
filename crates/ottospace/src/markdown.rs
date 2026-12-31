@@ -567,12 +567,7 @@ impl Builder<'_> {
                     Some(Target::File(_)) => target,
                     _ => shared().or(target),
                 };
-                let picture = match &target {
-                    Some(Target::File(path)) => {
-                        IMAGES.iter().any(|ext| path.to_ascii_lowercase().ends_with(&format!(".{ext}")))
-                    }
-                    _ => false,
-                };
+                let picture = matches!(&target, Some(Target::File(path)) if picture(path));
                 let shown = if alt.trim().is_empty() { "image".to_string() } else { alt.clone() };
                 if let (true, Some(Target::File(path))) = (picture, &target) {
                     self.pictures.push((path.clone(), cap(&shown, MAX_LINE)));

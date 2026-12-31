@@ -475,7 +475,9 @@ impl Evidence {
         let called = |at: &There| at.said == raw || there(&raw, &at.root).as_ref() == Some(&at.path);
         let all = || self.of(task).filter(|p| p.there.as_ref().is_some_and(called));
         let whole = self.of(task).any(|p| p.n == 1);
-        let after = || all().min_by_key(|p| p.n).filter(|_| whole);
+        // One an older worker sent without its path.
+        let maybe = self.of(task).any(|p| p.n <= newest && p.there.is_none() && raw.ends_with(&p.name));
+        let after = || all().min_by_key(|p| p.n).filter(|_| whole && !maybe);
         all().filter(|p| p.n <= newest).max_by_key(|p| p.n).or_else(after)
     }
 
@@ -801,6 +803,9 @@ pub(crate) mod tests {
         let task = all.list[0].task;
         let then = |newest| all.called(task, "out/a.png", newest).map(|p| p.n);
         assert_eq!([0, 1, 2, 3].map(then), [1, 1, 1, 3].map(Some), "as its reply was made, else the first after");
+        let mut older = all.clone();
+        (older.list[0].there, older.list[0].name) = (None, "a.png".into());
+        assert!(older.called(task, "out/a.png", 1).is_none(), "it may be the older worker's");
         let let_go = Evidence { list: all.list[2..].into(), ..Default::default() };
         assert!(let_go.called(task, "out/a.png", 1).is_none(), "the one it showed is gone: no later one");
         let called = |raw: &str| all.called(task, raw, 9).map(|p| p.n);

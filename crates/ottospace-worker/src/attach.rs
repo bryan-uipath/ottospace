@@ -41,10 +41,7 @@ impl Sending {
             return Err(why);
         }
         let (file, size) = open(cwd, &path)?;
-        // A whole path as `cwd` is, its links resolved.
-        let whole = Path::new(&path).is_absolute().then(|| paths::canonical(cwd, &path)).flatten();
-        let slashed = |at: &str| at.replace(std::path::MAIN_SEPARATOR, "/");
-        let there = msg::There { path: slashed(whole.as_deref().unwrap_or(&path)), root: slashed(cwd), said: path };
+        let there = named(cwd, path);
         let (kind, role) = (word(&kind), role.as_ref().map(word));
         let what = msg::Evidence { kind, name, summary, subject, role, size, there: Some(there) };
         Ok(Self { call, link, n, what, file, sent: None })
@@ -69,6 +66,15 @@ impl Sending {
     pub(crate) fn last(&self, part: u32) -> bool {
         (u64::from(part) + 1) * msg::PART as u64 >= self.what.size
     }
+}
+
+/// `path` as its agent's reply may name it: one whole, or with `..`, as `cwd` is, its links resolved.
+fn named(cwd: &str, path: String) -> msg::There {
+    let up = |part| part == std::path::Component::ParentDir;
+    let resolve = Path::new(&path).is_absolute() || Path::new(&path).components().any(up);
+    let whole = resolve.then(|| paths::canonical(cwd, &path)).flatten();
+    let slashed = |at: &str| at.replace(std::path::MAIN_SEPARATOR, "/");
+    msg::There { path: slashed(whole.as_deref().unwrap_or(&path)), root: slashed(cwd), said: path }
 }
 
 /// The file at `path` in worktree `cwd`, and its size: a regular one of one name (a hard link may be another job's
@@ -131,6 +137,8 @@ mod tests {
         let whole = tree.join("out/a.png").to_str().unwrap().to_string();
         assert_eq!(open(&cwd, "out/a.png").map(|(_, len)| len), Ok(4));
         assert!(open(&cwd, &whole).is_ok(), "its whole path too");
+        let up = named(&cwd, "../tree/out/a.png".into());
+        assert_eq!((up.path, up.said), (format!("{}/out/a.png", up.root), "../tree/out/a.png".into()));
         let refuses = |path: &str, why: &str| {
             let said = open(&cwd, path).map(|(_, len)| len).unwrap_err();
             assert!(said.contains(why), "{path}: {said}");
