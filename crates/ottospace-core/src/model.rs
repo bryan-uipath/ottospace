@@ -20436,8 +20436,18 @@ mod tests {
     /// Neither a permission card's label typed by anyone, nor one it should not have, answers it.
     #[test]
     fn no_letters_answer_a_permission_card() {
-        let ids =
-            ["applet-allow:1", "applet-block:1", "applet-later:1", "local-allow:1", "local-block:1", "local-later:1"];
+        let ids = [
+            "applet-allow:1",
+            "applet-block:1",
+            "applet-later:1",
+            "local-allow:1",
+            "local-block:1",
+            "local-later:1",
+            "talk:chat-allow",
+            "talk:chat-deny",
+            "talk:chat-deny-send",
+            "language:on",
+        ];
         let drawn = || ids.iter().chain(&["tab:1"]).enumerate().map(|(n, id)| control(id, n as f64 * 30.)).collect();
         for origin in [Origin::User, Origin::Socket] {
             for start in [Action::Sneak { targets: drawn() }, Action::SneakEnter { targets: drawn() }] {
