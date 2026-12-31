@@ -82,8 +82,8 @@ jobs:
         run: cargo build -p ottospace-worker --bin ottospace-worker --locked --target x86_64-unknown-linux-musl
 
   # Main's last green commit: its e2e run adds the tests the changes since can affect. Not the last push's
-  # alone: a newer push cancels the run before it. Read here, so no token reaches the Mac.
-  last-green:
+  # alone: a newer push cancels the run before it. And past runs' results: what failed lately, and times. Read here, so no token reaches the Mac.
+  history:
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -100,11 +100,37 @@ jobs:
           sha="$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 \
             --json headSha --jq '.[0].headSha // empty')"
           echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
+      # The newest 30 of each part (0: main's red ones; 1, 2: the nightly halves). Main's own alone: a pull request, a
+      # fork's too, can name an artifact so.
+      - name: Past results
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir history
+          for part in 0 1 2; do
+            gh api "repos/$GH_REPO/actions/artifacts?name=e2e-results-$part&per_page=30" --jq '.artifacts[]
+              | select(.expired | not) | select(.workflow_run.head_branch == "main")
+              | select(.workflow_run.head_repository_id == .workflow_run.repository_id) | .id'
+          done | while read -r id; do
+            mkdir "history/$id"
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$id.zip" && unzip -q "$id.zip" junit.xml -d "history/$id" ||
+              echo "no result in artifact $id"
+          done
+          find history -name junit.xml | wc -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: e2e-history
+          path: history
+          if-no-files-found: ignore
+          retention-days: 1
 
   # Main only: every suite on macOS, `cargo e2e` by main's set and what changed. Not after `check`: main's macOS result is wanted even when
   # its formatting fails, and the queue for a Mac is the long wait.
   macos:
-    needs: last-green
+    needs: history
     # Without it too: main's set alone.
     if: ${{ !cancelled() && github.event_name == 'push' }}
     uses: ./.github/workflows/macos.yml
@@ -112,7 +138,7 @@ jobs:
       contents: read
     with:
       e2e: main
-      base: ${{ needs.last-green.outputs.sha }}
+      base: ${{ needs.history.outputs.sha }}
 
   # One issue, "main is red": opened or updated while main's `check` or macOS job fails, with the
   # failed tests and the commits since the last green run; closed when both pass again.
