@@ -7804,6 +7804,7 @@ pub mod inspector_pane;
 pub mod language;
 mod machine_room;
 pub mod pane_record;
+pub mod problems;
 pub mod rail;
 pub mod rail_commits;
 pub mod rail_places;

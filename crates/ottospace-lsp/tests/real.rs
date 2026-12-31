@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use ottospace_lsp::client::{
-    Event, additions, address, completion_item, completions, definition, highlights, hover_text,
+    Event, additions, address, completion_item, completions, definition, diagnostics, highlights, hover_text,
 };
 use ottospace_lsp::known::{Known, RUST, TYPESCRIPT};
 use ottospace_lsp::position::position;
@@ -131,6 +131,23 @@ fn typescript_says_where_else_a_word_is_used() {
     };
     let method = "textDocument/documentHighlight";
     asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide"], method, right);
+}
+
+#[test]
+#[ignore = "needs a real TypeScript 7"]
+fn typescript_says_what_is_wrong() {
+    let project = Project::new("ts-wrong", &[("tsconfig.json", "{}"), ("a.ts", "")]);
+    let text = "const é = 1; const tide: string = 1;\nfunction ebb() { const gone = 2; }\nexport { tide, é, ebb };\n";
+    let right = |answer: &Value| {
+        let found = diagnostics(answer).unwrap_or_default();
+        let found: Vec<_> = found.iter().map(|of| (of.severity, of.at[0].line, of.text.as_str())).collect();
+        found
+            == [
+                (1, 0, "Type 'number' is not assignable to type 'string'."),
+                (4, 1, "'gone' is declared but its value is never read."),
+            ]
+    };
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide"], "textDocument/diagnostic", right);
 }
 
 #[test]

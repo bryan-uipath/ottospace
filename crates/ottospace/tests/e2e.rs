@@ -34534,11 +34534,13 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
         "TypeScript"
     );
     // Written since: the next is of the text as it is now.
-    std::fs::write(repo.join("tides.ts"), "sail;\ntide;\nharbour;\ntide;\n").unwrap();
+    std::fs::write(repo.join("tides.ts"), "sail;\ntide;\nharbour;\ntide;\nconst tug: string = 1;\n").unwrap();
     until("the diff read again", &|s| {
         let id = s["state"]["focused"].to_string();
-        s["state"]["viewers"][&id]["read"]["rows"] == 5
+        s["state"]["viewers"][&id]["read"]["rows"] == 6
     });
+    // What is wrong on its last line, by itself.
+    until("its fault", &|s| s["language"]["problems"] == json!([[5, 6, 9, "error"]]));
     otto.user_key("g g K");
     says("const sail");
     // `tide`'s two uses, past the row removed between them.
@@ -34579,6 +34581,52 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     let at = rect(&gone()["viewers"][rail]["caret_rect"]);
     click_with(&otto, [at[0] + 2., at[1] + at[3] / 2.], &["cmd"], true);
     gone();
+}
+
+/// What a server finds wrong (`language`) is marked by itself, and again as the text is typed right; F8 and the status
+/// bar's count go to the next, its words beside it. A client's F8 goes nowhere.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn what_is_wrong_is_marked_and_gone_to() {
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/language-hover/bin/tsc");
+    let home = user_folder("problems", "{}");
+    std::fs::create_dir_all(home.join("harbour/.git")).unwrap();
+    let repo = home.join("harbour").canonicalize().unwrap();
+    let settings = json!({
+        "restore_layout": false,
+        "editor": {"language_servers": {"typescript": tsc}},
+        "language_repos": [repo],
+    });
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let file = repo.join("tides.ts");
+    std::fs::write(&file, "tug;\nconst tug: string = 1;\nconst ebb = 2;\n").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
+    let (otto, _) = editor_viewer_with("problems", &file, 3, &env);
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
+    };
+    let status = |s: &Value, text: &str| s["status_bar"]["language"]["text"] == text;
+    let marks = json!([[1, 6, 9, "error"], [2, 6, 9, "hint"]]);
+    // The server starts once the user is in the file.
+    otto.user_key("down up");
+    until("the marks", &|s| s["language"]["problems"] == marks && status(s, "TypeScript: 1 error"));
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "f8"}).to_string())["ok"], false, "a client's");
+    let said = |s: &Value| {
+        let words = s["language"]["wrong"][0].as_str().unwrap_or_default();
+        words.contains("not assignable") && rect_opt(&s["language"]["rect"]).is_some_and(|card| card[2] > 40.)
+    };
+    let there = |s: &Value| said(s) && view(s, 2)["cursor"] == 11;
+    otto.user_key("f8");
+    until("the error's words", &there);
+    otto.user_key("escape down down");
+    // From the terminal beside too.
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    otto.call(json!({"cmd": "focus", "pane": 2}));
+    otto.user_click(at(otto.control("status:language"), 0.5, 0.5));
+    until("them again", &there);
+    // Made right: `string` to `strings`, which the server takes.
+    otto.user_key("escape cmd-right left left left left left s");
+    until("the hint alone", &|s| s["language"]["problems"] == json!([[2, 6, 9, "hint"]]) && status(s, "TypeScript"));
 }
 
 /// A word's definition (`language`): ⌘-click and F12 go to it, in a file not open yet too, the caret on it and
