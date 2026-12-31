@@ -312,47 +312,36 @@ fn own_keys(dir: &std::path::Path, pattern: &str) -> Option<Vec<String>> {
     Some(own.map(|pair| pair[1].to_string()).collect())
 }
 
-/// The submodules checked out in `dir`, and theirs. None: git could not say.
-fn submodules(dir: &std::path::Path) -> Option<Vec<std::path::PathBuf>> {
-    let (mut all, mut next) = (Vec::new(), vec![dir.to_path_buf()]);
-    while let Some(dir) = next.pop() {
-        const MOST: u64 = 64 << 20;
-        let mut files = git_read(&dir);
-        files.args(["ls-files", "-s", "-z"]);
-        let said = run(files, Duration::from_secs(10), MOST).ok().filter(|said| said.ok)?;
-        if said.out.len() as u64 >= MOST {
-            return None;
-        }
-        let links = said.out.split('\0').filter(|line| line.starts_with("160000 "));
-        let made =
-            links.filter_map(|line| Some(dir.join(line.split_once('\t')?.1))).filter(|d| d.join(".git").exists());
-        let made: Vec<_> = made.collect();
-        next.extend(made.iter().cloned());
-        all.extend(made);
-    }
-    Some(all)
+/// A submodule is checked out in `dir`, a worktree's top. None: git could not say.
+fn has_submodule(dir: &std::path::Path) -> Option<bool> {
+    const MOST: u64 = 64 << 20;
+    let mut files = git_read(dir);
+    files.args(["ls-files", "-s", "-z"]);
+    let said = run(files, Duration::from_secs(10), MOST).ok().filter(|said| said.ok)?;
+    let mut links = said.out.split('\0').filter(|line| line.starts_with("160000 "));
+    let made = |line: &str| line.split_once('\t').is_some_and(|(_, path)| dir.join(path).join(".git").exists());
+    ((said.out.len() as u64) < MOST).then(|| links.any(made))
 }
 
 /// The git that `command`, an agent that only reads `dir`, runs: it starts no program the repository's own config
 /// names, and fetches nothing. `Err`: that can't be held to, why.
 pub fn git_only_reads(command: &mut Command, dir: &std::path::Path) -> Result<(), String> {
     const UNKNOWN: &str = "git can't say which programs its worktree's config names";
-    // Set to nothing, a driver fails the diff: refused, not turned off.
-    let drivers = own_keys(dir, r"^diff\.(external|.*\.(command|textconv))$").ok_or(UNKNOWN)?;
-    if let Some(key) = drivers.first() {
-        return Err(format!("its repository's git config sets {key}, which a diff would run"));
+    // Refused, not turned off: a diff would fail. `core.worktree`: the files read would be others.
+    let refused = own_keys(dir, r"^(diff\.(external|.*\.(command|textconv))|core\.worktree)$").ok_or(UNKNOWN)?;
+    if let Some(key) = refused.first() {
+        return Err(format!("its repository's git config sets {key}"));
     }
     // In a submodule git reads its config alone, none of what is set here.
-    let programs = r"^(filter\.|hook\.|gpg\.|diff\.(external|.*\.(command|textconv))$|core\.(fsmonitor|hookspath)$)";
-    for sub in submodules(dir).ok_or(UNKNOWN)? {
-        if let Some(key) = own_keys(&sub, programs).ok_or(UNKNOWN)?.first() {
-            return Err(format!("the git config of its submodule {} sets {key}, which git may run", sub.display()));
-        }
+    if has_submodule(dir).ok_or(UNKNOWN)? {
+        return Err("a submodule is checked out in its worktree".into());
     }
     let mut off = filters_off(dir).ok_or(UNKNOWN)?;
     // `core.hooksPath` does not stop those the config names.
     let hooks = own_keys(dir, r"^hook\.").ok_or(UNKNOWN)?;
     off.extend(hooks.iter().filter_map(|key| Some((format!("{}.enabled", key.rsplit_once('.')?.0), "false".into()))));
+    let programs = r"^(merge\..*\.driver|trailer\..*\.(command|cmd)|tar\..*\.command|core\.alternaterefscommand)$";
+    off.extend(own_keys(dir, programs).ok_or(UNKNOWN)?.into_iter().map(|key| (key, "false".into())));
     let own = [
         ("core.fsmonitor", "false"),
         ("core.hooksPath", "/dev/null"),

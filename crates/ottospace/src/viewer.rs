@@ -5925,6 +5925,23 @@ mod tests {
         assert_eq!(git(&["config", "hook.own.event", "post-index-change"], false), Ok(true));
         assert_eq!(git(&["add", "--refresh", "."], true), Ok(true));
         assert!(!ran.exists());
+        // A merge's driver, run to show one again.
+        assert_eq!(git(&["config", "--remove-section", "hook.own"], false), Ok(true));
+        assert_eq!(git(&["config", "--unset", "filter.own.clean"], false), Ok(true));
+        assert_eq!(git(&["config", "core.fsmonitor", "false"], false), Ok(true));
+        fs::write(top.join(".gitattributes"), "a.txt merge=own\n").expect("a file");
+        assert_eq!(git(&["checkout", "-q", "-b", "side"], false), Ok(true));
+        assert_eq!(git(&["commit", "-qam", "two"], false), Ok(true));
+        assert_eq!(git(&["checkout", "-q", "-"], false), Ok(true));
+        fs::write(top.join("a.txt"), "three\n").expect("a file");
+        fs::write(top.join(".gitattributes"), "a.txt merge=own\n").expect("a file");
+        assert_eq!(git(&["commit", "-qam", "three"], false), Ok(true));
+        assert_eq!(git(&["merge", "-q", "-s", "ours", "-m", "both", "side"], false), Ok(true));
+        assert_eq!(git(&["config", "merge.own.driver", &touch], false), Ok(true));
+        assert_eq!(git(&["show", "--remerge-diff"], true), Ok(true));
+        assert!(!ran.exists());
+        assert_eq!(git(&["show", "--remerge-diff"], false), Ok(true));
+        assert!(ran.exists(), "it runs where nothing stops it");
         let remote = top.to_string_lossy();
         assert_eq!(git(&["ls-remote", &remote], true), Ok(false), "nothing is fetched");
         for key in ["diff.external", "diff.own.textconv", "diff.own.command"] {
@@ -5932,13 +5949,11 @@ mod tests {
             assert!(git(&["diff"], true).unwrap_err().contains(key));
             assert_eq!(git(&["config", "--unset", key], false), Ok(true));
         }
-        // Its submodule's config is read there alone.
+        // Its config is read there alone.
         assert_eq!(git(&["init", "-q", "sub"], false), Ok(true));
         assert_eq!(git(&["-C", "sub", "commit", "-q", "--allow-empty", "-m", "one"], false), Ok(true));
-        assert_eq!(git(&["-c", "core.fsmonitor=false", "add", "sub"], false), Ok(true));
-        assert_eq!(git(&["status"], true), Ok(true));
-        assert_eq!(git(&["-C", "sub", "config", "filter.own.clean", &touch], false), Ok(true));
-        assert!(git(&["status"], true).unwrap_err().contains("filter.own.clean"));
+        assert_eq!(git(&["add", "sub"], false), Ok(true));
+        assert!(git(&["status"], true).unwrap_err().contains("submodule"));
     }
 
     /// A function moved to another file, its first line edited: each file's diff says where the other half
