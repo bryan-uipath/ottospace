@@ -831,14 +831,14 @@ pub enum Section {
     Factories,
     /// The user's own apps (`applets`). Only with the `apps` flag, while there is a home.
     Apps,
-    /// The skills the agents can load, global and the workspace's. Only while there is a home.
-    Skills,
     /// The workspace checkout's changes: local, then its branch's from its base (`changes`).
     Changes,
     /// The listed repositories' past agent sessions, newest first. Only while sessions are read.
     History,
     /// Paired worker machines, remote UIs and trusted networks. Only with the `workers` flag.
     Machines,
+    /// One `config.ts` or `config.builtins.ts` gave (`own_sections`), by its number.
+    Own(u16),
 }
 
 impl Section {
@@ -852,16 +852,16 @@ impl Section {
             Section::Routines => "routines",
             Section::Factories => "factories",
             Section::Apps => "apps",
-            Section::Skills => "skills",
             Section::Calendar => "calendar",
             Section::Marks => "marks",
             Section::Changes => "changes",
             Section::History => "history",
             Section::Machines => "machines",
+            Section::Own(_) => "own",
         }
     }
 
-    /// Its words, as its cell's tooltip: `Skills`.
+    /// Its words, as its cell's tooltip: `Skills`. One of `config.ts` has its own: `Model::section_title`.
     pub fn label(self) -> &'static str {
         match self {
             Section::Repos => "Repos",
@@ -871,12 +871,12 @@ impl Section {
             Section::Routines => "Routines",
             Section::Factories => "Factories",
             Section::Apps => "Apps",
-            Section::Skills => "Skills",
             Section::Calendar => "Calendar",
             Section::Marks => "Marks",
             Section::Changes => "Changes",
             Section::History => "History",
             Section::Machines => "Machines",
+            Section::Own(_) => "Your section",
         }
     }
 
@@ -884,12 +884,12 @@ impl Section {
     pub fn tool(self) -> bool {
         matches!(
             self,
-            Section::Skills
-                | Section::Calendar
+            Section::Calendar
                 | Section::Marks
                 | Section::Changes
                 | Section::History
                 | Section::Machines
+                | Section::Own(_)
         )
     }
 }
@@ -3878,13 +3878,6 @@ pub enum Action {
         on: bool,
         listed: Vec<crate::applets::App>,
     },
-    /// There is a home to read skills in (`on`), the workspace folder read (`dir`), and the skills
-    /// as last read (none until a read). The shell's alone.
-    SetSkills {
-        on: bool,
-        dir: Option<String>,
-        listed: Vec<crate::skills::Skill>,
-    },
     /// Sessions can be read (`on`), and the listed repositories' sessions as last read (none until
     /// a read): the History section's list. The shell's alone.
     SetHistory {
@@ -3998,10 +3991,6 @@ pub enum Action {
     /// Fold a group of Agents, Apps or Factories under its heading, or unfold it.
     GroupFold {
         group: crate::list::ListGroup,
-    },
-    /// Fold a Skills scope (the workspace's, or the global one) under its heading, or unfold it.
-    SkillGroupFold {
-        scope: crate::skills::Scope,
     },
     /// Fold a heading of the Projects section, or unfold it.
     ProjectGroupFold {
@@ -5116,7 +5105,6 @@ impl Action {
             | Action::ToggleGroup { .. }
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
-            | Action::SkillGroupFold { .. }
             | Action::GroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
@@ -5370,7 +5358,6 @@ impl Action {
             | Action::FactoryLogged { .. }
             | Action::FactoryResult { .. }
             | Action::SetApplets { .. }
-            | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. }
@@ -5674,8 +5661,13 @@ impl Action {
             Action::FactoryStep { .. } => Some(Feature::Factories),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
-            // One's end is heard with the flag off too, and what the app's own file has, read once.
-            Action::ConfigTs(config_ts::Step::Called { .. } | config_ts::Step::BuiltIn { .. }) => None,
+            // One's end is heard with the flag off too, and what the app's own file has: Skills is always there.
+            Action::ConfigTs(
+                config_ts::Step::Called { .. }
+                | config_ts::Step::BuiltIn { .. }
+                | config_ts::Step::SectionRead
+                | config_ts::Step::SectionRows { .. },
+            ) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
@@ -5882,7 +5874,6 @@ impl Action {
             | Action::Fill { .. }
             | Action::Unfilled { .. } => None,
             Action::ToggleSection { .. }
-            | Action::SkillGroupFold { .. }
             | Action::GroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
@@ -6342,7 +6333,6 @@ impl Action {
             | Action::FactoryLogged { .. }
             | Action::FactoryResult { .. }
             | Action::SetApplets { .. }
-            | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
             | Action::SetAgentMemories { .. }
@@ -6785,6 +6775,13 @@ pub enum Effect {
     ConfigTsCall {
         hash: Option<String>,
         title: String,
+    },
+    /// Run `rows` of its section `title` (`config_ts::Step::SectionRows`). No `hash`: one of
+    /// `config.builtins.ts`.
+    ConfigTsRows {
+        hash: Option<String>,
+        title: String,
+        ask: u64,
     },
     /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
     ConfigTsKeyTaken {
@@ -7803,6 +7800,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod language;
 mod machine_room;
+pub mod own_sections;
 pub mod pane_record;
 pub mod problems;
 pub mod rail;
@@ -7967,7 +7965,10 @@ pub struct Model {
     config_ts_calls: Vec<String>,
     /// What `config.builtins.ts` registered. Ask `config_ts_built_in()`.
     #[serde(skip)]
-    config_ts_built_in: Vec<config_ts::Own>,
+    config_ts_built_in: config_ts::Registered,
+    /// The sections of both, as read.
+    #[serde(skip)]
+    own: own_sections::OwnSections,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8757,9 +8758,6 @@ pub struct Model {
     /// The Apps section's list. Not in the state: names are the user's (`apps_bar`).
     #[serde(skip)]
     pub applets: crate::applets::Apps,
-    /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
-    #[serde(skip)]
-    pub skills: crate::skills::Skills,
     /// The History section's list. Not in the state: titles and paths are the user's (`history_bar`).
     #[serde(skip)]
     pub history: crate::history::History,
@@ -9015,7 +9013,8 @@ impl Default for Model {
             language: language::Language::default(),
             config_ts: Default::default(),
             config_ts_calls: Vec::new(),
-            config_ts_built_in: Vec::new(),
+            config_ts_built_in: Default::default(),
+            own: Default::default(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -9286,7 +9285,6 @@ impl Default for Model {
             curtain_city: None,
             factories: Default::default(),
             applets: Default::default(),
-            skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
             picks: Default::default(),
@@ -12412,12 +12410,12 @@ impl Model {
             Action::ToggleSection { section: Section::Factories } if !self.factories.on => {}
             // Nor Apps with its flag off or no home.
             Action::ToggleSection { section: Section::Apps } if !self.applets.on => {}
-            // Nor Skills without a home.
-            Action::ToggleSection { section: Section::Skills } if !self.skills.on => {}
             // Nor History while no session is read.
             Action::ToggleSection { section: Section::History } if !self.history.on => {}
             // Nor Machines with the `workers` flag off.
             Action::ToggleSection { section: Section::Machines } if !self.features.on(Feature::Workers) => {}
+            // Nor one `config.ts` no longer gives.
+            Action::ToggleSection { section: Section::Own(id) } if self.own_section(id).is_none() => {}
             // Nor Changes where the code view is in its place.
             Action::ToggleSection { section: Section::Changes } if self.features.on(Feature::SideRail) => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
@@ -13012,15 +13010,6 @@ impl Model {
                     self.list_back(selected);
                 }
             }
-            Action::SkillGroupFold { scope } => {
-                let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
-                self.skills.fold(scope);
-                if let Some(row) = selected {
-                    let rows = self.list_rows();
-                    let head = ListRow::SkillGroup(scope);
-                    self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
-                }
-            }
             // Only a routine with a run is unfolded: a made-up name keeps nothing.
             Action::RoutineFold { name } => {
                 let key = name.to_lowercase();
@@ -13139,25 +13128,12 @@ impl Model {
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
                 Some(ListRow::ProjectGroup(group)) => self.act(Action::ProjectGroupFold { group }, effects),
                 Some(ListRow::Group(group)) => self.act(Action::GroupFold { group }, effects),
-                Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
-                Some(ListRow::Applet(id)) => self.act(Action::PageOpen { page: web::Page::App { id } }, effects),
-                // ↵ on a skill opens its SKILL.md in a viewer.
-                Some(ListRow::Skill(at)) => {
-                    if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
-                        self.act(
-                            Action::OpenFile {
-                                path,
-                                axis,
-                                beside: None,
-                                reuse: false,
-                                at: None,
-                                owner: None,
-                                tab: false,
-                            },
-                            effects,
-                        )
+                Some(ListRow::Own(key)) => {
+                    if let Some(open) = self.own_open(&key, axis) {
+                        self.act(open, effects)
                     }
                 }
+                Some(ListRow::Applet(id)) => self.act(Action::PageOpen { page: web::Page::App { id } }, effects),
                 // ↵ on a changed file opens it as a click does.
                 Some(ListRow::Change(..)) => {
                     if let Some(row) = self.changes_selected() {
@@ -13816,10 +13792,10 @@ impl Model {
                         Section::Routines
                             | Section::Factories
                             | Section::Apps
-                            | Section::Skills
                             | Section::Changes
                             | Section::History
                             | Section::Machines
+                            | Section::Own(_)
                     )
                 ) => {}
             Action::ListUndo => self.later_undo(),
@@ -14609,13 +14585,6 @@ impl Model {
                     self.section_gone(Section::Apps);
                 }
             }
-            Action::SetSkills { on, dir, listed } => {
-                self.skills.on = on;
-                self.skills.set(dir, listed);
-                if !on {
-                    self.section_gone(Section::Skills);
-                }
-            }
             Action::SetHistory { on, listed } => {
                 // A read reorders rows (a session at work goes first): list mode stays on its session.
                 let kept = self.list_row();
@@ -14936,6 +14905,7 @@ impl Model {
         if !self.features.on(Feature::ConfigTs) {
             self.config_ts = Default::default();
         }
+        self.own_settle();
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -16966,13 +16936,15 @@ impl Model {
             Section::Routines => self.routines.on(),
             Section::Factories => self.factories.on,
             Section::Apps => self.applets.on,
-            Section::Skills => self.skills.on,
             Section::History => self.history.on,
             Section::Machines => self.features.on(Feature::Workers),
             Section::Changes => !self.features.on(Feature::SideRail),
             _ => true,
         };
-        zones::SECTIONS.into_iter().filter(set).collect()
+        // Those of `config.ts`, and Skills, are the first of the tools.
+        let own = self.own_sections().into_iter().map(|own| Section::Own(own.id));
+        let (places, tools): (Vec<_>, Vec<_>) = zones::SECTIONS.into_iter().filter(set).partition(|s| !s.tool());
+        places.into_iter().chain(own).chain(tools).collect()
     }
 
     /// Run now: the routine's run filed as a task (its name the title, its instructions the body,
@@ -17618,7 +17590,6 @@ impl Model {
                     | ListRow::RepoHead(_)
                     | ListRow::RepoGroup(_)
                     | ListRow::RoutineGroup(_)
-                    | ListRow::SkillGroup(_)
                     | ListRow::Group(_)
                     | ListRow::ProjectGroup(_)
                     | ListRow::TodoHead(_)
@@ -19149,7 +19120,6 @@ impl Model {
                 let row = |app: &crate::applets::App| vec![ListRow::Applet(app.id.clone())];
                 self.group_rows(&self.applets.listed, |app| self.apps_group(app.about.repo.as_deref()), row)
             }
-            Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::History) => {
                 self.history_shown().into_iter().map(|s| ListRow::Past(s.runner.clone(), s.id.clone())).collect()
             }
@@ -19164,6 +19134,7 @@ impl Model {
                 }
                 rows
             }
+            Some(Section::Own(id)) => self.own_list_rows(id),
             Some(Section::Machines) | None => Vec::new(),
         }
     }
@@ -21158,7 +21129,6 @@ mod tests {
         Action::FactoryLogged { .. },
         Action::FactoryResult { .. },
         Action::SetApplets { .. },
-        Action::SetSkills { .. },
         Action::SetHistory { .. },
         Action::HistoryOpen { .. },
         Action::HistoryUsage { .. },
@@ -21184,7 +21154,6 @@ mod tests {
         Action::PageOpen { .. },
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
-        Action::SkillGroupFold { .. },
         Action::GroupFold { .. },
         Action::ProjectGroupFold { .. },
         Action::ProjectUnfold { .. },
@@ -22054,7 +22023,6 @@ mod tests {
                 entry: crate::factory_log::State::default().add("todo", "a", 1).unwrap(),
             },
             Action::SetApplets { on: true, listed: Vec::new() },
-            Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
             Action::HistoryUsage { runner: "claude".into(), id: "h".into(), usage: Default::default() },
@@ -22078,7 +22046,6 @@ mod tests {
             Action::PageOpen { page: web::Page::Report { task: 1 } },
             Action::RoutineFold { name: "ci".into() },
             Action::RoutineGroupFold { repo: None },
-            Action::SkillGroupFold { scope: crate::skills::Scope::Global },
             Action::GroupFold { group: ListGroup::Saved },
             Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
             Action::ProjectUnfold { path: "/p/a".into() },

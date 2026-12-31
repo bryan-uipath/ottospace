@@ -14,6 +14,8 @@ pub enum ListGroup {
     Saved,
     /// The changed files of an area (Changes).
     Changes(crate::changes::Area),
+    /// A heading of a section `config.ts` gave, by the section's number and its key.
+    Own(u16, String),
 }
 
 /// What a row of the secondary bar stands for.
@@ -59,10 +61,6 @@ pub enum ListRow {
     RoutineGroup(Option<String>),
     /// A routine's run under its row in the Routines section, by its task: ↵ opens it.
     RoutineRun(crate::tasks::TaskId),
-    /// A skill of the Skills section, by its folder as listed (`Skill::at`).
-    Skill(String),
-    /// A scope's heading in the Skills section: ↵ folds it.
-    SkillGroup(crate::skills::Scope),
     /// An app of the Apps section, by its id: ↵ opens it.
     Applet(String),
     /// A factory of the Factories section, by its file: ↵ opens it.
@@ -73,6 +71,8 @@ pub enum ListRow {
     Change(crate::changes::Area, String),
     /// A session of the History section, by runner and id.
     Past(String, String),
+    /// A row of a section `config.ts` gave, by its key: ↵ opens its file.
+    Own(String),
     /// A group's heading in Agents, Apps or Factories: ↵ folds it.
     Group(ListGroup),
     /// A row of a section with nothing in it, by its place: ↵ adds, as a click does (the shell's `empty_act`).

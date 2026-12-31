@@ -14,7 +14,7 @@ the user's; `--no-my-flags` drops them. Flags the build does not know are left o
 
 A scenario is scripts/shots/<name>.jsonl: control-socket requests, one a line, and the steps
 below; a folder scripts/shots/<name>/ beside it is copied into the instance's own folder first.
-`{ROOT}` (that folder), `{REPO}` (this checkout), `{NOW+3600}` (an ICS time, seconds from now)
+`{ROOT}` (that folder), `{REPO}` (this checkout), `{BUN}` (in `env`: the app's bun, for Skills), `{NOW+3600}` (an ICS time, seconds from now)
 `{TODAY+34200}` (09:30 today, local) and `{DATE}` (today, `2026-11-17`) are replaced in both. Lines starting with `#` are comments.
 
   {"shot":"name"}             settle, then take the window: <out>/<scenario>/<name>.png
@@ -125,6 +125,12 @@ def fill(text, root):
     midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
     text = re.sub(r"\{TODAY\+(\d+)\}", lambda m: ics_time(midnight + int(m.group(1))), text)
     return re.sub(r"\{NOW([+-]\d+)\}", lambda m: ics_time(time.time() + int(m.group(1))), text)
+
+
+def bun_of(binary):
+    """The bun beside `binary` in its app; a bare binary's: this checkout's bundle's (`scripts/web-bundle`)."""
+    app = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(binary))), "Helpers/bun")
+    return app if os.path.isfile(app) else os.path.join(REPO, "target/web/ottospace.app/Contents/Helpers/bun")
 
 
 def split_flags(text):
@@ -471,7 +477,7 @@ class Instance:
         # A scenario's conversations are drawn as the user sees them, by Chromium: a bundle has it.
         if scenario and ".app/Contents/MacOS/" in binary:
             clean["OTTOSPACE_E2E_WEB"] = "1"
-        clean.update({k: fill(str(v), self.root) for k, v in {**env, **extra}.items()})
+        clean.update({k: fill(str(v), self.root).replace("{BUN}", bun_of(binary)) for k, v in {**env, **extra}.items()})
         self.log = open(os.path.join(self.root, "app.log"), "w")
         self.started = started = time.perf_counter()
         self.proc = subprocess.Popen([binary], env=clean, cwd=os.path.join(self.root, "user"),

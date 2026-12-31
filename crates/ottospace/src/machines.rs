@@ -14,7 +14,7 @@ use ottospace_core::{Action, PaneId, progress, theme};
 use ottospace_worker_core::policy::folds;
 
 use crate::look::rgb;
-use crate::skills::sub_heading;
+use crate::own_sections::sub_heading;
 use crate::{Tooltip, Workspace, cut_text, now_ms, row_meta, sidebar_row, ui, well, words};
 
 use ottospace_link::code::{GROUP as CODE_GROUP, LEN as CODE_LEN};
