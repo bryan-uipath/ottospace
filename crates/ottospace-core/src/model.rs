@@ -3594,6 +3594,8 @@ pub enum Action {
     /// The focused pane alone over the whole display, or every pane back (⌘⇧↵, `zen`); with the keyboard in
     /// the editor on a message, that editor. Only the user's.
     Zen,
+    /// "Leave zen" pressed: out of the zen on show, never into another. Only the user's.
+    ZenLeave,
     /// The shell saw the window leave the display's frame (dragged, zoomed, a display gone): its
     /// mode is over.
     FillEnded,
@@ -5240,6 +5242,7 @@ impl Action {
             | Action::TalkFaces { .. }
             | Action::FillDisplay
             | Action::Zen
+            | Action::ZenLeave
             | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::SideRail(_)
@@ -6234,6 +6237,7 @@ impl Action {
             | Action::TalkFaces { .. }
             | Action::FillDisplay
             | Action::Zen
+            | Action::ZenLeave
             | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::TalkStart
@@ -7878,7 +7882,10 @@ pub struct Model {
     pub zen: Option<zen::Zen>,
     /// The editor on a message alone, over any pane's zen. In the state as `editor.zen`.
     #[serde(skip)]
-    pub editor_zen: Option<zen::EditorZen>,
+    pub editor_zen: bool,
+    /// Zen filled the display itself: the last one's end puts the window back.
+    #[serde(skip)]
+    pub(crate) zen_filled: bool,
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
@@ -8949,7 +8956,8 @@ impl Default for Model {
             live: None,
             fill_display: false,
             zen: None,
-            editor_zen: None,
+            editor_zen: false,
+            zen_filled: false,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
             audits: Default::default(),
@@ -10402,7 +10410,7 @@ impl Model {
                 Some(chat::DRILL_USERS)
             }
             Action::FillDisplay => Some(crate::fill::USERS_ALONE),
-            Action::Zen => Some(zen::USERS_ALONE),
+            Action::Zen | Action::ZenLeave => Some(zen::USERS_ALONE),
             Action::CityCamera { at, step: city::CameraStep::Visit { caller, .. } }
                 if origin == Origin::Socket && self.can_visit(*at, *caller) =>
             {
@@ -14332,6 +14340,7 @@ impl Model {
             Action::DialToggle => self.dial_toggle(),
             Action::FillDisplay => self.fill_window(effects),
             Action::Zen => self.zen_toggle(effects),
+            Action::ZenLeave => self.zen_leave(effects),
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
             Action::SideRail(act) => self.side_rail_act(act, effects),
@@ -20931,6 +20940,7 @@ mod tests {
         Action::TalkFaces { .. },
         Action::FillDisplay,
         Action::Zen,
+        Action::ZenLeave,
         Action::FillEnded,
         Action::SetDisplays { .. },
         Action::SideRail(_),
@@ -21797,6 +21807,7 @@ mod tests {
             Action::TalkFaces { open: true },
             Action::FillDisplay,
             Action::Zen,
+            Action::ZenLeave,
             Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
             Action::SideRail(side_rail::Act::Pin),
@@ -23252,7 +23263,7 @@ mod tests {
                     | Action::TalkFaces { .. }
                     | Action::TalkLane { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
-                    Action::Zen => Some(zen::USERS_ALONE),
+                    Action::Zen | Action::ZenLeave => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
@@ -35026,7 +35037,7 @@ mod tests {
                     | Action::TalkFaces { .. }
                     | Action::TalkLane { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
-                    Action::Zen => Some(zen::USERS_ALONE),
+                    Action::Zen | Action::ZenLeave => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),

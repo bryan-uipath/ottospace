@@ -29672,6 +29672,15 @@ fn zen_shows_the_new_tasks_editor_alone() {
     lines("the text over the window", &|at| at[1] < boxed[1] && at[2] > boxed[2] && at[1] + at[3] >= height - 4.);
     let drawn = otto.drawn();
     assert_eq!((&drawn["frames"], &drawn["overlays"]["box"]), (&json!({}), &Value::Null), "nothing beside it");
+    // The wheel in the margin beside the column scrolls the text: its first line leaves the top.
+    let column = lines("the text's column", &|_| true);
+    let first = |o: &Otto| o.drawn()["viewers"][DRAFT]["caret_rect"][1].as_f64();
+    otto.user_key(&["enter"; 80].join(" "));
+    let foot = otto.wait_for("the caret at the foot", |o| first(o).filter(|y| *y > column[1] + column[3] / 2.));
+    let wheel = json!({"cmd": "mouse", "action": "wheel", "x": column[0] / 2., "y": height / 2., "dy": 100, "precise": true, "as": "user"});
+    otto.call(wheel);
+    otto.wait_for("the text scrolled from the margin", |o| first(o).filter(|y| (y - foot - 100.).abs() < 2.));
+    otto.user_key(&["backspace"; 80].join(" "));
     otto.user_key("enter m o r e");
     // Out: the box again, still being written.
     assert_eq!(zen(&otto.user_key("cmd-shift-enter")), (json!(false), json!(false)));

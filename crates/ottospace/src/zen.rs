@@ -1,5 +1,5 @@
-//! Zen's drawing (`ottospace_core::model::zen`): the focused pane alone under one row, which holds
-//! the window's lights and the way out. Design: `docs/ai/zen.md`.
+//! Zen's drawing (`ottospace_core::model::zen`): the focused pane, or the ⌃G editor, alone under one
+//! row, which holds the window's lights and the way out. Design: `docs/ai/zen.md`.
 
 use gpui::{
     AnyView, AppContext, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Stateful,
@@ -27,9 +27,10 @@ impl Workspace {
 
     /// The editor on a message alone over the whole window, its text in a column a page wide.
     pub(crate) fn render_editor_zen(&self, cx: &mut Context<Self>) -> Option<Div> {
-        self.model.editor_zen.as_ref()?;
-        let editor = self.editor_body(cx);
-        Some(div().size_full().flex().flex_col().bg(rgb(theme::BACKGROUND)).child(editor))
+        self.model.editor_zen.then(|| {
+            let editor = self.editor_body(cx);
+            div().size_full().flex().flex_col().bg(rgb(theme::BACKGROUND)).child(editor)
+        })
     }
 
     /// Zen draws a row of its own over pane `id`, not in its header.
@@ -45,7 +46,7 @@ impl Workspace {
     /// The way out, beside ⌘⇧↵.
     pub(crate) fn zen_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         self.zen_icon("zen:leave", FILL_ICONS[1], "Leave zen · ⌘⇧↵", cx).on_click(cx.listener(|this, _, window, cx| {
-            this.dispatch(Action::Zen, this.input, window, cx);
+            this.dispatch(Action::ZenLeave, this.input, window, cx);
         }))
     }
 

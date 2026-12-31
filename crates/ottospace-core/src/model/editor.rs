@@ -675,14 +675,14 @@ mod tests {
         let (mut m, one) = live();
         m.update(Action::EditorOpen);
         assert_eq!(m.update(Action::Zen), [Effect::FillDisplay { on: true }]);
-        assert!(m.editor_zen.is_some() && m.zen.is_none() && m.editor_keys() && m.drawn_panes().is_empty());
+        assert!(m.editor_zen && m.zen.is_none() && m.editor_keys() && m.drawn_panes().is_empty());
         assert!(!m.layout_fill(), "the next start is not filled by it");
         written(&mut m, "a longer brief");
         assert_eq!(m.update(Action::Zen), [Effect::FillDisplay { on: false }]);
-        assert!(m.editor_zen.is_none() && m.editor_keys(), "still in the editor");
+        assert!(!m.editor_zen && m.editor_keys(), "still in the editor");
         m.update(Action::Zen);
         assert!(key(&mut m, "ctrl-g").contains(&Effect::FillDisplay { on: false }));
-        assert!(m.editor_zen.is_none() && m.editing.is_none());
+        assert!(!m.editor_zen && m.editing.is_none());
         assert_eq!(draft(&m, &one), "a longer brief");
     }
 
@@ -692,11 +692,11 @@ mod tests {
         m.update(Action::OpenCompose { text: "fix zoom".into() });
         m.update(Action::EditorOpen);
         m.update(Action::Zen);
-        assert!(m.editor_zen.is_some() && m.fill_display && m.edits_compose());
+        assert!(m.editor_zen && m.fill_display && m.edits_compose());
         m.update(Action::Zen.sent_by(Origin::Socket));
-        assert!(m.editor_zen.is_some(), "only the user ends it");
+        assert!(m.editor_zen, "only the user ends it");
         key(&mut m, "ctrl-g");
-        assert!(m.editor_zen.is_none() && !m.fill_display && m.composing());
+        assert!(!m.editor_zen && !m.fill_display && m.composing());
     }
 
     /// The new-task editor alone, over the zen of the one terminal.
@@ -709,7 +709,7 @@ mod tests {
         m.update(Action::OpenCompose { text: "fix zoom".into() });
         m.update(Action::EditorOpen);
         m.update(Action::Zen);
-        assert!(m.zen.is_some() && m.editor_zen.is_some());
+        assert!(m.zen.is_some() && m.editor_zen);
         m
     }
 
@@ -718,7 +718,7 @@ mod tests {
         let mut m = over_a_panes_zen();
         let pane = m.zen.as_ref().map(|zen| zen.pane);
         m.update(Action::Close { pane }.sent_by(Origin::System));
-        assert!(m.zen.is_none() && m.editor_zen.is_some() && m.fill_display);
+        assert!(m.zen.is_none() && m.editor_zen && m.fill_display);
         assert_eq!(m.update(Action::Zen), [Effect::FillDisplay { on: false }]);
     }
 
@@ -726,8 +726,33 @@ mod tests {
     fn a_sidebar_asked_for_shows_from_under_both_zens() {
         let mut m = over_a_panes_zen();
         m.update(Action::ToggleSection { section: crate::model::Section::Repos });
-        assert!(m.zen.is_none() && m.editor_zen.is_none() && !m.fill_display);
+        assert!(m.zen.is_none() && !m.editor_zen && !m.fill_display);
         assert_eq!(m.sidebar(), Some(crate::model::Section::Repos));
+    }
+
+    /// ⌃G in a conversation's own pane, in zen: the button and ⌘⇧↵ both leave, never into the editor's.
+    #[test]
+    fn leaving_the_zen_of_the_editors_own_pane_leaves() {
+        for leave in [Action::ZenLeave, Action::Zen] {
+            let (mut m, one) = live();
+            m.update(Action::Zen);
+            assert_eq!(m.zen.as_ref().map(|zen| zen.pane), m.talk_pane(&one), "its own pane");
+            m.update(Action::EditorOpen);
+            assert!(m.zen.is_some() && m.editor_keys() && m.editor_away(), "{:?}", m.zen);
+            m.update(leave);
+            assert!(m.zen.is_none() && !m.editor_zen && !m.fill_display && m.editor_keys());
+        }
+    }
+
+    /// The new-task editor in its box over a pane's zen: that pane's "Leave zen" leaves it.
+    #[test]
+    fn leave_zen_under_the_new_task_editor_leaves() {
+        let mut m = over_a_panes_zen();
+        m.update(Action::ZenLeave);
+        assert!(m.zen.is_some() && !m.editor_zen && m.fill_display, "the editor's first");
+        m.update(Action::ZenLeave);
+        assert!(m.zen.is_none() && !m.editor_zen && !m.fill_display);
+        assert_eq!(m.update(Action::ZenLeave), []);
     }
 
     /// ⌘B: the new page's address is typed in a field the editor would hide.
@@ -738,7 +763,7 @@ mod tests {
         m.update(Action::Zen);
         m.update(Action::WebNew { axis: crate::Axis::Right });
         assert!(m.inline_input.is_some(), "no field: {:?}", m.mode());
-        assert!(m.editor_zen.is_none() && !m.fill_display);
+        assert!(!m.editor_zen && !m.fill_display);
     }
 
     #[test]
@@ -749,14 +774,14 @@ mod tests {
             m.update(Action::EditorOpen);
             m.update(Action::Zen);
             m.update(opens.clone());
-            assert!(m.editor_zen.is_none() && !m.fill_display && m.editing.is_some(), "{opens:?}");
+            assert!(!m.editor_zen && !m.fill_display && m.editing.is_some(), "{opens:?}");
         }
         // The palette is over it: closed, the editor is alone still.
         let (mut m, _) = live();
         m.update(Action::EditorOpen);
         m.update(Action::Zen);
         m.update(Action::PaletteOpen);
-        assert!(m.editor_zen.is_some());
+        assert!(m.editor_zen);
     }
 
     /// A card waits: ⌃G opens nothing (the composer is not on show).

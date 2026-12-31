@@ -34,16 +34,6 @@ pub(super) fn intrudes(action: &Action) -> bool {
 pub struct Zen {
     /// The pane shown alone: the focused one.
     pub pane: PaneId,
-    /// It filled the display itself: its end puts the window back.
-    #[serde(skip)]
-    pub(crate) filled: bool,
-}
-
-/// The editor on a message or the new task alone over the display (⌘⇧↵ in it).
-#[derive(Clone, Debug, PartialEq)]
-pub struct EditorZen {
-    /// As `Zen::filled`.
-    pub(crate) filled: bool,
 }
 
 /// What was open before a step, to tell what the step opened.
@@ -58,13 +48,13 @@ pub(super) struct Before {
 impl Model {
     /// A pane, or the editor, is alone on the display.
     pub fn in_zen(&self) -> bool {
-        self.zen.is_some() || self.editor_zen.is_some()
+        self.zen.is_some() || self.editor_zen
     }
 
     /// The panes ottospace's window draws: the zen one alone, none under the code view or the editor alone, else
     /// every one of the tab on show but the one on the rail's display (`stage`).
     pub fn drawn_panes(&self) -> Vec<PaneId> {
-        if self.code_here() || self.editor_zen.is_some() {
+        if self.code_here() || self.editor_zen {
             return Vec::new();
         }
         let mut drawn = self.zen.as_ref().map_or_else(|| self.shown_panes(), |zen| vec![zen.pane]);
@@ -74,17 +64,14 @@ impl Model {
 
     /// ⌘⇧↵: the focused pane alone, or every pane back. In the editor on a message, that editor.
     pub(super) fn zen_toggle(&mut self, effects: &mut Vec<Effect>) {
-        if self.editor_zen.is_some() {
+        if self.editor_zen {
             return self.editor_zen_end(effects);
         }
         // A comment's editor stays in its diff, beside the lines it is about.
         if self.editor_keys() && self.editor_shown() && !self.editor_away() {
             self.close_overlay_sidebar();
-            let filled = !self.fill_display;
-            if filled {
-                self.fill_window(effects);
-            }
-            self.editor_zen = Some(EditorZen { filled });
+            self.zen_fill(effects);
+            self.editor_zen = true;
             return;
         }
         if self.zen.is_some() {
@@ -99,33 +86,47 @@ impl Model {
         self.close_overlay_sidebar();
         self.fold_drawer(effects);
         self.rail_focus = None;
-        let filled = !self.fill_display;
-        if filled {
-            self.fill_window(effects);
+        self.zen_fill(effects);
+        self.zen = Some(Zen { pane });
+    }
+
+    /// "Leave zen" pressed: out of the one on show, never into the editor's (⌃G open in the zen pane).
+    pub(super) fn zen_leave(&mut self, effects: &mut Vec<Effect>) {
+        match self.editor_zen {
+            true => self.editor_zen_end(effects),
+            false => self.zen_end(effects),
         }
-        self.zen = Some(Zen { pane, filled });
     }
 
     pub(super) fn zen_end(&mut self, effects: &mut Vec<Effect>) {
-        if self.zen.take().is_some_and(|zen| zen.filled) {
-            // The editor over it still fills the display: its end puts the window back.
-            match &mut self.editor_zen {
-                Some(editor) => editor.filled = true,
-                None => self.fill_ended(effects),
-            }
-        }
-    }
-
-    /// The editor is in its conversation's pane on the rail's display, in a window of its own.
-    pub fn editor_away(&self) -> bool {
-        let pane = || self.talk.as_ref().and_then(|talk| self.talk_pane(&talk.task));
-        !self.edits_compose() && self.stage().is_some() && pane() == self.stage()
+        self.zen = None;
+        self.zen_unfill(effects);
     }
 
     fn editor_zen_end(&mut self, effects: &mut Vec<Effect>) {
-        if self.editor_zen.take().is_some_and(|zen| zen.filled) {
+        self.editor_zen = false;
+        self.zen_unfill(effects);
+    }
+
+    fn zen_fill(&mut self, effects: &mut Vec<Effect>) {
+        if !self.fill_display {
+            self.zen_filled = true;
+            self.fill_window(effects);
+        }
+    }
+
+    /// The last zen over puts back the window zen filled.
+    fn zen_unfill(&mut self, effects: &mut Vec<Effect>) {
+        if !self.in_zen() && std::mem::take(&mut self.zen_filled) {
             self.fill_ended(effects);
         }
+    }
+
+    /// ⌘⇧↵ in the editor is its conversation's pane's: that pane is on the rail's display, or in zen already.
+    pub fn editor_away(&self) -> bool {
+        let zen = self.zen.as_ref().map(|zen| zen.pane);
+        let in_zen = || self.talk.as_ref().is_some_and(|talk| zen.is_some() && self.talk_pane(&talk.task) == zen);
+        !self.edits_compose() && (self.stage_talks() || in_zen())
     }
 
     /// After a step: a pane's zen and the editor's end at what they would hide.
@@ -144,7 +145,7 @@ impl Model {
     /// After a step: the editor is alone no more once it closed, the keyboard went under it, the user
     /// opened what it hides, or the window left the display.
     fn settle_editor_zen(&mut self, opened: bool, effects: &mut Vec<Effect>) {
-        if self.editor_zen.is_none() {
+        if !self.editor_zen {
             return;
         }
         // What shows over it has the keyboard for now; anything else that has it is hidden.

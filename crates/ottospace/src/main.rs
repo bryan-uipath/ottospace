@@ -830,7 +830,7 @@ const MAX_SPACE: f32 = 220.;
 const NARROW_SPACE: f32 = 100.;
 /// Home's house, over the welcome screen's heading.
 const HOME_ICON: &str = "icons/home.svg";
-/// The top row's Fill the Whole Display button: off (arrows out), on (arrows in).
+/// Fill the Whole Display and zen buttons: off (arrows out), on (arrows in).
 const FILL_ICONS: [&str; 2] = ["icons/fill-expand.svg", "icons/fill-collapse.svg"];
 /// The bug button's icon, and its key (in its tooltip only).
 const BUG_ICON: &str = "icons/bug.svg";

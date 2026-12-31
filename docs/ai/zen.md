@@ -24,7 +24,8 @@ mode' that just makes the current pane full screen, and a way to exit out".
   Notices.
 - **In ⌃G's editor** (a message, the new task) it shows that editor alone, for a longer brief: its text in a
   column a page wide, over any pane's zen. ⌘⇧↵ or the button puts it back where it was; ⌃G, ⌘S or Back puts the
-  text back and ends it. It ends too when the keyboard goes under it. A comment's editor has none: it stays
+  text back and ends it. It ends too when the keyboard goes under it.
+  In a pane already in zen there is nothing to widen: ⌘⇧↵ leaves, as that pane's button always does. A comment's editor has none: it stays
   beside the lines it is about.
 - The key is iTerm's Maximize Active Pane. In the new-task box itself it stays "for later".
 

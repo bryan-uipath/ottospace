@@ -47,12 +47,11 @@ impl Model {
     pub fn stage_keys(&self) -> bool {
         let staged = self.stage().is_some() && self.focused == self.stage() && self.side_rail().is_some();
         let own_menu = || self.row_menu.as_ref().is_none_or(|menu| self.stage_menu(&menu.row));
-        // Its conversation's composer: typed there.
-        let talks = || self.talk.as_ref().is_some_and(|talk| self.talk_pane(&talk.task) == self.stage());
         let own = match self.mode() {
             super::Mode::Normal => self.field().is_none(),
             super::Mode::Visual => true,
-            super::Mode::Talk => talks(),
+            // Its conversation's composer: typed there.
+            super::Mode::Talk => self.stage_talks(),
             // Its page's address, typed in its header.
             super::Mode::Inline => {
                 matches!(self.inline_input, Some(super::InlineInput::Address { pane, .. }) if Some(pane) == self.stage())
@@ -64,6 +63,12 @@ impl Model {
         let over = over || self.agent.menu.is_some_and(|menu| Some(menu.pane) != self.stage());
         let over = over || self.profile_rules.is_some() || self.speech_compare.is_some();
         staged && own && own_menu() && !over
+    }
+
+    /// Its pane is the shown conversation's.
+    pub(crate) fn stage_talks(&self) -> bool {
+        let stage = self.stage();
+        stage.is_some() && self.talk.as_ref().is_some_and(|talk| self.talk_pane(&talk.task) == stage)
     }
 
     /// `row`'s menu is of its pane: drawn over it.

@@ -1,7 +1,7 @@
 //! Shell half of ⌃G: the editor on a draft (`model::editor`), a file viewer's with no pane, drawn
-//! in the drawer where the conversation was, or over the new-task box.
+//! in the drawer where the conversation was, over the new-task box, or alone on the display (`zen`).
 
-use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, ScrollWheelEvent, Window, div, point, prelude::*, px};
 use ottospace_core::model::editor::{DRAFT, Target};
 use ottospace_core::{Action, theme};
 
@@ -28,7 +28,7 @@ pub fn sweep() {
 }
 
 impl Workspace {
-    /// The drawer's body while the editor is open: what it edits and its Back, its text (a click
+    /// The editor's body, where it is drawn: what it edits and its Back, its text (a click
     /// gives it the keyboard), and a line while a request waits.
     pub(crate) fn editor_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let (what, chat) = match self.model.editing.as_ref().map(|editing| &editing.target) {
@@ -43,10 +43,10 @@ impl Workspace {
                 cx.stop_propagation();
                 this.editor_end(window, cx);
             }));
-        let zen = self.model.editor_zen.is_some();
+        let zen = self.model.editor_zen;
         let alone = match zen {
             true => Some(self.zen_button(cx).into_any_element()),
-            // On the rail's display the key is its pane's.
+            // On the rail's display, or in its pane's zen, the key is the pane's.
             false => (!self.model.editor_away()).then(|| self.editor_zen_button(cx)),
         };
         let note = div()
@@ -72,6 +72,7 @@ impl Workspace {
                 .flex_none()
                 .px_3()
                 .py_1()
+                .when(zen, |d| d.w_full().max_w(px(ZEN_WIDTH)).mx_auto())
                 .text_xs()
                 .text_color(rgb(theme::WARNING))
                 .child(self.controls.mark("talk:editor-waits".to_string()))
@@ -92,7 +93,21 @@ impl Workspace {
                     cx.stop_propagation();
                 }),
             );
-        div().flex_1().min_h_0().flex().flex_col().child(note).child(text).children(waits).into_any_element()
+        // Alone: the wheel in the margins beside the column scrolls it too.
+        let list = self.viewers.get(&DRAFT).map(|view| view.handle()).filter(|_| zen);
+        let body = div().id("editor-body").flex_1().min_h_0().flex().flex_col().child(note).child(text).children(waits);
+        body.when_some(list, |d, list| {
+            d.on_scroll_wheel(cx.listener(move |_, e: &ScrollWheelEvent, window, cx| {
+                let (area, at) = (list.bounds(), list.offset());
+                if e.position.y < area.top() || (area.left()..area.right()).contains(&e.position.x) {
+                    return;
+                }
+                let y = at.y + e.delta.pixel_delta(window.line_height()).y;
+                list.set_offset(point(at.x, y.clamp(-list.max_offset().height, px(0.))));
+                cx.notify();
+            }))
+        })
+        .into_any_element()
     }
 
     /// The editor alone on the display, beside ⌘⇧↵.
@@ -144,7 +159,7 @@ impl Workspace {
             "target": target,
             "keys": self.model.editor_keys(),
             "shown": self.model.editor_drawn(),
-            "zen": self.model.editor_zen.is_some(),
+            "zen": self.model.editor_zen,
         })
     }
 }
