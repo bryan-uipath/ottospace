@@ -20,7 +20,8 @@ const MOST: usize = 8;
 pub const MOST_ROWS: usize = 2000;
 const TITLE: usize = 80;
 const TEXT: usize = 300;
-const HOVER: usize = 1000;
+/// Two full paths and a description, as a linked skill's.
+const HOVER: usize = 4000;
 
 /// A section as registered.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -49,6 +50,8 @@ pub enum Icon {
 #[serde(default)]
 pub struct Row {
     pub title: String,
+    /// What it is from one read to the next, where its title does not say: two repositories of one name.
+    pub key: Option<String>,
     pub detail: Option<String>,
     pub hover: Option<String>,
     pub icon: Option<RowIcon>,
@@ -84,7 +87,7 @@ pub enum Level {
 /// A row, flat, its texts cleaned.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
-    /// What it is from one read to the next: the titles down to it.
+    /// What it is from one read to the next: the keys, else titles, down to it.
     pub key: String,
     pub level: Level,
     /// The heading it is under, by key.
@@ -163,7 +166,8 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
                 return;
             }
             // Two of one title are two rows.
-            let named = [over, &[title.as_str()]].concat().join("\u{1f}");
+            let own = row.key.as_deref().unwrap_or(&title);
+            let named = [over, &[own]].concat().join("\u{1f}");
             let seen = keys.entry(named.clone()).or_default();
             *seen += 1;
             let key = if *seen == 1 { named } else { format!("{named}\u{1f}\u{1f}{seen}") };
@@ -453,6 +457,12 @@ mod tests {
         assert!(keys[3] != keys[4] && m.own_open(&keys[4], Axis::Right).is_none(), "{keys:?}");
         m.update(Action::GroupFold { group: ListGroup::Own(0, keys[0].clone()) }.sent_by(Origin::User));
         assert_eq!(m.own_lines(0).len(), 2);
+        // Another of its title, by a key of its own: not folded too.
+        open(&mut m, 0);
+        let other = SKILLS.replacen(r#"{"title": "flow""#, r#"{"title": "flow", "key": "/b/flow""#, 1);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 3, 0, Ok(&other));
+        assert_eq!(m.own_lines(0).len(), 5);
     }
 
     #[test]

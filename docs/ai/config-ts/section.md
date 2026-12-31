@@ -24,6 +24,7 @@ section("Skills", { icon: "book", empty: "No skills yet: …", rows: async () =>
 
 type Row = {
   title: string;
+  key?: string;              // what it is from one read to the next; its title, if left out
   detail?: string;           // small, at the row's end: "can't read"
   hover?: string;            // lines
   icon?: "link";             // a closed set, as `section`'s own
@@ -54,7 +55,8 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
   answers, the one place it is slower than Rust: 376 ms at the median against 62 (seven starts of a dev build, from the click to rows in the
   state, a Mac at a load of 35 to 75). Opened again, its rows are there at once.
 - To settle in step 3: that first opening, e.g. by one read of Taloplex's own sections once it has started; and on a change of workspace, the rows
-  of the one before stay until the read ends, where Rust drops them at once.
+  of the one before stay until the read ends, where Rust drops them at once; if that read fails they stay
+  for good, and open files of the other checkout.
 - Late rows (of another workspace, a file since reloaded, or a section closed since) are dropped, and asked for again.
 - An Undo of a reload keeps the open section, with its rows, until the text put back says what it registers.
 - Not chosen: running again only when an answer it asked for changed. It cannot see what `shell.cmd` read.
@@ -65,7 +67,7 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
   runs, so a reload that reorders sections moves nothing. Never saved in `layout.json` (Skills is not either). A reload that drops the
   one open closes it.
 - `Effect::ConfigTsRows { hash, title, ask }` runs it, `Step::SectionRows { ask, now, said }` answers; the core cleans, cuts and holds the rows and
-  the list's (`ListRow::Own`, by the titles down to it). Headings fold as every section's (`ListGroup::Own`), so a repository's fold is its own.
+  the list's (`ListRow::Own`, by the keys, else titles, down to it). Headings fold as every section's (`ListGroup::Own`), so a repository's fold is its own.
 - The user's section of a built-in's title takes its place, as a command's does.
 - The state (`config_ts.sections`) has, for each: built in or not, read, failed, and each line's kind and rect. Never a title, hover or path, nor in a bug report.
 - Only the user's opening or the timer runs it. A client may open a section, as today; a user's file runs only while it is on.

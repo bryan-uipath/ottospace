@@ -75,17 +75,18 @@ section("Skills (config.ts)", {
   empty: "No skills yet: each folder with a SKILL.md in ~/.claude/skills, ~/.codex/skills or ~/.agents/skills is one.",
   rows: async () => {
     const [all, here] = [await skills.list(), await workspace.current()];
+    // By folder: two repositories of one name fold apart.
     const scopes = [
-      { scope: "workspace", title: here?.name ?? "Workspace", hover: `${short(here?.folder ?? "")}: .claude/skills, .codex/skills, .agents/skills` },
-      { scope: "global", title: "Global", hover: "Your home's skills folders and installed plugins" },
+      { scope: "workspace", key: here?.folder, title: here?.name ?? "Workspace", hover: `${short(here?.folder ?? "")}: .claude/skills, .codex/skills, .agents/skills` },
+      { scope: "global", key: "global", title: "Global", hover: "Your home's skills folders and installed plugins" },
     ];
-    return scopes.flatMap(({ scope, title, hover }) => {
+    return scopes.flatMap(({ scope, key, title, hover }) => {
       const those = all.filter((skill) => skill.scope === scope);
       const folders = Object.entries(FOLDERS).map(([folder, title]) => ({
         title,
         rows: those.filter((skill) => skill.folder === folder).map(row),
       }));
-      return those.length ? [{ title, hover, rows: folders.filter(({ rows }) => rows.length) }] : [];
+      return those.length ? [{ title, key, hover, rows: folders.filter(({ rows }) => rows.length) }] : [];
     });
   },
 });

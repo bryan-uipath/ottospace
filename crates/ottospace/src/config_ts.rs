@@ -861,7 +861,8 @@ command(\"Codes\", async () => {{
         skill(app.join(".claude/skills/ship"), "---\nname: ship\ndescription: Ships.\n---\n");
         std::fs::create_dir_all(user.join(".codex/skills")).unwrap();
         std::os::unix::fs::symlink(user.join(".agents/skills/tidy"), user.join(".codex/skills/tidy")).unwrap();
-        std::fs::create_dir_all(user.join(".codex/skills/broken/SKILL.md")).unwrap();
+        std::fs::create_dir_all(user.join(".codex/skills/broken")).unwrap();
+        std::fs::write(user.join(".codex/skills/broken/SKILL.md"), [0xff]).unwrap();
         let read = |here: Option<PathBuf>| {
             let mut answers = Answers::kept_in(dir.join("data"));
             answers.workspace = here.as_ref().map(|_| "app".into());
@@ -881,13 +882,13 @@ command(\"Codes\", async () => {{
             "{tidy:?}"
         );
         assert!(tidy.hover.as_ref().is_some_and(|hover| hover.starts_with("Tidies.\n")), "{tidy:?}");
-        for row in under(&global[1]) {
-            let hover = row.hover.clone().unwrap_or_default();
-            match row.title.as_str() {
-                "tidy" => assert!(row.tone == Some(Tone::Dim) && row.icon.is_some() && hover.contains("Linked from ")),
-                _ => assert!(row.tone == Some(Tone::Error) && hover.contains("Can't read: "), "{row:?}"),
-            }
-        }
+        let codex = under(&global[1]);
+        assert_eq!(titles(&codex), ["broken", "tidy"]);
+        let hover = |row: &Row| row.hover.clone().unwrap_or_default();
+        let (broken, linked) = (&codex[0], &codex[1]);
+        assert_eq!((broken.tone, broken.detail.as_deref()), (Some(Tone::Error), Some("can't read")));
+        assert!(hover(broken).contains("Can't read: "), "{broken:?}");
+        assert!(linked.tone == Some(Tone::Dim) && linked.icon.is_some() && hover(linked).contains("Linked from "));
     }
 
     /// With the bun of this machine; nothing where there is none.

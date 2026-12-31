@@ -1,5 +1,5 @@
 # Skills twice, each on the same made-up home: the section in Rust, then the one of `config.builtins.ts` (`config_ts` flag),
-# read by the app's own bun. In no workspace, then in a repository with a skill of its own.
+# read by the app's own bun. In a repository with a skill of its own.
 {"env":{"OTTOSPACE_FEATURES":"config_ts","OTTOSPACE_BUN":"{REPO}/target/web/ottospace.app/Contents/Helpers/bun","OTTOSPACE_SKILLS_HOME":"{REPO}/scripts/shots/skills/user"}}
 {"cmd":"split","kind":"empty"}
 {"until":"config_ts.sections","len":1}

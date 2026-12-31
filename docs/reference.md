@@ -2681,7 +2681,7 @@ section("Notes", {
 
 `icon` is `book`, `clock`, `folder`, `list`, `robot` or `web`. The file gives rows and Taloplex draws them: a row has a `title`, and if you like a
 `detail` at its end, a `hover`, `icon: "link"`, a `tone` (`dim` or `error`) and `open`, the full path of a file that a click or ↵ opens in the viewer (⇧: below).
-One with `rows` is a heading over them, which folds; one in a heading is a name over its rows, and no deeper. At most 8 sections, 2,000 rows.
+`key` tells apart two rows of one title from one read to the next, as two repositories' headings. One with `rows` is a heading over them, which folds; one in a heading is a name over its rows, and no deeper. At most 8 sections, 2,000 rows.
 
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
 most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why. It may ask what a command may
@@ -2705,7 +2705,7 @@ skills. The state's `skills_bar` gives `on`, `workspace` (the workspace has a fo
 `OTTOSPACE_SKILLS_HOME` stands for your home; none named, none is read.
 
 With `config_ts` on, **Skills (config.ts)** is under it: the same list, from the file that comes with Taloplex
-(`config.builtins.ts`), to become the only one.
+(`config.builtins.ts`).
 
 ### History
 
