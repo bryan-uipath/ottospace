@@ -517,11 +517,13 @@ impl Model {
     }
 
     /// The projects a new task may be filed under, that a `#` tag can carry: with `notes` (the user's own Ask)
-    /// those of the notes, areas too, then those tasks name.
+    /// those of the notes, areas too, and of `config.ts`, then those tasks name.
     fn remote_say_projects(&self, notes: bool) -> Vec<String> {
         let listed = self.projects.listed.iter().chain(&self.projects.areas).filter(|_| notes);
         let mut all: Vec<&str> = Vec::new();
-        for name in listed.map(|project| crate::focus::project_name(&project.path)).chain(self.tasks.projects()) {
+        let given = self.tags_given().filter(|_| notes).map(|tag| tag.name.as_str());
+        let listed = listed.map(|project| crate::focus::project_name(&project.path)).chain(given);
+        for name in listed.chain(self.tasks.projects()) {
             if !all.iter().any(|known| known.to_lowercase() == name.to_lowercase()) {
                 all.push(name);
             }

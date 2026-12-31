@@ -5599,7 +5599,8 @@ impl Action {
                 | config_ts::Step::BuiltIn { .. }
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
-                | config_ts::Step::ItemSaid { .. },
+                | config_ts::Step::ItemSaid { .. }
+                | config_ts::Step::TagsSaid { .. },
             ) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
@@ -6707,7 +6708,17 @@ pub enum Effect {
         hash: String,
         id: String,
     },
-    /// Keep the ids of the status items that may run by themselves.
+    /// Read its list of tags `title` (`config_ts::Step::TagsSaid`), of the text kept of `hash`.
+    ConfigTsTagsRead {
+        hash: String,
+        title: String,
+    },
+    /// Keep what its lists of tags gave, by title, for the next start.
+    ConfigTsTagsKeep {
+        hash: String,
+        lists: Vec<(String, Vec<own_tags::Tag>)>,
+    },
+    /// Keep the ids of the status items and lists of tags that may run by themselves.
     ConfigTsItems {
         ids: Vec<String>,
     },
@@ -7732,6 +7743,7 @@ pub mod language;
 mod machine_room;
 pub mod own_sections;
 pub mod own_status;
+pub mod own_tags;
 pub mod pane_record;
 pub mod problems;
 pub mod rail;
@@ -7903,6 +7915,8 @@ pub struct Model {
     /// What the status bar's items said.
     #[serde(skip)]
     own_statuses: own_status::OwnStatuses,
+    #[serde(skip)]
+    own_tags: own_tags::OwnTagLists,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8954,6 +8968,7 @@ impl Default for Model {
             config_ts_built_in: Default::default(),
             own: Default::default(),
             own_statuses: Default::default(),
+            own_tags: Default::default(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -16420,7 +16435,7 @@ impl Model {
             }
         }
         projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
-        // Then the notes' own with no task yet, in the section's order: not for a line a client wrote,
+        // Then the notes' own with no task yet, in the section's order, and those `config.ts` gives: not for a line a client wrote,
         // which would find their names by typing.
         let notes = self.names_notes();
         // An idea or a resource is no project.
@@ -16429,6 +16444,11 @@ impl Model {
             let name = crate::focus::project_name(&project.path);
             if !projects.iter().any(|(_, seen)| seen.to_lowercase() == name.to_lowercase()) {
                 projects.push((0, name));
+            }
+        }
+        for tag in self.tags_added().filter(|_| notes) {
+            if !projects.iter().any(|(_, seen)| seen.to_lowercase() == tag.name.to_lowercase()) {
+                projects.push((0, &tag.name));
             }
         }
         let detail = |n: usize| match n {
@@ -16446,7 +16466,8 @@ impl Model {
 
     /// `project_names` has a row, without listing them: the box asks several times a frame.
     pub(crate) fn any_project(&self) -> bool {
-        let noted = !self.projects.listed.is_empty() || !self.projects.areas.is_empty();
+        let given = self.tags_given().next().is_some();
+        let noted = given || !self.projects.listed.is_empty() || !self.projects.areas.is_empty();
         self.tasks.list.iter().any(|task| task.project.is_some()) || noted && self.names_notes()
     }
 

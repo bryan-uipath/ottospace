@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::own_sections::{self, OwnSection, Row};
 use super::own_status::{self, Allowed, Item, OwnStatus};
+use super::own_tags::{self, OwnTags, Tag};
 use super::{Action, Confirm, Effect, Model, Origin};
 use crate::applets::{Call, Refused, stored};
 use crate::ax::truncate;
@@ -36,6 +37,8 @@ pub struct Registered {
     pub sections: Vec<OwnSection>,
     #[serde(default)]
     pub statuses: Vec<OwnStatus>,
+    #[serde(default)]
+    pub tags: Vec<OwnTags>,
 }
 
 #[cfg(test)]
@@ -85,6 +88,12 @@ pub enum Step {
     ItemSaid { now: u64, said: Result<Option<Item>, String> },
     /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
     ItemClick { id: String, axis: Axis },
+    /// What the lists of tags of the text of `hash` last gave, by title, as Taloplex starts.
+    TagsKept { hash: String, lists: Vec<(String, Vec<Tag>)> },
+    /// The list of tags `title` is due (`Model::tags_next`): it is read.
+    TagsRead { title: String },
+    /// What that read said, `now` (ms).
+    TagsSaid { now: u64, said: Result<Vec<Tag>, String> },
     /// The command `title`, which runs, opens a file in the viewer.
     Open { title: String, path: String },
 }
@@ -148,7 +157,7 @@ pub(crate) struct ConfigTs {
     told: bool,
     /// They chose reload on save.
     pub(super) reloads: bool,
-    /// The status items they let run by themselves.
+    /// The status items and lists of tags they let run by themselves.
     pub(crate) items: Allowed,
     /// The text saved since that was given to run: once.
     tried: Option<String>,
@@ -180,6 +189,9 @@ impl Model {
             | Step::SectionRows { .. }
             | Step::ItemRead { .. }
             | Step::ItemSaid { .. }
+            | Step::TagsKept { .. }
+            | Step::TagsRead { .. }
+            | Step::TagsSaid { .. }
             | Step::Open { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
         }
     }
@@ -209,7 +221,13 @@ impl Model {
             1 => "; 1 status bar item waits for your click there".into(),
             n => format!("; {n} status bar items wait for your click there"),
         };
-        let text = format!("config.ts reloaded: {}{waits}", changes(&before.registered, self.config_ts_registered()?));
+        // They have no place to click.
+        let tags = match self.tag_lists_waiting() {
+            0 => "",
+            _ => "; its new tags wait until you turn config.ts off and on",
+        };
+        let text =
+            format!("config.ts reloaded: {}{waits}{tags}", changes(&before.registered, self.config_ts_registered()?));
         Some((Notice { kind: Kind::ConfigTsReloaded, text }, self.config_ts.reloaded))
     }
 
@@ -237,6 +255,13 @@ impl Model {
             return &self.config_ts.ran_before.statuses;
         }
         self.config_ts_registered().map_or(&[], |all| &all.statuses)
+    }
+
+    pub(super) fn config_ts_tags(&self) -> &[OwnTags] {
+        if self.config_ts_pending() {
+            return &self.config_ts.ran_before.tags;
+        }
+        self.config_ts_registered().map_or(&[], |all| &all.tags)
     }
 
     /// A text is on that has not said yet what it registers.
@@ -274,6 +299,7 @@ impl Model {
         self.config_ts_stepped(step, effects);
         self.own_settle();
         self.items_settle();
+        self.tags_settle();
     }
 
     fn config_ts_stepped(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -386,13 +412,14 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
-            // Ours have no status item yet.
+            // Ours have no status item and no tags yet.
             Step::BuiltIn { said: Ok(Registered { commands, sections, .. }) } => {
                 let sections = own_sections::registered(sections);
                 self.config_ts_built_in = Registered { commands, sections, ..Registered::default() }
             }
             Step::SectionRead | Step::SectionRows { .. } => self.own_step(step, effects),
             Step::ItemRead { .. } | Step::ItemSaid { .. } | Step::ItemClick { .. } => self.item_step(step, effects),
+            Step::TagsKept { .. } | Step::TagsRead { .. } | Step::TagsSaid { .. } => self.tags_step(step, effects),
             // One that ended opens nothing over what the user does by then.
             Step::Open { title, path } if self.config_ts_calls.contains(&title) => {
                 let axis = crate::layout::Axis::Right;
@@ -498,6 +525,7 @@ fn registered(
         commands: all.commands.into_iter().take(MOST).map(own).collect(),
         sections: own_sections::registered(all.sections),
         statuses: own_status::registered(all.statuses),
+        tags: own_tags::registered(all.tags),
     })
     .map_err(|why| truncate(&one_line(&why), ERROR))
 }
@@ -510,7 +538,8 @@ fn changes(before: &Registered, now: &Registered) -> String {
         let named = |kind: u8, title: &str| (kind, Own { title: title.into(), key: None });
         let commands = of.commands.iter().map(|own| (0, own.clone()));
         let sections = of.sections.iter().map(|own| named(1, &own.title));
-        commands.chain(sections).chain(of.statuses.iter().map(|own| named(2, &own.title))).collect()
+        let statuses = of.statuses.iter().map(|own| named(2, &own.title));
+        commands.chain(sections).chain(statuses).chain(of.tags.iter().map(|own| named(3, &own.title))).collect()
     };
     let (before, now) = (&all(before)[..], &all(now)[..]);
     let same = |a: &(u8, Own), b: &(u8, Own)| a.0 == b.0 && a.1.title == b.1.title;
@@ -532,9 +561,13 @@ fn changes(before: &Registered, now: &Registered) -> String {
 
 /// e.g. "1 command", or "2 commands, 1 section, 1 status bar item".
 pub fn counted(all: &Registered) -> String {
-    let some = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    let some = |n: usize, what: &str| match what {
+        "list of tags" if n != 1 => format!("{n} lists of tags"),
+        _ => format!("{n} {what}{}", if n == 1 { "" } else { "s" }),
+    };
     let commands = some(all.commands.len(), "command");
-    let more = [(all.sections.len(), "section"), (all.statuses.len(), "status bar item")];
+    let more =
+        [(all.sections.len(), "section"), (all.statuses.len(), "status bar item"), (all.tags.len(), "list of tags")];
     let more = more.into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!(", {}", some(n, what)));
     commands + &more.collect::<String>()
 }
