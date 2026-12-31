@@ -1,6 +1,6 @@
 # Code city layers from `config.ts`
 
-2026-12-30. Proposed: nothing here is built. [Mockup](mockup.html) (its buttons are the questions below), [the three examples](examples.ts).
+2026-12-30. Proposed: nothing here is built. [Mockup](mockup.html), [the three examples](examples.ts).
 
 Bryan: "it'd be useful for there to be a contribution model for the code city to add layers … ideally, these wouldn't need to be baked in,
 but could be contributed via config.ts (which could later evolve into a more robust extension model)".
@@ -13,10 +13,13 @@ same idea as [`section`](../../config-ts/section.md), with its names, checks and
 ```ts
 type Repo = { name: string; folder: string };          // the city's checkout, as `workspace.current` gives one
 
-cityLayer(title: string, how:                          // exactly one of the three
+cityLayer(title: string, how: (                        // exactly one of the three
   | { pins: (repo: Repo) => Promise<Pin[]> }
   | { heat: (repo: Repo) => Promise<Heat[]> }
-  | { road: (repo: Repo) => Promise<Spot[]> });   // in order
+  | { road: (repo: Repo) => Promise<Spot[]> }          // in order
+) & {
+  actions?: Record<string, (repo: Repo) => unknown>;   // buttons of its own, by title: 4 at most
+});
 
 type Spot = {
   path: string;            // from the checkout's top, or a full path inside it
@@ -45,7 +48,7 @@ All can be written with these alone. [examples.ts](examples.ts) ran in the bundl
 | | Data | Tested on | Where it goes |
 |---|---|---|---|
 | **Sentry**, `pins` | `sentry api` by `shell.cmd`, with your own `sentry auth login`: the 20 most frequent open issues, then each one's latest event for its file and line (the list has neither) | JSON made up in the shape of Sentry's docs, not a real account | The docs: it names your organization |
-| **Trace**, `heat` | A `.cpuprofile` or a Chrome trace, chosen by a command and kept in `store` for that checkout. Each sample counts for the nearest function of this repository in its stack, so a library's time is its callback's | A real Node profile, in a folder with a space in its name; the same in Chrome's shape, beside a second profile with the same node numbers. A 400 ms library loop is its caller's | The docs, until a second person wants it |
+| **Trace**, `heat` | A `.cpuprofile` or a Chrome trace, chosen by its own button and kept in `store` for that checkout. Each sample counts for the nearest function of this repository in its stack, so a library's time is its callback's | A real Node profile, in a folder with a space in its name; the same in Chrome's shape, beside a second profile with the same node numbers. A 400 ms library loop is its caller's | The docs, until a second person wants it |
 | **Tour**, `road` | `review.tour(folder)`, a new read call: below | A stand-in | `config.builtins.ts`: one line, no account |
 
 `review.tour(folder): Promise<Spot[]>` gives the stops of the tour of that checkout's change in the workspace on show, a stop's `file` as `path` and its
@@ -67,11 +70,23 @@ All can be written with these alone. [examples.ts](examples.ts) ran in the bundl
 
 ## When it is read
 
-- On the pick, and on Refresh. Also when `config.ts` is reloaded while it is on: what it says may differ. No timer.
-- The Tour alone needs more: a layer that asked `review.tour` is read again when that tour changes. In its slice.
+- On the pick, on Refresh, after one of its own actions, and when `config.ts` is reloaded while it is on.
+- **By itself, when what it asked Taloplex for changes** (Bryan, 2026-12-30). A run's calls are noted: a layer that asked `review.tour` is read again
+  when that tour changes. The rule is the call's, not the Tour's: each later call that can change says when it did, and every layer that
+  asked it follows. At most once a second, and only while its city is on show.
+- What Taloplex cannot see (Sentry, a file) waits for Refresh. An `every: minutes` can come with the first layer that needs it.
 - A pick is for one checkout: Sentry on `web` runs nothing for `api`. It lasts until Taloplex quits, so no start of it asks the network by itself.
 - 60 s at most, as a command: you asked, and nothing waits for it. The marks before stay until it answers, or if it fails.
 - Each read of a layer and checkout has a number, as a section's: an answer to an older one, to a layer since turned off or a file since reloaded is dropped.
+
+## Its line in the city
+
+Short at rest: a name and a count, `Sentry 8`. Its hover says the rest: "8 pins · 2 not in this city · read at 10:42". Pointed at, its buttons
+show: its own `actions`, two at most then ⋯ (as a sidebar row's), then Refresh and ×, which are Taloplex's and on every layer. A failed read turns the count to
+`failed`, why on hover.
+
+An action runs as a command does (your press alone, 60 s, the same calls), then its layer is read again. So Trace's Choose trace… is on its own line, not in the
+palette. A client is refused it, as it is a pick.
 
 ## Drawing and speed
 
@@ -106,12 +121,15 @@ Each works alone.
    a built-in's place, and late answers are `own_sections.rs`'s, shared), the menu's rows, the city's line, the click. → core tests, `prop.rs`
    makers, one e2e test with a made-up layer: off at first, picked, drawn, a miss counted, a failure keeps the marks, a client refused. Sentry in the docs.
 2. **`heat`**: a ground, so it takes Hot spots' place. → the bench's heat run. Trace in the docs.
-3. **`road`, `review.tour`**, and Tour in `config.builtins.ts`. → `scripts/shot` beside `review-tour-city`.
+3. **`actions`**, with Trace's Choose trace….
+4. **`road`, `review.tour`**, read again as the tour changes, and Tour in `config.builtins.ts`. → `scripts/shot` beside `review-tour-city`.
+5. **Streets**, later: the road along the ground, in the GPU picture so that buildings hide it, its route round nested folders. The data stays the same.
 
-## Questions for Bryan
+## Bryan's choices (2026-12-30)
 
-1. **Pins: dots with the largest named, or a tall beam each?** Recommended: dots, as the diff has. Tall beams already mean an agent, and many hide the city.
-2. **The road: over the roofs, or along the streets?** Recommended: over the roofs. The streets look more like a road, but buildings must hide it, so
-   it has to be drawn in the GPU picture, with a route found round nested folders: a much larger change.
-3. **A line in the city (name, count, time, Refresh, ×), or the menu alone?** Recommended: the line. Without it nothing says a pin was left out or a read failed.
-4. **Tour ships; Sentry and Trace are examples in the docs?** Recommended: yes.
+1. Pins: dots, the largest named.
+2. The road: over the roofs, with the arcs there are, for now; streets later (slice 5).
+3. A line in the city, shorter than the first mockup's, and worth its place by what it lets you do.
+4. The Tour follows its tour by itself, and so will others.
+
+Open: Tour ships and Sentry and Trace are examples in the docs (recommended); `actions` as above.

@@ -1,5 +1,5 @@
 // The three layers of plan.md, in the proposed API: `cityLayer` and `review.tour` are not built.
-import { cityLayer, command, review, shell, store, workspace } from "taloplex";
+import { cityLayer, review, shell, store } from "taloplex";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -34,16 +34,16 @@ cityLayer("Tour", { road: ({ folder }) => review.tour(folder) });
 
 // 3. A CPU profile (`node --cpu-prof`, or a trace saved in Chrome) as heat: each sample is charged to the function
 // of this repository nearest the top of its stack, so a library's time counts for the callback that called it.
-command("Choose trace…", async () => {
-  const here = await workspace.current();
-  if (!here) throw new Error("this workspace has no folder");
-  const { out } = await shell.cmd(`osascript -e 'POSIX path of (choose file with prompt "A .cpuprofile, or a Chrome trace")'`, { timeout: 60 });
-  await store.set("traces", { ...(await store.get("traces") as object | null), [here.folder]: out.trim() });
-});
 cityLayer("Trace", {
+  actions: {
+    "Choose trace…": async ({ folder }) => {
+      const { out } = await shell.cmd(`osascript -e 'POSIX path of (choose file with prompt "A .cpuprofile, or a Chrome trace")'`, { timeout: 60 });
+      await store.set("traces", { ...(await store.get("traces") as object | null), [folder]: out.trim() });
+    },
+  },
   heat: async ({ folder }) => {
     const file = (await store.get("traces") as Record<string, string> | null)?.[folder];
-    if (!file) throw new Error("run Choose trace… in this workspace first");
+    if (!file) throw new Error("no trace yet: Choose trace…");
     const read = JSON.parse(readFileSync(file, "utf8"));
     // A page and its workers are a profile each, their nodes numbered from 1 in each.
     const profiles = new Map<string, any[]>(read.nodes ? [["", [{ cpuProfile: read, timeDeltas: read.timeDeltas }]]] : []);
