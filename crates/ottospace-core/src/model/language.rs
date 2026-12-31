@@ -217,11 +217,19 @@ pub(super) fn units_in(text: &str, units: usize, utf16: bool) -> usize {
     if utf16 { edit::byte_at(text, units) } else { units.min(text.len()) }
 }
 
+/// Where a definition was asked.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Asked {
+    pub(super) pane: PaneId,
+    /// `pane` is a diff, whose own caret stays where it was asked; `spot` is that place in the file.
+    diff: bool,
+    pub(super) spot: Spot,
+}
+
 /// Where a definition was asked, and the line it led to: the way back.
 #[derive(Clone, Debug)]
 struct Came {
     from: PaneId,
-    /// `from` is a diff, whose own caret stays where it was asked; `spot` is that place in the file.
     diff: bool,
     spot: Spot,
     to: (PaneId, String, u32),
@@ -658,8 +666,9 @@ impl Model {
                     Ok(Some(spot)) => {
                         // Under the sneak labels, say, nothing moves.
                         let here = self.keyboard_viewer();
-                        if let Some(hover) = self.language.hover.take().filter(|hover| here == Some(hover.pane)) {
-                            self.definition_go(hover, spot, effects);
+                        let hover = self.language.hover.take().filter(|hover| here == Some(hover.pane));
+                        if let Some((from, _)) = hover.and_then(|hover| self.asked_at(&hover)) {
+                            self.definition_go(from, spot, effects);
                         }
                     }
                     Ok(None) => hover.shows = Shows::Nothing,
@@ -791,11 +800,20 @@ impl Model {
         self.language.hover.as_ref().is_some_and(asked)
     }
 
-    pub(super) fn definition_go(&mut self, hover: Hover, to: Spot, effects: &mut Vec<Effect>) {
-        let Some(buffer) = self.language_buffer(&hover.file) else { return };
-        let [line, column] = place(buffer, hover.byte()).map(|n| n as u32);
-        let Hover { pane: from, file, diff, .. } = hover;
-        let spot = Spot { file, line, column, utf16: false };
+    /// Where `hover` was asked, and the name there.
+    pub(super) fn asked_at(&self, hover: &Hover) -> Option<(Asked, String)> {
+        let buffer = self.language_buffer(&hover.file)?;
+        let [line, column] = place(buffer, hover.byte());
+        let (before, after) = buffer.line(line).split_at_checked(column)?;
+        let rest = after.find(|c| !names(c)).unwrap_or(after.len());
+        let word = format!("{}{}", &before[name_start(before)..], &after[..rest]);
+        let spot = Spot { file: hover.file.clone(), line: line as u32, column: column as u32, utf16: false };
+        Some((Asked { pane: hover.pane, diff: hover.diff, spot }, word))
+    }
+
+    /// It needs nothing of `from`'s file: that may be closed by now.
+    pub(super) fn definition_go(&mut self, from: Asked, to: Spot, effects: &mut Vec<Effect>) {
+        let Asked { pane: from, diff, spot } = from;
         let (file, line) = (to.file.clone(), to.line);
         // The file opens among the panes.
         if from == RAIL {
@@ -1960,7 +1978,7 @@ mod tests {
             referred(&mut m, ask + 1, &[(A, 0, "tide;")]);
             assert!(m.palette.is_none(), "another question's");
             let far = "/code/app/src/b.ts";
-            let long = format!("    {}tide", "é".repeat(200));
+            let long = format!("    {}tide{} end", "é".repeat(200), "-".repeat(300));
             let found =
                 [(far, 7, &*long), (A, 2, "tide;"), (A, 0, "\ttide;"), (A, 0, "\ttide;"), ("/lib/c.ts", 0, "tide")];
             referred(&mut m, ask, &found);
@@ -1977,6 +1995,7 @@ mod tests {
                 listed(m)
             };
             assert_eq!(ask(&mut m, "tide B.TS"), [at("src/b.ts:8")]);
+            assert_eq!(ask(&mut m, "END"), [at("src/b.ts:8")], "past what is drawn");
             assert_eq!(ask(&mut m, "nowhere"), []);
             m.update(Action::PaletteChoose { index: None }.sent_by(Origin::User));
             assert!(m.palette.is_some());
@@ -2004,6 +2023,31 @@ mod tests {
         key(&mut m, "down", Origin::User);
         referred(&mut m, ask, &[(A, 0, "tide;")]);
         assert!(m.palette.is_none());
+        // Another question's answer.
+        key(&mut m, "f12", Origin::User);
+        let ask = m.language_hover().unwrap().ask;
+        referred(&mut m, ask, &[(A, 0, "tide;")]);
+        assert_eq!((shows(&m), m.palette.is_some()), (Some(&Shows::Waiting), false));
+    }
+
+    #[test]
+    fn uses_past_the_most_say_so_and_outlive_the_pane_asked_in() {
+        let mut m = with(&[APP]);
+        let (pane, _) = open(&mut m, A);
+        read_text(&mut m, pane, A, "tide;\nlet b\n", 2);
+        placed(&mut m, A, APP, APP);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        key(&mut m, "shift-f12", Origin::User);
+        let ask = m.language_hover().unwrap().ask;
+        let far = "/code/app/src/b.ts";
+        let many: Vec<_> = (0..=super::super::references::MOST as u32).map(|line| (far, line, "tide")).collect();
+        referred(&mut m, ask, &many);
+        let list = m.palette.as_ref().unwrap().references.as_ref().unwrap();
+        assert_eq!((list.rows.len(), list.more, list.word.as_str()), (many.len() - 1, true, "tide"));
+        m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::System));
+        assert!(m.language_text(A).is_none());
+        m.update(Action::PaletteChoose { index: None }.sent_by(Origin::User));
+        assert!(m.palette.is_none() && m.on_file(m.focused.unwrap(), far));
     }
 
     #[test]

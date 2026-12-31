@@ -645,7 +645,7 @@ impl FileView {
 }
 
 /// Its real path, links followed: panes on one file share its text. Gone: its own.
-fn real_path(path: &str) -> String {
+pub(crate) fn real_path(path: &str) -> String {
     fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into())
 }
 

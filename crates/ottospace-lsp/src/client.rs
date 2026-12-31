@@ -142,16 +142,13 @@ pub fn definition(answer: &Value) -> Option<(PathBuf, Position)> {
     Some((path(first["uri"].as_str()?)?, place(&first["range"]["start"])?))
 }
 
-/// The most of a references answer that is kept.
-const REFERENCES: usize = 2_000;
-
 /// The places a `textDocument/references` answer names, the name's end with each.
 pub fn references(answer: &Value) -> Vec<(PathBuf, [Position; 2])> {
     let named = |of: &Value| {
         let range = &of["range"];
         Some((path(of["uri"].as_str()?)?, [place(&range["start"])?, place(&range["end"])?]))
     };
-    answer.as_array().into_iter().flatten().filter_map(named).take(REFERENCES).collect()
+    answer.as_array().into_iter().flatten().filter_map(named).collect()
 }
 
 /// The most of a highlight's answer that is kept.

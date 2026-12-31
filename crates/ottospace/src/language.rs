@@ -1,7 +1,7 @@
 //! The user's language servers, run as the model wants them (`ottospace_core::model::language`), and
 //! what one says of the word at the caret, or offers to finish it, drawn beside it. Design: `docs/ai/language-support/plan.md`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -15,7 +15,7 @@ use ottospace_core::model::language::{
     Doing, Edit, Hover, LONGEST, Place, Revision, Shows, Spot, Step, Use, Want, Wanted,
 };
 use ottospace_core::model::problems::{Fault, Level};
-use ottospace_core::model::references::Reference;
+use ottospace_core::model::references::{MOST, Reference};
 use ottospace_core::settings::expand_home;
 use ottospace_core::snippet;
 use ottospace_core::transcript::clean;
@@ -131,6 +131,18 @@ fn spot_of(file: &str, at: Position, utf16: bool) -> Spot {
     Spot { file: file.to_string(), line, column, utf16 }
 }
 
+/// Each place `found` once, those of `own` first, to one past the most listed: more are not read.
+fn first_references(found: Vec<(PathBuf, [Position; 2])>, own: &str) -> Vec<(PathBuf, [Position; 2])> {
+    let mut seen = HashSet::new();
+    let (mut first, rest): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .filter(|(path, [from, _])| seen.insert((path.clone(), from.line, from.character)))
+        .partition(|(path, _)| path == Path::new(own));
+    first.extend(rest);
+    first.truncate(MOST + 1);
+    first
+}
+
 /// Each place `found` with its line: in the `open` files' text, else as its file is on disk.
 fn read_references(found: Vec<(PathBuf, [Position; 2])>, open: HashMap<String, String>, utf16: bool) -> Vec<Reference> {
     let mut real: HashMap<PathBuf, String> = HashMap::new();
@@ -138,9 +150,7 @@ fn read_references(found: Vec<(PathBuf, [Position; 2])>, open: HashMap<String, S
     let mut last = (String::new(), String::new());
     let mut read = |(path, [from, to]): (PathBuf, [Position; 2])| {
         // As a viewer's: one through a link is of the same file.
-        let file = real
-            .entry(path)
-            .or_insert_with_key(|path| path.canonicalize().as_ref().unwrap_or(path).to_string_lossy().into_owned());
+        let file = real.entry(path).or_insert_with_key(|path| crate::viewer::real_path(&path.to_string_lossy()));
         let text = open.get(file).unwrap_or_else(|| {
             if last.0 != *file {
                 last = (file.clone(), crate::viewer::text_of(file).unwrap_or_default());
@@ -235,7 +245,7 @@ impl Running {
     fn ask(&mut self, question: Question, text: &str) -> Option<Question> {
         let Some(encoding) = self.server.encoding() else { return Some(question) };
         let at = position(text, question.byte, encoding);
-        let params = json!({
+        let mut params = json!({
             "textDocument": { "uri": address(Path::new(&question.file)) },
             "position": { "line": at.line, "character": at.character },
         });
@@ -243,9 +253,7 @@ impl Running {
             About::Word(Want::Hover) => ("textDocument/hover", params),
             About::Word(Want::Definition) => ("textDocument/definition", params),
             About::Word(Want::References) => {
-                let context = json!({ "includeDeclaration": true });
-                let (document, position) = (&params["textDocument"], &params["position"]);
-                let params = json!({ "textDocument": document, "position": position, "context": context });
+                params["context"] = json!({ "includeDeclaration": true });
                 ("textDocument/references", params)
             }
             About::Word(Want::Completion) => ("textDocument/completion", params),
@@ -371,14 +379,15 @@ impl Workspace {
                             Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
                             Want::References => {
                                 let found = match result {
-                                    Ok(said) => references(&said),
+                                    Ok(said) => first_references(references(&said), &question.file),
                                     Err(why) => {
                                         steps.push(Step::Referred { ask, said: Err(why) });
                                         continue;
                                     }
                                 };
                                 // An open one's text may be unsaved: the server read that.
-                                let open = running.files.keys();
+                                let named: HashSet<_> = found.iter().map(|(path, _)| path.to_string_lossy()).collect();
+                                let open = running.files.keys().filter(|file| named.contains(file.as_str()));
                                 let open = open.filter_map(|file| {
                                     Some((file.clone(), self.model.language_text(file)?.to_string()))
                                 });
@@ -665,9 +674,9 @@ impl Workspace {
             })
             .collect();
         let list = self.model.palette.as_ref().and_then(|palette| {
-            let (rows, all) = palette.references.as_ref()?.matches(palette.query.text());
+            let (rows, _) = palette.references.as_ref()?.matches(palette.query.text());
             let rows: Vec<_> = rows.iter().map(|row| json!([row.place, row.text, row.lit])).collect();
-            Some(json!({ "rows": rows, "all": all }))
+            Some(json!({ "rows": rows }))
         });
         Some(
             json!({ "references": list, "uses": uses, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
@@ -678,6 +687,15 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_files_own_uses_are_read_before_the_most_is_reached() {
+        let on = |path: &str, line| (PathBuf::from(path), [Position { line, character: 0 }; 2]);
+        let mut found: Vec<_> = (0..MOST + 9).map(|line| on("/b.ts", line)).collect();
+        found.extend([on("/a.ts", 7), on("/a.ts", 7)]);
+        let first = first_references(found, "/a.ts");
+        assert_eq!((first.len(), &first[0], &first[1]), (MOST + 1, &on("/a.ts", 7), &on("/b.ts", 0)));
+    }
 
     #[test]
     fn a_use_has_its_line_but_not_one_minified() {

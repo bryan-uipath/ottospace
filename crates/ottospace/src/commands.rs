@@ -13,7 +13,7 @@ use ottospace_core::commands::{
 use ottospace_core::features::Stage;
 use ottospace_core::goto::{FileRow, Files, GoTo, Place, PlaceRow, file_heading};
 use ottospace_core::keys::FilterKey;
-use ottospace_core::model::references::{MOST, References};
+use ottospace_core::model::references::{References, typed_in};
 use ottospace_core::tasks::{Group, age};
 use ottospace_core::{Action, theme};
 
@@ -588,7 +588,9 @@ impl Workspace {
         let rows = rows.into_iter().enumerate().map(|(i, row)| {
             let code =
                 lit_text(&row.text, &row.lit, None).flex_1().text_xs().font_family(crate::terminal::font_family());
-            let place = div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(short_path(&row.place, PLACE));
+            let place = short_path(&row.place, PLACE);
+            let hits = typed_in(&place, palette.query.text());
+            let place = lit_text(&place, &hits, Some(theme::TEXT)).flex_none().text_xs().text_color(rgb(theme::MUTED));
             finder_row(("reference", i), i == palette.selected)
                 .child(code)
                 .child(place)
@@ -598,10 +600,14 @@ impl Workspace {
                 .into_any_element()
         });
         let rows = rows.collect();
-        let most = if list.rows.len() < MOST { "" } else { " or more" };
+        let most = if list.more { " or more" } else { "" };
         let count = if shown < all { format!("first {shown} of {all}{most}") } else { format!("{all}{most}") };
-        let foot = finder_foot([("↵", "open"), ("esc", "close")], Some(("", count)));
-        let field = self.finder_field(Some(format!("Uses of {}", list.word).into()), "Find a file or code", cx);
+        let foot = finder_foot([("↵", "open")], Some(("", count)));
+        let field = self.finder_field(
+            Some(format!("Where {} is used", if list.word.is_empty() { "it" } else { &list.word }).into()),
+            "Find a file or code",
+            cx,
+        );
         palette_box(self.finder(field, rows, "Nothing matches", foot), crate::ui::dialog::DIM, cx)
     }
 

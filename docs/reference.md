@@ -1586,6 +1586,8 @@ else the first pane there showing a file or page. An agent's several summaries s
 - **Where a word is used** (the same flag and server): ⇧F12 or vim's `gr` lists each line of its repository that names it, where it is
   defined too, the file's own first. Type words of a file or of the code to narrow it, ↑ ↓ and ↵ go to one, as to a definition: ⌃- (vim's ⌃O)
   comes back. In a diff too, where `gd` works. At most 2,000, 200 of them drawn. Those in a file not open are read from disk.
+  TypeScript searches only the projects it has loaded: another package's uses may be missing, and a library's name (React's `useMemo`)
+  is found in this file and the library's types alone.
 - **A word's other uses** (the same flag and server) in its file are tinted once the caret has rested on it a moment, until
   it or the text is elsewhere: this name's alone, not another's of the same letters. In a diff too, on the lines a hover reads.
   It asks only a server that already runs.

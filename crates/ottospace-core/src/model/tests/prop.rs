@@ -11592,7 +11592,7 @@ impl Run {
                 Effect::PanesKeys => {
                     use crate::model::language::Step;
                     let found = matches!(action, Action::Language(Step::Found { .. } | Step::Referred { .. }))
-                        || matches!(action, Action::PaletteChoose { .. } | Action::GoToSplit);
+                        || matches!(action, Action::PaletteChoose { .. });
                     ensure!(found && !m.code_here(), "{origin:?} took the keyboard to the panes: {action:?}");
                 }
                 // Only the user starts fresh; after that the layout is never told to the shell.
