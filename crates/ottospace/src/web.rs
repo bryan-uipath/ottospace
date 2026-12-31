@@ -140,7 +140,9 @@ fn page_url(page: &OurPage, path: &std::path::Path) -> String {
         OurPage::App { id } => format!("{APP}{id}/index.html"),
         OurPage::Sealed { .. } => local_url(path).replacen(LOCAL, SEALED, 1),
         // A desktop has no file: `sync` is given its address.
-        OurPage::Report { .. } | OurPage::File { .. } | OurPage::Desktop { .. } => local_url(path),
+        OurPage::Report { .. } | OurPage::Steps { .. } | OurPage::File { .. } | OurPage::Desktop { .. } => {
+            local_url(path)
+        }
     }
 }
 
@@ -210,13 +212,21 @@ const PARTS: &str = include_str!("../assets/applet/parts.css");
 /// What comes before an app's own page: `taloplex`, the theme's colours, then the sizes and parts, which no theme changes.
 /// `doc` names this document, by which its asks are known; `design`: it is loaded in Design.
 fn app_head(theme: &ottospace_core::theme::Theme, doc: &str, design: bool) -> String {
-    let (otto, css) = (include_str!("../assets/applet/otto.js"), ottospace_core::applets::css(theme));
+    let otto = include_str!("../assets/applet/otto.js");
     let says = format!("<script>window.__ottoDoc=\"{doc}\";window.__ottoLoad={design}</script>");
-    let sizes = ottospace_core::applets::sizes();
-    format!(
-        "<!doctype html><meta charset=utf-8>{says}<script>{otto}</script><style id=otto-theme>{css}</style>\
-         <style>@layer taloplex {{ {sizes}{PARTS} }}</style>"
-    )
+    format!("<!doctype html><meta charset=utf-8>{says}<script>{otto}</script>{}", app_style(theme))
+}
+
+/// The theme's colours (`theme_script` replaces them), then the sizes and parts.
+fn app_style(theme: &ottospace_core::theme::Theme) -> String {
+    let (css, sizes) = (ottospace_core::applets::css(theme), ottospace_core::applets::sizes());
+    format!("<style id=otto-theme>{css}</style><style>@layer taloplex {{ {sizes}{PARTS} }}</style>")
+}
+
+/// The page of `steps.jsonl` (`lines`), `Page::Steps`: the steps as they were read.
+fn steps_page(theme: &ottospace_core::theme::Theme, lines: &[u8]) -> String {
+    let (page, steps) = (include_str!("../assets/steps/page.html"), crate::audit::script(lines));
+    format!("<!doctype html><meta charset=utf-8>{}{page}<script>{steps}</script>", app_style(theme))
 }
 
 /// The most a page of ours reads of its file.
@@ -919,6 +929,8 @@ mod cef_pages {
     struct Bytes {
         own: std::sync::Arc<[u8]>,
         sheet: Option<usize>,
+        /// A task's steps (`Page::Steps`): `own` is their file.
+        steps: bool,
         /// An app's load in Design (`applet_show`).
         load: Option<u64>,
         /// An app's name for this document, new and unguessable each time it is given other bytes. Only the page made
@@ -935,11 +947,20 @@ mod cef_pages {
                     .concat()
                     .into();
             }
+            if self.steps {
+                return super::steps_page(crate::look::theme(), &self.own).into_bytes().into();
+            }
             let Some(at) = self.sheet else { return self.own.clone() };
             let vars = ottospace_core::routines::report_vars(crate::look::theme());
             let clear = format!("<style>html,body{{background:transparent!important}}{vars}</style>");
             [&self.own[..at], clear.as_bytes(), &self.own[at..]].concat().into()
         }
+    }
+
+    /// Whether open page of ours `url` is a task's steps.
+    fn is_steps(url: &str) -> bool {
+        let served = SERVED.lock().ok();
+        served.is_some_and(|served| served.as_ref().and_then(|all| all.get(url)).is_some_and(|page| page.steps))
     }
 
     /// The bytes of each page of ours open, by its URL (`super::opened_url`), read once as it opens:
@@ -2538,8 +2559,8 @@ mod cef_pages {
             // A report in our colours, loaded again in another theme's, from the bytes it was opened with.
             for page in pages.values_mut().filter(|page| page.theme.is_some_and(|theme| theme != crate::look::id())) {
                 page.theme = Some(crate::look::id());
-                // An app keeps what it is doing: only its colours change.
-                if page.local.as_deref().is_some_and(super::is_app) {
+                // An app, or a task's steps, keeps what it is doing: only its colours change.
+                if page.local.as_deref().is_some_and(|url| super::is_app(url) || is_steps(url)) {
                     page.run(&super::theme_script());
                 } else {
                     page.browser.reload();
@@ -2783,9 +2804,20 @@ mod cef_pages {
 
         /// Each app's asks since the last take, by its pane.
         pub(crate) fn applet_take(&self) -> Vec<(PaneId, String)> {
+            self.posted(|url| !is_steps(url))
+        }
+
+        /// What the steps' pages said since the last take.
+        pub(crate) fn steps_take(&self) -> Vec<(PaneId, String)> {
+            self.posted(is_steps)
+        }
+
+        /// What the pages of ours whose address passes `of` posted. Apps' and steps' alone do (`Shapes`).
+        fn posted(&self, of: impl Fn(&str) -> bool) -> Vec<(PaneId, String)> {
             let Pages::Running(pages) = self else { return Vec::new() };
-            // No other page of these posts (`Shapes`).
-            let taken = pages.iter().map(|(pane, page)| (*pane, std::mem::take(&mut page.frame.borrow_mut().posted)));
+            let said = pages.iter().filter(|(_, page)| !page.frame.borrow().posted.is_empty());
+            let said = said.filter(|(_, page)| page.local.as_deref().is_some_and(&of));
+            let taken = said.map(|(pane, page)| (*pane, std::mem::take(&mut page.frame.borrow_mut().posted)));
             taken.flat_map(|(pane, lines)| lines.into_iter().map(move |(line, _)| (pane, line))).collect()
         }
 
@@ -2810,6 +2842,14 @@ mod cef_pages {
         pub(crate) fn applet_run(&self, pane: PaneId, script: &str) {
             let Pages::Running(pages) = self else { return };
             if let Some(page) = pages.get(&pane).filter(|page| page.local.as_deref().is_some_and(super::is_app)) {
+                page.run(script);
+            }
+        }
+
+        /// `script` run in pane `pane`'s page, if it is a task's steps.
+        pub(crate) fn steps_run(&self, pane: PaneId, script: &str) {
+            let Pages::Running(pages) = self else { return };
+            if let Some(page) = pages.get(&pane).filter(|page| page.local.as_deref().is_some_and(is_steps)) {
                 page.run(script);
             }
         }
@@ -2840,7 +2880,7 @@ mod cef_pages {
                 let of = url.strip_prefix(super::APP).and_then(|host| host.get(..16)).unwrap_or_default();
                 let doc = Some(random(16)).filter(|word| !word.is_empty()).map(|word| format!("{of}{word}"));
                 let doc = doc.unwrap_or_default();
-                served.insert(url.clone(), Bytes { own: bytes.into(), sheet: None, load: Some(n), doc });
+                served.insert(url.clone(), Bytes { own: bytes.into(), sheet: None, steps: false, load: Some(n), doc });
             }
             if anew {
                 if let Some(host) = page.browser.host() {
@@ -4307,10 +4347,14 @@ mod cef_pages {
             super::OurPage::Sealed { .. } => served_context(&SEALED, ""),
             _ => local_context(),
         }?;
-        let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
+        let steps = matches!(page, super::OurPage::Steps { .. });
+        let bytes = match steps {
+            true => crate::audit::read_steps(path)?,
+            false => crate::collect::read_plain(path, super::MAX_PAGE)?,
+        };
         let n = crate::collect::random_hex(8).ok()?;
         let url = super::opened_url(page, path, &n);
-        let images = matches!(page, super::OurPage::File { .. });
+        let images = steps || matches!(page, super::OurPage::File { .. });
         // A routine's report in its stylesheet: clear, over its pane's ground, as the conversation.
         // Its background cleared by a sheet before its own (in its head: after `</html>` it would be
         // the body's last child).
@@ -4320,8 +4364,9 @@ mod cef_pages {
             .position(|w| w == mark)
             .and_then(|at| bytes[..at].windows(6).rposition(|w| w.eq_ignore_ascii_case(b"<style")));
         // An app too: no white before its first paint.
-        let clear = sheet.is_some() || super::is_app(&url);
-        let bytes = Bytes { own: bytes.into(), sheet, load: None, doc: n + &crate::collect::random_hex(16).ok()? };
+        let clear = sheet.is_some() || steps || super::is_app(&url);
+        let bytes =
+            Bytes { own: bytes.into(), sheet, steps, load: None, doc: n + &crate::collect::random_hex(16).ok()? };
         SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes);
         open_in(&url, Some(context), None, Opened::Local(url.clone(), images, clear))
     }
@@ -4474,12 +4519,13 @@ mod cef_pages {
         let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let app = local.as_ref().is_some_and(|(url, _)| super::is_app(url));
+        let steps = local.as_ref().is_some_and(|(url, _)| is_steps(url));
         let shut = app || desk || local.as_ref().is_some_and(|(url, _)| super::is_sealed(url));
         let checked = frame.borrow().guard.checked.clone();
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),
             Lives::new(Host, tools, local.is_some(), shut),
-            Shapes::new(painter.clone(), chat, app),
+            Shapes::new(painter.clone(), chat, app || steps),
             Menus::new(painter.clone()),
             Keys::new(Host),
             Files::new(painter.clone()),

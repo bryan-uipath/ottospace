@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
 use ottospace_core::agents::Saved;
 use ottospace_core::factories::{Factory, Known};
-use ottospace_core::factory_log::{Entry, Finding};
+use ottospace_core::factory_log::{Entry, Event, Finding};
 use ottospace_core::features::Feature;
 use ottospace_core::list::ListGroup;
 use ottospace_core::model::factory_run::{Given, Power};
@@ -180,7 +180,9 @@ impl Workspace {
         // A routine's run is told where its findings go, and hands them over, with none on show: read once at start
         // (again if the repositories or machines come after), then while one runs.
         let feeds = of.is_some() && (self.factories.read != of || self.model.tasks.list.iter().any(finds));
-        let open = self.model.sidebar() == Some(Section::Factories) || !files.is_empty() || owed || feeds;
+        // One that sends by itself goes by its file as it is, whatever is on show.
+        let sends = of.is_some() && self.model.factories.listed.iter().any(|one| self.model.factory_sends(one));
+        let open = self.model.sidebar() == Some(Section::Factories) || !files.is_empty() || owed || feeds || sends;
         self.factories.files = files;
         let opened = open && (changed || !self.factories.open || self.factories.of != of);
         self.factories.open = open;
@@ -207,8 +209,30 @@ impl Workspace {
         }
     }
 
+    /// `file` and the saved agents are on disk as they were turned on: looked at right before a packet goes by itself,
+    /// since the last read is up to 10 s old. Else they are read again, and none goes.
+    fn factory_fresh(&mut self, file: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+        let saved = crate::tags::saved_agents();
+        if saved != self.model.saved_agents {
+            let dir = crate::tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
+            self.dispatch(Action::SetSavedAgents { saved, dir }, Origin::System, window, cx);
+        }
+        let hash = std::fs::read_to_string(file).ok().map(|text| ottospace_routines::hash(&text));
+        let Some(factory) = self.model.factories.listed.iter().find(|factory| factory.file == file) else {
+            return false;
+        };
+        let same = hash.as_ref() == Some(&factory.hash);
+        if !same {
+            self.factories.last = None;
+        }
+        same && self.model.factory_power(factory) == Power::On
+    }
+
     /// `entry` at the end of `file`'s log: it is so once it is on disk, else nothing changed.
     pub(crate) fn factory_append(&mut self, file: &str, entry: &Entry, window: &Window, cx: &mut Context<Self>) {
+        if matches!(entry.event, Event::Started { auto: true, .. }) && !self.factory_fresh(file, window, cx) {
+            return;
+        }
         let log = self.factories.logs.get_mut(file).ok_or_else(|| "its log is not open".to_string());
         match log.and_then(|log| log.append(entry)) {
             Ok(()) => {

@@ -136,7 +136,7 @@ pub const RETIRED: &[&str] = &[
 pub const ORPHANED: &[&str] = &["apps_section"];
 
 /// Of `RETIRED`, the flags whose feature was removed.
-const REMOVED: &[&str] = &["multi_monitor", "decisions", "decision_sources"];
+const REMOVED: &[&str] = &["multi_monitor", "decisions", "decision_sources", "marks"];
 
 /// Of `RETIRED`, the flags that are settings now, and each one's key; until the file has it, an opt-out by
 /// the flag holds (`settings::Briefing::of`, `Settings::read`).
@@ -288,7 +288,7 @@ impl Feature {
                 "What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click), what may finish it (⌃Space), its other uses in the file and what is wrong in it (F8), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md)"
             }
             Feature::Factories => {
-                "The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md)"
+                "The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent, or the queue does (`release: auto`); reviews and landing don't run yet (design: docs/ai/factories.md)"
             }
             Feature::DesktopApps => {
                 "A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
@@ -624,6 +624,7 @@ mod tests {
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
         assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
+        assert!(retired("marks", RETIRED).unwrap().contains("was removed"));
         assert!(retired("task_names", RETIRED).unwrap().contains("a setting now: set summarize.task_names"));
         assert!(retired("warm_target", RETIRED).unwrap().contains("a setting now: set warm_target instead"));
     }

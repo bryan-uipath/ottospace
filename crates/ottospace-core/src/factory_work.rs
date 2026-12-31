@@ -3,7 +3,7 @@
 
 use crate::factories::{Answer, Factory, Kind, Station};
 use crate::factory_city::{Belt, PAD, Plan};
-use crate::factory_log::{Entry, Event, How, PacketId, State};
+use crate::factory_log::{Entry, Event, How, Packet, PacketId, State};
 
 /// What the city shows of its work at one moment.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -11,6 +11,8 @@ pub struct Work {
     pub moving: Vec<Moving>,
     /// One a station; none: nothing is known of any.
     pub held: Vec<Held>,
+    /// The packets that wait for the user (`Held::yours`).
+    pub asks: Vec<PacketId>,
     /// How far each belt has run, in plan units: its arrows move with it.
     pub run: Vec<f32>,
     pub landed: usize,
@@ -38,8 +40,8 @@ pub enum Tone {
 pub struct Held {
     pub working: usize,
     pub waiting: usize,
-    /// What waits, waits for the user.
-    pub yours: bool,
+    /// Of what waits, what waits for the user.
+    pub yours: usize,
     /// It is at work: lit.
     pub running: bool,
 }
@@ -59,25 +61,33 @@ impl Work {
         runs: impl Fn(&Station) -> bool,
         at_work: impl Fn(PacketId) -> bool,
     ) -> Work {
+        let mut asks = Vec::new();
         let held = |station: &Station| match &station.kind {
             Kind::Routine { .. } if runs(station) => Held { running: true, ..Held::default() },
             Kind::Queue { auto } => {
-                let waiting = log.map_or(0, |log| log.queued(factory, &station.id).len());
+                let Some(log) = log else { return Held::default() };
+                let queued = log.queued(factory, &station.id);
                 // Sent to a station that went from the file: the user stops it here.
-                let lost = log.map_or(0, |log| log.sent(factory, &station.id).len());
-                Held { waiting: waiting + lost, yours: !auto && waiting > 0 || lost > 0, ..Held::default() }
+                let lost = log.sent(factory, &station.id).into_iter().map(|(packet, _)| packet);
+                let holds = |packet: &&Packet| !auto || log.holds(factory, station, packet).is_some();
+                let (waiting, before) = (queued.len() + lost.len(), asks.len());
+                asks.extend(queued.into_iter().filter(holds).chain(lost).map(|packet| packet.id));
+                Held { waiting, yours: asks.len() - before, ..Held::default() }
             }
             // Past a queue nothing goes on by itself yet: what waits, waits for the user.
             _ => {
                 let Some(log) = log else { return Held::default() };
                 let sent = log.sent(factory, &station.id).into_iter();
-                let (working, asks): (Vec<_>, Vec<_>) = sent.partition(|(packet, _)| at_work(packet.id));
-                let waiting = asks.len() + log.queued(factory, &station.id).len();
+                let (working, idle): (Vec<_>, Vec<_>) = sent.partition(|(packet, _)| at_work(packet.id));
+                let queued = log.queued(factory, &station.id);
+                let waiting = idle.len() + queued.len();
+                asks.extend(idle.into_iter().map(|(packet, _)| packet).chain(queued).map(|packet| packet.id));
                 let running = !working.is_empty();
-                Held { working: working.len(), waiting, yours: waiting > 0, running }
+                Held { working: working.len(), waiting, yours: waiting, running }
             }
         };
-        Work { held: factory.stations.iter().map(held).collect(), ..Work::default() }
+        let held = factory.stations.iter().map(held).collect();
+        Work { held, asks, ..Work::default() }
     }
 
     pub fn held(&self, station: usize) -> Held {
@@ -172,23 +182,24 @@ impl Rides {
     /// `work` as it looks `seconds` in.
     pub fn on(&self, seconds: f32, work: &mut Work) {
         let gone = |n: usize| (seconds - self.apart * n as f32) * self.speed;
-        let coming: Vec<f32> = self
+        let coming: Vec<(f32, PacketId)> = self
             .packets
             .iter()
             .enumerate()
-            .filter_map(|(n, packet)| packet.is_some().then(|| gone(n)))
-            .filter(|gone| *gone < self.long())
+            .filter_map(|(n, packet)| Some((gone(n), (*packet)?)))
+            .filter(|(gone, _)| *gone < self.long())
             .collect();
         if let Some(held) = work.held.get_mut(self.to) {
             // An agent it is on its way to is not at work on it yet.
             let working = held.working.min(coming.len());
             held.working -= working;
             held.waiting = held.waiting.saturating_sub(coming.len() - working);
-            held.yours &= held.waiting > 0;
+            let yours = coming.iter().filter(|(_, packet)| work.asks.contains(packet)).count();
+            held.yours = held.yours.saturating_sub(yours);
             held.running &= working == 0 || held.working > 0;
         }
         let back = self.tone == Tone::Back;
-        let on = coming.into_iter().filter(|gone| *gone >= 0.);
+        let on = coming.into_iter().map(|(gone, _)| gone).filter(|gone| *gone >= 0.);
         let on = on.map(|gone| if back { self.way[1] - gone } else { self.way[0] + gone });
         work.moving.extend(on.map(|gone| Moving { belt: self.belt, gone, tone: self.tone }));
         self.roll(seconds, &mut work.run);
@@ -484,10 +495,10 @@ impl Demo {
                 Kind::Agent(_) => {
                     let working = here.min(self.room(i));
                     let running = working > 0;
-                    Held { working, waiting: here - working, yours: false, running }
+                    Held { working, waiting: here - working, yours: 0, running }
                 }
                 Kind::Queue { auto } | Kind::Gate { auto } => {
-                    Held { waiting: here, yours: here > 0 && !auto, ..Held::default() }
+                    Held { waiting: here, yours: if *auto { 0 } else { here }, ..Held::default() }
                 }
             }
         };
@@ -548,7 +559,7 @@ mod tests {
         assert!(demo.work().held(0).running && demo.work().moving.is_empty(), "it looks first");
         demo.to(fullest);
         let backlog = demo.work().held(2);
-        assert!(backlog.waiting >= 6 && backlog.yours, "{backlog:?} at {fullest}");
+        assert!(backlog.waiting >= 6 && backlog.yours == backlog.waiting, "{backlog:?} at {fullest}");
         assert!(demo.work().held(3).working <= 2);
         let (mut back, mut most) = (false, 0);
         while demo.time() + 1. < seconds {

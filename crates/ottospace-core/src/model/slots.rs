@@ -794,11 +794,10 @@ impl Model {
         }
     }
 
-    /// A slot that ended while it waited: its pane is an empty one, and a mark of it stands for none.
+    /// A slot that ended while it waited: its pane is an empty one.
     fn slot_emptied(&mut self, id: PaneId) {
         if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id && matches!(p.kind, Kind::Slot { .. })) {
             pane.kind = Kind::Empty;
-            self.marks.forget_pane(id);
         }
     }
 

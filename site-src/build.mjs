@@ -23,7 +23,7 @@ const RENAME = { agents: 'agent', skills: 'skill' };
 const files = readdirSync(join(repo, icons)).filter(f => f.endsWith('.svg'));
 const tools = files.filter(f => f.startsWith('tool-')).map(f => { const n = f.slice(5, -4); return `<symbol id="i-${RENAME[n] ?? n}" viewBox="0 0 16 16">${inner(at(icons + f))}</symbol>`; }).join('');
 const attrs = s => (s.match(/<svg[^>]*>/)[0].match(/\b(fill|stroke|stroke-width|stroke-linecap|stroke-linejoin)="[^"]*"/g) ?? []).join(' ').replace(/#000\b/g, 'currentColor');
-const USED = [...new Set([...(src('page.html') + src('site.js') + src('demos.js')).matchAll(/ic\('([\w-]+)'/g)].map(m => m[1]).concat('repos', 'projects', 'tasks', 'agents', 'routines', 'marks', 'changes', 'comment', 'split-right', 'split-down', 'fill-expand', 'folder'))];
+const USED = [...new Set([...(src('page.html') + src('site.js') + src('demos.js')).matchAll(/ic\('([\w-]+)'/g)].map(m => m[1]).concat('repos', 'projects', 'tasks', 'agents', 'routines', 'changes', 'comment', 'split-right', 'split-down', 'fill-expand', 'folder'))];
 const sprite = USED.map(n => { const s = at(icons + n + '.svg'); return `<symbol id="ic-${n}" viewBox="${s.match(/viewBox="([^"]*)"/)[1]}"><g ${attrs(s)}>${inner(s)}</g></symbol>`; }).join('');
 
 const js = at(conv + 'page.js').replace('console.log("ottospace-chat:" + JSON.stringify({ ...m, key, rev: revision }))', 'window.__post && window.__post({ ...m, key, rev: revision })');

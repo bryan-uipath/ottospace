@@ -97,8 +97,8 @@ impl Workspace {
                 MenuRow::Snap if plan.saved.is_some() => ("icons/layout.svg", "Apply saved layout".to_string()),
                 MenuRow::Snap => ("icons/fill-expand.svg", "Fill the display".into()),
                 MenuRow::Back => ("icons/undo.svg", "Undo last move".into()),
-                MenuRow::Keep if n == 1 => ("icons/marks.svg", "Save current layout (1 window)".into()),
-                MenuRow::Keep => ("icons/marks.svg", format!("Save current layout ({n} windows)")),
+                MenuRow::Keep if n == 1 => ("icons/save-layout.svg", "Save current layout (1 window)".into()),
+                MenuRow::Keep => ("icons/save-layout.svg", format!("Save current layout ({n} windows)")),
                 MenuRow::Forget => ("icons/trash.svg", "Delete saved layout".into()),
                 MenuRow::Unpin => ("icons/pin.svg", "Unpin from the rail".into()),
             };

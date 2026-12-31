@@ -337,7 +337,8 @@ fn building(site: &Site, held: Held, picked: bool, broken: bool, flat: bool) -> 
 fn held_colour(held: Held, i: usize) -> Token {
     match held {
         _ if i < held.working => theme::RUNNING,
-        Held { yours: true, .. } => theme::NEEDS_YOU,
+        // The user's under those in line.
+        _ if i < held.working + held.yours => theme::NEEDS_YOU,
         _ => Token::FactoryQueue,
     }
 }
@@ -771,7 +772,7 @@ impl Workspace {
             .child(station.id.clone())
             .children(
                 match held {
-                    Held { yours: true, .. } => Some((theme::NEEDS_YOU, held.count().to_string())),
+                    Held { yours: 1.., .. } => Some((theme::NEEDS_YOU, held.count().to_string())),
                     Held { working: 1.., .. } => Some((theme::RUNNING, held.count().to_string())),
                     Held { waiting: 1.., .. } => Some((theme::TEXT, held.count().to_string())),
                     Held { running: true, .. } => Some((theme::RUNNING, "working".into())),
@@ -976,9 +977,13 @@ impl Workspace {
             // Its title has the whole width.
             let acts = div().flex().items_center().gap_1().children(from).child(div().flex_1());
             let acts = acts.child(urgent).child(reject).child(start);
+            // One its queue would send by itself, and does not: why.
+            let auto = matches!(station.kind, Kind::Queue { auto: true });
+            let holds = auto.then(|| log.holds(factory, station, packet)).flatten();
+            let holds = holds.map(|why| div().text_color(rgb(theme::NEEDS_YOU)).child(why));
             // A try that came back says why.
             let why = packet.last.as_ref().map(|last| packet_said(("factory-why", n as usize), last));
-            div().flex().flex_col().pb_1().child(div().flex().child(title)).child(acts).children(why)
+            div().flex().flex_col().pb_1().child(div().flex().child(title)).child(acts).children(holds).children(why)
         });
         let rows: Vec<_> = rows.collect();
         let list = div()

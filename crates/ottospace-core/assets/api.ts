@@ -82,6 +82,8 @@ export type Skill = {
   scope: "workspace" | "global";
   /** The `Runner.name` of each that loads it. */
   runners: string[];
+  /** Its folder as listed, a full path, links not followed. */
+  at: string;
   /** Its `SKILL.md`, a full path, links followed. */
   file: string;
   /** The folder it really is in, if it is listed through a link. */
@@ -118,8 +120,12 @@ export type Row = {
   tone?: "dim" | "error";
   /** The file a click or ↵ opens in the viewer, by its full path. */
   open?: string;
-  /** Makes it a heading over these: it folds. One in a heading is a name over its rows; no deeper. */
+  /** The `Runner.name` of each agent it is of: their icons, at the row's end. One Taloplex does not know is left out. None on a top heading. */
+  runners?: string[];
+  /** Makes it a heading over these: a click or ↵ folds it. Three deep at most. In another heading, its `detail`, if any, is said in place of its count. */
   rows?: Row[];
+  /** With `rows`: closed until it is opened. */
+  folded?: boolean;
 };
 
 /** What an item of the status bar shows. */

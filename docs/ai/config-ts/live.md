@@ -54,6 +54,22 @@ So **the stack is there for a loop before any `await` alone**. For the others th
 **To prove before anything rests on it** (go or no go): some hours of freezes, saves, sleep and waking with the profiler on; no program left running; a file
 that eats memory; each kind of blocked call; the others on time throughout. And a try at the stack after an `await`.
 
+**The trial: go for step 3**, on the conditions below. 2026-12-31, bun 1.4.5, 1 h 57 min, outside the app, a busy Mac (load 50 to 150): one process, a built-in's
+Worker asked every 0.2 s, beside a file's that froze in turn.
+
+| | |
+|---|---|
+| Freezes, a crash of the file, memory eaten | 1,885, each recovered: 837 by ending the Worker, 838 by restarting the process, 210 loops stopped in place |
+| Loops with a stack | 210 of 210 (one without, in a short run before) |
+| What needs the process restarted | `execSync`, `spawnSync`, a blocked read, memory eaten: always; a loop after an `await`: once in 210 |
+| Programs left running | none |
+| The built-in's 32,494 answers | 217 lost to a restart of the process; 9 more over 1 s, 8 in the first 7 minutes (the file's own quick answers were late then too), the last 74 minutes none |
+| After a freeze, no answer within 3 s | twice, in those first minutes; a second restart cured both |
+
+- **Not shown:** memory over hours in one process (here it was replaced every few seconds; a run where it stays up follows), sleep and waking, saves, a stack after an `await`.
+- **bun itself crashed once** (`EXC_BREAKPOINT`), in a try before this run, cause not found: Rust must take the process's own end as a freeze, and start it again.
+- **Conditions:** the 500 MB limit is looked at often (looked at each 0.2 s, the file that eats memory still reached 2.1 GB); one late answer on a busy Mac is no freeze: the text stays, and only a second in a row ends a Worker.
+
 **The stack comes from bun's sampling profiler** (`bun:jsc`), read once the call is stopped. For a made-up loop in `smooth`, called by `item`:
 
 ```

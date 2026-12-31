@@ -1,12 +1,13 @@
 //! The sections `config.ts` and `config.builtins.ts` give (`ottospace_core::model::own_sections`), in the shell: their
 //! rows read by bun while one is open (`config_ts.rs`), and drawn as every section's.
 
-use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px, svg};
+use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use ottospace_core::list::ListGroup;
 use ottospace_core::model::config_ts::Step;
-use ottospace_core::model::own_sections::{Icon, Level, RowIcon, Tone};
+use ottospace_core::model::own_sections::{Icon, Line, RowIcon, Tone};
 use ottospace_core::{Action, Axis, Origin, Section, theme};
 
+use crate::explorer_pane::icon_svg;
 use crate::look::rgb;
 use crate::{Mark, SECTIONS, Tooltip, Workspace, cut_text, now_ms, rect, row_meta, ui, well};
 
@@ -54,30 +55,23 @@ impl Workspace {
             .then(|| self.model.own_section(id).map_or("", |own| &own.section.empty))
             .map(|text| say(if text.is_empty() { "Nothing here yet" } else { text }.into(), theme::MUTED));
         let (mut children, mut rows) = (Vec::new(), Vec::new());
-        // `listed`: a line's place among list mode's rows, which a name over rows is not.
-        let mut listed = 0;
         for (at, line) in lines.iter().enumerate() {
             // A row under no heading, after one with rows: a well of its own.
-            if at > 0 && lines[at - 1].under.is_some() && line.under.is_none() {
+            if at > 0 && lines[at - 1].depth > 0 && line.depth == 0 {
                 children.extend(well(std::mem::take(&mut rows), 0.));
             }
-            match line.level {
-                Level::Heading(count) => {
+            match line.count {
+                Some(count) if line.depth == 0 => {
                     children.extend(well(std::mem::take(&mut rows), 0.));
                     let group = ListGroup::Own(id, line.key.clone());
-                    let open = !self.model.is_folded(&group);
+                    let open = !self.model.own_folded(id, line);
                     let (name, tip) = ((line.title.clone(), count), line.hover.clone());
                     let fold = Action::GroupFold { group };
-                    let heading = self.group_heading(format!("own-group:{at}"), (open, listed), name, tip, fold, cx);
+                    let heading = self.group_heading(format!("own-group:{at}"), (open, at), name, tip, fold, cx);
                     children.push(heading.into_any_element());
                 }
-                Level::Sub(count) => {
-                    rows.push(sub_heading(&line.title, Some(count)).into_any_element());
-                    continue;
-                }
-                Level::Row => rows.push(self.own_line(id, at, listed, cx)),
+                _ => rows.push(self.own_line(id, at, cx)),
             }
-            listed += 1;
         }
         children.extend(well(rows, 0.));
         let list = div().id("own-section").flex_1().flex().flex_col().p_2().overflow_y_scroll();
@@ -85,31 +79,48 @@ impl Workspace {
         self.bars.tracked("own-section", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
-    /// The row at `at` of the lines, `listed` among list mode's.
-    fn own_line(&self, id: u16, at: usize, listed: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
-        self.virtual_row(Some(listed), Some(Mark::Own(at)), crate::ROW, cx, move |this, cx| {
-            let state = ui::State::focus(this.model.list == Some(listed));
-            let Some(line) = this.model.own_lines(id).get(at).map(|line| (*line).clone()) else {
+    /// The row at `at` of the lines: one that opens a file, or a heading in a heading, drawn as a machine's repository.
+    fn own_line(&self, id: u16, at: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.virtual_row(Some(at), Some(Mark::Own(at)), crate::ROW, cx, move |this, cx| {
+            let state = ui::State::focus(this.model.list == Some(at));
+            let lines = this.model.own_lines(id);
+            let Some(line) = lines.get(at).map(|line| (*line).clone()) else {
                 return ui::list_row(("own", at), ui::Row::Inert, state);
             };
+            // One that does not fold lines up with those of its top heading that do.
+            let (before, after) = lines.split_at(at);
+            let near =
+                before.iter().rev().take_while(|of| of.depth > 0).chain(after.iter().take_while(|of| of.depth > 0));
+            let gap = line.count.is_none() && near.into_iter().any(|of| of.count.is_some());
             // One that opens nothing does not look as if it did.
             let opens = this.model.own_opens(id, &line);
-            let kind = if opens { ui::Row::Normal } else { ui::Row::Inert };
-            let row = ui::list_row(("own", at), kind, state);
-            // The whole title first: the row may cut it.
-            let tip = line.hover.map_or(line.title.clone(), |hover| format!("{}\n{hover}", line.title));
-            let icon = line.icon.map(|RowIcon::Link| {
-                let icon = "icons/codicons/file-symlink-file.svg";
-                svg().path(icon).flex_none().size(px(theme::ICON_SM)).text_color(rgb(theme::MUTED))
-            });
+            let kind = if opens || line.count.is_some() { ui::Row::Normal } else { ui::Row::Inert };
+            let row = ui::nested(ui::list_row(("own", at), kind, state), line.depth.saturating_sub(1));
+            let open = line.count.map(|_| !this.model.own_folded(id, &line));
+            // The whole title first: the row may cut it. Then what its icons stand for.
+            let agents: Vec<_> = line.runners.iter().map(|runner| runner.spec().display).collect();
+            let agents = Some(agents.join(", ")).filter(|agents| !agents.is_empty());
+            let tip: Vec<_> = [Some(line.title.clone()), agents, line.hover].into_iter().flatten().collect();
+            let tip = tip.join("\n");
             let title = cut_text(line.title).flex_1();
             let title = title.when(line.tone == Some(Tone::Error), |d| d.text_color(rgb(theme::ERROR)));
             row.when(line.tone == Some(Tone::Dim), |row| row.opacity(0.55))
+                .children(open.map(ui::fold_cell))
+                .children(gap.then(ui::fold_gap))
                 .child(title)
-                .children(icon)
-                .children(line.detail.map(row_meta))
+                .children(line.icon.map(|RowIcon::Link| icon_svg("icons/codicons/file-symlink-file.svg")))
+                .children(line.detail.or(line.count.map(|count| count.to_string())).map(row_meta))
+                .children(line.runners.iter().map(|runner| icon_svg(runner.spec().icon)))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-                .when(opens, |row| {
+                .when(open.is_some(), |row| {
+                    let fold = Action::GroupFold { group: ListGroup::Own(id, line.key.clone()) };
+                    row.child(this.controls.mark(format!("own-group:{at}"))).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            drop(this.dispatch(fold.clone(), this.input, window, cx));
+                        },
+                    ))
+                })
+                .when(opens && open.is_none(), |row| {
                     let mark = this.controls.mark(format!("own:{at}"));
                     row.child(mark).on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                         let axis = if e.modifiers().shift { Axis::Down } else { Axis::Right };
@@ -128,14 +139,10 @@ impl Workspace {
         let section = |own: ottospace_core::model::own_sections::Shown| {
             let open = self.model.sidebar() == Some(Section::Own(own.id));
             let (failed, answered) = self.model.own_read(own.id);
-            let line = |(at, line): (usize, &&ottospace_core::model::own_sections::Line)| {
-                let (kind, count) = match line.level {
-                    Level::Heading(count) => ("heading", Some(count)),
-                    Level::Sub(count) => ("name", Some(count)),
-                    Level::Row => ("row", None),
-                };
+            let line = |(at, line): (usize, &&Line)| {
+                let (kind, count) = (if line.count.is_some() { "heading" } else { "row" }, line.count);
                 let row = marks.get(&Mark::Own(at)).copied().map(rect);
-                serde_json::json!({ "kind": kind, "count": count, "opens": self.model.own_opens(own.id, line), "row": row })
+                serde_json::json!({ "kind": kind, "depth": line.depth, "count": count, "opens": self.model.own_opens(own.id, line), "row": row })
             };
             let rows: Vec<serde_json::Value> =
                 self.model.own_lines(own.id).iter().enumerate().filter(|_| open).map(line).collect();
@@ -146,7 +153,7 @@ impl Workspace {
     }
 }
 
-/// A name over rows in a well, and how many, if said: a folder's over its skills in a scope's well.
+/// A name over rows in a well, and how many, if said.
 pub(crate) fn sub_heading(label: &str, count: Option<usize>) -> impl IntoElement + use<> {
     let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
     div()

@@ -34,7 +34,7 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
 5. **Policy is a ceiling only the worker's local user changes.** What nothing enforces is refused
    or asked on the main, and the worker says which.
 6. **A worker's events are `Origin::Worker(id)`:** status, and its own jobs' events, nothing
-   else. Pairing, removal and assignment are the user's acts.
+   else; its jobs' agents may also file an unstarted task, as a local agent does (§14). Pairing, removal and assignment are the user's acts.
 7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker, or sends
    the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
    task is never re-routed.
@@ -106,7 +106,7 @@ deferred. Chosen: Noise over TCP, any carrier.
   binds loopback only.
 - **Finding the main:** addresses learned at pairing (tailnet name, `<host>.local`, last ones, one
   typed), retried with back-off.
-- **Keys:** macOS Keychain, Windows DPAPI (user scope), Linux `systemd-creds --user` (systemd 256 or later; a
+- **Keys:** macOS Keychain, Windows DPAPI (user scope; the machine's where SSH signed in with a key, as Windows then refuses the user's: the home's DACL keeps it), Linux `systemd-creds --user` (systemd 256 or later; a
   server has no Secret Service).
   No secure store: offline, and it says why.
 - **Starts at login,** per user, no admin: a LaunchAgent, an `HKCU\…\Run` value, a systemd user
@@ -462,6 +462,29 @@ version 11).
   here it says so; offline, the last one stays and says it is old.
 - **An older worker** (`Hello.version` under 11): the view says to set the machine up again.
 
+## 14. A machine's agent files a task
+
+A job's agent sees the workers and files a task, suggesting one, as an agent on this Mac does. Built for Claude (a
+worker of version 12; there `query.rs`, here `workers/query.rs`).
+
+- **The agent's act:** `machines` and `task_new` (`line`, `body`, `machine`), tools of the worker's own beside
+  `task_evidence` (§12). Any job has them, in a worktree of its own or not.
+- **The task is the user's to start** (rule 7): captured, unstarted, the machine a chip on it. Its agent is told
+  whose words they are (`agents::filed_by`).
+- **What goes there:** each worker's name, OS, state, folders, runners and load. Never a task's title, nor
+  anything of this Mac. The reply to `task_new` is the task's id alone: its other fields would say which paths and
+  names are here.
+- **Here:** untrusted, so checked again: only for a task whose job that is, the socket's limits on the texts, and at
+  most 20 of one task's not started (`files_there`).
+- **A refusal says nothing of this Mac:** it is decided by the agent's words and the workers alone (`line_there`)
+  before a name is looked up here: `>repo` one of the machine's folders, `@agent` one of its runners. What fails
+  after that (`suggest_check`) is told in fixed words.
+- **The call answers once the task is filed,** or why not, within a minute. No main connected, or the link lost: it
+  fails and nothing is asked again by itself; the agent is told the task may be filed all the same.
+- **Versions:** as evidence: the main says `TakesQueries` on each connection to a worker that knows it.
+
+Left: Codex's (a dynamic tool, as evidence's).
+
 ## Tests
 
 - **Link:** every pairing path, replay, malformed and oversized frames, `IK` pinned and unknown.
@@ -495,6 +518,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
 6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
 6c. **Machine providers** (§9): listed and connected as the settings say (`workers/hosts.rs`), then created and deleted, signed in and cloned to.
+    Windows ones too (`workers/there.rs`): PowerShell over the same SSH, a boot task (S4U) in place of the unit; the app
+    carries that worker, built on the Mac (`scripts/worker-windows`).
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;
