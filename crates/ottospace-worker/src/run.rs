@@ -1558,9 +1558,9 @@ impl Worker<'_> {
                 args.extend(ottospace_core::agents::effort_args(r, j.spec.effort.as_deref()));
                 args.extend(j.spec.told.iter().flat_map(|text| ottospace_core::agents::told_args(r, text)));
                 let write = whole || self.policy.folder(&j.spec.alias).is_some_and(|f| f.write);
-                // Only where a file may go and there is a main to take it (§12).
                 let conn = self.conns.get(&main);
                 let tools = Tools {
+                    // Only where a file may go and there is a main to take it (§12).
                     evidence: j.dir.is_some() && conn.is_some_and(|conn| conn.evidence),
                     queries: conn.is_some_and(|conn| conn.queries),
                 };

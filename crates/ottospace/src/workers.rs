@@ -41,7 +41,7 @@ pub(crate) mod job;
 pub(crate) mod keys;
 mod looks;
 pub(crate) mod proof;
-mod query;
+pub(crate) mod query;
 mod work;
 
 use keys::{Book, Paired};
@@ -899,6 +899,12 @@ impl Workspace {
         self.workers.looks.lost(worker);
         self.workers.proofs.keep(|of, _| of != worker);
         self.dispatch(Action::WorkerLost { worker, at }, Origin::System, window, cx);
+    }
+
+    /// `worker`'s connection now, once up.
+    fn conn_of(&self, worker: WorkerId) -> Option<ConnId> {
+        let up = |c: &Conn| matches!(&c.state, State::Up { worker: w, .. } if *w == worker);
+        self.workers.conns.iter().find(|(_, c)| up(c)).map(|(id, _)| *id)
     }
 
     /// Sealed and sent to `worker`, if its link is up.

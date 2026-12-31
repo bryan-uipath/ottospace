@@ -709,7 +709,7 @@ fn event_of(event: msg::Event) -> Option<Event> {
             // Labelled there already; a call that attached evidence is drawn as its piece here, one that filed a
             // task as a way to it.
             tool: match tool.as_str() {
-                ottospace_core::evidence::TOOL | super::query::TASK_NEW => tool,
+                ottospace_core::evidence::TOOL | ottospace_core::tasks::TASK_NEW => tool,
                 _ => station::tool_label(&tool),
             },
             station: Station::named(&at).unwrap_or(Station::Other),

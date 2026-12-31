@@ -627,11 +627,38 @@ impl Model {
         Ok(self.workers.iter().zip(listed).map(told).collect())
     }
 
+    /// Whether an agent on a worker may file `line`, suggesting `machine`, or why not: decided and said by its own
+    /// words and the workers alone, before a name is looked up here. Else a refusal would tell it which
+    /// repositories, agents, skills and tabs this Mac has.
+    pub fn line_there(&self, line: &str, machine: Option<&str>) -> Result<(), String> {
+        let draft = crate::compose::parse_any(line);
+        if draft.title.trim().is_empty() {
+            return Err("the line needs a title besides its tags".into());
+        }
+        let Some(name) = machine else { return Ok(()) };
+        let w = self.worker_named(name).ok_or_else(|| format!("no machine named {name}: see `machines`"))?;
+        if w.link != Link::Up {
+            return Err(format!("{} is {}", w.name, w.state(self.now).word()));
+        }
+        let shared = draft.repo.as_ref().map_or(w.full(), |repo| w.shares(repo));
+        if !shared {
+            return Err(format!("name one of {}'s folders with >repo: see `machines`", w.name));
+        }
+        // A saved agent's name is this Mac's: a runner's alone.
+        let runs = |agent: &String| {
+            RunnerId::named(crate::agents::split(agent).0).is_some_and(|runner| w.runners.contains(&runner))
+        };
+        match draft.agent.as_ref().is_none_or(runs) {
+            true => Ok(()),
+            false => Err(format!("with a machine, @agent is one of {}'s runners: see `machines`", w.name)),
+        }
+    }
+
     /// Whether task `by`'s agent, on a worker, may file one more, `coming` of its on their way: a worker cannot
     /// flood the inbox.
     pub fn files_there(&self, by: TaskId, coming: usize) -> Result<(), String> {
         let filed = self.tasks.list.iter().filter(|t| t.filed_by == Some(by) && t.undone());
-        let waiting = filed.filter(|t| !self.task_started(t.id)).count();
+        let waiting = filed.filter(|t| t.started_at.is_none()).count();
         match waiting + coming < workers::MAX_FILED_THERE {
             true => Ok(()),
             false => Err(format!("{} tasks you filed are not started yet: file no more", workers::MAX_FILED_THERE)),
@@ -1729,6 +1756,37 @@ pub(super) mod tests {
         let off = Features::all().with(Feature::Workers, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!(m.machines_told(WorkerId(9), 6, &here), Err(workers::NO_WORKERS));
+    }
+
+    /// A refusal says the same whether this Mac has the name or not, and never a name of its own.
+    #[test]
+    fn a_line_from_a_worker_is_refused_without_a_word_of_this_mac() {
+        let mut m = paired();
+        m.workers[0].aliases = vec!["app".into()];
+        let repo = |name: &str| crate::repos::Repo {
+            name: name.into(),
+            path: format!("/code/{name}"),
+            branch: None,
+            worktrees: vec![],
+        };
+        m.update(Action::SetRepos { repos: vec![repo("app"), repo("secret")] }.sent_by(Origin::System));
+        assert!(m.repo_listed("secret") && !m.repo_listed("absent"));
+        let atlas = Some("atlas");
+        assert_eq!(m.line_there("fix it >app @claude p1", atlas), Ok(()));
+        assert_eq!(m.line_there("fix it >secret", None), Ok(()), "filed with no word of it");
+        for machine in [None, atlas] {
+            for tag in [">", "@", "$", "^", "#"] {
+                let said = |name: &str| m.line_there(&format!("{tag}{name}"), machine);
+                assert_eq!((said("secret").is_err(), said("secret")), (true, said("absent")), "{tag}");
+            }
+        }
+        for tag in [">", ">app @"] {
+            let said = |name: &str| m.line_there(&format!("fix it {tag}{name}"), atlas);
+            let why = said("secret").unwrap_err();
+            assert_eq!(Err(why.clone()), said("absent"));
+            assert!(!why.contains("secret"), "{why}");
+        }
+        assert!(m.line_there("fix it >app", Some("zeus")).is_err());
     }
 
     /// Unstarted tasks one agent there filed are bounded; one started or done makes room.

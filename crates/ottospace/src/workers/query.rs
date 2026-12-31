@@ -12,9 +12,6 @@ use serde_json::{Value, json};
 
 use crate::{Filing, Workspace, now_ms, repos};
 
-/// `task_new` as a transcript names it (`station::tool_label`).
-pub(super) const TASK_NEW: &str = "ottospace_task/task_new";
-
 impl Workspace {
     /// Answers query `n` of the job `from`: a task's once it is filed.
     pub(super) fn worker_asks(
@@ -26,12 +23,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (worker, job) = from;
-        let answer = |said: Result<String, String>| {
+        let by = self.workers.jobs.task(worker, &job);
+        let answer = move |said: Result<String, String>| {
             let failed = said.is_err();
             let (Ok(said) | Err(said)) = said;
-            vec![ToWorker::Queried { job: job.clone(), n, said, failed }]
+            vec![ToWorker::Queried { job, n, said, failed }]
         };
-        let Some(by) = self.workers.jobs.task(worker, &job) else {
+        let Some(by) = by else {
             return self.send_to(worker, answer(Err("no task here runs that job".into())));
         };
         let (line, body, suggest) = match query {
@@ -42,26 +40,32 @@ impl Workspace {
             }
             Query::TaskNew { line, body, machine } => (line, body, machine),
         };
-        let fits = fits(&line, body.as_deref()).and_then(|()| self.model.files_there(by, self.filing_by(by)));
-        if let Err(why) = fits {
+        let may = fits(&line, body.as_deref())
+            .and_then(|()| self.model.line_there(&line, suggest.as_deref()))
+            .and_then(|()| self.model.files_there(by, self.filing_by(by)));
+        if let Err(why) = may {
             return self.send_to(worker, answer(Err(why)));
         }
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         let (reply, filed) = channel();
         self.file_when_read(Filing::Line { open: false, body, by: Some(by), suggest }, line, reply);
+        let asked_on = self.conn_of(worker);
         let filed = cx.background_executor().spawn(async move { filed.recv().unwrap_or_default() });
         cx.spawn_in(window, async move |this, cx| {
-            let said = told(&filed.await);
-            let failed = said.is_err();
-            let (Ok(said) | Err(said)) = said;
-            this.update(cx, |this, _| this.send_to(worker, vec![ToWorker::Queried { job, n, said, failed }]))
+            let back = answer(told(&filed.await));
+            this.update(cx, |this, _| {
+                // Another connection's worker did not ask, and an older one would not know the message.
+                if this.conn_of(worker) == asked_on {
+                    this.send_to(worker, back);
+                }
+            })
         })
         .detach();
     }
 }
 
-/// The socket's own limits on a `task_new`.
-fn fits(line: &str, body: Option<&str>) -> Result<(), String> {
+/// Whether a `task_new`'s texts are short enough, the socket's too.
+pub(crate) fn fits(line: &str, body: Option<&str>) -> Result<(), String> {
     let (line, body) = (line.chars().count(), body.map_or(0, |body| body.chars().count()));
     match () {
         _ if line > MAX_TITLE => Err(format!("the line is longer than {MAX_TITLE} characters")),
@@ -70,12 +74,13 @@ fn fits(line: &str, body: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// What the agent there is told of the filing's reply: the task's id alone, or why none was filed.
+/// What the agent there is told of the filing's reply: the task's id alone. Why none was filed may name
+/// what is on this Mac: not said (`line_there` said what may be).
 fn told(reply: &str) -> Result<String, String> {
     let reply: Value = serde_json::from_str(reply).unwrap_or_default();
     match reply["task"]["id"].as_u64() {
         Some(id) => Ok(json!({ "ok": true, "task": { "id": id } }).to_string()),
-        None => Err(reply["error"].as_str().unwrap_or("no task filed").into()),
+        None => Err("no task filed: it cannot be taken now. See `machines`, or name none".into()),
     }
 }
 
@@ -95,7 +100,8 @@ mod tests {
     fn the_worker_hears_the_tasks_id_alone() {
         let reply = json!({ "ok": true, "task": { "id": 7, "title": "made up", "paths": ["/Users/me/x"] } });
         assert_eq!(told(&reply.to_string()), Ok(r#"{"ok":true,"task":{"id":7}}"#.into()));
-        assert_eq!(told(&crate::control::error("atlas is offline")), Err("atlas is offline".into()));
-        assert_eq!(told(""), Err("no task filed".into()));
+        let why = told(&crate::control::error("atlas has no secret")).unwrap_err();
+        assert!(why.contains("no task filed") && !why.contains("secret"), "{why}");
+        assert_eq!(told(""), Err(why));
     }
 }

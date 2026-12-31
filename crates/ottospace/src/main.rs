@@ -1285,7 +1285,7 @@ fn keymap() -> Vec<KeyBinding> {
     ]
 }
 
-/// What a socket call files once its tags are read.
+/// What a socket call, or an agent on a worker, files once its tags are read.
 enum Filing {
     /// `task_new`: the line the reader was asked about. `open`: also show the task's tabs. `by`:
     /// the task whose agent sent it. `suggest`: its `machine`, checked once read, a chip on it.
@@ -4937,17 +4937,11 @@ impl Workspace {
                     }
                     None
                 }
-                Request::TaskNew { line, .. } if line.chars().count() > MAX_TITLE => {
-                    failure = Some(format!("the line is longer than {MAX_TITLE} characters"));
-                    None
-                }
-                Request::TaskNew { line, body: Some(body), .. }
-                    if line.chars().count() + body.chars().count() >= MAX_PROMPT =>
-                {
-                    failure = Some(format!("the line and body are longer than {MAX_PROMPT} characters"));
-                    None
-                }
                 Request::TaskNew { line, open, body, machine } => {
+                    if let Err(why) = workers::query::fits(&line, body.as_deref()) {
+                        let _ = reply.send(control::error(&why));
+                        continue;
+                    }
                     // An agent's pass marks the task its agent's words; a dead one files nothing.
                     let by = match self.caller(pass.as_ref()) {
                         Caller::Anyone => None,

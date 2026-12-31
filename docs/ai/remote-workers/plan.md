@@ -474,8 +474,11 @@ worker of version 12; there `query.rs`, here `workers/query.rs`).
 - **What goes there:** each worker's name, OS, state, folders, runners and load. Never a task's title, nor
   anything of this Mac. The reply to `task_new` is the task's id alone: its other fields would say which paths and
   names are here.
-- **Here:** untrusted, so checked again: only for a task whose job that is, the socket's limits on the texts, the
-  machine by `suggest_check`, and at most 20 of one task's not started (`files_there`).
+- **Here:** untrusted, so checked again: only for a task whose job that is, the socket's limits on the texts, and at
+  most 20 of one task's not started (`files_there`).
+- **A refusal says nothing of this Mac:** it is decided by the agent's words and the workers alone (`line_there`)
+  before a name is looked up here: `>repo` one of the machine's folders, `@agent` one of its runners. What fails
+  after that (`suggest_check`) is told in fixed words.
 - **The call answers once the task is filed,** or why not, within a minute. No main connected, or the link lost: it
   fails and nothing is asked again by itself; the agent is told the task may be filed all the same.
 - **Versions:** as evidence: the main says `TakesQueries` on each connection to a worker that knows it.
