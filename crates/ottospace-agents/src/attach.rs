@@ -80,7 +80,8 @@ fn tool() -> Value {
         "name": TOOL,
         "description": "Attach a file of your worktree as proof of your work: it is shown with the task on the user's \
             own machine, where a path here opens nothing. Before/after screenshots, a demo video, a test log, an html \
-            page of its own (styles, scripts and pictures inline: it loads nothing). One file a call.",
+            page of its own (styles, scripts and pictures inline: it loads nothing). One file a call. A picture attached is \
+            drawn in your reply too, where you write ![what it shows](its path).",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -275,6 +275,14 @@ pub(crate) fn link(detail: &str) -> Option<Link> {
     }
 }
 
+/// The path a `task_evidence` call's detail names (`link`), whole.
+pub(crate) fn path(detail: &str) -> Option<String> {
+    match serde_json::from_str::<serde_json::Value>(detail) {
+        Ok(args) if args.is_object() => args["path"].as_str().map(Into::into),
+        _ => Some(detail.trim().to_string()),
+    }
+}
+
 impl Link {
     /// `p` is what a call naming this attached.
     pub(crate) fn names(&self, p: &Proof) -> bool {

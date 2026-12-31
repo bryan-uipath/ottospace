@@ -44082,7 +44082,7 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     // Another folder's file of that name, then the first again: the newest shows, a third piece.
     turn.extend(attach("e5", "red/test.log", "tests", false));
     turn.extend(attach("e6", "test.log", "tests", false));
-    turn.extend([rig_text("Hello from atlas."), rig_result()]);
+    turn.extend([rig_text("The menu now: ![made-up](after.png) and ![mine](mine.png)"), rig_result()]);
     let rig = Rig::new("machines-evidence", &[("turn1.jsonl", turn)]);
     let (otto, work) = (rig.otto(), rig.wdir.join("work"));
     // Noise: a picture that does not pack below one part.
@@ -44094,6 +44094,9 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     });
     noise.save(work.join("after.png")).unwrap();
     let shot = std::fs::read(work.join("after.png")).unwrap();
+    // This Mac's own of the names its reply shows: neither is drawn.
+    noise.save(rig.app.join("mine.png")).unwrap();
+    std::fs::write(rig.app.join("after.png"), "made-up").unwrap();
     assert!(shot.len() > 1024 * 1024, "{}", shot.len());
     std::fs::write(work.join("test.log"), "test result: ok. 12 passed; 0 failed\n").unwrap();
     std::fs::create_dir(work.join("red")).unwrap();
@@ -44139,6 +44142,8 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
         (proofs.len() == 5).then_some(proofs)
     });
     assert_eq!(proofs, [json!(2), json!(1), json!(3), json!(4), json!(5)]);
+    // Its reply draws the picture it attached; not one it did not, though this Mac's repository has it.
+    otto.wait_for("the picture in its reply", |_| (rig.chat()["replies"][0]["blocks"]["image"] == 1).then_some(()));
     // Its page, opened by its path as an agent would: sealed, and a click on its link goes nowhere.
     let kept = PathBuf::from(rows[2]["path"].as_str().unwrap());
     otto.call(json!({"cmd": "open_file", "path": kept}));

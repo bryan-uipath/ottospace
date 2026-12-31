@@ -441,9 +441,11 @@ Built for Claude, for pictures, video, test logs and `html` pages (there `attach
   So it must be self-contained, as `Kind::Html` asks already. By whatever way it is opened: the shelf, an agent's
   `open_file`, a path in a chat; typed as an address, or linked to or framed by a page here, it is refused. No
   Chromium: its source.
+- **A picture in a reply** is found by the path its agent attached (`chat_page::attached_as`), drawn from its kept
+  copy; never a file of this Mac's.
 
 Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs;
-`html`, sealed~~; Codex's tool; then a picture named in a reply drawn in the conversation, once attached.
+`html`, sealed; a picture named in a reply drawn in the conversation, once attached~~; Codex's tool.
 
 ## 13. A machine's change in the code view
 

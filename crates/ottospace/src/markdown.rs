@@ -227,6 +227,8 @@ struct Builder<'a> {
     repo: Option<&'a str>,
     /// ottospace's shared folder (`config::shared_dir`): a picture there is drawn too.
     shared: Option<&'a str>,
+    /// A machine's picture's copy here (`parse_away`), by its destination.
+    attached: Option<&'a dyn Fn(&str) -> Option<String>>,
     caps: Caps,
     frames: Vec<Frame>,
     style: Style,
@@ -273,12 +275,18 @@ fn frontmatter(text: &str) -> (Option<&str>, &str) {
 
 /// `parse`, and a picture by its absolute path in `shared` (ottospace's shared folder) drawn too.
 pub fn parse_reply(text: &str, repo: Option<&str>, shared: Option<&str>) -> Vec<Block> {
-    build(text, repo, shared, CHAT)
+    build(text, repo, shared, None, CHAT)
+}
+
+/// `parse`, of a machine's agent: a picture is drawn from its copy here (`attached`), never from a file of this
+/// Mac's its path happens to name.
+pub fn parse_away(text: &str, repo: Option<&str>, attached: &dyn Fn(&str) -> Option<String>) -> Vec<Block> {
+    build(text, repo, None, Some(attached), CHAT)
 }
 
 /// `parse`, drawing as much as `caps` says: a viewed file's folder is its `repo`.
 pub fn parse_with(text: &str, repo: Option<&str>, caps: Caps) -> Vec<Block> {
-    build(text, repo, None, caps)
+    build(text, repo, None, None, caps)
 }
 
 /// `html` without its comments; `inside`: one opened in a piece before is not closed yet.
@@ -296,7 +304,13 @@ fn uncommented(html: &str, inside: &mut bool) -> String {
     }
 }
 
-fn build(text: &str, repo: Option<&str>, shared: Option<&str>, caps: Caps) -> Vec<Block> {
+fn build(
+    text: &str,
+    repo: Option<&str>,
+    shared: Option<&str>,
+    attached: Option<&dyn Fn(&str) -> Option<String>>,
+    caps: Caps,
+) -> Vec<Block> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -305,6 +319,7 @@ fn build(text: &str, repo: Option<&str>, shared: Option<&str>, caps: Caps) -> Ve
     let mut b = Builder {
         repo,
         shared,
+        attached,
         caps,
         frames: vec![Frame::Root(Vec::new())],
         style: Style::default(),
@@ -529,7 +544,10 @@ impl Builder<'_> {
             }
             TagEnd::Image => {
                 let Some((raw, alt)) = self.image.take() else { return };
-                let target = links::target(&raw, self.repo);
+                let target = match self.attached {
+                    Some(copy) => copy(&raw).map(Target::File).or_else(|| links::target(&raw, None)),
+                    None => links::target(&raw, self.repo),
+                };
                 // Not the checkout's: by its whole path, ottospace's shared folder's (never a relative one).
                 // A picture only: another file there is no link either.
                 let picture =
@@ -1376,6 +1394,15 @@ mod tests {
         assert!(["why", "how", " b ", "end"].iter().all(|word| !said.contains(word)), "{said}");
         assert!(["Ten.", "<!-- x -->", "<!-- y -->"].iter().all(|word| said.contains(word)), "{said}");
         assert!(plain(&parse_with(text, None, FILE)).contains("why?"), "a file's are");
+    }
+
+    #[test]
+    fn a_machines_picture_is_its_copy_here_or_its_words() {
+        let copy = |raw: &str| (raw == "out/a.png").then(|| "/home/evidence/7/1.png".to_string());
+        let blocks = parse_away("![a](out/a.png)\n\n![b](docs/shot.png)\n\n[c](docs/shot.png)", REPO, &copy);
+        assert_eq!(blocks[0], Block::Image { path: "/home/evidence/7/1.png".into(), alt: "a".into() });
+        let Block::Para(spans) = &blocks[1] else { panic!("{blocks:#?}") };
+        assert_eq!((texts(spans).as_str(), &spans[0].link), ("[image: b]", &None), "never this Mac's file");
     }
 
     #[test]
