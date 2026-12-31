@@ -17,7 +17,7 @@ pub const GONE: &str = "the window is gone: nothing was pressed";
 const BUSY: &str = "the control is gone or the app did not answer: nothing was pressed";
 const REFUSED: &str = "the app refused the press";
 /// An agent's act, when the user took the pane or window (or its grant went) while it was found.
-const TAKEN: &str = "the user took it, it was covered, or agent mode changed, before the press: nothing was pressed";
+const TAKEN: &str = "the user took it, it was covered, agent mode changed, or the Curtain came or went, before the press: nothing was pressed";
 
 /// Finds the element at `path` in the window `id` of `pid` and presses it, if it is still the one
 /// labelled (`role`, `at`). Blocking AX IPC with the tree reader's short timeout: off the UI thread.

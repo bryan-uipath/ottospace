@@ -23,6 +23,8 @@ pub const MAX_TITLE: usize = 500;
 
 /// The most characters the new-task box holds: a title and the lines after it.
 pub const MAX_PROMPT: usize = 20_000;
+/// `task_new` as each runner's transcript names it (`station::tool_label`).
+pub const TASK_NEW: &str = "ottospace_task/task_new";
 
 /// Who sent a socket request, by the pass it carried. The shell matches the pass; the core never
 /// sees one (`docs/ai/agent-mode.md`, "Who is asking").
@@ -364,8 +366,6 @@ pub enum Moved {
     Cancelled,
     /// A done task taken off the list (its row's Clear).
     Cleared,
-    /// Not a task's: a mark was taken off. The Marks section offers it back.
-    MarkRemoved,
 }
 
 impl Moved {
@@ -376,7 +376,6 @@ impl Moved {
             Moved::Dismissed => "Dismissed",
             Moved::Cancelled => "Cancelled",
             Moved::Cleared => "Cleared",
-            Moved::MarkRemoved => "Mark removed",
         }
     }
 }
@@ -657,6 +656,9 @@ pub struct Task {
     /// The try at a factory's work packet it is (`factory_run`). None: no factory's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packet: Option<crate::model::factory_run::Of>,
+    /// The factory's station a routine's run was told to hand its findings over for. None: told of none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feeds: Option<crate::model::factory_run::Feeds>,
     /// Filed from the box's routine line (`RoutineNew`): its agent writes a new routine's file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routine_draft: bool,
@@ -835,6 +837,7 @@ impl Task {
 pub enum RefKind {
     Tab,
     Pane,
+    /// A named way back to a pane or tab: no more, but a task filed with one still reads.
     Mark,
     /// An installed app that was not running.
     App,
@@ -1358,6 +1361,7 @@ impl Tasks {
             colour: Some(colour_for(&self.list)),
             routine: None,
             packet: None,
+            feeds: None,
             routine_draft: false,
             agent_draft: None,
             draft_name: None,
@@ -1853,6 +1857,15 @@ pub(crate) mod stricter {
 mod tests {
     use super::*;
 
+    /// A task filed when Marks were there may point at one: its file still reads, the reference kept.
+    #[test]
+    fn a_task_that_points_at_a_mark_still_reads() {
+        let text = r#"{"id": 1, "title": "tidy", "state": "triaged", "priority": 3, "refs": [{"kind": "mark", "name": "notes", "id": 2}]}"#;
+        let task: Task = serde_json::from_str(text).unwrap();
+        assert_eq!((task.refs[0].kind, task.refs[0].name.as_str()), (RefKind::Mark, "notes"));
+        assert_eq!(serde_json::to_value(&task).unwrap()["refs"][0]["kind"], "mark");
+    }
+
     #[test]
     fn a_member_is_by_id_alone_and_one_with_no_task_is_a_task_as_any() {
         let mut tasks = Tasks::default();
@@ -2145,6 +2158,7 @@ mod tests {
             colour: None,
             routine: None,
             packet: None,
+            feeds: None,
             routine_draft: false,
             agent_draft: None,
             draft_name: None,

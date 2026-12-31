@@ -69,7 +69,7 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 12;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
@@ -88,6 +88,10 @@ pub const LEVELS: u32 = 8;
 pub const TASKS: u32 = 9;
 /// The first version whose jobs' agents attach evidence (`TakesEvidence`).
 pub const ATTACHES: u32 = 10;
+/// The first version that gives a job's work to look at while its agent runs (`Fetch.look`).
+pub const LOOKS: u32 = 11;
+/// The first version whose jobs' agents list machines and file tasks (`TakesQueries`).
+pub const QUERIES: u32 = 12;
 /// The most worktrees a `Trees` lists.
 pub const MAX_TREES: usize = 200;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
@@ -135,6 +139,16 @@ pub struct Evidence {
     pub role: Option<String>,
     /// In bytes: its parts are that many.
     pub size: u64,
+}
+
+/// What a job's agent asks of its main (`docs/ai/remote-workers/plan.md` §14). Its texts are untrusted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "q", rename_all = "snake_case")]
+pub enum Query {
+    /// The workers a task may be suggested for.
+    Machines,
+    /// Files an unstarted task; `machine` is only a suggestion.
+    TaskNew { line: String, body: Option<String>, machine: Option<String> },
 }
 
 /// The worker's first message after `IK`. `pairing` and `pin`: its pin, for reconciliation.
@@ -254,10 +268,13 @@ pub enum ToWorker {
     /// Give an ended job's work back (`GIVES` or later). `commits`: what this side has, newest first. Answered
     /// with `Work` and its pack's parts, or `Kept`, each saying its `ask`: another's is an ask given up. A new one
     /// drops a pack half given: a part before the `Work` that answers it is the dropped one's, never `Got`.
+    /// `look` (`LOOKS` or later): only to show it, so its agent may still run.
     Fetch {
         job: JobId,
         ask: u64,
         commits: Vec<String>,
+        #[serde(default)]
+        look: bool,
     },
     /// The worker's `Part` `n` is written: the next may come.
     Got {
@@ -309,6 +326,16 @@ pub enum ToWorker {
         job: JobId,
         n: u64,
         why: Option<String>,
+    },
+    /// This main answers `Query` (`QUERIES` or later): said on each connection, before its `Start`s. A job started
+    /// without it has no tool to ask one.
+    TakesQueries,
+    /// The answer to query `n`, or why not (`failed`).
+    Queried {
+        job: JobId,
+        n: u64,
+        said: String,
+        failed: bool,
     },
     /// Events up to `seq` are in.
     Ack {
@@ -398,8 +425,8 @@ pub enum ToMain {
         job: JobId,
         n: u32,
     },
-    /// An ended job's work as it is there (`Fetch`), as `msg::Work`'s: its pack follows. `commits`: how many the
-    /// main lacks; `files`: changed or new since `head`.
+    /// A job's work as it is there (`Fetch`), as `msg::Work`'s: its pack follows. `commits`: how many the
+    /// main lacks; `files`: changed or new since `head`; `base`: of a look, the commit it left the default branch at.
     Work {
         job: JobId,
         ask: u64,
@@ -407,6 +434,8 @@ pub enum ToMain {
         head: String,
         commits: usize,
         files: usize,
+        #[serde(default)]
+        base: Option<String>,
     },
     /// Part `n` (from 0) of that pack, base64: the next once the main `Got` it.
     Part {
@@ -489,6 +518,12 @@ pub enum ToMain {
         part: u32,
         data: String,
         last: bool,
+    },
+    /// `job`'s agent asks something of the main: only to one that said `TakesQueries` on this connection.
+    Query {
+        job: JobId,
+        n: u64,
+        query: Query,
     },
     /// A routine's run, bounded: the main checks them before it writes them.
     Artifacts {

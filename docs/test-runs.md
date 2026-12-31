@@ -28,6 +28,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   assertion: `counts.awake_holds` counts the holds asked for.
 - `OTTOSPACE_CURTAIN_BOARD` draws in the window what the Curtain's other displays show beside a city (a test
   run covers none): each repository with an agent, and each machine with the `workers` flag, read only under `OTTOSPACE_E2E`.
+- `OTTOSPACE_CURTAIN_COVERS` has the Curtain open its windows over the screens, read only under `OTTOSPACE_E2E`:
+  CI's app-window run alone, never on a Mac someone uses.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
 - `OTTOSPACE_SYSTEM_LOOK` (a file that says `light` or `dark`) is macOS's appearance, for a `theme` that
@@ -49,7 +51,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   lists, read only under `OTTOSPACE_E2E`; a test run that names none lists none, never the user's.
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
-  worker it installs, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
+  worker it installs, `OTTOSPACE_WORKER_WINDOWS` for the Windows one, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
   test run's worker says it uses, in place of the machine's: whether it is offered a task does not hang on it. The state's `machines.workers[].worktrees`
   (`list`, `reading`, `why`: a paired machine's, once its row was opened) is a test run's alone.
   The state's `machines.hosts` (`providers`: each `name`, its
@@ -58,7 +60,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
 - `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
 - `OTTOSPACE_BUN` (a program, by its full path) stands for the app's `bun`, which runs `config.ts`. A test run that
-  names none runs the app's own (a bare cargo build has none), never the user's.
+  names none runs the app's own (a bare cargo build has none), never the user's, and has none of Taloplex's own commands and
+  sections, so no Skills: name the app's, with an `OTTOSPACE_HOME` (`launch_skills` in `e2e.rs`), for it.
 - `OTTOSPACE_PRS_WATCH`: a test run asks its stand-in `gh` where the pull requests on show are now, every second (`gh api graphql`,
   `prs_watch.rs`); without it, never.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
@@ -188,7 +191,7 @@ By one gate (`control::test_refusal`).
   `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
   code city's pan).
 - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
-  client is refused (sneak mode, a mark's wait, the quit question, opening
+  client is refused (sneak mode, a name being typed, the quit question, opening
   the sidebar overlay).
   Every key and pointer event a client sends is otherwise the client's. Zoom-out
   is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.

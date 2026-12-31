@@ -90,6 +90,7 @@ impl Confirm {
             && self.done.is_none()
             && self.routine.is_none()
             && self.board.is_none()
+            && self.audit.is_none()
             && self.note.is_none()
             && self.applet.is_none()
             && self.config_ts.is_none()

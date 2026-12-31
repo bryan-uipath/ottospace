@@ -34,7 +34,7 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
 5. **Policy is a ceiling only the worker's local user changes.** What nothing enforces is refused
    or asked on the main, and the worker says which.
 6. **A worker's events are `Origin::Worker(id)`:** status, and its own jobs' events, nothing
-   else. Pairing, removal and assignment are the user's acts.
+   else; its jobs' agents may also file an unstarted task, as a local agent does (§14). Pairing, removal and assignment are the user's acts.
 7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker, or sends
    the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
    task is never re-routed.
@@ -106,7 +106,7 @@ deferred. Chosen: Noise over TCP, any carrier.
   binds loopback only.
 - **Finding the main:** addresses learned at pairing (tailnet name, `<host>.local`, last ones, one
   typed), retried with back-off.
-- **Keys:** macOS Keychain, Windows DPAPI (user scope), Linux `systemd-creds --user` (systemd 256 or later; a
+- **Keys:** macOS Keychain, Windows DPAPI (user scope; the machine's where SSH signed in with a key, as Windows then refuses the user's: the home's DACL keeps it), Linux `systemd-creds --user` (systemd 256 or later; a
   server has no Secret Service).
   No secure store: offline, and it says why.
 - **Starts at login,** per user, no admin: a LaunchAgent, an `HKCU\…\Run` value, a systemd user
@@ -445,6 +445,46 @@ Built for Claude, for pictures, video, test logs and `html` pages (there `attach
 Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs;
 `html`, sealed~~; Codex's tool; then a picture named in a reply drawn in the conversation, once attached.
 
+## 13. A machine's change in the code view
+
+The code view of a task on a machine shows its worktree there, never this Mac's checkout. Built (a worker of
+version 11).
+
+- **How:** `Fetch` with `look`: the snapshot *Bring back* takes (§11), with its checks and limits, but while the
+  agent still runs. It may catch a file half written: the next look has it whole.
+- **There:** only a job with a worktree of its own, as evidence (§12): the shared folder holds the user's own files.
+  A move stops a look, and a look waits for a move. The same files give the same commit.
+- **Here:** the snapshot goes in a repository of ours, one a job (`looks/<job>` in our folder), that borrows from
+  this Mac's: nothing is written in the user's, no ref, no object, no file. The last two are kept, and go with the
+  job. The code view reads it from the base branch, as another pull request's commit, so what is not committed there
+  shows with what is.
+- **When:** as the task comes on show, at each turn's end, and while the code view is open. Until the first one is
+  here it says so; offline, the last one stays and says it is old.
+- **An older worker** (`Hello.version` under 11): the view says to set the machine up again.
+
+## 14. A machine's agent files a task
+
+A job's agent sees the workers and files a task, suggesting one, as an agent on this Mac does. Built for Claude (a
+worker of version 12; there `query.rs`, here `workers/query.rs`).
+
+- **The agent's act:** `machines` and `task_new` (`line`, `body`, `machine`), tools of the worker's own beside
+  `task_evidence` (§12). Any job has them, in a worktree of its own or not.
+- **The task is the user's to start** (rule 7): captured, unstarted, the machine a chip on it. Its agent is told
+  whose words they are (`agents::filed_by`).
+- **What goes there:** each worker's name, OS, state, folders, runners and load. Never a task's title, nor
+  anything of this Mac. The reply to `task_new` is the task's id alone: its other fields would say which paths and
+  names are here.
+- **Here:** untrusted, so checked again: only for a task whose job that is, the socket's limits on the texts, and at
+  most 20 of one task's not started (`files_there`).
+- **A refusal says nothing of this Mac:** it is decided by the agent's words and the workers alone (`line_there`)
+  before a name is looked up here: `>repo` one of the machine's folders, `@agent` one of its runners. What fails
+  after that (`suggest_check`) is told in fixed words.
+- **The call answers once the task is filed,** or why not, within a minute. No main connected, or the link lost: it
+  fails and nothing is asked again by itself; the agent is told the task may be filed all the same.
+- **Versions:** as evidence: the main says `TakesQueries` on each connection to a worker that knows it.
+
+Left: Codex's (a dynamic tool, as evidence's).
+
 ## Tests
 
 - **Link:** every pairing path, replay, malformed and oversized frames, `IK` pinned and unknown.
@@ -478,6 +518,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
 6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
 6c. **Machine providers** (§9): listed and connected as the settings say (`workers/hosts.rs`), then created and deleted, signed in and cloned to.
+    Windows ones too (`workers/there.rs`): PowerShell over the same SSH, a boot task (S4U) in place of the unit; the app
+    carries that worker, built on the Mac (`scripts/worker-windows`).
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;
@@ -489,7 +531,7 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 2. ~~A dedicated user?~~ No: the account that starts the worker (2026-12-21).
 3. **Schedules held by the worker.** Recommended: later, on a Mac Mini, by explicit transfer.
 4. ~~A dedicated worker after reboot.~~ Starts at the user's login (2026-12-19).
-5. **Diffs in the review pane.** Recommended: branches and pull requests first.
+5. ~~Diffs in the review pane.~~ The job's worktree as it is, in the code view (§13).
 6. **One link crate for devices too?** Recommended: devices reuse `ottospace-link`'s frames.
 7. ~~State under a second principal.~~ None (2026-12-21).
 8. **IT's application control** (WDAC, AppLocker, EDR) and an unsigned worker. Recommended: ask

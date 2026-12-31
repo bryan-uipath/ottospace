@@ -174,16 +174,20 @@ impl Reader {
 /// gh, if it is there and logged in to github.com. A test run uses only `OTTOSPACE_GH`, a
 /// stand-in: never the user's gh.
 pub fn gh() -> Result<PathBuf, &'static str> {
-    let found = match std::env::var_os("OTTOSPACE_E2E") {
-        // Absolute: a bare name would be looked up in `PATH`, and could be the user's gh.
-        Some(_) => std::env::var_os("OTTOSPACE_GH").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()),
-        None => crate::child::installed("gh", &[]),
-    };
-    let gh = found.ok_or(NO_GH)?;
+    let gh = found().ok_or(NO_GH)?;
     let mut status = command(&gh);
     status.args(["auth", "status", "--hostname", "github.com"]);
     let said = crate::child::run(status, TIMEOUT, 64 * 1024).map_err(|_| "gh did not answer")?;
     if said.ok { Ok(gh) } else { Err("gh is not logged in (gh auth login)") }
+}
+
+/// gh, logged in or not.
+pub(crate) fn found() -> Option<PathBuf> {
+    match std::env::var_os("OTTOSPACE_E2E") {
+        // Absolute: a bare name would be looked up in `PATH`, and could be the user's gh.
+        Some(_) => std::env::var_os("OTTOSPACE_GH").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()),
+        None => crate::child::installed("gh", &[]),
+    }
 }
 
 /// gh with no prompt, no colour, no update check.

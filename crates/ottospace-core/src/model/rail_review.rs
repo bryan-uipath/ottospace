@@ -14,6 +14,7 @@ use crate::marks::MarkInput;
 use crate::review::{
     BRIEF, BRIEF_NAME, Base, File, Listing, MAX_FILES, Page as Sheet, Seen, UNCOMMITTED, generated, order,
 };
+use crate::tasks::TaskId;
 use crate::viewer::{Read, Viewer};
 
 /// The viewer that shows the diff there.
@@ -110,6 +111,8 @@ pub struct Reads {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Open {
     pub(super) root: String,
+    /// Of that task's worktree on its machine, not the checkout here (`code_away`).
+    away: Option<TaskId>,
     /// From the checkout's top.
     pub(super) path: String,
     /// `Uncommitted`, or `Branch`.
@@ -254,6 +257,8 @@ impl Model {
     /// else the one its button counts.
     pub fn rail_local_asked(&self) -> Option<&str> {
         let root = if self.code_open() { self.empty_folder(At::Rail) } else { self.own_folder(At::Rail) };
+        // A machine's come with its look (`looks`).
+        let root = root.filter(|_| self.code_away().is_none());
         root.filter(|root| self.features.on(crate::features::Feature::SideRail) && self.changes.contains_key(*root))
     }
 
@@ -358,9 +363,10 @@ impl Model {
     /// Another checkout's diff was opened there meanwhile: this one's is open again, read anew.
     fn settle_rail_open(&mut self) {
         let Some(root) = self.empty_folder(At::Rail).map(String::from) else { return };
+        let away = self.code_away();
         let reading = &mut self.side_rail.reading;
-        if reading.open.as_ref().is_none_or(|open| open.root != root)
-            && let Some((open, mut view)) = reading.before.take_if(|(open, _)| open.root == root)
+        if reading.open.as_ref().is_none_or(|open| open.root != root || open.away != away)
+            && let Some((open, mut view)) = reading.before.take_if(|(open, _)| open.root == root && open.away == away)
         {
             view.read = Read::Reading;
             self.rail_set(Open { seen: None, outlined: false, anew: false, ..open }, view);
@@ -373,17 +379,19 @@ impl Model {
     }
 
     /// `open` in the rail's viewer; another checkout's there stays to come back to.
-    fn rail_set(&mut self, open: Open, view: Viewer) {
+    fn rail_set(&mut self, open: Open, mut view: Viewer) {
+        view.there = open.away.is_some() && open.commit.is_none();
         let kind = Kind::File { path: joined(&open.root, &open.path) };
         let was = self.viewers.insert(RAIL, view);
         let reading = &mut self.side_rail.reading;
-        if let Some(was) = reading.open.take().zip(was).filter(|(was, _)| was.root != open.root) {
+        if let Some(was) =
+            reading.open.take().zip(was).filter(|(was, _)| (&was.root, was.away) != (&open.root, open.away))
+        {
             reading.before = Some(was);
         }
         reading.pane = Some(Pane { id: RAIL, kind, cwd: None, fit: None, owned: false });
         (reading.open, reading.function) = (Some(open), None);
         // A comment being written on the file before ends with it.
-        self.marks.forget_pane(RAIL);
         self.mark_input.take_if(|input| matches!(input, MarkInput::Comment { pane: RAIL, .. }));
     }
 
@@ -414,7 +422,7 @@ impl Model {
     pub(super) fn rail_open(&self) -> Option<&Open> {
         self.code_open().then_some(())?;
         let root = self.empty_folder(At::Rail)?;
-        self.side_rail.reading.open.as_ref().filter(|open| open.root == root)
+        self.side_rail.reading.open.as_ref().filter(|open| open.root == root && open.away == self.code_away())
     }
 
     /// The diff open on the rail's display: its file, from the checkout's top, and its view.
@@ -466,7 +474,11 @@ impl Model {
                 return None;
             }
         }
-        let base = now.or(self.viewer(RAIL)?.base.clone())?;
+        let mut base = now.clone().or(self.viewer(RAIL)?.base.clone())?;
+        // Not changed any more on its machine: as it is there now.
+        if now.is_none() && !pinned && self.viewer(RAIL)?.there {
+            base.head = self.city_change(At::Rail)?.head.clone();
+        }
         Some(Reads { path: joined(&open.root, &open.path), base, seen, spaceless: self.whitespace_ignored() })
     }
 
@@ -663,7 +675,8 @@ impl Model {
     pub(super) fn rail_brief(&self) -> Option<super::pr_comments::Of> {
         self.code_open().then_some(())?;
         let (root, files) = self.rail_change().filter(|_| self.rail_commit().is_none())?;
-        self.review_pr(root).filter(|_| !files.is_empty())
+        // The checkout's here: none of a machine's.
+        self.review_pr(root).filter(|_| !files.is_empty() && self.code_away().is_none())
     }
 
     /// The open page is that description.
@@ -682,6 +695,7 @@ impl Model {
         self.rail_set(
             Open {
                 root,
+                away: None,
                 path,
                 area,
                 pinned: None,
@@ -785,7 +799,7 @@ impl Model {
         });
         let mut view = Viewer::diff(id, None, Some(base));
         let pinned = hunk.is_some_and(|hunk| view.pin(hunk)).then(|| self.rail_seen(area, id));
-        let commit = self.rail_commit().map(|commit| commit.id.clone());
+        let (commit, away) = (self.rail_commit().map(|commit| commit.id.clone()), self.code_away());
         // Clicked again, it stays where it is.
         let same = |open: &Open| {
             pinned.is_none()
@@ -797,6 +811,7 @@ impl Model {
             self.rail_set(
                 Open {
                     root,
+                    away,
                     path: id.to_string(),
                     area,
                     pinned,
@@ -916,7 +931,18 @@ impl Model {
         let view = Viewer::diff(&path, None, Some(Base { from, ..base }));
         let pinned = pinned.then(|| self.rail_seen(area, &path));
         self.rail_set(
-            Open { root, path, area, pinned, commit, brief: false, seen: None, outlined: false, anew: false },
+            Open {
+                root,
+                away: self.code_away(),
+                path,
+                area,
+                pinned,
+                commit,
+                brief: false,
+                seen: None,
+                outlined: false,
+                anew: false,
+            },
             view,
         );
         true

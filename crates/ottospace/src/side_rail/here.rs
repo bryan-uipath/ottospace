@@ -156,7 +156,10 @@ impl Workspace {
             "comment" => Some(Press::Comment),
             "new-task" => Some(Press::NewTask),
             "pin" => Some(Press::Pin),
-            _ => name.strip_prefix("app-").and_then(|at| at.parse().ok()).map(Press::App),
+            _ => match name.strip_prefix("agent-") {
+                Some(at) => at.parse().ok().map(Press::Agent),
+                None => name.strip_prefix("app-").and_then(|at| at.parse().ok()).map(Press::App),
+            },
         };
         if let Some(press) = press {
             return self.side_rail_pressed(press);
@@ -250,6 +253,7 @@ impl Workspace {
         let places = self.model.rail_places().unwrap_or_default().into_iter().map(|place| place.path).collect();
         let apps = self.side_rail.apps.iter().map(|app| app.app.clone()).collect();
         let grid = self.model.side_rail_grid().iter().map(|(app, _)| app.path.clone()).collect();
+        let agents = self.side_rail.in_use.apps.iter().map(|used| format!("{} {}", used.app, used.task)).collect();
         // The first is the whole change.
         let commits = self.model.rail_commits().iter().map(|commit| commit.id.clone());
         let commits = std::iter::once(String::new()).chain(commits).collect();
@@ -260,6 +264,7 @@ impl Workspace {
             ("file", files),
             ("place", places),
             ("app", apps),
+            ("agent", agents),
             ("grid", grid),
             ("commit", commits),
             ("stack", stack.collect()),

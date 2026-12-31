@@ -22,7 +22,7 @@ use crate::hosts::HostId;
 use crate::ics::Show;
 use crate::layout_file;
 use crate::listen::Heard;
-use crate::marks::{Mark, PaneRecord, RecordKind, TabRecord};
+use crate::marks::{Extra, PaneRecord, RecordKind, TabRecord};
 use crate::model::city::CameraStep;
 use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
@@ -40,7 +40,6 @@ use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
 use crate::routines::{Armed, Broken, MAX_ROUTINES, Notes, Report, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
-use crate::skills::{Group, Scope, Skill};
 use crate::sneak_apps;
 use crate::todo::Change;
 use crate::transcript::{Event as Said, Outcome, Text, View};
@@ -188,7 +187,6 @@ const CONTROLS: &[&str] = &[
     "close:1",
     "tab:1",
     "tab-close:1",
-    "mark-remove:1",
     "c0",
     "c1",
     "compose-start",
@@ -1021,7 +1019,8 @@ impl Gen<'_> {
         let hosts = ["a.example.com", "b.example.com"].into_iter().filter(|_| self.rng.coin());
         let hosts: Vec<_> = hosts.collect();
         let access = [Access::Read, Access::Write][self.rng.below(2)];
-        hosts.into_iter().map(|host| Line { host: host.into(), access }).collect()
+        let login = self.rng.coin().then_some(crate::applets::grants::Login::Gh);
+        hosts.into_iter().map(|host| Line { host: host.into(), login, access }).collect()
     }
 
     /// A plain name from `pool`, else hostile text.
@@ -1325,6 +1324,7 @@ impl Gen<'_> {
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
             packet: None,
+            feeds: None,
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
@@ -1478,57 +1478,21 @@ impl Gen<'_> {
         Node::Split { axis: self.axis(), ratio, a: Box::new(self.tree(a)), b: Box::new(self.tree(b)) }
     }
 
-    /// A mark as a file may hold it: mostly sound, sometimes a layout that names what it does not list.
-    fn kept_mark(&mut self) -> Mark {
-        let target = if self.rng.coin() {
-            let id = self.rng.below(3) as u32;
-            marks::Target::Pane(self.record(id))
-        } else {
-            let listed: Vec<u32> = (1..=self.rng.below(5) as u32).collect();
-            let shown = if self.rng.one_in(4) { self.rng.some(3, |rng| rng.below(4) as u32) } else { listed.clone() };
-            marks::Target::Tab(TabRecord {
-                title: self.name(&["Tab 1", "app"]),
-                task: self.rng.one_in(3).then(|| self.task()),
-                focused: self.rng.one_in(3).then(|| self.rng.below(5) as u32),
-                folder: None,
-                layout: (!shown.is_empty()).then(|| self.tree(&shown)),
-                panes: listed.into_iter().map(|id| self.record(id)).collect(),
-                stacks: Vec::new(),
-                extra: self.extra(),
-            })
-        };
-        let key = self.rng.maybe(|rng| rng.pick(&['a', 'b', 'Z', '1', 'é']));
-        Mark {
-            id: 0,
-            uid: self.name(UIDS),
-            name: self.name(WORDS),
-            key,
-            target,
-            live: None,
-            panes: Vec::new(),
+    /// A tab as a file may hold it: mostly sound, sometimes a layout that names what it does not list.
+    fn kept_tab(&mut self) -> layout_file::SavedTab {
+        let listed: Vec<u32> = (1..=self.rng.below(5) as u32).collect();
+        let shown = if self.rng.one_in(4) { self.rng.some(3, |rng| rng.below(4) as u32) } else { listed.clone() };
+        let tab = TabRecord {
+            title: self.name(&["Tab 1", "app"]),
+            task: self.rng.one_in(3).then(|| self.task()),
+            focused: self.rng.one_in(3).then(|| self.rng.below(5) as u32),
+            folder: None,
+            layout: (!shown.is_empty()).then(|| self.tree(&shown)),
+            panes: listed.into_iter().map(|id| self.record(id)).collect(),
+            stacks: Vec::new(),
             extra: self.extra(),
-        }
-    }
-
-    fn mark_ref(&mut self) -> MarkRef {
-        let list = &self.m.marks.list;
-        let ids: Vec<MarkId> = list.iter().map(|mark| mark.id).collect();
-        let names: Vec<String> = list.iter().map(|mark| mark.name.clone()).collect();
-        let keys: Vec<char> = list.iter().filter_map(|mark| mark.key).collect();
-        match self.rng.below(4) {
-            0 => MarkRef::Id(self.one_of(&ids, Self::stray)),
-            1 => MarkRef::Name(self.one_of(&names, |g| g.name(WORDS))),
-            2 => MarkRef::Key(self.one_of(&keys, |g| g.rng.pick(&['a', 'b', 'c', 'Z', '1', 'é']))),
-            _ => MarkRef::Place(self.index(list.len())),
-        }
-    }
-
-    fn mark_of(&mut self) -> MarkOf {
-        if self.rng.coin() {
-            MarkOf::Pane(self.rng.coin().then(|| self.pane()))
-        } else {
-            MarkOf::Tab(self.rng.coin().then(|| self.tab_id()))
-        }
+        };
+        layout_file::SavedTab { tab, settings: None, space: None, placed: None, auto: None }
     }
 
     /// What the shell read for some panes: a directory, or a title.
@@ -1545,14 +1509,6 @@ impl Gen<'_> {
             saved: g.time(),
         };
         (0..self.rng.below(3)).map(|_| (self.pane(), history(self))).collect()
-    }
-
-    fn need(&mut self) -> Need {
-        let real = self.m.marks.needs();
-        self.one_of(&real, |g| match g.rng.coin() {
-            true => Need::Dir(g.name(DIRS)),
-            false => Need::App { bundle: None, name: g.name(APPS) },
-        })
     }
 
     /// Letters for sneak mode: a label on show (or its first letter) half the time.
@@ -1732,7 +1688,8 @@ const MAKERS: &[Make] = &[
     |g| Action::Enter { pane: g.pane() },
     |_| Action::Leave,
     |g| {
-        let section = g.rng.pick(&[Section::Tasks, Section::Repos, Section::Marks, Section::Own(0), Section::Own(1)]);
+        let section =
+            g.rng.pick(&[Section::Tasks, Section::Repos, Section::Machines, Section::Own(0), Section::Own(1)]);
         Action::ToggleSection { section }
     },
     |_| Action::CloseSidebar,
@@ -2671,47 +2628,17 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::TalkDrop { paths: vec![g.text()], unreadable: 0 },
     |g| {
-        // As the shell does: only what `marks::parse` lets through.
-        let kept: Vec<Mark> = (0..g.rng.below(4)).map(|_| g.kept_mark()).collect();
-        let loaded = marks::parse(&marks::write(&kept, &g.extra())).unwrap_or_default();
-        Action::RestoreMarks { marks: loaded.marks, extra: loaded.extra }
-    },
-    |g| Action::Titles { titles: g.read(&["general", "w1"]) },
-    |g| {
         let waiting: Vec<PaneId> = g.m.marks.unfilled().iter().map(|empty| empty.pane).collect();
         Action::Unfilled { pane: g.one_of(&waiting, Gen::pane), why: g.name(&["Slack is not running"]) }
     },
-    |_| Action::MarkUndo,
     |_| Action::ListUndo,
-    |g| Action::MarkAdd {
-        of: g.mark_of(),
-        name: g.rng.coin().then(|| g.name(WORDS)),
-        key: g.rng.maybe(|rng| rng.pick(&['a', 'b', 'c', 'Z', '1', 'é'])),
-        uid: g.name(UIDS),
-        cwds: g.read(DIRS),
-    },
-    |g| Action::MarkToggle { of: g.mark_of(), uid: g.name(UIDS), cwds: g.read(DIRS) },
-    |g| Action::MarkRemove { mark: g.mark_ref() },
-    |g| Action::MarkRename { mark: g.mark_ref(), name: g.name(WORDS) },
-    |g| Action::MarkGo { mark: g.mark_ref(), axis: g.axis() },
-    |g| {
-        let ids: Vec<MarkId> = g.m.marks.list.iter().map(|mark| mark.id).collect();
-        Action::MarkBind { mark: g.one_of(&ids, Gen::stray), pane: g.pane() }
-    },
-    |g| Action::MarksChecked { missing: (0..g.rng.below(3)).map(|_| g.need()).collect() },
     |g| {
         let empty: Vec<PaneId> = g.m.panes.iter().filter(|p| p.kind == Kind::Empty).map(|p| p.id).collect();
         Action::Fill { pane: g.one_of(&empty, Gen::pane), kind: g.kind() }
     },
-    |_| Action::MarkPrefix,
-    |g| Action::MarkEdit { mark: g.mark_ref(), field: g.rng.pick(&[marks::Field::Name, marks::Field::Key]) },
-    |g| Action::MarkType { text: g.name(&["a", "b", "c", "Z", "1", "name"]) },
-    |_| Action::MarkBackspace,
     |_| Action::MarkSubmit,
     |_| Action::MarkCancel,
     |_| Action::MarkLeave,
-    |g| Action::ListMarkEdit { field: g.rng.pick(&[marks::Field::Name, marks::Field::Key]) },
-    |g| Action::ListReorder { delta: g.delta() },
     |g| Action::CaptureStart {
         pane: g.rng.coin().then(|| g.pane()),
         draft: g.name(UIDS),
@@ -2877,12 +2804,6 @@ const MAKERS: &[Make] = &[
         layout.version = g.rng.pick(&[layout_file::VERSION, layout_file::VERSION, 0, 2]);
         if let Some(saved) = layout.tabs.first_mut().filter(|_| g.rng.one_in(4)) {
             saved.tab.panes.iter_mut().for_each(|pane| pane.cwd = Some(g.name(DIRS)));
-            saved.marks = vec![layout_file::MarkLink {
-                id: g.name(UIDS),
-                pane: g.rng.coin().then(|| g.stray()),
-                // Made-up record and layout ids, a pair twice at times (`restored_panes`).
-                panes: (0..g.rng.pick(&[0, 1, 3])).map(|_| (g.stray(), g.stray())).collect(),
-            }];
         }
         // Tabs in panes edited by hand: a stack of one, twice a pane, none shown, a pane not listed.
         if let Some(saved) = layout.tabs.first_mut().filter(|_| g.rng.one_in(4)) {
@@ -3802,7 +3723,13 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(32) {
+        Action::SideRail(match g.rng.below(33) {
+            32 => {
+                let base = g.rng.coin().then(|| "b".repeat(40));
+                let head = g.rng.pick(&["a", "c", "not one"]).repeat(40);
+                let look = if g.rng.one_in(4) { Err("gone".into()) } else { Ok((head, base)) };
+                Act::Looked { task: g.m.code_away().unwrap_or_else(|| g.task()), look }
+            }
             30 | 31 => {
                 let panes: Vec<PaneId> = g.m.panes.iter().map(|pane| pane.id).collect();
                 Act::Move { pane: (!g.rng.one_in(3)).then(|| g.one_of(&panes, |_| 99)) }
@@ -4011,7 +3938,10 @@ const MAKERS: &[Make] = &[
             15 => {
                 let row =
                     |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
-                let under = vec![row(g, None), row(g, None)];
+                let deep = vec![row(g, None)];
+                let mut within = row(g, Some(deep));
+                within.folded = g.rng.coin();
+                let under = vec![within, row(g, None)];
                 let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };
                 Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, said }
             }
@@ -4126,6 +4056,8 @@ const MAKERS: &[Make] = &[
             crate::agent_mode::Level::Act,
         ]),
     },
+    |g| Action::AuditDelete { task: g.rng.below(4) as u32 },
+    |g| Action::AuditsRead { there: (0..g.rng.below(4)).map(|n| format!("{n}-0")).collect() },
     |g| Action::WindowUsed {
         task: g.task(),
         window: g.window_id(),
@@ -4135,12 +4067,14 @@ const MAKERS: &[Make] = &[
             crate::model::desktop::UseStep::Served,
             crate::model::desktop::UseStep::Refused("covered".into()),
             crate::model::desktop::UseStep::Acted {
+                asked: 1,
                 target: Some(Rect { x: 4., y: 8., w: 30., h: 12. }),
                 typed: Some("Lisbon".into()),
                 status: Some("Filling the form".into()),
                 failed: None,
             },
             crate::model::desktop::UseStep::Acted {
+                asked: 1,
                 target: Some(Rect { x: f32::NAN, y: 0., w: 1., h: 1. }),
                 typed: None,
                 status: None,
@@ -4335,21 +4269,6 @@ const MAKERS: &[Make] = &[
         let dir = g.rng.coin().then(|| "/routines".to_string());
         Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
     },
-    |g| {
-        // A few made-up skills, a file sometimes twice, some linked or broken.
-        let skill = |g: &mut Gen| Skill {
-            name: g.text(),
-            description: g.text(),
-            runner: [Group::Agents, Group::Claude, Group::Codex, Group::Plugins][g.rng.below(4)],
-            scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global },
-            at: format!("/listed/{}", g.rng.below(6)),
-            file: format!("/skills/{}/SKILL.md", g.rng.below(6)),
-            source: g.rng.coin().then(|| "/elsewhere".to_string()),
-            why: g.rng.coin().then(|| g.text()),
-        };
-        let listed = (0..g.rng.below(5)).map(|_| skill(g)).collect();
-        Action::SetSkills { on: g.rng.coin(), dir: g.rng.coin().then(|| "/r".to_string()), listed }
-    },
     // A few found sessions, some listed already, or sessions not read at all.
     |g| Action::SetHistory { on: g.rng.coin(), listed: (0..g.rng.below(5)).map(|_| g.found()).collect() },
     |g| {
@@ -4449,10 +4368,15 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| {
         let repo = g.rng.coin().then(|| "app".to_string());
-        let groups = [ListGroup::Apps(repo.clone()), ListGroup::Factories(repo), ListGroup::BuiltIn, ListGroup::Saved];
+        let groups = [
+            ListGroup::Apps(repo.clone()),
+            ListGroup::Factories(repo),
+            ListGroup::BuiltIn,
+            ListGroup::Saved,
+            ListGroup::Latest,
+        ];
         Action::GroupFold { group: g.rng.pick(&groups).clone() }
     },
-    |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(6)] },
     |g| Action::TodoTick { line: g.rng.below(8) as usize },
     |g| Action::TodoFold { head: g.rng.pick(&["Sync", "Backlog"]).into() },
@@ -4464,8 +4388,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
-        page: match g.rng.below(4) {
+        page: match g.rng.below(5) {
             0 => crate::model::web::Page::Report { task: g.task() },
+            3 => crate::model::web::Page::Steps { task: g.task() },
             1 => crate::model::web::Page::Desktop { host: g.host_id() },
             2 => crate::model::web::Page::Sealed { path: "/w/1-0.sealed.html".into() },
             _ => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
@@ -5059,8 +4984,6 @@ const WAYS_OUT: &[Action] = &[
 fn random(rng: &mut Rng, m: &Model) -> Envelope {
     let action = match rng.below(8) {
         0 => rng.pick(WAYS_OUT),
-        // Straight after a mark is removed: put it back, so `Run::step` can compare.
-        1 if m.marks.removed().is_some() => Action::MarkUndo,
         2 if !m.slots.is_empty() => rng.pick(&SLOT_MAKERS)(&mut Gen { rng, m }),
         // The shell's look as the shell sends it: from anyone else it is refused or ignored, and a
         // slot would hardly ever take a window.
@@ -5104,7 +5027,7 @@ fn idea_at(path: &str) -> Action {
 
 /// The moves that may change the tab on show: selecting, cycling or closing a tab, a new tab,
 /// selecting, opening or hiding a space (a task's by its row, `TaskGo`, a conversation shown or
-/// started), the user's drag of a pane or a click into one, and what goes to a mark, a
+/// started), the user's drag of a pane or a click into one, and what goes to a
 /// workbook, a picked app or a capture's pane.
 /// A GitHub sign-in's own acts: the shell's on its code, the user's on its buttons.
 fn signs_in(action: &Action, origin: Origin) -> bool {
@@ -5198,7 +5121,6 @@ fn selects_tab(action: &Action) -> bool {
             | Action::Enter { .. }
             | Action::Open { .. }
             | Action::PickerChoose { .. }
-            | Action::MarkGo { .. }
             // A closed temporary workspace's Undo: it is back, selected.
             | Action::WorkbookUndo
             | Action::ListUndo
@@ -5206,7 +5128,6 @@ fn selects_tab(action: &Action) -> bool {
             // Go to's ↵: a place's own row's step.
             | Action::PaletteChoose { .. }
             | Action::GoToSplit
-            | Action::MarkType { .. }
             | Action::MarkSubmit
             | Action::CaptureBack
             | Action::RestoreLayout { .. }
@@ -6148,11 +6069,6 @@ fn check(m: &Model) -> Result<(), String> {
     let armed: Vec<String> = m.routines.arms.iter().map(|a| a.name.to_lowercase()).collect();
     ensure!(unique(&armed) && armed.len() <= MAX_ROUTINES, "routines armed as {armed:?}");
 
-    // Skills is open, or has the rail's keyboard, only while there is a home; a row each skill.
-    let skills_shown =
-        m.sidebar() == Some(Section::Skills) || m.rail_focus == Some(zones::RailFocus::Left(Section::Skills));
-    ensure!(!skills_shown || m.skills.on, "the Skills section with no home");
-    ensure!(m.skills.rows().len() == m.skills.listed.len(), "skill rows");
     // A section of `config.ts` is open, or has the rail's keyboard, only while it is registered.
     let own = |section| matches!(section, Section::Own(_));
     let on_rail =
@@ -6165,9 +6081,6 @@ fn check(m: &Model) -> Result<(), String> {
         !matches!(m.rail_focus, Some(zones::RailFocus::Left(Section::Own(_)))) || on_rail,
         "the keys on a section that is gone"
     );
-    let order: Vec<_> = m.skills.listed.iter().map(|s| (s.scope, s.runner)).collect();
-    ensure!(order.is_sorted(), "skills out of order: {order:?}");
-
     // Machines is open, or has the rail's keyboard, only with the `workers` flag.
     let machines_shown =
         m.sidebar() == Some(Section::Machines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Machines));
@@ -6525,8 +6438,8 @@ fn check(m: &Model) -> Result<(), String> {
     }
     // The text field is the picker's filter, else the new-task box's line; with neither open
     // there is none. It has the keyboard in their modes only, and not under the key reference.
-    // A mark's name being typed is a text field too, before either.
-    let renaming = m.mark_input.as_ref().and_then(MarkInput::text);
+    // A name being typed is a text field too, before either.
+    let renaming = m.mark_input.as_ref().map(MarkInput::text);
     // Else a note being typed on a capture, unless the draft's title has the keyboard.
     let note = m.note().filter(|_| !m.compose_keys());
     let whose = match (m.open_field(), renaming, &m.picker, note, &m.compose) {
@@ -6534,8 +6447,8 @@ fn check(m: &Model) -> Result<(), String> {
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
         (
             Some((
-                "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                | "name" | "packet" | "board",
+                "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
+                | "packet" | "board",
                 field,
             )),
             Some(name),
@@ -6673,7 +6586,7 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some((of, field)) = m.open_field() {
         let most = match of {
             "compose" => crate::tasks::MAX_PROMPT,
-            "mark" | "workbook" | "tab" => marks::MAX_NAME,
+            "workbook" | "tab" => marks::MAX_NAME,
             "worktree" => crate::repos::MAX_BRANCH,
             "note" => capture::MAX_NOTE,
             // Whole: a window's title or a kept pattern (`slot_dialog_open`).
@@ -6757,6 +6670,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None if let Some((name, notes)) = &confirm.board => m.routines.board_has(name, notes),
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
+            None if let Some(id) = confirm.audit => m.audited(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
@@ -6781,17 +6695,6 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(at < rows.len().max(1), "the list selects row {at} of {}", rows.len());
     }
     match &m.mark_input {
-        Some(MarkInput::Rename { mark, text }) => {
-            ensure!(m.marks.get(*mark).is_some(), "a name is typed for mark {mark}, which is gone");
-            ensure!(
-                text.text().chars().count() <= marks::MAX_NAME,
-                "a typed mark name has {} characters",
-                text.text().chars().count()
-            );
-        }
-        Some(MarkInput::SetKey { mark }) => {
-            ensure!(m.marks.get(*mark).is_some(), "mark {mark} waits for a letter and is gone")
-        }
         Some(MarkInput::Workbook { workbook, .. }) => {
             ensure!(m.workbooks.get(*workbook).is_some(), "a name is typed for workbook {workbook}, which is gone")
         }
@@ -6838,7 +6741,7 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
             ensure!(text.text().chars().count() <= crate::applets::MAX_NAME, "a box's name is too long");
         }
-        Some(MarkInput::Jump) | None => {}
+        None => {}
     }
     let mut ids: Vec<u32> = m.diff_comments.iter().map(|c| c.id).collect();
     ids.sort_unstable();
@@ -6967,79 +6870,7 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(unique(&task_ids) && !task_ids.contains(&0), "task ids {task_ids:?}");
     ensure!(m.tasks.list.iter().all(|t| (1..=9).contains(&t.priority)), "a task's priority is out of range");
     ensure!(unique(&m.collapsed), "a heading is collapsed twice");
-    match m.undo_offer.map(|offer| offer.moved) {
-        Some(Moved::MarkRemoved) => {
-            ensure!(m.marks.removed().is_some(), "a removed mark is offered back and there is none")
-        }
-        Some(_) => ensure!(m.tasks.can_undo(), "a task move is offered back and there is none"),
-        None => {}
-    }
-    // Marks.
-    let list = &m.marks.list;
-    let mark_ids: Vec<MarkId> = list.iter().map(|mark| mark.id).collect();
-    ensure!(unique(&mark_ids) && !mark_ids.contains(&0), "mark ids {mark_ids:?}");
-    ensure!(m.marks.removed().is_none_or(|mark| !mark_ids.contains(&mark.id)), "the removed mark is also listed");
-    let names: Vec<&str> = list.iter().map(|mark| mark.name.as_str()).collect();
-    ensure!(unique(&names), "two marks share a name: {names:?}");
-    let named = |name: &&str| {
-        !name.is_empty() && name.chars().count() <= marks::MAX_NAME && !name.chars().any(char::is_control)
-    };
-    ensure!(names.iter().all(named), "a mark's name is empty, too long or not one line: {names:?}");
-    let keys: Vec<char> = list.iter().filter_map(|mark| mark.key).collect();
-    ensure!(unique(&keys) && keys.iter().all(char::is_ascii_lowercase), "mark letters {keys:?}");
-    for mark in list {
-        let stands_for = |pane: &Pane| match (&mark.target, &pane.kind) {
-            (marks::Target::Pane(PaneRecord { kind: RecordKind::Terminal, .. }), Kind::Terminal) => true,
-            (
-                marks::Target::Pane(PaneRecord { kind: RecordKind::File { path, .. }, .. }),
-                Kind::File { path: open },
-            ) => path == open,
-            (
-                marks::Target::Pane(PaneRecord { kind: RecordKind::Explorer { root }, .. }),
-                Kind::Explorer { root: open },
-            ) => root == open,
-            (
-                marks::Target::Pane(PaneRecord { kind: RecordKind::App { bundle, name, .. }, .. }),
-                Kind::App { bundle: b, name: n, .. } | Kind::Slot { bundle: b, name: n },
-            ) => marks::same_app((bundle.as_deref(), name), (b.as_deref(), n)),
-            // A pane that waits for its app's remade window keeps its mark's place.
-            (marks::Target::Pane(PaneRecord { kind: RecordKind::App { bundle, name, .. }, .. }), Kind::Empty) => {
-                let offer = m.offer_of(pane.id).filter(|_| m.offer_waits(pane.id));
-                offer.is_some_and(|o| marks::same_app((bundle.as_deref(), name), (o.app.0.as_deref(), &o.app.1)))
-            }
-            _ => false,
-        };
-        // A tab mark's live panes: each of one record of its own, one pane each (#592).
-        let (recorded, now): (Vec<u32>, Vec<PaneId>) = mark.panes.iter().copied().unzip();
-        let ids: Vec<u32> = match &mark.target {
-            marks::Target::Tab(record) => record.panes.iter().map(|pane| pane.id).collect(),
-            marks::Target::Pane(_) => Vec::new(),
-        };
-        ensure!(
-            unique(&recorded) && unique(&now) && recorded.iter().all(|id| ids.contains(id)),
-            "mark {:?}'s panes {:?} are not its record's {ids:?}, one each",
-            mark.name,
-            mark.panes
-        );
-        match (&mark.target, mark.live) {
-            (_, None) => {}
-            (marks::Target::Tab(_), Some(tab)) => {
-                ensure!(tab_ids.contains(&tab), "mark {:?} stands for tab {tab}, which is gone", mark.name)
-            }
-            (marks::Target::Pane(_), Some(pane)) => {
-                ensure!(
-                    m.pane(pane).is_some_and(stands_for),
-                    "mark {:?} stands for pane {pane}, which is gone or of another kind",
-                    mark.name
-                )
-            }
-        }
-        ensure!(
-            m.mark_pane(mark).is_none_or(|pane| m.pane(pane).is_some()),
-            "mark {:?} is open in a pane that is gone",
-            mark.name
-        );
-    }
+    ensure!(m.undo_offer.is_none() || m.tasks.can_undo(), "a task move is offered back and there is none");
 
     // A row's menu is of a row the open section lists, on one of its items.
     if let Some((menu, items)) = m.row_menu() {
@@ -7136,6 +6967,9 @@ fn check(m: &Model) -> Result<(), String> {
     let uids: Vec<&str> = books.iter().map(|book| book.uid.as_str()).collect();
     ensure!(unique(&uids) && uids.iter().all(|uid| workbook::valid_uid(uid)), "workbook file names {uids:?}");
     let names: Vec<&str> = books.iter().map(|book| book.name.as_str()).collect();
+    let named = |name: &&str| {
+        !name.is_empty() && name.chars().count() <= marks::MAX_NAME && !name.chars().any(char::is_control)
+    };
     ensure!(unique(&names) && names.iter().all(named), "workbook names {names:?}");
     // A task whose worktree is being made has no agent yet: it starts once git made it.
     for making in &m.making {
@@ -7591,8 +7425,6 @@ fn check_zones(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// The marks' file: written and read again, every mark is there as it was, and so are the keys
-/// this build does not know.
 /// Each view of the Tasks section lists every task of the inbox once, in the groups and order
 /// it says; a project's bar counts its tasks; a task's file reads back as it was.
 fn check_views(m: &Model) -> Result<(), String> {
@@ -7652,25 +7484,8 @@ fn check_views(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-fn check_file(m: &Model) -> Result<(), String> {
-    let list = &m.marks.list;
-    let loaded = marks::parse(&marks::write(list, &m.marks.extra))
-        .map_err(|why| format!("marks.json does not read back: {why}"))?;
-    ensure!(loaded.skipped.is_empty(), "a mark does not read back: {:?}", loaded.skipped);
-    ensure!(loaded.extra == m.marks.extra, "marks.json loses the file's own keys");
-    // As text: a ratio is kept to three places. A mark the shell gave no id yet gets one when read.
-    let named = |(kept, read): (&Mark, &Mark)| {
-        let uid = if kept.uid.is_empty() { read.uid.clone() } else { kept.uid.clone() };
-        Mark { uid, ..kept.clone() }
-    };
-    let kept: Vec<Mark> = list.iter().zip(&loaded.marks).map(named).collect();
-    let (kept, read) = (marks::write(&kept, &m.marks.extra), marks::write(&loaded.marks, &loaded.extra));
-    ensure!(kept == read, "the marks read back changed: {kept} then {read}");
-    Ok(())
-}
-
 /// The layout file: no terminal text with no lines to keep, never an app's title, and it reads
-/// back as written. Restored into a fresh model with the same tasks, marks and workbooks, it is
+/// back as written. Restored into a fresh model with the same tasks and workbooks, it is
 /// the model's layout again: tabs, order, trees, ratios, focus, the scope and tab on show.
 fn check_layout(m: &Model) -> Result<(), String> {
     let marked = |pane: &Pane| {
@@ -7708,7 +7523,6 @@ fn check_layout(m: &Model) -> Result<(), String> {
         Action::SetCalendar { on, notify, links_only, hide_free, colors },
         Action::RestoreTasks { tasks: m.tasks.all().cloned().collect(), floor },
         Action::SetRepos { repos: m.repos.clone() },
-        Action::RestoreMarks { marks: m.marks.list.clone(), extra: m.marks.extra.clone() },
         Action::RestoreLayout { layout: Box::new(read), gone: Vec::new(), home: None, launch: false },
     ] {
         fresh.update(action.sent_by(Origin::System));
@@ -7760,8 +7574,8 @@ fn check_state(m: &Model) -> Result<(), String> {
         let shown = session(&row.runner, &row.id).is_some_and(|s| s.in_range(bar.range, m.now, m.session_day));
         ensure!(shown, "{}:{} is listed out of range {:?}", row.runner, row.id, bar.range);
     }
-    let _ = (m.task_sections(m.now), m.compose_spans(), m.home(&[]), m.mark_rows());
-    let _ = (m.keyboard_terminal(), m.due(m.now), m.followed_sessions(), m.compose_read(), m.needs());
+    let _ = (m.task_sections(m.now), m.compose_spans(), m.home(&[]));
+    let _ = (m.keyboard_terminal(), m.due(m.now), m.followed_sessions(), m.compose_read());
     let _ = (m.workbook_rows(), m.workbooks.offered());
     // A terminal's saved history is kept, and never shown in the state.
     ensure!(!state.to_string().contains(SAVED), "a saved history reached the state");
@@ -7772,11 +7586,7 @@ fn check_state(m: &Model) -> Result<(), String> {
     let state = serde_json::to_value(StateWithoutApps(m)).unwrap_or_default().to_string();
     ensure!(!state.to_lowercase().contains(&SLOT_SEEN.to_lowercase()), "a slot's look reached the state");
     ensure!(!state.contains(PICKED), "a title the slot dialog showed reached the state");
-    let _ = (
-        m.draft(m.compose_line().map(String::as_str).unwrap_or_default()),
-        m.mark_refusal(MarkOf::Pane(None)),
-        m.mark_of(MarkOf::Tab(None)),
-    );
+    let _ = m.draft(m.compose_line().map(String::as_str).unwrap_or_default());
     let _: Vec<String> = m.tasks.list.iter().map(|task| m.task_tags(task)).collect();
     Ok(())
 }
@@ -7801,11 +7611,7 @@ struct Run {
     m: Model,
     shell: Shell,
     steps: Vec<Envelope>,
-    /// The marks before the last step, if all it did was take one off.
-    before_removal: Option<Vec<Mark>>,
-    /// Each mark's `live`, and whether it was a pane's id when it was set (else a tab's).
-    live: Vec<(MarkId, u32, bool)>,
-    /// Write the state and the marks' file out after every eighth step only: nine tenths of a
+    /// Write the state out after every eighth step only: nine tenths of a
     /// run's time is spent there. A replay, and the long run, do it after every step.
     sparse: bool,
     /// The app elements labelled when nothing was last typed: a press must be of one of them,
@@ -7826,8 +7632,6 @@ impl Default for Run {
             m,
             shell: Default::default(),
             steps: Default::default(),
-            before_removal: Default::default(),
-            live: Default::default(),
             sparse: Default::default(),
             drawn_before: Default::default(),
             held: Default::default(),
@@ -7897,12 +7701,6 @@ impl Run {
         let webs_before = webs(m);
         // Web pages waiting to be put back (a tab restored, a workspace reopened): their panes'.
         let waiting_webs = m.marks.unfilled.iter().filter(|empty| empty.record.web().is_some()).count();
-        // A go to a mark by its letter or its row's ↵: the user's brings a closed tab's page back.
-        let to_mark = match &action {
-            Action::MarkType { .. } => matches!(m.mark_input, Some(MarkInput::Jump)),
-            Action::ListChoose { .. } => m.rail_focus.is_none() && m.selected_mark().is_some(),
-            _ => matches!(action, Action::MarkGo { .. }),
-        };
         // A project's link, by a click or ↵ on its row.
         let to_link = match &action {
             Action::ListChoose { .. } => matches!(m.list_row(), Some(crate::list::ListRow::ProjectLink(..))),
@@ -7926,7 +7724,7 @@ impl Run {
         let asked: Option<Vec<PaneId>> =
             m.confirm.as_ref().map(|confirm| confirm.running.iter().map(|r| r.pane).collect());
         let comment_edited = m.editor_keys() && m.edits_comment();
-        let (mark_input, marks, removed) = (m.mark_input.clone(), m.marks.list.clone(), m.marks.removed().cloned());
+        let mark_input = m.mark_input.clone();
         let rows = m.picker.iter().flat_map(|picker| picker.matches());
         let offered: Vec<String> = rows.map(|row| row.label().to_string()).collect();
         // The second step's windows, by app and id: only one of them is hosted.
@@ -8188,15 +7986,7 @@ impl Run {
         let filled_before = m.fill_display;
         let zen_before = m.zen.is_some();
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
-        // The level each marked tab's record keeps, by its mark and its pane there; and each empty
-        // pane's that waits to be filled from one.
-        let mut tab_levels: Vec<(u32, u32, Level)> = Vec::new();
-        for mark in &m.marks.list {
-            if let crate::marks::Target::Tab(record) = &mark.target {
-                let levels = record.held().into_iter().filter_map(|pane| Some((mark.id, pane.id, pane.kept_level()?)));
-                tab_levels.extend(levels);
-            }
-        }
+        // The level each empty pane that waits to be filled from a record is kept at.
         let unfilled = m.marks.unfilled.iter();
         let unfilled_levels: Vec<(PaneId, Level)> =
             unfilled.filter_map(|empty| Some((empty.pane, empty.record.kept_level()?))).collect();
@@ -8490,12 +8280,9 @@ impl Run {
             let profile = origin == Origin::User && matches!(action, Action::WebProfile { .. }) && *level == Level::Off;
             // A terminal rebuilt from its record has its level at once: no window is waited for.
             let was = kinds_before.iter().find(|(id, _)| id == pane).map(|(_, kind)| kind);
-            let from_mark = m.marks.list.iter().any(|mark| {
-                mark.panes.iter().any(|(old, id)| id == pane && tab_levels.contains(&(mark.id, *old, *level)))
-            });
             let rebuilt = m.pane(*pane).is_some_and(|p| p.kind == Kind::Terminal)
                 && was != Some(&Kind::Terminal)
-                && (from_mark || unfilled_levels.contains(&(*pane, *level)));
+                && unfilled_levels.contains(&(*pane, *level));
             ensure!(
                 !new || users_level || kept || profile || rebuilt,
                 "{origin:?}'s {action:?} picked {level:?} for pane {pane}"
@@ -8711,8 +8498,6 @@ impl Run {
                     | Action::RepoNewTask { .. }
                     | Action::ProjectNewTask { .. }
                     | Action::MachineNewTask { .. }
-                    | Action::MarkGo { .. }
-                    | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }
                     | Action::TabEdit { .. }
                     | Action::TaskRename { .. }
@@ -9166,7 +8951,6 @@ impl Run {
         check_zones(m)?;
         if !self.sparse || self.steps.len().is_multiple_of(8) {
             check_state(m)?;
-            check_file(m)?;
             check_views(m)?;
         }
 
@@ -9379,8 +9163,7 @@ impl Run {
         }
         let user = origin == Origin::User;
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
-        // Or by their ⌘B, the picker's Web page, their click on a pull request (#1208), or their go
-        // to a closed tab's mark (`to_mark`), which brings its page back.
+        // Or by their ⌘B, the picker's Web page, or their click on a pull request (#1208).
         let opens = |action: Option<&Action>| {
             matches!(
                 action,
@@ -9392,7 +9175,7 @@ impl Run {
                 )
             )
         };
-        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark || to_link;
+        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_link;
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         // Or a task's agent's `web_open`, on the socket. Or an `OpenPage` (an agent's HTML file), by anyone.
         let link = link || (origin == Origin::Socket && matches!(action, Action::WebOpen { .. }));
@@ -9522,12 +9305,7 @@ impl Run {
         let mark_own = counted
             || matches!(
                 action,
-                Action::MarkPrefix
-                | Action::MarkEdit { .. }
-                | Action::ListMarkEdit { .. }
-                | Action::MarkType { .. }
-                | Action::MarkBackspace
-                | Action::MarkSubmit
+                Action::MarkSubmit
                 | Action::MarkCancel
                 | Action::MarkLeave
                 | Action::AppWheel { .. }
@@ -9551,7 +9329,7 @@ impl Run {
                 | Action::AppletNew
             );
         // A name being typed is a text field: an edit of it is the wait's own, whoever sends it.
-        let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
+        let typing = mark_input.is_some();
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Another note of the board answered leaves the one typed, as a press in its pane.
@@ -9570,7 +9348,7 @@ impl Run {
         let mark_own = mark_own
             || (typing && matches!(action, Action::DictateKey { .. } | Action::DictateCancel))
             || (comment_edited && matches!(action, Action::DictateToggle { .. }));
-        // Only the user, or the mode's own keys, end sneak mode, the quit question or a mark's wait.
+        // Only the user, or the mode's own keys, end sneak mode, the quit question or a name's typing.
         // No letter but the user's is typed toward an app's label.
         if let Some(sneak) = m.sneak.as_ref().filter(|_| !user && matches!(action, Action::SneakType { .. })) {
             let app = sneak.targets.iter().filter(|t| matches!(t.target.source, Source::App { .. }));
@@ -9599,9 +9377,7 @@ impl Run {
             );
         }
         if mark_input.is_some() && !mark_own {
-            let gone = matches!(&mark_input, Some(MarkInput::Rename { mark, .. } | MarkInput::SetKey { mark }) if m.marks.get(*mark).is_none());
-            let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Workbook { workbook, .. }) if m.workbooks.get(*workbook).is_none());
+            let gone = matches!(&mark_input, Some(MarkInput::Workbook { workbook, .. }) if m.workbooks.get(*workbook).is_none());
             // A branch being typed goes with its repository (`repo_field_gone`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Worktree { repo, .. }) if !m.repos.iter().any(|r| r.path == *repo));
@@ -9656,7 +9432,7 @@ impl Run {
             } else {
                 m.mark_input == mark_input || gone || (designing && empty)
             };
-            ensure!(kept, "a mark's wait: {mark_input:?} before, {:?} after", m.mark_input);
+            ensure!(kept, "a name being typed: {mark_input:?} before, {:?} after", m.mark_input);
         }
 
         // An edit goes to the field that has the keyboard, or nowhere. With none it is a move
@@ -10460,13 +10236,9 @@ impl Run {
                     let free = m.pane_holding(*window).is_none() && m.picker.is_none();
                     ensure!(listed && free, "{action:?} hosted window {window} of {app:?}")
                 }
-                Effect::HostWindow { mark, into, .. } => {
-                    ensure!(
-                        mark.is_none_or(|id| m.marks.get(id).is_some()),
-                        "a window is hosted for mark {mark:?}, which is gone"
-                    );
-                    let empty = |pane: PaneId| m.pane(pane).is_some_and(|p| p.kind == Kind::Empty);
-                    ensure!(into.is_none_or(empty), "a window is hosted into {into:?}, no empty pane");
+                Effect::HostWindow { into, .. } => {
+                    let empty = m.pane(*into).is_some_and(|p| p.kind == Kind::Empty);
+                    ensure!(empty, "a window is hosted into {into:?}, no empty pane");
                 }
                 Effect::FillDisplay { on } => self.shell.filled = *on,
                 // ottospace moves only at the user's drop of the side rail.
@@ -10756,9 +10528,10 @@ impl Run {
                         "{origin:?} read {runner} {id}: no resume waits on it"
                     );
                 }
-                // Asked by a recheck alone, of every runner.
+                // Asked by a recheck, or the clock's own, of every runner.
                 Effect::ReadModels { asked, runners } => ensure!(
-                    matches!(action, Action::RecheckModels { .. })
+                    (matches!(action, Action::RecheckModels { .. })
+                        || (matches!(action, Action::Tick { .. }) && origin == Origin::System))
                         && runners.len() == RunnerId::ALL.len()
                         && *asked == m.models_asked,
                     "{origin:?}'s {action:?} read the models of {runners:?}"
@@ -11028,6 +10801,10 @@ impl Run {
                 // A routine's file to the Trash: only the user's yes to "Delete this routine?".
                 Effect::TrashRoutine { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
+                }
+                // A task's audit: only the user's yes to "Delete this task's record?".
+                Effect::AuditDelete { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} deleted an audit")
                 }
                 // An app's: only the user's yes to "Delete this app?", no pane of it left to write its data.
                 Effect::AppletTrash { id } => {
@@ -11502,14 +11279,14 @@ impl Run {
                     },
                     "{origin:?}'s {action:?} runs {title:?} of config.ts"
                 ),
-                // The rows of the section that is open alone, of the text turned on or Taloplex's own.
+                // The rows of the section that is open, of the text turned on or Taloplex's own; closed, one of
+                // Taloplex's own that was never read.
                 Effect::ConfigTsRows { hash, title, .. } => {
-                    let Some(Section::Own(id)) = m.sidebar() else {
-                        return Err(format!("{action:?} reads no section"));
-                    };
-                    let shown = m
-                        .own_section(id)
-                        .is_some_and(|own| own.section.title == *title && own.built_in == hash.is_none());
+                    let shown = m.own_sections().into_iter().any(|own| {
+                        let open = m.sidebar() == Some(Section::Own(own.id));
+                        let first = own.built_in && !m.own_read(own.id).1;
+                        own.section.title == *title && own.built_in == hash.is_none() && (open || first)
+                    });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
                 }
                 // Of a layer that is on alone, of the text turned on or Taloplex's own; picked by the user alone.
@@ -11936,7 +11713,7 @@ impl Run {
         (holds.sort(), kept.sort());
         ensure!(holds == kept, "the draft holds {holds:?}; the shell keeps {kept:?}");
         // The shell was told of every pane that shows something. (Not of an empty pane of a
-        // tab built from a mark, nor of a slot restored waiting: it hears of those when filled.)
+        // tab built from a record, nor of a slot restored waiting: it hears of those when filled.)
         let waits = |pane: &Pane| matches!(pane.kind, Kind::Empty | Kind::Slot { .. });
         let unknown = |pane: &&Pane| !waits(pane) && !self.shell.panes.contains(&pane.id);
         let unknown: Vec<PaneId> = m.panes.iter().filter(unknown).map(|pane| pane.id).collect();
@@ -11955,33 +11732,6 @@ impl Run {
             m.visual
         );
 
-        // An id a mark stands for is a pane's or a tab's for as long as the mark keeps it: it
-        // is never read as the other, though the two count from 1 alike.
-        let mut live = Vec::new();
-        for mark in &m.marks.list {
-            let Some(id) = mark.live else { continue };
-            let pane = matches!(mark.target, marks::Target::Pane(_));
-            let was = self.live.iter().find(|(of, kept, _)| (*of, *kept) == (mark.id, id)).map(|(.., was)| *was);
-            let kinds = |pane: bool| if pane { "pane" } else { "tab" };
-            ensure!(
-                was.is_none_or(|was| was == pane),
-                "mark {:?} kept {id}, a {}'s id, as a {}'s",
-                mark.name,
-                kinds(!pane),
-                kinds(pane)
-            );
-            live.push((mark.id, id, pane));
-        }
-        self.live = live;
-
-        // A mark taken off and put straight back is the mark it was, where it was.
-        let undone = m.marks.removed().is_none() && removed.is_some();
-        if let Some(before) = self.before_removal.take().filter(|_| undone && matches!(action, Action::MarkUndo)) {
-            ensure!(m.marks.list == before, "a mark put back is not as it was: {:?}, before {before:?}", m.marks.list);
-        }
-        let took_one =
-            m.marks.list.len() + 1 == marks.len() && m.marks.removed().is_some_and(|mark| marks.contains(mark));
-        self.before_removal = took_one.then_some(marks);
         Ok(())
     }
 }
@@ -12007,8 +11757,29 @@ fn slack(window: u32) -> Kind {
     Kind::App { window, title: "general".into(), bundle: Some("com.slack".into()), name: "Slack".into() }
 }
 
-fn mark(of: MarkOf, key: char, uid: &str) -> Action {
-    Action::MarkAdd { of, name: None, key: Some(key), uid: uid.into(), cwds: vec![(1, "/code/app".into())] }
+/// A tab of the kept layout: a terminal beside an app pane that waits for its window.
+fn waiting_tab() -> Action {
+    let layout = r#"{"version": 1, "selected": 0, "tabs": [{"title": "t", "focused": 1,
+        "layout": {"split": {"axis": "right", "ratio": 0.5, "a": {"leaf": 1}, "b": {"leaf": 2}}},
+        "panes": [{"id": 1, "kind": {"type": "terminal"}, "cwd": "/code/app"},
+            {"id": 2, "kind": {"type": "app", "bundle": "com.slack", "name": "Slack", "title": "general"}}]}]}"#;
+    let layout = Box::new(layout_file::parse(layout).expect("a kept layout"));
+    Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }
+}
+
+/// A new worktree's branch being typed, in three steps: `Mode::Mark` with nothing on show.
+fn branch_dirs() -> Action {
+    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
+    Action::SetRepoDirs { dirs }
+}
+
+fn branch_repo() -> Action {
+    let app = Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![] };
+    Action::SetRepos { repos: vec![app] }
+}
+
+fn branch_typed() -> Action {
+    Action::WorktreeEdit { repo: "/code/app".into() }
 }
 
 const BASES: &[(&str, Setup)] = &[
@@ -12112,24 +11883,8 @@ const BASES: &[(&str, Setup)] = &[
             |_| Action::PaneWants { pane: 1, content: [400., 600.], outer: [406., 638.], window: [520., 600.] },
         ],
     ),
-    // Marks of a terminal, an app and a tab: the tab closed and built again with a pane that
-    // waits for its window, one mark just removed.
-    (
-        "marks",
-        &[
-            |_| terminal(),
-            |_| mark(MarkOf::Pane(None), 'a', "u1"),
-            |_| Action::Open { kind: slack(7), axis: Axis::Right, beside: None },
-            |_| mark(MarkOf::Pane(None), 'b', "u2"),
-            |_| mark(MarkOf::Tab(None), 'c', "u3"),
-            |_| terminal(),
-            |_| mark(MarkOf::Pane(None), 'd', "u4"),
-            |_| Action::CloseTab { index: None },
-            |_| Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right },
-            |_| Action::MarksChecked { missing: vec![Need::Dir("/gone".into())] },
-            |_| Action::MarkRemove { mark: MarkRef::Key('d') },
-        ],
-    ),
+    // Tabs of the kept layout, one with an app pane that waits for its window.
+    ("restored", &[|_| waiting_tab()]),
     // An app pane kept as a slot for any of its windows.
     (
         "slot",
@@ -12308,7 +12063,7 @@ const MODES: &[(Mode, Setup)] = &[
             },
         ],
     ),
-    (Mode::Mark, &[|_| Action::Leave, |_| Action::MarkPrefix]),
+    (Mode::Mark, &[|_| Action::Leave, |_| branch_dirs(), |_| branch_repo(), |_| branch_typed()]),
     (
         Mode::Annotate,
         &[
@@ -12366,8 +12121,7 @@ fn sequence(bases: &'static [(&'static str, Setup)], seed: u64, actions: usize, 
         }
         (0..actions).try_for_each(|_| run.step(random(&mut rng, &run.m)))?;
         check_state(&run.m)?;
-        check_layout(&run.m)?;
-        check_file(&run.m)
+        check_layout(&run.m)
     });
     let Err(why) = outcome.unwrap_or_else(Err) else { return Ok(()) };
     // The same failure, whatever its numbers and names: not another one met on the way down.
@@ -12528,9 +12282,7 @@ fn code(sent: &Envelope) -> String {
         ("section", "Section"),
         ("source", "Source"),
         ("key", "Shortcut"),
-        ("of", "MarkOf"),
-        ("mark", "MarkRef"),
-        ("field", "marks::Field"),
+        ("of", "Owner"),
         ("edit", "Edit"),
         ("to", "Motion"),
         ("items", "PickItem"),
@@ -12615,12 +12367,6 @@ fn code(sent: &Envelope) -> String {
         ("scope", "Scope"),
         ("group", "crate::projects::Group"),
     ];
-    // A mark is long, and half of it is JSON already: it is given as its file's text.
-    if let Action::RestoreMarks { marks, extra } = &sent.action {
-        let (marks, extra) =
-            (serde_json::to_string(marks).unwrap_or_default(), serde_json::to_string(extra).unwrap_or_default());
-        return format!("restore_marks({marks:?}, {extra:?}).sent_by(Origin::{:?})", sent.origin);
-    }
     // Evidence is JSON on disk: given as its JSON.
     if let Action::EvidenceAdd { proof } = &sent.action {
         let proof = serde_json::to_string(proof).unwrap_or_default();
@@ -12804,7 +12550,12 @@ fn code(sent: &Envelope) -> String {
         if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Seen { .. })
             || matches!(
                 act,
-                Act::Review(_) | Act::Read { .. } | Act::Local { .. } | Act::Commits { .. } | Act::Linked { .. }
+                Act::Review(_)
+                    | Act::Read { .. }
+                    | Act::Local { .. }
+                    | Act::Commits { .. }
+                    | Act::Looked { .. }
+                    | Act::Linked { .. }
             )
         {
             let act = serde_json::to_string(act).unwrap_or_default();
@@ -12907,6 +12658,7 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Stop" && text.get(end + 1) == Some(&'{') => out += "crate::model::tour::Stop",
             _ if token == "Wrap" && text.get(end + 1) == Some(&'{') => out += "crate::wraps::Wrap",
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
+            _ if token == "Gh" => out += "crate::applets::grants::Login::Gh",
             // What an app asks to do, in `AppletUse` and `SetApplets`.
             _ if matches!(token.as_str(), "Use" | "Line") && out.contains("Action::") && out.contains("Applet") => {
                 out += &format!("crate::applets::grants::{token}")
@@ -12915,7 +12667,7 @@ fn code(sent: &Envelope) -> String {
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
                 out += &format!("crate::model::call_rows::Opened::{token}")
             }
-            // A card's: a struct, and whose it is a `Subject`, a field `MarkOf` names otherwise.
+            // A card's: a struct, and whose it is a `Subject`, a field named otherwise.
             _ if token == "CardId" => out += "crate::model::chat::CardId",
             _ if field.as_deref() == Some("of") && outer.last() == Some(&Some("card".into())) => {
                 out += &format!("Subject::{token}")
@@ -12925,6 +12677,11 @@ fn code(sent: &Envelope) -> String {
                 out += &format!("crate::workers::{token}")
             }
             _ if matches!(token.as_str(), "Use" | "Edit") => out += &format!("crate::model::language::{token}"),
+            _ if token == "Outline" => out += "crate::outline::Outline",
+            _ if token == "Part" && field.as_deref() == Some("of") => out += "crate::outline::Part",
+            _ if out.starts_with("Action::ThemeRead") && matches!(token.as_str(), "File" | "Installed") => {
+                out += &format!("themes::Choice::{token}")
+            }
             _ if token == "Fault" => out += "crate::model::problems::Fault",
             _ if out.starts_with("Action::Language") && matches!(token.as_str(), "Error" | "Warning" | "Hint") => {
                 out += &format!("crate::model::problems::Level::{token}")
@@ -13097,7 +12854,6 @@ fn set_features(on: &[&str]) -> Action {
     Action::SetFeatures { features: Features::parse_list(&on.join(",")).expect("a regression names flags") }
 }
 
-/// `RestoreMarks` from the JSON of its marks and of the file's own keys, as `code` writes it.
 /// `EvidenceAdd` and `RestoreEvidence` from their JSON, as `code` writes them.
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn evidence_add(proof: &str) -> Action {
@@ -13122,14 +12878,6 @@ fn city_layers(layers: &str) -> Action {
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn restore_focus(kept: &str) -> Action {
     Action::RestoreFocus { kept: serde_json::from_str(kept).expect("focus.json is JSON") }
-}
-
-fn restore_marks(marks: &str, extra: &str) -> Action {
-    let read = "a regression's marks are JSON";
-    Action::RestoreMarks {
-        marks: serde_json::from_str(marks).expect(read),
-        extra: serde_json::from_str(extra).expect(read),
-    }
 }
 
 /// `RestoreTasks` from the JSON of its tasks, and `SessionWork` from its work's, as `code` writes them.
@@ -13215,13 +12963,13 @@ fn every_start_is_in_its_mode() {
         start(BASES, seed).2.for_each(|make| run.step(make(&run.m).sent_by(Origin::User)).unwrap());
         run.m
     };
-    let (splits, tasks, hosted, marks) = (model(1), model(2), model(3), model(4));
+    let (splits, tasks, hosted, restored) = (model(1), model(2), model(3), model(4));
     // One layout a space: Home's tab and the workspace's, its new tab one in a pane.
     assert_eq!((splits.tabs.len(), splits.panes.len()), (2, 7));
     // In normal mode: Esc closed the Tasks section the base opened (an overlay).
     assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar()), (3, 2, None));
     assert!(hosted.pane(1).is_some_and(|pane| pane.fit.is_some()));
-    assert_eq!((marks.marks.list.len(), marks.marks.unfilled().len(), marks.marks.removed().is_some()), (3, 1, true));
+    assert_eq!(restored.marks.unfilled().len(), 1);
 }
 
 /// A slot, a look and a hosted kind are written as JSON, and read back as they were.
@@ -13393,6 +13141,39 @@ fn random_actions_keep_calls_sound() {
     explore(CALLS, 300, 200, true);
 }
 
+/// A kept layout of made-up tabs, as a file edited by hand may hold: built into a fresh model, then
+/// a few steps. One a file may not hold is no part of it.
+#[test]
+fn random_kept_tabs_restore_soundly() {
+    let mut built = 0;
+    for seed in 0..300 {
+        let (mut rng, mut run) = (Rng::new(seed), Run::default());
+        let mut layout = run.m.layout_file(&[], &[], 0);
+        // One unsound tab costs the whole file: it is left out, as the file would be.
+        for _ in 0..12 {
+            layout.tabs.push(Gen { rng: &mut rng, m: &run.m }.kept_tab());
+            if layout_file::parse(&layout_file::write(&layout)).is_err() {
+                layout.tabs.pop();
+            }
+        }
+        layout.selected = Some(rng.below(3));
+        let layout = layout_file::parse(&layout_file::write(&layout)).unwrap();
+        let restore = Action::RestoreLayout {
+            layout: Box::new(layout),
+            gone: vec!["/tmp".into()],
+            home: None,
+            launch: rng.coin(),
+        };
+        let steps = fuzz::caught(|| {
+            run.step(by(Origin::System, restore))?;
+            built += usize::from(run.m.panes.len() > 1);
+            (0..20).try_for_each(|_| run.step(random(&mut rng, &run.m)))
+        });
+        steps.unwrap_or_else(Err).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
+    }
+    assert!(built > 50, "{built} of 300 restored a tab");
+}
+
 /// `cargo test -p ottospace-core --release -- --ignored random_actions`: minutes.
 #[test]
 #[ignore = "long: 100,000 sequences of 400 actions"]
@@ -13445,66 +13226,6 @@ fn a_dictation_that_heard_nothing_says_so() {
         Action::DictateToggle { id: "d2".into(), at: 1 }.into(),
         Action::DictateToggle { id: "d1".into(), at: 0 }.into(),
         Action::DictateClosed { id: "d2".into() }.sent_by(Origin::System),
-    ])
-    .unwrap();
-}
-
-/// An idea made a project moved its pane to another file: its mark still stood for the pane.
-#[test]
-fn an_idea_made_a_project_leaves_no_mark_on_its_pane() {
-    replay(&[
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::Open {
-            kind: Kind::App {
-                window: 7,
-                title: "general".into(),
-                bundle: Some("com.slack".into()),
-                name: "Slack".into(),
-            },
-            axis: Axis::Right,
-            beside: None,
-        }
-        .sent_by(Origin::User),
-        Action::MarkAdd {
-            of: MarkOf::Tab(None),
-            name: None,
-            key: Some('c'),
-            uid: "u3".into(),
-            cwds: vec![(1, "/code/app".into())],
-        }
-        .sent_by(Origin::User),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::CloseTab { index: None }.sent_by(Origin::User),
-        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.sent_by(Origin::User),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::IdeaOpen { path: "/raw/ideas/1.md".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None }
-            .sent_by(Origin::User),
-        Action::MarkToggle {
-            of: MarkOf::Pane(Some(6)),
-            uid: ">/src/export,İ/".into(),
-            cwds: vec![(3, "relative".into()), (6, "relative".into())],
-        }
-        .sent_by(Origin::System),
-        Action::IdeaMoved {
-            from: "/raw/ideas/1.md".into(),
-            to: "/projects/0/README.md".into(),
-            project: Some(Project {
-                path: "/projects/0".into(),
-                title: "#x  \t#123".into(),
-                note: Some("/projects/0/README.md".into()),
-                modified: 200000000,
-                front: Front {
-                    icon: None,
-                    priority: None,
-                    due: None,
-                    links: vec![NoteLink { text: "~/a".into(), place: To::File("/projects/4/a.md".into()) }],
-                    unread: vec![],
-                },
-            }),
-            text: "\u{200b}a".into(),
-            stamp: Some([2, 0, 1]),
-        }
-        .sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -13607,16 +13328,13 @@ fn idea_typed(text: &str, then: Envelope, refused: Envelope) {
     .unwrap();
 }
 
-/// Right ⌥ ends a mark's wait for a letter, and leaves a branch being typed (seeds 332, 21).
+/// Right ⌥ leaves a branch being typed (seed 21).
 #[test]
-fn right_option_ends_a_marks_wait_but_no_typed_name() {
-    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
-    let app = Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![] };
-    replay(&[Action::MarkPrefix.into(), Action::DictateCancel.into()]).unwrap();
+fn right_option_ends_no_typed_name() {
     replay(&[
-        Action::SetRepoDirs { dirs }.into(),
-        Action::SetRepos { repos: vec![app] }.into(),
-        Action::WorktreeEdit { repo: "/code/app".into() }.into(),
+        branch_dirs().into(),
+        branch_repo().into(),
+        branch_typed().into(),
         Action::DictateKey { down: true, id: "d1".into(), at: 6000, shift: true }.into(),
     ])
     .unwrap();
@@ -13710,27 +13428,6 @@ fn an_unsaved_idea_closed_asks_about_its_text() {
         Action::Close { pane: None }.sent_by(Origin::User),
     ])
     .unwrap();
-}
-
-/// A marked tab's terminal, set Off, closed and gone to again: it is Off at once, as its record
-/// says. The rule knew only an app's pane, whose level waits for its window (seed 36836).
-#[test]
-fn a_marked_tabs_terminal_takes_back_its_level() {
-    let mark =
-        Action::MarkAdd { of: MarkOf::Tab(None), name: Some("zoom".into()), key: None, uid: "u4".into(), cwds: vec![] };
-    let mut run = Run::default();
-    for sent in [
-        Action::OpenCompose { text: "a".into() },
-        Action::ComposeEnter,
-        Action::Split { axis: Axis::Down, kind: Kind::Terminal },
-        Action::AgentLevel { pane: None, level: Level::Off },
-        mark,
-        Action::CloseTabAsked { index: None, running: vec![] },
-        Action::MarkGo { mark: MarkRef::Name("zoom".into()), axis: Axis::Right },
-    ] {
-        run.step(sent.into()).unwrap();
-    }
-    assert_eq!(run.m.agent.chosen.values().collect::<Vec<_>>(), [&Level::Off]);
 }
 
 /// A client said the settings' agent started, and their line went from the notices. Only the runner
@@ -13947,15 +13644,17 @@ fn a_design_that_cannot_open_says_why() {
     .unwrap();
 }
 
-/// An app made ends the user's wait for a mark's letter, as any step of theirs, and its Design's line
+/// An app made ends a name the user types, as any step of theirs, and its Design's line
 /// takes the keyboard. The rule wanted nothing typed in after it (seed 16500).
 #[test]
-fn an_app_made_ends_a_marks_wait_and_types_in_design() {
+fn an_app_made_ends_a_typed_name_and_types_in_design() {
     let app = crate::applets::App { id: "wheel".into(), name: "x".into(), why: None, about: Default::default() };
     let start = crate::applets::Start::Words { words: "a wheel".into() };
     replay(&[
         Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::User),
-        Action::MarkPrefix.sent_by(Origin::User),
+        branch_dirs().into(),
+        branch_repo().into(),
+        branch_typed().into(),
         Action::AppletMade { app: Some(app), make: start.into() }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -14553,12 +14252,14 @@ fn the_users_app_open_of_no_size_changes_nothing() {
 }
 
 /// The briefer's answer while its setting is off changes nothing (`briefing_allows`), so the user's
-/// is no act of theirs: a mark's wait goes on, as under a feature off (seed 44, with Ask's slip maker).
+/// is no act of theirs: a name being typed stays, as under a feature off (seed 44, with Ask's slip maker).
 #[test]
-fn a_briefers_answer_with_briefs_off_leaves_a_marks_wait() {
+fn a_briefers_answer_with_briefs_off_leaves_a_typed_name() {
     replay(&[
         Action::SettingsRead { text: r#"{"summarize": {"task_summaries": false}}"#.into(), written: true }.into(),
-        Action::MarkPrefix.into(),
+        branch_dirs().into(),
+        branch_repo().into(),
+        branch_typed().into(),
         Action::TaskSummarized { id: 1000000000, item: 31, answer: Ok("not a brief".into()) }.into(),
     ])
     .unwrap();
@@ -14775,20 +14476,6 @@ fn a_pick_in_the_awake_menu_saves_it() {
     .unwrap();
 }
 
-/// A routine's report page, marked: recorded as a terminal, so the mark stood for a pane of
-/// another kind (seed 931). A page is not marked.
-#[test]
-fn a_report_page_is_not_marked() {
-    let task =
-        r#"[{"id":1,"title":"r","state":"done","priority":1,"created":1,"routine":"routine-0","report":"html"}]"#;
-    replay(&[
-        restore_tasks(task, 1).sent_by(Origin::System),
-        Action::PageOpen { page: crate::model::web::Page::Report { task: 1 } }.into(),
-        Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('a'), uid: "u1".into(), cwds: vec![] }.into(),
-    ])
-    .unwrap();
-}
-
 /// A task's workspace whose tab a system's close took stayed listed with no tab once the task
 /// was dismissed: unbound after the step's sweep of such workspaces (seed 669).
 #[test]
@@ -14868,7 +14555,7 @@ fn seed_703_a_refused_step_leaves_the_drawer_as_it_was() {
     .unwrap();
 }
 
-/// Slots off left a waiting slot's pane an empty pane a mark waits to fill; a new conversation
+/// Slots off left a waiting slot's pane an empty pane that waits to be filled; a new conversation
 /// then filled it, still listed as waiting.
 #[test]
 fn seed_1497_a_conversation_leaves_a_waiting_pane_alone() {
@@ -15049,18 +14736,6 @@ fn seed_242_keeps_the_chats_keys() {
         Action::NewTab.sent_by(Origin::User),
         Action::TaskCard { id: 2, ticket: Some(2) }.sent_by(Origin::User),
         set_features(&[]).sent_by(Origin::System),
-    ])
-    .unwrap();
-}
-
-/// A page's DevTools are not marked: kept as an empty pane, the mark stood for nothing.
-#[test]
-fn seed_1663_a_pages_devtools_are_not_marked() {
-    replay(&[
-        Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false }.sent_by(Origin::User),
-        Action::WebTools { axis: Axis::Right }.sent_by(Origin::User),
-        Action::MarkAdd { of: MarkOf::Pane(None), name: None, key: Some('c'), uid: "u1".into(), cwds: vec![] }
-            .sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -16011,164 +15686,6 @@ fn add_and_start_waits_where_opening_a_task_waits() {
     .unwrap();
 }
 
-/// A pane mark went on standing for a pane that was closed.
-#[test]
-fn a_mark_does_not_stand_for_a_closed_pane() {
-    replay(&[terminal().into(), mark(MarkOf::Pane(None), 'a', "u1").into(), Action::Close { pane: None }.into()])
-        .unwrap();
-}
-
-/// `MarkBind` bound any mark to any pane: a tab mark then stood for the tab with the pane's
-/// id, and a terminal's mark for an app pane.
-#[test]
-fn a_mark_is_bound_only_to_a_pane_of_its_kind() {
-    replay(&[
-        terminal().into(),
-        Action::Open { kind: slack(7), axis: Axis::Right, beside: None }.into(),
-        mark(MarkOf::Pane(None), 'b', "u2").into(),
-        mark(MarkOf::Tab(None), 'c', "u3").into(),
-        terminal().into(),
-        by(Origin::System, Action::MarkBind { mark: 2, pane: 3 }),
-        by(Origin::System, Action::MarkBind { mark: 1, pane: 3 }),
-    ])
-    .unwrap();
-}
-
-/// A tab mark that was removed kept its tab's id; the tab closed; `MarkUndo` put back a mark of
-/// a tab that was gone. With one tab it was worse: the tab made next has its id.
-#[test]
-fn a_removed_mark_put_back_does_not_stand_for_a_tab_closed_since() {
-    let steps = [
-        terminal().into(),
-        mark(MarkOf::Tab(None), 'a', "u1").into(),
-        by(Origin::Socket, Action::MarkRemove { mark: MarkRef::Place(0) }),
-        by(Origin::System, Action::CloseTab { index: None }),
-        Action::NewTab.into(),
-        Action::MarkUndo.into(),
-    ];
-    replay(&[vec![Action::NewTab.into()], steps.to_vec()].concat()).unwrap();
-    let mut m = Model::default();
-    steps.into_iter().for_each(|step| drop(m.update(step)));
-    assert_eq!((m.tabs[0].id, m.marks.list[0].live, m.mark_rows()[0].open), (1, None, false));
-}
-
-/// Two marks restored under one `uid` both took the id of the mark that had it.
-#[test]
-fn two_restored_marks_with_one_uid_get_two_ids() {
-    let shell = r#"{"id":"u1","name":"a","target":{"pane":{"kind":{"type":"terminal"}}}}"#;
-    replay(&[
-        terminal().into(),
-        mark(MarkOf::Pane(None), 'a', "u1").into(),
-        by(Origin::System, restore_marks(&format!("[{shell},{shell}]"), "{}")),
-    ])
-    .unwrap();
-}
-
-/// A restored mark kept the pane its `uid` stood for, though the file now says it is an app's.
-#[test]
-fn a_restored_mark_of_another_kind_stands_for_nothing() {
-    let safari =
-        r#"[{"id":"u1","name":"x","target":{"pane":{"kind":{"type":"app","name":"Safari","title":"general"}}}}]"#;
-    replay(&[
-        terminal().into(),
-        mark(MarkOf::Pane(None), 'a', "u1").into(),
-        by(Origin::Socket, restore_marks(safari, "{}")),
-    ])
-    .unwrap();
-}
-
-/// `RestoreMarks` without the mark whose name was being typed left the wait on a mark that was gone.
-#[test]
-fn a_mark_that_is_not_restored_no_longer_waits_for_its_name() {
-    let other = r#"[{"id":"u4","name":"deploy","target":{"tab":{"title":"t","layout":null,"panes":[]}}}]"#;
-    replay(&[
-        terminal().into(),
-        mark(MarkOf::Pane(None), 'a', "u1").into(),
-        by(Origin::Socket, Action::MarkEdit { mark: MarkRef::Id(1), field: marks::Field::Name }),
-        by(Origin::System, restore_marks(other, "{}")),
-    ])
-    .unwrap();
-}
-
-/// The second mark of a name of `MAX_NAME` characters was named with " 2" after them: 42.
-#[test]
-fn a_numbered_mark_name_is_no_longer_than_a_name_may_be() {
-    let named = |uid: &str| Action::MarkAdd {
-        of: MarkOf::Pane(None),
-        name: Some("a".repeat(marks::MAX_NAME)),
-        key: None,
-        uid: uid.into(),
-        cwds: Vec::new(),
-    };
-    replay(&[terminal().into(), named("u1").into(), split(Axis::Down, Kind::Terminal), named("u2").into()]).unwrap();
-}
-
-/// Keys this build does not know are written back from every level of `marks.json`: the file,
-/// a mark, a tab, a pane, an app. (`check_file` holds the same of every model a run reaches.)
-#[test]
-fn marks_json_keeps_the_keys_it_does_not_know() {
-    let text = r#"{"version": 1, "file": 1, "marks": [
-        {"id": "u1", "name": "a", "mark": 2, "target": {"pane": {"kind": {"type": "app", "name": "Slack", "title": "", "app": 3}, "pane": 4}}},
-        {"id": "u2", "name": "b", "target": {"tab": {"title": "t", "tab": 5, "layout": {"leaf": 1},
-            "panes": [{"id": 1, "kind": {"type": "terminal"}, "pane": 6}]}}}]}"#;
-    let loaded = marks::parse(text).unwrap();
-    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
-    assert_eq!(json(&marks::write(&loaded.marks, &loaded.extra)), json(text));
-}
-
-/// The second half of 12: a pane's id and a tab's count from 1 alike, and a mark restored as
-/// the other sort of mark kept the number: pane 1's mark, now a tab's, was open on tab 1.
-#[test]
-fn a_restored_mark_of_the_other_sort_does_not_keep_an_id_that_happens_to_exist() {
-    let tab = r#"[{"id":"u1","name":"x","target":{"tab":{"title":"t","layout":{"leaf":1},"panes":[{"id":1,"kind":{"type":"terminal"}}]}}}]"#;
-    let pane = r#"[{"id":"u1","name":"x","target":{"pane":{"kind":{"type":"terminal"}}}}]"#;
-    for (of, file) in [(MarkOf::Pane(None), tab), (MarkOf::Tab(None), pane)] {
-        // Pane 1 is a terminal in tab 1, so either id would pass for the other.
-        let steps = [terminal().into(), mark(of, 'a', "u1").into(), by(Origin::System, restore_marks(file, "{}"))];
-        replay(&steps).unwrap();
-        let mut m = Model::default();
-        steps.into_iter().for_each(|step| drop(m.update(step)));
-        assert_eq!((m.marks.list[0].live, m.mark_rows()[0].open), (None, false), "{file}");
-    }
-}
-
-/// A mark made here was one `marks::parse` skips at the next start, and a file with a skipped
-/// mark is never written again. A title is now cut to what the file takes; an app with no name
-/// and a directory that is not absolute are not marked, and `mark_refusal` says why.
-#[test]
-fn a_mark_made_here_reads_back() {
-    let app = |title: &str, name: &str| Kind::App { window: 1, title: title.into(), bundle: None, name: name.into() };
-    let marked = |kind: Kind, cwd: &str| {
-        let mut m = Model::default();
-        m.update(Action::Open { kind, axis: Axis::Right, beside: None });
-        let add = |of| Action::MarkAdd { of, name: None, key: None, uid: String::new(), cwds: vec![(1, cwd.into())] };
-        m.update(add(MarkOf::Pane(None)));
-        m.update(add(MarkOf::Tab(None)));
-        check_file(&m).unwrap();
-        m
-    };
-    // Cut: 600 characters to 512, and a line break out.
-    let title = |m: &Model| match &m.marks.list[0].target {
-        marks::Target::Pane(PaneRecord { kind: RecordKind::App { title, .. }, .. }) => title.clone(),
-        other => panic!("{other:?}"),
-    };
-    let long = marked(app(&"t".repeat(600), "Safari"), "/");
-    assert_eq!((long.marks.list.len(), title(&long).len()), (2, 512));
-    assert_eq!(title(&marked(app("a\nb", "Safari"), "/")), "ab");
-    // Refused, pane and tab both.
-    let nameless = marked(app("t", ""), "/");
-    assert_eq!(nameless.marks.list, []);
-    assert_eq!(nameless.mark_refusal(MarkOf::Pane(None)), Some("pane 1 cannot be marked: its app has no name".into()));
-    assert_eq!(nameless.mark_refusal(MarkOf::Tab(None)), Some("tab 1 cannot be marked: its app has no name".into()));
-    assert_eq!(marked(Kind::Terminal, "relative").marks.list, []);
-    // An open mark's title follows its window, cut the same way.
-    let mut m = marked(app("t", "Safari"), "/");
-    m.update(Action::Titles { titles: vec![(1, "n\n".repeat(600))] });
-    m.update(Action::MarkGo { mark: MarkRef::Place(0), axis: Axis::Right });
-    assert_eq!(title(&m), "n".repeat(512));
-    check_file(&m).unwrap();
-}
-
 /// ⌘/ twice over the new-task box (once is its tags). No slip: the picker closes for the key
 /// reference, the box stays open under it. Its line is kept and nothing edits it there (the shell
 /// sends the reference its keys), and Esc gives the box the keyboard back.
@@ -16290,16 +15807,6 @@ fn add_and_start_from_the_bar_waits_where_opening_a_task_waits() {
 }
 
 // Known, and left: a decision to make, not a slip.
-
-/// A key this build does not know beside a terminal's or an empty pane's `type` is dropped: only
-/// an app's `kind` keeps its own. Every other level of the file keeps them.
-#[test]
-#[ignore = "a decision: `RecordKind::Terminal` and `Empty` get a place for unknown keys, or the format says they have none"]
-fn marks_json_keeps_an_unknown_key_of_a_terminals_kind() {
-    let text = r#"{"version": 1, "marks": [{"id": "u1", "name": "a", "target": {"pane": {"kind": {"type": "terminal", "future": 7}}}}]}"#;
-    let loaded = marks::parse(text).unwrap();
-    assert!(marks::write(&loaded.marks, &loaded.extra).contains("future"));
-}
 
 /// A system `CloseTab` took the capture's pane off show, which ends annotate mode and keeps the
 /// note being typed: the check took that for a change to the drawings. A note being typed is one.
@@ -16565,26 +16072,6 @@ fn seed_953_a_branch_being_typed_goes_with_its_repository() {
         .sent_by(Origin::User),
         Action::WorktreeEdit { repo: "/code/app".into() }.sent_by(Origin::User),
         Action::SetRepos { repos: vec![] }.sent_by(Origin::System),
-    ])
-    .unwrap();
-}
-
-/// Seed 1392: the user's + on a repository under a mark's wait for a letter started the typing
-/// of a branch, and the rule took it for a wait that had not ended. It is a wait of its own,
-/// as a workbook's name is: the rule was wrong.
-#[test]
-fn seed_1392_a_branch_typed_under_a_marks_wait_is_its_own_wait() {
-    replay(&[
-        Action::SetRepoDirs {
-            dirs: RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None },
-        }
-        .sent_by(Origin::User),
-        Action::SetRepos {
-            repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] }],
-        }
-        .sent_by(Origin::User),
-        Action::MarkPrefix.sent_by(Origin::Socket),
-        Action::WorktreeEdit { repo: "/code/app".into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -16875,34 +16362,21 @@ fn seed_977_no_pane_is_dropped_into_a_closing_workspace() {
             worktrees: vec![wt("Ottospace", "\\$", None), wt("Ottospace", "/code/app-2", None)],
         },
     ];
-    let missing = vec![Need::Dir("/code/app".into()), Need::App { bundle: None, name: "Safari".into() }];
     let readme = Kind::File { path: "/w/app/README.md".into() };
-    replay(&[
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        Action::Open { kind: slack(7), axis: Axis::Right, beside: None }.into(),
-        Action::MarkAdd {
-            of: MarkOf::Tab(None),
-            name: None,
-            key: Some('c'),
-            uid: "u3".into(),
-            cwds: vec![(1, "/code/app".into())],
-        }
-        .into(),
-        Action::NewTab.into(),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        Action::CloseTab { index: Some(0) }.into(),
-        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.into(),
-        Action::CloseTab { index: None }.into(),
-        Action::MarksChecked { missing }.into(),
-        by(Origin::System, Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Down }),
-        Action::Adopt { kind: Kind::Terminal, beside: Some(6), seen: None }.into(),
+    let mut run = Run::default();
+    run.step(waiting_tab().into()).unwrap();
+    let target = run.m.marks.unfilled()[0].pane;
+    for sent in [
         Action::SpaceHide { index: None }.into(),
         by(Origin::System, Action::SetRepos { repos }),
         by(Origin::System, Action::Open { kind: readme, axis: Axis::Down, beside: None }),
         Action::OpenRepo { path: "/code/canvas".into(), axis: Axis::Down }.into(),
-        by(Origin::System, Action::DropPane { source: 10, target: 6, zone: Zone::Center }),
-    ])
-    .unwrap();
+    ] {
+        run.step(sent).unwrap();
+    }
+    let source = run.m.focused.unwrap();
+    assert!(source != target && run.m.pane(target).is_some(), "{source} onto {target}, its workspace closing");
+    run.step(by(Origin::System, Action::DropPane { source, target, zone: Zone::Center })).unwrap();
 }
 
 /// The owner's lost Zoom slots: the user's ⌘E of its own app's window into a waiting slot fills
@@ -17113,26 +16587,6 @@ fn seed_150464_a_reference_copies_a_panes_title_not_the_look() {
     .unwrap();
 }
 
-/// An app pane with a mark, emptied because its window went while another of its app was offered
-/// there: the mark still stood for the pane, which the rule took for gone. It keeps the place.
-#[test]
-fn seed_373_a_pane_emptied_for_an_offer_keeps_its_mark_while_it_waits() {
-    let seen = r#"{"pid":0,"window":10,"title":"OFFEREDTITLE ","identifier":"slotseen.other","subrole":"AXStandardWindow","frame":{"x":2000.0,"y":0.0,"w":400.0,"h":300.0}}"#;
-    replay(&[
-        split(Axis::Down, Kind::Terminal),
-        Action::Open {
-            kind: Kind::App { window: 9, title: "w9".into(), bundle: None, name: "app".into() },
-            axis: Axis::Right,
-            beside: None,
-        }
-        .into(),
-        Action::MarkToggle { of: MarkOf::Pane(None), uid: "u1".into(), cwds: vec![] }.into(),
-        by(Origin::System, window_offered(2, seen, "no slot for this window")),
-        by(Origin::System, Action::WindowGone { pane: 2, app_running: true, at: 201000000, was: None }),
-    ])
-    .unwrap();
-}
-
 /// The box sent while its editor (⌃G) still runs: the editor, on no box, kept the drawer from
 /// folding, so a system's pane that brought a conversation's space up left its drawer open.
 #[test]
@@ -17175,7 +16629,7 @@ fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard()
             },
         ),
         by(Origin::Socket, Action::ViewerKey { key: "g".into() }),
-        Action::ToggleSection { section: Section::Marks }.into(),
+        Action::ToggleSection { section: Section::Repos }.into(),
     ])
     .unwrap();
 }
@@ -17973,34 +17427,16 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
 /// into it. A window is hosted only into an empty pane.
 #[test]
 fn seed_1061_a_pane_kept_behind_and_filled_since_asks_for_no_window() {
-    replay(&[
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::Open {
-            kind: Kind::App {
-                window: 7,
-                title: "general".into(),
-                bundle: Some("com.slack".into()),
-                name: "Slack".into(),
-            },
-            axis: Axis::Right,
-            beside: None,
-        }
-        .sent_by(Origin::User),
-        Action::MarkAdd {
-            of: MarkOf::Tab(None),
-            name: None,
-            key: Some('c'),
-            uid: "u3".into(),
-            cwds: vec![(1, "/code/app".into())],
-        }
-        .sent_by(Origin::User),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::CloseTab { index: Some(0) }.sent_by(Origin::User),
-        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.sent_by(Origin::User),
-        Action::PaneTabNew.sent_by(Origin::User),
-        Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: Some(5) }.sent_by(Origin::User),
-    ])
-    .unwrap();
+    let mut run = Run::default();
+    run.step(waiting_tab().into()).unwrap();
+    let waiting = run.m.marks.unfilled()[0].pane;
+    for sent in [
+        Action::Focus { pane: waiting },
+        Action::PaneTabNew,
+        Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: Some(waiting) },
+    ] {
+        run.step(sent.into()).unwrap();
+    }
 }
 
 /// Tabs in panes turned on folds a client's new tab away: the slot's tab is on show again, and
@@ -18103,26 +17539,6 @@ fn seed_1835_the_inspector_is_not_opened_on_its_own_pane() {
     .unwrap();
 }
 
-/// The inspector opened before tabs in panes turned on, then a mark on the pane that shows it:
-/// the inspector's pane was marked, a mark for no kind of pane.
-#[test]
-fn seed_231_the_inspectors_pane_is_not_marked() {
-    replay(&[
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        Action::InspectorOpen { pane: 1, app: "Fixture".into() }.sent_by(Origin::User),
-        set_features(&["routines", "task_summaries"]).sent_by(Origin::User),
-        Action::MarkAdd {
-            of: MarkOf::Pane(Some(2)),
-            name: None,
-            key: None,
-            uid: "".into(),
-            cwds: vec![(1, "relative".into())],
-        }
-        .sent_by(Origin::User),
-    ])
-    .unwrap();
-}
-
 /// The inspector's pane moved to a workspace whose conversation then stacked over it: its rows
 /// kept the keys in a pane off show.
 #[test]
@@ -18199,7 +17615,7 @@ fn seed_43_a_rail_click_beside_a_captures_box_opens_the_section() {
         }
         .sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Home }.sent_by(Origin::System),
-        Action::ToggleSection { section: Section::Marks }.sent_by(Origin::User),
+        Action::ToggleSection { section: Section::Repos }.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -18287,23 +17703,21 @@ fn seed_959_a_workspace_whose_task_a_restore_drops_goes_with_no_tab() {
 #[test]
 fn seed_1383_an_empty_panes_inspector_opens_beside_it() {
     let mut run = Run::default();
+    run.step(waiting_tab().into()).unwrap();
+    let waiting = run.m.marks.unfilled()[0].pane;
     for sent in [
-        Action::Open { kind: slack(7), axis: Axis::Right, beside: None }.into(),
-        mark(MarkOf::Tab(None), 'c', "u3").into(),
-        Action::CloseTab { index: Some(0) }.into(),
-        Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.into(),
         set_features(&[]).into(),
         // The box the empty pane's arrival opened put aside: the inspector is the user's.
         Action::ComposeEscape.into(),
-        Action::InspectorOpen { pane: 2, app: "Slack".into() }.into(),
+        Action::InspectorOpen { pane: waiting, app: "Slack".into() }.into(),
     ] {
         run.step(sent).unwrap();
     }
-    // Pane 2 still empty, waiting for its mark; its inspector a pane of its own.
+    // Still empty, waiting for its window; its inspector a pane of its own.
     let kind = |id: u32| run.m.pane(id).map(|pane| pane.kind.clone());
-    assert_eq!(kind(2), Some(Kind::Empty));
-    let inspector = run.m.panes.iter().find(|pane| pane.kind == Kind::Inspector { of: 2 }).map(|pane| pane.id);
-    assert!(inspector.is_some_and(|id| id != 2), "no inspector of pane 2 beside it: {inspector:?}");
+    assert_eq!(kind(waiting), Some(Kind::Empty));
+    let inspector = run.m.panes.iter().find(|pane| pane.kind == Kind::Inspector { of: waiting }).map(|pane| pane.id);
+    assert!(inspector.is_some_and(|id| id != waiting), "no inspector of pane {waiting} beside it: {inspector:?}");
 }
 
 /// Seed 408: a session looked at over Home, Home off the row, had no agent chip: it named no place.
@@ -18919,12 +18333,14 @@ fn a_slots_words_are_its_windows_title_whole() {
     .unwrap();
 }
 
-/// A user's place of a window in an unsized rect, while a mark waited: refused, yet the user's move
+/// A user's place of a window in an unsized rect, while a name was typed: refused, yet the user's move
 /// had ended the wait (seed 1822, after `ModelsRead`). The user's own is a step that does nothing.
 #[test]
 fn a_users_unsized_place_is_a_step_that_does_nothing() {
     replay(&[
-        Action::MarkPrefix.sent_by(Origin::User),
+        branch_dirs().into(),
+        branch_repo().into(),
+        branch_typed().into(),
         Action::WindowPlace {
             window: 2,
             display: Some(0),
@@ -19122,10 +18538,10 @@ fn closing_one_of_two_panes_of_the_chat_typed_in_keeps_its_keys() {
     .unwrap();
 }
 
-/// The user's `AppOpen` with a rect of no size was refused before the user's move ended a mark's
-/// wait: the user's own is never refused, it opens the app placed nowhere.
+/// The user's `AppOpen` with a rect of no size was refused before the user's move ended a
+/// name's typing: the user's own is never refused, it opens the app placed nowhere.
 #[test]
-fn the_users_app_open_of_no_size_ends_a_marks_wait() {
+fn the_users_app_open_of_no_size_ends_a_names_typing() {
     replay(&[
         Action::WebNew { axis: Axis::Down }.sent_by(Origin::User),
         Action::AppOpen { app: "slack".into(), region: Some(Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 })) }
@@ -19339,25 +18755,6 @@ fn seed_1159_cmd_j_goes_to_a_folded_run_that_asks() {
     let mut m = Model::default();
     steps.into_iter().for_each(|step| drop(m.update(step)));
     assert_eq!((m.runs_hidden().contains(&56), m.next_task()), (true, Some(56)));
-}
-
-/// Seed 457: a client's go to a closed tab's mark opened its page again. Only the user's does.
-#[test]
-fn seed_457_a_clients_go_to_a_closed_tabs_mark_opens_no_page() {
-    let go = |origin| Action::MarkGo { mark: MarkRef::Id(1), axis: Axis::Down }.sent_by(origin);
-    let steps = [
-        Action::OpenDiff { path: "/w/app/shot.png".into(), beside: None }.sent_by(Origin::User),
-        Action::OpenPage { path: "/w/notes.txt".into(), beside: None, owner: None, tab: false }.sent_by(Origin::User),
-        Action::MarkToggle {
-            of: MarkOf::Tab(None),
-            uid: "👨\u{200d}👩\u{200d}👧\u{200d}👦/src/export,\u{1b}[31m.".into(),
-            cwds: vec![],
-        }
-        .sent_by(Origin::System),
-        Action::CloseTab { index: None }.sent_by(Origin::System),
-    ];
-    replay(&[&steps[..], &[go(Origin::Socket)]].concat()).unwrap();
-    replay(&[&steps[..], &[go(Origin::User)]].concat()).unwrap();
 }
 
 /// Seed 245: a task saved from a box in a worktree, for later or for a time, keeps the repository its new
@@ -19624,6 +19021,21 @@ fn a_named_pane_moved_to_the_second_display_shows_its_tab() {
         }
         .sent_by(Origin::User),
         Action::SideRail(crate::model::side_rail::Act::Move { pane: Some(2) }).sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Deleting a task's record asks its own question, never the quit's, whose rows it has none of (seed 3).
+#[test]
+fn deleting_a_record_is_not_the_quit_question() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AuditsRead { there: ["0-0".to_string()].into() }.sent_by(Origin::System),
+        Action::AuditDelete { task: 0 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

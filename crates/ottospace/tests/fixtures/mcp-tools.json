@@ -1281,7 +1281,7 @@
     },
     {
       "name": "factory_result",
-      "description": "Only if told you are a factory's station: end your work packet, once.",
+      "description": "Only if told to: end your factory packet, or hand over a routine's findings.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1300,6 +1300,30 @@
           "output": {
             "type": "object",
             "description": "the fields you were asked for"
+          },
+          "packets": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "key",
+                "about"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "about": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "required": [

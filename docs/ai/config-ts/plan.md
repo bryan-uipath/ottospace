@@ -143,8 +143,8 @@ runner and the trust with the least.
 8. **What Taloplex already knows, asked** (Bryan, 2026-12-30: so "extensions wouldn't have to dup that"): `runners.list`, each with its models and
    their effort levels, and `skills.list`. Built.
 9. **`section(title, { icon, rows })`**: a button in the rail and a tree in the sidebar. The file gives rows; Taloplex draws them, so keys, search and
-   theme are its own. **`open.file`** opens one in the viewer. Both built, with `workspace.current`: [section.md](section.md). Its test is **Skills, rebuilt on it** in `config.builtins.ts`: the Rust section goes once
-   the new one is as good. `$skill` keeps the one reader, by `skills.list`.
+   theme are its own. **`open.file`** opens one in the viewer. Both built, with `workspace.current`: [section.md](section.md). Its test is **Skills, rebuilt on it** in `config.builtins.ts`, the flag on or off: the Rust section is
+   gone. `$skill` keeps the one reader, by `skills.list`.
 10. **`open.html`**: a page in an app's own box. Then past conversations' list and a viewer of one, read only. The live conversation stays built in: it
     streams, takes answers and approvals, and must be fast.
 11. **`windows.place`**: a command positions windows, as you ran it. With a button in a rail (`rail: { icon }`) it takes the place of `layout()`, which
