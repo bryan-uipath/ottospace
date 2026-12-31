@@ -602,6 +602,9 @@ command("Back to the Last Meeting App", async () => {
 });
 ```
 
+`runners.list()` gives the agents' programs Taloplex knows, installed or not, each with its `models` and their effort levels. `skills.list()` gives the skills of the
+workspace you ran the command in and your own, each with its `file` and the `runners` that load it, read as you ask.
+
 Commands that come with Taloplex, in its own `config.builtins.ts`, need no turning on, only the flag: they are rows of the App group. A command of yours with
 the same title is run in its place, and one with its key takes the key. Toggle Dock (⌘⌃⇧D) hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.

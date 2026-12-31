@@ -35,10 +35,18 @@ impl Default for Models {
 }
 
 /// A model a runner's CLI listed, and the effort levels it takes (none: it takes none).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Found {
     pub id: String,
     pub efforts: Vec<String>,
+}
+
+/// A runner of `runners.list()`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Listed {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub models: Vec<Found>,
 }
 
 /// A test's model, with no levels listed.
@@ -73,6 +81,17 @@ impl Models {
             RunnerId::Claude => &self.claude,
             RunnerId::Codex => &self.codex,
         }
+    }
+
+    /// The runners with their models, as `runners.list()` gives them (`api.ts`).
+    pub fn listed(&self) -> Vec<Listed> {
+        let model = |runner, id: &String| Found { id: id.clone(), efforts: self.levels(runner, Some(id)) };
+        let runner = |runner: RunnerId| Listed {
+            name: runner.name(),
+            title: runner.spec().display,
+            models: self.of(runner).iter().map(|id| model(runner, id)).collect(),
+        };
+        RunnerId::ALL.map(runner).into()
     }
 
     /// The effort levels `runner` on `model` takes: its CLI's list for it, else its spec's (`None`,
