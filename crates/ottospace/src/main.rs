@@ -3428,6 +3428,9 @@ impl Workspace {
                 | Effect::LanguageAdds { .. } => self.language_effect(effect),
                 Effect::ConfigTsOn { .. }
                 | Effect::ConfigTsOff
+                | Effect::ConfigTsTry { .. }
+                | Effect::ConfigTsReloaded { .. }
+                | Effect::ConfigTsUndo
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsKeyTaken { .. }

@@ -438,8 +438,9 @@ pub struct Facts {
 /// The log's last notices as a report keeps them, by how long before its key (`key`) each came: `-6s refused: No
 /// repository in /tmp`. None that came after it. Never a meeting's: its title is other people's; nor config.ts's, the file's words.
 pub(crate) fn notices(log: &crate::notice::Log, key: u64) -> Vec<String> {
-    use crate::notice::Kind::{ConfigTs, Meeting};
-    let past = log.past().filter(|past| past.at <= key && !matches!(past.notice.kind, ConfigTs | Meeting));
+    use crate::notice::Kind::{ConfigTs, ConfigTsReloaded, Meeting};
+    let theirs = |past: &&crate::notice::Past| matches!(past.notice.kind, ConfigTs | ConfigTsReloaded | Meeting);
+    let past = log.past().filter(|past| past.at <= key && !theirs(past));
     let line = |past: &crate::notice::Past| {
         let ago = key.saturating_sub(past.at) / 1_000;
         format!("-{ago}s {}: {}", crate::motion::word(past.notice.kind), plain(&past.notice.text, MAX_NOTICE))
@@ -823,6 +824,8 @@ mod tests {
             log.add(Notice { kind: Kind::Told, text: format!("step {n}") }, n * 1_000);
         }
         log.add(Notice { kind: Kind::Meeting, text: "Meeting: Sync with Bob · just started".into() }, 14_000);
+        let reloaded = "config.ts reloaded: added “Email Bob”".into();
+        log.add(Notice { kind: Kind::ConfigTsReloaded, text: reloaded }, 14_000);
         log.add(Notice { kind: Kind::Refused, text: "No repository in\n## /tmp".into() }, 14_000);
         let mut r = report();
         log.add(Notice { kind: Kind::Failed, text: "while the picture was taken".into() }, 20_500);

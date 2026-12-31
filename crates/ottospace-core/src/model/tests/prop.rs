@@ -3932,7 +3932,11 @@ const MAKERS: &[Make] = &[
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(9) {
+        Action::ConfigTs(match g.rng.below(13) {
+            9 => Step::ThisVersion,
+            10 => Step::Undo,
+            11 => Step::Tried { hash: hash(g), said: Ok(vec![own(g)]), taken: vec![] },
+            12 => Step::Tried { hash: hash(g), said: Err(g.text()), taken: vec![] },
             8 => {
                 let known = g.m.config_ts_keys();
                 let (title, built_in) = match known.first() {
@@ -3946,7 +3950,10 @@ const MAKERS: &[Make] = &[
             2 => Step::Ran { hash: hash(g), said: Err(g.text()), taken: vec![] },
             3 => Step::Ran { hash: hash(g), said: Ok(vec![own(g)]), taken: vec![("cmd-ctrl-t".into(), g.text())] },
             4 => Step::Called { title: g.text(), said: Err(g.text()) },
-            _ => Step::Read { file: g.rng.coin().then(|| hash(g)), on: g.rng.coin().then(|| hash(g)) },
+            _ => {
+                let (file, on) = (g.rng.coin().then(|| hash(g)), g.rng.coin().then(|| hash(g)));
+                Step::Read { file, on, reloads: g.rng.coin(), saved: g.rng.coin() }
+            }
         })
     },
     |g| {
@@ -11306,13 +11313,19 @@ impl Run {
                 // A repository is turned on by the user's own word, and asked of only then.
                 Effect::ConfigTsOn { .. } => ensure!(user, "{action:?} turned config.ts on, not the user"),
                 Effect::ConfigTsOff => ensure!(
-                    user || matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Read { file, on }) if file != on),
+                    user || matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Read { file, on, .. }) if file != on),
                     "{action:?} turned config.ts off, neither the user nor a change"
                 ),
                 Effect::ConfigTsRun { hash } => ensure!(
                     m.features.on(Feature::ConfigTs) && m.config_ts.on.as_ref() == Some(hash),
                     "{action:?} runs a config.ts the user did not turn on"
                 ),
+                // What was saved since runs, and is kept, only where the user chose reload on save.
+                Effect::ConfigTsTry { .. } | Effect::ConfigTsReloaded { .. } => ensure!(
+                    m.features.on(Feature::ConfigTs) && m.config_ts.reloads && m.config_ts.on.is_some(),
+                    "{action:?} runs a save of config.ts the user did not choose to"
+                ),
+                Effect::ConfigTsUndo => ensure!(user, "{action:?} took a reload back, not the user"),
                 // The user's own choice alone, of a command of the text they turned on.
                 Effect::ConfigTsCall { hash, title } => ensure!(
                     user && matches!(
