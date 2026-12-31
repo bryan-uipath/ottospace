@@ -1175,6 +1175,10 @@ pub enum Action {
     PaletteFeatures,
     /// Color Theme…: the palette, listing the themes; the highlighted one is drawn. Only the user's.
     PaletteThemes,
+    /// What Runs…: the palette, listing what `config.ts` and ours give. `folder`: Taloplex's own, where the files are. Only the user's.
+    PaletteRuns {
+        folder: String,
+    },
     /// Go to (⌘P): the palette, listing tasks and other places; again: the files of the checkout
     /// on show. Only the user's.
     PaletteGoTo,
@@ -4809,6 +4813,7 @@ impl Action {
             | Action::PaletteGoTo
             | Action::PaletteFeatures
             | Action::PaletteThemes
+            | Action::PaletteRuns { .. }
             | Action::InspectorFilter { on: true }
             | Action::OpenCompose { .. }
             | Action::RoutineNew
@@ -5599,7 +5604,8 @@ impl Action {
                 | config_ts::Step::BuiltIn { .. }
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
-                | config_ts::Step::ItemSaid { .. },
+                | config_ts::Step::ItemSaid { .. }
+                | config_ts::Step::Ended { .. },
             ) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
@@ -6002,6 +6008,7 @@ impl Action {
             | Action::PaletteGoTo
             | Action::PaletteFeatures
             | Action::PaletteThemes
+            | Action::PaletteRuns { .. }
             | Action::PaletteMove { .. }
             | Action::GoToDrill
             | Action::GoToSplit
@@ -7766,6 +7773,7 @@ pub mod talk_panes;
 mod task_name;
 pub mod trees;
 pub mod web;
+pub mod what_runs;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
 mod act;
@@ -7903,6 +7911,9 @@ pub struct Model {
     /// What the status bar's items said.
     #[serde(skip)]
     own_statuses: own_status::OwnStatuses,
+    /// How the last run of each that `config.ts` and ours give went.
+    #[serde(skip)]
+    config_ts_ends: what_runs::Ends,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8954,6 +8965,7 @@ impl Default for Model {
             config_ts_built_in: Default::default(),
             own: Default::default(),
             own_statuses: Default::default(),
+            config_ts_ends: Default::default(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -10491,6 +10503,7 @@ impl Model {
             | Action::PaletteGoTo
             | Action::PaletteFeatures
             | Action::PaletteThemes
+            | Action::PaletteRuns { .. }
             | Action::PaletteMove { .. }
             | Action::GoToDrill
             | Action::GoToSplit
@@ -10630,6 +10643,7 @@ impl Model {
                 | Action::PaletteGoTo
                 | Action::PaletteFeatures
                 | Action::PaletteThemes
+                | Action::PaletteRuns { .. }
                 | Action::InspectorFilter { on: true }
                 | Action::InspectorOpen { .. }
         );
@@ -11252,6 +11266,7 @@ impl Model {
                     | Action::PaletteGoTo
                     | Action::PaletteFeatures
                     | Action::PaletteThemes
+                    | Action::PaletteRuns { .. }
                     | Action::OpenCompose { .. }
                     | Action::RoutineNew
                     | Action::AppletNew
@@ -13191,7 +13206,11 @@ impl Model {
                 }
             }
             Action::ClosePicker => self.picker = None,
-            Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures | Action::PaletteThemes => {
+            Action::PaletteOpen
+            | Action::PaletteTasks
+            | Action::PaletteFeatures
+            | Action::PaletteThemes
+            | Action::PaletteRuns { .. } => {
                 self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
                 self.over_card = self.city_card_keys();
                 self.leave(effects);
@@ -13211,11 +13230,16 @@ impl Model {
                 });
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
+                let runs = match action {
+                    Action::PaletteRuns { folder } => Some((folder, self.what_runs())),
+                    _ => None,
+                };
                 let own = self.config_ts_commands().iter().map(|own| own.title.clone()).collect();
                 let built_in = self.config_ts_built_in().map(|own| own.title.clone()).collect();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own, built_in });
+                self.palette =
+                    Some(Palette { query, selected, tasks, features, themes, runs, goto: None, own, built_in });
             }
             Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
                 self.goto_again(effects);
@@ -13285,6 +13309,17 @@ impl Model {
                             self.theme_choose(choice, effects);
                         }
                         _ => self.palette = Some(palette),
+                    }
+                    return;
+                }
+                // Listing what runs: the chosen one's source opens.
+                if let Some((folder, _)) = &palette.runs {
+                    match palette.run_matches().get(at) {
+                        Some(row) => {
+                            self.palette_closed(effects);
+                            self.what_open(row, folder, effects);
+                        }
+                        None => self.palette = Some(palette),
                     }
                     return;
                 }
@@ -20554,6 +20589,7 @@ mod tests {
         Action::PaletteGoTo,
         Action::PaletteFeatures,
         Action::PaletteThemes,
+        Action::PaletteRuns { .. },
         Action::PaletteMove { .. },
         Action::GoToDrill,
         Action::GoToSplit,
@@ -21328,6 +21364,7 @@ mod tests {
             Action::PaletteGoTo,
             Action::PaletteFeatures,
             Action::PaletteThemes,
+            Action::PaletteRuns { folder: "/h".into() },
             Action::GoToDrill,
             Action::GoToSplit,
             Action::GoToBack,

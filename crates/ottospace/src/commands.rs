@@ -12,6 +12,7 @@ use ottospace_core::commands::{
 use ottospace_core::features::Stage;
 use ottospace_core::goto::{FileRow, Files, GoTo, Place, PlaceRow, file_heading};
 use ottospace_core::keys::FilterKey;
+use ottospace_core::model::what_runs;
 use ottospace_core::tasks::{Group, age};
 use ottospace_core::{Action, theme};
 
@@ -49,6 +50,7 @@ actions!(
         OpenSettings,
         EditSettings,
         ConfigTs,
+        WhatRuns,
         OpenFolder,
         AxInspector,
         InspectorFilter,
@@ -170,6 +172,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::BringBack => Box::new(BringBack),
         Command::EditSettings => Box::new(EditSettings),
         Command::ConfigTs => Box::new(ConfigTs),
+        Command::WhatRuns => Box::new(WhatRuns),
         Command::About => Box::new(About),
         Command::Hide => Box::new(Hide),
         Command::Quit => Box::new(Quit),
@@ -258,10 +261,17 @@ impl Workspace {
                 this.dispatch(Action::PaletteThemes, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &EditSettings, window, cx| this.edit_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &WhatRuns, window, cx| {
+                if this.config_ts_flagged_off(cx) {
+                    return;
+                }
+                let Some(folder) = crate::config::settings_dir() else { return };
+                let folder = folder.to_string_lossy().into_owned();
+                this.dispatch(Action::PaletteRuns { folder }, this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ConfigTs, window, cx| {
-                if !this.model.features.on(ottospace_core::features::Feature::ConfigTs) {
-                    this.error = Some("config.ts is behind a flag: turn on Your own commands in Features…".into());
-                    return cx.notify();
+                if this.config_ts_flagged_off(cx) {
+                    return;
                 }
                 let toggle = ottospace_core::model::config_ts::Step::Toggle;
                 this.dispatch(Action::ConfigTs(toggle), this.input, window, cx);
@@ -355,6 +365,16 @@ impl Workspace {
         self.filtered_list_key(event, action, window, cx);
     }
 
+    /// Says where the flag is, while it is off.
+    fn config_ts_flagged_off(&mut self, cx: &mut Context<Self>) -> bool {
+        let off = !self.model.features.on(ottospace_core::features::Feature::ConfigTs);
+        if off {
+            self.error = Some("config.ts is behind a flag: turn on Your own commands in Features…".into());
+            cx.notify();
+        }
+        off
+    }
+
     /// The command chosen: its menu item's action, dispatched as a key's binding would be.
     pub fn run_command(&mut self, command: Command, window: &Window, cx: &mut Context<Self>) {
         window.defer(cx, move |window, cx| window.dispatch_action(action(command), cx));
@@ -370,7 +390,7 @@ impl Workspace {
         let palette = self.model.palette.as_ref()?;
         match palette.view() {
             View::Places | View::Files => return None,
-            View::Themes => drop(std::env::var_os("OTTOSPACE_E2E")?),
+            View::Themes | View::Runs => drop(std::env::var_os("OTTOSPACE_E2E")?),
             _ => {}
         }
         let keymap = cx.key_bindings();
@@ -449,6 +469,7 @@ impl Workspace {
             let small = || div().flex_none().text_xs().text_color(rgb(theme::MUTED));
             let row = match &item.flag {
                 Some(choice) => flag_row(row, i, choice),
+                None if palette.runs.is_some() => run_row(row, i, palette.run_matches()[i]),
                 // A command: what it does under its name, its group and its key each in a column.
                 None if commands => {
                     let about = about(&item);
@@ -474,6 +495,9 @@ impl Workspace {
             View::Tasks => (Some("Move tab to"), "Find a task", "No task matches", "move"),
             View::Features => (Some("Features"), "Find a feature", "No feature matches", "turn on or off"),
             View::Themes => (Some("Color theme"), "Find a theme", "No theme matches", "keep"),
+            View::Runs => {
+                (Some("What runs"), "Find a command, section or item", "Nothing here runs", "open its source")
+            }
             _ => (None, "Find a command", "No command matches", "run"),
         };
         let back = palette.goto.is_some().then_some(("⌫", "tasks"));
@@ -801,6 +825,26 @@ pub(crate) fn flag_row(row: gpui::Stateful<gpui::Div>, i: usize, choice: &Featur
         .child(line().w(px(24.)).justify_end().text_xs().text_color(rgb(colour)).child(state))
 }
 
+/// A row of What Runs…: its title over what sets it off and where it is, or why it failed; then how it stands.
+fn run_row(row: gpui::Stateful<gpui::Div>, i: usize, run: &what_runs::Row) -> gpui::Stateful<gpui::Div> {
+    let says = run.note(|ms| ottospace_core::calendar::clock(ms, crate::calendar::zone_offset(ms)));
+    let colour = match (run.failed(), run.state) {
+        (Some(_), _) => theme::ERROR,
+        (None, what_runs::State::Waits) => theme::WARNING,
+        _ => theme::MUTED,
+    };
+    let under = match run.failed() {
+        Some(why) => format!("{why} · {}", run.about()),
+        None => run.about(),
+    };
+    let text = ui::two_lines(crate::cut_text(run.title.clone()), under).flex_1().relative().child(note("text", i));
+    row.h_auto()
+        .py(px(theme::SPACE_1_5))
+        .when(run.state == what_runs::State::Replaced, |row| row.opacity(0.55))
+        .child(text)
+        .child(div().flex_none().text_xs().text_color(rgb(colour)).child(says))
+}
+
 /// A flask for an Experimental flag, its stage on hover; a Preview one has none.
 fn stage_icon(i: usize, stage: Stage) -> Option<gpui::Stateful<gpui::Div>> {
     let icon = ui::stage_icon(stage)?;
@@ -852,6 +896,10 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
             item(Some(Command::ColorTheme), "Theme", choice.name.clone(), note, None)
         };
         return palette.theme_matches().into_iter().map(theme).collect();
+    }
+    if palette.runs.is_some() {
+        let run = |row: &what_runs::Row| item(Some(Command::WhatRuns), "Runs", row.title.clone(), None, None);
+        return palette.run_matches().into_iter().map(run).collect();
     }
     let own_key = |title: &String, built_in| action_key(keymap, &OwnCommand { title: title.clone(), built_in });
     let command = |row: Row| match row {

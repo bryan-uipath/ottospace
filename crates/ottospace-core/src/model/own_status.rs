@@ -250,7 +250,7 @@ impl Model {
         Of { hash: self.config_ts.on.clone(), folder }
     }
 
-    fn item_waits(&self, own: &OwnStatus) -> bool {
+    pub(super) fn item_waits(&self, own: &OwnStatus) -> bool {
         !self.config_ts.items.lets(&own.id)
     }
 

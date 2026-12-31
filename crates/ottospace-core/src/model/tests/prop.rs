@@ -1766,6 +1766,7 @@ const MAKERS: &[Make] = &[
     |_| Action::PaletteTasks,
     |_| Action::PaletteFeatures,
     |_| Action::PaletteThemes,
+    |_| Action::PaletteRuns { folder: "/h".into() },
     |_| Action::PaletteGoTo,
     |_| Action::GoToDrill,
     |_| Action::GoToSplit,
@@ -3902,6 +3903,7 @@ const MAKERS: &[Make] = &[
         use crate::model::config_ts::{Own, Registered, Step};
         use crate::model::own_sections::{Icon, OwnSection, Row};
         use crate::model::own_status::{Allowed, Item, OwnStatus};
+        use crate::model::what_runs::{Last, Of, What};
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
@@ -3912,10 +3914,24 @@ const MAKERS: &[Make] = &[
             let status =
                 |id: &str| OwnStatus { title: "It".into(), id: id.into(), every: 10_000, chars: 12, workspace: true };
             let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
-            Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] }, statuses }
+            Registered {
+                commands: vec![own(g)],
+                sections: if g.rng.coin() { vec![section] } else { vec![] },
+                statuses,
+                ..Registered::default()
+            }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(22) {
+        Action::ConfigTs(match g.rng.below(23) {
+            22 => {
+                let of = [Of::Command, Of::Section, Of::Status][g.rng.below(3)];
+                let id = g.name(&["one", "Mine", "Skills"]).to_string();
+                let failed = g.rng.coin().then(|| g.text());
+                Step::Ended {
+                    what: What { of, built_in: g.rng.coin(), id },
+                    last: Last { at: g.m.now, took: 400, failed },
+                }
+            }
             17 | 18 => Step::ItemRead { id: g.name(&["one", "two"]).into() },
             19 | 20 => {
                 let open = Some(g.name(&["https://example.com/", "/s/a.md", "file:///s"]).to_string());
@@ -9035,6 +9051,7 @@ impl Run {
                 | Action::PaletteTasks
                 | Action::PaletteFeatures
                 | Action::PaletteThemes
+                | Action::PaletteRuns { .. }
                 | Action::PaletteGoTo
                 | Action::GoToDrill
                 | Action::GoToSplit
@@ -12684,6 +12701,12 @@ fn code(sent: &Envelope) -> String {
             }
             _ if matches!(token.as_str(), "OwnStatus" | "Item") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::model::own_status::{token}")
+            }
+            _ if out.starts_with("Action::ConfigTs") && matches!(token.as_str(), "What" | "Last") => {
+                out += &format!("crate::model::what_runs::{token}")
+            }
+            _ if out.starts_with("Action::ConfigTs") && field.as_deref() == Some("of") => {
+                out += &format!("crate::model::what_runs::Of::{token}")
             }
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "Limits" => out += "crate::model::room::Limits",

@@ -2739,6 +2739,12 @@ One that fails keeps its last text, dimmed, and its hover says why and since whe
 Turning `config.ts` on lets its items run by themselves. One that a later save adds, or any, if you turned the file on before Taloplex had items, waits: its place shows its title, dimmed, and a click asks. Only your click
 asks or opens. The state's `config_ts.items` never has a word of them.
 
+### What Runs
+
+With `config_ts` on, ⌘⇧P, What Runs… lists each command, section and status bar item of `config.ts` and of `config.builtins.ts`, the file that
+comes with Taloplex: what sets it off and its line, and at the row's end its last run since Taloplex started (when it ended and how long it took), or
+that it waits for your click, or that yours replaced it. One that failed says why. ↵ opens its source at its line; nothing runs from here. Its rows are never in the state.
+
 ### Skills
 
 Skills, at the rail's foot under the divider, lists the skills your agents can load: each

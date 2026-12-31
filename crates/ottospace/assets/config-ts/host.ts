@@ -2,10 +2,10 @@
 // `rows`, with `item` the status item of that id. Says what the file registered, the rows, the item, or what failed, in
 // `said.json`.
 import { writeFileSync } from "node:fs";
-import { type Command, type Item, type Row, type Section, type Status, begin, checked, checkedItem, idle, registered, sections, statuses, workspace } from "taloplex";
+import { type Command, type Item, type Row, type Placed, type Section, type Status, begin, checked, checkedItem, idle, lines, registered, sections, statuses, workspace } from "taloplex";
 
 type Said =
-  | { commands: Command[]; sections: Section[]; statuses: Status[] }
+  | { commands: Command[]; sections: Section[]; statuses: Status[]; lines: Placed[] }
   | { rows: Row[] }
   | { item: Item | null }
   | { error: string; line?: number };
@@ -55,4 +55,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections, statuses });
+end({ commands: registered, sections, statuses, lines });

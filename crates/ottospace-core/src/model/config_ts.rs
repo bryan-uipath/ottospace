@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::own_sections::{self, OwnSection, Row};
 use super::own_status::{self, Allowed, Item, OwnStatus};
+use super::what_runs::{Last, Placed, What};
 use super::{Action, Confirm, Effect, Model, Origin};
 use crate::applets::{Call, Refused, stored};
 use crate::ax::truncate;
@@ -36,6 +37,9 @@ pub struct Registered {
     pub sections: Vec<OwnSection>,
     #[serde(default)]
     pub statuses: Vec<OwnStatus>,
+    /// Where each is registered.
+    #[serde(default)]
+    pub lines: Vec<Placed>,
 }
 
 #[cfg(test)]
@@ -85,6 +89,8 @@ pub enum Step {
     ItemSaid { now: u64, said: Result<Option<Item>, String> },
     /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
     ItemClick { id: String, axis: Axis },
+    /// A run of one ended, whatever came of it.
+    Ended { what: What, last: Last },
     /// The command `title`, which runs, opens a file in the viewer.
     Open { title: String, path: String },
 }
@@ -180,6 +186,7 @@ impl Model {
             | Step::SectionRows { .. }
             | Step::ItemRead { .. }
             | Step::ItemSaid { .. }
+            | Step::Ended { .. }
             | Step::Open { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
         }
     }
@@ -214,7 +221,7 @@ impl Model {
     }
 
     /// What it registered; none unless it is on.
-    fn config_ts_registered(&self) -> Option<&Registered> {
+    pub(super) fn config_ts_registered(&self) -> Option<&Registered> {
         match &self.config_ts.ran {
             Some(Ok(all)) if self.config_ts_status() == Status::On => Some(all),
             _ => None,
@@ -274,6 +281,7 @@ impl Model {
         self.config_ts_stepped(step, effects);
         self.own_settle();
         self.items_settle();
+        self.what_settle();
     }
 
     fn config_ts_stepped(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -387,12 +395,13 @@ impl Model {
                 }
             }
             // Ours have no status item yet.
-            Step::BuiltIn { said: Ok(Registered { commands, sections, .. }) } => {
+            Step::BuiltIn { said: Ok(Registered { commands, sections, lines, .. }) } => {
                 let sections = own_sections::registered(sections);
-                self.config_ts_built_in = Registered { commands, sections, ..Registered::default() }
+                self.config_ts_built_in = Registered { commands, sections, lines, ..Registered::default() }
             }
             Step::SectionRead | Step::SectionRows { .. } => self.own_step(step, effects),
             Step::ItemRead { .. } | Step::ItemSaid { .. } | Step::ItemClick { .. } => self.item_step(step, effects),
+            Step::Ended { what, last } => self.what_ended(what, last),
             // One that ended opens nothing over what the user does by then.
             Step::Open { title, path } if self.config_ts_calls.contains(&title) => {
                 let axis = crate::layout::Axis::Right;
@@ -498,6 +507,7 @@ fn registered(
         commands: all.commands.into_iter().take(MOST).map(own).collect(),
         sections: own_sections::registered(all.sections),
         statuses: own_status::registered(all.statuses),
+        lines: all.lines.into_iter().take(4 * MOST).collect(),
     })
     .map_err(|why| truncate(&one_line(&why), ERROR))
 }

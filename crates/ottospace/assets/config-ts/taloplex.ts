@@ -63,6 +63,18 @@ export function command(title: string, run: () => unknown, { key }: CommandOptio
     if (other) throw new Error(`command "${title}": ${key} is the key of "${other.title}"`);
   }
   registered.push({ title, run, key });
+  placed("command", title);
+}
+
+/** Where one is registered, for What Runs…: a status item by its id. */
+export type Placed = { of: "command" | "section" | "status"; id: string; line: number };
+
+export const lines: Placed[] = [];
+
+function placed(of: Placed["of"], id: string): void {
+  // The innermost frame in the file: the line that calls `command`, `section` or `status`.
+  const line = /config\.ts:(\d+)/.exec(new Error().stack ?? "")?.[1];
+  if (line) lines.push({ of, id, line: Number(line) });
 }
 
 const ICONS = ["book", "clock", "folder", "list", "robot", "web"] as const;
@@ -90,6 +102,7 @@ export function section(title: string, { icon, rows, empty }: SectionOptions): v
   if (sections.some((known) => known.title === title)) throw new Error(`section "${title}" is there twice`);
   if (sections.length === 8) throw new Error(`section "${title}": there are 8 already`);
   sections.push({ title, icon, rows, empty: empty?.toWellFormed() });
+  placed("section", title);
 }
 
 /** What a section's `rows` gave, if it is right: `host.ts` asks. */
@@ -159,6 +172,7 @@ export function status(title: string, { every, id, on = [], item, chars = 12 }: 
   id = id === undefined ? title : titled("status, by id", id);
   if (statuses.some((known) => known.id === id)) throw wrong(id === title ? "is there twice" : `its id ${id} is there twice`);
   statuses.push({ title, id, every: ms, chars, workspace: on.length > 0, item });
+  placed("status", id);
 }
 
 const ITEM_ICONS = ["check", "x", "warning", "clock", "robot", "web"];
