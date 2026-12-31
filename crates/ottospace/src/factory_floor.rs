@@ -570,7 +570,7 @@ impl Workspace {
     }
 
     /// Takes the pictures made, and forgets the panes gone.
-    pub(crate) fn take_floors(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn take_floors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let made: Vec<Made> = self.floors.painter.borrow().iter().flat_map(|p| p.made.try_iter()).collect();
         let mut drawn = self.floors.drawn.borrow_mut();
         let mut retired = Vec::new();
@@ -597,7 +597,8 @@ impl Workspace {
         }
         drop(drawn);
         for image in retired {
-            cx.drop_image(image, None);
+            // This window too, as `read_city`: a playing factory left 20 textures a second.
+            cx.drop_image(image, Some(&mut *window));
         }
     }
 
