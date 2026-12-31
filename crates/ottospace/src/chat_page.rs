@@ -115,7 +115,7 @@ pub(crate) fn url() -> &'static str {
     use base64::Engine;
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     URL.get_or_init(|| {
-        let nonce = crate::marks::new_uid();
+        let nonce = crate::host_window::new_uid();
         format!("data:text/html;base64,{}", base64::engine::general_purpose::STANDARD.encode(document(&nonce)))
     })
 }

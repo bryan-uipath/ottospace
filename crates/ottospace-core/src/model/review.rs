@@ -1065,7 +1065,7 @@ mod tests {
             m.update(Action::ViewerKey { key: key.into() });
         }
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(marks(&m), said(true, 2), "the user's own too");
         assert!(m.city_reviewed("/other", m.review(id).unwrap().files()).is_empty());
         let own = m.diff_comments.iter_mut().find(|c| c.github.is_none()).unwrap();
