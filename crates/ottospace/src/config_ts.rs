@@ -647,6 +647,8 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    use ottospace_core::model::own_sections::Tone;
+
     use super::*;
     use crate::scratch::Scratch;
 
@@ -843,6 +845,50 @@ command(\"Codes\", async () => {{
         assert!(why("{ await open.file(\"/a.md\"); }").ends_with("open.file: unavailable"), "nobody pressed it");
         let wrong = run(&bun, &file("[]").replace("book", "nope"), None, None).unwrap_err();
         assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
+    }
+
+    /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own, one that does not read and a link.
+    #[test]
+    fn the_built_in_skills_are_by_scope_then_folder_and_say_what_each_is() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-skills-{}", std::process::id()));
+        let (user, app) = (dir.join("user"), dir.join("app"));
+        let skill = |folder: PathBuf, text: &str| {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("SKILL.md"), text).unwrap();
+        };
+        skill(user.join(".agents/skills/tidy"), "---\nname: tidy\ndescription: Tidies.\n---\n");
+        skill(app.join(".claude/skills/ship"), "---\nname: ship\ndescription: Ships.\n---\n");
+        std::fs::create_dir_all(user.join(".codex/skills")).unwrap();
+        std::os::unix::fs::symlink(user.join(".agents/skills/tidy"), user.join(".codex/skills/tidy")).unwrap();
+        std::fs::create_dir_all(user.join(".codex/skills/broken")).unwrap();
+        std::fs::write(user.join(".codex/skills/broken/SKILL.md"), [0xff]).unwrap();
+        let read = |here: Option<PathBuf>| {
+            let mut answers = Answers::kept_in(dir.join("data"));
+            answers.workspace = here.as_ref().map(|_| "app".into());
+            answers.skills = (Some(Globals::of_home(&user)), here);
+            rows(&bun, BUILT_INS, "Skills (config.ts)", answers, &AtomicBool::new(false)).unwrap()
+        };
+        let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
+        let all = read(Some(app.clone()));
+        assert_eq!((titles(&all), titles(&read(None))), (vec!["app".into(), "Global".into()], vec!["Global".into()]));
+        let under = |row: &Row| row.rows.clone().unwrap_or_default();
+        assert_eq!(titles(&under(&under(&all[0])[0])), ["ship"]);
+        let global = under(&all[1]);
+        assert_eq!(titles(&global), ["Agents", "Codex"], "none for a folder with no skill");
+        let tidy = &under(&global[0])[0];
+        assert!(
+            tidy.tone.is_none() && tidy.open.as_ref().is_some_and(|file| file.ends_with("tidy/SKILL.md")),
+            "{tidy:?}"
+        );
+        assert!(tidy.hover.as_ref().is_some_and(|hover| hover.starts_with("Tidies.\n")), "{tidy:?}");
+        let codex = under(&global[1]);
+        assert_eq!(titles(&codex), ["broken", "tidy"]);
+        let hover = |row: &Row| row.hover.clone().unwrap_or_default();
+        let (broken, linked) = (&codex[0], &codex[1]);
+        assert_eq!((broken.tone, broken.detail.as_deref()), (Some(Tone::Error), Some("can't read")));
+        assert!(hover(broken).contains("Can't read: "), "{broken:?}");
+        assert!(linked.tone == Some(Tone::Dim) && linked.icon.is_some() && hover(linked).contains("Linked from "));
     }
 
     /// With the bun of this machine; nothing where there is none.

@@ -108,6 +108,8 @@ export type Open = {
 /** A row of a section. Its texts are drawn on one line each, cut to fit. */
 export type Row = {
   title: string;
+  /** What it is from one `rows` to the next, where its title does not say: headings of two repositories of one name. */
+  key?: string;
   /** Small, at the row's end, e.g. `can't read`. */
   detail?: string;
   /** Shown as the pointer rests on it; lines are kept. */

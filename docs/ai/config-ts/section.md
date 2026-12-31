@@ -1,6 +1,6 @@
 # `section`: Skills, rebuilt on `config.ts`
 
-2026-12-30. Slice 9 of [plan.md](plan.md). Step 1 is built; Skills on it (steps 2 and 3) is not.
+2026-12-30. Slice 9 of [plan.md](plan.md). Steps 1 and 2 are built; the Rust section is still there (step 3).
 
 Bryan: "maybe we can delegate a new task to replace our skills viewer with a custom app, primarily as an exercise to extend our API and
 pull out 'bespoke' functionality".
@@ -24,6 +24,7 @@ section("Skills", { icon: "book", empty: "No skills yet: …", rows: async () =>
 
 type Row = {
   title: string;
+  key?: string;              // what it is from one read to the next; its title, if left out
   detail?: string;           // small, at the row's end: "can't read"
   hover?: string;            // lines
   icon?: "link";             // a closed set, as `section`'s own
@@ -51,7 +52,11 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 - Measured: a read of `config.builtins.ts` took 61 ms at the median, 162 at most, 205 the first time (bun 1.3.10, 30 runs, the Mac at a load
   of 85; `plan.md` has 20 ms on a quiet one). At one in 10 s that is under 1 % of one core, and none while closed.
 - The rows before stay up while it runs, and if it fails, with one line over them that says why. A first opening is empty until it
-  answers: the one place it is slower than Rust, which must be measured in step 2.
+  answers, the one place it is slower than Rust: 376 ms at the median against 62 (seven starts of a dev build, from the click to rows in the
+  state, a Mac at a load of 35 to 75). Opened again, its rows are there at once.
+- To settle in step 3: that first opening, e.g. by one read of Taloplex's own sections once it has started; and on a change of workspace, the rows
+  of the one before stay until the read ends, where Rust drops them at once; if that read fails they stay
+  for good, and open files of the other checkout.
 - Late rows (of another workspace, a file since reloaded, or a section closed since) are dropped, and asked for again.
 - An Undo of a reload keeps the open section, with its rows, until the text put back says what it registers.
 - Not chosen: running again only when an answer it asked for changed. It cannot see what `shell.cmd` read.
@@ -62,7 +67,7 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
   runs, so a reload that reorders sections moves nothing. Never saved in `layout.json` (Skills is not either). A reload that drops the
   one open closes it.
 - `Effect::ConfigTsRows { hash, title, ask }` runs it, `Step::SectionRows { ask, now, said }` answers; the core cleans, cuts and holds the rows and
-  the list's (`ListRow::Own`, by the titles down to it). Headings fold as every section's (`ListGroup::Own`), so a repository's fold is its own.
+  the list's (`ListRow::Own`, by the keys, else titles, down to it). Headings fold as every section's (`ListGroup::Own`), so a repository's fold is its own.
 - The user's section of a built-in's title takes its place, as a command's does.
 - The state (`config_ts.sections`) has, for each: built in or not, read, failed, and each line's kind and rect. Never a title, hover or path, nor in a bug report.
 - Only the user's opening or the timer runs it. A client may open a section, as today; a user's file runs only while it is on.
@@ -88,8 +93,8 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 | One that did not read | `tone: "error"`, `detail` |
 | Read on opening, on another workspace, each 10 s | above |
 
-## For Bryan, before step 3
+## Decided by Bryan, for step 3
 
 `config_ts` is experimental, off by default; Skills is there for everyone. Deleting the Rust section would take Skills from all who have
-not turned the flag on. Recommended: **built-in sections run without the flag**, which then guards only the user's own file. Else the flag
-becomes a preview, on by default. Steps 1 and 2 need neither.
+not turned the flag on. So **built-in sections run without the flag**, which then guards the user's own file and the built-in commands. It lands
+with the deletion: before it, all would see Skills twice.

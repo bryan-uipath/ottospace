@@ -94,7 +94,7 @@ export function section(title: string, { icon, rows, empty }: SectionOptions): v
 /** What a section's `rows` gave, if it is right: `host.ts` asks. */
 export function checked(all: unknown): Row[] {
   let count = 0;
-  const texts = ["detail", "hover", "open"] as const;
+  const texts = ["key", "detail", "hover", "open"] as const;
   const look = (rows: unknown, depth: number): Row[] => {
     if (!Array.isArray(rows)) throw new Error("rows: they are not a list");
     if (depth > 2) throw new Error("rows: a heading is in a heading of a heading");
@@ -108,10 +108,10 @@ export function checked(all: unknown): Row[] {
       if (row.open != null && !row.open.startsWith("/")) throw wrong("its open is not a full path");
       if (row.icon != null && row.icon !== "link") throw wrong("its icon is not link");
       if (row.tone != null && row.tone !== "dim" && row.tone !== "error") throw wrong("its tone is neither dim nor error");
-      const { title, detail, hover, icon, tone, open } = row;
+      const { title, key, detail, hover, icon, tone, open } = row;
       // Half an emoji, cut by the file, would fail the whole list.
       const whole = (text?: string | null) => text?.toWellFormed();
-      return { title: title.toWellFormed(), detail: whole(detail), hover: whole(hover), icon, tone, open: whole(open), rows: row.rows == null ? undefined : look(row.rows, depth + 1) };
+      return { title: title.toWellFormed(), key: whole(key), detail: whole(detail), hover: whole(hover), icon, tone, open: whole(open), rows: row.rows == null ? undefined : look(row.rows, depth + 1) };
     });
   };
   return look(all, 0);
