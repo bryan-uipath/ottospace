@@ -374,7 +374,7 @@ impl Group {
             Group::Panes => &[("Drag a header", "Split, swap, move")],
             Group::Text => &[
                 ("⇧PgUp ⇧PgDn", "Scroll a page"),
-                ("⌃G", "Compose in your editor"),
+                ("⌃G", "Compose in your editor; ⌘⇧↵ there: full screen"),
                 ("⌥⌘N", "New task: its own workspace, or this one"),
             ],
             Group::List => &[

@@ -1,12 +1,15 @@
 //! Shell half of ⌃G: the editor on a draft (`model::editor`), a file viewer's with no pane, drawn
 //! in the drawer where the conversation was, or over the new-task box.
 
-use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, prelude::*};
+use gpui::{AnyElement, AnyView, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, svg};
 use ottospace_core::model::editor::{DRAFT, Target};
-use ottospace_core::{Action, theme};
+use ottospace_core::{Action, ax::Shortcut, theme};
 
 use crate::look::rgb;
-use crate::{Workspace, ui};
+use crate::{FILL_ICONS, TOP_BAR, TRAFFIC_LIGHTS, Tooltip, Workspace, Zen, commands, ui};
+
+/// The text's column while the editor is alone on the display: a page's width, not the display's.
+const ZEN_WIDTH: f32 = 800.;
 
 /// At start: a draft a crash of an older build left for `$EDITOR` in `<home>/drafts` is deleted, its
 /// ottospace gone. A running one's is left alone.
@@ -40,6 +43,8 @@ impl Workspace {
                 cx.stop_propagation();
                 this.editor_end(window, cx);
             }));
+        let zen = self.model.editor_zen.is_some();
+        let alone = if zen { self.zen_button(cx).into_any_element() } else { self.editor_zen_button(cx) };
         let note = div()
             .flex_none()
             .flex()
@@ -47,11 +52,14 @@ impl Workspace {
             .gap_2()
             .px_3()
             .py_1()
+            // Alone, it is the window's top row: clear of its lights.
+            .when(zen, |d| d.h(px(TOP_BAR)).pl(px(TRAFFIC_LIGHTS)).bg(rgb(theme::RAISED)))
             .border_b_1()
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED))
             .child(div().flex_1().min_w_0().truncate().child(format!("{what} · not sent")))
+            .child(alone)
             .child(done);
         // A request of the conversation edited: said, answered in the conversation once the editor closes.
         let waits = chat.and_then(|chat| self.model.waiting_agents(&chat.subject)).map(|who| {
@@ -70,6 +78,7 @@ impl Workspace {
             .relative()
             .flex_1()
             .min_h_0()
+            .when(zen, |d| d.w_full().max_w(px(ZEN_WIDTH)).mx_auto().pt_4())
             .child(self.viewer_body(DRAFT, "", cx))
             .child(self.controls.mark("talk:editor-text".to_string()))
             .on_mouse_down(
@@ -80,6 +89,39 @@ impl Workspace {
                 }),
             );
         div().flex_1().min_h_0().flex().flex_col().child(note).child(text).children(waits).into_any_element()
+    }
+
+    /// The editor alone on the display, beside ⌘⇧↵.
+    fn editor_zen_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let key = commands::action_key(&cx.key_bindings().borrow(), &Zen).map(Shortcut::Key);
+        div()
+            .id("editor-zen")
+            .relative()
+            .flex_none()
+            .w(px(28.))
+            .h(px(22.))
+            .rounded_md()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(theme::SELECTED)))
+            .child(svg().path(FILL_ICONS[0]).size(px(16.)).text_color(rgb(theme::MUTED)))
+            .child(self.controls.mark_key("talk:editor-zen", key))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Zen: the editor alone · ⌘⇧↵".into()))))
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.editor_expand(window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The expand button: the keyboard in the editor, then the editor alone.
+    pub(crate) fn editor_expand(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.editor_click(window, cx);
+        if self.model.editor_keys() {
+            self.dispatch(Action::Zen, self.input, window, cx);
+        }
     }
 
     /// Back: the text back in its draft.
@@ -113,6 +155,7 @@ impl Workspace {
             "target": target,
             "keys": self.model.editor_keys(),
             "shown": self.model.editor_drawn(),
+            "zen": self.model.editor_zen.is_some(),
         })
     }
 }

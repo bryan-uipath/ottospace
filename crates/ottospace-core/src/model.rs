@@ -3395,7 +3395,8 @@ pub enum Action {
     /// in front; again: back as it was (⌃⌘F, the green button). Only the user's. Kept in
     /// `layout.json`, but one zen made: on at quit, on at start.
     FillDisplay,
-    /// The focused pane alone over the whole display, or every pane back (⌘⇧↵, `zen`). Only the user's.
+    /// The focused pane alone over the whole display, or every pane back (⌘⇧↵, `zen`); with the keyboard in
+    /// the editor on a message, that editor. Only the user's.
     Zen,
     /// The shell saw the window leave the display's frame (dragged, zoomed, a display gone): its
     /// mode is over.
@@ -7248,6 +7249,9 @@ pub struct Model {
     pub fill_display: bool,
     /// The focused pane alone, while zen is on (`Action::Zen`).
     pub zen: Option<zen::Zen>,
+    /// The editor on a message alone, over any pane's zen. In the state as `editor.zen`.
+    #[serde(skip)]
+    pub editor_zen: Option<zen::EditorZen>,
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
@@ -8193,6 +8197,7 @@ impl Default for Model {
             live: None,
             fill_display: false,
             zen: None,
+            editor_zen: None,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
             side_rail: side_rail::SideRail::default(),
@@ -9416,7 +9421,7 @@ impl Model {
             // The overview covers the user's work: only they zoom, and nothing takes the keyboard under it.
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
-            action if self.zen.is_some() && zen::intrudes(action) => Some(zen::IN_ZEN),
+            action if self.in_zen() && zen::intrudes(action) => Some(zen::IN_ZEN),
             // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }
@@ -10094,6 +10099,7 @@ impl Model {
         self.settle_goto();
         self.settle_theme(&mut effects);
         self.settle_overlays(overlays, &mut effects);
+        self.settle_editor_zen(zen.as_ref(), origin, &mut effects);
         let zenned = zen.is_some();
         self.settle_zen(zen, origin, &mut effects);
         // Zen took its tab back from another's focus: the place on show is seen now, not at the next step (seed 257).
@@ -10967,7 +10973,7 @@ impl Model {
                 // Its Undo is a line in Tasks: with that closed, or under zen, a toast says where.
                 if self.by_user
                     && moved == Moved::Cancelled
-                    && (self.zen.is_some() || self.sidebar() != Some(Section::Tasks))
+                    && (self.in_zen() || self.sidebar() != Some(Section::Tasks))
                     && let Some(task) = self.tasks.live(id)
                 {
                     effects.push(Effect::Told { text: format!("Cancelled, U in Tasks undoes it: {}", task.title) });

@@ -25,6 +25,13 @@ impl Workspace {
         Some(div().size_full().flex().flex_col().children(strip).child(body))
     }
 
+    /// The editor on a message alone over the whole window, its text in a column a page wide.
+    pub(crate) fn render_editor_zen(&self, cx: &mut Context<Self>) -> Option<Div> {
+        self.model.editor_zen.as_ref()?;
+        let editor = self.editor_body(cx);
+        Some(div().size_full().flex().flex_col().bg(rgb(theme::BACKGROUND)).child(editor))
+    }
+
     /// Zen draws a row of its own over pane `id`, not in its header.
     fn zen_strip(&self, id: PaneId) -> bool {
         self.hosted.get(&id).is_some_and(|hosted| hosted.bar > 0.)

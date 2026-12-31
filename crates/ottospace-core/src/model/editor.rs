@@ -667,6 +667,54 @@ mod tests {
         assert!(m.confirm.is_some());
     }
 
+    /// ⌘⇧↵ in it: the editor alone on the display; again, or its text put back, all as before.
+    #[test]
+    fn zen_shows_the_editor_alone_until_it_closes() {
+        let (mut m, one) = live();
+        m.update(Action::EditorOpen);
+        assert_eq!(m.update(Action::Zen), [Effect::FillDisplay { on: true }]);
+        assert!(m.editor_zen.is_some() && m.zen.is_none() && m.editor_keys() && m.drawn_panes().is_empty());
+        assert!(!m.layout_fill(), "the next start is not filled by it");
+        written(&mut m, "a longer brief");
+        assert_eq!(m.update(Action::Zen), [Effect::FillDisplay { on: false }]);
+        assert!(m.editor_zen.is_none() && m.editor_keys(), "still in the editor");
+        m.update(Action::Zen);
+        assert!(key(&mut m, "ctrl-g").contains(&Effect::FillDisplay { on: false }));
+        assert!(m.editor_zen.is_none() && m.editing.is_none());
+        assert_eq!(draft(&m, &one), "a longer brief");
+    }
+
+    #[test]
+    fn zen_shows_the_new_task_editor_alone() {
+        let mut m = Model::default();
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.update(Action::EditorOpen);
+        m.update(Action::Zen);
+        assert!(m.editor_zen.is_some() && m.fill_display && m.edits_compose());
+        m.update(Action::Zen.sent_by(Origin::Socket));
+        assert!(m.editor_zen.is_some(), "only the user ends it");
+        key(&mut m, "ctrl-g");
+        assert!(m.editor_zen.is_none() && !m.fill_display && m.composing());
+    }
+
+    #[test]
+    fn the_editors_zen_ends_at_what_it_would_hide() {
+        let section = crate::model::Section::Repos;
+        for opens in [Action::ToggleSection { section }, Action::FillDisplay, Action::TalkKeys { on: false }] {
+            let (mut m, _) = live();
+            m.update(Action::EditorOpen);
+            m.update(Action::Zen);
+            m.update(opens.clone());
+            assert!(m.editor_zen.is_none() && !m.fill_display && m.editing.is_some(), "{opens:?}");
+        }
+        // The palette is over it: closed, the editor is alone still.
+        let (mut m, _) = live();
+        m.update(Action::EditorOpen);
+        m.update(Action::Zen);
+        m.update(Action::PaletteOpen);
+        assert!(m.editor_zen.is_some());
+    }
+
     /// A card waits: ⌃G opens nothing (the composer is not on show).
     #[test]
     fn no_editor_over_a_waiting_card() {

@@ -219,6 +219,8 @@ impl Workspace {
         let open = self.model.on_left.is_some() || !self.model.drawer_collapsed();
         // ⌥-click is the new-task box's reference to what is under it (`compose_point`), not outside it.
         let alt = event.modifiers.alt;
+        // The editor alone on the display covers them.
+        let open = open && self.model.editor_zen.is_none();
         if !open || alt || event.button != MouseButton::Left || self.on_rails(event.position, window) {
             return;
         }

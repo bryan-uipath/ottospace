@@ -56,7 +56,8 @@ impl Model {
 
     /// Whether the next start fills: not a fill zen made (`zen`).
     pub(crate) fn layout_fill(&self) -> bool {
-        self.fill_display && !self.zen.as_ref().is_some_and(|zen| zen.filled)
+        let zen = self.zen.as_ref().is_some_and(|zen| zen.filled);
+        self.fill_display && !zen && !self.editor_zen.as_ref().is_some_and(|zen| zen.filled)
     }
 
     /// The window's mode is over, if it was on.

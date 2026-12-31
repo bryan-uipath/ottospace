@@ -7446,7 +7446,7 @@ impl Run {
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
         let filled_before = m.fill_display;
-        let zen_before = m.zen.is_some();
+        let (zen_before, editor_zen_before) = (m.zen.is_some(), m.editor_zen.is_some());
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
         // The level each marked tab's record keeps, by its mark and its pane there; and each empty
         // pane's that waits to be filled from one.
@@ -7904,6 +7904,15 @@ impl Run {
         if let Some(zen) = &m.zen {
             ensure!(m.focused == Some(zen.pane), "zen's pane {} is not the focused {:?}", zen.pane, m.focused);
             ensure!(m.shown_panes().contains(&zen.pane) && m.fill_display, "zen on a pane or window not on show");
+        }
+        // So is the editor's, while it is on show and nothing under it has the keyboard.
+        ensure!(
+            m.editor_zen.is_none() || editor_zen_before || zens,
+            "{origin:?}'s {action:?} started the editor's zen"
+        );
+        if m.editor_zen.is_some() {
+            ensure!(m.editor_shown() && m.fill_display, "the editor alone, not on show");
+            ensure!(m.editor_keys() || m.mode() != Mode::Normal, "the editor alone, the keyboard under it");
         }
         // A notice is said to the user: only their dismissal, its time, or (the settings' line they
         // dispatched) an agent that has it takes one off the bar, and only a read of the settings (their

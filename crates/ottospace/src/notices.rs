@@ -288,7 +288,7 @@ impl Workspace {
     /// The notices the toast takes: in zen, not those that wait.
     fn toast_notices(&self) -> Vec<Notice> {
         let mut all = self.notices(self.held_now().said);
-        all.retain(|notice| self.model.zen.is_none() || !notice.kind.waits_in_zen());
+        all.retain(|notice| !self.model.in_zen() || !notice.kind.waits_in_zen());
         all
     }
 

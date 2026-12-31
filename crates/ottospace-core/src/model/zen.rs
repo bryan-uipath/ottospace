@@ -1,9 +1,10 @@
 //! Zen (⌘⇧↵): the focused pane alone, over the whole display. A view: the split tree is untouched,
-//! and what is hidden runs on. The user's alone. Design: `docs/ai/zen.md`.
+//! and what is hidden runs on. In the editor on a message (⌃G), that editor alone. The user's alone.
+//! Design: `docs/ai/zen.md`.
 
 use serde::Serialize;
 
-use super::{Action, Effect, Left, Model, Origin, PaneId};
+use super::{Action, Effect, Left, Mode, Model, Origin, PaneId};
 use crate::marks::MarkInput;
 
 /// Why a client's zen is refused: it hides the user's other panes and fills their display.
@@ -38,6 +39,13 @@ pub struct Zen {
     pub(crate) filled: bool,
 }
 
+/// The editor on a message or the new task alone over the display (⌘⇧↵ in it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditorZen {
+    /// As `Zen::filled`.
+    pub(crate) filled: bool,
+}
+
 /// What was open before a step, to tell what the step opened.
 pub(super) struct Before {
     tab: u32,
@@ -47,13 +55,34 @@ pub(super) struct Before {
 }
 
 impl Model {
-    /// The panes drawn: the zen one alone, else every one of the tab on show.
+    /// A pane, or the editor, is alone on the display.
+    pub fn in_zen(&self) -> bool {
+        self.zen.is_some() || self.editor_zen.is_some()
+    }
+
+    /// The panes drawn: the zen one alone, none under the editor alone, else every one of the tab on show.
     pub fn drawn_panes(&self) -> Vec<PaneId> {
+        if self.editor_zen.is_some() {
+            return Vec::new();
+        }
         self.zen.as_ref().map_or_else(|| self.shown_panes(), |zen| vec![zen.pane])
     }
 
-    /// ⌘⇧↵: the focused pane alone, or every pane back.
+    /// ⌘⇧↵: the focused pane alone, or every pane back. In the editor on a message, that editor.
     pub(super) fn zen_toggle(&mut self, effects: &mut Vec<Effect>) {
+        if self.editor_zen.is_some() {
+            return self.editor_zen_end(effects);
+        }
+        // A comment's editor stays in its diff, beside the lines it is about.
+        if self.editor_keys() && self.editor_shown() {
+            self.close_overlay_sidebar();
+            let filled = !self.fill_display;
+            if filled {
+                self.fill_window(effects);
+            }
+            self.editor_zen = Some(EditorZen { filled });
+            return;
+        }
         if self.zen.is_some() {
             return self.zen_end(effects);
         }
@@ -79,14 +108,38 @@ impl Model {
         }
     }
 
+    fn editor_zen_end(&mut self, effects: &mut Vec<Effect>) {
+        if self.editor_zen.take().is_some_and(|zen| zen.filled) {
+            self.fill_ended(effects);
+        }
+    }
+
+    /// After a step: the editor is alone no more once it closed, the keyboard went under it, the user
+    /// opened what it hides, or the window left the display.
+    pub(super) fn settle_editor_zen(&mut self, before: Option<&Before>, origin: Origin, effects: &mut Vec<Effect>) {
+        if self.editor_zen.is_none() {
+            return;
+        }
+        // The palette, a picker or a question shows over it: back in it after.
+        let under = !self.editor_keys()
+            && matches!(
+                self.mode(),
+                Mode::Normal | Mode::App | Mode::List | Mode::Visual | Mode::Talk | Mode::Compose | Mode::Card
+            );
+        let user = before.filter(|_| origin == Origin::User);
+        let opened = user.is_some_and(|b| b.tab != self.tabs[self.active].id || b.on_left != self.on_left);
+        // ⌘⇧L on a pinned sidebar it hid: shown again, not closed unseen.
+        if let Some(was) = user.filter(|_| self.on_left.is_none()) {
+            self.on_left = was.on_left;
+        }
+        if !self.editor_shown() || under || opened || !self.fill_display {
+            self.editor_zen_end(effects);
+        }
+    }
+
     pub(super) fn zen_before(&self) -> Option<Before> {
         let tab = self.tabs[self.active].id;
-        self.zen.as_ref().map(|_| Before {
-            tab,
-            panes: self.shown_panes().len(),
-            on_left: self.on_left,
-            live: self.live,
-        })
+        self.in_zen().then(|| Before { tab, panes: self.shown_panes().len(), on_left: self.on_left, live: self.live })
     }
 
     /// After a step: zen follows the user's focus, and ends once it would hide what they opened (a
