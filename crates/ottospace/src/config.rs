@@ -766,16 +766,18 @@ pub fn save_focus(kept: &ottospace_core::focus::Kept) -> io::Result<()> {
     write_mode(home, "focus.json", text.as_bytes(), Some(0o600))
 }
 
-/// `routines.json` as it is now: the routines armed. None: no file, or not a small plain file.
+/// `routines.json` as it is now: the routines armed. None: no file, or not a small plain file, or
+/// another instance keeps it (`routines_locked`).
 pub fn routine_arms_bytes() -> Option<Vec<u8>> {
-    let file = get().home.as_ref().map(|home| home.join("routines.json"))?;
-    crate::collect::read_plain(&file, 256 * 1024)
+    let file = get().home.as_ref().filter(|home| routines_locked(home))?.join("routines.json");
+    // With a full board of notes (`routine_board`), well under this.
+    crate::collect::read_plain(&file, 1024 * 1024)
 }
 
 /// Writes `routines.json` (0600), whole or not at all, and gives what it wrote. Nothing in a test
-/// run that named no folder.
+/// run that named no folder, or in an instance without `routines.lock`: its copy is an old one.
 pub fn save_routine_arms(kept: &ottospace_core::routines::Kept) -> io::Result<Option<Vec<u8>>> {
-    let Some(home) = get().home.as_ref() else { return Ok(None) };
+    let Some(home) = get().home.as_ref().filter(|home| routines_locked(home)) else { return Ok(None) };
     let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
     write_mode(home, "routines.json", text.as_bytes(), Some(0o600))?;
     Ok(Some(text.into_bytes()))

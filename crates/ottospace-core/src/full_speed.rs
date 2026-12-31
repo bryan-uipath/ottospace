@@ -1,6 +1,8 @@
 //! Who runs at full speed (`docs/ai/full-speed.md`): of the tasks whose agents' commands load the Mac,
 //! those most urgent; the rest run slower, as in call mode. Pure: the shell measures, and slows.
 
+use std::collections::BTreeSet;
+
 use serde::Serialize;
 
 use crate::features::Feature;
@@ -9,7 +11,7 @@ use crate::model::spaces::Owner;
 use crate::row_menu::MENU_TITLE;
 use crate::status_bar::Holder;
 use crate::talk::Subject;
-use crate::tasks::{Task, TaskId};
+use crate::tasks::{State, Task, TaskId};
 
 /// How many have full speed while the user works and the Mac is busy.
 pub const FULL: usize = 2;
@@ -17,7 +19,7 @@ pub const FULL: usize = 2;
 /// far apart, as slowed work uses less.
 pub const HEAVY: u64 = 100_000;
 pub const LIGHT: u64 = 10_000;
-/// Work already slowed, in a call, is heavy from 2%: the efficiency cores are all it has.
+/// Work already slowed is heavy from 2%: the efficiency cores are all it has.
 const HEAVY_SLOWED: u64 = 20_000;
 const LOOKS: u8 = 3;
 /// The Mac's CPU, in percent, that makes it busy when seen twice, and the one that ends it after
@@ -26,6 +28,8 @@ const BUSY: u8 = 90;
 const CALM: u8 = 50;
 const BUSY_LOOKS: u8 = 2;
 const CALM_LOOKS: u8 = 5;
+/// From this priority on (P4, P5) work has no full speed on a busy Mac while the user works, a place free or not.
+const LOW: u8 = 4;
 /// The priority of work of no task: a task's default.
 const NO_TASK: u8 = 3;
 /// What a client's made-up load answers.
@@ -117,9 +121,11 @@ pub struct FullSpeed {
     pub busy: bool,
     /// The work the open menu lists, as it opened: a look must not close it under the pointer.
     pub(crate) listed: Vec<u32>,
+    /// The tasks the user slowed, until undone, pushed, done, on a machine or a restart.
+    slower: BTreeSet<TaskId>,
 }
 
-/// What a row says of heavy work that a rule touches.
+/// What a row says of work that a rule touches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Pace {
@@ -143,8 +149,17 @@ impl Model {
         let held = std::mem::take(&mut self.full_speed.works);
         self.full_speed.busy = heard.busy;
         let pushed = |id| held.iter().any(|work| work.id == id && work.pushed);
-        let works = heard.heavy.into_iter().map(|(id, of)| Work { id, of, pushed: pushed(id) });
+        // Work come to a task the user slowed (another's terminal) leaves its push behind.
+        let slower = |of: &Owner| of.task().is_some_and(|id| self.full_speed.slower.contains(&id));
+        let works = heard.heavy.into_iter().map(|(id, of)| Work { id, pushed: pushed(id) && !slower(&of), of });
         self.full_speed.works = works.collect();
+    }
+
+    /// `Run slower` ends once its task is done or on a machine: back, it is not slowed by itself.
+    pub(crate) fn settle_slower(&mut self) {
+        let tasks = &self.tasks;
+        let here = |task: &Task| task.undone() && task.machine.is_none();
+        self.full_speed.slower.retain(|id| tasks.get(*id).is_some_and(here));
     }
 
     /// The user's push of slowed work to full speed, or its end.
@@ -153,7 +168,46 @@ impl Model {
             && let Some(work) = self.full_speed.works.iter_mut().find(|work| work.id == id)
         {
             work.pushed = !work.pushed;
+            // The last pick wins.
+            if let Some(task) = work.of.task() {
+                self.full_speed.slower.remove(&task);
+            }
         }
+    }
+
+    /// The user's `Run slower` on a task, or its end: over every rule, the Curtain and priority too.
+    pub(crate) fn slow_task(&mut self, id: TaskId) {
+        if self.full_speed.slower.remove(&id) || !self.slowable(id) {
+            return;
+        }
+        self.full_speed.slower.insert(id);
+        for work in self.full_speed.works.iter_mut().filter(|work| work.of.task() == Some(id)) {
+            work.pushed = false;
+        }
+    }
+
+    /// Whether a task's menu offers `Run slower`: begun, and on this Mac.
+    pub(crate) fn slowable(&self, id: TaskId) -> bool {
+        let begun = |task: &Task| task.undone() && !matches!(task.shown(), State::Captured | State::Triaged);
+        let here = |task: &Task| task.machine.is_none() && task.member_of.is_none();
+        let on = self.features.on(Feature::FullSpeed);
+        on && (self.slower(id) || self.tasks.get(id).is_some_and(|task| begun(task) && here(task)))
+    }
+
+    /// Whether the user slowed this task.
+    pub(crate) fn slower(&self, id: TaskId) -> bool {
+        self.features.on(Feature::FullSpeed) && self.full_speed.slower.contains(&id)
+    }
+
+    /// Whether priority decides who has full speed: the Mac is busy while the user works (no Curtain).
+    fn ranks(&self) -> bool {
+        self.features.on(Feature::FullSpeed) && self.full_speed.busy && self.curtain.is_none()
+    }
+
+    /// Slowed whatever else runs: by the user, or low on a busy Mac while the user works (no Curtain).
+    fn held_back(&self, of: &Owner) -> bool {
+        let low = || self.ranks() && self.work_priority(of) >= LOW;
+        of.task().is_some_and(|id| self.slower(id)) || low()
     }
 
     /// Whether work is slowed, or pushed. `None`: it runs at full speed by the rules.
@@ -163,18 +217,17 @@ impl Model {
         if work.pushed {
             return Some(Pace::Pushed);
         }
-        // A call slows all; else only while the user works (no Curtain) and the Mac is busy.
-        let ranked = self.features.on(Feature::FullSpeed) && self.full_speed.busy && self.curtain.is_none();
+        // A call slows all, as a hold does its task; else only while the user works (no Curtain) and the Mac is busy.
         let rank = |work: &Work| (self.work_priority(&work.of), work.id);
-        let before = || works.iter().filter(|w| !w.pushed && rank(w) < rank(work)).count();
-        (self.call_mode.on() || ranked && before() >= FULL).then_some(Pace::Slowed)
+        let before = || works.iter().filter(|w| !w.pushed && !self.held_back(&w.of) && rank(w) < rank(work)).count();
+        (self.call_mode.on() || self.held_back(&work.of) || self.ranks() && before() >= FULL).then_some(Pace::Slowed)
     }
 
-    /// Whether what agents run for `of` runs slower now: light work too, in a call.
+    /// Whether what agents run for `of` runs slower now: light work too, in a call or held back.
     pub fn gives_way(&self, of: &Owner) -> bool {
         match self.full_speed.works.iter().find(|work| work.of == *of) {
             Some(work) => self.pace(work.id) == Some(Pace::Slowed),
-            None => self.call_mode.on(),
+            None => self.call_mode.on() || self.held_back(of),
         }
     }
 
@@ -189,6 +242,16 @@ impl Model {
     pub fn task_pace(&self, id: TaskId) -> Option<(u32, Pace)> {
         let work = self.full_speed.works.iter().find(|work| work.of.task() == Some(id))?;
         Some((work.id, self.pace(work.id)?))
+    }
+
+    /// What its row says. One held back says so while its work is light too: on a full Mac, slowed work
+    /// may get too little of it to be heavy.
+    pub(crate) fn row_pace(&self, id: TaskId) -> Option<Pace> {
+        // A call's host has its members' state while they work.
+        let runs = |task: &Task| [task.state, task.shown()].contains(&State::Running) && task.machine.is_none();
+        let held = || self.tasks.get(id).is_some_and(runs) && self.held_back(&Owner::Task { id });
+        let pace = self.task_pace(id).map(|(_, pace)| pace);
+        pace.or_else(|| (self.slower(id) || held()).then_some(Pace::Slowed))
     }
 
     /// Its menu item: `Run at full speed: Fix the form`; pushed, checked.
@@ -346,6 +409,103 @@ mod tests {
         let (mut m, ids) = busy(&[3, 3, 3]);
         m.features = m.features.with(Feature::FullSpeed, false);
         assert_eq!(slowed(&m, &ids), [false; 3]);
+    }
+
+    #[test]
+    fn low_work_is_slowed_once_the_mac_is_busy_and_back_once_it_is_not() {
+        let (mut m, ids) = busy(&[4, 5, 3]);
+        assert_eq!(slowed(&m, &ids), [true, true, false], "though a place is free");
+        hear(&mut m, &ids, false);
+        assert_eq!(slowed(&m, &ids), [false; 3], "the Mac not busy");
+        assert_eq!(m.row_pace(ids[0]), None);
+        hear(&mut m, &ids, true);
+        assert_eq!(slowed(&m, &ids), [true, true, false], "at full speed as the Mac became busy");
+        hear(&mut m, &[], true);
+        assert_eq!(slowed(&m, &ids), [true, true, false], "light work");
+        assert_eq!(m.row_pace(ids[0]), Some(Pace::Slowed), "and its row says so");
+        m.tasks.set_state(ids[0], State::NeedsYou);
+        assert_eq!(m.row_pace(ids[0]), None, "nothing runs");
+        m.tasks.set_priority(ids[0], 3);
+        assert_eq!(slowed(&m, &ids), [false, true, false], "at once");
+        m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
+        assert_eq!(slowed(&m, &ids), [false; 3]);
+        let (mut m, ids) = busy(&[4]);
+        let (work, _) = m.task_pace(ids[0]).unwrap();
+        m.push_work(work);
+        assert_eq!(slowed(&m, &ids), [false], "a push is over it");
+        m.push_work(work);
+        m.features = m.features.with(Feature::FullSpeed, false);
+        assert_eq!(slowed(&m, &ids), [false]);
+    }
+
+    #[test]
+    fn the_user_slows_a_task_until_undone_pushed_or_done() {
+        let (mut m, ids) = busy(&[1, 3, 3]);
+        let slow = Action::TaskSlow { id: ids[0] };
+        assert_eq!(m.refusal(&slow, Origin::Socket), Some(USERS_ALONE));
+        m.update(slow.clone().sent_by(Origin::User));
+        assert_eq!(slowed(&m, &ids), [true, false, false], "its place is the next one's");
+        hear(&mut m, &[], false);
+        m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
+        assert_eq!(slowed(&m, &ids), [true, false, false], "over the Curtain, light work too");
+        assert_eq!((m.row_pace(ids[0]), m.row_pace(ids[1])), (Some(Pace::Slowed), None));
+        m.update(slow.clone().sent_by(Origin::User));
+        assert_eq!(slowed(&m, &ids), [false; 3], "undone");
+        // The last pick wins, either way.
+        hear(&mut m, &ids, false);
+        m.slow_task(ids[0]);
+        let (work, _) = m.task_pace(ids[0]).unwrap();
+        m.push_work(work);
+        assert_eq!((m.task_pace(ids[0]), m.slower(ids[0])), (Some((work, Pace::Pushed)), false));
+        m.slow_task(ids[0]);
+        assert_eq!(m.task_pace(ids[0]), Some((work, Pace::Slowed)));
+        // Done, then back, with no look between.
+        m.update(Action::TaskSetState { id: ids[0], state: State::Done }.sent_by(Origin::User));
+        m.update(Action::TaskSetState { id: ids[0], state: State::Running }.sent_by(Origin::User));
+        assert!(!m.slower(ids[0]));
+        // Another task's pushed terminal, now a slowed one's.
+        let of_first = |id| Action::WorkHeard { heavy: vec![(1, of(id))], busy: false }.sent_by(Origin::System);
+        m.update(of_first(ids[1]));
+        m.slow_task(ids[1]);
+        m.push_work(1);
+        m.slow_task(ids[2]);
+        m.update(of_first(ids[2]));
+        assert_eq!(m.task_pace(ids[2]), Some((1, Pace::Slowed)));
+        // On a machine: nothing here is slowed.
+        m.tasks.get_mut(ids[2]).unwrap().machine = Some(crate::workers::WorkerId(1));
+        m.settle_slower();
+        assert_eq!((m.slower(ids[2]), m.slowable(ids[2])), (false, false));
+    }
+
+    #[test]
+    fn a_calls_host_is_slowed_while_its_members_work() {
+        let (mut m, ids) = busy(&[4, 3]);
+        hear(&mut m, &[], true);
+        for id in &ids {
+            let task = m.tasks.get_mut(*id).unwrap();
+            (task.state, task.call) = (State::Captured, Some(State::Running));
+        }
+        assert_eq!(m.row_pace(ids[0]), Some(Pace::Slowed));
+        assert!(m.slowable(ids[1]));
+    }
+
+    #[test]
+    fn a_tasks_menu_slows_it_the_users_alone() {
+        let (mut m, ids) = busy(&[3]);
+        m.open_section(crate::model::Section::Tasks, &mut Vec::new());
+        let row = MenuOf::Row(crate::list::ListRow::Task(ids[0]));
+        for (label, slow) in [("Run slower", true), ("✓ Run slower", false)] {
+            m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false }.sent_by(Origin::User));
+            let (_, items) = m.row_menu().unwrap();
+            let at = items.iter().position(|item| *item == Item::RunSlower).unwrap();
+            assert_eq!(m.menu_label(items[at]), label);
+            let choose = Action::RowMenuChoose { index: Some(at) };
+            assert_eq!(m.refusal(&choose, Origin::Socket), Some(USERS_ALONE));
+            m.update(choose.sent_by(Origin::User));
+            assert_eq!(m.slower(ids[0]), slow);
+        }
+        m.features = m.features.with(Feature::FullSpeed, false);
+        assert!(!m.menu_items(&row).contains(&Item::RunSlower));
     }
 
     #[test]

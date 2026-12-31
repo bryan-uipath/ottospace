@@ -176,7 +176,7 @@ pub struct TaskRow {
     /// The machine it is on, in place of `worktree`; none: this Mac.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
-    /// Its heavy work runs slower, or at full speed by the user's push (`full_speed`).
+    /// Its agent's commands run slower, or at full speed by the user's push (`full_speed`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pace: Option<crate::full_speed::Pace>,
     /// The cards its conversation waits on, a line each under it: the first `PENDING_LINES`;

@@ -36,7 +36,7 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const STATUS: (&str, &str, &str, bool) =
     ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 56] = [
+const TOOLS: [Tool; 58] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -340,6 +340,23 @@ const TOOLS: [Tool; 56] = [
         args: &[],
     },
     Tool {
+        name: "routine_note",
+        about: "Leave a note for a routine's next run, e.g. that you closed its PR on purpose. Only the user \
+            lets it through, in this conversation. Don't wait.",
+        cmd: Some("routine_note"),
+        args: &[
+            ("routine", "string", "its name", true),
+            ("text", "string", "facts it needs, max 1000 chars", true),
+            ("why", "string", "one line for the user, max 280 chars", true),
+        ],
+    },
+    Tool {
+        name: "routine_note_done",
+        about: "In a routine's run: you dealt with [note n]. Not marked, the next run gets it again.",
+        cmd: Some("routine_note_done"),
+        args: &[("note", "integer", "n of [note n]", true), ("did", "string", "what you did, one line", true)],
+    },
+    Tool {
         name: "task_rename",
         about: "Rename a task as the user asked. Empty: its title.",
         cmd: Some("task_rename"),
@@ -605,7 +622,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "todos" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_link_pr" | "factory_result" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "todos" | "session_send" | "routine_note" | "routine_note_done" | "open_file" | "task_new" | "task_rename" | "task_link_pr" | "factory_result" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()

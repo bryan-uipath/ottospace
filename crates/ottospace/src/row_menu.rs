@@ -245,7 +245,7 @@ impl Workspace {
                 let routine = self.model.row_menu().and_then(|(menu, items)| {
                     match (&menu.row, items.get(index.or(menu.selected)?)) {
                         (MenuOf::Row(ListRow::Routine(name)), Some(Item::RoutineFile)) => {
-                            crate::routines::view(name, false)
+                            crate::routines::view(name, ottospace_core::viewer::RoutineTab::File)
                         }
                         (MenuOf::Row(ListRow::RoutineRun(task)), Some(Item::Discuss)) => {
                             crate::routines::discuss(&self.model, *task)
@@ -588,6 +588,7 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::CityLayer(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
+                | ottospace_core::row_menu::Item::RunSlower
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::MoveTo(_)
