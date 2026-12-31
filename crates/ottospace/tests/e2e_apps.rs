@@ -168,6 +168,21 @@ fn click_at(x: f64, y: f64, double: bool) {
     released(x, y);
 }
 
+/// What takes a click at `x, y`: the windows there, front to back, each with its process, layer and
+/// frame, e.g. `UserNotificationCenter (412) layer 8 [382, 130, 260, 240]`; and where the pointer is.
+fn under(x: f64, y: f64) -> String {
+    let out = |command: &mut Command| {
+        command.output().map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string()).unwrap_or_default()
+    };
+    let there = ottospace_mac::on_screen::windows().into_iter().filter(|w| w.frame.contains(x, y)).map(|w| {
+        let path = out(Command::new("ps").args(["-o", "comm=", "-p", &w.pid.to_string()]));
+        let (name, f) = (path.rsplit('/').next().unwrap_or_default(), w.frame);
+        format!("{name} ({}) layer {} [{:.0}, {:.0}, {:.0}, {:.0}]", w.pid, w.layer, f.x, f.y, f.w, f.h)
+    });
+    let there: Vec<String> = there.collect();
+    format!("at {x:.0},{y:.0}: {}; the pointer is at {}", there.join(", "), out(Command::new("cliclick").arg("p")))
+}
+
 /// `click_at` until `done`, the click's first effect: again every 3 s, as a hosted runner now and
 /// then takes no press. Only while `front` is the front app, so no other app gets one.
 fn click_until(what: &str, front: u32, (x, y, double): (f64, f64, bool), done: impl Fn() -> bool) {
@@ -180,7 +195,7 @@ fn click_until(what: &str, front: u32, (x, y, double): (f64, f64, bool), done: i
             return Some(());
         }
         if again {
-            report(&format!("{what}: nothing came of the click, clicking again"));
+            report(&format!("{what}: nothing came of the click, clicking again; {}", under(x, y)));
             click_at(x, y, double);
             clicked.set(Instant::now());
         }
