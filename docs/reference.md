@@ -2407,7 +2407,7 @@ and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if Taloplex filed
 the run since it started and nobody edited it (skills, images, its words). 
 `$OTTO_MEMORY` is the routine's notes, kept between its runs in `~/.ottospace/routine-memory/<routine>-<hash>/notes.md`
-(the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has two tabs, File and Memory, both drawn (Tab switches; Edit turns File to its source): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
+(the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has three tabs, File, Memory and Board (Tab goes to the next; Edit turns File to its source): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
 The row shows its latest run's icon while it runs or needs you, in the tasks' colours: `running` and the spinner (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
@@ -2464,8 +2464,16 @@ folder while the section is open (on opening, then every 10 s), and every 30 s w
 armed: no link is followed, hidden
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a
 file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire,
-`bypass`, `armed` (`off`, `on`, `changed`) and `missed`, never a name, file or model (design:
+`bypass`, `armed` (`off`, `on`, `changed`), `missed` and its board's `asked` and `queued` notes, never a name, file or model (design:
 [routines.md](ai/routines.md)).
+
+**A routine's Board** holds notes for its next run, apart from its Memory (which each run rewrites): a
+task's agent leaves one with `routine_note` ("closed on purpose; raise it again only if the error goes
+on"). It asks you first, at its conversation's foot (⌘J goes there) or on the Board: Leave it, or
+Dismiss. Each run is then given the notes in its first message, as data, until one says what it did
+(`routine_note_done`); the Board keeps the last ten so handled. The routine's row counts the open ones
+(amber: one waits for you), and `board` on its hover opens them, in place of `notes`. Delete takes any
+away, as deleting the routine does. Kept in `routines.json`.
 
 ### Factories
 

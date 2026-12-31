@@ -5394,6 +5394,14 @@ impl Workspace {
                     });
                     continue;
                 }
+                Request::RoutineNote { routine, text, why } => {
+                    let _ = reply.send(self.serve_routine_note(routine, text, why, pass.as_ref(), window, cx));
+                    continue;
+                }
+                Request::RoutineNoteDone { note, did } => {
+                    let _ = reply.send(self.serve_routine_note_done(note, did, pass.as_ref(), window, cx));
+                    continue;
+                }
                 Request::SessionSend { to, text, why } => {
                     let Caller::Task(from) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("session_send requires a live task pass"));

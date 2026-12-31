@@ -1,0 +1,32 @@
+# A routine's board: a task's agent leaves a note for its next run (`routine_note`); the user lets it
+# through on the Board tab, beside one queued and one a run handled. Made-up words.
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"cmd":"task_new","line":"Close the login PR >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":2}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"settle":500}
+{"cmd":"routine_note","pass":"{PASS}","routine":"telemetry-watch","text":"PR 42 was closed on purpose. Raise it again only if the login error goes on after Monday.","why":"Its next run would open the PR again."}
+{"settle":800}
+{"shot":"asked"}
+{"cmd":"section","section":"routines"}
+{"settle":800}
+{"shot":"row"}
+{"hover":"routine-board:0"}
+{"settle":200}
+{"click":"routine-board:0"}
+{"settle":800}
+{"shot":"board"}
+{"click":"routine-note:3:leave"}
+{"settle":600}
+{"shot":"left"}
+{"cmd":"key","keys":"shift-g"}
+{"settle":800}
+{"shot":"end"}

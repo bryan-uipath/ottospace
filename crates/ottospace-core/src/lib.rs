@@ -114,6 +114,7 @@ pub mod ranges;
 pub mod repos;
 pub mod restore;
 pub mod review;
+pub mod routine_board;
 pub mod routines;
 pub mod row_menu;
 pub mod rules;

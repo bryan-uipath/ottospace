@@ -1341,6 +1341,8 @@ pub enum RowAct {
     Stay,
     Add,
     Skip,
+    Leave,
+    Drop,
 }
 
 impl Serialize for RowAct {
@@ -1366,12 +1368,14 @@ impl RowAct {
             RowAct::Stay => "stay",
             RowAct::Add => "add",
             RowAct::Skip => "skip",
+            RowAct::Leave => "leave",
+            RowAct::Drop => "drop",
         }
     }
 
     pub fn named(name: &str) -> Option<RowAct> {
         use RowAct::*;
-        [Send, Copy, Decline, Set, Keep, Move, Stay, Add, Skip].into_iter().find(|act| act.name() == name)
+        [Send, Copy, Decline, Set, Keep, Move, Stay, Add, Skip, Leave, Drop].into_iter().find(|act| act.name() == name)
     }
 
     pub fn label(self) -> &'static str {
@@ -1384,7 +1388,8 @@ impl RowAct {
             RowAct::Move => "Move",
             RowAct::Stay => "Stay here",
             RowAct::Add => "Add to-do",
-            RowAct::Skip => "Dismiss",
+            RowAct::Skip | RowAct::Drop => "Dismiss",
+            RowAct::Leave => "Leave it",
         }
     }
 
@@ -1401,6 +1406,8 @@ impl RowAct {
             RowAct::Stay => Action::MoveAnswer { revision, go: false },
             RowAct::Add => Action::TodoAnswer { revision, add: true },
             RowAct::Skip => Action::TodoAnswer { revision, add: false },
+            RowAct::Leave => Action::RoutineNoteAnswer { note: id, keep: true },
+            RowAct::Drop => Action::RoutineNoteAnswer { note: id, keep: false },
         }
     }
 }
@@ -1500,6 +1507,22 @@ pub(crate) fn agent_rows(m: &crate::model::Model, subject: &crate::talk::Subject
             act: RowAct::Add,
             ready: true,
             refuse: RowAct::Skip,
+        },
+    }));
+    rows.extend(m.board_asks(task).map(|note| FootRow {
+        who: format!("Suggests a note for the routine {}", m.routines.board_named(&note.routine)),
+        colour: task_colour(m, Some(task)),
+        reply: None,
+        text: clean(&note.text),
+        status: crate::drafts::Status::Pending.said(),
+        asks: RowAsks {
+            of: "note",
+            id: note.id,
+            why: clean(&note.why),
+            advice: crate::routine_board::ADVICE.into(),
+            act: RowAct::Leave,
+            ready: true,
+            refuse: RowAct::Drop,
         },
     }));
     rows
@@ -3297,7 +3320,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     return (rest == key && !view.asks.is_empty()).then_some(());
                 }
                 // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`, `chat-move:…:move|stay`, `chat-todo:…:add|skip`.
-                let asks = ["draft", "setting", "move", "todo"].into_iter();
+                let asks = ["draft", "setting", "move", "todo", "note"].into_iter();
                 let asks =
                     asks.filter_map(|of| Some((of, name.strip_prefix("chat-")?.strip_prefix(of)?.strip_prefix(':')?)));
                 if let Some((of, rest)) = asks.last() {
@@ -4628,6 +4651,8 @@ mod tests {
             RowAct::Stay,
             RowAct::Add,
             RowAct::Skip,
+            RowAct::Leave,
+            RowAct::Drop,
         ] {
             assert_eq!(RowAct::named(act.name()), Some(act));
         }
