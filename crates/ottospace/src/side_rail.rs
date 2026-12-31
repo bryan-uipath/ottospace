@@ -1602,7 +1602,8 @@ impl Workspace {
                 Press::Agent(at) => self.rail_in_use_says(at),
                 _ => press.says(rail.pinned, apps),
             };
-            row.child(crate::ui::tooltip(says, crate::ui::Tip::Hint))
+            // Long words (an app's in use) wrap: the strip beside the rail is only so wide.
+            row.child(crate::ui::tooltip(says, crate::ui::Tip::Hint).max_w(px(BESIDE - 12.)))
         });
         let shadow = if left { shadow.left_0() } else { shadow.right_0() };
         Some(div().relative().size_full().child(shadow).children(tip).into_any_element())

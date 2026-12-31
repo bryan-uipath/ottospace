@@ -25,3 +25,7 @@
 {"hover":"side-rail:agent-0"}
 {"settle":300}
 {"shot":"tooltip"}
+# Its longest words wrap beside the rail.
+{"cmd":"act_fixture","window":1,"target":[60,90,120,32],"text":"The kickoff is on Tuesday at ten","status":"Writing the agenda for the kickoff with the whole team","pass":"{PASS}"}
+{"settle":600}
+{"shot":"long"}
