@@ -651,7 +651,7 @@ mod tests {
         let wrote = Effect::TodoWrite { note: "/n/todo.md".into(), change: Change::Add { words: "buy milk".into() } };
         assert_eq!(m.update(Action::MarkSubmit), [wrote]);
         assert!(!m.projects.is_folded(Group::Todo));
-        assert_eq!(m.mark_input.as_ref().and_then(|input| input.text()).map(|text| text.text()), Some(""));
+        assert_eq!(m.mark_input.as_ref().map(|input| input.text().text()), Some(""));
         m.update(Action::MarkSubmit);
         assert_eq!(m.mark_input, None);
         // No note to write: said, and the words stay.

@@ -3065,7 +3065,10 @@ mod tests {
             key: None,
             beside: false,
         };
-        for enter in [Action::Sneak { targets: vec![target] }, Action::MarkPrefix] {
+        m.update(Action::SetRepos { repos: vec![app()] }.sent_by(Origin::System));
+        let dirs = crate::repos::RepoDirs { worktrees: Some("/w".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs }.sent_by(Origin::System));
+        for enter in [Action::Sneak { targets: vec![target] }, Action::WorktreeEdit { repo: "/code/app".into() }] {
             m.update(enter.sent_by(Origin::User));
             let was = (m.sneak.is_some(), m.mark_input.is_some());
             assert!(was.0 || was.1);

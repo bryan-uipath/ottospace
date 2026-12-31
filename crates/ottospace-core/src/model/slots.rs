@@ -798,7 +798,6 @@ impl Model {
     fn slot_emptied(&mut self, id: PaneId) {
         if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id && matches!(p.kind, Kind::Slot { .. })) {
             pane.kind = Kind::Empty;
-            self.marks.forget_pane(id);
         }
     }
 

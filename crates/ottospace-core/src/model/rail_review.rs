@@ -383,7 +383,6 @@ impl Model {
         reading.pane = Some(Pane { id: RAIL, kind, cwd: None, fit: None, owned: false });
         (reading.open, reading.function) = (Some(open), None);
         // A comment being written on the file before ends with it.
-        self.marks.forget_pane(RAIL);
         self.mark_input.take_if(|input| matches!(input, MarkInput::Comment { pane: RAIL, .. }));
     }
 

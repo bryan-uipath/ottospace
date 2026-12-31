@@ -364,8 +364,6 @@ pub enum Moved {
     Cancelled,
     /// A done task taken off the list (its row's Clear).
     Cleared,
-    /// Not a task's: a mark was taken off. The Marks section offers it back.
-    MarkRemoved,
 }
 
 impl Moved {
@@ -376,7 +374,6 @@ impl Moved {
             Moved::Dismissed => "Dismissed",
             Moved::Cancelled => "Cancelled",
             Moved::Cleared => "Cleared",
-            Moved::MarkRemoved => "Mark removed",
         }
     }
 }
@@ -835,6 +832,7 @@ impl Task {
 pub enum RefKind {
     Tab,
     Pane,
+    /// A named way back to a pane or tab: no more, but a task filed with one still reads.
     Mark,
     /// An installed app that was not running.
     App,
@@ -1852,6 +1850,15 @@ pub(crate) mod stricter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A task filed when Marks were there may point at one: its file still reads, the reference kept.
+    #[test]
+    fn a_task_that_points_at_a_mark_still_reads() {
+        let text = r#"{"id": 1, "title": "tidy", "state": "triaged", "priority": 3, "refs": [{"kind": "mark", "name": "notes", "id": 2}]}"#;
+        let task: Task = serde_json::from_str(text).unwrap();
+        assert_eq!((task.refs[0].kind, task.refs[0].name.as_str()), (RefKind::Mark, "notes"));
+        assert_eq!(serde_json::to_value(&task).unwrap()["refs"][0]["kind"], "mark");
+    }
 
     #[test]
     fn a_member_is_by_id_alone_and_one_with_no_task_is_a_task_as_any() {

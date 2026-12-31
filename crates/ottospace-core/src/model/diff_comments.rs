@@ -1064,7 +1064,7 @@ impl Model {
     /// ⌘↵ in a comment's field: kept, and sent alone if it is the agent's.
     pub(super) fn comment_now(&mut self, effects: &mut Vec<Effect>) {
         let Some(typed) = self.comment_field().and_then(|pane| self.typed_comment(pane)) else { return };
-        let said = self.mark_input.as_ref().and_then(|input| input.text()).is_some_and(|t| !t.text().trim().is_empty());
+        let said = self.mark_input.as_ref().is_some_and(|input| !input.text().text().trim().is_empty());
         self.mark_submit(effects);
         // No words: what its thread kept before still waits.
         if said {

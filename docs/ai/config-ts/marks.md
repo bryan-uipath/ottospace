@@ -1,6 +1,6 @@
 # Marks: the API it would need, and taking it out
 
-2026-12-30. A design note: nothing here is built. Today's Marks: [marks.md](../marks.md).
+2026-12-30. A design note: Marks is taken out, the API is not built. What Marks was: [marks.md](../marks.md).
 
 Bryan: "i think `marks` would be a good customization too, shouldn't need to be baked in - would be interesting to see what api changes
 we'd need to 'un-bake' it". Then, on the first version of this note: "i haven't used marks much - it's more of an exercise. I'd actually
@@ -19,7 +19,7 @@ This sets aside the task's "nothing in Rust is removed until the new version is 
 
 *Exists*: on `main`. *#1964*: `section`, open as a draft. *Planned*: in [plan.md](plan.md) or a filed task. *New*: nowhere yet.
 
-| Marks today | The call | State | A second use |
+| Marks did | The call | State | A second use |
 |---|---|---|---|
 | Mark Pane, Mark Tab in the palette | `command` | Exists | yes |
 | Keeps names, letters, order | `store` | Exists; see "If it comes back" | yes |

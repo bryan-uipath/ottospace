@@ -2170,7 +2170,7 @@ mod tests {
             m.update(open(row.clone(), false));
             assert!(m.row_menu().is_some(), "{row:?}: no menu");
             m.update(Action::RowMenuChoose { index: Some(0) });
-            assert!(m.mark_input.as_ref().and_then(MarkInput::text).is_some(), "{row:?}: no name typed");
+            assert!(m.mark_input.is_some(), "{row:?}: no name typed");
             m.update(Action::MarkCancel);
             m.update(Action::OpenCompose { text: String::new() });
             assert_eq!(m.compose_line().map(String::as_str), Some("half"), "{row:?}: line kept");

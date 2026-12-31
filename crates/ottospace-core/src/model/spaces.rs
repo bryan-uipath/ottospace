@@ -1001,7 +1001,6 @@ impl Model {
             self.tabs.remove(at);
             self.active -= usize::from(at < self.active);
             self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|tab| *tab != id));
-            self.marks.forget_tab(id);
         }
         // Home alone: tab ids start again, as with the last tab closed.
         if self.tabs.len() == 1 {

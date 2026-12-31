@@ -642,10 +642,6 @@ impl Model {
             Action::Close { pane } => closing(pane.or(self.focused).and_then(of_pane)),
             Action::MovePane { pane, tab } => closing(Some(*tab)) || closing(pane.or(self.focused).and_then(of_pane)),
             Action::DropPane { source, target, .. } => closing(of_pane(*source)) || closing(of_pane(*target)),
-            Action::MarkGo { mark, .. } => {
-                let Some(mark) = self.marks.find(mark).and_then(|id| self.marks.get(id)) else { return false };
-                closing(self.mark_pane(mark).and_then(of_pane).or_else(|| self.mark_tab(mark)))
-            }
             _ => false,
         }
     }
@@ -920,13 +916,7 @@ mod tests {
             m.update(Action::WorkbookEdit { workbook: 1 });
             let before = format!("{m:?}");
             // A client's key in the name being typed, its ↵ and its Esc, are refused as well.
-            let typed = [
-                Action::FieldEdit { edit: Edit::Insert("x".into()) },
-                Action::MarkSubmit,
-                Action::MarkBackspace,
-                Action::MarkCancel,
-                Action::MarkPrefix,
-            ];
+            let typed = [Action::FieldEdit { edit: Edit::Insert("x".into()) }, Action::MarkSubmit, Action::MarkCancel];
             for action in typed {
                 assert_eq!(m.refusal(&action, origin), Some(USERS_ALONE), "{action:?}");
             }

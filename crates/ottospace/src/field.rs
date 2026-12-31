@@ -243,14 +243,13 @@ impl Workspace {
         }
     }
 
-    /// True if a mark's name is being typed and `position` is in its field: a click there
+    /// True if a name is being typed and `position` is in its field: a click there
     /// places the cursor, and does not end the typing.
     pub fn in_mark_name(&self, position: gpui::Point<Pixels>) -> bool {
         let renaming = self.model.field().is_some_and(|(of, _)| {
             matches!(
                 of,
-                "mark"
-                    | "workbook"
+                "workbook"
                     | "tab"
                     | "task"
                     | "worktree"
@@ -369,8 +368,8 @@ impl Workspace {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     this.drawn_of(of).borrow_mut().pointer_y = event.position.y;
                     this.field_press(event.position.x, event.click_count, event.modifiers.shift, window, cx);
-                    // A mark's name sits in its row: the row's click would go to the mark, and
-                    // the section's take the keyboard back. Either ends the rename.
+                    // A name sits in its row: the row's click would open it, and the section's
+                    // take the keyboard back. Either ends the rename.
                     if this.in_mark_name(event.position) {
                         cx.stop_propagation();
                     }

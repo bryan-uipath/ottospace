@@ -352,5 +352,5 @@ An agent Taloplex started for a task is known by its pass, which `ottospace ctl`
 write it in a command. With no pass, name what you mean (`workspace` a `pane`, `task_brief` an `id`:
 `$OTTOSPACE_PANE`, `$OTTOSPACE_TASK`), and app panes and your own task's tools are refused.
 
-`ottospace skill --socket` prints every request, also those with no tool (`split`, `type`, marks, the
+`ottospace skill --socket` prints every request, also those with no tool (`split`, `type`, the
 layout), its own rules, and what the state's fields mean. Read it before you send one.

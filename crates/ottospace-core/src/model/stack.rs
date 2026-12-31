@@ -501,7 +501,6 @@ impl Model {
             let mut view = Viewer::diff(&full, opener, Some(of(file)));
             view.record = list.map(|_| file.seen.clone());
             self.viewers.insert(id, view);
-            self.marks.forget_pane(id);
             if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                 pane.kind = Kind::File { path: full };
             }

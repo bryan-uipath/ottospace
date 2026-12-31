@@ -209,7 +209,6 @@ impl Model {
                     talk.keys = keys;
                 }
             }
-            let kept_id = self.tabs[kept].id;
             let shown = leaves(self, kept);
             let focused = if kept == self.active { self.focused } else { self.tabs[kept].focused };
             let target = focused.filter(|id| shown.contains(id)).or(shown.first().copied());
@@ -231,7 +230,6 @@ impl Model {
                 self.tabs.remove(at);
                 self.active -= usize::from(at < self.active);
                 self.unlinked.iter_mut().for_each(|(_, tabs, _)| tabs.retain(|tab| *tab != id));
-                self.marks.retarget_tab(id, kept_id);
                 folded = true;
             }
         }
