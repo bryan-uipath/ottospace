@@ -9,7 +9,7 @@ use super::web::Page;
 use super::{Confirm, Effect, Kind, Model, PaneId};
 use crate::applets::{App, BUILDER, MAX_APPS, Make, Spot, Start};
 use crate::edit::Field;
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 
 /// Why a client changes no app: a comment is the user's.
 pub const USERS_ALONE: &str = "only the user changes an app in Design";
@@ -335,7 +335,7 @@ impl Model {
         let Some(app) = app.filter(|_| self.applets.on) else { return };
         // The box that asked for it is done.
         if self.applet_asks(&make) {
-            (self.compose, self.mark_input) = (None, None);
+            (self.compose, self.inline_input) = (None, None);
             self.compose_reset();
         }
         let page = Page::App { id: app.id.clone() };
@@ -349,8 +349,8 @@ impl Model {
         self.applet_forget(&app.id, effects);
         listed.push(app);
         self.applets.set(true, listed);
-        let typing = match &self.mark_input {
-            Some(MarkInput::Design { text, .. }) => !text.text().is_empty(),
+        let typing = match &self.inline_input {
+            Some(InlineInput::Design { text, .. }) => !text.text().is_empty(),
             input => input.is_some() || self.compose_modal(),
         };
         if typing || self.design.as_ref().is_some_and(|design| !design.rests() || !design.typed.is_empty()) {
@@ -489,9 +489,9 @@ impl Model {
     /// The keyboard in Design's line, with what was typed there before.
     fn design_type(&mut self, effects: &mut Vec<Effect>) {
         let Some((pane, typed)) = self.design.as_ref().map(|d| (d.pane, d.typed.clone())) else { return };
-        if self.mark_input_may_start() {
+        if self.inline_may_start() {
             self.focus(pane, effects);
-            self.mark_input = Some(MarkInput::Design { pane, text: Field::new(&typed, MAX_WORDS) });
+            self.inline_input = Some(InlineInput::Design { pane, text: Field::new(&typed, MAX_WORDS) });
         }
     }
 
@@ -533,25 +533,25 @@ impl Model {
 
     /// The keyboard leaves Design's line: its words are kept there.
     pub(crate) fn design_untype(&mut self) {
-        if let (Some(MarkInput::Design { text, .. }), Some(design)) = (&self.mark_input, &mut self.design) {
+        if let (Some(InlineInput::Design { text, .. }), Some(design)) = (&self.inline_input, &mut self.design) {
             design.typed = text.text().to_string();
         }
     }
 
     /// Esc in Design's line: out, the draft kept; once Keep or Discard is done, if one is on its way to disk.
     pub(crate) fn design_escape(&mut self, effects: &mut Vec<Effect>) {
-        if !matches!(self.mark_input, Some(MarkInput::Design { .. })) {
+        if !matches!(self.inline_input, Some(InlineInput::Design { .. })) {
             return;
         }
         match &mut self.design {
-            Some(design) if design.closing => (design.leaving, self.mark_input) = (true, None),
+            Some(design) if design.closing => (design.leaving, self.inline_input) = (true, None),
             _ => self.design_close(effects),
         }
     }
 
     /// ↵: the comment goes to the builder, or waits its turn. The line is empty for the next.
     pub(crate) fn design_submit(&mut self, effects: &mut Vec<Effect>) {
-        let Some(MarkInput::Design { text, .. }) = &mut self.mark_input else { return };
+        let Some(InlineInput::Design { text, .. }) = &mut self.inline_input else { return };
         let words = text.text().trim().to_string();
         let Some(design) = self.design.as_mut().filter(|d| d.waiting.len() < MAX_WAITING && !d.closing) else { return };
         if words.is_empty() {
@@ -568,8 +568,8 @@ impl Model {
 
     /// Design ends: the draft waits on disk, the pane shows the kept version.
     pub(crate) fn design_close(&mut self, effects: &mut Vec<Effect>) {
-        if matches!(self.mark_input, Some(MarkInput::Design { .. })) {
-            self.mark_input = None;
+        if matches!(self.inline_input, Some(InlineInput::Design { .. })) {
+            self.inline_input = None;
         }
         if let Some(design) = self.design.take() {
             if self.comment.take_if(|comment| comment.design == Some(design.id)).is_some() {
@@ -727,7 +727,7 @@ mod tests {
     /// Out by Esc in its line.
     fn leave(m: &mut Model, pane: PaneId) -> Vec<DesignJob> {
         act(m, pane, DesignAct::Type);
-        jobs(m.update(Action::MarkCancel))
+        jobs(m.update(Action::InlineCancel))
     }
 
     fn news(m: &mut Model, news: DesignNews) -> Vec<DesignJob> {
@@ -737,7 +737,7 @@ mod tests {
 
     fn say(m: &mut Model, words: &str) -> Vec<DesignJob> {
         m.update(Action::FieldEdit { edit: Edit::Insert(words.into()) });
-        jobs(m.update(Action::MarkSubmit))
+        jobs(m.update(Action::InlineSubmit))
     }
 
     fn ask(words: &str) -> DesignJob {
@@ -881,7 +881,7 @@ mod tests {
         assert!(m.compose_applet, "not there: to be put right");
         let made = App { id: "wheel".into(), name: "Wheel".into(), why: None, about: Default::default() };
         m.update(Action::AppletMade { app: Some(made), make: start.into() }.sent_by(Origin::System));
-        assert!(m.compose.is_none() && matches!(m.mark_input, Some(MarkInput::Design { .. })));
+        assert!(m.compose.is_none() && matches!(m.inline_input, Some(InlineInput::Design { .. })));
         assert_eq!(m.design.as_ref().map(|d| d.app.as_str()), Some("wheel"));
         // From Home: its workspace is the one on show.
         assert!(m.design.as_ref().is_some_and(|design| m.shown_panes().contains(&design.pane)));
@@ -920,11 +920,11 @@ mod tests {
             assert!(m.composing(), "the line has the keyboard again");
             m.compose_name.clone()
         };
-        assert_eq!(name(&mut m, "Tea", Action::MarkCancel), "");
-        assert_eq!(name(&mut m, "Tea", Action::MarkLeave), "Tea");
-        assert_eq!(name(&mut m, " time", Action::MarkSubmit), "Tea time");
+        assert_eq!(name(&mut m, "Tea", Action::InlineCancel), "");
+        assert_eq!(name(&mut m, "Tea", Action::InlineLeave), "Tea");
+        assert_eq!(name(&mut m, " time", Action::InlineSubmit), "Tea time");
         m.update(Action::ComposePicker { mark: Some(NAME) }.sent_by(Origin::Socket));
-        assert!(m.mark_input.is_none(), "the user's alone");
+        assert!(m.inline_input.is_none(), "the user's alone");
 
         m.update(Action::ComposePick { mark: '>', name: Some("canvas".into()) });
         m.update(Action::ComposePick { mark: '@', name: Some("claude-opus-5-5".into()) });
@@ -1041,9 +1041,9 @@ mod tests {
         let (mut m, _) = designing(0);
         m.update(Action::AppletNew);
         m.update(Action::ComposePicker { mark: Some(crate::model::pickers::NAME) });
-        m.update(Action::MarkLeave);
+        m.update(Action::InlineLeave);
         m.update(Action::ComposeAside);
-        assert!(m.mark_input.is_none() && !m.compose_applet);
+        assert!(m.inline_input.is_none() && !m.compose_applet);
         let app = |n: usize| App { id: format!("a{n}"), name: format!("a{n}"), why: None, about: Default::default() };
         m.update(Action::SetApplets { on: true, listed: (0..MAX_APPS).map(app).collect() }.sent_by(Origin::System));
         let bring = m.update(Action::AppletBring { path: "/made/up/wheel.html".into() });
@@ -1178,7 +1178,7 @@ mod tests {
     fn the_one_comment_mode_on_an_app_opens_its_design_about_the_part_and_files_no_task() {
         let (mut m, pane) = designing(1);
         let about = |m: &Model| m.design.as_ref().and_then(|d| d.spot.as_ref()).map(|s| s.path.clone());
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         assert!(m.design.is_none());
         let taken = comment_at(&mut m, pane, [200., 170.]);
         assert_eq!(jobs(taken), [DesignJob::Open { app: "wheel".into(), pane, model: "sonnet".into() }]);
@@ -1202,14 +1202,14 @@ mod tests {
     #[test]
     fn a_comment_begun_in_an_open_box_or_on_another_apps_window_stays_a_tasks() {
         let (mut m, pane) = designing(0);
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         m.update(Action::OpenCompose { text: "fix ".into() });
         comment_at(&mut m, pane, [200., 170.]);
         assert!(m.design.is_none() && m.capture.as_ref().is_some_and(|bar| bar.materials.len() == 1));
         // Another app's tree that calls a part "pane N"; a box past the pane's edge; what lies over it; the flag off.
         for case in 0..4 {
             let (mut m, pane) = designing(0);
-            m.update(Action::MarkCancel);
+            m.update(Action::InlineCancel);
             let word = "k3f9a2c41b7d".to_string();
             m.update(Action::CommentStart { draft: "d1".into(), word, images: true, chat: false });
             point_at(&mut m, pane, [200., 170.]);
@@ -1227,7 +1227,7 @@ mod tests {
     #[test]
     fn a_full_task_draft_says_so_at_a_take() {
         let (mut m, pane) = designing(0);
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         m.update(Action::OpenCompose { text: String::new() });
         let full = crate::capture::MAX_MATERIALS;
         for n in 1..=full + 1 {
@@ -1240,11 +1240,11 @@ mod tests {
     #[test]
     fn a_click_on_the_line_takes_the_keyboard_from_a_live_app_so_esc_leaves() {
         let (mut m, pane) = designing(0);
-        m.mark_input = None;
+        m.inline_input = None;
         m.live = Some(pane + 1);
         act(&mut m, pane, DesignAct::Type);
         assert_eq!(m.field().map(|(of, _)| of), Some("design"));
-        assert_eq!(jobs(m.update(Action::MarkCancel)), [DesignJob::Close]);
+        assert_eq!(jobs(m.update(Action::InlineCancel)), [DesignJob::Close]);
     }
 
     #[test]
@@ -1265,7 +1265,7 @@ mod tests {
     #[test]
     fn a_page_that_calls_itself_another_pane_is_still_its_own() {
         let (mut m, pane) = designing(0);
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         let word = "k3f9a2c41b7d".to_string();
         m.update(Action::CommentStart { draft: "d1".into(), word, images: true, chat: false });
         point_at(&mut m, pane, [200., 170.]);
@@ -1337,7 +1337,7 @@ mod tests {
         act(&mut m, pane, DesignAct::Before);
         assert_eq!(act(&mut m, pane, DesignAct::Keep), [DesignJob::Show { kept: false }, DesignJob::Keep]);
         // Left before it is kept: it ends after, so the pane shows what was kept.
-        assert_eq!(jobs(m.update(Action::MarkCancel)), []);
+        assert_eq!(jobs(m.update(Action::InlineCancel)), []);
         assert!(m.design.is_some() && m.field().is_none());
         assert_eq!(news(&mut m, DesignNews::Kept), [DesignJob::Close]);
 
@@ -1355,7 +1355,7 @@ mod tests {
         act(&mut m, pane, DesignAct::Type);
         assert!(m.field_hidden(), "never in the state");
         m.update(Action::FieldEdit { edit: Edit::Insert("bigger".into()) });
-        assert!(matches!(jobs(m.update(Action::MarkSubmit))[..], [DesignJob::Ask { .. }]));
+        assert!(matches!(jobs(m.update(Action::InlineSubmit))[..], [DesignJob::Ask { .. }]));
     }
 
     #[test]
@@ -1366,7 +1366,7 @@ mod tests {
         assert!(m.field().is_none() && m.design.is_some(), "a click in the app leaves Design on");
         act(&mut m, pane, DesignAct::Type);
         assert_eq!(m.field().map(|(_, field)| field.text()), Some("half a"));
-        assert_eq!(jobs(m.update(Action::MarkCancel)), [DesignJob::Close]);
+        assert_eq!(jobs(m.update(Action::InlineCancel)), [DesignJob::Close]);
         assert!(m.design.is_none() && m.field().is_none());
 
         enter(&mut m, pane);
@@ -1387,7 +1387,8 @@ mod tests {
         let said = Action::DesignSaid { id: 1, news: DesignNews::Kept };
         assert_eq!(m.refusal(&keep, Origin::Socket), Some(USERS_ALONE));
         assert_eq!(m.refusal(&said, Origin::Socket), Some(SHELLS_ALONE));
-        for typed in [Action::FieldEdit { edit: Edit::Insert("x".into()) }, Action::MarkSubmit, Action::MarkCancel] {
+        for typed in [Action::FieldEdit { edit: Edit::Insert("x".into()) }, Action::InlineSubmit, Action::InlineCancel]
+        {
             assert_eq!(m.refusal(&typed, Origin::Socket), Some(USERS_ALONE), "{typed:?}");
         }
         assert_eq!((keep.feature(), said.feature()), (Some(Feature::Apps), None));

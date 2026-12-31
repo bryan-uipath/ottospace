@@ -222,7 +222,7 @@ impl Workspace {
                     .collect(),
                 picks: picks.collect(),
                 flips: m.compose_where().is_some(),
-                naming: matches!(m.mark_input, Some(ottospace_core::marks::MarkInput::Name { .. })),
+                naming: matches!(m.inline_input, Some(ottospace_core::inline_input::InlineInput::Name { .. })),
                 chips: chips.collect(),
                 caps: if m.compose_hint().is_some() { m.tag_keys().collect() } else { Vec::new() },
                 goes,

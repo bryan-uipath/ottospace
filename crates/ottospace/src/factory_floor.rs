@@ -19,7 +19,7 @@ use ottospace_core::factories::{Factory, Kind, Role, Station};
 use ottospace_core::factory_city::{Belt, Canvas, FLAT, Plan, Site, Step};
 use ottospace_core::factory_log::{Entry, How, Packet, PacketId, Run};
 use ottospace_core::factory_work::{Demo, Held, Rides, Tone, Work};
-use ottospace_core::marks::MarkInput;
+use ottospace_core::inline_input::InlineInput;
 use ottospace_core::model::factory_run::Power;
 use ottospace_core::motion::Anim;
 use ottospace_core::palette::dim;
@@ -992,7 +992,7 @@ impl Workspace {
             .overflow_y_scroll()
             .children(rows);
         let list = self.bars.area(&format!("factory-queue:{id}:{}", station.id), list, theme::RAISED);
-        let typed = matches!(&self.model.mark_input, Some(MarkInput::Packet { pane, .. }) if *pane == id);
+        let typed = matches!(&self.model.inline_input, Some(InlineInput::Packet { pane, .. }) if *pane == id);
         let write = match typed {
             true => {
                 let line =

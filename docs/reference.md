@@ -27,6 +27,7 @@ terminals do not keep running. What is designed but not built: the
 | Scrollbars on every list that scrolls, the key reference and a terminal's scrollback: drag the thumb, click the track to page (in a terminal a click beside the thumb is the terminal's). They follow the system's "Show scroll bars" setting. A list's edge fades where more lies beyond it; tabs past the second row's width scroll across | Works today |
 | Visual mode: select terminal text with vi keys | Works today |
 | Tasks inbox, by state: Needs you, Running, Sleeping (its agent's turn is over and it wakes itself, by its own timer, 5 minutes on or more: soonest first, its fact `wakes in 12m`; a shorter sleep stays under Running, saying so; not counted as working or needing you; its conversation ends with the same, why, and **Wake now**; a wake 2 minutes late puts it under Needs you. Claude Code's one-off timers: a repeating schedule or a remote worker's agent is not read), Later (what waits, soonest back first: snoozed ones, their fact when they are back, `back in 52m`, or `when it needs you` for one snoozed in its header; then captured or on hold), Done (last, folded). Headings fold (click, or ↵ or space in list mode). Each row is one line: its badge with the state dot (where it works, in place of letters: its open pull request's icon in its state's colour, a routine's clock for a routine's run, a branch for a worktree of its own, else a folder), its title (its priority before it unless `P3`, the default: `P1` red, `P4` and lower dimmed with their title) and one fact at the right: its checkout's open pull request (`#128` and its sign; a click opens it), else how long it has run, waited or been done (none under Needs you: the dot says it), a task on a paired machine with that machine's name before it; while its session works, a muted line under says what it does now (while its native conversation runs no call, a verb such as `Pondering…`, the same as the drawer's; its turn over while a background task it started runs, `waiting on a background task`, and its conversation ends with `Waiting · ` that task's words and how long it has run), a soft light sweeping across it while the task runs (never under Needs you; still under Reduce Motion). A click opens its conversation; hover it for its card (priority, state, what it does now and its model, the machine it runs on once one is paired, tags and counts of paths, skills, references and captures, filed, started, agent time, workspace, tokens by model, context) and for Snooze (a menu: 1 hour, 3 hours, tomorrow 09:00) and Done (dismiss; Cancel on a task never started) buttons; a done task's row has Clear alone (off the list, as `x`; only yours: a socket client's click is refused), and a task done 7 days clears by itself unless its space is open or it is in the drawer; hold is `h` in list mode. After one of those by mouse, a line at the top offers Undo for 6 seconds. A right click on a row: Rename (typed in the row: ↵ keeps it, Esc does not, empty gives the title back), Set project… (once there is a project: its menu lists them, its own checked, `no project` first) and its priority (`P1` to `P5`, and its own past them, checked; the inbox sorts by it); your name wins over the title and the summarizer's (`task_names`), and its conversation's header shows it over the prompt. Kept in `~/.ottospace/tasks` | Works today |
+| Tasks by machine: Machine beside State \| Project, once a machine is paired (`workers` flag). A foldable group a machine, as a project's: this Mac first, then each paired machine in Machines' order, then those of a removed one | Works today |
 | Tasks by project: State \| Project in the section's header, kept in `tasks_view` in the settings. One foldable group a `#project` (a task of none: its listed repository's name), named without `#`, one whatever the case of the letters, by name, with a bar of its tasks' states (hover for the numbers), its open tasks under a caption a state (`Running · 2`: needs you, running, sleeping, later), then a folded "Done · n"; the tasks of neither last. Under the list: `Today  n done · n running · agent time` | Works today |
 | A task's progress, kept in its file: when its agent started and when it was done, time at work (activity until a quiet gap of two minutes), and tokens by model (input, output, cached; a sub-agent's apart), summed from its sessions, so they outlive the session files. Tokens only: no prices | Works today |
 | "Pop next" (⌘J): the conversation of the next task that needs you; the tab on show stays | Works today |
@@ -447,8 +448,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    output, cached; a sub-agent's apart), summed over its sessions. They stay when the session
    files go. Hover the task, or its badge, for its card: priority, state, what it does now and
    its model, tags and counts, Filed, Started, Agent time, Workspace (tabs · panes), the tokens and how full its context is. The
-   Tasks section groups by state (Needs you, Running, Later, Done) or by project (State |
-   Project in its header), and says under the list what was done today, what runs, and how
+   Tasks section groups by state (Needs you, Running, Later, Done) by project or, once a machine is
+   paired, by machine (State | Project | Machine in its header), and says under the list what was done today, what runs, and how
    long agents worked today. While a task needs you, the left rail's Tasks icon has an amber dot
    at its corner, as a badge's, whichever section is open or with the sidebar collapsed. A task waiting on cards has a line for each under its row: a
    question (`? <the question on show>` and `2 of 3`), a permission (`⚠ Wants to run: <its
@@ -478,7 +479,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    done; Send now over them sends them all as one message (as many as fit 5 images; the rest stay
    queued), and so does ⌘↵, with what the composer holds last (if all fit one message, else that
    goes alone); a question it asks
-   comes first, and after your Stop they wait for your ↵. ⌘↵ sends now, into the turn (in a session no
+   comes first, and after your Stop or a restart they wait for your ↵ on an empty box, which also
+   resumes an agent that has ended. ⌘↵ sends now, into the turn (in a session no
    task owns ↵ does too: it keeps no queue). They are kept
    with the task over a restart. ⌘V with an image on the clipboard (a screenshot copied) attaches
    it to the message being written, here or in the new-task box: a chip with its thumbnail and ×;
@@ -1038,7 +1040,8 @@ before/after or a diagram.
   `screenshot`, `demo` or `html`, at most 16 MB; no `snippet`). It is sent here and kept as below, its status
   `unknown`. An `html` page opens sealed: its scripts run, but it reaches no network and no other file, and its links
   open nothing, so it must be self-contained. With this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
-  none: update it first.
+  none: update it first. A picture it attached and names in a reply (`![the menu](out/menu.png)`) is drawn there, from
+  the copy here; one it did not attach stays as its words, though this Mac has a file of that path.
 - **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
   shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
   file change nothing. A task keeps its 16 newest.
@@ -2116,6 +2119,8 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `agent_models` | The models the `@agent` dropdown offers after each runner, in place of the list its CLI gives (else the built-in one): ids as the runner's CLI takes them. `claude` and `codex` are each a list; a runner left out keeps its own, an empty list offers the runner alone. An id that does not start with the runner's name gets it in the tag: `gpt-6-astra` is `@codex-gpt-6-astra`, `opus` is `@claude-opus`. An entry that is not a name (letters and digits, with `.`, `-` or `_` between them one at a time; at most 64) is left out and named in the status bar | `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`; `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` |
 | `agent_commands` | What your login shell runs in place of a runner's program, its arguments after it: `{"claude": "ja claude"}`. Shell text, so an alias or a `VAR=value` before the program works; in the terminal view and the native one, for a new session and one gone on with. One line each; `claude` and `codex` only. Never in the socket's state, but put no secret in it (a shell error may name it): let a command fetch one, as `ja` does. Only this file sets it: no socket request does | each runner's program |
 | `account_switch` | What picks the account a runner's agent starts on, if you have more than one: shell text put before its command (`agent_commands`' or the program) at every start, `{"claude": "ja"}` runs `ja claude`. With it, a turn your account's usage limit refused offers Try another account: the same chat in a new process, the switch run again. One line each; `claude` and `codex` only. Withheld from clients as `agent_commands` is. Only this file sets it | none: one account |
+| `usage_commands` | What says how much usage a runner's account has left, for a routine that picks its model: shell text that prints `{"left": 72}` (percent), `{"claude": "ja-usage --json"}`. Needed where the CLI cannot say, e.g. an account by token, or where `account_switch` picks one of several. One line each; `claude` and `codex` only. Withheld from clients as `agent_commands` is. Only this file sets it | none: the runner's CLI is asked, with no turn |
+| `model_cutoff` | Percent of usage left under which a routine that picks its model passes one over, for its `model_low`; its own `model_cutoff:` wins | `15` |
 | `default_agent` | The agent a task with no `@agent` starts: a runner (`claude`, `codex`), a runner and a model (`claude-opus-5-5`, `codex-gpt-6-astra`), or a saved agent (`bob`: its file's runner, model and instructions; with no such file, or one that names no runner, nothing starts and the conversation says why). Shown on the new-task box's agent picker from the start; ⌥↵ in that picker's list sets it (a saved agent once its file names a runner). A bare runner (`@claude`) takes its model when it is that runner's | `claude` |
 | `default_effort` | The worker's effort level (`low`, `medium`, `high`, `xhigh`, `max`; small letters): a task on the `default_agent`'s runner with no `@agent@level`, picked level or saved agent's `effort:` starts at it. Shown beside the worker's model in Agents. Passed only where its model takes it; none: the CLI's own | none |
 | `agent_colors` | Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged): `{"worker": "teal", "@bob": "pink"}`. A colour is `red`, `indigo`, `orange`, `pink`, `lime`, `purple`, `tan` or `teal`. Written when you pick one in its row's ⋯. At most 256 | each agent the first colour no other has |
@@ -2138,7 +2143,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `workbook_scrollback_lines` | How many of a terminal's last lines the [restored layout](#restoring-the-layout) keeps, shown again above its prompt when it opens. At most `2000`. `0`: none is kept | `500` |
 | `restore_layout` | [Restore the layout](#restoring-the-layout) at start and keep it in `layout.json`. `false`: every start is empty | `true` |
 | `restore_apps` | At a restore, start an app a pane names that is not running. `false`: its pane waits and offers `Open <App>` | `false` |
-| `tasks_view` | How the Tasks section groups: `state` or `project`. Written when you pick one in the section's header | `state` |
+| `tasks_view` | How the Tasks section groups: `state`, `project` or `machine`. Written when you pick one in the section's header | `state` |
 | `awake` | Stay awake: `auto` (while an agent works or a run is due within 12 hours, on the adapter) or `off`. A timed On is not kept | `auto` |
 | `awake_unlocked` | Stay awake keeps the display on and the screen from locking while it holds; `false`: only sleep is stopped, the screen free to lock | `false` |
 | `call_mode` | [Call mode](#status-bar): `auto` (what agents run gives way while another app uses a microphone) or `off`. An On is not kept | `auto` |
@@ -2444,11 +2449,30 @@ open one; a client's + opens nothing.
 Its ▶ runs it now: a task named for the routine, in the routines folder, its agent asked what
 Taloplex says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
 Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` tag), else
-`model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
+its `model` where an `@agent` tag can name it, one picked of several (below) (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
 runs Claude's default model, and an ottobot alias (`investigate`) the default agent. With neither,
 the worker: `default_agent` as it is at the run, one place to change them all. A saved
 agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (`claude/opus`: `--model opus`).
+
+
+A routine may name several models and have one picked at each run:
+
+```yaml
+model: [claude/claude-opus-5-6@high, codex/gpt-6.3-astra@high]
+model_pick: most_left                 # the default; or random, first
+model_low: claude/claude-sonnet-5-6   # when each of them is under the cutoff
+model_cutoff: 20                      # percent left; default: the setting's, 15
+```
+
+`most_left` takes the one whose account has the most left in its fullest window (5 hours or week), the
+first of equals; `random` any with room, `first` the first with room. Under the cutoff on all of them:
+`model_low` (one, or a list: its most left), else the most left all the same. One `model` with a
+`model_low` steps down alone. Usage not known counts as room, behind any known. It is read before a
+scheduled run (which waits for it up to 40 seconds), again after 10 minutes or as a window starts again, and while the section is open, where ▶ goes by the last reading. Picked once a run, never mid-run; the run's first message says which and why
+(`codex/gpt-6.3-astra · effort high: most usage left (claude 12% left, codex 72% left)`), and the row's hover the rule (`agent picked at each run: most usage left; under 20% left, claude/claude-sonnet-5-6`). An `agent:` wins over all of it. Name models by
+their full ids: `claude/opus` runs Claude's default model.
+
 Its effort is the first its model takes of its `effort:` (`high`), its agent's `@high` (`agent:
 claude-opus-5-6@high`) and its model's (`claude/opus@high`; any level its CLI lists, `ultra`), else its
 saved agent's, else `default_effort`. Its row's hover says who runs it and at what (`agent the worker
@@ -3498,7 +3522,7 @@ changed since), and your click opens one beside the conversation.
 
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
 `app_read`, `app_look`, `capture`, `pane_snapshot`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `machines` (with `workers`: this Mac, then each paired worker: its name, OS and arch, state, folders, runners, the tasks running there, CPU, cores, memory (percent, and bytes used of all), free disk, the lease left while disconnected; never an address, a key or its policy), `calendar` (your meetings: times, titles, places, busy/free; never a link, description, attendees or the feed), `settings` (your `settings.json`, without
-`calendar_ics`, `calendar_email`, `agent_commands`, `account_switch`, `web_profiles`, `workers` and `window_layouts`, which it only names) and `guide` (also
+`calendar_ics`, `calendar_email`, `agent_commands`, `account_switch`, `usage_commands`, `web_profiles`, `workers` and `window_layouts`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, asked at the foot of its conversation; Set it writes it, Keep as it is keeps the file;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
 `agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), `task_move` (its task to a paired machine, asked there too), and `task_new` (a follow-up task

@@ -139,6 +139,18 @@ pub struct Evidence {
     pub role: Option<String>,
     /// In bytes: its parts are that many.
     pub size: u64,
+    /// What a reply may call it by. Absent: an older worker.
+    #[serde(default)]
+    pub there: Option<There>,
+}
+
+/// Where a job's file is: its path as the agent gave it (`said`), a whole one with its links resolved (`path`), and
+/// the worktree a relative one is in. With `/`s.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct There {
+    pub said: String,
+    pub path: String,
+    pub root: String,
 }
 
 /// What a job's agent asks of its main (`docs/ai/remote-workers/plan.md` §14). Its texts are untrusted.

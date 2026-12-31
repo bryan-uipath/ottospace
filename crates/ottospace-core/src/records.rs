@@ -1,5 +1,5 @@
 //! A pane and a tab as they are kept on disk (`layout.json`, workbooks), and built again: a record says what to open,
-//! never a window id or a pid, which do not survive a restart. And a name being typed (`MarkInput`).
+//! never a window id or a pid, which do not survive a restart.
 
 use std::collections::BTreeMap;
 
@@ -7,15 +7,8 @@ use crate::viewer::Shows;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{Axis, MIN_SHARE, Node};
-use crate::model::{Effect, Kind, Mode, Model, Owner, Pane, PaneId};
+use crate::model::{Effect, Kind, Model, Owner, Pane, PaneId};
 use crate::tasks::TaskId;
-use crate::workbook::WorkbookId;
-
-/// The longest name a workbook, a tab or a task may be given, in characters.
-pub const MAX_NAME: usize = 40;
-
-/// Why a socket client's request is refused while a name is typed.
-pub const INPUT_ON: &str = "a name is being typed";
 
 /// Keys of a record this build does not know. Kept, so a newer build's file loses nothing here.
 pub type Extra = BTreeMap<String, serde_json::Value>;
@@ -92,128 +85,6 @@ pub struct TabRecord {
     pub stacks: Vec<Vec<u32>>,
     #[serde(flatten)]
     pub extra: Extra,
-}
-
-/// A name, or a line, that has the keyboard.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum MarkInput {
-    /// A workbook's name is being typed, in a text field as any other (in JSON: its text). ↵ keeps it.
-    Workbook { workbook: WorkbookId, text: crate::edit::Field },
-    /// An open tab's name is being typed in the tab itself (`tab`: its id). The user's alone.
-    Tab { tab: u32, text: crate::edit::Field },
-    /// A task's name is being typed in its row (Rename on its menu). The user's alone.
-    Task { task: crate::tasks::TaskId, text: crate::edit::Field },
-    /// A new worktree's branch is being typed in the rows of the repository at `repo`, as a
-    /// workbook's name is. The user's alone.
-    Worktree { repo: String, text: crate::edit::Field },
-    /// A new project's (or area's) name is being typed in the Projects section; or `set`: a key of the
-    /// project at that path, in its row. The user's alone. Its text and path are never in the state, as a
-    /// project's title.
-    Project {
-        area: bool,
-        #[serde(skip)]
-        set: Option<(String, crate::note_front::Key)>,
-        #[serde(skip)]
-        text: crate::edit::Field,
-    },
-    /// A new to-do is being typed in the Projects section. The user's alone; its words are never in the state.
-    Todo {
-        #[serde(skip)]
-        text: crate::edit::Field,
-    },
-    /// A web pane's address is being typed in its header (`model::web`). The user's alone. Its
-    /// text is never in the state: an address may carry a token.
-    Address {
-        pane: PaneId,
-        #[serde(skip)]
-        text: crate::edit::Field,
-    },
-    /// A comment on viewer `pane`'s selection is being typed (`model::diff_comments`), `comment`'s
-    /// if it writes one again. Its words are never in the state.
-    Comment {
-        pane: PaneId,
-        comment: Option<u32>,
-        /// It answers `comment`'s thread.
-        reply: bool,
-        /// Who will see it.
-        to: crate::model::threads::Audience,
-        /// The pull request picked, where that is one's; none: the one its lines are for.
-        #[serde(skip)]
-        pr: Option<u32>,
-        /// Its field is the bigger one (⌃G).
-        tall: bool,
-        #[serde(skip)]
-        text: crate::edit::Field,
-    },
-    /// A change to the app in pane `pane` is being typed in Design's line (`model::design`). The user's
-    /// alone; its words are never in the state.
-    Design {
-        pane: PaneId,
-        #[serde(skip)]
-        text: crate::edit::Field,
-    },
-    /// A work packet for queue `station` is being typed in its card, on the city in `pane` (`factory_log`).
-    /// The user's alone; its words are never in the state.
-    Packet {
-        pane: PaneId,
-        #[serde(skip)]
-        station: String,
-        #[serde(skip)]
-        text: crate::edit::Field,
-    },
-    /// The user's own note for `routine`'s next run is being typed on its board, in viewer `pane`
-    /// (`routine_board`). Theirs alone; its words are never in the state.
-    Board {
-        pane: PaneId,
-        #[serde(skip)]
-        routine: String,
-        #[serde(skip)]
-        text: crate::edit::Field,
-    },
-    /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
-    /// in the state.
-    Name {
-        #[serde(skip)]
-        text: crate::edit::Field,
-    },
-}
-
-impl MarkInput {
-    /// The text being typed.
-    pub fn text(&self) -> &crate::edit::Field {
-        match self {
-            MarkInput::Workbook { text, .. }
-            | MarkInput::Tab { text, .. }
-            | MarkInput::Task { text, .. }
-            | MarkInput::Worktree { text, .. }
-            | MarkInput::Project { text, .. }
-            | MarkInput::Address { text, .. }
-            | MarkInput::Comment { text, .. }
-            | MarkInput::Design { text, .. }
-            | MarkInput::Packet { text, .. }
-            | MarkInput::Board { text, .. }
-            | MarkInput::Todo { text }
-            | MarkInput::Name { text } => text,
-        }
-    }
-
-    pub(crate) fn text_mut(&mut self) -> &mut crate::edit::Field {
-        match self {
-            MarkInput::Workbook { text, .. }
-            | MarkInput::Tab { text, .. }
-            | MarkInput::Task { text, .. }
-            | MarkInput::Worktree { text, .. }
-            | MarkInput::Project { text, .. }
-            | MarkInput::Address { text, .. }
-            | MarkInput::Comment { text, .. }
-            | MarkInput::Design { text, .. }
-            | MarkInput::Packet { text, .. }
-            | MarkInput::Board { text, .. }
-            | MarkInput::Todo { text }
-            | MarkInput::Name { text } => text,
-        }
-    }
 }
 
 /// A pane of a rebuilt tab that could not be given what its record names. It is an
@@ -296,24 +167,6 @@ pub fn without_window(name: &str, running: bool, launch: bool) -> Option<String>
         (true, false) => Some(format!("{name} is running with no window on this Space")),
         (false, false) => Some(format!("{name} is not running")),
     }
-}
-
-/// A name as it is kept: one line, trimmed, at most `MAX_NAME` characters.
-pub(crate) fn clean(name: &str) -> String {
-    let line: String = name.chars().filter(|c| !c.is_control()).collect();
-    line.trim().chars().take(MAX_NAME).collect::<String>().trim_end().to_string()
-}
-
-/// `name` cleaned (`unnamed` if nothing is left), or `name 2`, `name 3`: the first not `taken`.
-pub(crate) fn unique_name(name: &str, unnamed: &str, taken: impl Fn(&str) -> bool) -> String {
-    let name = Some(clean(name)).filter(|name| !name.is_empty()).unwrap_or_else(|| unnamed.into());
-    // The number fits too: a name of `MAX_NAME` characters gives up its last two for " 2".
-    let numbered = (2..).map(|n: u32| {
-        let number = format!(" {n}");
-        let kept: String = name.chars().take(MAX_NAME.saturating_sub(number.len())).collect();
-        format!("{}{number}", kept.trim_end())
-    });
-    std::iter::once(name.clone()).chain(numbered).find(|name| !taken(name)).unwrap_or(name)
 }
 
 /// A title as a record keeps it: one line of at most `most` characters. A window's title may
@@ -460,19 +313,6 @@ fn renumbered(tree: &Node, ids: &[(u32, PaneId)], least: f32) -> Option<Node> {
     })
 }
 
-/// Panes of rebuilt tabs that are still empty.
-#[derive(Debug, Default)]
-pub struct Marks {
-    pub(crate) unfilled: Vec<Unfilled>,
-}
-
-impl Marks {
-    /// The panes of rebuilt tabs that are still empty.
-    pub fn unfilled(&self) -> &[Unfilled] {
-        &self.unfilled
-    }
-}
-
 impl Model {
     pub(crate) fn record(&self, pane: &Pane, cwds: &[(PaneId, String)]) -> PaneRecord {
         // A slot is an app pane's record with a `slot` key: an older build reads a plain app pane.
@@ -557,7 +397,7 @@ impl Model {
             }
             if pane.kind != RecordKind::Empty || pane.web().is_some() {
                 let why = "not opened yet".to_string();
-                self.marks.unfilled.push(Unfilled { pane: id, record: pane.clone(), why });
+                self.unfilled.push(Unfilled { pane: id, record: pane.clone(), why });
             }
         }
         let new_id = |old: u32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
@@ -583,7 +423,7 @@ impl Model {
         // Tabs kept behind too: an app's window is parked there, as a tab's not on show.
         let shown = self.with_stacked(shown);
         let mut hosts = Vec::new();
-        for empty in self.marks.unfilled.clone().into_iter().filter(|empty| shown.contains(&empty.pane)) {
+        for empty in self.unfilled.clone().into_iter().filter(|empty| shown.contains(&empty.pane)) {
             let pane = empty.pane;
             match &empty.record.kind {
                 RecordKind::Terminal => {
@@ -626,7 +466,7 @@ impl Model {
 
     /// The shell could not fill `pane`: it says why.
     pub(crate) fn unfilled(&mut self, pane: PaneId, why: String) {
-        if let Some(empty) = self.marks.unfilled.iter_mut().find(|empty| empty.pane == pane) {
+        if let Some(empty) = self.unfilled.iter_mut().find(|empty| empty.pane == pane) {
             empty.why = why;
         }
     }
@@ -634,68 +474,7 @@ impl Model {
     /// A pane that was filled or closed is no longer waiting.
     pub(crate) fn prune_unfilled(&mut self) {
         let panes = &self.panes;
-        self.marks.unfilled.retain(|empty| panes.iter().any(|p| p.id == empty.pane && p.kind == Kind::Empty));
-    }
-
-    /// A name may take the keyboard from normal and list mode only, as sneak mode does.
-    pub(crate) fn mark_input_may_start(&self) -> bool {
-        matches!(self.mode(), Mode::Normal | Mode::List | Mode::Mark | Mode::Code) && !self.keys
-    }
-
-    /// ↵: keeps the typed name.
-    pub(crate) fn mark_submit(&mut self, effects: &mut Vec<Effect>) {
-        // A comment's words only come back from the editor: the next ↵ keeps them.
-        if self.edits_comment() {
-            return self.editor_done(effects);
-        }
-        match &self.mark_input {
-            Some(MarkInput::Workbook { workbook, text }) => {
-                let (workbook, text) = (*workbook, text.text().to_string());
-                self.workbook_rename(workbook, &text);
-                self.mark_input = None;
-            }
-            Some(MarkInput::Tab { tab, text }) => {
-                let (tab, text) = (*tab, text.text().to_string());
-                self.tab_rename(tab, &text);
-                self.mark_input = None;
-            }
-            Some(MarkInput::Task { task, text }) => {
-                let (task, text) = (*task, text.text().to_string());
-                self.task_rename(task, &text);
-                self.mark_input = None;
-            }
-            Some(MarkInput::Worktree { repo, text }) => {
-                let (repo, branch) = (repo.clone(), text.text().trim().to_string());
-                self.worktree_submit(repo, branch, effects);
-            }
-            Some(MarkInput::Project { set: Some((path, key)), text, .. }) => {
-                let (path, key, typed) = (path.clone(), *key, text.text().to_string());
-                self.project_key_submit(&path, key, &typed, effects);
-            }
-            Some(MarkInput::Project { area, text, .. }) => {
-                let (area, title) = (*area, text.text().to_string());
-                self.project_submit(area, &title, effects);
-            }
-            Some(MarkInput::Todo { text }) => {
-                let typed = text.text().to_string();
-                self.todo_submit(&typed, effects);
-            }
-            Some(MarkInput::Address { pane, text }) => {
-                let (pane, typed) = (*pane, text.text().to_string());
-                self.web_address_submit(pane, &typed, effects);
-            }
-            Some(MarkInput::Comment { pane, comment, reply, to, pr, text, .. }) => {
-                let (pane, comment, reply, to, words) = (*pane, *comment, *reply, (*to, *pr), text.text().to_string());
-                self.comment_keep(pane, comment, reply, to, &words);
-                // A read while it was written: found again.
-                self.comments_anchor_all(effects);
-            }
-            Some(MarkInput::Design { .. }) => self.design_submit(effects),
-            Some(MarkInput::Name { .. }) => self.name_typed(),
-            Some(MarkInput::Packet { .. }) => self.packet_submit(effects),
-            Some(MarkInput::Board { .. }) => self.board_submit(effects),
-            _ => {}
-        }
+        self.unfilled.retain(|empty| panes.iter().any(|p| p.id == empty.pane && p.kind == Kind::Empty));
     }
 }
 

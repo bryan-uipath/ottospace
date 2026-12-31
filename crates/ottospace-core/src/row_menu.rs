@@ -1823,7 +1823,7 @@ mod tests {
     use super::*;
     use crate::Axis::Right;
     use crate::edit::Edit;
-    use crate::marks::MarkInput;
+    use crate::inline_input::InlineInput;
     use crate::model::{Kind, Origin, PickItem};
     use crate::workbook::USERS_ALONE;
 
@@ -1943,13 +1943,13 @@ mod tests {
         m.update(menu_key("enter"));
         assert_eq!((m.row_menu(), m.field().map(|(of, _)| of)), (None, Some("workbook")));
         m.update(Action::FieldEdit { edit: Edit::Insert("dri".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(names(&m), ["dri"]);
         // A click on an item takes it by its place; a place there is not closes the menu.
         let mut m = listed();
         m.update(open(row.clone(), false));
         m.update(Action::RowMenuChoose { index: Some(7) });
-        assert_eq!((m.row_menu(), m.mark_input.is_none()), (None, true));
+        assert_eq!((m.row_menu(), m.inline_input.is_none()), (None, true));
         m.update(open(row, false));
         m.update(Action::RowMenuChoose { index: Some(0) });
         assert_eq!(m.field().map(|(of, _)| of), Some("workbook"));
@@ -1962,7 +1962,7 @@ mod tests {
         for key in ["x", "r", "j", "k", "escape", "space", "a", "backspace"] {
             let mut m = opened();
             m.update(menu_key(key));
-            assert_eq!((m.row_menu(), m.mark_input.is_none()), (None, true), "{key}");
+            assert_eq!((m.row_menu(), m.inline_input.is_none()), (None, true), "{key}");
         }
     }
 
@@ -2002,7 +2002,7 @@ mod tests {
         // Moved: closed, and ↵ after it takes nothing.
         m.update(drawn(DOTS.map(|at| Rect { y: at.y - 30., ..at })));
         m.update(menu_key("enter"));
-        assert_eq!((m.row_menu(), names(&m), m.mark_input.is_none()), (None, vec!["Workspace 2"], true));
+        assert_eq!((m.row_menu(), names(&m), m.inline_input.is_none()), (None, vec!["Workspace 2"], true));
         // Not drawn any more: closed.
         let mut m = opened();
         m.update(drawn(None));
@@ -2035,7 +2035,7 @@ mod tests {
         for action in theirs {
             m.update(action.sent_by(Origin::Socket));
         }
-        assert_eq!((m.row_menu().map(|(menu, _)| menu.selected), m.mark_input.is_none()), (Some(Some(0)), true));
+        assert_eq!((m.row_menu().map(|(menu, _)| menu.selected), m.inline_input.is_none()), (Some(Some(0)), true));
     }
 
     /// Review: a client's `picker` opened over the user's menu, whose keys the menu still took.
@@ -2074,8 +2074,8 @@ mod tests {
         assert_eq!(items(&m), [Item::Rename]);
         // Rename types the name in the item on the top row.
         m.update(Action::RowMenuChoose { index: None });
-        assert!(matches!(m.mark_input, Some(MarkInput::Workbook { workbook: 1, .. })));
-        m.update(Action::MarkCancel);
+        assert!(matches!(m.inline_input, Some(InlineInput::Workbook { workbook: 1, .. })));
+        m.update(Action::InlineCancel);
         // Off the row (a client's × leaves it listed): no menu there.
         m.update(Action::WorkbookNew { uid: UID_2.into() });
         m.update(Action::SpaceHide { index: None }.sent_by(Origin::Socket));
@@ -2094,11 +2094,11 @@ mod tests {
         m.update(open(ListRow::Task(1).into(), true));
         assert_eq!(m.row_menu().map(|(_, items)| items.first().copied()), Some(Some(Item::Rename)));
         m.update(Action::RowMenuChoose { index: None });
-        assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
+        assert!(matches!(m.inline_input, Some(InlineInput::Task { task: 1, .. })));
 
         // Hover cards stay off while the menu or the name field is open.
         assert!(!m.task_hover());
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         assert!(m.task_hover());
         m.update(open(ListRow::Task(1).into(), false));
         assert!(!m.task_hover());
@@ -2254,8 +2254,8 @@ mod tests {
             m.update(open(row.clone(), false));
             assert!(m.row_menu().is_some(), "{row:?}: no menu");
             m.update(Action::RowMenuChoose { index: Some(0) });
-            assert!(m.mark_input.is_some(), "{row:?}: no name typed");
-            m.update(Action::MarkCancel);
+            assert!(m.inline_input.is_some(), "{row:?}: no name typed");
+            m.update(Action::InlineCancel);
             m.update(Action::OpenCompose { text: String::new() });
             assert_eq!(m.compose_line().map(String::as_str), Some("half"), "{row:?}: line kept");
             m.update(Action::CloseCompose);
@@ -2273,8 +2273,8 @@ mod tests {
         assert_eq!(items(&m), [Item::Rename, Item::Close]);
         assert_eq!(m.row_menu_action(Some(1)), Some(Action::CloseTab { index: Some(m.active) }));
         m.update(Action::RowMenuChoose { index: None });
-        assert!(matches!(m.mark_input, Some(MarkInput::Tab { tab, .. }) if tab == first));
-        m.update(Action::MarkCancel);
+        assert!(matches!(m.inline_input, Some(InlineInput::Tab { tab, .. }) if tab == first));
+        m.update(Action::InlineCancel);
         // Home's own tab, or one not on the row on show: none.
         m.update(Action::RowMenu { row: MenuOf::Tab(HOME_TAB), dots: DOTS, keys: false });
         assert!(m.row_menu().is_none());

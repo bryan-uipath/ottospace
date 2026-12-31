@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::Effect;
 use crate::PaneId;
 use crate::edit::Field;
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 use crate::model::{Confirm, Model};
 use crate::routines::{Routine, Routines, same};
 use crate::talk::Subject;
@@ -243,33 +243,33 @@ impl Model {
     /// `RoutineNoteWrite`: the user's own note is typed at the top of the board in `pane`.
     pub(crate) fn board_write(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         let Some(routine) = self.board_in(pane).map(str::to_string) else { return };
-        if matches!(&self.mark_input, Some(MarkInput::Board { pane: typed, .. }) if *typed == pane) {
+        if matches!(&self.inline_input, Some(InlineInput::Board { pane: typed, .. }) if *typed == pane) {
             return;
         }
         self.focus(pane, effects);
-        self.mark_input = Some(MarkInput::Board { pane, routine, text: Field::lines(MAX_TYPED) });
+        self.inline_input = Some(InlineInput::Board { pane, routine, text: Field::lines(MAX_TYPED) });
     }
 
     /// A note being typed goes with its board.
     pub(crate) fn settle_board(&mut self) {
-        if let Some(MarkInput::Board { pane, routine, .. }) = &self.mark_input
+        if let Some(InlineInput::Board { pane, routine, .. }) = &self.inline_input
             && self.board_in(*pane) != Some(routine.as_str())
         {
-            self.mark_input = None;
+            self.inline_input = None;
         }
     }
 
     /// ↵ on the user's note: queued at once, their own word, and the field waits for the next. Refused, its
     /// words stay; an empty one ends it.
     pub(crate) fn board_submit(&mut self, effects: &mut Vec<Effect>) {
-        let Some(MarkInput::Board { pane, routine, text }) = &self.mark_input else { return };
+        let Some(InlineInput::Board { pane, routine, text }) = &self.inline_input else { return };
         let (pane, routine) = (*pane, routine.clone());
         // What does not show goes (an emoji's selector, a pasted zero-width space), as a kept note has none.
         let shows = |c: &char| matches!(c, '\n' | '\t') || crate::capture::shows(*c) && !crate::capture::is_break(*c);
         let text: String = text.text().chars().filter(shows).collect();
         let text = text.trim().to_string();
         if text.is_empty() {
-            self.mark_input = None;
+            self.inline_input = None;
             return;
         }
         let long = text.chars().count().saturating_sub(MAX_TEXT);
@@ -282,7 +282,7 @@ impl Model {
         if let Some(text) = refused {
             return effects.push(Effect::Notice { text });
         }
-        self.mark_input = Some(MarkInput::Board { pane, routine: routine.clone(), text: Field::lines(MAX_TYPED) });
+        self.inline_input = Some(InlineInput::Board { pane, routine: routine.clone(), text: Field::lines(MAX_TYPED) });
         let (id, stage, run, did, at) = (0, Stage::Queued, None, String::new(), self.now);
         let (name, why) = ("you".into(), USERS_WHY.into());
         self.routines.board_add(Note { id, routine, from: USER, name, text, why, at, stage, run, did });
@@ -637,14 +637,14 @@ mod tests {
         let pane = board(&mut m);
         answer(&mut m, 1, true);
         m.update(Action::RoutineNoteWrite { pane }.sent_by(Origin::Socket));
-        assert!(m.mark_input.is_none(), "only the user writes there");
+        assert!(m.inline_input.is_none(), "only the user writes there");
         m.update(Action::RoutineNoteWrite { pane });
         typed(&mut m, "skip\u{200b} Fridays\nplease ⚠\u{fe0f}");
         assert_eq!(m.field().map(|(of, _)| of), Some("board"));
         assert!(m.field_hidden() && !serde_json::to_string(&m).unwrap().contains("Fridays"), "in the state");
-        m.update(Action::MarkSubmit.sent_by(Origin::Socket));
+        m.update(Action::InlineSubmit.sent_by(Origin::Socket));
         assert_eq!(stages(&m).len(), 1, "a client keeps none");
-        let saved = m.update(Action::MarkSubmit);
+        let saved = m.update(Action::InlineSubmit);
         assert!(matches!(&saved[..], [Effect::SaveRoutineArms { .. }]), "{saved:?}");
         assert_eq!(m.field().map(|(_, field)| field.text()), Some(""), "the next may be typed");
         // As the build before this one checks each it reads back.
@@ -674,7 +674,7 @@ mod tests {
         for n in 0..MAX_OPEN {
             m.update(Action::RoutineNoteWrite { pane });
             typed(&mut m, &format!("note {n}"));
-            let said = m.update(Action::MarkSubmit);
+            let said = m.update(Action::InlineSubmit);
             let full = matches!(&said[..], [Effect::Notice { text }] if text.contains("full"));
             assert_eq!(full, n == MAX_OPEN - 1, "{said:?}");
         }
@@ -682,26 +682,26 @@ mod tests {
         m.update(Action::Focus { pane });
         answer(&mut m, 1, false);
         assert_eq!(m.field().map(|(_, field)| field.text()), Some("note 9"));
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(stages(&m).len(), MAX_OPEN);
         // Too long is refused whole, never cut.
         let long = format!("{} only if asked", "x".repeat(MAX_TEXT));
         typed(&mut m, &long);
-        let said = m.update(Action::MarkSubmit);
+        let said = m.update(Action::InlineSubmit);
         assert!(matches!(&said[..], [Effect::Notice { text }] if text.starts_with("14 characters")), "{said:?}");
         assert_eq!(m.field().map(|(_, field)| field.text()), Some(long.as_str()));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         // An empty one ends; Esc too; and it goes with its tab.
         m.update(Action::RoutineNoteWrite { pane });
-        assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
+        assert!(m.update(Action::InlineSubmit).is_empty() && m.inline_input.is_none());
         m.update(Action::RoutineNoteWrite { pane });
-        m.update(Action::MarkCancel);
-        assert!(m.mark_input.is_none());
+        m.update(Action::InlineCancel);
+        assert!(m.inline_input.is_none());
         m.update(Action::RoutineNoteWrite { pane });
         m.update(Action::ViewerTab { pane: None, tab: Some(RoutineTab::File) }.sent_by(Origin::System));
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         m.update(Action::RoutineNoteWrite { pane });
-        assert!(m.mark_input.is_none(), "no board on show");
+        assert!(m.inline_input.is_none(), "no board on show");
     }
 
     #[test]

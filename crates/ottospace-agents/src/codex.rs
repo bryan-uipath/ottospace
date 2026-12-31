@@ -41,6 +41,25 @@ pub(crate) fn models_ask() -> crate::ModelsAsk {
     crate::ModelsAsk { argv: argv(), lines: lines.map(|line| line.to_string()).to_vec(), read: models_of }
 }
 
+/// The windows: `initialize`, then `account/rateLimits/read`.
+pub(crate) fn usage_ask() -> crate::UsageAsk {
+    let lines = [
+        json!({"id": 1, "method": "initialize", "params": client_info()}),
+        json!({"method": "initialized"}),
+        json!({"id": USAGE, "method": "account/rateLimits/read", "params": null}),
+    ];
+    crate::UsageAsk { argv: argv(), lines: lines.map(|line| line.to_string()).to_vec(), read: usage_of }
+}
+
+/// The windows' request id.
+const USAGE: i64 = 3;
+
+/// The windows `account/rateLimits/read` answers. `None`: another line.
+fn usage_of(line: &str) -> Option<Vec<Window>> {
+    let message: Value = serde_json::from_str(line).ok()?;
+    (message["id"] == USAGE).then(|| windows(&message["result"]["rateLimits"]))
+}
+
 /// `initialize`'s params: who asks.
 pub(crate) fn client_info() -> Value {
     json!({"clientInfo": {"name": "ottospace", "title": "Taloplex", "version": env!("CARGO_PKG_VERSION")}})
@@ -988,6 +1007,16 @@ mod tests {
     const WORK: &str = if cfg!(windows) { r"C:\work\app" } else { "/work/app" };
     /// The label of a fixture's `/work/app/…`: outside `WORK` on Windows, it has no drive.
     const UNIX_ONLY: &str = if cfg!(windows) { " [outside the working directory]" } else { "" };
+
+    #[test]
+    fn the_usage_is_the_rate_limits_windows() {
+        let week = json!({"id": USAGE, "result": {"rateLimits": {"primary": {"windowDurationMins": 10_080, "usedPercent": 28}}}});
+        let read =
+            |line: Value| Some(usage_of(&line.to_string())?.iter().map(|w| (w.mins, w.used)).collect::<Vec<_>>());
+        assert_eq!(read(week), Some(vec![(10_080, 28)]));
+        assert_eq!(read(json!({"id": USAGE, "error": {"code": 1, "message": "made up"}})), Some(Vec::new()));
+        assert_eq!(read(json!({"id": 1, "result": {}})), None);
+    }
 
     #[test]
     fn the_models_are_model_lists_shown_ones() {
