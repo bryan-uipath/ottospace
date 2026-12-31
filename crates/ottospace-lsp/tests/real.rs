@@ -66,7 +66,7 @@ fn asks_on(
     let program = std::env::var(program).unwrap_or_else(|_| panic!("name the server's program in {program}"));
     let mut command = Command::new(program);
     command.args(known.args).current_dir(&project.0);
-    let server = Server::start(command, vec![project.0.clone()], known.options(), || {}).unwrap();
+    let server = Server::start(command, vec![project.0.clone()], [known.options(), known.settings()], || {}).unwrap();
     let file = project.0.join(file);
     server.open(&file, known.language(&file).unwrap(), &std::fs::read_to_string(&file).unwrap());
     let until = Instant::now() + Duration::from_secs(60);
@@ -173,7 +173,7 @@ fn typescript_finishes_a_word() {
     let over = |label: &'static str, want: [usize; 2]| {
         move |answer: &Value| {
             let offered = completions(answer);
-            let found = offered.iter().find(|offer| offer.text == label).and_then(|offer| offer.over);
+            let found = offered.iter().find(|offer| offer.text.starts_with(label)).and_then(|offer| offer.over);
             found.is_some_and(|over| over.map(|at| at.character) == want)
         }
     };
@@ -190,6 +190,42 @@ fn typescript_finishes_a_word() {
         "textDocument/completion",
         right,
     );
+}
+
+#[test]
+#[ignore = "needs a real TypeScript 7"]
+fn typescript_offers_snippets() {
+    let files = [("tsconfig.json", r#"{"compilerOptions": {"strict": true}}"#), ("a.ts", ""), ("c.tsx", "")];
+    let project = Project::new("ts-snippets", &files);
+    let types = |label: &'static str, want: &'static str| {
+        move |answer: &Value| completions(answer).iter().any(|c| c.snippet && c.label == label && c.text == want)
+    };
+    let (program, method) = ("OTTOSPACE_LSP_TYPESCRIPT", "textDocument/completion");
+    let text = "declare const k: 'a' | 'b';\nswitch (k) {\n  ca;\n}\nexport {};\n";
+    let right = types("case \"a\": ...", "case \"a\":$1\ncase \"b\":$2");
+    asks(&TYPESCRIPT, program, &project, ["a.ts", text, ";\n}"], method, right);
+    let text = "const x = <a ti />;\ndeclare namespace JSX { interface IntrinsicElements { a: { title?: string } } }\n";
+    asks(&TYPESCRIPT, program, &project, ["c.tsx", text, " />"], method, types("title?", "title=\"$1\""));
+}
+
+#[test]
+#[ignore = "needs a real TypeScript 7.1"]
+fn typescript_7_1_offers_methods_with_their_body() {
+    let ship = "export interface Cargo { kg: number }\nexport interface Ship { load(c: Cargo): Cargo }\n";
+    let project = Project::new("ts-methods", &[("tsconfig.json", "{}"), ("a.ts", ""), ("ship.ts", ship)]);
+    let (program, method) = ("OTTOSPACE_LSP_TYPESCRIPT", "textDocument/completion");
+    // Its type imported, before the word.
+    let right = |answer: &Value| {
+        let load = completions(answer).into_iter().find(|c| c.label == "load");
+        load.is_some_and(|c| c.snippet && c.text == "load(c: Cargo): Cargo {\n    $0\n}" && c.edits.len() == 1)
+    };
+    let text = "import { Ship } from './ship';\nclass Tug implements Ship {\n  lo\n}\n";
+    asks(&TYPESCRIPT, program, &project, ["a.ts", text, "\n}"], method, right);
+    let right = |answer: &Value| {
+        completions(answer).iter().any(|c| c.snippet && c.filter == "load" && c.text == "load(c) {\n    $0\n},")
+    };
+    let text = "import { Ship } from './ship';\nexport const s: Ship = {\n  lo\n};\n";
+    asks(&TYPESCRIPT, program, &project, ["a.ts", text, "\n}"], method, right);
 }
 
 #[test]

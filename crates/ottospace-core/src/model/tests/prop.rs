@@ -3962,8 +3962,9 @@ const MAKERS: &[Make] = &[
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(20) {
+        Action::Language(match g.rng.below(21) {
             0 | 1 => Step::Hover,
+            20 => Step::Stop { back: g.rng.coin() },
             15 => Step::Start,
             18 => Step::Rest { now: g.m.now.saturating_add(g.rng.below(400) as u64) },
             19 => {
@@ -4006,13 +4007,19 @@ const MAKERS: &[Make] = &[
                     from,
                     past: 1,
                     adds: None,
+                    stops: Vec::new(),
+                    edits: Vec::new(),
                 };
                 let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
                 let spot = Spot { file: file.clone(), line, column, utf16: g.rng.coin() };
-                Step::Offered {
-                    ask,
-                    said: Ok(vec![offer("a", None), Offer { adds: Some(0), ..offer("let", Some(spot)) }]),
-                }
+                let (text, stops) = crate::snippet::parse("a é($1) {\n    ${2:é}\n}");
+                let edits = match g.rng.coin() {
+                    true => vec![Edit { from: spot.clone(), to: spot.clone(), text: "import é\n".into() }],
+                    false => Vec::new(),
+                };
+                let method = Offer { text, stops, edits, ..offer("a", None) };
+                let word = Offer { adds: Some(0), ..offer("let", Some(spot)) };
+                Step::Offered { ask, said: Ok(vec![offer("a", None), method, word]) }
             }
             13 => Step::At { repo, at: if g.rng.coin() { Doing::Ready } else { Doing::Working("Indexing".into()) } },
             _ => Step::Answer { ask, said: Ok(g.rng.coin().then(|| "text".into())) },

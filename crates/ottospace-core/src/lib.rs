@@ -133,6 +133,7 @@ pub mod slot;
 pub mod sneak;
 pub mod sneak_apps;
 pub mod sneak_place;
+pub mod snippet;
 pub mod space;
 pub mod speech;
 pub mod speech_compare;
