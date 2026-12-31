@@ -825,7 +825,9 @@ pub(super) mod tests {
     fn an_empty_enter_on_a_held_reply_waits_for_room() {
         let (mut m, asks, _) = ended_in_line();
         m.update(Action::TaskTalk { id: asks }.sent_by(Origin::User));
-        m.reply_holds(&Subject::Task(asks));
+        if let Some(chat) = m.chat_mut(&Subject::Task(asks)) {
+            (chat.lined, chat.held) = (false, true);
+        }
         assert!(m.room_line(None).is_empty());
         let enter = || Action::TalkSend.sent_by(Origin::User);
         assert!(matches!(&m.update(enter())[..], [Effect::Notice { .. }]));
