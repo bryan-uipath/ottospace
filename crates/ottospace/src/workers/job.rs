@@ -98,6 +98,19 @@ fn parts(job: &JobId, op: u64, images: &[Image]) -> impl Iterator<Item = ToWorke
     })
 }
 
+/// Leaves `msgs` without images, for a worker that would end the session at one: a message of images alone goes
+/// nowhere. Whether there were any.
+fn worded(msgs: &mut Vec<ToWorker>) -> bool {
+    let any = msgs.iter().any(|m| matches!(m, ToWorker::Image { .. }));
+    if any {
+        msgs.retain(|m| match m {
+            ToWorker::Send { text, .. } => !text.is_empty(),
+            m => !matches!(m, ToWorker::Image { .. }),
+        });
+    }
+    any
+}
+
 /// The link's end of a job. `start`: its `Start`, sent at once and again at each connection
 /// until answered (the worker's journal makes a retry safe), after `first`, its images. `queued`: what waits for the
 /// worker's link. `kept`: the `Send`s written, again at each connection (the worker applies an
@@ -361,6 +374,9 @@ impl Jobs {
                 out.push(j.start.clone());
             }
             j.sent = true;
+            if version < msg::SEES && worded(&mut j.kept) {
+                drop(j.tx.send(Event::Note { text: note(UNSEEN) }));
+            }
             if std::mem::take(&mut j.again) {
                 out.extend(j.kept.iter().cloned());
                 if j.stopping && !j.queued.iter().any(|m| matches!(m, ToWorker::Stop { .. })) {
@@ -373,12 +389,7 @@ impl Jobs {
                 .partition(|m| j.answered || matches!(m, ToWorker::Stop { .. }));
             j.queued = later;
             let mut now: Vec<ToWorker> = now;
-            // An older worker would end the session at one. A message of images alone goes nowhere, said so.
-            if version < msg::SEES && now.iter().any(|m| matches!(m, ToWorker::Image { .. })) {
-                now.retain(|m| match m {
-                    ToWorker::Send { text, .. } => !text.is_empty(),
-                    m => !matches!(m, ToWorker::Image { .. }),
-                });
+            if version < msg::SEES && worded(&mut now) {
                 drop(j.tx.send(Event::Note { text: note(UNSEEN) }));
             }
             for msg in now {
@@ -858,8 +869,7 @@ mod tests {
     /// older worker is sent none, and it is said.
     #[test]
     fn images_go_before_their_message_until_the_worker_has_them() {
-        let image =
-            |bytes: usize| Image { path: "/a.png".into(), media: ottospace_agents::Media::Png, bytes: vec![7; bytes] };
+        let image = |bytes: usize| Image { media: ottospace_agents::Media::Png, bytes: vec![7; bytes] };
         let send = |remote: &Remote, text: &str| {
             remote.send(Input::Send { text: text.into(), images: vec![image(msg::PART + 1), image(1)] }).unwrap()
         };
@@ -904,6 +914,14 @@ mod tests {
                 jobs.heard(WorkerId(1), ToMain::Seen { job: job.clone(), op });
             }
             assert_eq!(said(&jobs.outgoing(WorkerId(1), true)), ["send look", "send "]);
+            // Set up again with an older worker before it had them.
+            send(&remote, "more");
+            jobs.take_asked();
+            jobs.outgoing(WorkerId(1), false);
+            jobs.hello(WorkerId(1), 1, msg::SEES - 1);
+            assert_eq!(said(&jobs.outgoing(WorkerId(1), true)), ["send look", "send more"]);
+            let notes: Vec<_> = remote.events().try_iter().collect();
+            assert_eq!(notes, [Event::Note { text: note(UNSEEN) }]);
         }
     }
 

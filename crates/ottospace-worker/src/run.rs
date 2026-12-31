@@ -800,12 +800,15 @@ impl Worker<'_> {
             }
             ToWorker::Send { job, op, text } => {
                 let images = self.pictures(main, &job, op);
+                let record = self.jobs.op(main, job.clone(), op);
+                // Not on disk: it is sent again, its images too.
+                if record.as_ref().is_some_and(|record| self.journal.append(record).is_err()) {
+                    return;
+                }
                 if !images.is_empty() {
                     self.send(main, &ToMain::Seen { job: job.clone(), op });
                 }
-                if let Some(record) = self.jobs.op(main, job.clone(), op)
-                    && self.journal.append(&record).is_ok()
-                {
+                if let Some(record) = record {
                     self.jobs.apply(&record);
                     self.input(main, &job, Input::Send { text, images });
                 }
@@ -2111,6 +2114,7 @@ impl Worker<'_> {
         self.live.retain(|(m, _), _| *m != main);
         self.attached.retain(|(m, _), _| *m != main);
         self.queries.keep(|(m, _)| *m != main);
+        self.first.retain(|(m, _), _| *m != main);
         let journalled = self.journal.append(&record).map_err(|e| format!("journal: {e}"));
         self.jobs.apply(&record);
         if let Some(conn) = self.conns.remove(&main) {

@@ -43,7 +43,7 @@ impl Pictures {
     pub(crate) fn take(&mut self, of: &(JobId, u64)) -> Vec<Image> {
         let image = |coming: Coming| {
             let bytes = coming.bytes.filter(|_| coming.whole && coming.of == *of)?;
-            Some(Image { path: Default::default(), media: Media::sniff(&bytes)?, bytes })
+            Some(Image { media: Media::sniff(&bytes)?, bytes })
         };
         std::mem::take(&mut self.0).into_iter().filter_map(image).collect()
     }

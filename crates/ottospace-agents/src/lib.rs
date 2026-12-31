@@ -226,10 +226,9 @@ impl Media {
     }
 }
 
-/// An image the user attached. Codex is sent its path, or its bytes if it has none (a worker's); Claude its bytes.
+/// An image the user attached: its agent is sent its bytes.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Image {
-    pub path: PathBuf,
     pub media: Media,
     pub bytes: Vec<u8>,
 }
@@ -260,7 +259,7 @@ impl Image {
         let mut bytes = Vec::new();
         file.take(MAX_IMAGE + 1).read_to_end(&mut bytes)?;
         let media = Media::sniff(&bytes).ok_or_else(|| invalid("not a PNG, JPEG, GIF or WebP image"))?;
-        Ok(Self { path: path.to_path_buf(), media, bytes })
+        Ok(Self { media, bytes })
     }
 }
 

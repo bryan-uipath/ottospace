@@ -2787,7 +2787,7 @@ impl Model {
 pub const MAX_IMAGES: usize = 5;
 /// Why a pasted image was not taken: where it would go, nothing takes images.
 pub const IMAGES_NOT_HERE: &str =
-    "This agent takes no images here: they go to Claude Code in Chat view. Nothing was attached";
+    "This agent takes no images here: they go to Claude Code and Codex in Chat view. Nothing was attached";
 /// Why: the message has as many as it may.
 pub const COMMENT_PENDING: &str = "A comment's picture is still being kept: send once its chip shows";
 pub const TOO_MANY_IMAGES: &str = "At most 5 images in a message: nothing was attached";
