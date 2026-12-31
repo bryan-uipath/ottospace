@@ -187,7 +187,7 @@ impl Model {
             panes.iter().any(|p| {
                 p.id == id
                     && matches!(&p.kind, Kind::App { bundle, name, .. }
-                        if crate::marks::same_app((bundle.as_deref(), name), (app.0.as_deref(), &app.1)))
+                        if crate::records::same_app((bundle.as_deref(), name), (app.0.as_deref(), &app.1)))
             })
         };
         let waiting = &self.offer_panes;

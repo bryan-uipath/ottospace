@@ -524,7 +524,7 @@ impl Model {
                 self.tasks.set_body(id, Some(asked.clone()));
                 if let Some(task) = self.tasks.get_mut(id) {
                     task.repo = Some(fresh.repo.clone());
-                    task.name = named.map(|named| crate::marks::clean(&named));
+                    task.name = named.map(|named| crate::inline_input::clean(&named));
                     task.renamed = task.name.is_some();
                     task.packet = Some(Of { factory: file.into(), packet: *packet, attempt: *attempt, model });
                     self.factories.filed.push(Filed::of(task));

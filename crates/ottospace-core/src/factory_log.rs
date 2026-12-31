@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::edit::Field;
 use crate::factories::{Factory, Kind, Station};
 use crate::factory_city::Step;
+use crate::inline_input::InlineInput;
 use crate::later::Starts;
-use crate::marks::MarkInput;
 use crate::{Effect, Model, PaneId};
 
 /// A packet's number in its factory, from 1.
@@ -481,17 +481,17 @@ impl Model {
     }
 
     fn packet_write(&mut self, pane: PaneId, station: String) {
-        self.mark_input = Some(MarkInput::Packet { pane, station, text: Field::new("", MAX_TITLE) });
+        self.inline_input = Some(InlineInput::Packet { pane, station, text: Field::new("", MAX_TITLE) });
     }
 
     /// ↵ on a packet: to be written; its words stay until it is (`factory_logged`). An empty one ends it.
     pub(crate) fn packet_submit(&mut self, effects: &mut Vec<Effect>) {
-        let Some(MarkInput::Packet { pane, station, text }) = &self.mark_input else { return };
+        let Some(InlineInput::Packet { pane, station, text }) = &self.inline_input else { return };
         // The file does not read at the moment: the words wait.
         let Some(factory) = self.factory_shown(*pane) else { return };
         match self.factory_log(factory).and_then(|log| log.add(station, text.text(), self.now)) {
             Some(entry) => effects.push(Effect::FactoryLog { file: factory.file.clone(), entry }),
-            None => self.mark_input = None,
+            None => self.inline_input = None,
         }
     }
 
@@ -506,7 +506,7 @@ impl Model {
         self.packet_started(file, entry, effects);
         // The one typed is kept: the field waits for the next.
         if let Event::Added { station: to, .. } = &entry.event
-            && let Some(MarkInput::Packet { pane, station, .. }) = &self.mark_input
+            && let Some(InlineInput::Packet { pane, station, .. }) = &self.inline_input
             && station == to
             && self.factory_shown(*pane).is_some_and(|factory| factory.file == file)
         {
@@ -531,10 +531,10 @@ impl Model {
 
     /// A packet being typed goes with its card.
     pub(crate) fn settle_packet(&mut self) {
-        if let Some(MarkInput::Packet { pane, station, .. }) = &self.mark_input
+        if let Some(InlineInput::Packet { pane, station, .. }) = &self.inline_input
             && !self.packet_typed_in(*pane, station)
         {
-            self.mark_input = None;
+            self.inline_input = None;
         }
     }
 }
@@ -633,7 +633,7 @@ mod tests {
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("Made up".into()) });
         let state = || serde_json::to_string(&m).unwrap();
         assert!(m.field_hidden() && !state().contains("Made up"), "a title is never in the state");
-        let logged = asked(&m.update(Action::MarkSubmit)).expect("to be written");
+        let logged = asked(&m.update(Action::InlineSubmit)).expect("to be written");
         assert_eq!(waiting(&m), 0, "not yet on disk");
         assert!(m.field().is_some_and(|(_, text)| text.text() == "Made up"), "not lost if the write fails");
         m.update(logged.sent_by(Origin::System));
@@ -641,8 +641,8 @@ mod tests {
         let factory = m.factories.listed[0].clone();
         assert!(waiting(&m) == 1 && m.factory_work(&factory).held(0).yours == 1);
         assert!(!serde_json::to_string(&m).unwrap().contains("Made up"));
-        assert_eq!(asked(&m.update(Action::MarkSubmit)), None, "an empty one ends it");
-        assert!(m.mark_input.is_none());
+        assert_eq!(asked(&m.update(Action::InlineSubmit)), None, "an empty one ends it");
+        assert!(m.inline_input.is_none());
 
         let reject = Action::FactoryStep { pane, step: Step::Reject { packet: 1 } };
         assert_eq!(asked(&m.update(reject.clone().sent_by(Origin::Socket))), None, "the user's alone");
@@ -663,11 +663,11 @@ mod tests {
         };
         read(&mut m, factory(&[]));
         assert_eq!(typed(&m).as_deref(), Some("a"), "its keys never go into the file");
-        assert_eq!(asked(&m.update(Action::MarkSubmit)), None);
+        assert_eq!(asked(&m.update(Action::InlineSubmit)), None);
         read(&mut m, factory(&["backlog"]));
         assert_eq!(typed(&m).as_deref(), Some("a"));
         read(&mut m, factory(&["todo"]));
-        assert!(m.mark_input.is_none(), "its queue went, and its card");
+        assert!(m.inline_input.is_none(), "its queue went, and its card");
     }
 
     #[test]
@@ -676,7 +676,7 @@ mod tests {
         m.update(Action::Zen);
         assert!(m.zen.is_some());
         m.update(Action::FactoryStep { pane, step: Step::Write("backlog".into()) });
-        assert!(m.zen.is_some() && m.mark_input.is_some());
+        assert!(m.zen.is_some() && m.inline_input.is_some());
     }
 
     #[test]
@@ -684,12 +684,12 @@ mod tests {
         let (mut m, pane) = city();
         m.update(Action::FactoryStep { pane, step: Step::Write("backlog".into()) });
         m.update(Action::FactoryStep { pane, step: Step::Pick(None) });
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         let file = m.factories.listed[0].file.clone();
         m.update(Action::SetFactoryLog { file, log: Err("line 3".into()) }.sent_by(Origin::System));
         m.update(Action::FactoryStep { pane, step: Step::Pick(Some("backlog".into())) });
         m.update(Action::FactoryStep { pane, step: Step::Write("backlog".into()) });
-        assert!(m.mark_input.is_none(), "it could not be kept");
+        assert!(m.inline_input.is_none(), "it could not be kept");
     }
 
     #[test]
