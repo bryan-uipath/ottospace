@@ -272,6 +272,8 @@ impl Model {
             Step::Undo => {
                 // Read again once the file is put back; until then, or where it could not be, all stays.
                 if self.config_ts.before.is_some() {
+                    // Nor is a save that runs now kept over it.
+                    self.config_ts.tried = None;
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
@@ -501,8 +503,10 @@ mod tests {
         assert_eq!(card(&m).as_deref(), Some("config.ts reloaded: the same commands, changed inside"));
         assert_eq!(m.update(Action::ConfigTs(Step::Undo).sent_by(Origin::Socket)), [], "a client's");
         // Said and done only once the file is back: one that cannot be written keeps its Undo.
+        assert_eq!(saved(&mut m, Some("d"), "c"), [tries("d")]);
         assert_eq!(step(&mut m, Step::Undo), [Effect::ConfigTsUndo]);
-        assert!(card(&m).is_some() && m.config_ts_reloads() == (true, true));
+        assert_eq!(tried(&mut m, "d", Ok(&["Four"])), [], "one that ran meanwhile");
+        assert!(card(&m).is_some() && m.config_ts_commands().len() == 2);
         assert_eq!((saved(&mut m, Some("a"), "a"), card(&m)), (vec![run("a")], None));
         assert_eq!(ran(&mut m, "a", Ok(&["One", "Two"])), []);
         assert_eq!(step(&mut m, Step::Undo), [], "once");

@@ -117,6 +117,12 @@ fn on_dir(home: &Path) -> PathBuf {
     home.join("config-on")
 }
 
+/// The stamp of the file: one that cannot be read (too large, a folder) has its own, so it is not one that went.
+fn file_stamp(home: &Path) -> Option<Stamp> {
+    let file = home.join(FILE);
+    config::stamp(&file).or_else(|| file.exists().then_some((std::time::UNIX_EPOCH, 0)))
+}
+
 /// The text of `config.ts` in `dir`, if it is a small plain file.
 fn text(dir: &Path) -> Option<String> {
     config::stamp(&dir.join(FILE))?;
@@ -154,6 +160,10 @@ fn keep(home: &Path, text: &str) -> Result<(), String> {
 fn undo(home: &Path, before: &str) -> Result<(), String> {
     let undone = || {
         let (file, dir, name) = config::linked_file(home.join(FILE))?;
+        // A pipe's read would hang.
+        if file.exists() && !file.is_file() {
+            return Err("it is not a file".into());
+        }
         let aside = match std::fs::read(&file) {
             Ok(now) => config::write_private(&on_dir(home), UNDONE, &now),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -395,7 +405,7 @@ impl Workspace {
         if stands_in && !std::mem::replace(&mut self.config_ts.built_in, true) {
             self.run_config_ts(home.clone(), For::BuiltIns);
         }
-        let now = (config::stamp(&home.join(FILE)), config::stamp(&on_dir(&home).join(FILE)));
+        let now = (file_stamp(&home), config::stamp(&on_dir(&home).join(FILE)));
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
         let held = std::mem::replace(&mut self.config_ts.looked, now) == now;
         if held && self.config_ts.read != Some(now) {
@@ -528,7 +538,7 @@ impl Workspace {
         let commands = self.model.config_ts_commands().len();
         let (reloads, current) = self.model.config_ts_reloads();
         // Saved since it was read: not known yet.
-        let stamp = config::settings_dir().and_then(|home| config::stamp(&home.join(FILE)));
+        let stamp = config::settings_dir().and_then(|home| file_stamp(&home));
         let current = current && self.config_ts.file_read == Some(stamp);
         let status = self.model.config_ts_status();
         serde_json::json!({ "status": status, "commands": commands, "reloads": reloads, "current": current })
