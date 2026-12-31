@@ -33,9 +33,6 @@ impl Limits {
     pub const NONE: Limits = Limits { working: 0, curtain: 0 };
 }
 
-/// The limits a repository's menu offers, after no limit.
-pub(crate) const REPO_LIMITS: std::ops::RangeInclusive<usize> = 1..=5;
-
 /// The places left where a task would run: its machine's (none: no limit), and each limited repository's.
 pub(super) struct Places {
     left: Option<usize>,
@@ -45,6 +42,11 @@ pub(super) struct Places {
 impl Places {
     fn has(&self, repo: Option<&str>) -> bool {
         self.left != Some(0) && repo.and_then(|repo| self.repos.get(repo)) != Some(&0)
+    }
+
+    /// `repo`, if its own limit holds one more of it; none: the machine's does.
+    fn held<'a>(&self, repo: Option<&'a str>) -> Option<&'a str> {
+        repo.filter(|repo| self.repos.get(*repo) == Some(&0))
     }
 
     /// A task of `repo` takes its place. False: there is none, and nothing is taken.
@@ -95,7 +97,7 @@ impl Model {
     }
 
     /// The most tasks of the repository at `path` that run at once on this Mac. 0: no limit of its own.
-    pub fn repo_most(&self, path: &str) -> usize {
+    pub(crate) fn repo_most(&self, path: &str) -> usize {
         self.repo_dirs.place(path).map_or(0, |at| self.repo_dirs.dirs[at].max_running_tasks)
     }
 
@@ -318,21 +320,20 @@ impl Model {
     /// What the new-task box says of a task that would wait: `5 running here · this would be 2nd in line`, for one
     /// its repository's limit holds `3 running in app · ..`. None: it would start.
     pub(super) fn would_wait(&self, on: Option<WorkerId>, repo: Option<&str>, priority: u8) -> Option<String> {
-        if !self.no_room_on(on, repo) {
+        let places = self.places_after(on, None);
+        if !self.later.read || places.has(repo) {
             return None;
         }
-        let held = self.held_in(on, repo, None);
-        let ahead = self.room_line(on).into_iter().filter_map(|id| self.tasks.get(id));
-        let ahead = ahead.filter(|task| task.priority <= priority);
+        let held = places.held(repo);
+        // Its repository's tasks in line, else the machine's own line (`line_fact`).
+        let line = match held {
+            Some(_) => self.room_line(on),
+            None => self.lines_on(on).swap_remove(0).tasks,
+        };
+        let ahead = line.into_iter().filter_map(|id| self.tasks.get(id)).filter(|task| task.priority <= priority);
         let ahead = ahead.filter(|task| held.is_none() || self.room_repo(task) == held).count();
         let here = if held.is_none() && on.is_none() { " here" } else { "" };
         Some(format!("{}{here} · this would be {}", self.full_said(on, held), Self::nth_in_line(ahead + 1)))
-    }
-
-    /// `repo`, if its own limit holds one more of it; none: the machine's does.
-    fn held_in<'a>(&self, on: Option<WorkerId>, repo: Option<&'a str>, but: Option<TaskId>) -> Option<&'a str> {
-        let places = self.places_after(on, but);
-        repo.filter(|repo| places.repos.get(*repo) == Some(&0))
     }
 
     /// Whether one more of `repo` (a name or a path) would be too many on this Mac.
@@ -416,7 +417,7 @@ impl Model {
     /// What holds task `id`: `5 running`, or its repository's limit, `3 running in app`.
     fn held_said(&self, id: TaskId) -> String {
         let Some(task) = self.tasks.get(id) else { return String::new() };
-        self.full_said(task.machine, self.held_in(task.machine, self.room_repo(task), Some(id)))
+        self.full_said(task.machine, self.places_after(task.machine, Some(id)).held(self.room_repo(task)))
     }
 
     fn full_said(&self, on: Option<WorkerId>, held: Option<&str>) -> String {
@@ -659,6 +660,9 @@ pub(super) mod tests {
         enter(&mut m, "one >app");
         let (web, _) = enter(&mut m, "two >web");
         let (app, _) = enter(&mut m, "three >app p1");
+        m.update(Action::OpenCompose { text: "four >web".into() }.sent_by(Origin::User));
+        assert_eq!(m.box_read().waits().unwrap().line, "2 running here · this would be next in line");
+        m.update(Action::CloseCompose.sent_by(Origin::User));
         let (next, _) = enter(&mut m, "four >web");
         let fact = |m: &Model, id| Model::line_fact(&m.room_lines(), id).unwrap();
         assert_eq!([app, next].map(|id| fact(&m, id)), ["next in line for app", "next in line"]);

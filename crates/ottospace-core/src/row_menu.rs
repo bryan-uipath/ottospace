@@ -611,10 +611,9 @@ impl Model {
             // One the settings name as itself: a group's, and `OTTOSPACE_REPOS`', have no entry to keep it in.
             MenuOf::Row(ListRow::RepoHead(path)) => {
                 let own = !self.repo_dirs.fixed && self.repo_dirs.dirs.iter().any(|dir| dir.path == *path);
-                let (most, limits) = (self.repo_most(path), crate::model::room::REPO_LIMITS);
-                let past = (most > *limits.end()).then_some(most);
-                let items = std::iter::once(0).chain(limits).chain(past).map(Item::RepoLimit);
-                return items.filter(|_| own).collect();
+                // One written by hand past them, too.
+                let past = Some(self.repo_most(path)).filter(|most| *most > 5);
+                return (0..=5).chain(past).filter(|_| own).map(Item::RepoLimit).collect();
             }
             // A folder; a file; a link (shown, never read through).
             MenuOf::Explorer(pane, path) => {

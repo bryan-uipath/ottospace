@@ -12901,6 +12901,7 @@ fn a_repositorys_limit_makes_its_next_task_wait_for_room() {
     let (bin, sessions) = (root.join("bin"), root.join("sessions"));
     fake_agents(&bin, &sessions);
     for name in ["app", "web"] {
+        // Its task gets a worktree: git's own repository, with a commit.
         let repo = root.join("repos").join(name);
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]);

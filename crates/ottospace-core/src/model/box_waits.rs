@@ -70,13 +70,12 @@ impl BoxRead<'_> {
 
     /// The repository the box's task would work in here, by its path.
     fn box_repo(&self) -> Option<&str> {
-        let folder = self.compose_taken().map(|taken| taken.place.clone());
         let shared = || {
             let (repo, folder) = self.box_shared_place();
             folder.or(repo)
         };
         let notes = || self.project_home(self.draft.as_ref()?.project.as_deref()?);
-        let said = folder.or_else(|| self.compose_repo());
+        let said = self.routine_dir();
         // A routine's or an agent's draft is written in its own folder, not the workspace's.
         let dir = if self.box_tasks() { said.or_else(shared).or_else(notes) } else { said }?;
         self.repo_holding(&dir)

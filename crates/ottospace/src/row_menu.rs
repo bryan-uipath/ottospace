@@ -74,7 +74,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Back => Some("top:back".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
-        MenuOf::Row(ListRow::RepoHead(path)) => Some(format!("repo-fold:{path}")),
+        MenuOf::Row(ListRow::RepoHead(path)) => Some(format!("repo-menu:{path}")),
         MenuOf::Row(ListRow::Task(id)) | MenuOf::TaskProject(id) => Some(format!("task:{id}")),
         MenuOf::Row(ListRow::Agent(key)) => Some(format!("agent-menu:{key}")),
         MenuOf::Row(ListRow::RoutineRun(id)) => Some(format!("routine-runmenu:{id}")),
@@ -140,6 +140,9 @@ impl Workspace {
 
     /// Where a right click opened `row`'s menu, when its … is not drawn: the item itself.
     fn clicked_control(&self, row: &MenuOf) -> Option<String> {
+        if let MenuOf::Row(ListRow::RepoHead(path)) = row {
+            return Some(format!("repo-fold:{path}"));
+        }
         if let MenuOf::Row(row) = row {
             return self.note_control(row);
         }
