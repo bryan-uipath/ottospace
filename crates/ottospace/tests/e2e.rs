@@ -42124,6 +42124,7 @@ fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
     const got = {};
     setTimeout(() => { throw new TypeError("Secret error"); });
     Promise.reject(new RangeError("Secret promise"));
+    Promise.reject(Object.create(null));
     new Image().src = "https://secret.example.com/?secret";
     got.word = await tried(() => taloplex.log("Secret word", {}));
     got.text = await tried(() => taloplex.log("refresh", { title: "Secret text" }));
@@ -42134,6 +42135,8 @@ fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
     got.fine = await tried(() => taloplex.log("refresh", { ms: 5200, full: true }));
     got.bare = await tried(() => taloplex.log("opened"));
     got.kept = await tried(() => taloplex.store.set("", "Secret value"));
+    const round = {}; round.round = round;
+    got.round = await tried(() => taloplex.store.set("round", round));
     got.large = await tried(() => taloplex.store.set("large", "Secret".repeat(200000)));
     got.odd = await tried(() => taloplex.fetch("https://api.example.com/", { body: 1 }));
     got.unlisted = await tried(() => taloplex.fetch("https://secret-host.example.com/?secret"));
@@ -42183,7 +42186,7 @@ fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
     otto.wait_for("the app is done", |_| (kept()["done"] == true).then_some(()));
     let bad = "bad_input";
     let want = json!({ "word": bad, "text": bad, "key": bad, "nan": bad, "huge": "too_big", "none": bad, "fine": "went",
-        "bare": "went", "kept": bad, "large": "too_big", "odd": bad, "unlisted": "not_approved", "bad": bad });
+        "bare": "went", "kept": bad, "round": bad, "large": "too_big", "odd": bad, "unlisted": "not_approved", "bad": bad });
     assert_eq!(kept()["got"], want);
     let lines = || -> Vec<Value> {
         let text = std::fs::read_to_string(home.join("log")).unwrap_or_default();
@@ -42235,6 +42238,7 @@ fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
     // Its words, for the user: in its own file, which the row's ⋯ opens.
     let file = data.join("errors.txt");
     let told = std::fs::read_to_string(&file).unwrap();
+    assert!(told.contains("no words"), "{told}");
     assert!(told.contains("TypeError: Secret error") && told.contains("RangeError: Secret promise"), "{told}");
     assert_eq!(
         std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777,
@@ -42449,10 +42453,14 @@ fn apps_section_puts_a_question_off_until_the_user_clicks_in_the_app() {
     press("allow", pane);
     otto.wait_for("the answer", |_| (got().1 == 200).then_some(()));
     // The log tells × from a no.
-    let log = std::fs::read_to_string(home.join("log")).unwrap();
-    let lines = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
-    let did: Vec<Value> = lines.filter(|line| line["ev"] == "app_permission").map(|line| line["did"].clone()).collect();
-    assert_eq!(did, ["asked", "later", "asked", "refused", "taken_back", "asked", "allowed"]);
+    let did = || -> Vec<Value> {
+        let log = std::fs::read_to_string(home.join("log")).unwrap_or_default();
+        let lines = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        lines.filter(|line| line["ev"] == "app_permission").map(|line| line["did"].clone()).collect()
+    };
+    // Written apart from the answer.
+    otto.wait_for("the last answer in the log", |_| did().contains(&json!("allowed")).then_some(()));
+    assert_eq!(did(), ["asked", "later", "asked", "refused", "taken_back", "asked", "allowed"]);
 }
 
 /// A repository's app (`apps` flag): any of its files changed, the page that shows reaches nothing and the next is asked

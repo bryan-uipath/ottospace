@@ -73,7 +73,10 @@
         return `line ${l - above}:${c}`;
       });
       const word = of => typeof of === "string" ? of.slice(0, 40).toWellFormed() : undefined;
-      const text = (stack || String(of?.message ?? of)).slice(0, 4000).toWellFormed();
+      let text = stack;
+      // `Object.create(null)` has no words, and is an error all the same.
+      try { text ||= String(of?.message ?? of); } catch { text = "no words"; }
+      text = text.slice(0, 4000).toWellFormed();
       const said = { kind, name: word(of?.name), code: word(of?.code), line, col: line && col, text };
       const key = JSON.stringify(said), had = held.get(key);
       if (had) had.times++;
@@ -199,7 +202,7 @@
       set: async (key, value) => {
         let json;
         // One that holds itself has none.
-        try { json = JSON.stringify(value) ?? "null"; } catch { throw failed("bad_input"); }
+        try { json = JSON.stringify(value) ?? "null"; } catch { throw unsent("set", "bad_input"); }
         return ask("set", key, json);
       },
     })),

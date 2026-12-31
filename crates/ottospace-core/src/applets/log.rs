@@ -268,8 +268,8 @@ struct Hour {
     dropped: u64,
     /// Each that may come again: its fields as first told, and how many came.
     again: BTreeMap<String, (Value, u64)>,
-    /// The texts of errors kept, by hash: two of one place and class may say different things.
-    texts: BTreeSet<u64>,
+    /// The texts of errors kept: two of one place and class may say different things.
+    texts: BTreeSet<String>,
 }
 
 /// What was told of each app lately: the limits.
@@ -290,7 +290,7 @@ impl Log {
         if let Said::Error(of) = said {
             times = u64::from(of.times);
             hour.dropped += u64::from(of.lost);
-            keep = hour.texts.len() < LINES && hour.texts.insert(hash(&of.text));
+            keep = hour.texts.len() < LINES && hour.texts.insert(of.text.clone());
         }
         // The user's answers are theirs to make: no asking of the app's keeps one out.
         let capped = !matches!(said, Said::Permission { did, .. } if *did != Did::Asked);
@@ -343,13 +343,6 @@ impl Log {
         }
         fits
     }
-}
-
-fn hash(text: &str) -> u64 {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
 }
 
 fn about(who: &Who, mut fields: Value) -> Value {
@@ -446,6 +439,18 @@ mod tests {
         let value = json!({ "kind": "rejection", "name": "Error", "code": "not_approved" });
         let line = logged(json!({ "op": "error", "value": value.to_string() })).unwrap();
         assert!(line.contains(r#""class":"Error","code":"not_approved""#), "{line}");
+    }
+
+    /// What a page says it was refused is its script's own two: never what ottospace alone sees.
+    #[test]
+    fn a_page_cannot_say_what_ottospace_saw() {
+        let of = |code: &str| {
+            ask(&json!({ "token": "0123456789abcdef", "id": 1, "op": "unsent", "key": "fetch", "value": code })
+                .to_string())
+        };
+        let call = |code| of(code).unwrap().call;
+        assert!(call("bad_input").is_ok() && call("too_big").is_ok());
+        assert!(["not_approved", "unavailable", "busy"].iter().all(|code| call(code) == Err(Refused::BadInput)));
     }
 
     #[test]

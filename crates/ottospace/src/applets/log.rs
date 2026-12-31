@@ -2,12 +2,12 @@
 //! the app's own file, beside what it keeps.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use ottospace_core::PaneId;
 use ottospace_core::applets::log::{FILE, Failure, Log, MAX_FILE, READY_MS, Said, Who};
 use ottospace_core::model::{Kind, web::Page};
 
-use super::Work;
 use crate::{Workspace, config, event_log, now_ms};
 
 #[derive(Default)]
@@ -15,8 +15,13 @@ pub(super) struct Told {
     log: Log,
     /// Each app that shows and has not said it drew: since when, and whether that is told.
     pub(super) waits: HashMap<PaneId, (u64, bool)>,
-    /// Apps with a first error kept, for their ⋯ (`tick_applets`).
-    pub(super) erred: Vec<String>,
+}
+
+/// A page's error, its words, into its file in `dir`; on the thread that deletes what an app keeps: never after that.
+pub(super) fn kept(dir: &Path, failure: &Failure, draft: bool) -> bool {
+    let before = crate::collect::read_plain(&dir.join(FILE), MAX_FILE as u64).unwrap_or_default();
+    let text = failure.kept(&String::from_utf8_lossy(&before), &event_log::now(), draft);
+    config::write_mode(dir, FILE, text.as_bytes(), Some(0o600)).is_ok()
 }
 
 impl Workspace {
@@ -42,25 +47,6 @@ impl Workspace {
             event_log::event(event, fields);
         }
         keep
-    }
-
-    /// A page's error: its words to the app's own file, each once an hour, a few of them.
-    pub(super) fn applet_erred(&mut self, id: &str, who: &Who, failure: &Failure) {
-        if self.applet_said(who, &Said::Error(failure.clone()))
-            && let Some(place) = self.applet_place(id)
-        {
-            let (dir, failure, draft) = (place.data, failure.clone(), who.draft);
-            // On the thread that deletes what an app keeps: never after that.
-            let write = move || {
-                let before = crate::collect::read_plain(&dir.join(FILE), MAX_FILE as u64).unwrap_or_default();
-                let text = failure.kept(&String::from_utf8_lossy(&before), &event_log::now(), draft);
-                let _ = config::write_mode(&dir, FILE, text.as_bytes(), Some(0o600));
-            };
-            let _ = self.applets.calls.send(Work::Then(Box::new(write)));
-            if self.model.applets.listed.iter().any(|app| app.id == id && !app.about.errors) {
-                self.applets.log.erred.push(id.into());
-            }
-        }
     }
 
     /// `pane`'s app showed for `ms` and has not said it drew.

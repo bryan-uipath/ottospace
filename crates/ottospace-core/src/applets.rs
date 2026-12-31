@@ -460,6 +460,8 @@ pub fn ask(line: &str) -> Option<Ask> {
         Some("error") => line["value"].as_str().ok_or(Refused::BadInput).and_then(log::Failure::read).map(Call::Error),
         Some("unsent") => key(&line).and_then(|op| {
             let code = line["value"].as_str().and_then(Refused::of);
+            // The two its own script refuses: any other is what ottospace saw, not the page's to say.
+            let code = code.filter(|code| matches!(code, Refused::BadInput | Refused::TooBig));
             code.and_then(|code| log::Said::refused(&op, code)).map(Call::Unsent).ok_or(Refused::BadInput)
         }),
         Some("log") => key(&line).and_then(|name| {

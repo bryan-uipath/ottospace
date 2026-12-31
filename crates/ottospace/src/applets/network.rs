@@ -85,7 +85,7 @@ pub(super) struct Network {
     waiting: HashMap<u64, (String, Call)>,
     running: HashMap<u64, Running>,
     /// When each card was first drawn.
-    seen: std::cell::RefCell<HashMap<(PaneId, u64), Instant>>,
+    seen: std::cell::RefCell<HashMap<(PaneId, u64), (Instant, bool)>>,
 }
 
 /// An address and its host, as it is asked for: `https:`, a name, no port or login of its own. No fragment.
@@ -276,16 +276,27 @@ impl Workspace {
         network.last += 1;
         let (n, pane) = (network.last, call.pane);
         let (host, writes) = (call.host.clone(), call.gh.as_ref().map_or(!call.request.method.reads(), |gh| gh.writes));
-        let who = call.who.clone();
         network.waiting.insert(n, (app.clone(), call));
         let asks = Use { n, pane, app, host, writes, uses, stamp, draft, keeps, repo };
         self.dispatch(Action::AppletUse(asks), Origin::System, window, cx);
-        // A card of its own came up; one more call on a card there is no other question.
-        let card = self.model.applets.cards.iter().find(|card| card.calls.first() == Some(&n));
-        if let Some(line) = card.map(|card| card.line.clone()) {
-            self.applet_said(&who, &Said::Permission { host: line.host.clone(), line: Some(line), did: Did::Asked });
-        }
         cx.notify();
+    }
+
+    /// Each card drawn, to the log, once: one behind another in its pane was not asked yet.
+    pub(super) fn applets_asked(&mut self) {
+        let seen = self.applets.network.seen.get_mut();
+        let new = |card: &&applets::grants::Card| {
+            let of = card.calls.first().and_then(|n| seen.get_mut(&(card.pane, *n)));
+            of.is_some_and(|(_, told)| !std::mem::replace(told, true))
+        };
+        for card in self.model.applets.cards.iter().filter(new).cloned().collect::<Vec<_>>() {
+            self.applet_card_said(card, Did::Asked);
+        }
+    }
+
+    fn applet_card_said(&mut self, card: applets::grants::Card, did: Did) {
+        let who = self.applet_who(&card.app, Some(card.pane));
+        self.applet_said(&who, &Said::Permission { host: card.line.host.clone(), line: Some(card.line), did });
     }
 
     fn applet_refused(&mut self, call: &Call, why: Refused) {
@@ -351,6 +362,7 @@ impl Workspace {
             }
         }
         self.applet_calls_gone();
+        self.applets_asked();
     }
 
     /// `Effect::AppletStop`: `app`'s requests to `host` end now, unanswered by it.
@@ -371,7 +383,8 @@ impl Workspace {
         let card = self.model.applets.cards.iter().find(first);
         let Some((n, card)) = card.and_then(|card| Some((*card.calls.first()?, card.clone()))) else { return };
         let seen = self.applets.network.seen.borrow().get(&(pane, n)).copied();
-        if seen.is_some_and(|since| since.elapsed() >= ARMED) {
+        if seen.is_some_and(|(since, _)| since.elapsed() >= ARMED) {
+            self.applets_asked();
             // × is no answer: neither yes nor no.
             let (allowed, did) = match name {
                 "allow" => (Some(true), Did::Allowed),
@@ -381,8 +394,7 @@ impl Workspace {
             self.dispatch(Action::AppletAnswer { pane, n, allowed }, self.input, window, cx);
             // Only the user's is taken: the card is then gone.
             if !self.model.applets.cards.iter().any(|card| card.calls.first() == Some(&n)) {
-                let said = Said::Permission { host: card.line.host.clone(), line: Some(card.line), did };
-                self.applet_said(&self.applet_who(&card.app, Some(pane)), &said);
+                self.applet_card_said(card, did);
             }
             cx.notify();
         }
@@ -404,7 +416,7 @@ impl Workspace {
         let n = *card.calls.first()?;
         let mut seen = self.applets.network.seen.borrow_mut();
         seen.retain(|(of, n), _| cards.iter().any(|card| card.pane == *of && card.calls.first() == Some(n)));
-        seen.entry((pane, n)).or_insert_with(Instant::now);
+        seen.entry((pane, n)).or_insert_with(|| (Instant::now(), false));
         let mark = |name: &str| self.controls.mark(format!("applet-{name}:{pane}"));
         let click = |name: &'static str| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {

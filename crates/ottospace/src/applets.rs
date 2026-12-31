@@ -4,10 +4,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
-use ottospace_core::applets::log::{FILE, Said, Who};
+use ottospace_core::applets::log::{FILE, Failure, Said, Who};
 use ottospace_core::applets::{self, About, App, Ask, Call, MAX_STORE, Make, Refused, Start, Store};
 use ottospace_core::calendar::fetch::size;
 use ottospace_core::features::Feature;
@@ -96,6 +98,8 @@ enum Work {
     Ask(PaneId, Who, Place, Option<Listed>, Ask),
     /// An app's files as its page asks for the network: its id, its place, the `app.json` as above, and the page itself.
     Look(String, Box<network::Call>, Place, Option<Listed>, Option<std::sync::Arc<[u8]>>),
+    /// A page's error, of its document (`doc`), into the errors file beside what that document keeps. `bool`: a draft's.
+    Erred(PaneId, String, Place, Option<Listed>, Box<Failure>, bool),
     Then(Box<dyn FnOnce() + Send>),
 }
 
@@ -160,6 +164,8 @@ pub struct Reader {
     looked: Receiver<network::Looked>,
     network: network::Network,
     fetched: (Sender<Fetched>, Receiver<Fetched>),
+    /// An errors file was written: the apps are read again, for their ⋯.
+    erred: Arc<AtomicBool>,
     log: log::Told,
 }
 
@@ -198,6 +204,8 @@ impl Reader {
             }
         });
         let (calls, called) = channel::<Work>();
+        let erred = Arc::new(AtomicBool::new(false));
+        let wrote = erred.clone();
         let (answer, answers) = channel();
         let (look, looked) = channel();
         // One at a time, in the order asked: a get after a set reads it.
@@ -213,6 +221,13 @@ impl Reader {
                         let bound = Bound::of(&mut bound, call.pane, &call.ask.doc, &place, design.as_ref());
                         let _ = look.send(call.look(app, &place, design, served, bound));
                         web::PAINTED.ring();
+                        continue;
+                    }
+                    Work::Erred(pane, doc, place, design, failure, draft) => {
+                        let dir = &Bound::of(&mut bound, pane, &doc, &place, design.as_ref()).data;
+                        if log::kept(dir, &failure, draft) {
+                            wrote.store(true, SeqCst);
+                        }
                         continue;
                     }
                     Work::Then(then) => {
@@ -243,6 +258,7 @@ impl Reader {
             looked,
             network: Default::default(),
             fetched: channel(),
+            erred,
             log: Default::default(),
         }
     }
@@ -521,18 +537,12 @@ impl Workspace {
             self.dispatch(Action::SetApplets { on: true, listed }, Origin::System, window, cx);
         }
         self.applets.of = of.clone();
-        // An open app's ⋯ shows its errors now, not at the section's next read.
-        let erred = std::mem::take(&mut self.applets.log.erred);
-        if !erred.is_empty() {
-            let mut listed = self.model.applets.listed.clone();
-            listed.iter_mut().for_each(|app| app.about.errors |= erred.contains(&app.id));
-            self.dispatch(Action::SetApplets { on: true, listed }, Origin::System, window, cx);
-        }
         let open = self.model.sidebar() == Some(Section::Apps);
         let opened = open && !self.applets.open;
         self.applets.open = open;
         let now = now_ms();
-        if moved || projects::due(open, opened, self.applets.last, now) {
+        let erred = self.applets.erred.swap(false, SeqCst);
+        if moved || erred || projects::due(open, opened, self.applets.last, now) {
             self.applets.last = Some(now);
             self.applets_read();
         }
@@ -569,7 +579,15 @@ impl Workspace {
             }
             let who = self.applet_who(&id, Some(pane));
             match &ask.call {
-                Ok(Call::Error(failure)) => self.applet_erred(&id, &who, failure),
+                Ok(Call::Error(failure)) => {
+                    // Each text once an hour, a few of them.
+                    let keep = self.applet_said(&who, &Said::Error(failure.clone()));
+                    if let Some(place) = self.applet_place(&id).filter(|_| keep) {
+                        let (design, failure) = (self.applet_listed(pane), Box::new(failure.clone()));
+                        let erred = Work::Erred(pane, ask.doc.clone(), place, design, failure, who.draft);
+                        let _ = self.applets.calls.send(erred);
+                    }
+                }
                 Ok(Call::Unsent(said)) => _ = self.applet_said(&who, said),
                 Ok(Call::Log(entry)) => _ = self.applet_said(&who, &Said::Entry(entry.clone())),
                 _ => {}
