@@ -337,7 +337,8 @@ pub enum Request {
     },
     /// Ends the work packet a factory sent the live task named by the caller's pass: `done`, or not, with why in
     /// `summary`; `output`, each field its station asks for. The reply is `{"ok":true}` once it is in the factory's log,
-    /// else what is wrong with it, to be sent again.
+    /// else what is wrong with it, to be sent again. From a routine's run whose station hands on to a queue: `packets`,
+    /// each thing it found; the reply says how many are `new`, `known` (there already, or refused by the user) and `over` the queue's limit.
     FactoryResult {
         done: bool,
         summary: String,
@@ -345,6 +346,8 @@ pub enum Request {
         pr: Option<String>,
         #[serde(default)]
         output: serde_json::Map<String, serde_json::Value>,
+        #[serde(default)]
+        packets: Option<Vec<ottospace_core::factory_log::Finding>>,
     },
     /// Saves a note to the memory of the agent of the live task named by the caller's pass
     /// (`<agent>.memory.md` in the agents folder): `scope` `general` (the default) or `repo`, the

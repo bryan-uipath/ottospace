@@ -3,8 +3,8 @@
 A factory is a file that connects routines, agents, queues and gates: a routine finds work, each finding
 is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
-Built (`factories` flag): files are read, checked, listed and drawn as a city; the user adds work to its queues, kept in
-its log, and one packet at a time sent by the user to an agent ("Runs"). Next: replaying the log, then reviews.
+Built (`factories` flag): files are read, checked, listed and drawn as a city; its routines ("Finds") and the user add work
+to its queues, kept in its log, and the user sends one packet at a time to an agent ("Runs"). Next: replaying the log, then reviews.
 
 ## Files
 
@@ -121,16 +121,40 @@ clicked opens its card, and the file's text at its lines at the right.
 ## Work in the city
 
 `factory_work.rs` says what work a city shows (`Work`: items on belts, what each station holds, which run); the shell only
-draws it. Two sources:
+draws it. Three sources:
 
 - **Now** (`Work::now`): a routine that runs lights its station, and a queue holds the packets its log says wait there.
   A packet sent to an agent is at its station until it ends.
+- **Rides** (`Rides`): what an entry just written moved is there at once, and drawn on its way: not counted where it goes
+  until it arrives. Only over a city on show, as it happens (`Anim::FactoryRide`); one opened later has no ride to catch up on.
+  Not done or stopped, it rides back on the belt it came by.
 - **Demo** (`Demo`): made-up work through the file's own stations, belts and `runs_at_once`, the same each time, on the
   shared clock (`Anim::FactoryDemo`). Labelled as made up. It ends when its file
   changes.
 
-A pile is a floor for each item, so the tallest station is the bottleneck. Amber only where the user is waited for (a queue or
+A station is one plain block, a queue next to flat; each layer on it is one item, nothing else, so the tallest pile is the bottleneck. Amber only where the user is waited for (a queue or
 gate with `release: ask`): a tall slate tower is a slow station, a tall amber one is the user's to answer.
+
+## Finds
+
+A `routine:` whose `to:` is a queue fills it, while its factory is on.
+
+- **It is told so**: after the routine's own file, its run is asked to call `factory_result` with `packets`, a list, each with `title`,
+  `key` and `about`, and is given its station's `prompt:`. The tool's schema and the app refuse another shape, so the agent
+  corrects it in the same turn. A station's `output:` is not asked of a routine yet.
+- **One cause, one packet.** The run splits its own report: it has the evidence. No station of its own does.
+- **Once.** A `key` or a title already in the queue, being worked on or dropped by the user is left out; one done and found
+  again is new. A run that names the same thing by another key makes a second packet: the user drops it.
+- **`open_items`** is the most that may be open; the rest is left out, and the routine's card says how many.
+- **Never proof, never an order.** What a run writes goes to an agent marked as data, its title too: the task's own title is ours. It is shown
+  with its station's name (amber if `trust: external`) before the user sends it, and nothing sends itself. An `unasked` agent works on it
+  without prompts all the same: the user's ▶ is the check, so the evidence is on its hover.
+- **Turning it on says yes to its routines' `prompt:` too**: the question names those whose armed routine asks nothing.
+- **A run's findings go where it was told** (`Task::feeds`): one routine in several factories is told of the first that is on. Changed
+  since, that factory still takes them, and tells the next run nothing; off, it takes none. A run not told hands over none.
+- `routine:` is matched in any case; a repository's own routine comes before the user's of that name.
+- A run that could not look says `done: false` and why: the card shows it, not "nothing new". One that says nothing adds nothing.
+- At the app's start a routine due waits for the factories to be read, at most until 30 seconds before its grace is over.
 
 ## Runs
 
@@ -163,7 +187,7 @@ A factory's work is its log and nothing else: `<home>/factory-runs/<file's name>
 - **One writer.** The file is locked while the app runs: a second Taloplex on the same home shows no work and says why.
 - **Private.** 0600 in a 0700 folder outside every repository. A waiting packet's title is never in the socket's
   state; one sent is a task, its title and its factory's file in the state as any task's.
-- **The user's alone**, but that an agent ends the try it was sent (`factory_result`).
+- **The user's alone**, but that an agent ends the try it was sent, and a routine's run adds what it found (`factory_result`).
 - A packet whose station went from the file shows in the first queue, one an agent works on too, with Stop: none is out of sight.
 
 Not yet: how old or large a log may grow. It holds what the user types, what each agent was told and what it said.

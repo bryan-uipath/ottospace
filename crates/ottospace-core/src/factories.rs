@@ -374,6 +374,8 @@ fn makes(station: &Station) -> bool {
 pub struct Factories {
     /// The flag is on and there is a home.
     pub on: bool,
+    /// The files were read since the flag went on.
+    pub read: bool,
     /// Each repository's own, then the user's; by name.
     pub listed: Vec<Factory>,
     /// How each pane shows its factory's file, once the user moved or turned it.
@@ -407,7 +409,8 @@ impl Factories {
             let group = f.group().map(crate::repos::by_name);
             (group.is_none(), group, f.name.to_lowercase(), f.file.clone())
         });
-        (self.on, self.listed) = (on, listed);
+        // The first says the flag is on, before any file is read.
+        (self.read, self.on, self.listed) = (on && self.on, on, listed);
     }
 }
 

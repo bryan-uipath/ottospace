@@ -113,6 +113,9 @@ pub enum Act {
     /// The commits of `root`'s change were read (`Model::rail_commits_asked`), for its ask `asking`; none: git could
     /// not. The shell's.
     Commits { root: String, asking: u64, commits: Option<Vec<crate::review::Commit>>, cut: bool, by_pr: bool },
+    /// Task `task`'s machine was looked at (`Model::look_asked`): the commit its worktree is at, here now, and the one
+    /// its change is from; or why not. The shell's.
+    Looked { task: crate::tasks::TaskId, look: Result<(String, Option<String>), String> },
     /// The callers of its caret's function were found (`Model::rail_links_asked`); none: no such one. The shell's.
     Linked { of: super::rail_uses::Of, change: u64, links: Option<super::rail_uses::Links> },
     /// A checkout's change was read for the list of them (`Model::rail_places_asked`). The shell's.
@@ -615,6 +618,7 @@ impl Model {
             | Act::Read { .. }
             | Act::Local { .. }
             | Act::Commits { .. }
+            | Act::Looked { .. }
             | Act::Linked { .. }
             | Act::Counted { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
             Act::Pin
@@ -669,6 +673,7 @@ impl Model {
             Act::Commits { root, asking, commits, cut, by_pr } => {
                 self.rail_commits_read(&root, asking, commits, cut, by_pr)
             }
+            Act::Looked { task, look } => self.looked(task, look),
             Act::Linked { of, change, links } => self.rail_linked(&of, change, links),
             Act::Counted { path, lines } => self.rail_counted(path, lines),
             Act::Seen { look } => {

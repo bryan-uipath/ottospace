@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
 use ottospace_core::agents::Saved;
 use ottospace_core::factories::{Factory, Known};
-use ottospace_core::factory_log::Entry;
+use ottospace_core::factory_log::{Entry, Finding};
 use ottospace_core::features::Feature;
 use ottospace_core::list::ListGroup;
 use ottospace_core::model::factory_run::{Given, Power};
@@ -41,6 +41,8 @@ pub struct Reader {
     /// Each factory's log, by its file, open for as long as the app runs.
     logs: BTreeMap<String, Log>,
     of: Option<Of>,
+    /// What the list now in the model was read of.
+    read: Option<Of>,
     last: Option<u64>,
     open: bool,
     /// The factory files on show, as each was last read.
@@ -98,7 +100,17 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, opened, logs: BTreeMap::new(), of: None, last: None, open: false, files: Vec::new() }
+        Self {
+            asks,
+            reads,
+            opened,
+            logs: BTreeMap::new(),
+            of: None,
+            read: None,
+            last: None,
+            open: false,
+            files: Vec::new(),
+        }
     }
 }
 
@@ -161,8 +173,14 @@ impl Workspace {
             .iter()
             .filter(|task| !self.model.put_away(task.id))
             .filter_map(|task| task.packet.as_ref());
+        let finds = |task: &ottospace_core::tasks::Task| {
+            task.routine.is_some() && task.shown() == ottospace_core::tasks::State::Running
+        };
         let owed = of.is_some() && owed.into_iter().any(|of| !self.model.factories.logs.contains_key(&of.factory));
-        let open = self.model.sidebar() == Some(Section::Factories) || !files.is_empty() || owed;
+        // A routine's run is told where its findings go, and hands them over, with none on show: read once at start
+        // (again if the repositories or machines come after), then while one runs.
+        let feeds = of.is_some() && (self.factories.read != of || self.model.tasks.list.iter().any(finds));
+        let open = self.model.sidebar() == Some(Section::Factories) || !files.is_empty() || owed || feeds;
         self.factories.files = files;
         let opened = open && (changed || !self.factories.open || self.factories.of != of);
         self.factories.open = open;
@@ -183,6 +201,7 @@ impl Workspace {
         // Read of other repositories, or before the flag went off: dropped.
         if let Some((_, listed)) = self.factories.reads.try_iter().last().filter(|(read, _)| Some(read) == of.as_ref())
         {
+            self.factories.read = of;
             self.dispatch(Action::SetFactories { on: true, listed }, Origin::System, window, cx);
             cx.notify();
         }
@@ -193,6 +212,7 @@ impl Workspace {
         let log = self.factories.logs.get_mut(file).ok_or_else(|| "its log is not open".to_string());
         match log.and_then(|log| log.append(entry)) {
             Ok(()) => {
+                self.floor_rides(file, entry);
                 let logged = Action::FactoryLogged { file: file.into(), entry: entry.clone() };
                 self.dispatch(logged, Origin::System, window, cx);
             }
@@ -200,14 +220,20 @@ impl Workspace {
         }
     }
 
-    /// What agent `id` says of its work packet: `Ok` once it is in the log.
+    /// What agent `id` says of its work packet, or its routine's run found: the reply, once it is in the log.
     pub(crate) fn factory_result(
         &mut self,
         id: ottospace_core::tasks::TaskId,
-        (done, said, pr, output): (bool, String, Option<String>, serde_json::Map<String, serde_json::Value>),
+        (done, said, pr, output, packets): (
+            bool,
+            String,
+            Option<String>,
+            serde_json::Map<String, serde_json::Value>,
+            Option<Vec<Finding>>,
+        ),
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<serde_json::Value, String> {
         let link = pr.map(|pr| Link::parse(&pr).ok_or(BAD_PR)).transpose()?.map(|link| Link { own: true, ..link });
         // With its repository, if its task knows that.
         let named = |link: &Link| {
@@ -216,9 +242,12 @@ impl Workspace {
             format!("{}#{}", repo.map_or("", String::as_str), link.number)
         };
         let output = output.into_iter().map(|(field, value)| (field, value.to_string())).collect();
-        let given = Given { done, said, pr: link.as_ref().map(named), output };
-        self.model.packet_answer(id, &given)?;
+        let given = Given { done, said, pr: link.as_ref().map(named), output, packets };
+        let (file, entry) = self.model.factory_answer(id, &given)?;
         self.dispatch(Action::FactoryResult { task: id, given: given.clone() }, Origin::Socket, window, cx);
+        if let Some(found) = self.model.found_logged(&file, &entry) {
+            return Ok(serde_json::json!({ "ok": true, "new": found.new, "known": found.known, "over": found.over }));
+        }
         if !self.model.packet_answered(id, &given) {
             return Err(
                 "it is not in the factory's log: its time ran out, or it could not be written. Try again".into()
@@ -227,7 +256,7 @@ impl Workspace {
         if let Some(link) = link {
             self.dispatch(Action::TaskPrs { id, links: vec![link], read: false }, Origin::Socket, window, cx);
         }
-        Ok(())
+        Ok(serde_json::json!({ "ok": true }))
     }
 
     /// The panes on show whose file is in a `factories` folder.

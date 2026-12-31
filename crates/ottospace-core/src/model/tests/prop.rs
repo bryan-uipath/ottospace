@@ -1319,6 +1319,7 @@ impl Gen<'_> {
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
             packet: None,
+            feeds: None,
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
@@ -3796,7 +3797,13 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(32) {
+        Action::SideRail(match g.rng.below(33) {
+            32 => {
+                let base = g.rng.coin().then(|| "b".repeat(40));
+                let head = g.rng.pick(&["a", "c", "not one"]).repeat(40);
+                let look = if g.rng.one_in(4) { Err("gone".into()) } else { Ok((head, base)) };
+                Act::Looked { task: g.m.code_away().unwrap_or_else(|| g.task()), look }
+            }
             30 | 31 => {
                 let panes: Vec<PaneId> = g.m.panes.iter().map(|pane| pane.id).collect();
                 Act::Move { pane: (!g.rng.one_in(3)).then(|| g.one_of(&panes, |_| 99)) }
@@ -12750,7 +12757,12 @@ fn code(sent: &Envelope) -> String {
         if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Seen { .. })
             || matches!(
                 act,
-                Act::Review(_) | Act::Read { .. } | Act::Local { .. } | Act::Commits { .. } | Act::Linked { .. }
+                Act::Review(_)
+                    | Act::Read { .. }
+                    | Act::Local { .. }
+                    | Act::Commits { .. }
+                    | Act::Looked { .. }
+                    | Act::Linked { .. }
             )
         {
             let act = serde_json::to_string(act).unwrap_or_default();

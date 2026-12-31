@@ -41601,6 +41601,94 @@ fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
     city("changed", &|c| c["power"] == "Changed");
 }
 
+/// What a routine's run finds goes to its factory's queue by itself: each finding a packet that rides there, none twice.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_factorys_routine_fills_its_queue() {
+    let home =
+        user_folder("factory-feed", r#"{"restore_layout": false, "conversation_view": "native", "sessions": false}"#);
+    let (app, bin, record) = (home.join("app"), home.join("bin"), home.join("record"));
+    for dir in [&app, &bin, &record, &home.join("agents"), &home.join("factories"), &home.join("routines")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let app = app.canonicalize().unwrap();
+    assert!(Command::new("git").arg("-C").arg(&app).args(["init", "-q"]).status().unwrap().success());
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    std::fs::write(home.join("agents/made-up-fixer.md"), "---\nrunner: claude\n---\nFix it.\n").unwrap();
+    std::fs::write(
+        home.join("routines/nightly.md"),
+        "---\nname: nightly\ntrigger:\n  cron: \"30 6 * * *\"\n---\nMade up.\n",
+    )
+    .unwrap();
+    let file = home.join("factories/a.yml");
+    let text = format!(
+        "version: 1\nname: made-up\nrepo: {}\nstations:\n  tests:\n    routine: nightly\n    to: todo\n  todo:\n    \
+         queue: priority\n    to: fix\n  fix:\n    agent: made-up-fixer\n    worktree: new\n    to: land\n  land:\n    \
+         gate: ready-to-land\n",
+        app.display()
+    );
+    std::fs::write(&file, text).unwrap();
+    let ottospace = support::app();
+    let packet = |n: u32| json!({"title": format!("Broken {n}"), "key": format!("test_{n}"), "about": "a.rs:1"});
+    let found = |all: &[u32]| {
+        let packets: Vec<Value> = all.iter().map(|n| packet(*n)).collect();
+        json!({"cmd": "factory_result", "done": true, "summary": format!("{all:?}"), "packets": packets}).to_string()
+    };
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "factories"),
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", record.to_str().unwrap()),
+        ("FAKE_CTL", &found(&[1, 2, 3])),
+        ("FAKE_OTTOSPACE", ottospace.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("factory-feed", &env);
+    otto.call(json!({"cmd": "repo_add", "path": app.to_str().unwrap()}));
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    let city = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| is(&o.call(json!({"cmd": "state"}))["viewers"]["2"]["factory"]).then_some(()))
+    };
+    let click = |control: &str| otto.user_click(at(otto.control(control), 0.5, 0.5));
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok().filter(|text| text.ends_with('\n'));
+    let reply = |name: &str| {
+        let said = otto.wait_for(name, |_| read(name));
+        serde_json::from_str::<Value>(said.trim()).unwrap()
+    };
+
+    city("off", &|c| c["stations"] == 4 && c["power"] == "Off");
+    click("factory-power:2");
+    otto.wait_for("asked", |o| (o.call(json!({"cmd": "state"}))["state"]["confirm"]["factory"] == true).then_some(()));
+    otto.user_key("cmd-enter");
+    city("on", &|c| c["power"] == "On");
+    // Opened now: a click on the city closes it.
+    otto.call(json!({"cmd": "section", "section": "routines", "as": "user"}));
+    otto.wait_for("its row", |o| o.control_opt("routine-run:0"));
+    click("routine-run:0");
+    otto.wait_for("its run", |_| read("starts"));
+    // ▶ shows the run: back to the city.
+    click("top:back");
+    city("its routine lit", &|c| c["running"] == 1);
+    std::fs::write(record.join("ask-1"), "").unwrap();
+    // On their way, then there.
+    city("riding", &|c| c["moving"].as_u64() > Some(0) && c["held"][1].as_u64() < Some(3));
+    city("there", &|c| c["held"] == json!([0, 3, 0, 0]) && c["moving"] == 0);
+    assert_eq!(reply("ctl-own-1"), json!({"ok": true, "new": 3, "known": 0, "over": 0}));
+    assert!(read("ctl-none-1").is_none_or(|said| said.contains("live task pass")));
+    let told = otto.wait_for("what it was told", |_| read("stdin"));
+    assert!(told.contains("factory_result") && told.contains("Made up."), "{told}");
+
+    let log = || {
+        let runs = std::fs::read_dir(home.join("factory-runs")).unwrap().next().unwrap().unwrap().path();
+        let log = std::fs::read_to_string(runs.join("log.jsonl")).unwrap();
+        log.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>()
+    };
+    // The made-up pass and none added nothing.
+    assert_eq!(log().iter().map(|entry| entry["t"].clone()).collect::<Vec<_>>(), ["on", "found"]);
+}
+
 /// A factory's file is its city, its repository's own city in it: a station's card by a click, 2D, a comment on a
 /// station that has its lines, its text by the user's ⌃G, and drawn anew when the file changes.
 #[test]
@@ -44170,6 +44258,55 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
         seen.iter().any(|path| path.starts_with("/file-")).then_some(seen)
     });
     assert!(asked.iter().all(|path| !path.starts_with("/ottospace") && path != "/link"), "{asked:?}");
+}
+
+/// The code view of a task on a machine is its worktree's there, while its agent works: its files and their lines,
+/// followed as they change; none of this Mac's own, and nothing of it checked out here.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_code_view_of_a_task_on_a_machine_is_its_worktree_there() {
+    // No result: its agent works on.
+    let turn = vec![rig_init(), rig_text("Hello from atlas.")];
+    let features = json!({"workers": true, "side_rail": true});
+    let rig = Rig::with_env("machines-code", &[("turn1.jsonl", turn)], features, "terminal", &[]);
+    let (otto, work) = (rig.otto(), rig.wdir.join("work"));
+    git(&rig.app, &["init", "-q", "-b", "main"]);
+    git(&rig.app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&work, &["clone", "-q", rig.app.to_str().unwrap(), "."]);
+    // This Mac's own, never the task's.
+    std::fs::write(rig.app.join("mine.txt"), "made-up\n".repeat(2000)).unwrap();
+    let said = |args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(&rig.app).args(args).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let here = || (said(&["for-each-ref"]), said(&["status", "--porcelain"]), said(&["worktree", "list"]));
+    let before = here();
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
+    rig.file("s a y space h i space % a t l a s space > a p p");
+    let made = work.join(".ottospace/worktrees/say-hi");
+    otto.wait_for("its worktree there", |_| made.join(".git").is_file().then_some(()));
+    std::fs::write(made.join("new.rs"), "made-up\nnew\n").unwrap();
+    otto.wait_for("its agent at work", |_| (rig.chat()["replies"].as_array()?.len() == 1).then_some(()));
+    let press = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        click_with(otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
+    };
+    press("top:code");
+    until("its lines there", &|s| s["code_button"]["added"] == 2 && s["rail_review"]["away"] == "atlas");
+    press("side-rail:file-0");
+    let open = until("its file's diff", &|s| {
+        let review = &s["rail_review"];
+        review["open"] == "new.rs" && review["diff"]["added"] == 2 && review["drawn"] == true
+    });
+    assert_eq!(open["rail_review"]["uncommitted"], 0, "none of this Mac's: {}", open["rail_review"]);
+    // Changed there: followed here.
+    std::fs::write(made.join("new.rs"), "made-up\nnew\nmore\n").unwrap();
+    until("its new line", &|s| s["code_button"]["added"] == 3 && s["rail_review"]["diff"]["added"] == 3);
+    assert_eq!(here(), before, "nothing of it checked out here");
 }
 
 /// A task tagged `%atlas` runs on that paired worker (the real `ottospace-worker` over loopback,
