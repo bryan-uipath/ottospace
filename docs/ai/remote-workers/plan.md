@@ -106,7 +106,7 @@ deferred. Chosen: Noise over TCP, any carrier.
   binds loopback only.
 - **Finding the main:** addresses learned at pairing (tailnet name, `<host>.local`, last ones, one
   typed), retried with back-off.
-- **Keys:** macOS Keychain, Windows DPAPI (user scope), Linux `systemd-creds --user` (systemd 256 or later; a
+- **Keys:** macOS Keychain, Windows DPAPI (user scope; the machine's where SSH signed in with a key, as Windows then refuses the user's: the home's DACL keeps it), Linux `systemd-creds --user` (systemd 256 or later; a
   server has no Secret Service).
   No secure store: offline, and it says why.
 - **Starts at login,** per user, no admin: a LaunchAgent, an `HKCU\…\Run` value, a systemd user
@@ -518,6 +518,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
 6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
 6c. **Machine providers** (§9): listed and connected as the settings say (`workers/hosts.rs`), then created and deleted, signed in and cloned to.
+    Windows ones too (`workers/there.rs`): PowerShell over the same SSH, a boot task (S4U) in place of the unit; the app
+    carries that worker, built on the Mac (`scripts/worker-windows`).
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;

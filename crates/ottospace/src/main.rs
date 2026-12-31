@@ -3597,8 +3597,8 @@ impl Workspace {
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
                 Effect::HostEditor { host, by } => self.workers.hosts.act(Ask::Editor(host.clone()), by.clone()),
                 Effect::HostAccess { host, runner, access } => {
-                    if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
-                        self.workers.hosts.access((host.clone(), *runner, *access), provider.clone());
+                    if let Some(reach) = self.host_reach(host) {
+                        self.workers.hosts.access((host.clone(), *runner, *access), reach);
                     }
                 }
                 Effect::HostVars { host, ask, does } => self.host_vars((host.clone(), *ask), does.clone(), window, cx),
@@ -3763,14 +3763,14 @@ impl Workspace {
                 }
                 // Carried out with its pane's `Opened`, before the shell starts.
                 Effect::HostClone { host, remote } => {
-                    if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
-                        self.workers.hosts.clone_on(host.clone(), remote.clone(), provider.clone());
+                    if let Some(reach) = self.host_reach(host) {
+                        self.workers.hosts.clone_on(host.clone(), remote.clone(), reach);
                     }
                 }
                 Effect::HostOffers => self.cloner.offer(),
                 Effect::HostSignCheck { host, ask } => {
-                    if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
-                        self.workers.hosts.signed(host.clone(), *ask, provider.clone());
+                    if let Some(reach) = self.host_reach(host) {
+                        self.workers.hosts.signed(host.clone(), *ask, reach);
                     }
                 }
                 Effect::History { .. }
