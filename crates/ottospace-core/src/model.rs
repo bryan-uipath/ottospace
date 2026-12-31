@@ -2171,7 +2171,7 @@ pub enum Action {
     ToggleGroup {
         heading: Heading,
     },
-    /// The Tasks section by state, or by project.
+    /// The Tasks section by state, by project or by machine.
     TasksView {
         view: TasksView,
     },
@@ -2179,6 +2179,11 @@ pub enum Action {
     /// `done` its "Done" line.
     ToggleProject {
         project: Option<String>,
+        done: bool,
+    },
+    /// The same of a machine of the Machine view, by name (`None`: this Mac).
+    ToggleMachine {
+        machine: Option<String>,
         done: bool,
     },
     /// What a session of a task's agent did, as the shell last read it (`progress`), and the
@@ -5046,6 +5051,7 @@ impl Action {
             | Action::ViewerTab { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
+            | Action::ToggleMachine { .. }
             | Action::SessionWork { .. }
             | Action::SetSessions { .. }
             | Action::SessionQuiet { .. }
@@ -6100,6 +6106,7 @@ impl Action {
             | Action::ToggleGroup { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
+            | Action::ToggleMachine { .. }
             | Action::SessionWork { .. }
             | Action::SetSessions { .. }
             | Action::SessionQuiet { .. }
@@ -6350,6 +6357,17 @@ impl RunFolds {
     }
 }
 
+/// Takes `name` out of `list`, or puts it in.
+fn toggle(list: &mut Vec<Option<String>>, name: Option<String>) {
+    match list.iter().position(|n| *n == name) {
+        Some(at) => drop(list.remove(at)),
+        None => list.push(name),
+    }
+}
+
+/// A project's (or machine's) tasks, each with its state's group.
+type NamedGroup<'a> = (Option<String>, Vec<(tasks::Group, &'a Task)>);
+
 struct TaskPlace<'a> {
     heading: Heading,
     group: tasks::Group,
@@ -6365,12 +6383,14 @@ pub enum TasksView {
     State,
     /// A group a `#project`.
     Project,
+    /// A group a machine: this Mac, then each paired one.
+    Machine,
 }
 
-/// A project of the Project view, as drawn.
+/// A project of the Project view, or a machine of the Machine view, as drawn.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProjectGroup {
-    /// `None`: the tasks of no project, last.
+    /// `None`: the tasks of no project, last. In the Machine view the machine's name: this Mac's, first.
     pub project: Option<String>,
     pub folded: bool,
     /// Its tasks by state: the bar's segments.
@@ -8132,6 +8152,9 @@ pub struct Model {
     /// Projects of the Project view that are folded, and those whose "Done" line is open.
     pub folded_projects: Vec<Option<String>>,
     pub open_done: Vec<Option<String>>,
+    /// The same of the Machine view's machines.
+    pub folded_machines: Vec<Option<String>>,
+    pub open_done_machines: Vec<Option<String>>,
     /// Routines whose open runs past `crate::routines::OPEN_CAP` are unfolded, by lower-case name. Not kept between runs.
     #[serde(skip)]
     pub runs_unfolded: Vec<String>,
@@ -9004,6 +9027,8 @@ impl Default for Model {
             tasks_view: TasksView::State,
             folded_projects: Vec::new(),
             open_done: Vec::new(),
+            folded_machines: Vec::new(),
+            open_done_machines: Vec::new(),
             runs_unfolded: Vec::new(),
             undo_offer: None,
             finish: finish::Finishing::default(),
@@ -12892,11 +12917,10 @@ impl Model {
                 self.tasks_view = view;
             }
             Action::ToggleProject { project, done } => {
-                let list = if done { &mut self.open_done } else { &mut self.folded_projects };
-                match list.iter().position(|p| *p == project) {
-                    Some(at) => drop(list.remove(at)),
-                    None => list.push(project),
-                }
+                toggle(if done { &mut self.open_done } else { &mut self.folded_projects }, project)
+            }
+            Action::ToggleMachine { machine, done } => {
+                toggle(if done { &mut self.open_done_machines } else { &mut self.folded_machines }, machine)
             }
             Action::SessionWork { work, cwd } => {
                 let Some(work) = work.kept() else { return };
@@ -12961,6 +12985,8 @@ impl Model {
                 Some(ListRow::RunFold(name)) => self.act(Action::RoutineFold { name }, effects),
                 Some(ListRow::Project(project)) => self.act(Action::ToggleProject { project, done: false }, effects),
                 Some(ListRow::ProjectDone(project)) => self.act(Action::ToggleProject { project, done: true }, effects),
+                Some(ListRow::Machine(machine)) => self.act(Action::ToggleMachine { machine, done: false }, effects),
+                Some(ListRow::MachineDone(machine)) => self.act(Action::ToggleMachine { machine, done: true }, effects),
                 // The user's ↵ is a click: its conversation. A client's: the pane it runs in, if known.
                 Some(ListRow::Session(runner, id)) if self.by_user => {
                     self.act(Action::SessionOpen { runner, id }, effects)
@@ -17233,13 +17259,12 @@ impl Model {
     }
 
     /// Done task `id` shown where it is listed: the Tasks section open, its Done heading (or its
-    /// project's Done line) unfolded, its row selected.
+    /// project's or machine's Done line) unfolded, its row selected.
     /// None listed (dismissed, cleaned): nothing.
     fn reveal_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         // Its group as the Project view files it: its repository's with no `#project`.
-        let Some(project) = self.tasks.get(id).filter(|t| t.group().is_some()).map(|t| self.task_project(t)) else {
-            return;
-        };
+        let Some(task) = self.tasks.get(id).filter(|t| t.group().is_some()) else { return };
+        let (project, machine) = (self.task_project(task), self.machine_of(task).map(String::from));
         if self.sidebar() != Some(Section::Tasks) {
             self.act(Action::ToggleSection { section: Section::Tasks }, effects);
         }
@@ -17247,6 +17272,10 @@ impl Model {
         self.folded_projects.retain(|p| *p != project);
         if !self.open_done.contains(&project) {
             self.open_done.push(project);
+        }
+        self.folded_machines.retain(|m| *m != machine);
+        if !self.open_done_machines.contains(&machine) {
+            self.open_done_machines.push(machine);
         }
         if let Some(at) = self.list_rows().iter().position(|row| *row == ListRow::Task(id)) {
             self.list = Some(at);
@@ -17953,12 +17982,9 @@ impl Model {
 
     /// The runs folded away in the view on show (`next_task` skips them).
     pub(crate) fn runs_hidden(&self) -> Vec<TaskId> {
-        match self.tasks_view {
+        match self.tasks_shown() {
             TasksView::State => self.run_folds_of(&self.task_places()).hidden,
-            TasksView::Project => {
-                let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task), &self.repo_order());
-                self.project_folds(&groups).hidden
-            }
+            view => self.project_folds(&self.named_groups(view)).hidden,
         }
     }
 
@@ -18127,11 +18153,49 @@ impl Model {
     /// The Project view as drawn: a group a project (a task of none: its repository), in the Repos
     /// section's order, then by name, then the tasks of neither (`tasks::by_project`). In each, the open tasks by state, then a "Done" line folded at first.
     pub fn project_groups(&self, now: u64) -> Vec<ProjectGroup> {
-        let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task), &self.repo_order());
+        self.drawn_groups(TasksView::Project, now)
+    }
+
+    /// The Machine view as drawn: this Mac, then each paired machine (`tasks::by_machine`), each as a project's group.
+    pub fn machine_groups(&self, now: u64) -> Vec<ProjectGroup> {
+        self.drawn_groups(TasksView::Machine, now)
+    }
+
+    /// The view on show: the one picked, but State for Machine with the `workers` flag off (no task says its machine then).
+    pub fn tasks_shown(&self) -> TasksView {
+        match self.tasks_view {
+            TasksView::Machine if !self.features.on(crate::features::Feature::Workers) => TasksView::State,
+            view => view,
+        }
+    }
+
+    /// The listed tasks as `view` groups them: by machine, else by project.
+    fn named_groups(&self, view: TasksView) -> Vec<NamedGroup<'_>> {
+        let inbox = self.tasks.inbox();
+        if view == TasksView::Machine {
+            let machines: Vec<&str> = self.workers.iter().map(|w| w.name.as_str()).collect();
+            return tasks::by_machine(inbox, |task| self.machine_of(task).map(String::from), &machines);
+        }
+        tasks::by_project(inbox, |task| self.task_project(task), &self.repo_order())
+    }
+
+    /// The groups of `view` that are folded, and those whose "Done" line is open.
+    fn named_folds(&self, view: TasksView) -> (&[Option<String>], &[Option<String>]) {
+        match view {
+            TasksView::Machine => (&self.folded_machines, &self.open_done_machines),
+            _ => (&self.folded_projects, &self.open_done),
+        }
+    }
+
+    fn drawn_groups(&self, view: TasksView, now: u64) -> Vec<ProjectGroup> {
+        let groups = self.named_groups(view);
+        let (folded_groups, open_done) = self.named_folds(view);
         let folds = self.project_folds(&groups);
         let row = |(group, task): &(tasks::Group, &Task)| {
             let mut row = self.task_row(task, *group, now);
             row.fold = folds.fold(task.id);
+            // Its heading names the machine: its rows need not.
+            row.machine = row.machine.filter(|_| view != TasksView::Machine);
             row
         };
         groups
@@ -18139,8 +18203,8 @@ impl Model {
             .map(|(project, places)| {
                 let shown = places.iter().filter(|(_, task)| !folds.hidden.contains(&task.id));
                 let (done, open): (Vec<_>, Vec<_>) = shown.partition(|(g, _)| *g == tasks::Group::Done);
-                let folded = self.folded_projects.contains(&project);
-                let done_open = self.open_done.contains(&project);
+                let folded = folded_groups.contains(&project);
+                let done_open = open_done.contains(&project);
                 ProjectGroup {
                     bar: tasks::Segments::of(&places),
                     rows: if folded { Vec::new() } else { open.into_iter().map(row).collect() },
@@ -18154,8 +18218,8 @@ impl Model {
             .collect()
     }
 
-    /// The Project view's cap, within each project: a run counts while it needs you, runs or sleeps, not snoozed.
-    fn project_folds(&self, groups: &[(Option<String>, Vec<(tasks::Group, &Task)>)]) -> RunFolds {
+    /// The Project (or Machine) view's cap, within each group: a run counts while it needs you, runs or sleeps, not snoozed.
+    fn project_folds(&self, groups: &[NamedGroup]) -> RunFolds {
         let open = |(group, task): &(tasks::Group, &Task)| {
             matches!(group, tasks::Group::NeedsYou | tasks::Group::Running | tasks::Group::Sleeping)
                 && !self.snoozed(task.id)
@@ -18661,7 +18725,7 @@ impl Model {
         let (range, now, day) = (self.sessions_range, self.now, self.session_day);
         // A terminal session listed with the tasks is not one of Elsewhere's too.
         // Cards are drawn in the State view: in the Project view they stay Elsewhere's rows.
-        let cards = if self.tasks_view == TasksView::State { self.session_cards() } else { Vec::new() };
+        let cards = if self.tasks_shown() == TasksView::State { self.session_cards() } else { Vec::new() };
         let card = |s: &&Found| cards.iter().any(|c| (&c.row.runner, &c.row.id) == (&s.runner, &s.id));
         let listed = self.unadopted().filter(|s| !card(s));
         let (shown, out): (Vec<&Found>, Vec<&Found>) = listed.partition(|s| s.in_range(range, now, day));
@@ -18870,7 +18934,7 @@ impl Model {
             Some(_) if self.empty_rows() > 0 => (0..self.empty_rows()).map(ListRow::Empty).collect(),
             // Each repository's name, then its rows unless it is folded.
             Some(Section::Repos) => self.repo_list_rows(),
-            Some(Section::Tasks) => self.task_list_rows(self.tasks_view, false),
+            Some(Section::Tasks) => self.task_list_rows(self.tasks_shown(), false),
             Some(Section::Calendar) => self.calendar.agenda(),
             Some(Section::Projects) => self.project_list_rows(),
             // Each group's heading, then its routines unless it is folded.
@@ -18929,13 +18993,11 @@ impl Model {
         }
     }
 
-    /// The Tasks section's rows in `view`, as drawn: each heading (or project, and its "Done"
+    /// The Tasks section's rows in `view`, as drawn: each heading (or project or machine, and its "Done"
     /// line), then its rows unless it is folded. A heading is a row, so a section that is all
     /// folded can be unfolded from the keyboard. `unfolded`: as if nothing were folded.
     pub(crate) fn task_list_rows(&self, view: TasksView, unfolded: bool) -> Vec<ListRow> {
         let collapsed = |heading: &Heading| !unfolded && self.collapsed.contains(heading);
-        let folded = |project: &Option<String>| !unfolded && self.folded_projects.contains(project);
-        let done_open = |project: &Option<String>| unfolded || self.open_done.contains(project);
         let mut rows: Vec<ListRow> = Vec::new();
         match view {
             TasksView::State => {
@@ -18967,12 +19029,17 @@ impl Model {
                     }
                 }
             }
-            TasksView::Project => {
-                let groups = tasks::by_project(self.tasks.inbox(), |task| self.task_project(task), &self.repo_order());
+            TasksView::Project | TasksView::Machine => {
+                let (head, done_line): (fn(_) -> _, fn(_) -> _) = match view {
+                    TasksView::Machine => (ListRow::Machine, ListRow::MachineDone),
+                    _ => (ListRow::Project, ListRow::ProjectDone),
+                };
+                let (folded, open_done) = self.named_folds(view);
+                let groups = self.named_groups(view);
                 let folds = if unfolded { RunFolds::default() } else { self.project_folds(&groups) };
                 for (project, places) in groups {
-                    rows.push(ListRow::Project(project.clone()));
-                    if folded(&project) {
+                    rows.push(head(project.clone()));
+                    if !unfolded && folded.contains(&project) {
                         continue;
                     }
                     let done = |(group, _): &&(tasks::Group, &Task)| *group == tasks::Group::Done;
@@ -18981,8 +19048,8 @@ impl Model {
                         rows.extend(folds.fold(task.id).map(|fold| ListRow::RunFold(fold.routine)));
                     }
                     if places.iter().any(|p| done(&p)) {
-                        rows.push(ListRow::ProjectDone(project.clone()));
-                        if done_open(&project) {
+                        rows.push(done_line(project.clone()));
+                        if unfolded || open_done.contains(&project) {
                             rows.extend(places.iter().filter(done).map(|(_, task)| ListRow::Task(task.id)));
                         }
                     }
@@ -20651,6 +20718,7 @@ mod tests {
         Action::ToggleGroup { .. },
         Action::TasksView { .. },
         Action::ToggleProject { .. },
+        Action::ToggleMachine { .. },
         Action::SessionWork { .. },
         Action::SetSessions { .. },
         Action::SessionQuiet { .. },
@@ -22029,6 +22097,7 @@ mod tests {
             Action::EditorOpen,
             Action::TasksView { view: TasksView::Project },
             Action::ToggleProject { project: None, done: false },
+            Action::ToggleMachine { machine: None, done: false },
             Action::SessionWork { work: progress::Work::default(), cwd: None },
             Action::SetFeatures { features: Features::default() },
             Action::ListenStart { source: listen::Source::Pane(1), mic: false, id: text(), at: 0 },

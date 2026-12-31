@@ -9551,7 +9551,7 @@ impl Workspace {
                 let badge = badge.items_center().justify_center().rounded_full().bg(rgb(theme::SELECTED));
                 badge.line_height(px(16.)).text_color(rgb(theme::task(Group::NeedsYou))).child(n.to_string())
             }))
-            .children((section == Section::Tasks).then(|| self.tasks_view_switch(cx)))
+            .children((section == Section::Tasks && !self.tasks_switch_under()).then(|| self.tasks_view_switch(cx)))
             .children((section == Section::Calendar).then(|| self.calendar_day_switch(cx)))
             .child(div().flex_1())
             .children((section == Section::Routines).then(|| self.routines_pause_button(cx)))
@@ -10028,6 +10028,10 @@ impl Workspace {
                 }),
             )
             .child(header)
+            .children(
+                (section == Section::Tasks && self.tasks_switch_under())
+                    .then(|| div().flex_none().flex().pt_2().text_xs().child(self.tasks_view_switch(cx))),
+            )
             .child(body)
             .children(reveal)
     }
@@ -10354,7 +10358,7 @@ impl Workspace {
             .child(self.controls.mark("sessions-hidden"))
             .on_click(cx.listener(|this, _, window, cx| this.click_hidden_line(window, cx)));
         // Cards are drawn in the State view alone: a look elsewhere would show nothing.
-        let state = self.model.tasks_view == ottospace_core::model::TasksView::State;
+        let state = self.model.tasks_shown() == ottospace_core::model::TasksView::State;
         (state && !hidden.is_empty()).then(|| line.into_any_element())
     }
 
@@ -10428,9 +10432,16 @@ impl Workspace {
     fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut listed = 0; // rows of the list so far: a heading is one, as list mode walks them
-        let by_state = self.model.tasks_view == ottospace_core::model::TasksView::State;
-        if !by_state {
-            rows = self.render_projects(self.model.project_groups(now_ms()), &mut listed, cx);
+        use ottospace_core::model::TasksView;
+        let by_state = self.model.tasks_shown() == TasksView::State;
+        match self.model.tasks_shown() {
+            TasksView::State => {}
+            TasksView::Project => {
+                rows = self.render_projects(self.model.project_groups(now_ms()), false, &mut listed, cx)
+            }
+            TasksView::Machine => {
+                rows = self.render_projects(self.model.machine_groups(now_ms()), true, &mut listed, cx)
+            }
         }
         for section in self.model.task_sections(now_ms()).into_iter().filter(|_| by_state) {
             rows.push(
