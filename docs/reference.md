@@ -559,7 +559,7 @@ tab titled Settings; see [Settings](#settings).
 
 Turn config.ts On or Off (App, also in the Taloplex menu; the `config_ts` flag) asks, then turns on
 `~/.ottospace/config.ts` as it is now: a TypeScript file that registers commands
-(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`) and sections of the left rail, run by the bun in the app. It runs as you, so only your
+(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`) sections of the left rail and layers of the code city, run by the bun in the app. It runs as you, so only your
 key or click answers:
 
 - **Reload on save** (⌘↵): each save is run about a second later and is on if it registers without an error. A card says which commands came or
@@ -2211,7 +2211,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `desktop_act` | Experimental | off | Agents act on your apps' windows: With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window. Only what shows uncovered, never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
-| `config_ts` | Experimental | off | Your own commands and sections (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands and sections, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
+| `config_ts` | Experimental | off | Your own commands, sections and city layers (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, sections and city layers, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the
@@ -2687,6 +2687,49 @@ One with `rows` is a heading over them, which folds; one in a heading is a name 
 most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why. It may ask what a command may
 (`skills.list()`, `workspace.current()`: the workspace's `{ name, folder }`, or null), but not open a file: `await open.file(path)` is a
 command's, and opens nothing while a box, the palette or the key reference is up. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
+
+### A layer of your own in the code city
+
+With `config_ts` on, `~/.ottospace/config.ts` can add a layer to the code city: dots over the files it names. For example, your team's Sentry errors
+of the last two weeks, by Sentry's own `sentry` command, signed in as you (`sentry auth login`); put your organization in place of `acme`:
+
+```ts
+import { cityLayer, shell } from "taloplex";
+
+const PROJECTS: Record<string, string> = { app: "web" }; // a repository's name: its Sentry project
+cityLayer("Sentry", {
+  pins: async ({ name, folder }) => {
+    const project = PROJECTS[name];
+    if (!project) throw new Error(`no Sentry project for ${name}: add it to PROJECTS`);
+    const api = async (path: string) => JSON.parse((await shell.cmd(`sentry api '${path}'`, { timeout: 20 })).out);
+    const issues = await api(`organizations/acme/issues/?project=${project}&sort=freq&statsPeriod=14d&limit=20`);
+    const pins = await Promise.all(issues.map(async (issue: any) => {
+      // It goes into a shell line: digits alone.
+      if (!/^\d+$/.test(issue.id)) return [];
+      const event = await api(`organizations/acme/issues/${issue.id}/events/latest/`);
+      const thrown = event.entries.find((entry: any) => entry.type === "exception")?.data.values.at(-1);
+      const frame = thrown?.stacktrace?.frames.findLast((frame: any) => frame.inApp);
+      if (!frame) return [];
+      return [{
+        // `app:///src/pay.ts`, `webpack:///./src/pay.ts`, `./src/pay.ts`, or a full path of this checkout.
+        path: frame.filename.replace(`${folder}/`, "").replace(/^(app|webpack):\/\/\//, "").replace(/^\.\//, ""),
+        line: frame.lineNo, title: `${issue.count} errors`, hover: issue.title, tone: "error" as const,
+        value: Number(issue.count), url: issue.permalink,
+      }];
+    }));
+    return pins.flat();
+  },
+});
+```
+
+It is a row of the city's layers menu, under `config.ts`, off until you pick it; your pick is for that checkout, and lasts until you quit. A client cannot pick one.
+`pins` gets the city's checkout, `{ name, folder }`, and gives at most 500 pins. Each has a `path`, from the checkout's top or whole, and if you like a `line`, a `title`, a `hover`,
+a `value` (the largest is the largest dot, and the five largest are named), a `tone` (`dim` or `error`) and an `https` `url`. A click opens the `url` in a web pane
+(⌘: in your browser), else the file at its line. Pins close together are one dot, their values added; a click on it lists them.
+
+The layer's line, over the layers button, says how many pins it has; its tooltip, how many are of files not in this city, and when they were read. Pointed at, it has Refresh and ×.
+`pins` runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. The pins before stay up meanwhile, and if it fails: the line says so, its tooltip why.
+At most 8 layers. The state has counts alone, never a pin's words.
 
 ### Skills
 
@@ -3446,7 +3489,7 @@ first brainstorm:
 - [code-city/wall-names.md](ai/code-city/wall-names.md): folders' names on their plinths and labels over deeper folders and files, drawn by the city's renderer. Built.
 - [code-city/kinds.md](ai/code-city/kinds.md): a building's roof cap by its file's kind. Built.
 - [code-city/meta-ui.md](ai/code-city/meta-ui.md): an audit (speed, agents' motion, follow, zoom) and a plan for layers and controls. Mostly built (each part says so); not the rain of edits, three mockups.
-- [code-city/layers/plan.md](ai/code-city/layers/plan.md): layers of your own in the code city, from `config.ts` (pins, heat, a road), with a mockup. Proposed, not built.
+- [code-city/layers/plan.md](ai/code-city/layers/plan.md): layers of your own in the code city, from `config.ts` (pins, heat, a road), with a mockup. Pins are built.
 - [file-viewer.md](ai/file-viewer.md): the read-only file viewer pane, and what comes after it (the markdown pass, the explorer, comments).
 - [review/stacks.md](ai/review/stacks.md): reviewing a stack of pull requests (design): one at a time or as one change, each comment to the pull request that last changed its line.
 - [review/plan.md](ai/review/plan.md): reviewing a change (design): a checkout's PR diff from its merge base, seen as the city's changes layer, a change list ordered for reading, and a diff mode of the viewer.

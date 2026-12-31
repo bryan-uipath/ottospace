@@ -92,6 +92,7 @@ impl Workspace {
     /// What its button `button` does: a click, or its label (then a menu's keys are on its first item).
     pub(crate) fn city_button(&mut self, at: At, button: &str, window: &Window, cx: &mut Context<Self>) {
         match button {
+            own if own.starts_with("own-") => self.city_own_button(at, own, window, cx),
             "layers" => self.open_row_menu(MenuOf::CityLayers(at), true, window, cx),
             "follow" => self.city_step(at, CameraStep::Follow, window, cx),
             // A tour is answered by the user alone.

@@ -120,6 +120,30 @@ export type Row = {
   rows?: Row[];
 };
 
+/** The checkout a city is the map of. */
+export type Repo = { /** Its repository's name, else its folder's. */ name: string; /** A full path. */ folder: string };
+
+/** A place in the code city. */
+export type Spot = {
+  /** A file, from the checkout's top or by its full path. One that is not in the city is counted, never drawn elsewhere. */
+  path: string;
+  /** From 1. */
+  line?: number;
+  /** Its name in the city; the file's if left out. */
+  title?: string;
+  /** Shown as the pointer rests on it; lines are kept. */
+  hover?: string;
+};
+
+/** A dot of a city layer. */
+export type Pin = Spot & {
+  tone?: "dim" | "error";
+  /** How large it is beside the layer's others, from 0; the largest are named. Pins drawn as one add up. */
+  value?: number;
+  /** The `https` page a click opens; the file if left out. */
+  url?: string;
+};
+
 /** The page's global `taloplex`, in an app. */
 export type App = {
   /** Call it once the page has drawn. */

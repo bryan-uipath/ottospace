@@ -38,7 +38,7 @@ The file's top level has `command`, `section` and `shell.cmd` alone: it also run
 | `ai.ask` | once allowed | yes | no |
 | `editor.open`, `files.read`, `on("ran")` | the app's own files | no: it has your files, and `shell.cmd` | no |
 | `section` | no: its place is its pane, and its page would have to run while it is closed | yes | `config.ts` |
-| `cityLayer` ([proposed](code-city/layers/plan.md)) | no: as `section` | yes | no |
+| `cityLayer` ([proposed](code-city/layers/plan.md)) | no: as `section` | yes | `pins` |
 | `review.tour(folder)` (proposed there) | not yet: once allowed, as its paths and words are yours | yes | no |
 | `open.file` | not yet: `editor.open` has its own files | yes, in a command alone | `config.ts` |
 | `workspace.current` | not yet: once allowed, as a path is yours | yes | `config.ts` |

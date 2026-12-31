@@ -6798,6 +6798,14 @@ pub enum Effect {
         title: String,
         ask: u64,
     },
+    /// Run `pins` of its city layer `title` for the checkout at `folder` (`config_ts::Step::LayerPins`). No `hash`: one of
+    /// `config.builtins.ts`.
+    ConfigTsPins {
+        hash: Option<String>,
+        title: String,
+        folder: String,
+        ask: u64,
+    },
     /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
     ConfigTsKeyTaken {
         text: String,
@@ -7815,6 +7823,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod language;
 mod machine_room;
+pub mod own_layers;
 pub mod own_sections;
 pub mod pane_record;
 pub mod problems;
@@ -7983,6 +7992,9 @@ pub struct Model {
     /// The sections of both, as read.
     #[serde(skip)]
     own: own_sections::OwnSections,
+    /// The city layers of both, those picked and their pins.
+    #[serde(skip)]
+    own_layers: own_layers::OwnLayers,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -9029,6 +9041,7 @@ impl Default for Model {
             config_ts_calls: Vec::new(),
             config_ts_built_in: Default::default(),
             own: Default::default(),
+            own_layers: Default::default(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -10049,13 +10062,16 @@ impl Model {
             Action::RowMenuChoose { index } if self.applet_line_picked(*index) => {
                 Some(crate::applets::grants::USERS_ALONE)
             }
-            // A city's layers menu writes the settings, as `CityLayers`: the user's alone.
-            Action::RowMenu { row: crate::row_menu::MenuOf::CityLayers(_), .. } => {
+            // A city's layers menu writes the settings, as `CityLayers`, and a pin's opens a link: the user's alone.
+            Action::RowMenu {
+                row: crate::row_menu::MenuOf::CityLayers(_) | crate::row_menu::MenuOf::CityPins { .. },
+                ..
+            } => {
                 Some(crate::city_layers::USERS_ALONE)
             }
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
                 if (self.row_menu.as_ref())
-                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::CityLayers(_))) =>
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::CityLayers(_) | crate::row_menu::MenuOf::CityPins { .. })) =>
             {
                 Some(crate::city_layers::USERS_ALONE)
             }
@@ -14956,6 +14972,7 @@ impl Model {
             self.config_ts = Default::default();
         }
         self.own_settle();
+        self.own_layers_settle(effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
