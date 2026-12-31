@@ -93,17 +93,24 @@ pub struct Ticket {
     kind: TicketKind,
     /// Everything the request asks to do, sanitised. At most `MAX_APPROVABLE` bytes.
     full: Untrusted,
+    /// The act in another app it asks for (`apps`), if it is one.
+    act: Option<apps::Act>,
 }
 
 impl Ticket {
     fn new(id: Value, kind: TicketKind) -> Self {
-        Self { id, kind, full: Untrusted::default() }
+        Self { id, kind, full: Untrusted::default(), act: None }
     }
 
     /// The whole payload the user approves, when `Event::Permission` said `cut`: a UI shows it
     /// before it offers Allow.
     pub fn full(&self) -> &Untrusted {
         &self.full
+    }
+
+    /// The act in another app it asks for: done once, if allowed.
+    pub fn act(&self) -> Option<&apps::Act> {
+        self.act.as_ref()
     }
 
     /// A worker's request, relayed (`id`: the main's number for it): the worker checks the answer.

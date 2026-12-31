@@ -407,7 +407,7 @@ impl Policy {
             Tool::See(_) if host.locked => Decision::Deny(Why::Locked),
             // The user allowed the app here: a read changes nothing, so it is not asked each time.
             Tool::See(_) => Decision::Allow,
-            Tool::App(id) if !self.apps.iter().any(|a| a == id) => Decision::Deny(Why::App),
+            Tool::App(id) if !self.sees(id) => Decision::Deny(Why::App),
             Tool::App(_) if host.locked => Decision::Deny(Why::Locked),
             Tool::App(_) | Tool::Other => Decision::AskMain,
         }

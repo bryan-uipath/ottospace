@@ -611,7 +611,12 @@ impl Claude {
         }
         let tool = request["tool_name"].as_str().unwrap_or("");
         let input = request["input"].clone();
-        let (station, label) = describe(tool, &input);
+        let act = apps::asked(tool, &input).filter(|_| self.tools.apps);
+        // An act in another app is the app's to be decided by.
+        let (station, label) = match &act {
+            Some(act) => (ottospace_core::activity::Station::Apps, act.app.clone()),
+            None => describe(tool, &input),
+        };
         // The CLI's `permission_suggestions` are never read: an answer grants this call alone.
         let (payload, claim) = payload(tool, &input, &request["blocked_path"]);
         let tool_label = station::tool_label(tool);
@@ -621,7 +626,7 @@ impl Claude {
         let shown = asks.then(|| questions(&input)).flatten();
         let mut event = match unreadable {
             true => ask.denied(UNREADABLE),
-            false => ask.event(Ticket::new(id.clone(), TicketKind::Claude { input })),
+            false => ask.event(Ticket { act, ..Ticket::new(id.clone(), TicketKind::Claude { input }) }),
         };
         // The agent asks the user: a question card. One a card cannot show is a permission card.
         if let (Event::Permission { questions, .. }, Some(shown)) = (&mut event, shown) {

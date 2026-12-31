@@ -433,7 +433,13 @@ const CLAUDE: RunnerSpec = RunnerSpec {
             ],
             // Probed 2026-12-29 (2.1.358): so started, `init` says `auto`, and a command it judges safe runs
             // unasked, outside its folder too. With `ask`'s rules in the settings each is asked all the same.
-            auto: Some(&["--permission-mode", "auto", "--settings", r#"{"disableAllHooks":true}"#]),
+            // Those that act in another app are asked in it too (probed 2026-12-31, 2.1.358: unasked without the rule).
+            auto: Some(&[
+                "--permission-mode",
+                "auto",
+                "--settings",
+                r#"{"disableAllHooks":true,"permissions":{"ask":["mcp__ottospace_apps__window_press","mcp__ottospace_apps__window_set"]}}"#,
+            ]),
             // `--tools <tools...>` "built-in tools to make available" (2.1.353); probed: its `init`
             // then lists those alone.
             tools_flag: "--tools",
@@ -566,7 +572,11 @@ mod tests {
         // Auto: the same, but for its mode and those rules.
         let auto = confined.auto.unwrap();
         assert_eq!(auto[..2], ["--permission-mode", "auto"]);
-        assert_eq!(auto[3], r#"{"disableAllHooks":true}"#);
+        // It judges its own commands: only an act in another app is asked whatever it judges.
+        let settings: serde_json::Value = serde_json::from_str(auto[3]).unwrap();
+        assert_eq!(settings["disableAllHooks"], true);
+        let acts = ["mcp__ottospace_apps__window_press", "mcp__ottospace_apps__window_set"];
+        assert_eq!(settings["permissions"], serde_json::json!({ "ask": acts }));
         let codex = RunnerId::Codex.spec().confined.unwrap();
         assert!(codex.flags.is_none() && codex.has_auto(), "pinned by its wire");
     }

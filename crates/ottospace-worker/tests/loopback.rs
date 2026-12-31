@@ -805,7 +805,12 @@ fn auto_starts_the_runner_in_its_own_mode_and_still_asks_the_main() {
     conn.send(&start("j1", "app", 2));
     conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
-    assert!(argv.contains("--permission-mode\nauto\n") && !argv.contains("\"ask\""), "{argv}");
+    // No command or fetch is asked by rule: only an act in another app.
+    assert!(argv.contains("--permission-mode\nauto\n") && !argv.contains("\"Bash\",\"WebFetch\""), "{argv}");
+    assert!(
+        argv.contains(r#""ask":["mcp__ottospace_apps__window_press","mcp__ottospace_apps__window_set"]"#),
+        "{argv}"
+    );
     assert!(argv.contains("--setting-sources\n\n"), "confined as ever: {argv}");
     assert!(access(&w, &["ask"]));
     drop(conn);
@@ -814,7 +819,7 @@ fn auto_starts_the_runner_in_its_own_mode_and_still_asks_the_main() {
     conn.send(&start("j2", "app", 3));
     conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
-    assert!(argv.contains("--permission-mode\ndefault\n") && argv.contains("\"ask\""), "{argv}");
+    assert!(argv.contains("--permission-mode\ndefault\n") && argv.contains("\"ask\":[\"Bash\",\"WebFetch\""), "{argv}");
     // The main no longer allows commands, nor does anyone here: what runs them unasked ends.
     assert!(access(&w, &["auto"]));
     drop(conn);
@@ -1883,7 +1888,20 @@ fn a_jobs_agent_reads_only_the_apps_allowed_here() {
     };
     let fx = w.dir.0.join("fixtures/turn1.jsonl");
     let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
-    let calls = [call("a1", "windows", "{}"), call("a2", "window_read", r#"{"window":65552}"#)];
+    let press = |app: &str| format!(r#"{{"window":65552,"app":"{app}","ref":1,"control":"Run debug"}}"#);
+    let asks = |id: &str, app: &str| {
+        let input = press(app);
+        format!(
+            r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"can_use_tool","tool_name":"mcp__ottospace_apps__window_press","input":{input}}}}}"#
+        )
+    };
+    let calls = [
+        call("a1", "windows", "{}"),
+        call("a2", "window_read", r#"{"window":65552}"#),
+        call("a3", "window_press", &press("ow-not-open.exe")),
+        asks("p1", "notepad.exe"),
+        asks("p2", "ow-not-open.exe"),
+    ];
     std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
     w.run();
     let mut conn = w.accept();
@@ -1913,6 +1931,11 @@ fn a_jobs_agent_reads_only_the_apps_allowed_here() {
             std::thread::sleep(Duration::from_millis(20));
         }
     };
+    // A press never approved is not done, though its call came; one in an app not allowed is not even asked.
+    let press = answered("a3");
+    assert!(press.contains("it was not approved"), "{press}");
+    let other = answered("p1");
+    assert!(other.contains(r#""behavior":"deny""#), "{other}");
     // A locked screen (a runner with no desktop) refuses both: also nothing read.
     let windows = answered("a1");
     assert!(windows.contains("no window of an app you may read is open") || windows.contains("locked"), "{windows}");
@@ -1921,4 +1944,11 @@ fn a_jobs_agent_reads_only_the_apps_allowed_here() {
     assert!(argv.contains("mcp__ottospace_apps__windows,mcp__ottospace_apps__window_read"), "{argv}");
     let read = answered("a2");
     assert!(read.contains(r#""isError":true"#), "{read}");
+    // One in the app allowed is the main's to answer, the app and the control in its words. Locked: denied here.
+    if !windows.contains("locked") {
+        let seen = conn.until(|m| matches!(m, ToMain::Pending { pending, .. } if !pending.is_empty()), 20);
+        let Some(ToMain::Pending { pending, .. }) = seen.last() else { panic!("{seen:#?}") };
+        assert_eq!(pending[0].label, "ow-not-open.exe");
+        assert!(pending[0].detail.contains("Run debug"), "{pending:#?}");
+    }
 }
