@@ -165,9 +165,16 @@ impl Workspace {
         Some(self.model.chat(subject)?.transcript.dial_ended(crate::now_ms(), self.model.watched_ended(subject)))
     }
 
-    /// As the header shows it: while a call's members work, the one at work's (as `chat_page_head`).
+    /// As the header shows it: while a call's members work, the one at work's by its name, the context
+    /// still the task's (as `chat_page_head`).
     fn head_dial(&self, subject: &Subject) -> Option<Dial> {
-        self.model.call_at_work(subject).map_or_else(|| self.dial_of(subject), |(of, _)| self.dial_of(&of))
+        let own = self.dial_of(subject);
+        let Some((of, name)) = self.model.call_at_work(subject) else { return own };
+        let mut dial = self.dial_of(&of)?;
+        dial.lines.now = dial.lines.now.map(|now| format!("{name}: {now}"));
+        (dial.context, dial.level, dial.ring) =
+            own.map_or((None, Level::Calm, None), |own| (own.context, own.level, own.ring));
+        Some(dial)
     }
 
     fn glyph(&self, subject: &Subject, dial: &Dial, text: f32) -> Div {
@@ -521,10 +528,10 @@ impl Workspace {
 
     /// True while the open conversation's lights show a station lit: its timer needs a tick.
     pub(crate) fn lights_lit(&self) -> bool {
-        let Some(subject) = &self.model.talk_lane() else {
+        let Some(subject) = &self.model.talk_lane().map(|lane| self.model.hosted(&lane)) else {
             return false;
         };
-        self.dial_of(subject).filter(|_| !self.model.dial_collapsed(subject)).is_some_and(|dial| dial.lit)
+        self.head_dial(subject).filter(|_| !self.model.dial_collapsed(subject)).is_some_and(|dial| dial.lit)
     }
 
     /// What the state reply says of a conversation's dial: its structure and counts.
