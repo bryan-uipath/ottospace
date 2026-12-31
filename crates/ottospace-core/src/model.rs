@@ -15120,7 +15120,7 @@ impl Model {
                         None => format!("default_agent {name:?}"),
                     };
                     return Some(format!(
-                        "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
+                        "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`, and no key wrong (`model_pick: best`)"
                     ));
                 }
                 if let Some(mode) = self.lost_mode(task) {
@@ -17099,9 +17099,7 @@ impl Model {
                 let body = task.body.as_deref().unwrap_or_default();
                 let usage::Picked { who, persona, why } = self.routine_picked(routine);
                 self.tasks.set_body(id, Some(usage::repicked(body, why.as_deref())));
-                if let Some(task) = self.tasks.get_mut(id) {
-                    task.persona = persona;
-                }
+                self.tasks.set_persona(id, persona);
                 who
             }
         };

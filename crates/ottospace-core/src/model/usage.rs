@@ -45,8 +45,7 @@ impl Model {
         let agent = routine.agent.as_deref()?;
         let whole = self.is_saved(agent);
         let name = if whole { agent } else { agents::split_file(agent).0 };
-        let saved =
-            self.saved_agents.iter().find(|saved| self.is_saved(name) && saved.name.eq_ignore_ascii_case(name))?;
+        let saved = self.saved_named(name)?;
         // `runner: codex` with `[gpt-6-astra, gpt-6-luna]`: that runner's.
         let named = |models: &str| {
             let one = |one: &str| match saved.runner {
@@ -58,7 +57,10 @@ impl Model {
             models.split('|').map(str::trim).filter(|one| !one.is_empty()).map(one).collect::<Vec<_>>().join(" | ")
         };
         let pick = crate::model_pick::Rule { low: saved.pick.low.as_deref().map(named), ..saved.pick.clone() };
-        let (model, effort) = (saved.models.as_deref().map(named), routine.efforts(whole).into_iter().next());
+        // The agent's own `effort:`, whose file's models then name none.
+        let own = saved.effort.clone().filter(|_| !saved.models.as_ref().is_some_and(|models| models.contains('@')));
+        let model = saved.models.as_deref().map(named);
+        let effort = routine.efforts(whole).into_iter().next().or(own);
         let routed = Routine { agent: None, model, pick, effort, ..routine.clone() };
         routed.chooses().then(|| (routed, Some(saved.name.clone())))
     }
@@ -92,8 +94,11 @@ impl Model {
             }
             None => self.routine_who(&picked),
         };
-        // The level it starts at: the file's `effort:` wins over the model's own, the saved agent's behind both.
-        let level = who.1.clone().or_else(|| self.agent(persona.as_deref()?).effort);
+        // The level it starts at, as `effort_at` has it.
+        let asked = who.1.clone().or_else(|| self.agent(persona.as_deref()?).effort);
+        let (default, worker) = (self.default_agent(), self.default_effort.as_deref());
+        let name = who.0.as_deref().unwrap_or(default);
+        let level = agents::effort(name, asked.as_deref(), default, worker, &self.models, &self.saved_agents);
         let level = level.map(|level| format!(" · effort {level}")).unwrap_or_default();
         let model = pick.model.split('@').next().unwrap_or_default();
         let why = Some(format!("{PICKED}{model}{level}: {}.", pick.why));

@@ -2472,7 +2472,7 @@ first of equals; `random` any with room, `first` the first with room. Under the 
 `model_low` steps down alone. Usage not known counts as room, behind any known. It is read before a
 scheduled run (which waits for it up to 40 seconds), again after 10 minutes or as a window starts again, and while the section is open, where ▶ goes by the last reading. Picked once a run, never mid-run; the run's first message says which and why
 (`codex/gpt-6.3-astra · effort high: most usage left (claude 12% left, codex 72% left)`), and the row's hover the rule (`agent picked at each run: most usage left; under 20% left, claude/claude-sonnet-5-6`). An `agent:` wins over all of it; a [saved agent](#tags)
-whose own file has these keys (`agent: investigate`) has its models picked from so, its instructions kept (a model with no `@level` runs at the agent's). Name models by
+whose own file has these keys (`agent: investigate`) has its models picked from so, its instructions kept (a model with no `@level` runs at the agent's; an alias first in its list stays that alias). Name models by
 their full ids: `claude/opus` runs Claude's default model.
 
 Its effort is the first its model takes of its `effort:` (`high`), its agent's `@high` (`agent:
