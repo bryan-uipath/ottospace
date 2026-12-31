@@ -630,7 +630,7 @@ pub fn structured(
 
 /// `structured`, held to `access` on the worker's settings alone (`RunnerSpec::confined`): Claude by its
 /// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `tools`: those of
-/// `attach`'s it has (Claude alone as yet).
+/// `attach`'s it has.
 pub fn confined(
     runner: RunnerId,
     cwd: &Path,
@@ -646,7 +646,7 @@ pub fn confined(
             Some((attach::allow(argv, tools), Box::new(claude::Claude::with_tools(tools))))
         }
         RunnerId::Claude => Some((argv, wire)),
-        RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write)?))),
+        RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write, tools)?))),
     }
 }
 

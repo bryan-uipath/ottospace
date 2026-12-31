@@ -1034,7 +1034,7 @@ before/after or a diagram.
 
 - **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
   Taloplex's own folder. A task's agent reaches only its own task.
-- **On a machine**: a Claude Code task in a worktree of its own there attaches a file of that worktree (`tests`,
+- **On a machine**: a Claude Code or Codex task in a worktree of its own there attaches a file of that worktree (`tests`,
   `screenshot`, `demo` or `html`, at most 16 MB; no `snippet`). It is sent here and kept as below, its status
   `unknown`. An `html` page opens sealed: its scripts run, but it reaches no network and no other file, and its links
   open nothing, so it must be self-contained. With this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
@@ -2962,7 +2962,7 @@ The state's `machines` gives `listening`, `networks` (each interface's `name`, `
 each worker's `name`, `state`, `cpu`, `memory`, `disk` (`free`, `total` bytes), `lease_left` (ms), `open`, `tasks` (a count) and `counts` (`1 needs you · 2 running`):
 never the code or the digits.
 `ottospace ctl` `{"cmd":"machines"}` (an agent's `machines` tool) lists them for agents, this Mac first.
-A Claude agent on a worker has `machines` (the workers alone, no task's title) and `task_new` too: it files an
+An agent on a worker has `machines` (the workers alone, no task's title) and `task_new` too: it files an
 unstarted task here and may suggest a machine, a chip you pick. Workers set up before version 12: set them up again.
 
 ### Changes

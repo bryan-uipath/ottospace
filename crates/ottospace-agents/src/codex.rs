@@ -18,6 +18,7 @@ use ottospace_core::workers::Access;
 use ottospace_sessions::station;
 use serde_json::{Value, json};
 
+use crate::attach;
 use crate::payload::Payload;
 use crate::{
     Answer, Argv, Event, Input, MAX_DETAIL, MAX_TEXT, Output, Refused, Start, Ticket, TicketKind, Untrusted, Wire,
@@ -178,6 +179,8 @@ pub struct Codex {
     limits: BTreeMap<String, Option<u64>>,
     /// The usage was to be read before the thread was ready: asked once it is.
     limits_early: bool,
+    /// Those of `attach`'s it has.
+    tools: attach::Tools,
 }
 
 /// Marks a patch's path outside the working directory (`Codex::file_payload`).
@@ -261,11 +264,23 @@ fn probed(agent: &Value) -> bool {
 
 impl Codex {
     /// `new`, held to `access` whatever the folder's or its own config says: a remote worker's
-    /// (`RunnerSpec::confined`). `write`: it may write in its folder.
-    pub fn pinned(cwd: &Path, model: Option<&str>, start: &Start, access: Access, write: bool) -> Option<Self> {
+    /// (`RunnerSpec::confined`). `write`: it may write in its folder. `tools`: those of `attach`'s it has.
+    pub fn pinned(
+        cwd: &Path,
+        model: Option<&str>,
+        start: &Start,
+        access: Access,
+        write: bool,
+        tools: attach::Tools,
+    ) -> Option<Self> {
         let mut codex = Self::new(cwd, model, start)?;
         let pins = Pins::new(access, write);
-        let more = pins.params(&codex.cwd);
+        let mut more = pins.params(&codex.cwd);
+        // A thread resumed has the tools it started with: `thread/resume` takes none.
+        if tools.any() && matches!(start, Start::New { .. }) {
+            more["dynamicTools"] = attach::dynamic(tools);
+        }
+        codex.tools = tools;
         codex.thread_request.1.as_object_mut()?.extend(more.as_object()?.clone());
         codex.pins = Some(pins);
         Some(codex)
@@ -304,6 +319,7 @@ impl Codex {
             ask: None,
             limits: BTreeMap::new(),
             limits_early: false,
+            tools: attach::Tools::default(),
         })
     }
 
@@ -643,6 +659,14 @@ impl Codex {
     fn server_request(&mut self, id: Value, method: &str, params: &Value, out: &mut Output) {
         let claim = params["reason"].as_str().unwrap_or("");
         let ask = match method {
+            "item/tool/call" if self.tools.any() => {
+                match attach::heard_dynamic(id, params, self.tools) {
+                    attach::Heard::Reply(line) => out.replies.push(line),
+                    attach::Heard::Attach(call, file) => out.events.push(Event::Attach { call, file }),
+                    attach::Heard::Query(call, query) => out.events.push(Event::Query { call, query }),
+                }
+                return;
+            }
             "item/commandExecution/requestApproval" => {
                 let command = params["command"].as_str().unwrap_or("");
                 let label = station::command_label(command);
@@ -728,7 +752,8 @@ pub(crate) fn describe(item: &Value) -> Option<(String, Station, String, Untrust
             (label.clone(), station::classify(&tool, None), label, Untrusted::json(&item["arguments"], MAX_DETAIL))
         }
         "dynamicToolCall" => {
-            let label = station::tool_label(text("tool"));
+            // Such tools are ours alone, named as Claude's is (`evidence::TOOL`).
+            let label = station::tool_label(&format!("mcp__{}__{}", attach::SERVER, text("tool")));
             (label.clone(), Station::Other, label, Untrusted::json(&item["arguments"], MAX_DETAIL))
         }
         "webSearch" => ("web_search".into(), Station::Network, "web_search".into(), detail(text("query"))),
@@ -872,7 +897,12 @@ impl Wire for Codex {
     }
 
     fn opening(&mut self) -> Vec<String> {
-        vec![self.request("initialize", client_info(), Asked::Initialize)]
+        let mut params = client_info();
+        // `dynamicTools` is refused without it.
+        if self.tools.any() {
+            params["capabilities"] = json!({ "experimentalApi": true });
+        }
+        vec![self.request("initialize", params, Asked::Initialize)]
     }
 
     fn read(&mut self, line: &str) -> Output {
@@ -965,7 +995,7 @@ impl Wire for Codex {
                 };
                 Ok(vec![self.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Asked::Other)])
             }
-            Input::Attached { .. } => Err(Refused("Codex has none of a worker's tools yet")),
+            Input::Attached { call, said } => Ok(vec![attach::told_dynamic(&call, &said)]),
             // `RunnerSpec::structured.side_question` is false: none is offered.
             Input::SideQuestion { .. } => Err(Refused("Codex takes no side questions yet")),
             Input::ReadLimits if self.thread.is_none() => {
@@ -1028,7 +1058,8 @@ mod tests {
         ] {
             let ran = |result: Value| {
                 let start = Start::New { id: String::new() };
-                let mut codex = Codex::pinned(Path::new(WORK), None, &start, access, write).unwrap();
+                let mut codex =
+                    Codex::pinned(Path::new(WORK), None, &start, access, write, Default::default()).unwrap();
                 codex.opening();
                 codex.write(Input::Send { text: "hi".into(), images: vec![] }).unwrap();
                 let ready = codex.read(r#"{"id":0,"result":{"userAgent":"ottospace/0.179.0-alpha.3 (Mac OS)"}}"#);
@@ -1059,7 +1090,8 @@ mod tests {
         }
         for (agent, held) in [("x/0.179.0", true), ("x/1.0.0", true), ("x/0.166.0 (a)", false), ("x", false)] {
             let start = Start::New { id: String::new() };
-            let mut codex = Codex::pinned(Path::new(WORK), None, &start, Access::Ask, true).unwrap();
+            let mut codex =
+                Codex::pinned(Path::new(WORK), None, &start, Access::Ask, true, Default::default()).unwrap();
             codex.opening();
             let out = codex.read(&json!({"id": 0, "result": {"userAgent": agent}}).to_string());
             assert_eq!(!out.replies.is_empty(), held, "{agent}");
@@ -1446,6 +1478,46 @@ mod tests {
             inside("/work/app", "/work/app") && inside("/work/app", "./x") && !inside("/work/app", "/work/app-2/x")
         );
         assert!(!inside("/work/app", "src/../../etc") && !inside("/work/app", "/work/app/../x"));
+    }
+
+    /// `attach`'s tools, given to a new thread and answered by request; one it has not is refused.
+    #[test]
+    fn a_pinned_codex_attaches_a_file() {
+        let pinned = |start: &Start, evidence| {
+            let tools = attach::Tools { evidence, queries: false };
+            Codex::pinned(Path::new("/work/app"), None, start, Access::Ask, true, tools).unwrap()
+        };
+        let new = Start::New { id: String::new() };
+        let mut codex = pinned(&new, true);
+        assert_eq!(sent(&codex.opening()[0])["params"]["capabilities"], json!({"experimentalApi": true}));
+        let given = |codex: &Codex| codex.thread_request.1["dynamicTools"].clone();
+        assert_eq!(given(&codex)[0]["name"], attach::TOOL);
+        assert_eq!(
+            (given(&pinned(&new, false)), given(&pinned(&Start::Resume { id: UUID.into() }, true))),
+            Default::default()
+        );
+        let ask = |arguments: Value| {
+            let params =
+                json!({"threadId": UUID, "turnId": "t", "callId": "c", "tool": attach::TOOL, "arguments": arguments});
+            json!({"id": 0, "method": "item/tool/call", "params": params}).to_string()
+        };
+        let good = ask(json!({"path": "a.png", "kind": "screenshot", "summary": "s"}));
+        let Event::Attach { call, file } = codex.read(&good).events.remove(0) else { panic!() };
+        assert_eq!(file.path, "a.png");
+        let told = codex.write(Input::Attached { call, said: Err("not a file".into()) }).unwrap();
+        let result = json!({"contentItems": [{"type": "inputText", "text": "not a file"}], "success": false});
+        assert_eq!(sent(&told[0]), json!({"id": 0, "result": result}));
+        let out = codex.read(&ask(json!({"path": "a.png"})));
+        assert!(out.events.is_empty() && sent(&out.replies[0])["result"]["success"] == false, "{out:?}");
+        assert!(sent(&pinned(&new, false).read(&good).replies[0])["error"].is_object());
+        let machines = json!({"id": 1, "method": "item/tool/call", "params": {"tool": "machines", "arguments": {}}});
+        let out = codex.read(&machines.to_string());
+        assert!(out.events.is_empty() && sent(&out.replies[0])["result"]["success"] == false, "{out:?}");
+        let tools = attach::Tools { evidence: false, queries: true };
+        let mut codex = Codex::pinned(Path::new("/work/app"), None, &new, Access::Ask, true, tools).unwrap();
+        assert_eq!(given(&codex).as_array().map(Vec::len), Some(2));
+        let heard = codex.read(&machines.to_string()).events.remove(0);
+        assert!(matches!(heard, Event::Query { query: attach::Query::Machines, .. }), "{heard:?}");
     }
 
     /// What an exec approval approves is the whole request: the command, where, then every other
