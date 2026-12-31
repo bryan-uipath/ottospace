@@ -2912,6 +2912,12 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     assert_eq!(canary.call(json!({"cmd": "state"}))["pressed"], false, "{user_in}");
     let finder = finder_pid() as u32;
     bring_forward(finder, "Finder");
+    // Not one still being written (`.tmp`).
+    let pictures = || -> Vec<std::path::PathBuf> {
+        let files = std::fs::read_dir(home.join("images")).into_iter().flatten().flatten().map(|file| file.path());
+        files.filter(|path| path.extension().is_some_and(|kind| kind == "png")).collect()
+    };
+    let before = pictures().len();
     let pressed = press();
     assert_eq!((&pressed["done"], &pressed["id"]), (&json!("press"), &json!(window)), "{pressed}");
     let id = window.to_string();
@@ -2933,6 +2939,13 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
         image::open(audit.join(name)).expect("its picture").to_rgba8()
     };
     assert!(shot("before") != shot("picture"), "{step}");
+    // What the press left there is pictured for the user: its window as it is now, less our panel over it.
+    let shown = wait_for("the press's picture", || {
+        let files = Some(pictures()).filter(|files| files.len() > before)?.into_iter();
+        files.max_by_key(|path| path.metadata().and_then(|m| m.modified()).ok())
+    });
+    let shown = image::open(shown).expect("the picture").to_rgba8();
+    assert!(shown.pixels().any(|px| px != shown.get_pixel(0, 0)), "a blank picture");
     // Its own panel over the window does not count as covering it: pressed again, off.
     let again = press();
     assert_eq!(again["done"], "press", "{again}");

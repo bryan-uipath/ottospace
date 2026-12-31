@@ -814,7 +814,7 @@ impl Model {
         }
     }
 
-    /// The picture of a look `app_used` recorded, its file kept by the shell: on that look's row,
+    /// The picture of a use `app_used` recorded, its file kept by the shell: on that use's row,
     /// for the user. No such row: its file goes.
     fn app_pictured(
         &mut self,

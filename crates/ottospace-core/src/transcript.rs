@@ -418,10 +418,10 @@ pub enum Notice {
         app: String,
         pane: crate::model::PaneId,
         refused: Option<String>,
-        /// When, as the shell said: which look a picture is of (`Transcript::pictured`).
+        /// When, as the shell said, one use a time: which a picture is of (`Transcript::pictured`).
         #[serde(skip)]
         at: u64,
-        /// A look's picture, kept as a message's image is; drawn only.
+        /// Its picture (a look's, or what a read or an act left there), kept as a message's image is; drawn only.
         #[serde(skip)]
         picture: Option<Pasted>,
     },
@@ -701,7 +701,7 @@ impl Entry {
         }
     }
 
-    /// The images its row shows: a message's, or a look's picture.
+    /// The images its row shows: a message's, or a use's picture.
     pub fn images(&self) -> &[Pasted] {
         match self {
             Entry::User { images, .. } => images,
@@ -867,11 +867,11 @@ pub struct Uses {
     pub pane: crate::model::PaneId,
     pub steps: Vec<Step>,
     pub refused: Option<String>,
-    /// Its looks' pictures, oldest first.
+    /// Its uses' pictures, oldest first.
     pub looks: Vec<LookPicture>,
 }
 
-/// A look's picture, by its own entry (`id`, `born`): a run's place in the row moves as it grows.
+/// A use's picture, by its own entry (`id`, `born`): a run's place in the row moves as it grows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LookPicture {
     pub id: u64,
@@ -880,7 +880,7 @@ pub struct LookPicture {
     pub image: Pasted,
 }
 
-/// The most looks' pictures a transcript keeps: a new one lets the oldest go.
+/// The most uses' pictures a transcript keeps: a new one lets the oldest go.
 pub const MAX_LOOKS: usize = 20;
 
 /// One kind of use, `times` in a row: `Clicked ×2`. `acts`: it changed the pane, not only read it.
@@ -1816,16 +1816,22 @@ impl Transcript {
         self.activity.app(label, failed, at);
     }
 
-    /// `image` is the picture of the look at `pane` served at `at`: on its row, the oldest past
+    /// `image` is the picture of the look at `pane` served at `at`, or of what a read or an act left there: on its row, the oldest past
     /// `MAX_LOOKS` let go. False: not kept (no such look here, its row dropped, or itself the oldest).
     pub(crate) fn pictured(&mut self, pane: crate::model::PaneId, at: u64, image: Pasted) -> bool {
-        use crate::agent_mode::AppUse::Look;
+        use crate::agent_mode::AppUse::{Look, Press, Read, Set};
         let rev = self.revision + 1;
         let mut looks = Vec::new();
         let mut found = false;
         for item in &mut self.items {
-            let Entry::Notice(Notice::AppUsed { what: Look, pane: of, refused: None, at: when, picture, .. }) =
-                &mut item.entry
+            let Entry::Notice(Notice::AppUsed {
+                what: Look | Read | Press | Set,
+                pane: of,
+                refused: None,
+                at: when,
+                picture,
+                ..
+            }) = &mut item.entry
             else {
                 continue;
             };
@@ -2599,7 +2605,7 @@ mod tests {
 
     #[test]
     fn a_looks_picture_is_on_its_own_look_and_the_oldest_go_past_the_most() {
-        use crate::agent_mode::AppUse::{Look, Read};
+        use crate::agent_mode::AppUse::{Look, Press, Read, Scroll};
         let image = |n: u64| Pasted::new(&format!("{n:016x}"), "png").expect("a name");
         let mut t = Transcript::default();
         let used = |t: &mut Transcript, what, at, refused: Option<&str>| {
@@ -2607,18 +2613,19 @@ mod tests {
             t.app_used(Notice::AppUsed { what, app, pane: 3, refused, at, picture: None }, "looked", false, at);
         };
         used(&mut t, Look, 1, None);
-        used(&mut t, Read, 2, None);
+        used(&mut t, Scroll, 2, None);
         used(&mut t, Look, 3, None);
         used(&mut t, Look, 4, Some("off"));
-        // The second look's came first: each on its own; none for a read, a refusal or another pane.
+        // The second look's came first: each on its own; none for a scroll, a refusal or another pane.
         assert!(t.pictured(3, 3, image(3)) && t.pictured(3, 1, image(1)));
         assert!(![(3, 2), (3, 4), (4, 1), (3, 1)].into_iter().any(|(pane, at)| t.pictured(pane, at, image(9))));
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
         let runs = uses(&t.items().collect::<Vec<_>>());
         let looks: Vec<_> = runs[0].looks.iter().map(|look| (look.id, look.image.clone())).collect();
         assert_eq!(looks, [(ids[0], image(1)), (ids[2], image(3))]);
+        // What a read and an act left there too.
         for at in 10..10 + MAX_LOOKS as u64 {
-            used(&mut t, Look, at, None);
+            used(&mut t, [Read, Press][at as usize % 2], at, None);
             assert!(t.pictured(3, at, image(at)));
         }
         assert_eq!(t.images().count(), MAX_LOOKS);
