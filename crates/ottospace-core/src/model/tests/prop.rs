@@ -40,7 +40,6 @@ use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
 use crate::routines::{Armed, Broken, MAX_ROUTINES, Notes, Report, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
-use crate::skills::{Group, Scope, Skill};
 use crate::sneak_apps;
 use crate::todo::Change;
 use crate::transcript::{Event as Said, Outcome, Text, View};
@@ -4313,21 +4312,6 @@ const MAKERS: &[Make] = &[
         let dir = g.rng.coin().then(|| "/routines".to_string());
         Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
     },
-    |g| {
-        // A few made-up skills, a file sometimes twice, some linked or broken.
-        let skill = |g: &mut Gen| Skill {
-            name: g.text(),
-            description: g.text(),
-            runner: [Group::Agents, Group::Claude, Group::Codex, Group::Plugins][g.rng.below(4)],
-            scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global },
-            at: format!("/listed/{}", g.rng.below(6)),
-            file: format!("/skills/{}/SKILL.md", g.rng.below(6)),
-            source: g.rng.coin().then(|| "/elsewhere".to_string()),
-            why: g.rng.coin().then(|| g.text()),
-        };
-        let listed = (0..g.rng.below(5)).map(|_| skill(g)).collect();
-        Action::SetSkills { on: g.rng.coin(), dir: g.rng.coin().then(|| "/r".to_string()), listed }
-    },
     // A few found sessions, some listed already, or sessions not read at all.
     |g| Action::SetHistory { on: g.rng.coin(), listed: (0..g.rng.below(5)).map(|_| g.found()).collect() },
     |g| {
@@ -4430,7 +4414,6 @@ const MAKERS: &[Make] = &[
         let groups = [ListGroup::Apps(repo.clone()), ListGroup::Factories(repo), ListGroup::BuiltIn, ListGroup::Saved];
         Action::GroupFold { group: g.rng.pick(&groups).clone() }
     },
-    |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(6)] },
     |g| Action::TodoTick { line: g.rng.below(8) as usize },
     |g| Action::TodoFold { head: g.rng.pick(&["Sync", "Backlog"]).into() },
@@ -6126,11 +6109,6 @@ fn check(m: &Model) -> Result<(), String> {
     let armed: Vec<String> = m.routines.arms.iter().map(|a| a.name.to_lowercase()).collect();
     ensure!(unique(&armed) && armed.len() <= MAX_ROUTINES, "routines armed as {armed:?}");
 
-    // Skills is open, or has the rail's keyboard, only while there is a home; a row each skill.
-    let skills_shown =
-        m.sidebar() == Some(Section::Skills) || m.rail_focus == Some(zones::RailFocus::Left(Section::Skills));
-    ensure!(!skills_shown || m.skills.on, "the Skills section with no home");
-    ensure!(m.skills.rows().len() == m.skills.listed.len(), "skill rows");
     // A section of `config.ts` is open, or has the rail's keyboard, only while it is registered.
     let own = |section| matches!(section, Section::Own(_));
     let on_rail =
@@ -6143,9 +6121,6 @@ fn check(m: &Model) -> Result<(), String> {
         !matches!(m.rail_focus, Some(zones::RailFocus::Left(Section::Own(_)))) || on_rail,
         "the keys on a section that is gone"
     );
-    let order: Vec<_> = m.skills.listed.iter().map(|s| (s.scope, s.runner)).collect();
-    ensure!(order.is_sorted(), "skills out of order: {order:?}");
-
     // Machines is open, or has the rail's keyboard, only with the `workers` flag.
     let machines_shown =
         m.sidebar() == Some(Section::Machines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Machines));

@@ -1,6 +1,6 @@
 # Vim's motions in list mode, over list-reveal's 40 made-up skills: `G` the last
 # row, `gg` the first, `⌃d` half a page down; each selected row scrolled into view.
-{"env": {"OTTOSPACE_SKILLS_HOME": "{ROOT}/user"}}
+{"env": {"OTTOSPACE_BUN": "{BUN}", "OTTOSPACE_SKILLS_HOME": "{ROOT}/user"}}
 {"write": "user/.agents/skills/made-up-00/SKILL.md", "text": "---\nname: made-up-00\ndescription: Made up.\n---\n"}
 {"write": "user/.agents/skills/made-up-01/SKILL.md", "text": "---\nname: made-up-01\ndescription: Made up.\n---\n"}
 {"write": "user/.agents/skills/made-up-02/SKILL.md", "text": "---\nname: made-up-02\ndescription: Made up.\n---\n"}
@@ -42,8 +42,9 @@
 {"write": "user/.claude/skills/made-up-38/SKILL.md", "text": "---\nname: made-up-38\ndescription: Made up.\n---\n"}
 {"write": "user/.claude/skills/made-up-39/SKILL.md", "text": "---\nname: made-up-39\ndescription: Made up.\n---\n"}
 {"cmd": "split", "kind": "empty"}
-{"cmd": "section", "section": "skills"}
-{"until": "skills_bar.rows", "len": 40}
+{"until": "config_ts.sections", "len": 1}
+{"cmd": "section", "section": {"own": 0}}
+{"until": "config_ts.sections.0.rows", "len": 43}
 {"cmd": "key", "keys": "cmd-ctrl-e"}
 {"cmd": "key", "keys": "shift-g"}
 {"settle": 500}

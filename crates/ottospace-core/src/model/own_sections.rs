@@ -526,6 +526,13 @@ mod tests {
         };
         features(&mut m, &[]);
         assert_eq!(m.sidebar(), None);
+        // The flag is of the user's own file: Taloplex's section is there, and read, with it off.
+        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        assert!(m.own_due(false, 0));
+        let id = m.own_sections()[0].id;
+        assert!(matches!(&step(&mut m, Step::SectionRead)[..], [Effect::ConfigTsRows { hash: None, .. }]));
+        answer(&mut m, 3, 0, Ok(SKILLS));
+        assert_eq!((m.sections().contains(&Section::Own(id)), m.own_lines(id).len()), (true, 5));
         features(&mut m, &[Feature::ConfigTs]);
         on(&mut m, "a", &["Mine"]);
         open(&mut m, 0);

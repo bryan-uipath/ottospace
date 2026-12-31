@@ -8,7 +8,6 @@ use ottospace_core::model::own_sections::{Icon, Level, RowIcon, Tone};
 use ottospace_core::{Action, Axis, Origin, Section, theme};
 
 use crate::look::rgb;
-use crate::skills::sub_heading;
 use crate::{Mark, SECTIONS, Tooltip, Workspace, cut_text, now_ms, rect, row_meta, ui, well};
 
 fn icon_of(icon: Icon) -> &'static str {
@@ -145,4 +144,17 @@ impl Workspace {
         };
         self.model.own_sections().into_iter().map(section).collect()
     }
+}
+
+/// A name over rows in a well, and how many, if said: a folder's over its skills in a scope's well.
+pub(crate) fn sub_heading(label: &str, count: Option<usize>) -> impl IntoElement + use<> {
+    let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .pt_1()
+        .child(div().text_xs().text_color(rgb(theme::MUTED)).child(label.to_string()))
+        .children(count.map(|count| muted(format!("· {count}"))))
 }
