@@ -57,13 +57,20 @@ pub fn asked(request: &Request, url: &str) -> Result<Asked, Refused> {
     Ok(Asked { args, body, writes })
 }
 
-/// Whether `at` (a path and its query) leads to GraphQL, however it is written.
+/// Whether `at` (a path and its query) leads to GraphQL, however it is written. A repository or folder may be named so.
 fn is_graphql(at: &str) -> bool {
-    let path = at.split(['?', '#']).next().unwrap_or_default();
-    // No text once decoded: nothing of GitHub's is.
-    let Some(plain) = crate::links::decode(path).map(|path| path.to_ascii_lowercase()) else { return true };
-    // Coded twice is refused with it: nothing of GitHub's is.
-    plain.contains('%') || plain.split('/').any(|part| part.trim() == "graphql")
+    let mut path = at.split(['?', '#']).next().unwrap_or_default().to_string();
+    // Coded more than once too.
+    for _ in 0..4 {
+        // No text once decoded: nothing of GitHub's is.
+        let Some(plain) = crate::links::decode(&path) else { return true };
+        if plain == path {
+            break;
+        }
+        path = plain;
+    }
+    let parts: Vec<&str> = path.split('/').map(str::trim).filter(|part| !part.is_empty() && *part != ".").collect();
+    parts.contains(&"..") || matches!(parts[..], [only] if only.eq_ignore_ascii_case("graphql"))
 }
 
 /// GraphQL's body, written anew, and whether it does more than read.
@@ -72,8 +79,7 @@ fn document(body: &str) -> Result<(Option<String>, bool), Refused> {
     #[serde(deny_unknown_fields)]
     struct Body {
         query: String,
-        #[serde(default)]
-        variables: serde_json::Map<String, serde_json::Value>,
+        variables: Option<serde_json::Map<String, serde_json::Value>>,
         #[serde(rename = "operationName")]
         name: Option<String>,
     }
@@ -83,18 +89,20 @@ fn document(body: &str) -> Result<(Option<String>, bool), Refused> {
         Err(Refusal::Writes) => (query, true),
         Err(Refusal::Unreadable) => return Err(Refused::BadInput),
     };
-    let mut anew = serde_json::json!({ "query": query, "variables": variables });
+    let mut anew = serde_json::json!({ "query": query, "variables": variables.unwrap_or_default() });
     if let Some(name) = name {
         anew["operationName"] = name.into();
     }
-    Ok((Some(anew.to_string()), writes))
+    let anew = anew.to_string();
+    // Written anew it is longer: a space between its words.
+    if anew.len() > super::MAX_VALUE { Err(Refused::TooBig) } else { Ok((Some(anew), writes)) }
 }
 
 /// What `gh api --include` said: the status, and the body. None: it reached nobody.
 pub fn answered(out: &str) -> Option<(u16, &str)> {
     let status = out.strip_prefix("HTTP/")?.split_whitespace().nth(1)?.parse().ok()?;
     let body = [out.find("\r\n\r\n").map(|at| at + 4), out.find("\n\n").map(|at| at + 2)];
-    Some((status, body.into_iter().flatten().min().map_or("", |at| &out[at..])))
+    Some((status, &out[body.into_iter().flatten().min()?..]))
 }
 
 #[cfg(test)]
@@ -120,6 +128,12 @@ mod tests {
         assert_eq!(read.args.join(" "), "api --hostname github.com --include --method POST --input - -- graphql");
         assert_eq!(read.body.unwrap(), r#"{"query":"query A { viewer { login } }","variables":{}}"#);
         assert!(!read.writes);
+        for at in ["/repos/graphql/graphql-js", "/repos/a/graphql", "/repos/a/b/labels/100%25"] {
+            assert_eq!(of(Method::Get, at, None).unwrap().args.last().unwrap(), at);
+        }
+        let none = of(Method::Post, "/graphql", Some(r#"{"query":"{ a }","variables":null}"#)).unwrap();
+        assert_eq!(none.body.unwrap(), r#"{"query":"{ a }","variables":{}}"#);
+        assert_eq!(graph(&format!("{{{}}}", "a{b}".repeat(200_000))), Err(Refused::TooBig));
         assert!(of(Method::Put, "/repos/a/b/pulls/1/merge", Some("{}")).unwrap().writes);
         assert!(of(Method::Post, "/repos/a/b/issues", Some("{}")).unwrap().writes);
     }
@@ -150,7 +164,8 @@ mod tests {
             "/%67raphql",
             "/GraphQL",
             "/%2567raphql",
-            "/x/graphql",
+            "/x/%2e%2e/graphql",
+            "/%252e/graphql",
         ] {
             for method in [Method::Get, Method::Post] {
                 assert_eq!(
@@ -200,7 +215,9 @@ mod tests {
     fn an_answer_is_its_status_and_its_body_and_no_header() {
         assert_eq!(answered("HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo\r\n\r\n{\"a\":1}"), Some((200, "{\"a\":1}")));
         assert_eq!(answered("HTTP/2.0 404 Not Found\nA: b\n\nno\n\nb"), Some((404, "no\n\nb")));
-        assert_eq!(answered("HTTP/2.0 204 No Content\r\n"), Some((204, "")));
-        assert_eq!((answered(""), answered("gh: not logged in")), (None, None));
+        assert_eq!(answered("HTTP/2.0 204 No Content\nA: b\r\n\r\n"), Some((204, "")));
+        for cut in ["", "gh: not logged in", "HTTP/2.0 200 OK\nA: b\r\n"] {
+            assert_eq!(answered(cut), None, "{cut:?}");
+        }
     }
 }
