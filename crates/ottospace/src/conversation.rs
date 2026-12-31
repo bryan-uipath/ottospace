@@ -754,7 +754,12 @@ impl Workspace {
             Some(mut record) if !record.prompt.contains(agents::BRIEF_BELOW) => {
                 match record.stage {
                     ottospace_core::workers::JobState::Unsent => record.prompt += &given.text,
-                    _ => given.images.clear(),
+                    // Its prompt is sent again as it was, so without them.
+                    _ => {
+                        if !std::mem::take(&mut given.images).is_empty() {
+                            left.push("its captures (an older Taloplex sent it)".into());
+                        }
+                    }
                 }
                 record
             }
