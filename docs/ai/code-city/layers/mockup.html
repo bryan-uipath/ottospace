@@ -86,7 +86,7 @@ function at(r,s){s=Math.max(0,Math.min(r.len,s));let i=1;while(i<r.L.length-1&&r
 function cut(r,a,b){a=Math.max(0,a);b=Math.min(r.len,b);if(b<=a)return[];const o=[at(r,a)];r.L.forEach((l,i)=>{if(l>a&&l<b)o.push(r.p[i])});o.push(at(r,b));return o}
 
 const q=new URLSearchParams(location.search);
-const S={pane:false,tab:1,on:q.get('on')||'Sentry',pin:q.get('pin')||'named',road:q.get('road')||'over',says:q.get('says')||'strip',menu:q.get('menu')!=='0',sky:true};
+const S={pane:false,tab:1,on:['Sentry','Tour','Trace',''].find(n=>n===q.get('on'))??'Sentry',pin:q.get('pin')||'named',road:q.get('road')||'over',says:q.get('says')||'strip',menu:q.get('menu')!=='0',sky:true};
 const $=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d');
 let W=0,Ht=0,dpr=1,cam,base;
 function look(){const th=S.pane?.62:.56,ph=S.pane?.82:.68,R=230,T=[CX,CY,0];
