@@ -34506,6 +34506,8 @@ fn what_is_wrong_is_marked_and_gone_to() {
     };
     let status = |s: &Value, text: &str| s["status_bar"]["language"]["text"] == text;
     let marks = json!([[1, 6, 9, "error"], [2, 6, 9, "hint"]]);
+    // The server starts once the user is in the file.
+    otto.user_key("down up");
     until("the marks", &|s| s["language"]["problems"] == marks && status(s, "TypeScript: 1 error"));
     assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "f8"}).to_string())["ok"], false, "a client's");
     let said = |s: &Value| {
