@@ -526,6 +526,6 @@ Independent unless noted. Strings first.
     After #134.
 15. **Two-level tabs cleanup**: delete right rail, ⌘⌃1–9, ⌘⇧L, Go/Claim, tab/task commands,
     header badges, underlines, `open` chip. Depends on the two-level tab work.
-16. **Home screen**: two buttons and the lattice; Needs-you list goes. After 15.
+16. **Home screen**: two buttons, the lattice and Needs-you, three at most (changed 2026-12-29: [apps/plan.md](apps/plan.md), "Home"). After 15.
 17. **Site and docs in step**: `site/shots/*.png` show `@repo` tags and a "Captured" heading
     (stale against `>repo` and "Later"); retake after 1–5. `docs/cheat-sheet.md` follows each PR.

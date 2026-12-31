@@ -4346,7 +4346,13 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| {
         let repo = g.rng.coin().then(|| "app".to_string());
-        let groups = [ListGroup::Apps(repo.clone()), ListGroup::Factories(repo), ListGroup::BuiltIn, ListGroup::Saved];
+        let groups = [
+            ListGroup::Apps(repo.clone()),
+            ListGroup::Factories(repo),
+            ListGroup::BuiltIn,
+            ListGroup::Saved,
+            ListGroup::Latest,
+        ];
         Action::GroupFold { group: g.rng.pick(&groups).clone() }
     },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(6)] },
@@ -10500,9 +10506,10 @@ impl Run {
                         "{origin:?} read {runner} {id}: no resume waits on it"
                     );
                 }
-                // Asked by a recheck alone, of every runner.
+                // Asked by a recheck, or the clock's own, of every runner.
                 Effect::ReadModels { asked, runners } => ensure!(
-                    matches!(action, Action::RecheckModels { .. })
+                    (matches!(action, Action::RecheckModels { .. })
+                        || (matches!(action, Action::Tick { .. }) && origin == Origin::System))
                         && runners.len() == RunnerId::ALL.len()
                         && *asked == m.models_asked,
                     "{origin:?}'s {action:?} read the models of {runners:?}"
