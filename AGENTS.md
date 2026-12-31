@@ -269,8 +269,8 @@ Design note: `docs/ai/attention/plan.md`.
   suite is a step that does not stop the next; the last step fails the job if any failed, and the
   summary lists each suite's outcome and the failed tests. A full run takes two runners (`part`: 1 has clippy, the unit
   tests and half of `cargo e2e`, 2 the other half and `cargo e2e-apps`), main's set and a pull request's subset one.
-- On `main`, `ci.yml` calls it on every push, `cargo e2e` by main's set (`scripts/e2e-for --main`: about 80 tests, 10 min; add one
-  only if it is quick, never flaky, and guards what the user would lose or did not allow) (a newer push cancels the older run, so a burst of
+- On `main`, `ci.yml` calls it on every push, `cargo e2e` by main's set (`scripts/e2e-for --main`: about 80 tests, 10 min; what
+  belongs in it: `scripts/e2e-for.areas`) (a newer push cancels the older run, so a burst of
   merges tests the newest tip). While it or `check` fails, `main-red` keeps one issue of its own (never one a person opened), "main is red":
   the failed tests and `git log <last green>..HEAD`; it closes when both pass again and opens again at the next red (a re-run of an
   older push leaves it alone) (`issues: write` and
@@ -287,7 +287,7 @@ Design note: `docs/ai/attention/plan.md`.
 - `.github/workflows/reliability.yml`, by hand: `cargo e2e` and `cargo e2e-apps` five
   times each, tallied; each `cargo e2e` run a job on its own runner (a VM loses its GPU about 2 h
   in), their folders tallied together; `cargo e2e-apps`' runs on one. macOS runners are scarce: use it to
-  repeat one suspect test (`test`). Main's CI lists `cargo e2e`'s flaky tests; it runs `cargo e2e-apps` once, with no retry. Never on pull requests.
+  repeat one suspect test (`test`). The nightly run lists `cargo e2e`'s flaky tests (main's those of its set); each runs `cargo e2e-apps` once, with no retry. Never on pull requests.
 - A change that touches only `docs/`, `site/`, `site-src/`, `.ottospace/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs only
   `ci.yml`'s `check`, `duped.yml` and `pr-title.yml` on the pull request (`site-src/city-wasm/`: `site-city.yml` too), and after such a push `main-latest`
   trails `main` by docs commits.

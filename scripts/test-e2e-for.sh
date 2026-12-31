@@ -54,9 +54,10 @@ run() {
   status=0
   out="$(cd "$repo" && "$@" 2>&1)" || status=$?
 }
-says() { printf '%s' "$out" | grep -qF -- "$1"; }
+# Never `printf | grep -q`: grep ends at its match, and under load printf then fails (pipefail).
+says() { grep -qF -- "$1" <<<"$out"; }
 # picks <test>: the test is listed (a line of its own, two spaces in).
-picks() { printf '%s\n' "$out" | grep -qx "  $1"; }
+picks() { grep -qx "  $1" <<<"$out"; }
 # A change on a branch off the fixture's main, then back to main for the next case.
 change() {
   git -C "$repo" checkout -q -b "case-$1" main
@@ -438,6 +439,9 @@ echo "# a table that names a test there is not"
 mkdir -p "$work/bad"
 cp "$for_" "$work/bad/e2e-for"
 { cat "$root/scripts/e2e-for.areas"; echo "smoke: no_such_test"; } >"$work/bad/e2e-for.areas"
+run "$work/bad/e2e-for" --main
+check "--main fails too" [ "$status" = 1 ]
+check "--main names it" says "the table names no_such_test"
 run "$work/bad/e2e-for" --check
 check "fails" [ "$status" = 1 ]
 check "names it" says "no test no_such_test"

@@ -445,13 +445,14 @@ def main(argv):
         with open(E2E) as f:
             source = f.read()
         wanted, names = {*table[0], *table[1], *table[3]}, test_names(source)
-        for name in sorted(wanted - set(names)):
+        # A renamed test must not leave the set unseen: the rest run, then this fails.
+        gone = sorted(wanted - set(names))
+        for name in gone:
             print(f"e2e-for: the table names {name}, no such test here (scripts/e2e-for --check)", file=sys.stderr)
         picked = sorted(wanted & set(names))
         print("".join(f"  {name}\n" for name in picked) + f"e2e-for: {len(picked)} tests of {len(names)}: main's set")
-        if not opts.run:
-            return 0
-        return run_and_sum(picked, f"main's set ({len(picked)} tests)", source, "no diff", head, opts)
+        code = run_and_sum(picked, f"main's set ({len(picked)} tests)", source, "no diff", head, opts) if opts.run else 0
+        return code or (1 if gone else 0)
 
     since = git("merge-base", base, head or "HEAD").strip()
     span = [since, head] if head else [since]
@@ -467,7 +468,7 @@ def main(argv):
             source = f.read()
     picked, unknown, everything = select(paths, diff, source, table)
     if opts.smoke and (picked or unknown or everything):
-        # The smoke set alone: what a merge needs; main's run runs the rest.
+        # The smoke set alone: what a merge needs; main's and the nightly run catch the rest.
         names = test_names(source)
         picked, unknown, everything = {n: ["smoke"] for n in table[0] if n in names}, [], []
 
