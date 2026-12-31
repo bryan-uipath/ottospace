@@ -35,6 +35,8 @@ enum Plan {
     Hand { id: crate::tasks::TaskId, key: String, text: String },
     /// The task's own agent: a pick of another waiting is taken back.
     Own { id: crate::tasks::TaskId, key: String },
+    /// Its own runner's alias (`@fable` in a Claude task): it goes on with that model, the draft as `text`.
+    Switch { model: String, text: String },
     /// A machine: it moves there, the words left (`text`, maybe none) its first message there.
     Move { id: crate::tasks::TaskId, worker: crate::workers::WorkerId, text: String },
     /// Two or more: sent as typed, said once.
@@ -248,6 +250,9 @@ impl Model {
             [] => return None,
             [to] if self.handover_own(id, &to.key) => Plan::Own { id, key: to.key.clone() },
             [_] if self.is_ending(subject) => Plan::Refuse(STOPPING),
+            [to] if let Some(model) = self.alias_switch(subject, to) => {
+                Plan::Switch { model, text: untagged(text, to) }
+            }
             [to] if other(menu_key(to)) => Plan::Refuse(TAKEN),
             [to] if mark(to) == '%' => {
                 let alone = text.split_whitespace().count() == 1;
@@ -273,6 +278,14 @@ impl Model {
             Some(Plan::Own { id, key }) => {
                 if self.handing(id).is_some() {
                     self.handoff_continue(id, Some(key), effects);
+                }
+                self.chat_act(action, effects);
+            }
+            Some(Plan::Switch { model, text }) => {
+                self.chat_act(Action::TalkModel { model }, effects);
+                if let Some(chat) = self.chat_mut(&subject) {
+                    let all = 0..chat.draft.text().len();
+                    chat.draft.splice(all, &text);
                 }
                 self.chat_act(action, effects);
             }
@@ -432,6 +445,27 @@ mod tests {
         let to = m.handing(two.task().unwrap()).map(|h| h.to.key.clone());
         assert_eq!(to.as_deref(), Some("codex-gpt-6.3-astra"));
         assert_eq!(texts(&m, &two), ["check it"]);
+    }
+
+    /// `@fable` in a Claude task: offered as any alias, and ↵ switches the model, then sends.
+    #[test]
+    fn an_alias_of_its_own_runner_switches_the_model_in_place() {
+        let (mut m, two) = with_bob();
+        typed(&mut m, "@fab");
+        let row = m.mention_menu().expect("the dropdown").rows[0].clone();
+        assert_eq!(row.name, "fable");
+        m.update(Action::TalkMention { act: Mention::Take { index: 0 } });
+        assert_eq!(draft(&m), "@fable ");
+        typed(&mut m, "check it");
+        let effects = m.update(Action::TalkSend);
+        let model = m.models.aliases().into_iter().find(|(name, ..)| name == "fable").expect("listed").2;
+        let set = effects.iter().position(|e| matches!(e, Effect::AgentSetModel { model: to, .. } if *to == model));
+        let sent = effects.iter().position(|e| matches!(e, Effect::AgentSend { .. }));
+        assert!(set.is_some() && set < sent, "{effects:?}");
+        assert!(m.handing(two.task().unwrap()).is_none());
+        assert!(
+            matches!(&effects[sent.unwrap()], Effect::AgentSend { text, .. } if text.contains("check it") && !text.contains("@fable"))
+        );
     }
 
     #[test]
