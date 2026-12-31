@@ -103,35 +103,37 @@ pub fn kept(lines: Vec<Step>, now: u64) -> Vec<Step> {
     steps
 }
 
+/// What a served step says until its picture is there: also if the app quits first.
+pub const NOT_YET: &str = "not taken: Taloplex quit first, or macOS gave none";
+/// The most of a text put in a field its page shows, in characters.
+const MOST_TYPED: usize = 1_000;
+
 /// A step as its page shows it (`web::Page::Steps`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Shown {
-    pub at: u64,
+    #[serde(flatten)]
+    pub step: Step,
     /// `Pressed Save`, `Tried to press a control`.
     pub said: String,
-    pub app: String,
     /// It pressed or filled something, or tried to.
     pub acts: bool,
-    pub behind: Option<Behind>,
-    pub refused: Option<String>,
-    pub typed: Option<String>,
     /// Its control on its pictures, as shares of them: left, top, width, height.
     pub spot: Option<[f64; 4]>,
-    pub before: Option<String>,
-    pub no_before: Option<String>,
-    pub picture: Option<String>,
-    pub no_picture: Option<String>,
     /// Its window shows what it did at the last step pictured there.
     pub same: bool,
 }
 
 /// `steps` (`kept`), as their page shows them.
-pub fn shown(steps: &[Step]) -> Vec<Shown> {
-    let mut last: BTreeMap<u32, &String> = BTreeMap::new();
+pub fn shown(steps: Vec<Step>) -> Vec<Shown> {
+    let mut last: BTreeMap<u32, String> = BTreeMap::new();
     let mut out = Vec::new();
     for step in steps {
         let on = step.control.as_ref().map(|c| c.name.trim()).filter(|name| !name.is_empty()).unwrap_or("a control");
+        // Written before it was done: how it ended is not known yet, or never was.
+        let open = step.refused.is_none() && step.no_picture.as_deref() == Some(NOT_YET);
         let (acts, said) = match (step.what.as_str(), step.refused.is_some()) {
+            ("press", false) if open => (true, format!("Started to press {on}")),
+            ("set", false) if open => (true, format!("Started to fill in {on}")),
             ("press", false) => (true, format!("Pressed {on}")),
             ("press", true) => (true, format!("Tried to press {on}")),
             ("set", false) => (true, format!("Filled in {on}")),
@@ -145,25 +147,15 @@ pub fn shown(steps: &[Step]) -> Vec<Shown> {
         };
         let spot = step.control.as_ref().filter(|c| c.of[0] > 0. && c.of[1] > 0.);
         let spot = spot.map(|c| [c.at.x / c.of[0], c.at.y / c.of[1], c.at.w / c.of[0], c.at.h / c.of[1]]);
-        let same = !acts && step.picture.is_some() && last.get(&step.window) == step.picture.as_ref().as_ref();
+        let same = !acts && step.picture.is_some() && last.get(&step.window) == step.picture.as_ref();
         if let Some(picture) = step.picture.as_ref().or(step.before.as_ref()) {
-            last.insert(step.window, picture);
+            last.insert(step.window, picture.clone());
         }
-        out.push(Shown {
-            at: step.at,
-            said,
-            app: step.app.clone(),
-            acts,
-            behind: step.behind,
-            refused: step.refused.clone(),
-            typed: step.typed.clone(),
-            spot,
-            before: step.before.clone(),
-            no_before: step.no_before.clone(),
-            picture: step.picture.clone(),
-            no_picture: step.no_picture.clone(),
-            same,
-        });
+        let mut step = step;
+        if let Some((cut, _)) = step.typed.as_ref().and_then(|text| text.char_indices().nth(MOST_TYPED)) {
+            step.typed.iter_mut().for_each(|text| text.replace_range(cut.., "…"));
+        }
+        out.push(Shown { step, said, acts, spot, same });
     }
     out
 }
@@ -175,11 +167,6 @@ impl Model {
             Some(_) => Some(Behind::Curtain),
             None => self.fill_display.then_some(Behind::Filled),
         }
-    }
-
-    /// `AuditsRead`: the audits there are now, by name.
-    pub(crate) fn audits_read(&mut self, there: BTreeSet<String>) {
-        self.audits = there;
     }
 
     /// Whether task `id`'s agent did anything in the desktop's windows that is still kept.
@@ -224,7 +211,7 @@ mod tests {
         let act = |at, what: &str, name| Step { what: what.into(), control: on(name), ..step(at, "b") };
         let tried = Step { what: "press".into(), ..refused(5) };
         let steps = [step(1, "a"), step(2, "a"), act(3, "press", "Save"), step(4, "b"), tried, act(6, "set", " ")];
-        let shown = shown(&steps);
+        let shown = shown(steps.into());
         let said: Vec<_> = shown.iter().map(|s| (s.said.as_str(), s.acts, s.same)).collect();
         let read = "Read the window";
         assert_eq!(
@@ -239,9 +226,15 @@ mod tests {
             ]
         );
         assert_eq!((shown[2].spot, shown[4].spot), (Some([0.1, 0.1, 0.25, 0.2]), None));
+        // Quit, or not over, before it was done: never said to be.
+        let open = Step { picture: None, no_picture: Some(NOT_YET.into()), ..act(7, "press", "Save") };
+        let long = Step { typed: Some("é".repeat(MOST_TYPED + 9)), ..open.clone() };
+        let shown = super::shown(vec![open, long]);
+        assert_eq!(shown[0].said, "Started to press Save");
+        assert_eq!(shown[1].step.typed.as_ref().map(|text| text.chars().count()), Some(MOST_TYPED + 1));
         // Another window's picture is not its last one.
         let other = Step { window: 2, ..step(2, "a") };
-        assert!(!super::shown(&[step(1, "a"), other])[1].same);
+        assert!(!super::shown(vec![step(1, "a"), other])[1].same);
     }
 
     /// Its task's menu offers it while an audit is kept, and only the user opens it: one pane.

@@ -212,23 +212,21 @@ const PARTS: &str = include_str!("../assets/applet/parts.css");
 /// What comes before an app's own page: `taloplex`, the theme's colours, then the sizes and parts, which no theme changes.
 /// `doc` names this document, by which its asks are known; `design`: it is loaded in Design.
 fn app_head(theme: &ottospace_core::theme::Theme, doc: &str, design: bool) -> String {
-    let (otto, css) = (include_str!("../assets/applet/otto.js"), ottospace_core::applets::css(theme));
+    let otto = include_str!("../assets/applet/otto.js");
     let says = format!("<script>window.__ottoDoc=\"{doc}\";window.__ottoLoad={design}</script>");
-    let sizes = ottospace_core::applets::sizes();
-    format!(
-        "<!doctype html><meta charset=utf-8>{says}<script>{otto}</script><style id=otto-theme>{css}</style>\
-         <style>@layer taloplex {{ {sizes}{PARTS} }}</style>"
-    )
+    format!("<!doctype html><meta charset=utf-8>{says}<script>{otto}</script>{}", app_style(theme))
+}
+
+/// The theme's colours (`theme_script` replaces them), then the sizes and parts.
+fn app_style(theme: &ottospace_core::theme::Theme) -> String {
+    let (css, sizes) = (ottospace_core::applets::css(theme), ottospace_core::applets::sizes());
+    format!("<style id=otto-theme>{css}</style><style>@layer taloplex {{ {sizes}{PARTS} }}</style>")
 }
 
 /// The page of `steps.jsonl` (`lines`), `Page::Steps`: the steps as they were read.
 fn steps_page(theme: &ottospace_core::theme::Theme, lines: &[u8]) -> String {
-    let (css, sizes) = (ottospace_core::applets::css(theme), ottospace_core::applets::sizes());
-    let page = include_str!("../assets/steps/page.html");
-    let steps = crate::audit::script(lines);
-    format!(
-        "<!doctype html><meta charset=utf-8><style id=otto-theme>{css}</style><style>{sizes}</style>{page}<script>{steps}</script>"
-    )
+    let (page, steps) = (include_str!("../assets/steps/page.html"), crate::audit::script(lines));
+    format!("<!doctype html><meta charset=utf-8>{}{page}<script>{steps}</script>", app_style(theme))
 }
 
 /// The most a page of ours reads of its file.
@@ -2806,9 +2804,20 @@ mod cef_pages {
 
         /// Each app's asks since the last take, by its pane.
         pub(crate) fn applet_take(&self) -> Vec<(PaneId, String)> {
+            self.posted(|url| !is_steps(url))
+        }
+
+        /// What the steps' pages said since the last take.
+        pub(crate) fn steps_take(&self) -> Vec<(PaneId, String)> {
+            self.posted(is_steps)
+        }
+
+        /// What the pages of ours whose address passes `of` posted. Apps' and steps' alone do (`Shapes`).
+        fn posted(&self, of: impl Fn(&str) -> bool) -> Vec<(PaneId, String)> {
             let Pages::Running(pages) = self else { return Vec::new() };
-            // No other page of these posts (`Shapes`).
-            let taken = pages.iter().map(|(pane, page)| (*pane, std::mem::take(&mut page.frame.borrow_mut().posted)));
+            let said = pages.iter().filter(|(_, page)| !page.frame.borrow().posted.is_empty());
+            let said = said.filter(|(_, page)| page.local.as_deref().is_some_and(&of));
+            let taken = said.map(|(pane, page)| (*pane, std::mem::take(&mut page.frame.borrow_mut().posted)));
             taken.flat_map(|(pane, lines)| lines.into_iter().map(move |(line, _)| (pane, line))).collect()
         }
 
@@ -4338,10 +4347,13 @@ mod cef_pages {
             super::OurPage::Sealed { .. } => served_context(&SEALED, ""),
             _ => local_context(),
         }?;
-        let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
+        let steps = matches!(page, super::OurPage::Steps { .. });
+        let bytes = match steps {
+            true => crate::audit::read_steps(path)?,
+            false => crate::collect::read_plain(path, super::MAX_PAGE)?,
+        };
         let n = crate::collect::random_hex(8).ok()?;
         let url = super::opened_url(page, path, &n);
-        let steps = matches!(page, super::OurPage::Steps { .. });
         let images = steps || matches!(page, super::OurPage::File { .. });
         // A routine's report in its stylesheet: clear, over its pane's ground, as the conversation.
         // Its background cleared by a sheet before its own (in its head: after `</html>` it would be
@@ -4507,12 +4519,13 @@ mod cef_pages {
         let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let app = local.as_ref().is_some_and(|(url, _)| super::is_app(url));
+        let steps = local.as_ref().is_some_and(|(url, _)| is_steps(url));
         let shut = app || desk || local.as_ref().is_some_and(|(url, _)| super::is_sealed(url));
         let checked = frame.borrow().guard.checked.clone();
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),
             Lives::new(Host, tools, local.is_some(), shut),
-            Shapes::new(painter.clone(), chat, app),
+            Shapes::new(painter.clone(), chat, app || steps),
             Menus::new(painter.clone()),
             Keys::new(Host),
             Files::new(painter.clone()),

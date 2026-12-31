@@ -207,7 +207,7 @@ pub(crate) fn words(kind: AppUse) -> &'static str {
         AppUse::Read => "read",
         AppUse::Look => "looked",
         AppUse::Press => "pressed",
-        AppUse::Set => "set a field",
+        AppUse::Set => "filled in a field",
         AppUse::Console => "read the console",
         AppUse::Wait => "waited",
         AppUse::Open => "opened",

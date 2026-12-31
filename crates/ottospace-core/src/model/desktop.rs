@@ -195,7 +195,7 @@ pub enum UseStep {
 }
 
 /// Whether half or more of a window shows on `displays`, under the windows over it.
-fn in_view(seen: &Seen, displays: &[Frame]) -> bool {
+pub fn in_view(seen: &Seen, displays: &[Frame]) -> bool {
     share_shown(seen.frame, seen, displays) >= IN_VIEW
 }
 
@@ -854,7 +854,7 @@ impl Model {
                 self.side_rail_fronted(was);
                 self.place_pending(effects);
             }
-            Action::AuditsRead { there } if !by_user => self.audits_read(there),
+            Action::AuditsRead { there } if !by_user => self.audits = there,
             // The shell's own news, never the user's hand.
             Action::WindowUsed { task, window, what, step, at } if !by_user => {
                 self.window_used(task, window, what, step, at);

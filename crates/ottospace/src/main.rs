@@ -1477,6 +1477,8 @@ struct Workspace {
     curtain: curtain::Answers,
     /// The audits the last sweep found over (`sweep_audits`).
     audits_over: BTreeSet<String>,
+    /// The steps' pages open (`steps_tell`).
+    steps: audit::Pages,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,
     /// A ⌘ shortcut on its way through GPUI, logged once it is taken (`key_arrived`).
@@ -2590,6 +2592,7 @@ impl Workspace {
             awake_holds: 0,
             curtain: Default::default(),
             audits_over: BTreeSet::new(),
+            steps: Default::default(),
             stall_log: event_log::Streak::default(),
             key_pending: None,
             echo_draw: None,
@@ -2816,6 +2819,7 @@ impl Workspace {
                         }
                         this.local_heard(window, cx);
                         this.applets_heard(window, cx);
+                        this.steps_heard(cx);
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
@@ -11627,6 +11631,13 @@ impl Workspace {
                     Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
                     None => {
                         let body = self.web_body(id, &url, cx);
+                        let body = match self.steps.rects.get(&id) {
+                            Some(rects) => {
+                                let marks = self.controls.marks(rects.clone());
+                                div().relative().size_full().child(body).child(marks).into_any_element()
+                            }
+                            None => body,
+                        };
                         let body = match self.render_applet_card(id, cx) {
                             Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
                             None => body,

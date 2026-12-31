@@ -7980,7 +7980,8 @@ pub struct Model {
     /// the state yet: titles are the user's.
     #[serde(skip)]
     pub(crate) desktop: desktop::Desktop,
-    /// The audits on disk (`audit_name`): whose task's menu offers what it did.
+    /// The audits on disk (`audit_name`): whose task's menu offers what it did. Never in the state: they name folders.
+    #[serde(skip)]
     pub(crate) audits: std::collections::BTreeSet<String>,
     /// The Ask panel while open. Not in the state yet.
     #[serde(skip)]

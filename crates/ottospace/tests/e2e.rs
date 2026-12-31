@@ -27413,8 +27413,9 @@ fn a_tasks_menu_opens_what_its_agent_did() {
     // A task not started: its audit's name ends in 0. A time to come is never too old.
     let audit = home.join("audit/1-0");
     std::fs::create_dir_all(&audit).unwrap();
-    let step = json!({"at": 4102444800000_u64, "window": 1, "app": "Notes", "what": "read", "picture": "a.png"});
-    std::fs::write(audit.join("steps.jsonl"), format!("{step}\n")).unwrap();
+    let step = |at: u64| json!({"at": at, "window": 1, "app": "Notes", "what": "read", "picture": "a.png"});
+    let steps = format!("{}\n{}\n", step(4102444800000), step(4102444801000));
+    std::fs::write(audit.join("steps.jsonl"), steps).unwrap();
     std::fs::write(audit.join("a.png"), b"made up").unwrap();
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "desktop_apps")];
     let otto = Otto::launch_with("what-it-did", &env);
@@ -27444,6 +27445,16 @@ fn a_tasks_menu_opens_what_its_agent_did() {
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(state["state"]["focused"], pane["id"], "its keys step it");
     assert!(!state.to_string().contains("a.png"), "no step in the state");
+    assert!(state["state"]["audits"].is_null(), "nor its folder");
+    // The page has both, each a control; → is on the last one, so it goes nowhere.
+    otto.wait_for("its rows", |o| {
+        o.control_opt("steps:row-4102444800000").and(o.control_opt("steps:row-4102444801000"))
+    });
+    otto.wait_for("its next", |o| o.control_opt("steps:next"));
+    otto.call(json!({"cmd": "key", "keys": "right", "as": "user"}));
+    otto.wait_for("the last step", |o| o.control_opt("steps:next").is_none().then_some(()));
+    otto.user_click(at(otto.control("steps:prev"), 0.5, 0.5));
+    otto.wait_for("the first again", |o| o.control_opt("steps:next"));
     assert!(state["page_stops"].as_array().is_none_or(Vec::is_empty), "{}", state["page_stops"]);
 }
 

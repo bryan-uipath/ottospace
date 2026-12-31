@@ -573,7 +573,7 @@ impl Model {
     }
 
     /// The pane showing `page`: one on show first. Not a closing workspace's.
-    pub(crate) fn page_pane(&self, page: &Page) -> Option<PaneId> {
+    pub fn page_pane(&self, page: &Page) -> Option<PaneId> {
         self.pane_where(|p| matches!(&p.kind, Kind::Page { page: of } if of == page))
     }
 
