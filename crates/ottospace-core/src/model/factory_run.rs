@@ -144,12 +144,14 @@ impl Model {
     /// The routine station `station` of `factory` names, in any case: its repository's own before the user's.
     fn station_routine(&self, factory: &Factory, station: &Station) -> Option<&Routine> {
         let Kind::Routine { name, .. } = &station.kind else { return None };
-        // A repository's own is listed under its path: `/code/app/` is `/code/app`.
-        let repo =
-            factory.repo.as_ref().map(|repo| std::path::Path::new(repo).components().collect::<std::path::PathBuf>());
-        let own = repo.map(|repo| format!("{}/{name}", repo.display()));
-        let listed = |name: &String| self.routines.listed.iter().find(|routine| same(&routine.name, name));
-        own.iter().chain([name]).find_map(listed)
+        // A repository's own is listed under its path: `/code/app/` is `/code/app`. Both sides are read as
+        // paths: Windows writes one with `\`, and a listed name joins its own with `/`.
+        let plain =
+            |path: &str| std::path::Path::new(path).components().collect::<std::path::PathBuf>().display().to_string();
+        let listed = &self.routines.listed;
+        let own = factory.repo.as_ref().map(|repo| plain(&format!("{repo}/{name}")));
+        own.and_then(|own| listed.iter().find(|routine| same(&plain(&routine.name), &own)))
+            .or_else(|| listed.iter().find(|routine| same(&routine.name, name)))
     }
 
     /// Routine station `station`'s run is at work, as its row in Routines says it: not in review, asleep or put away.
