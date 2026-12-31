@@ -833,16 +833,18 @@ fn run_row(row: gpui::Stateful<gpui::Div>, i: usize, run: &what_runs::Row) -> gp
         (None, what_runs::State::Waits) => theme::WARNING,
         _ => theme::MUTED,
     };
-    let under = match run.failed() {
-        Some(why) => format!("{why} · {}", run.about()),
-        None => run.about(),
-    };
+    let why = run.failed().map(String::from);
+    // What it is first: a long failure is cut, and whole in the hover.
+    let under = why.iter().fold(run.about(), |about, why| format!("{about} · {why}"));
     let text = ui::two_lines(crate::cut_text(run.title.clone()), under).flex_1().relative().child(note("text", i));
     row.h_auto()
         .py(px(theme::SPACE_1_5))
         .when(run.state == what_runs::State::Replaced, |row| row.opacity(0.55))
         .child(text)
         .child(div().flex_none().text_xs().text_color(rgb(colour)).child(says))
+        .when_some(why, |row, why| {
+            row.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| Tooltip(why.clone().into()))))
+        })
 }
 
 /// A flask for an Experimental flag, its stage on hover; a Preview one has none.

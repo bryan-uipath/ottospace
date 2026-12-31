@@ -5595,6 +5595,7 @@ impl Action {
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
+            Action::PaletteRuns { .. } => Some(Feature::ConfigTs),
             Action::FactoryStep { .. } => Some(Feature::Factories),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
@@ -6008,7 +6009,6 @@ impl Action {
             | Action::PaletteGoTo
             | Action::PaletteFeatures
             | Action::PaletteThemes
-            | Action::PaletteRuns { .. }
             | Action::PaletteMove { .. }
             | Action::GoToDrill
             | Action::GoToSplit
@@ -14798,9 +14798,13 @@ impl Model {
         self.features = features;
         if !self.features.on(Feature::ConfigTs) {
             self.config_ts = Default::default();
+            if self.palette.take_if(|palette| palette.runs.is_some()).is_some() {
+                self.palette_closed(effects);
+            }
         }
         self.own_settle();
         self.items_settle();
+        self.what_settle();
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;

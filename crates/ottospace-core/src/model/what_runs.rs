@@ -105,6 +105,7 @@ impl Model {
     /// All there is, the user's first, each file's in its order.
     pub(super) fn what_runs(&self) -> Vec<Row> {
         let (theirs, ours) = (self.config_ts_registered(), &self.config_ts_built_in);
+        let keys = self.config_ts_keys();
         let mut rows = Vec::new();
         for (all, built_in) in theirs.map(|all| (all, false)).into_iter().chain([(ours, true)]) {
             let mut add = |of, id: &str, title: &str, when: String, state| {
@@ -115,7 +116,9 @@ impl Model {
             };
             let replaced = |yes: bool| if built_in && yes { State::Replaced } else { State::On };
             for own in &all.commands {
-                let key = own.key.as_deref().map(|key| format!(" or press {}", key_said(key))).unwrap_or_default();
+                // As bound: a key of the user's is theirs alone.
+                let key = keys.iter().find(|(_, title, ours)| *title == own.title && *ours == built_in);
+                let key = key.map(|(key, ..)| format!(" or press {}", key_said(key))).unwrap_or_default();
                 let state = replaced(self.config_ts_commands().iter().any(|theirs| theirs.title == own.title));
                 add(Of::Command, &own.title, &own.title, format!("as you choose it{key}"), state);
             }
@@ -152,7 +155,9 @@ impl Model {
     /// Its source, at its line, in the viewer. `folder`: Taloplex's own.
     pub(super) fn what_open(&mut self, row: &Row, folder: &str, effects: &mut Vec<Effect>) {
         let file = if row.what.built_in { "node_modules/taloplex/config.builtins.ts" } else { "config.ts" };
-        let at = row.line.and_then(|line| Lines::new(line, line));
+        // A save that failed left the file another text than the one on: its lines are not these.
+        let same = row.what.built_in || self.config_ts_reloads().1;
+        let at = row.line.filter(|_| same).and_then(|line| Lines::new(line, line));
         self.open_file(format!("{folder}/{file}"), Axis::Right, None, false, at, false, effects);
     }
 }
@@ -185,7 +190,7 @@ mod tests {
 
     fn model() -> Model {
         let mut m = Model::default();
-        let ours = vec![command("One", None), command("Two", None)];
+        let ours = vec![command("One", None), command("Two", Some("cmd-ctrl-shift-y"))];
         step(&mut m, Step::BuiltIn { said: Ok(ours.into()) });
         let hash = Some("a".to_string());
         let items = Allowed::default();
@@ -248,5 +253,24 @@ mod tests {
         );
         let opened = m.panes.iter().any(|pane| format!("{:?}", pane.kind).contains("/h/.ottospace/config.ts"));
         assert!(opened, "{:?}", m.panes.iter().map(|pane| &pane.kind).collect::<Vec<_>>());
+        let at_line = |m: &Model| m.viewers.values().filter(|view| view.marked == Lines::new(3, 3)).count();
+        assert_eq!((m.viewers.len(), at_line(&m)), (1, 1));
+        // Saved since, and that text failed: its lines are others.
+        let (file, on) = (Some("b".to_string()), Some("a".to_string()));
+        step(&mut m, Step::Read { file, on, reloads: true, saved: true, items: Allowed::default() });
+        open(&mut m, Origin::User);
+        m.update(Action::PaletteChoose { index: Some(1) }.sent_by(Origin::User));
+        assert_eq!((m.viewers.len(), at_line(&m)), (2, 1), "at no line");
+    }
+
+    #[test]
+    fn it_goes_with_the_flag() {
+        let mut m = model();
+        let what = What { of: Of::Command, built_in: false, id: "One".into() };
+        step(&mut m, Step::Ended { what, last: Last { at: 7, took: 1, failed: None } });
+        open(&mut m, Origin::User);
+        let off = m.features.with(crate::features::Feature::ConfigTs, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert!(m.palette.is_none() && m.config_ts_ends.is_empty());
     }
 }
