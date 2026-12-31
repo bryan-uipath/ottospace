@@ -1,10 +1,10 @@
 name: macOS
 
-# The one macOS job: what Linux cannot build or run. Called by ci.yml on pushes to main (every
-# e2e test) and by e2e.yml on a labelled pull request (the tests its diff selects). One build:
+# macOS' tests: what Linux cannot build or run. Called by ci.yml on pushes to main (every
+# e2e test) and by e2e.yml on a labelled pull request (the tests its diff selects). One build a runner:
 # clippy, unit tests, e2e, then the app-window suite. Each
 # suite is its own step that does not stop the next; the last step fails the job if any failed,
-# and the summary says which.
+# and the summary says which. A full run is shared by two runners (`part`), a subset takes one.
 on:
   workflow_call:
     inputs:
@@ -19,7 +19,7 @@ on:
     outputs:
       failed:
         description: The failed steps and tests, one per line; empty when all passed
-        value: ${{ jobs.macos.outputs.failed }}
+        value: ${{ format('{0}{1}{2}', jobs.macos.outputs.failed_0, jobs.macos.outputs.failed_1, jobs.macos.outputs.failed_2) }}
 
 permissions:
   contents: read
@@ -35,13 +35,20 @@ jobs:
   macos:
     # Apple Silicon. The build links macOS frameworks (ScreenCaptureKit, AppKit) and runs Swift.
     runs-on: macos-26
-    # A full run takes about 110: setup 15 to 29 (more with no cache), e2e 73 to 83 (685 tests), app
-    # windows 6. A VM loses its GPU at about 2 h (reliability.yml): split the suite once e2e nears 90.
+    # e2e alone took 90 to 95 on one runner (760 tests, 31 Dec 2026), and a VM loses its GPU at about 2 h
+    # (reliability.yml). Part 1: clippy, unit tests, half of e2e; part 2: the other half, app windows. 0: all in one.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.subset && '[0]' || '[1, 2]') }}
     timeout-minutes: 150
     permissions:
       contents: read
     outputs:
-      failed: ${{ steps.verdict.outputs.failed }}
+      # One each: parts that set the same output overwrite each other.
+      failed_0: ${{ steps.verdict.outputs.failed_0 }}
+      failed_1: ${{ steps.verdict.outputs.failed_1 }}
+      failed_2: ${{ steps.verdict.outputs.failed_2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,7 +66,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: e2e
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1 }}
           cache-on-failure: true
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
@@ -72,6 +79,7 @@ jobs:
       # shell). Errors and unused code fail; other warnings do not.
       - name: Clippy
         id: clippy
+        if: ${{ matrix.part != 2 }}
         continue-on-error: true
         run: |
           set -o pipefail
@@ -82,6 +90,7 @@ jobs:
       # remote worker's are the next step.
       - name: Unit tests
         id: unit
+        if: ${{ matrix.part != 2 }}
         continue-on-error: true
         run: |
           set -o pipefail
@@ -92,6 +101,7 @@ jobs:
       # only: Linux's `check` cannot run them.
       - name: Worker tests
         id: worker
+        if: ${{ matrix.part != 2 }}
         continue-on-error: true
         run: |
           set -o pipefail
@@ -107,9 +117,10 @@ jobs:
         env:
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
           SUBSET: ${{ inputs.subset }}
+          PART: ${{ matrix.part }}
         run: |
           set -o pipefail
-          full() { cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked; }
+          full() { cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e --locked --partition "slice:$PART/2"; }
           if [ "$SUBSET" = true ]; then
             # The full suite itself when the diff reaches every test (a dependency, the harness, a
             # path its table does not know).
@@ -129,7 +140,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: e2e-failures
+          name: e2e-failures-${{ matrix.part }}
           path: ${{ runner.temp }}/e2e/failures
           if-no-files-found: ignore
           retention-days: 14
@@ -137,18 +148,18 @@ jobs:
       # no window, this one takes the keyboard. The image grants bash Accessibility and Screen
       # Recording. The tests post a few real pointer events with cliclick.
       - name: cliclick
-        if: ${{ inputs.apps && !cancelled() }}
+        if: ${{ inputs.apps && matrix.part != 1 && !cancelled() }}
         run: command -v cliclick || HOMEBREW_NO_AUTO_UPDATE=1 brew install cliclick
       # Apple's on-device speech model, for the canary's transcript test: the system downloads it
       # into its own store, on this runner only (a test run downloads none). If it cannot, the
       # test says it skipped.
       - name: Speech model
-        if: ${{ inputs.apps && !cancelled() }}
+        if: ${{ inputs.apps && matrix.part != 1 && !cancelled() }}
         run: cargo run --locked -p ottospace-mac --example speech_status -- --install || true
       # Finder is hosted only here: the runner's Finder has no windows of anyone's.
       - name: App-window tests
         id: apps
-        if: ${{ inputs.apps && !cancelled() }}
+        if: ${{ inputs.apps && matrix.part != 1 && !cancelled() }}
         continue-on-error: true
         env:
           OTTOSPACE_E2E_FINDER: '1'
@@ -160,7 +171,7 @@ jobs:
       # The canary's transcript, shown: what the recogniser heard, or why it skipped.
       - name: Transcript tests
         id: transcript
-        if: ${{ inputs.apps && !cancelled() }}
+        if: ${{ inputs.apps && matrix.part != 1 && !cancelled() }}
         continue-on-error: true
         env:
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/apps
@@ -169,7 +180,7 @@ jobs:
           cargo --locked e2e-apps canarys --nocapture 2>&1 | tee "$RUNNER_TEMP/logs/transcript.log"
       # Each failed app-window test's folder, as e2e-failures is for cargo e2e.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ inputs.apps && !cancelled() }}
+        if: ${{ inputs.apps && matrix.part != 1 && !cancelled() }}
         with:
           name: e2e-apps-failures
           path: ${{ runner.temp }}/apps/failures
@@ -177,7 +188,7 @@ jobs:
           retention-days: 14
       # The sharpness test's crops: a parked pane's picture, and its live window cropped alike.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ inputs.apps && !cancelled() }}
+        if: ${{ inputs.apps && matrix.part != 1 && !cancelled() }}
         with:
           name: sharp
           path: ${{ runner.temp }}/sharp
@@ -194,6 +205,7 @@ jobs:
           APPS: ${{ steps.apps.outcome }}
           TRANSCRIPT: ${{ steps.transcript.outcome }}
           OUT: ${{ runner.temp }}
+          PART: ${{ matrix.part }}
         run: |
           failed="$OUT/failed.txt"
           : > "$failed"
@@ -217,7 +229,8 @@ jobs:
           fi
           if [ "$APPS" = failure ]; then echo "cargo e2e-apps" >> "$failed"; libtest_failures "$OUT/apps/log" >> "$failed"; fi
           if [ "$TRANSCRIPT" = failure ]; then echo "transcript tests" >> "$failed"; libtest_failures "$OUT/logs/transcript.log" >> "$failed"; fi
-          { echo 'failed<<EOF'; cat "$failed"; echo EOF; } >> "$GITHUB_OUTPUT"
+          # Named ones end with a blank line: the parts' lists are joined.
+          { echo "failed_$PART<<EOF"; cat "$failed"; [ ! -s "$failed" ] || echo; echo EOF; } >> "$GITHUB_OUTPUT"
           if [ -s "$failed" ]; then
             { echo; echo "### Failed"; echo; echo '```'; cat "$failed"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             exit 1

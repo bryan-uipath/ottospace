@@ -316,11 +316,11 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   request takes no macOS runner unless labelled (an installer change still runs `scripts.yml` on one). `check` does not compile `ottospace-mac` or the
   app: their build scripts need Apple's SDK (Swift bridges, `cc`, `bindgen`), which is not put on
   a Linux runner.
-- `.github/workflows/macos.yml`, the one macOS job: clippy over the workspace, `cargo test
+- `.github/workflows/macos.yml`, macOS' tests: clippy over the workspace, `cargo test
   --workspace`, the remote worker's tests (worker-core, its unit and loopback tests) as their own
   step, `cargo e2e` under cargo-nextest (a failed test is tried twice more, and one that
   then passes is listed as flaky in the summary, with the slowest tests and waits; failure folders
-  are an artifact), then `cargo e2e-apps`. One build;
+  are an artifact), then `cargo e2e-apps`. A full run is split over two runners, each with its own build;
   each suite runs though an earlier one failed, and the summary names the failed tests. On every
   push to `main` (`ci.yml` calls it; a newer push cancels the run). While main's or `check` fails, the issue
   "main is red" lists the failed tests and the commits since the last green run; it closes itself.

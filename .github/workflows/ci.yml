@@ -1,7 +1,7 @@
 name: CI
 
 # Pull requests and the merge queue: Linux only (`check`), no macOS runner. Pushes to main: also
-# the one macOS job (macos.yml: every suite), and an issue "main is red" while it fails. A pull
+# macOS (macos.yml: every suite, on two runners), and an issue "main is red" while it fails. A pull
 # request gets a macOS run only by label (e2e.yml).
 on:
   # No path filter on these two: `check` is required on main, and a skipped workflow blocks the merge for good.

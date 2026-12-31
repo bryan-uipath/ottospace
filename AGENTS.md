@@ -260,14 +260,15 @@ Design note: `docs/ai/attention/plan.md`.
 - What `check` does not prove: that `ottospace-mac` and the shell compile (their build scripts run
   `swift build` against Apple's frameworks; GPUI's run `cc` and `bindgen` over the SDK), their
   clippy and unit tests, `cargo e2e`, `cargo e2e-apps`. Those run in
-  `.github/workflows/macos.yml`, the one macOS job, on every push to `main` and on a pull request
+  `.github/workflows/macos.yml`, the one macOS workflow for tests, on every push to `main` and on a pull request
   that asks.
-- `macos.yml`, one build: the app the e2e tests run (`.github/actions/web-bundle`), clippy `-D unused` over the workspace and `-D unreachable_pub` on
+- `macos.yml`: the app the e2e tests run (`.github/actions/web-bundle`), clippy `-D unused` over the workspace and `-D unreachable_pub` on
   `ottospace-mac`, `cargo test --workspace`, the remote worker's tests as their own step (worker-core,
   its unit tests and `tests/loopback.rs`; Linux's run in `check`), `cargo e2e` under cargo-nextest (`.config/nextest.toml`:
   up to three tries, a test that passes on a retry is listed as flaky), then `cargo e2e-apps` (after e2e, never beside it: it takes the keyboard). Each
   suite is a step that does not stop the next; the last step fails the job if any failed, and the
-  summary lists each suite's outcome and the failed tests.
+  summary lists each suite's outcome and the failed tests. A full run takes two runners (`part`: 1 has clippy, the unit
+  tests and half of `cargo e2e`, 2 the other half and `cargo e2e-apps`), a pull request's subset one.
 - On `main`, `ci.yml` calls it on every push (a newer push cancels the older run, so a burst of
   merges tests the newest tip). While it or `check` fails, `main-red` keeps one issue of its own (never one a person opened), "main is red":
   the failed tests and `git log <last green>..HEAD`; it closes when both pass again and opens again at the next red (a re-run of an
