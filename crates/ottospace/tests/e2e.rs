@@ -24924,7 +24924,9 @@ fn done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back() {
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["talk"]["open"], true);
     // ⌘↵ with the keyboard in the conversation: Done again (its agent is stopped: Resume, then ⌘↵).
     otto.user_start();
-    otto.wait_for("its agent again", |o| (finish(o)["done"] == true).then_some(()));
+    // Not Done's while its agent starts: its tip says when.
+    let keyed = |o: &Otto| finish(o)["tip"].as_str().is_some_and(|tip| tip.ends_with("⌘↵"));
+    otto.wait_for("its agent again", |o| keyed(o).then_some(()));
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.user_key("cmd-enter");
     otto.wait_for("done by ⌘↵", |o| (task_state(o) == "done").then_some(()));
