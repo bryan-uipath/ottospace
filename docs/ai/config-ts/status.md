@@ -11,10 +11,11 @@ monitors potentially".
 status("CI", {
   every: "5m",
   item: async () => {
-    const line = "gh run list -R me/app -b main -w ci.yml -L 1 --json conclusion,url";
+    const line = "gh run list -R me/app -b main -w ci.yml -s completed -L 1 --json conclusion,url";
     const [run] = JSON.parse((await shell.cmd(line)).out);
-    const red = run?.conclusion === "failure";
-    return { text: red ? "main red" : "main ok", icon: red ? "x" : "check", tone: red ? "error" : undefined, open: run?.url };
+    if (!run) return null;
+    const ok = run.conclusion === "success";
+    return { text: ok ? "main ok" : "main red", icon: ok ? "check" : "x", tone: ok ? undefined : "error", open: run.url };
   },
 });
 ```
@@ -22,7 +23,8 @@ status("CI", {
 - **Two kinds of item.** `every`: read on a timer, one short run of bun each (CI, on call, spend). `on`: *live*, called each time
   something Taloplex watches changes (the Mac's load, each 2 s at most; later the language server), in one process that stays up.
 - **The load can be such an item**, as often as today's. Its figures stay sampled in Rust; what is shown of them is the file's.
-- **Nothing ships turned on.** The CI item above goes in the docs, to copy.
+- **No example ships turned on**: an item nobody asked for would run `gh` for everyone and fill the bar. The CI item goes in
+  `docs/reference.md`, and the agents' guide names `status`, so "show me main's CI" is one ask.
 
 ## The API
 
@@ -30,13 +32,15 @@ status("CI", {
 status(title: string, options: {
   every?: string;            // "30s", "5m", "2h": 10 seconds at least, a day at most
   on?: "mac.load";           // or live: `item` is given its value at each change. One of the two
-  item: (now) => Item | null | Promise<Item | null>;   // null: nothing to show
-  chars?: number;            // its place's width: 12 if left out, 4 to 24; a live one to 60
+  item: (now) => Item | null | Promise<Item | null>;   // null: nothing to show. With `on`: never a Promise
+  chars?: number;            // its place's width: 12 if left out, 4 to 24; a live one to 90
   run?: () => unknown;       // a click, as a command runs
 });
 
 type Item = {
-  text: string | { text: string; tone?: Tone; dots?: Heat[] }[];   // one line, cut to `chars`; parts have a tone each, a dot between
+  text: string | { text: string; tone?: Tone; dots?: number[]; drop?: number }[];
+                             // one line, cut to `chars`. Parts: a tone each, a dot between; `dots`, shares of 100, drawn by how high;
+                             // `drop`: in a narrow window the highest goes first, those of one number together; none: with the item
   icon?: "check" | "x" | "warning" | "clock" | "robot" | "web";
   tone?: "dim" | "warning" | "error";   // none: the bar's own grey
   hover?: string;            // lines
@@ -48,7 +52,7 @@ type Item = {
   so a function in it is gone. `run` starts bun again and may take 60 s, as a command. An item with both `run` and `open`: refused.
 - `open` is a row's `open`, which gains `https:` pages too, so the word means one thing.
 - `text`, `hover`, `tone` and errors are as `section`'s. `tone` gains `warning`, for rows too.
-- `item` may ask what `rows` may: `shell.cmd`, `store`, `windows.list`, not `open.file`.
+- An `every` item may ask what `rows` may: `shell.cmd`, `store`, `windows.list`, not `open.file`.
 
 ## The timer, for `every`
 
@@ -73,7 +77,7 @@ What `item` itself starts (`gh`, `curl`) costs the same either way.
 | Next run | `every` after the last one ended, so none overlaps |
 | At once | one at a time, the longest due first |
 | Time limit | 15 s: these ask the network. A section's stays 5 s |
-| Bar hidden (window covered, minimised or on another Space), or screen locked | none; those due run when it shows again |
+| Bar not on show (window covered whole, minimised or on another Space; Zen), or screen locked | none; those due run when it shows again |
 | Sleep | none; on waking, 10 s later, for the network to be back |
 | On battery | each at most every 5 minutes |
 | Not drawn, for want of room | not run |
@@ -87,19 +91,21 @@ The load changes each 2 s: a run per tick is too slow and too dear for it. So li
 that has one starts it.
 
 - Taloplex sends a line as the value changes, the item answers with a line. Measured (bun 1.4.5, 20 updates, one per 2 s): 0.2 ms to
-  answer, 2.8 at most; 1.5 ms of CPU each, 0.07 % of a core; 25 MB resident. A bare item, without `taloplex.ts`: measure again in step 4.
-- Nothing is sent, and it does no work, while nothing shown changes.
-- It ends with the bar hidden, the screen locked and quitting, and starts again as the bar shows. A file turned off or changed starts it anew.
+  answer, 2.8 at most; 1.5 ms of CPU each, 0.07 % of a core; 25 MB resident. A bare item, without `taloplex.ts`: measure again in step 3.
+- Nothing is sent while no value changes: the values given, not today's rounded texts, which would leave an item stale. The last one is sent again as the process starts.
+- **A live `item` is no `async` function.** It is given all it needs and only says how it looks, so any freeze in it is a loop, which can be
+  stopped with its stack. One that gives a Promise has failed.
+- It ends with the bar not on show, the screen locked and quitting, and starts again as the bar shows.
 - It is shared by all that is live, built in or yours, and a function that freezes is stopped and says where: [live.md](live.md).
 - The file's top level still only registers. `item` should keep nothing between two calls: a restart loses it.
 - On battery it goes on, as the load does today.
 
 ## Where they stand
 
-At the left of the right-hand group, before the load. Only the empty middle is on their left, so a change in one moves nothing built in.
+At the left of the right-hand group, before the load. Only the empty middle is on their left, so a change in one moves nothing.
 
-- **A place's width is `chars`, from the first frame**: before the first answer, with short text, and with `null`. So nothing shifts, ever.
-  The price is some empty space, which a smaller `chars` takes back.
+- **A place's width is `chars`, from the first frame**: before the first answer, with short text, and with `null`. So its own change never shifts
+  anything. (The load and the meeting, on its right, are as wide as their text: they move items, until the load is an item too.) The price is some empty space, which a smaller `chars` takes back.
 - **Four at most**, live or not. A fifth is an error `ottospace config check` says.
 - **In a narrow window** the order is: ☕'s time left, the load's dots, network, the load, **then items, whole, the last in the file first**,
   then the limits' bars and the rest as today. You asked for an item; the load is there by default.
@@ -107,8 +113,8 @@ At the left of the right-hand group, before the load. Only the empty middle is o
 
 ## It shows; it does not interrupt
 
-No notice, sound, badge, count or motion. A new text replaces the old at once. `NEEDS_YOU`'s amber is not on offer: what waits for you is in one
-place. An item's text is never read to an agent.
+No notice, sound, badge, count or motion. A new text replaces the old at once. `warning` is the theme's amber, the same as `needs you`, as on the load
+today; the words and the dot tell them apart, and an item is never counted among what needs you. An item's text is never read to an agent.
 
 ## When one fails
 
@@ -124,9 +130,9 @@ the question gains a line, for every file, as it is asked before the file has ru
 
 > Status bar items also run by themselves, on a timer or all the time, while the bar is on show.
 
-- *This version only* given before this: no such file can hold a `status`, as it would not have loaded.
-- *Reload on save* given before this: the first save that adds a `status` asks once more. Until then its other commands work and no item runs.
-- Only the timer, a change of what it is `on`, or the user's click runs one; a client's click is refused. A click opens `https:` alone.
+- **A yes records which question it answered.** One given before this line, of either kind, runs no item until you are asked once more; its
+  commands go on. The hash is not enough: a file written ahead of an update (`taloplex.status?.(…)`) is on already, and would start by itself.
+- Only the timer, a change of what it is `on`, or the user's click runs one; a client's click is refused. A click opens an `https:` page or, in the viewer, a file by its full path: no other scheme.
 - The state has, for each: built in or not, `every`, read, failed, drawn, its rect. Never its title, text, hover or address, nor in a bug report.
   Nothing of it is kept on disk.
 
@@ -135,19 +141,19 @@ the question gains a line, for every file, as it is asked before the file has ru
 ```ts
 status("Mac load", { on: "mac.load", chars: 48, item: ({ cpu, cores, gpu, memory, busiest }) => ({
   text: [
-    { text: `CPU ${cpu}%`, tone: cpu >= 95 ? "error" : cpu >= 85 ? "warning" : undefined, dots: cores },
-    { text: `GPU ${gpu}%` },
-    { text: `Mem ${memory}%` },
+    { text: `CPU ${cpu}%`, drop: 1, tone: cpu >= 95 ? "error" : cpu >= 85 ? "warning" : undefined, dots: cores },
+    { text: `GPU ${gpu}%`, drop: 1 },
+    { text: `Mem ${memory}%`, drop: 1 },
   ],
   hover: busiest.map((task) => `${task.name} ${task.cpu}%`).join("\n"),
 }) });
 ```
 
-- `mac.load` gives what the sampler has: CPU, each core, GPU, memory, disk, network, and the tasks using the most. Each 2 s, sent only if it changed.
+- `mac.load` gives what the sampler has: CPU, each core, GPU, memory, disk, network, and the tasks using the most. Each 2 s.
 - **The sampler stays in Rust**: call mode, full speed and the power source use its thread, and `shell.cmd("top")` took 1.3 s of CPU a reading here.
 - An item of this title takes the built-in's place, as a command or section of a built-in's title does. Its room in a narrow window is the load's.
 - **Then the built-in itself, rebuilt on it in `config.builtins.ts`**, as Skills is for `section`: the test that the API is enough. Shown side by
-  side; the Rust drawing goes only once it is as good: the figures dropping one by one in a narrow window, the dots, the hover. That is about
+  side; the Rust drawing goes only once it is as good: in a narrow window the dots, then the network, then the rest; the hover, of up to 14 lines (a row's is cut at 12). That is about
   25 MB of memory for everyone, as built-in sections run without the flag, and a built-in item would.
 
 ## Language servers
@@ -164,28 +170,20 @@ Two things, read both ways:
 language("Python", { files: ["*.py"], start: ["basedpyright-langserver", "--stdio"] });
 ```
 
-## An example to ship
-
-None in `config.builtins.ts`. What is there needs no yes and is on for everyone with the flag: an item nobody asked for would run `gh` for them and
-fill the bar. The CI item goes in `docs/reference.md`, and the agents' guide names `status`, so "show me main's CI" is one ask.
-
 ## Steps
 
 Each ships alone, behind `config_ts`.
 
-1. **`Due`** out of `section`, which works as before. → its tests, and `Due`'s own: battery, hidden, waking, no overlap.
-2. **`status`**: registering, the timer, drawing, `open`, a failure, the question's line, the state. → core tests, `prop.rs` makers, `fit`'s
-   tests, one e2e test with a made-up item; pictures of wide, narrow, failed.
-3. **`run`**, a click.
-4. **`on: "mac.load"`**: the global process that stays ([live.md](live.md)), its freeze guard, parts and dots, the load's place taken. → its cost measured; a hang, a crash, hiding and showing.
-5. **The built-in load on it**, beside the Rust one first.
+1. **`status`** and its timer: `Due` out of `section`, registering, drawing, `open`, a failure, the question's line and its record, the state. →
+   core tests (battery, hidden, Zen, waking, no overlap; an old yes runs no item), `prop.rs` makers, `fit`'s tests, one e2e test with a made-up
+   item; pictures of wide, narrow, failed.
+2. **`run`**, a click.
+3. **`on: "mac.load"`**: the global process that stays ([live.md](live.md)), its freeze guard, parts and dots, the load's place taken. → its cost
+   measured; a hang, a crash, hiding and showing.
+4. **The built-in load on it**, beside the Rust one first.
 
 Then `on: "language.status"`.
 
-## For Bryan
+## Open
 
-1. **A run per tick for `every`, 10 s at least; one process that stays for live items alone?** Recommended: yes.
-2. **Places of a fixed width?** Recommended: yes. The other way, as wide as the text, is tighter, and the bar's middle moves at each change.
-3. **Items outlast the load in a narrow window?** Recommended: yes.
-4. **The built-in load rebuilt on it, the Rust drawing dropped once it is as good?** Recommended: yes; the sampler stays in Rust.
-5. **Language servers by `config.ts`: a note of its own next?** Recommended: yes, after step 2.
+**Language servers by `config.ts`: a note of its own next?** Recommended: yes, after step 1.

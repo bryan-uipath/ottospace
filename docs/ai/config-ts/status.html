@@ -36,10 +36,10 @@ const item=(icon,text,w,c='')=>`<div class="i ${c}" style="width:${w}px">${icon?
 const ci=c=>c?item('x','main red',76,'err'):item('check','main ok',76);
 const call=item('clock','Sam on call',92), spend=item('robot','$14 today',86);
 const load=`<div class="seg">CPU 41% ${d} GPU 8% ${d} Mem 22.4/36 GB ${d} 412 GB free</div>`;
-const bar=(items,{w=1240,l=load,tip='',at=0,show=true}={})=>`${tip?`<div class="tip" style="margin-left:${at}px">${tip}</div>`:''}<div class="bar ${show?'show':''}" style="width:${w}px"><span class="seg" style="width:58px">NORMAL</span><div class="seg">${I.folder}~/code/app ${d} ${I.repos}main</div><div class="mid"></div>${items}${l}<div class="line"></div><div class="seg"><span class="run">● 2 working</span>${d}<span class="warn">● 1 needs you</span></div>${I.bell}${I.coffee}${I.robot}</div>`;
+const bar=(items,{w=1240,l=load,tip='',at=0}={})=>`${tip?`<div class="tip" style="margin-left:${at}px">${tip}</div>`:''}<div class="bar show" style="width:${w}px"><span class="seg" style="width:58px">NORMAL</span><div class="seg">${I.folder}~/code/app ${d} ${I.repos}main</div><div class="mid"></div>${items}${l}<div class="line"></div><div class="seg"><span class="run">● 2 working</span>${d}<span class="warn">● 1 needs you</span></div>${I.bell}${I.coffee}${I.robot}</div>`;
 const part=(h,p,b)=>`<h2>${h}</h2><p>${p}</p>${b}`;
 document.getElementById('all').innerHTML=[
- part('Today','',bar('',{show:false})),
+ part('Today','',bar('')),
  part('Three items: CI, who is on call, Claude spend','Left of the load.',bar(ci(0)+call+spend)),
  part('Main goes red','Its place is as wide as before: nothing moves. No notice, sound or badge. A click opens the run.',bar(ci(1)+call+spend)),
  part('One could not be read','The last text stays, dimmed; the hover says why. No card.',bar(ci(0).replace('"i ','"i dim ')+call+spend,{tip:'Not read since 12:05: `gh run list…` ended with 1<br><span>Tried again every 5 minutes</span>',at:362})),
