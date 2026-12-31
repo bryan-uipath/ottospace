@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 /// What it said: whether it succeeded, its standard output and error (each cut to `most` bytes).
 pub struct Said {
     pub ok: bool,
+    /// Its exit code; none: a signal ended it.
+    pub code: Option<i32>,
     pub out: String,
     pub err: String,
 }
@@ -45,7 +47,8 @@ pub fn run_with(command: Command, input: String, timeout: Duration, most: u64) -
     run_fed(command, Some(input), timeout, most, &|| false, false)
 }
 
-fn run_fed(
+/// `run_with` and `run_until` at once.
+pub fn run_fed(
     mut command: Command,
     input: Option<String>,
     timeout: Duration,
@@ -105,7 +108,7 @@ fn run_fed(
     };
     // A process it left behind (a hook's `&`) may hold its pipes open: what came by then is enough.
     let done = |rx: mpsc::Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
-    Ok(Said { ok: status.success(), out: done(out), err: done(err) })
+    Ok(Said { ok: status.success(), code: status.code(), out: done(out), err: done(err) })
 }
 
 /// A program kept running, a line in and lines out: a group of its own, ended when dropped.

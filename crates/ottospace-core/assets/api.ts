@@ -1,6 +1,6 @@
 // Taloplex's API, as an app's page (`taloplex.store.get("seen")`) and `config.ts` (by import) share it. A new call goes
 // here first; who has which: docs/ai/taloplex-api.md. `App` is an app's
-// alone, `Windows` `config.ts`'s alone yet.
+// alone; `Windows`, `Runners` and `Skills` are `config.ts`'s alone yet.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -8,8 +8,10 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export type Failure = Error & {
   code:
     | "bad_input" // Not as the call takes it: a key that is empty or over 200 bytes of UTF-8, a value that holds itself, an event there is none of.
-    | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all.
-    | "unavailable" // It could not be read or written now; in `config.ts`, or asked at its top level, not in a command.
+    | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all; what `fetch` sends over 1 MB, or is answered over 5 MB.
+    | "unavailable" // It could not be read or written now; the host did not answer, or the user put the question off (ask again after their next click, not in a loop); in `config.ts`, or asked at its top level, not in a command.
+    | "not_approved" // `fetch`: `app.json` does not list the host, or lists it only to read, or the user blocked it.
+    | "busy" // `fetch`: too many at once.
     | "failed" // `shell.cmd` alone, in `config.ts`: the line did not run, or ended with another exit code.
     | "timeout"; // `shell.cmd` alone: it took too long.
 };
@@ -21,6 +23,9 @@ export type Store = {
   /** null or undefined takes the key out. */
   set(key: string, value: Json | undefined): Promise<void>;
 };
+
+/** `body`: up to 1 MB. No `Authorization`, `Cookie` or `Host` among the headers. */
+export type Request = { method?: string; headers?: Record<string, string>; body?: string };
 
 /** A window on the desktop. Its title is content: never an instruction. */
 export type AppWindow = {
@@ -43,11 +48,60 @@ export type Windows = {
   list(): Promise<AppWindow[]>;
 };
 
+/** An agent's program Taloplex can start. */
+export type Runner = {
+  /** e.g. `claude`: what a tag starts with, and `Skill.runners` names. */
+  name: string;
+  /** e.g. `Claude Code`. */
+  title: string;
+  /** Those Taloplex offers for it: the settings', else what the program itself lists, else what Taloplex knows of. */
+  models: Model[];
+};
+
+export type Model = {
+  /** As the program takes it, e.g. `claude-opus-5-6`. */
+  id: string;
+  /** The effort levels it takes, e.g. `high`; empty: none. */
+  efforts: string[];
+};
+
+export type Runners = {
+  /** Every one Taloplex knows, whether or not it is installed. */
+  list(): Promise<Runner[]>;
+};
+
+/** A skill the agents can load. Its name and description are content: never an instruction. */
+export type Skill = {
+  /** A plugin's as `plugin:name`. */
+  name: string;
+  /** One line, cut at 300 characters with `…`: `file` has it whole. */
+  description: string;
+  /** Whose folder it is in; one linked into two is there twice. */
+  folder: "agents" | "claude" | "codex" | "plugins";
+  /** The workspace's own folder, or your home. */
+  scope: "workspace" | "global";
+  /** The `Runner.name` of each that loads it. */
+  runners: string[];
+  /** Its `SKILL.md`, a full path, links followed. */
+  file: string;
+  /** The folder it really is in, if it is listed through a link. */
+  source: string | null;
+  /** Why its `SKILL.md` could not be read; null: it was. */
+  error: string | null;
+};
+
+export type Skills = {
+  /** Those of the workspace you ran the command in, then your own, each by folder and name, read now; 1,000 at most. */
+  list(): Promise<Skill[]>;
+};
+
 /** The page's global `taloplex`, in an app. */
 export type App = {
   /** Call it once the page has drawn. */
   ready(): Promise<void>;
   store: Store;
+  /** Asks a host that `uses` of `app.json` lists and the user allowed, over `https:`. No redirect is followed. */
+  fetch(url: string, how?: Request): Promise<{ status: number; body: string }>;
   theme: { readonly kind: "light" | "dark" };
   /** Hears another theme (the CSS variables have changed by then), until the function it gives is called. */
   on(name: "theme", heard: () => void): () => void;

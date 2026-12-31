@@ -8,11 +8,12 @@ use std::time::Duration;
 
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use ottospace_core::changes::{Area, Local, Locals, Row, Tree, parse_status, short_path, trees};
+use ottospace_core::list::ListGroup;
 use ottospace_core::review::{Listing, Status};
 use ottospace_core::{Action, Origin, Section, projects, theme};
 
 use crate::look::{hex, rgb};
-use crate::{Mark, Workspace, cut_text, now_ms, rect, sidebar_row};
+use crate::{Mark, Workspace, cut_text, now_ms, rect, sidebar_row, well};
 
 /// How long `git status` may take, and how much of what it says is read.
 const STATUS_TIME: Duration = Duration::from_secs(5);
@@ -113,8 +114,8 @@ impl Workspace {
         (n > 0).then_some(count)
     }
 
-    /// The Changes section: the checkout, then a heading per area over its files. The branch's
-    /// heading names its pull request, else its base.
+    /// The Changes section: the checkout, then a heading per area, which folds its files. The branch's
+    /// has its pull request and base.
     pub(crate) fn render_changes_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = |text: String| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let mut children = Vec::new();
@@ -124,7 +125,7 @@ impl Workspace {
         };
         let name = self.model.repo_names().find(|(_, path)| *path == root).map(|(name, _)| name.to_string());
         let pr = self.model.shown_pr(&root).map(|pr| pr.number);
-        children.push(muted(name.unwrap_or_default()).into_any_element());
+        children.push(muted(name.unwrap_or_default()).mb_1().into_any_element());
         let files = std::rc::Rc::new(self.model.changes_files());
         let branch = self.model.changes_branch();
         let counts: std::collections::HashMap<&str, (u32, u32)> = branch
@@ -132,25 +133,27 @@ impl Workspace {
             .unwrap_or_default();
         let branch_rows = files.iter().any(|(row, _)| row.0 == Area::Branch);
         let rows: Vec<Row> = files.iter().map(|(row, _)| row.clone()).collect();
+        // `at`: a file's place among the files (its actions, its mark); `listed`: among the list's rows.
+        let mut listed = 0;
         for (area, lines) in trees(&rows) {
             let n = lines.iter().filter(|line| matches!(line, Tree::File { .. })).count();
-            if area == Area::Branch {
-                children.extend(self.branch_heading(pr, n, cx));
-            } else {
-                children.push(heading(&self.branch_label(area, pr), n).into_any_element());
-            }
-            for line in lines {
+            let open = !self.model.is_folded(&ListGroup::Changes(area));
+            children.push(self.area_heading(area, n, listed, cx));
+            listed += 1;
+            let mut group = if area == Area::Branch && open { self.branch_lines(pr, cx) } else { Vec::new() };
+            for line in lines.into_iter().filter(|_| open) {
                 let (at, depth) = match line {
                     Tree::Folder { name, depth } => {
-                        children
-                            .push(self.virtual_row(None, None, crate::ROW, cx, move |_, _| folder_row(name, depth)));
+                        group.push(self.virtual_row(None, None, crate::ROW, cx, move |_, _| folder_row(name, depth)));
                         continue;
                     }
                     Tree::File { at, depth } => (at, depth),
                 };
+                let row = listed;
+                listed += 1;
                 let files = files.clone();
                 let count = counts.get(files[at].0.1.as_str()).copied();
-                children.push(self.virtual_row(Some(at), Some(Mark::Change(at)), crate::ROW, cx, move |this, cx| {
+                group.push(self.virtual_row(Some(row), Some(Mark::Change(at)), crate::ROW, cx, move |this, cx| {
                     let change = &files[at];
                     let ((area, path), status) = change;
                     let done = this.model.changes_done(&change.0);
@@ -172,7 +175,7 @@ impl Workspace {
                         .then(|| this.model.changes_from(&change.0))
                         .flatten()
                         .map(str::to_string);
-                    sidebar_row(("change", at), this.model.list == Some(at))
+                    sidebar_row(("change", at), this.model.list == Some(row))
                         .gap_1()
                         .pl(px(indent(depth)))
                         .when(done, |row| row.opacity(0.55))
@@ -196,8 +199,9 @@ impl Workspace {
                         }))
                 }));
             }
+            children.extend(well(group, 0.));
         }
-        // Why the branch group is missing.
+        // Why the branch group is missing: under its heading, open.
         let said = match branch.map(|b| &b.listing) {
             Some(Listing::Reading) | None => Some("Reading the branch's change…".to_string()),
             Some(Listing::NoBase) => Some("No base branch to compare with".into()),
@@ -205,11 +209,15 @@ impl Workspace {
             Some(Listing::Read { .. } | Listing::Unlisted) => None,
         };
         // With no branch row, its heading still holds the base: another may have some.
-        if !branch_rows {
-            children.extend(self.branch_heading(pr, 0, cx));
-        }
         let unread = said.is_some();
-        children.extend(said.filter(|_| !branch_rows).map(|said| muted(said).into_any_element()));
+        if !branch_rows {
+            children.push(self.area_heading(Area::Branch, 0, listed, cx));
+            if !self.model.is_folded(&ListGroup::Changes(Area::Branch)) {
+                let mut group = self.branch_lines(pr, cx);
+                group.extend(said.map(|said| muted(said).into_any_element()));
+                children.extend(well(group, 0.));
+            }
+        }
         let bar = &self.model.changes_bar;
         let locals = match &bar.locals {
             _ if bar.root.as_deref() != Some(root.as_str()) => Some("Reading the uncommitted files…"),
@@ -228,26 +236,22 @@ impl Workspace {
         self.model.change_pick(self.model.changes_root()?)
     }
 
-    /// The branch group's heading: its pull request's, else its base's. Other areas their label.
-    fn branch_label(&self, area: Area, pr: Option<u32>) -> String {
-        let branch = self.model.changes_branch();
-        // The pull request's when picked, or read from its base, not a fallback.
-        let picked = self.changes_pick().is_some_and(|pick| pick.base.is_some());
-        let pr = pr.filter(|_| picked || branch.is_some_and(|b| b.from_pr()));
-        match (area, pr) {
-            (Area::Branch, Some(n)) => format!("Pull request #{n}"),
-            _ => area.label().to_string(),
-        }
+    /// An area's heading, which folds its files.
+    fn area_heading(&self, area: Area, n: usize, listed: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let group = ListGroup::Changes(area);
+        let open = !self.model.is_folded(&group);
+        let control = format!("change-group:{}", serde_json::json!(area).as_str().unwrap_or_default());
+        let fold = Action::GroupFold { group };
+        self.group_heading(control, (open, listed), (area.label().into(), n), None, fold, cx).into_any_element()
     }
 
-    /// The branch group's heading: its pull request's button (`pr_button`), its base a button (`b`:
-    /// its menu), accented while picked; under it a note when the base picked went.
-    fn branch_heading(&self, pr: Option<u32>, n: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    /// What the branch's heading opens, over its files: its pull request's button (`pr_button`) and its base's
+    /// (`b`: its menu), accented while picked, then what to say of it.
+    fn branch_lines(&self, pr: Option<u32>, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let picked = self.changes_pick().is_some_and(|pick| pick.base.is_some());
         let colour = if picked { theme::PRIMARY } else { theme::MUTED };
         let base = div()
             .id("changes-base")
-            .ml_auto()
             .flex_shrink()
             .flex()
             .gap_1()
@@ -269,11 +273,9 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, false, window, cx);
             }));
-        let head = match self.pr_button(pr, n, cx) {
-            Some(button) => div().flex().items_center().gap_1().px_2().pt_1().child(button),
-            None => heading(&self.branch_label(Area::Branch, pr), n),
-        };
-        let mut all = vec![head.w_full().pr_2().child(base).into_any_element()];
+        // Not on the heading: a stacked pull request's would cut its name.
+        let read = div().px_2().pb_1().flex().items_center().gap_1p5().children(self.pr_button(pr, cx)).child(base);
+        let mut all = vec![read.into_any_element()];
         if self.changes_pick().is_some_and(|pick| pick.gone) {
             all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(PICK_GONE).into_any_element());
         }
@@ -286,14 +288,17 @@ impl Workspace {
         all
     }
 
-    /// The branch group's pull request (`pr`, while its heading names one): its icon (a stack's when
+    /// The branch group's pull request (`pr`, while it is of one): its icon (a stack's when
     /// stacked, with its place, `2/4`), `#991`, and `▾` with the menu of the task's and its stack's
-    /// (`Model::stack_prs`); then the group's count.
-    fn pr_button(&self, pr: Option<u32>, n: usize, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    /// (`Model::stack_prs`).
+    fn pr_button(&self, pr: Option<u32>, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         // While the menu has rows it stays, whatever the read says (a commit not here, still reading).
         let root = self.model.changes_root()?;
         let menu = !self.model.stack_prs(root).is_empty();
-        let named = pr.filter(|_| menu || self.branch_label(Area::Branch, pr) != Area::Branch.label());
+        // Picked, or read from its base, not a fallback.
+        let of_pr = self.changes_pick().is_some_and(|pick| pick.base.is_some())
+            || self.model.changes_branch().is_some_and(|b| b.from_pr());
+        let named = pr.filter(|_| menu || of_pr);
         if named.is_none() && !menu {
             return None;
         }
@@ -316,7 +321,7 @@ impl Workspace {
             .child(match (whole, named) {
                 (Some(_), _) => "Whole stack".into(),
                 (_, Some(n)) => format!("#{n}"),
-                _ => Area::Branch.label().to_string(),
+                _ => "Pull requests".into(),
             })
             .children(whole.map(|of| muted(of.to_string())))
             .children(place.map(|(at, of)| muted(format!("{at}/{of}"))))
@@ -330,11 +335,11 @@ impl Workspace {
                         this.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, false, window, cx);
                     }))
             });
-        Some(div().flex().items_center().gap_1().child(button).child(muted(format!("· {n}"))))
+        Some(button)
     }
 
     fn changes_list(&self, children: Vec<gpui::AnyElement>) -> gpui::Div {
-        let list = div().id("changes").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
+        let list = div().id("changes").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(children);
         self.bars.tracked("changes", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
@@ -387,19 +392,6 @@ impl Workspace {
 
 /// Said once what was picked merged, or left the stack.
 pub(crate) const PICK_GONE: &str = "What you picked is gone: back to the default";
-
-/// An area's heading and how many files it has.
-fn heading(label: &str, count: usize) -> gpui::Div {
-    let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .px_2()
-        .pt_1()
-        .child(div().text_xs().text_color(rgb(theme::TEXT)).child(label.to_string()))
-        .child(muted(format!("· {count}")))
-}
 
 /// `path` cut (`short_path`) to the most letters whose tooltip, measured as drawn, fits the window.
 fn fit_path(path: &str, window: &mut gpui::Window) -> String {

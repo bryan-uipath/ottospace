@@ -5,7 +5,7 @@
 //! possible. Read-only tools but the app and web panes' acts, on agent mode's terms, `open_file`, a
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
 //! in the inbox (no agent started, no focus taken; its `machine` only a suggestion the user picks), `task_handoff`, its own task's checkpoint,
-//! `task_link_pr`, its own task's pull request, `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
+//! `task_link_pr`, its own task's pull request, `factory_result`, its own work packet's end, `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
 //! user asked for, and `terminal_open` and `terminal_type`, a terminal of its own and
 //! keys to that one alone: never to another terminal, no keys to ottospace, nothing that closes.
 
@@ -36,7 +36,7 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const STATUS: (&str, &str, &str, bool) =
     ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 57] = [
+const TOOLS: [Tool; 58] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -380,6 +380,17 @@ const TOOLS: [Tool; 57] = [
         args: &[("pr", "string", "GitHub URL, owner/repo#12 or 12", true)],
     },
     Tool {
+        name: "factory_result",
+        about: "Only if told you are a factory's station: end your work packet, once.",
+        cmd: Some("factory_result"),
+        args: &[
+            ("done", "boolean", "false: you could not", true),
+            ("summary", "string", "what you did, or why not", true),
+            ("pr", "string", "its pull request", false),
+            ("output", "object", "the fields you were asked for", false),
+        ],
+    },
+    Tool {
         name: "task_handoff",
         about: "Save a checkpoint for the next runner; replaces the last.",
         cmd: Some("task_handoff"),
@@ -611,7 +622,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "todos" | "session_send" | "routine_note" | "routine_note_done" | "open_file" | "task_new" | "task_rename" | "task_link_pr" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "todos" | "session_send" | "routine_note" | "routine_note_done" | "open_file" | "task_new" | "task_rename" | "task_link_pr" | "factory_result" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -713,6 +724,7 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
         let typed = match *kind {
             "integer" => value.is_u64(),
             "boolean" => value.is_boolean(),
+            "object" => value.is_object(),
             "ids" => value.as_array().is_some_and(|items| items.iter().all(Value::is_u64)),
             "array" => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
             "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
@@ -1261,6 +1273,7 @@ mod tests {
                         "ids" => json!([1]),
                         "whom" => json!({ "task": 1 }),
                         "array" => json!(["Wait"]),
+                        "object" => json!({ "risk": "low" }),
                         "stops" => json!([{"file": "a.rs", "line": 1, "title": "t", "text": "why"}]),
                         "steps" => json!([{"do": "click", "target": {"role": "menuitem", "name": "Debug"}}]),
                         _ => json!("^done$"),

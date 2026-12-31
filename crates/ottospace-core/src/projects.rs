@@ -590,10 +590,10 @@ impl crate::model::Model {
 
     /// The line task `id`'s new session is told of its project: where the note is, never its words, the
     /// title's among them (a note may hold others' text). None to a worker's, whose Mac has no such file, nor to
-    /// a routine's run (unattended) or a draft.
+    /// a routine's or a factory's run (unattended) or a draft.
     pub(crate) fn project_line(&self, id: crate::tasks::TaskId) -> Option<String> {
         let draft = |task: &crate::tasks::Task| task.routine_draft || task.agent_draft.is_some();
-        let task = self.tasks.get(id).filter(|t| t.machine.is_none() && t.routine.is_none() && !draft(t))?;
+        let task = self.tasks.get(id).filter(|t| t.machine.is_none() && !t.unattended() && !draft(t))?;
         let project = self.project_named(task.project.as_deref()?)?;
         let kind = if self.is_area(project) { "area" } else { "project" };
         let at = match &project.note {

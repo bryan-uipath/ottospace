@@ -121,7 +121,8 @@ impl Model {
             };
             [Some(name.to_string()), own].iter().flatten().any(|name| self.routine_last(name).is_some_and(running))
         };
-        crate::factory_work::Work::now(factory, self.factory_log(factory), runs)
+        let at_work = |packet| self.packet_at_work(factory, packet);
+        crate::factory_work::Work::now(factory, self.factory_log(factory), runs, at_work)
     }
 
     /// The repositories of the factories whose cities are drawn: their own cities stand in them.

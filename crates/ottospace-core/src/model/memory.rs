@@ -92,9 +92,9 @@ impl Model {
     }
 
     /// What task `id`'s new session is told of its agent's memory (`memory::given`). None to a
-    /// routine's run (unattended, maybe asking nothing) or a worker's job (it leaves this Mac).
+    /// routine's or a factory's run (unattended, maybe asking nothing) or a worker's job (it leaves this Mac).
     pub(super) fn memory_given(&self, id: TaskId) -> Option<String> {
-        self.tasks.get(id).filter(|task| task.routine.is_none() && task.machine.is_none())?;
+        self.tasks.get(id).filter(|task| !task.unattended() && task.machine.is_none())?;
         // A member's is as its call began: another's note since is its words.
         if let Some(member) = self.tasks.get(self.tasks.host(id)).and_then(|host| host.board.as_ref()?.member(id)) {
             return member.memory.clone();

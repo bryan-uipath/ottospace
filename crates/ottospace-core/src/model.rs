@@ -268,6 +268,10 @@ pub struct Confirm {
     /// Not the quit question: "Turn on config.ts?" for the text of this SHA-256 (`config_ts`). In the state as `true`.
     #[serde(serialize_with = "named")]
     pub config_ts: Option<String>,
+    /// Not the quit question: "Turn on this factory?" for this file and its agents as they are (`factory_run`). In the
+    /// state as `true`.
+    #[serde(serialize_with = "named")]
+    pub factory: Option<(String, crate::factory_log::Prints)>,
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
@@ -341,6 +345,7 @@ impl Confirm {
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
+            _ if self.factory.is_some() => ("Cancel", "Turn on"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
@@ -401,6 +406,9 @@ impl Confirm {
         if self.config_ts.is_some() {
             return "Turn on config.ts?".into();
         }
+        if self.factory.is_some() {
+            return "Turn on this factory?".into();
+        }
         match &self.reviews()[..] {
             [] => {}
             [one] => return format!("Submit review to PR #{}?", one.of.number),
@@ -424,7 +432,7 @@ impl Confirm {
 
     /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || !self.review.is_empty() || self.config_ts.is_some()
+        self.destroys() || !self.review.is_empty() || self.config_ts.is_some() || self.factory.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -1516,6 +1524,32 @@ pub enum Action {
     AppletMade {
         app: Option<crate::applets::App>,
         make: crate::applets::Make,
+    },
+    /// An app's page asks for the network (`applets::grants`), as the shell read its files. The shell's alone.
+    AppletUse(crate::applets::grants::Use),
+    /// The user's Allow or Block on the card call `n` made over app pane `pane`; none: ×, not now.
+    AppletAnswer {
+        pane: PaneId,
+        n: u64,
+        allowed: Option<bool>,
+    },
+    /// The user clicked in the app in `pane`, where they had put a card off: it may ask again.
+    AppletClicked {
+        pane: PaneId,
+    },
+    /// Another document is in app pane `pane`: what the one before asked is nobody's.
+    AppletGone {
+        pane: PaneId,
+    },
+    /// The user's Keep changed app `id` of a repository, its files' stamp from `was` to `now`.
+    AppletKept {
+        id: String,
+        was: String,
+        now: String,
+    },
+    /// `apps.json` read at start: what the user let each app do. The shell's alone.
+    SetAppletGrants {
+        kept: crate::applets::grants::Kept,
     },
     /// The user's move (`design`) on app pane `pane`, in Design.
     Design {
@@ -3819,6 +3853,11 @@ pub enum Action {
         file: String,
         log: Result<Vec<crate::factory_log::Entry>, String>,
     },
+    /// What agent `task` said of the work packet it was sent (`factory_result`), checked (`Model::packet_answer`).
+    FactoryResult {
+        task: TaskId,
+        given: crate::model::factory_run::Given,
+    },
     /// `Effect::FactoryLog` is on disk: only now is it so. The shell's alone.
     FactoryLogged {
         file: String,
@@ -4989,6 +5028,12 @@ impl Action {
             | Action::DesignSaid { .. }
             | Action::AppletBring { .. }
             | Action::AppletMade { .. }
+            | Action::AppletUse(_)
+            | Action::AppletAnswer { .. }
+            | Action::AppletClicked { .. }
+            | Action::AppletGone { .. }
+            | Action::AppletKept { .. }
+            | Action::SetAppletGrants { .. }
             | Action::WebAt { .. }
             | Action::LocalAsk { .. }
             | Action::LocalAnswer { .. }
@@ -5304,6 +5349,7 @@ impl Action {
             | Action::SetFactories { .. }
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
+            | Action::FactoryResult { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -5919,6 +5965,12 @@ impl Action {
             | Action::WebStep { .. }
             | Action::PageReload { .. }
             | Action::DesignSaid { .. }
+            | Action::AppletUse(_)
+            | Action::AppletAnswer { .. }
+            | Action::AppletClicked { .. }
+            | Action::AppletGone { .. }
+            | Action::AppletKept { .. }
+            | Action::SetAppletGrants { .. }
             | Action::WebAt { .. }
             | Action::LocalAsk { .. }
             | Action::LocalAnswer { .. }
@@ -6265,6 +6317,7 @@ impl Action {
             | Action::SetFactories { .. }
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
+            | Action::FactoryResult { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -6965,6 +7018,20 @@ pub enum Effect {
     WebLoad {
         pane: PaneId,
         url: String,
+    },
+    /// Whether call `n` of an app's page may be made (`applets::grants`).
+    AppletMay {
+        n: u64,
+        may: Result<(), crate::applets::Refused>,
+    },
+    /// What app `app` has on its way to `host` stops: the user took that back.
+    AppletStop {
+        app: String,
+        host: String,
+    },
+    /// Write the user's answers to `apps.json`, replacing it.
+    SaveAppletGrants {
+        kept: crate::applets::grants::Kept,
     },
     /// A folder for a new app; then `AppletMade`.
     AppletMake {
@@ -7779,6 +7846,7 @@ pub mod dispatch_rows;
 pub mod editing;
 pub mod editor;
 mod explorer;
+pub mod factory_run;
 pub mod finish;
 pub mod goto;
 pub mod kept_comments;
@@ -9930,6 +9998,10 @@ impl Model {
             {
                 Some(crate::call_mode::USERS_ALONE)
             }
+            // An app's ⋯ lists what it may do: taken back, it asks again.
+            Action::RowMenuChoose { index } if self.applet_line_picked(*index) => {
+                Some(crate::applets::grants::USERS_ALONE)
+            }
             // A city's layers menu writes the settings, as `CityLayers`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::CityLayers(_), .. } => {
                 Some(crate::city_layers::USERS_ALONE)
@@ -10040,6 +10112,15 @@ impl Model {
             Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
             Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
             Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
+            Action::AppletAnswer { .. } | Action::AppletClicked { .. } => Some(crate::applets::grants::USERS_ALONE),
+            Action::AppletUse(_)
+            | Action::AppletGone { .. }
+            | Action::AppletKept { .. }
+            | Action::SetAppletGrants { .. }
+                if origin != Origin::System =>
+            {
+                Some(crate::applets::grants::SHELLS_ALONE)
+            }
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             // A site let onto this Mac's servers: the user's word alone, never a client's or a timer's.
             Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
@@ -10947,7 +11028,11 @@ impl Model {
             self.rename_over_talk = None;
         }
         self.settle_web_address();
+        self.settle_applet_cards(&mut effects);
         self.settle_packet();
+        if ticked {
+            self.settle_timeouts(&mut effects);
+        }
         self.settle_name();
         self.settle_design(&mut effects);
         self.settle_opened_behind();
@@ -11344,6 +11429,9 @@ impl Model {
         let own_move = own_move || matches!(action, Action::CloneDone { .. }) && self.clone.is_some();
         // A to-do's row is its line, another's once lines moved: `todos_read` finds it again.
         let own_move = own_move || matches!(action, Action::SetTodos { .. });
+        // The first files into Changes: list mode starts on one, past the headings.
+        let first_files =
+            matches!(action, Action::SetChanges { .. } | Action::ReviewListed { .. }) && self.changes_awaited();
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at)).filter(|_| !own_move);
         // The notice offers back one move. Another move, by key or socket, is not the one it names.
         let moves = matches!(
@@ -11482,6 +11570,9 @@ impl Model {
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
         let stay = |at: usize| at.min(rows.len().saturating_sub(1));
         self.list = self.list.filter(|_| self.sidebar().is_some()).map(|at| followed.unwrap_or_else(|| stay(at)));
+        if first_files && self.list.is_some() && self.changes_drawn() {
+            self.list = Some(self.first_row());
+        }
         effects
     }
 
@@ -11504,6 +11595,8 @@ impl Model {
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
         let config_stands = config.is_some_and(|hash| self.config_ts_asks(hash));
+        let factory = self.confirm.as_ref().and_then(|c| c.factory.as_ref());
+        let factory_stands = factory.is_some_and(|of| self.factory_asks(of));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -11530,6 +11623,8 @@ impl Model {
                 None if let Some(id) = &confirm.applet => self.applets.owns(id),
                 // "Turn on config.ts?" goes once the file is another.
                 None if confirm.config_ts.is_some() => config_stands,
+                // "Turn on this factory?" once it or an agent of it is.
+                None if confirm.factory.is_some() => factory_stands,
                 None if !confirm.review.is_empty() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
@@ -11745,6 +11840,12 @@ impl Model {
             Action::AppletNew => self.applet_new(effects),
             Action::AppletBring { path } => self.applet_make(crate::applets::Start::File { path }.into(), effects),
             Action::AppletMade { app, make } => self.applet_made(app, make, effects),
+            Action::AppletUse(asks) => self.applet_use(asks, effects),
+            Action::AppletAnswer { pane, n, allowed } => self.applet_answer(pane, n, allowed, effects),
+            Action::AppletClicked { pane } => self.applet_clicked(pane),
+            Action::AppletGone { pane } => self.applet_gone(pane, effects),
+            Action::AppletKept { id, was, now } => self.applet_restamp(&id, &was, now, effects),
+            Action::SetAppletGrants { kept } => self.applets.kept = kept,
             Action::AppletDiscuss { id, dir, page, data } => self.applet_discuss(&id, dir, &page, &data, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
@@ -11812,6 +11913,7 @@ impl Model {
                         // Its time is over: the next start is the person's.
                         self.later.fired.retain(|fired| fired.task != making.task);
                         self.call_refused(making.task, making.why.as_deref().unwrap_or("git refused it"));
+                        self.packet_unmade(making.task, "git could not make its worktree", effects);
                     }
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);
@@ -12985,7 +13087,7 @@ impl Model {
                 }
                 // ↵ on a changed file opens it as a click does.
                 Some(ListRow::Change(..)) => {
-                    if let Some(row) = self.list {
+                    if let Some(row) = self.changes_selected() {
                         self.changes_open(row, effects);
                     }
                 }
@@ -13413,7 +13515,10 @@ impl Model {
                 match letters.find(|typed| *typed != Typed::Narrowed) {
                     Some(Typed::Chosen(id)) => {
                         self.sneak = None;
-                        effects.push(Effect::Activate { id });
+                        // None has a label (`leaving_room`): nor would one it had answer.
+                        if !crate::sneak::permission(&id) {
+                            effects.push(Effect::Activate { id });
+                        }
                     }
                     Some(Typed::App(target)) => {
                         self.sneak = None;
@@ -13585,6 +13690,11 @@ impl Model {
             Action::QuitConfirm if let Some(hash) = self.confirm.as_ref().and_then(|c| c.config_ts.clone()) => {
                 self.confirm = None;
                 self.config_ts_turn_on(hash, true, effects);
+            }
+            // Yes to "Turn on this factory?".
+            Action::QuitConfirm if let Some(of) = self.confirm.as_ref().and_then(|c| c.factory.clone()) => {
+                self.confirm = None;
+                self.factory_turn_on(of, effects);
             }
             // Yes to "Submit review?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
@@ -14254,31 +14364,7 @@ impl Model {
                     }
                 }
             }
-            Action::TaskStop { id } => {
-                self.reply_off(&id);
-                if let Some(task) = id.task() {
-                    self.move_drop(task);
-                    self.back_drop(task, effects);
-                    self.call_stop(task, effects);
-                }
-                // A resume waiting on its read is asked for no more, nor a switch of view.
-                self.awaiting.retain(|subject| *subject != id);
-                self.resume_reads.retain(|task| Subject::Task(*task) != id);
-                self.switching.retain(|subject| *subject != id);
-                self.continuing.retain(|task| Subject::Task(*task) != id);
-                self.runs_here.retain(|task| Subject::Task(*task) != id);
-                self.handing.retain(|handing| Subject::Task(handing.task) != id);
-                if self.agent_runs(&id) {
-                    // Its end is the stop asked for, not an error; and it is not over until it exits.
-                    if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {
-                        chat.transcript.stopping = true;
-                    }
-                    if !self.ending.contains(&id) {
-                        self.ending.push(id.clone());
-                    }
-                    effects.push(Effect::StopAgent { task: id });
-                }
-            }
+            Action::TaskStop { id } => self.task_stop(id, effects),
             Action::TalkFront { task } => {
                 if self.task_space(task) == *self.space() && self.members(self.space()).contains(&task) {
                     self.set_front(task);
@@ -14428,12 +14514,14 @@ impl Model {
                 let log = log.and_then(|entries| crate::factory_log::State::replay(&entries));
                 self.factories.logs.insert(file, log);
             }
-            Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry),
+            Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry, effects),
+            Action::FactoryResult { task, given } => self.packet_result(task, given, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.applets.set(on, listed);
+                self.applet_uses_read(effects);
                 self.list_back(kept);
                 if was_empty && self.list.is_some() {
                     self.list = Some(self.first_row());
@@ -14959,7 +15047,7 @@ impl Model {
                         let skills = if authoring.is_some() { Vec::new() } else { skills };
                         // The box's images go with the first message of a new session, never a resumed one.
                         let images = task.images.clone();
-                        let bypass = self.routine_bypasses(task);
+                        let bypass = self.routine_bypasses(task) || self.packet_bypasses(task);
                         // Its persona's instructions, after a model pick rewrote its `@agent`.
                         let persona = task.persona.as_deref();
                         let persona =
@@ -14969,6 +15057,8 @@ impl Model {
                             let saved = launch.instructions.clone().or(persona.map(str::to_string));
                             let instructions = joined(authoring, saved);
                             let permission = task.permission;
+                            let model = factory_run::Of::model(task).cloned().or(launch.model);
+                            let launch = agents::Launch { model, ..launch };
                             agents::Launch { skills, body, images, bypass, instructions, effort, permission, ..launch }
                         });
                         // Where it works: the worktree its agent moved into, else its folder.
@@ -15539,6 +15629,33 @@ impl Model {
         }
     }
 
+    /// Its agent's end asked for, with all that waits to start it.
+    pub(crate) fn task_stop(&mut self, id: Subject, effects: &mut Vec<Effect>) {
+        self.reply_off(&id);
+        if let Some(task) = id.task() {
+            self.move_drop(task);
+            self.back_drop(task, effects);
+            self.call_stop(task, effects);
+        }
+        // A resume waiting on its read is asked for no more, nor a switch of view.
+        self.awaiting.retain(|subject| *subject != id);
+        self.resume_reads.retain(|task| Subject::Task(*task) != id);
+        self.switching.retain(|subject| *subject != id);
+        self.continuing.retain(|task| Subject::Task(*task) != id);
+        self.runs_here.retain(|task| Subject::Task(*task) != id);
+        self.handing.retain(|handing| Subject::Task(handing.task) != id);
+        if self.agent_runs(&id) {
+            // Its end is the stop asked for, not an error; and it is not over until it exits.
+            if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {
+                chat.transcript.stopping = true;
+            }
+            if !self.ending.contains(&id) {
+                self.ending.push(id.clone());
+            }
+            effects.push(Effect::StopAgent { task: id });
+        }
+    }
+
     /// Starts a conversation's agent as `agent_start` said: `brief`, a task's materials, for a new one.
     pub(crate) fn launch(
         &mut self,
@@ -15611,6 +15728,11 @@ impl Model {
             Some(switch) => Some(format!("{switch} {}", command.as_deref().unwrap_or(runner.spec().terminal.program))),
             None => command,
         }
+    }
+
+    /// The models offered for each runner now.
+    pub fn models(&self) -> &agents::Models {
+        &self.models
     }
 
     /// Each runner's models again: the settings', the CLI's, its own (`Models::with`). The `@`
@@ -18922,7 +19044,14 @@ impl Model {
             }
             Some(Section::Agents) => self.group_rows(&self.personas(), |p| p.group(), |p| p.rows()),
             Some(Section::Changes) => {
-                self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
+                let row = |((area, path), _): &(crate::changes::Row, _)| vec![ListRow::Change(*area, path.clone())];
+                let mut rows = self.group_rows(&self.changes_files(), |((area, _), _)| ListGroup::Changes(*area), row);
+                // The branch's heading holds its base: drawn with no file too.
+                let branch = ListRow::Group(ListGroup::Changes(crate::changes::Area::Branch));
+                if self.changes_root().is_some() && !rows.contains(&branch) {
+                    rows.push(branch);
+                }
+                rows
             }
             Some(Section::Machines) | None => Vec::new(),
         }
@@ -20205,6 +20334,30 @@ mod tests {
         assert_eq!(m.update(Action::SneakType { text: "a".into() }), []);
     }
 
+    /// Neither a permission card's label typed by anyone, nor one it should not have, answers it.
+    #[test]
+    fn no_letters_answer_a_permission_card() {
+        let ids =
+            ["applet-allow:1", "applet-block:1", "applet-later:1", "local-allow:1", "local-block:1", "local-later:1"];
+        let drawn = || ids.iter().chain(&["tab:1"]).enumerate().map(|(n, id)| control(id, n as f64 * 30.)).collect();
+        for origin in [Origin::User, Origin::Socket] {
+            for start in [Action::Sneak { targets: drawn() }, Action::SneakEnter { targets: drawn() }] {
+                let mut m = Model::default();
+                m.update(start.sent_by(origin));
+                assert!(ids.iter().all(|id| label_of(&m, id).is_none()), "{origin:?}");
+                let letter = label_of(&m, "tab:1").unwrap();
+                // A label one had all the same.
+                let mut stale = m.sneak.clone().unwrap();
+                stale.targets[0].target = control(ids[0], 0.);
+                let pressed = m.update(Action::SneakType { text: letter.clone() }.sent_by(origin));
+                assert_eq!(pressed, [Effect::Activate { id: "tab:1".into() }]);
+                m.sneak = Some(stale);
+                assert_eq!(m.update(Action::SneakType { text: letter }.sent_by(origin)), []);
+                assert!(m.sneak.is_none());
+            }
+        }
+    }
+
     #[test]
     fn a_letter_of_no_label_leaves_sneak_and_the_letters_after_it_are_dropped() {
         let mut m = Model::default();
@@ -20548,6 +20701,12 @@ mod tests {
         Action::AppletBring { .. },
         Action::AppletDiscuss { .. },
         Action::AppletMade { .. },
+        Action::AppletUse(_),
+        Action::AppletAnswer { .. },
+        Action::AppletClicked { .. },
+        Action::AppletGone { .. },
+        Action::AppletKept { .. },
+        Action::SetAppletGrants { .. },
         Action::WebAt { .. },
         Action::LocalAsk { .. },
         Action::LocalAnswer { .. },
@@ -20886,6 +21045,7 @@ mod tests {
         Action::SetFactories { .. },
         Action::SetFactoryLog { .. },
         Action::FactoryLogged { .. },
+        Action::FactoryResult { .. },
         Action::SetApplets { .. },
         Action::SetSkills { .. },
         Action::SetHistory { .. },
@@ -21338,6 +21498,23 @@ mod tests {
                 data: "/d".into(),
             },
             Action::AppletMade { app: None, make: crate::applets::Start::Words { words: text() }.into() },
+            Action::AppletUse(crate::applets::grants::Use {
+                n: 1,
+                pane: 1,
+                app: "wheel".into(),
+                host: "api.example.com".into(),
+                writes: false,
+                uses: Vec::new(),
+                stamp: "a".into(),
+                draft: false,
+                keeps: false,
+                repo: None,
+            }),
+            Action::AppletAnswer { pane: 1, n: 1, allowed: Some(true) },
+            Action::AppletClicked { pane: 1 },
+            Action::AppletGone { pane: 1 },
+            Action::AppletKept { id: "wheel".into(), was: "a".into(), now: "b".into() },
+            Action::SetAppletGrants { kept: Default::default() },
             Action::WebAt { pane: 1, url: text() },
             Action::LocalAsk {
                 pane: 1,
@@ -21758,6 +21935,7 @@ mod tests {
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetFactories { on: true, listed: Vec::new() },
             Action::SetFactoryLog { file: "/f/a.yml".into(), log: Ok(Vec::new()) },
+            Action::FactoryResult { task: 1, given: Default::default() },
             Action::FactoryLogged {
                 file: "/f/a.yml".into(),
                 entry: crate::factory_log::State::default().add("todo", "a", 1).unwrap(),
@@ -23329,6 +23507,17 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                        Some(crate::applets::grants::USERS_ALONE)
+                    }
+                    Action::AppletUse(_)
+                    | Action::AppletGone { .. }
+                    | Action::AppletKept { .. }
+                    | Action::SetAppletGrants { .. }
+                        if origin != Origin::System =>
+                    {
+                        Some(crate::applets::grants::SHELLS_ALONE)
+                    }
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
                     Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
@@ -35087,6 +35276,17 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                        Some(crate::applets::grants::USERS_ALONE)
+                    }
+                    Action::AppletUse(_)
+                    | Action::AppletGone { .. }
+                    | Action::AppletKept { .. }
+                    | Action::SetAppletGrants { .. }
+                        if origin != Origin::System =>
+                    {
+                        Some(crate::applets::grants::SHELLS_ALONE)
+                    }
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
                     Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
