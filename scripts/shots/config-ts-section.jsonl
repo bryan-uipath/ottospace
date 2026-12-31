@@ -1,4 +1,4 @@
-# A section of `config.ts` (`config_ts` flag), read by the app's own bun: its button in the rail's foot, its list, a heading folded, a row's file open, one with no rows, one that fails, and Skills beside it.
+# A section of `config.ts` (`config_ts` flag), read by the app's own bun: its button in the rail's foot, its list, a heading folded, a row's file open, one with no rows, and one that fails.
 {"env":{"OTTOSPACE_FEATURES":"config_ts","OTTOSPACE_SKILLS_HOME":"{REPO}/scripts/shots/skills/user"}}
 {"cmd":"split","kind":"empty"}
 {"until":"config_ts.sections","len":3}
@@ -25,6 +25,3 @@
 {"until":"config_ts.sections.2.failed","is":true}
 {"settle":400}
 {"shot":"failed"}
-{"cmd":"section","section":"skills"}
-{"settle":800}
-{"shot":"skills"}

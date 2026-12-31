@@ -307,7 +307,7 @@ impl Workspace {
                         Heading::Sleeping => group.bar.sleeping,
                         _ => group.bar.later,
                     };
-                    group_rows.push(crate::skills::sub_heading(heading.title(), Some(count)).into_any_element());
+                    group_rows.push(crate::own_sections::sub_heading(heading.title(), Some(count)).into_any_element());
                 }
                 let fold = row.fold.take();
                 group_rows.push(self.task_row(row, *listed, 0, cx));

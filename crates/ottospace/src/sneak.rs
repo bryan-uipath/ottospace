@@ -21,7 +21,6 @@ use ottospace_core::marks::Field;
 use ottospace_core::model::city::At;
 use ottospace_core::model::city_card::CardStep;
 use ottospace_core::projects::Add;
-use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
@@ -917,7 +916,6 @@ impl Workspace {
                     .and_then(|at| self.model.own_open(&self.model.own_lines(id).get(at as usize)?.key, Axis::Right)),
                 _ => None,
             },
-            ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
             ("agent-group", "built-in") => Some(Action::GroupFold { group: ListGroup::BuiltIn }),
             ("agent-group", _) => Some(Action::GroupFold { group: ListGroup::Saved }),
             ("change-group", _) => {
@@ -930,7 +928,6 @@ impl Workspace {
                 let of = if kind == "applet-group" { ListGroup::Apps } else { ListGroup::Factories };
                 Some(Action::GroupFold { group: of(repo) })
             }
-            ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
                 let heading = serde_json::from_value(serde_json::json!(name)).ok();
                 heading.map(|heading| Action::ToggleGroup { heading })

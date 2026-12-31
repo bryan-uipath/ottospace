@@ -2212,7 +2212,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `desktop_act` | Experimental | off | Agents act on your apps' windows: With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window while you see it, and a frame in the task's colour round it until a minute after its last use. Only what shows uncovered (the Curtain does not count, nor Taloplex's window while it fills the display: there only once a picture from before the act is kept for you), never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
-| `config_ts` | Experimental | off | Your own commands and sections (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands and sections, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
+| `config_ts` | Experimental | off | Your own commands and sections (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands and sections, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone. Skills, a section that comes with Taloplex, needs no flag (design: docs/ai/config-ts/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the
@@ -2663,7 +2663,7 @@ changes only at Keep, which refuses if you changed it elsewhere meanwhile. The c
 
 ### A section of your own
 
-With `config_ts` on, `~/.ottospace/config.ts` can add a button to the rail's foot, under Skills, that opens a list:
+With `config_ts` on, `~/.ottospace/config.ts` can add a button to the rail's foot, under [Skills](#skills), that opens a list:
 
 ```ts
 import { section, shell } from "taloplex";
@@ -2697,17 +2697,16 @@ folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex
 Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
 workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for
 you or for that folder (`~/.claude/plugins/installed_plugins.json`), named `plugin:skill`. A heading
-per runner (Agents, Claude, Codex, Claude plugins); in each, the workspace's first (`workspace` on
-the row), then the global ones, by name. A skill listed through a link (`~/.codex/skills/x` →
+over the workspace's, by its repository's name, then one over the global ones, each folding (a click or ↵); in each, by
+folder (Agents, Claude, Codex, Claude plugins), then by name. A skill listed through a link (`~/.codex/skills/x` →
 `~/.claude/skills/x`) is dimmed, with a link icon; its hover says where it really is. Hover gives
-the description and file. A click or ↵ opens its `SKILL.md` in a viewer. Read only while the section
-is open (on opening, when the workspace changes, then every 10 s); nothing is written. At most 600
-skills. The state's `skills_bar` gives `on`, `workspace` (the workspace has a folder) and each row's
-`runner`, `scope`, `linked`, `broken` and rect, never a name, description or path. In a test run
-`OTTOSPACE_SKILLS_HOME` stands for your home; none named, none is read.
+the description and file. A click or ↵ opens its `SKILL.md` in a viewer (⇧: below). Read once as Taloplex starts, then only while the section
+is open (on opening, when the workspace changes, then every 10 s); nothing is written. At most 1,000 skills.
 
-With `config_ts` on, **Skills (config.ts)** is under it: the same list, from the file that comes with Taloplex
-(`config.builtins.ts`).
+It is [a section as yours can be](#a-section-of-your-own), of `config.builtins.ts`, the file that comes with Taloplex, run by the
+bun in the app, with the `config_ts` flag off too. With it on, a `section("Skills", …)` of your own takes its place: copy ours from
+`~/.ottospace/node_modules/taloplex/config.builtins.ts`. In a test run
+`OTTOSPACE_SKILLS_HOME` stands for your home; none named, none is read.
 
 ### History
 
