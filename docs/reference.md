@@ -3483,6 +3483,7 @@ first brainstorm:
 - [code-city/wall-names.md](ai/code-city/wall-names.md): folders' names on their plinths and labels over deeper folders and files, drawn by the city's renderer. Built.
 - [code-city/kinds.md](ai/code-city/kinds.md): a building's roof cap by its file's kind. Built.
 - [code-city/meta-ui.md](ai/code-city/meta-ui.md): an audit (speed, agents' motion, follow, zoom) and a plan for layers and controls. Mostly built (each part says so); not the rain of edits, three mockups.
+- [code-city/layers/plan.md](ai/code-city/layers/plan.md): layers of your own in the code city, from `config.ts` (pins, heat, a road), with a mockup. Proposed, not built.
 - [file-viewer.md](ai/file-viewer.md): the read-only file viewer pane, and what comes after it (the markdown pass, the explorer, comments).
 - [review/stacks.md](ai/review/stacks.md): reviewing a stack of pull requests (design): one at a time or as one change, each comment to the pull request that last changed its line.
 - [review/plan.md](ai/review/plan.md): reviewing a change (design): a checkout's PR diff from its merge base, seen as the city's changes layer, a change list ordered for reading, and a diff mode of the viewer.
