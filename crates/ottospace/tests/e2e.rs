@@ -43354,10 +43354,19 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     let place = otto.bounds(&[sealed[0]["id"].as_u64().unwrap()])[0];
     std::thread::sleep(Duration::from_secs(2));
     otto.user_click(at(place, 0.5, 0.7));
-    // The same page as a file of this Mac's own gets out: what the sealed one was kept from.
+    // Framed by a page of this Mac's own: not loaded there. A copy that is no machine's is, and gets out: what the
+    // sealed one was kept from.
     let own = rig.wdir.join("own.html");
     std::fs::copy(&kept, &own).unwrap();
-    otto.call(json!({"cmd": "open_file", "path": own}));
+    let frame = |name: &str, of: &Path| {
+        let page = rig.wdir.join(name);
+        std::fs::write(&page, format!("<iframe src='file://{}'></iframe>", of.display())).unwrap();
+        otto.call(json!({"cmd": "open_file", "path": page}));
+    };
+    frame("frames-sealed.html", &kept);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(*seen.lock().unwrap(), Vec::<String>::new());
+    frame("frames-own.html", &own);
     let asked = otto.wait_for("the page as a file reaches the server", |_| {
         let seen = seen.lock().unwrap().clone();
         seen.iter().any(|path| path.starts_with("/file-")).then_some(seen)

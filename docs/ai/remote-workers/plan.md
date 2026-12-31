@@ -439,7 +439,8 @@ Built for Claude, for pictures, video, test logs and `html` pages (there `attach
   routine's report, which loads public images and opens a clicked link in the browser: `web::local_allows` alone
   (itself and `data:`), an app's `APP_POLICY`, no other file, no logins, and a link opens nothing. Its scripts run.
   So it must be self-contained, as `Kind::Html` asks already. By whatever way it is opened: the shelf, an agent's
-  `open_file`, a path in a chat; typed as an address, it is refused. No Chromium: its source.
+  `open_file`, a path in a chat; typed as an address, or linked to or framed by a page here, it is refused. No
+  Chromium: its source.
 
 Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs;
 `html`, sealed~~; Codex's tool; then a picture named in a reply drawn in the conversation, once attached.

@@ -88,7 +88,7 @@ pub enum Kind {
     /// one; a restart brings it back empty.
     WebTools { of: PaneId },
     /// A page of ottospace's own drawn by Chromium (`web::Page`): a local file the shell checks, the
-    /// network shut. Never made from an action's kind: only `PageOpen`.
+    /// network shut. Never made from an action's kind: `PageOpen`, or a machine's page (`web::file_kind`).
     Page { page: web::Page },
     /// A conversation: a task's, or a session's no task owns, drawn as the drawer
     /// draws it. Never made from an action's kind: the shown conversation's opening makes it
@@ -11578,24 +11578,12 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         let target = crate::links::target(&url, None).or_else(|| crate::links::page(&url, None));
-        let url = match target {
-            Some(crate::links::Target::Page(path)) if !browser && web::sealed(&path) => {
-                (self.list, self.rail_focus) = (None, None);
-                let page = web::Page::Sealed { path };
-                match self.page_pane(&page) {
-                    Some(id) => self.focus(id, effects),
-                    None => {
-                        let beside = pane.filter(|pane| self.shown_panes().contains(pane));
-                        self.open(Kind::Page { page }, axis, beside, effects);
-                    }
-                }
-                return;
-            }
+        let mut kind = match target {
             Some(crate::links::Target::Web(url)) if browser => return effects.push(Effect::OpenWeb { url }),
-            Some(crate::links::Target::Web(url)) => url,
-            // As if the user typed its path in a web pane's address.
-            Some(crate::links::Target::Page(path)) if !browser => match web::address(&path) {
-                Some(url) => url,
+            Some(crate::links::Target::Web(url)) => Kind::Web { url, profile: None },
+            // As if the user typed its path in a web pane's address; a machine's page, sealed.
+            Some(crate::links::Target::Page(path)) if !browser => match web::file_kind(&path) {
+                Some(kind) => kind,
                 None => return,
             },
             _ => return,
@@ -11604,13 +11592,19 @@ impl Model {
         (self.list, self.rail_focus) = (None, None);
         // A pane already open on it is focused, not opened again: one on show first.
         // Not a closing workspace's: focusing it would cancel the user's close.
-        match self.web_pane(|of| of == url) {
+        let open = match &kind {
+            Kind::Web { url, .. } => self.web_pane(|of| of == url),
+            page => self.pane_where(|p| p.kind == *page),
+        };
+        match open {
             Some(id) => self.focus(id, effects),
             // A pane on show only: one of another tab would switch tabs.
             None => {
                 let beside = pane.filter(|pane| self.shown_panes().contains(pane));
-                let profile = self.web_profile_here();
-                self.open(Kind::Web { url, profile }, axis, beside, effects);
+                if let Kind::Web { profile, .. } = &mut kind {
+                    *profile = self.web_profile_here();
+                }
+                self.open(kind, axis, beside, effects);
             }
         }
     }

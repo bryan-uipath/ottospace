@@ -132,11 +132,10 @@ fn checked(task: TaskId, what: &msg::Evidence) -> Result<Proof, String> {
     if what.name.contains(['/', '\\']) || what.name.chars().count() > MAX_NAME {
         return Err("its name is a file's, no path".into());
     }
-    if what.size == 0 || what.size > MAX_BYTES {
-        return Err(format!("it is empty or larger than {} MB", MAX_BYTES >> 20));
-    }
-    if kind == Kind::Html && what.size > MAX_PAGE {
-        return Err(format!("a page is at most {} MB", MAX_PAGE >> 20));
+    // A page of ours reads no more.
+    let most = if kind == Kind::Html { MAX_PAGE } else { MAX_BYTES };
+    if what.size == 0 || what.size > most {
+        return Err(format!("it is empty or larger than {} MB", most >> 20));
     }
     let fault = |name: &str, summary: &str, subject: Option<&str>| {
         evidence::refusal(kind, name, summary, subject, role).map_or(Ok(()), Err)

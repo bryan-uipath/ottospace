@@ -200,9 +200,9 @@ impl Workspace {
         let old: Vec<Proof> = self.model.evidence.of(proof.task).cloned().collect();
         let newest = evidence::replaces(&old, &proof).into_iter().max();
         let page = proof.kind == Kind::Html;
-        let newest = old.into_iter().find(|p| Some(p.n) == newest && p.name == proof.name && p.tree.is_none());
         // A page of this Mac's own is not sealed: never taken for a machine's.
-        let newest = newest.filter(|p| !page || web::sealed(&p.file));
+        let same = |p: &Proof| p.name == proof.name && p.tree.is_none() && web::sealed(&p.file) == page;
+        let newest = old.into_iter().find(|p| Some(p.n) == newest && same(p));
         let (kind, kept) = (proof.kind, copy_name(&proof.name, at));
         let kept = if page { web::seal(&kept) } else { kept };
         let work = cx.background_executor().spawn(async move {

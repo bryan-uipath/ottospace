@@ -212,13 +212,24 @@ pub fn seal(name: &str) -> String {
     format!("{}{SEALED}", name.rsplit_once('.').map_or(name, |(stem, _)| stem))
 }
 
-/// Whether the file at `path` opens as `Page::Sealed` alone, whatever opens it.
+/// Whether the file at `path` opens as `Page::Sealed` alone, whatever opens it. In any case the disk takes for the
+/// same: `ſ` (U+017F) is an `s` to it.
 pub fn sealed(path: &str) -> bool {
-    path.to_ascii_lowercase().ends_with(SEALED)
+    path.to_uppercase().ends_with(&SEALED.to_uppercase())
+}
+
+/// The pane that shows the HTML file at `path` as a page: a machine's sealed, any other a web pane on its
+/// `file:///` address. None: no address takes it.
+pub(super) fn file_kind(path: &str) -> Option<Kind> {
+    let url = address(path)?;
+    Some(match sealed(path) {
+        true => Kind::Page { page: Page::Sealed { path: path.into() } },
+        false => Kind::Web { url, profile: None },
+    })
 }
 
 /// Whether a pane of `kind` shows the file at `path` as a page.
-fn on_file(kind: &Kind, path: &str) -> bool {
+pub(super) fn on_file(kind: &Kind, path: &str) -> bool {
     match kind {
         Kind::Web { url, .. } => file_path(url).as_deref() == Some(path),
         Kind::Page { page: Page::Sealed { path: of } } => of == path,
@@ -594,7 +605,7 @@ impl Model {
         }
     }
 
-    /// `OpenPage`: a web pane on the file's address (`file:///…`, its full path) right of `beside`
+    /// `OpenPage`: a pane showing the file as a page (`file_kind`) right of `beside`
     /// (default: the focused pane), taking no keyboard: an agent shows the person a page, it never
     /// takes their typing. One showing it already reloads (the agent rewrote it). A `beside` not on
     /// show: nothing, no tab switched. Task `owner`'s: in its workspace (`owner_place`); off screen,
@@ -610,11 +621,7 @@ impl Model {
         if !crate::viewer::sound(&path) {
             return;
         }
-        let Some(url) = address(&path) else { return };
-        let kind = match sealed(&path) {
-            true => Kind::Page { page: Page::Sealed { path: path.clone() } },
-            false => Kind::Web { url, profile: None },
-        };
+        let Some(kind) = file_kind(&path) else { return };
         // A sealed one's copy never changes: nothing to load again.
         let again = !sealed(&path);
         let reload = |pane| again.then_some(Effect::WebGo { pane, step: WebStep::Reload, user: false });
@@ -659,7 +666,7 @@ impl Model {
         effects.push(Effect::Opened(id));
     }
 
-    /// Pane `id` is a web pane on the file at `path` (Chromium's escaping aside), not in a closing workspace.
+    /// Pane `id` shows the file at `path` as a page (Chromium's escaping aside), not in a closing workspace.
     fn shows_file(&self, id: PaneId, path: &str) -> bool {
         self.pane(id).is_some_and(|p| on_file(&p.kind, path)) && !self.in_closing(id) && self.asker_reaches(id)
     }
@@ -1178,6 +1185,7 @@ mod tests {
     #[test]
     fn a_machines_page_opens_sealed_whatever_opens_it() {
         assert_eq!(seal("1-0.html"), "1-0.sealed.html");
+        assert!(sealed("/h/1-0.\u{17f}ealed.html") && !sealed("/h/1-0.html") && !sealed("/h/sealed.html"));
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let typing = m.focused;
@@ -1196,6 +1204,17 @@ mod tests {
         m.update(link(false));
         assert!(m.page_pane(&page).is_some());
         assert_eq!(m.title_path(m.page_pane(&page).unwrap()), None, "no menu, so no browser");
+        // The row of the call that opened it.
+        let go = || {
+            let opened = super::super::call_rows::Opened::File { path: path.clone(), page: true };
+            Action::CallGo { go: super::super::call_rows::Go::Pane(opened) }
+        };
+        let panes = m.panes.len();
+        m.update(go());
+        assert_eq!((m.focused, m.panes.len()), (m.page_pane(&page), panes), "the one pane");
+        m.update(Action::Close { pane: m.page_pane(&page) });
+        m.update(go());
+        assert!(m.page_pane(&page).is_some());
         let web = m.open(Kind::Web { url: String::new(), profile: None }, Axis::Right, None, &mut Vec::new());
         let mut effects = Vec::new();
         m.web_address_submit(web, &path, &mut effects);

@@ -160,6 +160,19 @@ fn is_sealed(url: &str) -> bool {
     url.starts_with(SEALED)
 }
 
+/// Whether `url` is a machine's page as a file: no web pane goes there, nor a frame in one, by a link either.
+fn file_sealed(url: &str) -> bool {
+    let Some(path) = url.get(..7).filter(|scheme| scheme.eq_ignore_ascii_case("file://")).map(|_| &url[7..]) else {
+        return false;
+    };
+    // One that does not decode is refused: unknown.
+    let Some(path) = ottospace_core::links::decode(path.split(['?', '#']).next().unwrap_or_default()) else {
+        return true;
+    };
+    let sealed = ottospace_core::model::web::sealed;
+    sealed(&path) || std::fs::canonicalize(&path).is_ok_and(|real| sealed(&real.to_string_lossy()))
+}
+
 /// What an app's page, or a sealed one, may do, told Chromium with it: its own inline scripts and styles, `data:`
 /// parts, nothing from anywhere else.
 const APP_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; \
@@ -2047,6 +2060,9 @@ mod cef_pages {
                 use ottospace_core::ax_web::{Hop, agent_resolved, frame_hop};
                 use std::sync::atomic::Ordering::Relaxed;
                 let (Some(request), Some(callback)) = (request, callback) else { return ReturnValue::CANCEL };
+                if super::file_sealed(&CefString::from(&request.url()).to_string()) {
+                    return ReturnValue::CANCEL;
+                }
                 let Some(asked) = Checked::of(&self.checked).reach else { return ReturnValue::CONTINUE };
                 let host = match frame_hop(&CefString::from(&request.url()).to_string(), &main_url(browser), asked) {
                     Hop::Go => return ReturnValue::CONTINUE,
@@ -2112,6 +2128,9 @@ mod cef_pages {
                     let method = CefString::from(&request.method()).to_string();
                     (CefString::from(&request.url()).to_string(), method.eq_ignore_ascii_case("GET"))
                 });
+                if super::file_sealed(&url) {
+                    return 1;
+                }
                 let mut painted = self.painter.frame.borrow_mut();
                 match main {
                     true => painted.guard.step(&url, is_redirect != 0, (get, user_gesture != 0)),
@@ -4066,7 +4085,7 @@ mod cef_pages {
         static CONTEXTS: RefCell<HashMap<String, Live<RequestContext>>> = RefCell::new(HashMap::new());
         /// The context of ottospace's own pages, in memory, made once.
         static LOCAL: RefCell<Option<Shutting>> = const { RefCell::new(None) };
-        /// The sealed pages' (`Page::Sealed`), apart from it.
+        /// The sealed pages' (`Page::Sealed`), apart from it, its network shut whole.
         static SEALED: RefCell<Option<Shutting>> = const { RefCell::new(None) };
         /// Each open desktop's, by its page's address: in memory, reaching its own port alone.
         static DESKS: RefCell<HashMap<String, Shutting>> = RefCell::new(HashMap::new());
@@ -4231,7 +4250,10 @@ mod cef_pages {
     /// in memory: no logins, no cookies of any web page, nothing written. Its file is read here, once
     /// (not through a symlink), and served from memory (`Served`).
     fn open_local(path: &std::path::Path, page: &super::OurPage) -> Option<Page> {
-        let context = if matches!(page, super::OurPage::Sealed { .. }) { sealed_context() } else { local_context() }?;
+        let context = match page {
+            super::OurPage::Sealed { .. } => served_context(&SEALED, ""),
+            _ => local_context(),
+        }?;
         let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
         let url = super::page_url(page, path);
         let images = matches!(page, super::OurPage::File { .. });
@@ -4289,11 +4311,6 @@ mod cef_pages {
     /// Our pages' context, made once; None until its network is shut.
     fn local_context() -> Option<RequestContext> {
         served_context(&LOCAL, "https://*:443")
-    }
-
-    /// The sealed pages', as `local_context`: its network shut whole.
-    fn sealed_context() -> Option<RequestContext> {
-        served_context(&SEALED, "")
     }
 
     /// `kept`'s context, made once, serving our pages (`Served`), its network shut but for `but`; None until it is.
@@ -4402,19 +4419,17 @@ mod cef_pages {
         let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let app = local.as_ref().is_some_and(|(url, _)| super::is_app(url));
-        let sealed = local.as_ref().is_some_and(|(url, _)| super::is_sealed(url));
+        let shut = app || desk || local.as_ref().is_some_and(|(url, _)| super::is_sealed(url));
         let checked = frame.borrow().guard.checked.clone();
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),
-            Lives::new(Host, tools, local.is_some(), app || desk || sealed),
+            Lives::new(Host, tools, local.is_some(), shut),
             Shapes::new(painter.clone(), chat, app),
             Menus::new(painter.clone()),
             Keys::new(Host),
             Files::new(painter.clone()),
             Some(match local.clone() {
-                Some((url, images)) => {
-                    Local::new(url, !chat && !app && !desk && !sealed, images, desk, painter.clone())
-                }
+                Some((url, images)) => Local::new(url, !chat && !shut, images, desk, painter.clone()),
                 None => Certs::new(painter.clone(), checked),
             }),
             Permissions::new(painter, local.is_none() && !tools),
@@ -4495,6 +4510,8 @@ mod tests {
         let path = std::path::Path::new("/h/evidence/1/1-0.sealed.html");
         let own = page_url(&OurPage::Sealed { path: path.to_string_lossy().into() }, path);
         assert_eq!(own, "ottospace://sealed/h/evidence/1/1-0.sealed.html");
+        let file = |name: &str| file_sealed(&format!("file:///h/evidence/1/{name}"));
+        assert!(file("1-0.sealed.html") && file("1-0.%73ealed.HTML?a#b") && file("%ff") && !file("1-0.html"));
         assert!(is_sealed(&own) && !is_sealed(&local_url(path)) && local_allows(&own, &own));
         for other in ["ottospace://sealed/h/evidence/1/a.png", "ottospace://local/h/evidence/1/a.png"] {
             assert!(!local_allows(&own, other) && beside_image(&own, other).is_none(), "{other}");
