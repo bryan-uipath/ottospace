@@ -508,7 +508,7 @@ impl Workspace {
                 let theirs = user_in_after(frame)
                     || !gate_after.load(Ordering::SeqCst)
                     || ottospace_mac::auth::system_in_front();
-                theirs.then(|| "the user is in the window, or its app's level changed".into())
+                theirs.then(|| "the user is in the window, its app's level changed, or the Curtain came or went".into())
             };
             let press = move || {
                 let act = value.as_deref().map_or(ax_press::Act::Press, ax_press::Act::Set);
@@ -518,7 +518,7 @@ impl Workspace {
         });
         cx.spawn_in(window, async move |this, cx| {
             let (done, rest) = acted.await;
-            let failed = done.err().map(str::to_string);
+            let failed = done.err();
             // Its cursor as it acts, as on a pane; the reply after the second picture.
             let _ = this.update_in(cx, |this, window, cx| {
                 let [x, y, w, h] = [at.x, at.y, at.w, at.h].map(|v| v as f32);

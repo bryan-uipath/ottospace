@@ -292,7 +292,7 @@ shows (the Curtain covers nothing, nor does Taloplex's window while it fills the
 to choose See for the app (the robot in the status bar) or to bring the window up. `window_press` and
 `window_set` (the `desktop_act` flag too) are `app_press` and `app_set` there: a `ref` of your last `window_read`
 of it, its app at See and act, the control uncovered. Refused while the user is in the window or another task
-acts there: wait, never work around it. Refused for want of a picture (behind the Curtain): tell the user, do not retry. Your cursor shows over the window. Arrange only as the user asked; `layout_undo` if they did not want it.
+acts there: wait, never work around it. Refused for want of a picture (behind the Curtain, or Taloplex filling the display): tell the user, do not retry. Your cursor shows over the window while the user sees it. Arrange only as the user asked; `layout_undo` if they did not want it.
 
 ### City tours
 
