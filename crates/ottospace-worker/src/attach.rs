@@ -123,7 +123,8 @@ mod tests {
         std::fs::write(scratch.0.join("secret.png"), b"another's").unwrap();
         std::fs::hard_link(scratch.0.join("secret.png"), tree.join("hard.png")).unwrap();
         std::fs::File::create(tree.join("big.png")).unwrap().set_len(MAX_BYTES + 1).unwrap();
-        let whole = tree.join("out/a.png").to_str().unwrap().to_string();
+        // As an agent there gives it: Windows' temp folder may have a short name (`RUNNER~1`), refused by its text.
+        let whole = Path::new(&cwd).join("out/a.png").to_str().unwrap().to_string();
         assert_eq!(open(&cwd, "out/a.png").map(|(_, len)| len), Ok(4));
         assert!(open(&cwd, &whole).is_ok(), "its whole path too");
         let refuses = |path: &str, why: &str| {
