@@ -344,7 +344,7 @@ drop rows that are rooms. ottospace's own reader has not been run on Zoom yet.
    repositories.
 5. In this order (decided 2026-12-30), each its own pull request:
    - **`taloplex.open`**: a pull request's link, beside or in your browser;
-   - what an app may do, shown in the Apps section;
+   - one permission dialog as an app opens, and what it needs on its row's hover;
    - **Comments on an app**: the outline, the box in place, the model and ⌃G; then threads and your conversations;
    - **`taloplex.reviews.open`**: Open for review. Another's head runs nothing first ([api.md](api.md)).
 6. **`taloplex.tasks.propose`** with a pull request: Review; then its findings, kept aside until you open them. PR Dashboard

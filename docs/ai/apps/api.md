@@ -63,18 +63,26 @@ of its own.
 | `ai` | none | ask | sends the prompt to the model |
 | `sources`, `run` | command | run | whatever the command can reach |
 
-- **Each kind says two things of itself: whether it reads what is yours, and whether it can send it out.** A card warns when
+- **Each kind says two things of itself: whether it reads what is yours, and whether it can send it out.** The dialog warns when
   the app would then have both, whichever comes second: "PR Dashboard could send what it reads in Zoom to api.github.com".
 - **A higher level is a new question.** `list` allowed is not `read`, nor `read` `write`.
-- **No "allow all"**, and no `*` for a host, a site or an app.
+- **No grant for everything**, and no `*` for a host, a site or an app.
 - **One place shows every answer**: the app's row, its ⋯, and a page in Settings with all apps, each line to take back.
 - **Each use is in the log** as its kind and target, never what was read.
 - **Not offered to an app**: a terminal's text, a conversation's, another app's data, and clicking or typing in a window or page.
   Each needs its own decision.
 - **For apps alone.** `config.ts` runs as you once turned on ([taloplex-api.md](../taloplex-api.md), "Trust stays apart").
 
-- **Asked at first use**, by the call that needs it, for that line alone: Allow, or Don't allow. The call waits;
-  refused, it fails with `not_approved` and does not ask again until you change it. Only you answer, never a client.
+- **Asked as the app opens, all in one dialog** (Bryan, 2026-12-31: "we should just be presented with the full list when we
+  start the app"; until that is built, a card for each at its first use, #1888). It lists every line of `uses` not answered
+  yet: what it lets the app do, a switch for each, then one line for where what it reads could go, all of them together.
+  - Block all, or Allow selected: a line left off is blocked. × is "not now": nothing is kept, and it asks as the app next
+    opens.
+  - Proposed: a line that acts as you or runs code starts switched off.
+  - One line alone is the plain card: Block, Allow.
+  - A line the app adds later is asked alone, as it next opens.
+  - The page draws behind it. A call that needs a line not answered waits; a blocked one fails with `not_approved`, and is
+    not asked again until you change it. Only you answer, never a client, and by a click.
 - **Kept in `~/.ottospace/apps.json`**, outside the app's folder: neither its page nor its builder can grant anything.
 - **Editing your own app's page never asks again.** A new or changed line does, for that line. A line taken out ends its
   grant; the app's folder gone, all of them, so a later app of that name starts with none.
@@ -86,8 +94,9 @@ of its own.
 - **What it reads can leave** by a host or a site it lists. So a card for `network`, `links`, `windows` or `sources`
   names all of those the app has, and says if it already keeps what it read.
 - **A card takes no ↵ from typing already under way**, nor does the new-task box a proposal opens.
-- **The Apps section shows it** (Bryan, 2026-12-30: "in the apps pane, i should see the allowed permissions needed for the
-  app"): under an app's row, each line it lists, and whether you allowed it, refused it or were not asked yet.
+- **Resting the pointer on an app's row shows it** (Bryan, 2026-12-31: "hovering over the app should show what permissions it
+  needs"): each line it lists, and whether you allowed it, blocked it or were not asked yet. The same for the row in list
+  mode, by key.
 - **The row's ⋯** takes each back, at once.
 - **A draft** reads with the grants the app has, and asks for a new line as the app would. It cannot write over the network or
   propose a task (`unavailable`), and `taloplex.source` gives it the last output, running nothing: a command may write.
