@@ -3570,6 +3570,8 @@ const MAKERS: &[Make] = &[
         Action::RoutineNoteLeave { from: g.task(), routine, text, why: "it helps".into(), at: g.time() }
     },
     |g| Action::RoutineNoteAnswer { note: 1 + g.rng.below(4) as u64, keep: g.rng.coin() },
+    |g| Action::RoutineNoteWrite { pane: g.file_pane() },
+    |g| Action::RoutineNotesClear { pane: g.file_pane(), all: g.rng.coin() },
     |g| Action::RoutineNoteDone { by: g.task(), note: 1 + g.rng.below(4) as u64, did: g.text() },
     |g| {
         let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
@@ -6389,7 +6391,7 @@ fn check(m: &Model) -> Result<(), String> {
         (
             Some((
                 "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                | "name" | "packet",
+                | "name" | "packet" | "board",
                 field,
             )),
             Some(name),
@@ -6609,6 +6611,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
+            None if let Some((name, notes)) = &confirm.board => m.routines.board_has(name, notes),
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
@@ -6680,6 +6683,9 @@ fn check(m: &Model) -> Result<(), String> {
         }
         Some(MarkInput::Packet { pane, station, .. }) => {
             ensure!(m.packet_typed_in(*pane, station), "a packet is typed for {station}, whose card is closed");
+        }
+        Some(MarkInput::Board { pane, routine, .. }) => {
+            ensure!(m.board_typed_in(*pane, routine), "a note is typed on the board of {routine}, not on show");
         }
         Some(MarkInput::Name { text }) => {
             ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
@@ -9379,6 +9385,8 @@ impl Run {
                 | Action::AppWheel { .. }
                 // These start the typing of a workbook's name.
                 | Action::WorkbookEdit { .. }
+                // And of the user's note for a routine.
+                | Action::RoutineNoteWrite { .. }
                 // And of a tab's name.
                 | Action::TabEdit { .. }
                 // And of a task's.
@@ -9398,6 +9406,11 @@ impl Run {
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        // Another note of the board answered leaves the one typed.
+        let noting = matches!(&mark_input, Some(MarkInput::Board { .. }));
+        let mark_own = mark_own
+            || (noting
+                && matches!(action, Action::RoutineNoteAnswer { .. } | Action::RoutineNotesClear { all: false, .. }));
         // Who sees a comment being typed, and its box's height, are its own field's.
         let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Pr(_) | ThreadAct::Tall, .. });
         let mark_own = mark_own || (typing && shows);
@@ -9459,6 +9472,9 @@ impl Run {
             // A packet being typed goes with its card (`settle_packet`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Packet { pane, station, .. }) if !m.packet_typed_in(*pane, station));
+            // A note for a routine goes with its board (`settle_board`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Board { pane, routine, .. }) if !m.board_typed_in(*pane, routine));
             // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
             let starts = matches!(
                 action,
@@ -10803,7 +10819,13 @@ impl Run {
                     ) && (&kept.arms, kept.paused) == (&routines_before.0, routines_before.1);
                     // Or a note left for a routine, answered by the user alone, or handled.
                     let noted = matches!(action, Action::RoutineNoteLeave { .. } | Action::RoutineNoteDone { .. })
-                        || matches!(action, Action::RoutineNoteAnswer { .. }) && origin == Origin::User;
+                        || matches!(
+                            action,
+                            Action::RoutineNoteAnswer { .. }
+                                | Action::RoutineNotesClear { .. }
+                                | Action::MarkSubmit
+                                | Action::QuitConfirm
+                        ) && origin == Origin::User;
                     let noted = noted && (&kept.arms, kept.paused) == (&routines_before.0, routines_before.1);
                     ensure!(
                         armed || fired || back || shown || noted,

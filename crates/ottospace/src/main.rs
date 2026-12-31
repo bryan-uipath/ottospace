@@ -12754,6 +12754,7 @@ impl Workspace {
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Name { .. }) => ("", "↵ name it · esc cancels"),
                 Some(MarkInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
+                Some(MarkInput::Board { .. }) => ("", "↵ leave it · ⇧↵ new line · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
                     ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")

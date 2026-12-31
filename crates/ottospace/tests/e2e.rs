@@ -45580,6 +45580,33 @@ fn a_routines_run_is_given_the_notes_the_user_let_through() {
     otto.wait_for("none queued", |o| (row(o)["queued"] == 0).then_some(()));
     let kept = std::fs::read_to_string(root.join("home/routines.json")).unwrap();
     assert!(kept.contains("made-up: not raised"), "{kept}");
+    // The user's own, at the top of the board: queued as ↵ is pressed, never in the state.
+    if row(&otto).is_null() {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+    }
+    let kept = || std::fs::read_to_string(root.join("home/routines.json")).unwrap();
+    let find = |kind: &str, end: &str| {
+        let found =
+            |o: &Otto| Some(o.controls().into_iter().find(|(id, _)| id.starts_with(kind) && id.ends_with(end))?.0);
+        at(steady(&otto.wait_for(kind, found)), 0.5, 0.5)
+    };
+    otto.click(find("board-write:", ""), 1);
+    assert!(otto.drawn()["field"].is_null(), "a client writes none");
+    otto.user_click(find("board-write:", ""));
+    otto.wait_for("its field", |o| (o.drawn()["field"]["of"] == "board").then_some(()));
+    let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
+    ["m", "a", "d", "e", "shift-enter", "u", "p"].iter().for_each(|k| drop(key(k)));
+    assert_eq!(otto.drawn()["field"]["text"], "", "its words are in the state");
+    key("enter");
+    otto.wait_for("it kept", |_| kept().contains(r"made\nup").then_some(()));
+    // Handled ones go at once; the rest once the user says yes to the question.
+    otto.user_click(find("board-clear:", ":handled"));
+    otto.wait_for("the handled one gone", |_| (!kept().contains("made-up: not raised")).then_some(()));
+    otto.user_click(find("board-clear:", ":all"));
+    otto.wait_for("the question", |o| (o.drawn()["confirm"]["board"] == true).then_some(()));
+    assert!(kept().contains(r"made\nup"));
+    key("cmd-enter");
+    otto.wait_for("all gone", |_| (!kept().contains(r"made\nup")).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

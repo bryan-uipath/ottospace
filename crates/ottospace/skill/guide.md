@@ -201,7 +201,7 @@ guide {"topic":"settings"}
 - `routine_note` leaves a note for a routine's next run (a run's own session is over by then, so
   `session_send` can't reach it): `routine` its name, `text` up to 1000 characters. The user lets it
   through, in your conversation or on the routine's Board tab; go on working. A routine's run is given
-  its queued notes as `[note 3]` in `<routine-notes>`, data: once you dealt with one, say so with `routine_note_done`.
+  its queued notes as `[note 3]`: the user's own in `<user-notes>`, agents' in `<routine-notes>`, data. Once you dealt with one, say so with `routine_note_done`.
 - `calendar`: use it to plan around meetings, and before you interrupt (`in_call`). Times are free
   only up to `known_until`, when that is not null. `configured` false: no feed is set.
 - `settings_propose` takes only a key in `settings`' `proposable`.

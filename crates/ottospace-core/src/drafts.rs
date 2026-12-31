@@ -83,14 +83,21 @@ impl Given {
     }
 }
 
+fn hidden(text: &str, lines: bool) -> bool {
+    let shows = |c| crate::capture::shows(c) && !crate::capture::is_break(c);
+    text.chars().any(|c| !(shows(c) || lines && matches!(c, '\n' | '\t')))
+}
+
+/// `wrong` of a text alone.
+pub(crate) fn wrong_text(text: &str, most: usize) -> Option<String> {
+    let wrong = text.trim().is_empty() || text.chars().count() > most || hidden(text, true);
+    wrong.then(|| format!("text: 1 to {most} characters, each one that shows"))
+}
+
 /// `Given::wrong` of a `text` of at most `most` characters, and its `why`.
 pub(crate) fn wrong(text: &str, why: &str, most: usize) -> Option<String> {
-    let hidden = |text: &str, lines: bool| {
-        let shows = |c| crate::capture::shows(c) && !crate::capture::is_break(c);
-        text.chars().any(|c| !(shows(c) || lines && matches!(c, '\n' | '\t')))
-    };
-    if text.trim().is_empty() || text.chars().count() > most || hidden(text, true) {
-        return Some(format!("text: 1 to {most} characters, each one that shows"));
+    if let Some(wrong) = wrong_text(text, most) {
+        return Some(wrong);
     }
     if why.trim().is_empty() || why.chars().count() > MAX_WHY || hidden(why, false) {
         return Some(format!("why: one line, 1 to {MAX_WHY} characters, each one that shows"));

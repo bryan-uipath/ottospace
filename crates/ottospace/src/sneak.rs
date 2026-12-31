@@ -803,6 +803,11 @@ impl Workspace {
             ("routine-note", _) => name.split_once(':').and_then(|(note, act)| {
                 Some(Action::RoutineNoteAnswer { note: note.parse().ok()?, keep: act == "leave" })
             }),
+            // The field at the top of a routine's board, and what clears it: `board-clear:4:all`, `:handled`.
+            ("board-write", _) => number.map(|pane| Action::RoutineNoteWrite { pane }),
+            ("board-clear", _) => name.split_once(':').and_then(|(pane, what)| {
+                Some(Action::RoutineNotesClear { pane: pane.parse().ok()?, all: what == "all" })
+            }),
             // A routine's run's row, by its task: it opens.
             ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // Its ⋯, by its task: its menu, the keys on Discuss.

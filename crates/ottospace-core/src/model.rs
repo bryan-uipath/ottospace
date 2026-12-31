@@ -257,6 +257,9 @@ pub struct Confirm {
     /// moves that file to the Trash. In the state as `true`: a routine's name is in no reply.
     #[serde(serialize_with = "named")]
     pub routine: Option<(String, String)>,
+    /// Not the quit question: "Delete all its notes?" for this routine's board: those it showed. In the state as `true`.
+    #[serde(serialize_with = "named")]
+    pub board: Option<(String, Vec<u64>)>,
     /// Not the quit question: "Delete it?" for this file or folder of the Projects section: yes moves it to
     /// the Trash. In the state as `true`: its name is the user's.
     #[serde(serialize_with = "named")]
@@ -339,6 +342,7 @@ impl Confirm {
             _ if self.delete.is_some() => ("Keep it", "Delete worktree"),
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
+            _ if self.board.is_some() => ("Keep them", "Delete notes"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
@@ -392,6 +396,9 @@ impl Confirm {
         if self.routine.is_some() {
             return "Delete this routine?".into();
         }
+        if self.board.is_some() {
+            return "Delete all its notes?".into();
+        }
         if self.note.is_some() {
             return "Delete it from your notes?".into();
         }
@@ -420,6 +427,7 @@ impl Confirm {
             || self.routine.is_some()
             || self.note.is_some()
             || self.applet.is_some()
+            || self.board.is_some()
     }
 
     /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
@@ -3910,6 +3918,15 @@ pub enum Action {
         note: u64,
         keep: bool,
     },
+    /// The user writes a note of their own on the board in viewer `pane`. Only theirs.
+    RoutineNoteWrite {
+        pane: PaneId,
+    },
+    /// The board in viewer `pane` loses its handled notes, or, asked first, all it shows. Only the user's.
+    RoutineNotesClear {
+        pane: PaneId,
+        all: bool,
+    },
     /// Run `by` handled note `note`, and what it `did` about it (`routine_note_done`).
     RoutineNoteDone {
         by: TaskId,
@@ -5527,6 +5544,8 @@ impl Action {
             | Action::TodoAnswer { .. }
             | Action::RoutineNoteLeave { .. }
             | Action::RoutineNoteAnswer { .. }
+            | Action::RoutineNoteWrite { .. }
+            | Action::RoutineNotesClear { .. }
             | Action::RoutineNoteDone { .. }
             | Action::MovePropose { .. }
             | Action::MoveAnswer { .. }
@@ -5870,6 +5889,8 @@ impl Action {
             | Action::TodoAnswer { .. }
             | Action::RoutineNoteLeave { .. }
             | Action::RoutineNoteAnswer { .. }
+            | Action::RoutineNoteWrite { .. }
+            | Action::RoutineNotesClear { .. }
             | Action::RoutineNoteDone { .. }
             | Action::MovePropose { .. }
             | Action::MoveAnswer { .. }
@@ -10117,6 +10138,18 @@ impl Model {
             {
                 Some(crate::factory_log::USERS_ALONE)
             }
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkLeave
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Board { .. })) =>
+            {
+                Some(crate::routine_board::USERS_ALONE)
+            }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
             Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                 Some(pr_comments::SHELLS_ALONE)
@@ -10218,7 +10251,9 @@ impl Model {
             Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
             Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
             Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
-            Action::RoutineNoteAnswer { .. } => Some(crate::routine_board::USERS_ALONE),
+            Action::RoutineNoteAnswer { .. }
+ | Action::RoutineNoteWrite { .. }
+ | Action::RoutineNotesClear { .. } => Some(crate::routine_board::USERS_ALONE),
             Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
@@ -10946,6 +10981,7 @@ impl Model {
         }
         self.settle_web_address();
         self.settle_packet();
+        self.settle_board();
         self.settle_name();
         self.settle_design(&mut effects);
         self.settle_opened_behind();
@@ -11135,6 +11171,15 @@ impl Model {
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Packet { .. }))
                 && matches!(action, Action::FactoryStep { .. } | Action::FactoryLogged { .. }));
+        // Another note answered or deleted leaves the one typed.
+        let own_mark = own_mark
+            || (matches!(self.mark_input, Some(MarkInput::Board { .. }))
+                && matches!(
+                    action,
+                    Action::RoutineNoteWrite { .. }
+                        | Action::RoutineNoteAnswer { .. }
+                        | Action::RoutineNotesClear { all: false, .. }
+                ));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         // Right ⌥ leaves what is typed; the mic's button too, in the editor: it takes the words.
@@ -11498,6 +11543,8 @@ impl Model {
         let discardable = discard.is_some_and(|id| self.discardable(id));
         let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
+        let board = self.confirm.as_ref().and_then(|c| c.board.as_ref());
+        let board_listed = board.is_some_and(|(name, notes)| self.routines.board_has(name, notes));
         // "Submit review?" goes once it would post anything else than it shows.
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
@@ -11522,6 +11569,8 @@ impl Model {
                 None if confirm.discard.is_some() => discardable,
                 // "Delete this routine?" goes once it is not listed, or another file took its name.
                 None if confirm.routine.is_some() => routine_listed,
+                // "Delete all its notes?" goes once none of them is left.
+                None if confirm.board.is_some() => board_listed,
                 // "Delete it?" goes once it is not listed.
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
                 // "Delete this app?" too.
@@ -12269,7 +12318,7 @@ impl Model {
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
                     "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                    | "name" | "packet",
+                    | "name" | "packet" | "board",
                 ) => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
@@ -13569,6 +13618,11 @@ impl Model {
                     }
                 }
             }
+            // Yes to "Delete all its notes?": those it asked about, not one left since.
+            Action::QuitConfirm if let Some((name, notes)) = self.confirm.as_ref().and_then(|c| c.board.clone()) => {
+                self.confirm = None;
+                self.board_drop(&name, |note| notes.contains(&note.id), effects);
+            }
             // Yes to "Delete it?": a file or folder of the notes, to the Trash.
             Action::QuitConfirm if let Some(path) = self.confirm.as_ref().and_then(|c| c.note.clone()) => {
                 self.confirm = None;
@@ -13992,6 +14046,8 @@ impl Model {
                 self.board_leave(from, &routine, text, why, at, effects)
             }
             Action::RoutineNoteAnswer { note, keep } => self.board_answer(note, keep, effects),
+            Action::RoutineNoteWrite { pane } => self.board_write(pane, effects),
+            Action::RoutineNotesClear { pane, all } => self.board_clear(pane, all, effects),
             Action::RoutineNoteDone { by, note, did } => self.board_done(by, note, &did, effects),
             Action::MovePropose { task, machine, why, now } => self.move_propose(task, &machine, &why, now),
             Action::MoveAnswer { revision, go } => self.move_answer(revision, go, effects),
@@ -18716,6 +18772,7 @@ impl Model {
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
             Some(MarkInput::Name { text }) => return Some(("name", text)),
             Some(MarkInput::Packet { text, .. }) => return Some(("packet", text)),
+            Some(MarkInput::Board { text, .. }) => return Some(("board", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -18783,6 +18840,10 @@ impl Model {
                 Some(MarkInput::Packet { text, .. }) => Some(text),
                 _ => None,
             },
+            "board" => match &self.mark_input {
+                Some(MarkInput::Board { text, .. }) => Some(text),
+                _ => None,
+            },
             "comment" => match &self.mark_input {
                 Some(MarkInput::Comment { text, .. }) => Some(text),
                 _ => None,
@@ -18815,6 +18876,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Design { .. })) => "design",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Name { .. })) => "name",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Packet { .. })) => "packet",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Board { .. })) => "board",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
@@ -21033,6 +21095,8 @@ mod tests {
         Action::TodoAnswer { .. },
         Action::RoutineNoteLeave { .. },
         Action::RoutineNoteAnswer { .. },
+        Action::RoutineNoteWrite { .. },
+        Action::RoutineNotesClear { .. },
         Action::RoutineNoteDone { .. },
         Action::MoveAnswer { .. },
         Action::SessionSendDraft { .. },
@@ -21964,6 +22028,8 @@ mod tests {
             Action::TodoAnswer { revision: 1, add: true },
             Action::RoutineNoteLeave { from: 1, routine: "ci".into(), text: text(), why: text(), at: 0 },
             Action::RoutineNoteAnswer { note: 1, keep: true },
+            Action::RoutineNoteWrite { pane: 1 },
+            Action::RoutineNotesClear { pane: 1, all: true },
             Action::RoutineNoteDone { by: 1, note: 1, did: text() },
             Action::MoveAnswer { revision: 1, go: true },
             Action::SessionSendDraft {
@@ -23380,7 +23446,9 @@ mod tests {
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
                     Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
-                    Action::RoutineNoteAnswer { .. } => Some(crate::routine_board::USERS_ALONE),
+                    Action::RoutineNoteAnswer { .. }
+                    | Action::RoutineNoteWrite { .. }
+                    | Action::RoutineNotesClear { .. } => Some(crate::routine_board::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
@@ -35138,7 +35206,9 @@ mod tests {
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
                     Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
-                    Action::RoutineNoteAnswer { .. } => Some(crate::routine_board::USERS_ALONE),
+                    Action::RoutineNoteAnswer { .. }
+                    | Action::RoutineNoteWrite { .. }
+                    | Action::RoutineNotesClear { .. } => Some(crate::routine_board::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)

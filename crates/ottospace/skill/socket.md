@@ -468,7 +468,8 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   `routine` (its name; a repository's also as `app/ci`, if only one is called that), `text` (up to 1000 characters), `why` (one line for the user, up to 280).
   It replies `asked` and its number at once: only the user lets it through, on its row in your
   conversation or on the routine's Board tab. Three of a task may wait, ten a routine. Each new run is
-  given the routine's queued notes in its first message, fenced in `<routine-notes>` as data, until one
+  given the routine's queued notes in its first message, agents' fenced in `<routine-notes>` as data, the
+  user's own (written on the Board, only by them) in `<user-notes>`, until one
   calls `routine_note_done` (a run of that routine alone, its pass) with `note` and `did` (one line, up
   to 280). `routines_bar`'s rows count them (`asked`, `queued`); the words are never in the state.
 - `session_send` (a task's agent alone, its pass) drafts a message to another
