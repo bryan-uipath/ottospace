@@ -13,15 +13,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ottospace_core::hosts::HostId;
-use ottospace_core::settings::{Desktop as At, Provider};
+use ottospace_core::settings::Desktop as At;
+
+use super::hosts::Reach;
+use super::there::There;
 
 /// How long a caller has to say all it asks for, and a machine to answer.
 const ASKS: Duration = Duration::from_secs(5);
 const ANSWERS: Duration = Duration::from_secs(30);
 /// The longest request head passed on.
 const HEAD: usize = 32 * 1024;
-/// Said over SSH once the forward is up.
-const HERE: &str = "echo desktop:up; exec cat >/dev/null";
 
 /// Each open desktop's socket file, by its secret.
 type Doors = Arc<Mutex<HashMap<String, PathBuf>>>;
@@ -111,7 +112,7 @@ fn pass(mut caller: TcpStream, doors: &Mutex<HashMap<String, PathBuf>>) -> std::
         return refuse(caller, "403 Forbidden", "");
     };
     let Ok(mut machine) = UnixStream::connect(door) else {
-        return refuse(caller, "502 Bad Gateway", "The machine is not connected: ottospace connects it again.");
+        return refuse(caller, "502 Bad Gateway", "The machine is not connected: Taloplex connects it again.");
     };
     machine.write_all(given.as_bytes())?;
     if !socket {
@@ -143,7 +144,7 @@ pub(crate) enum Shown {
 /// One machine's, kept up until dropped.
 struct Desk {
     host: HostId,
-    provider: Provider,
+    reach: Reach,
     secret: String,
     doors: Doors,
     stop: Arc<AtomicBool>,
@@ -158,7 +159,7 @@ impl Drop for Desk {
 }
 
 impl Desk {
-    fn start(gate: &Gate, host: HostId, provider: Provider, at: At) -> Option<Self> {
+    fn start(gate: &Gate, host: HostId, reach: Reach, at: At) -> Option<Self> {
         let secret = crate::collect::new_word()?;
         // Its own folder, this user's alone. Short: a socket's path has 104 bytes.
         let dir = crate::dictate_card::Fresh::new("otto-desk").ok()?;
@@ -167,7 +168,7 @@ impl Desk {
         let url =
             format!("http://127.0.0.1:{}/{secret}{}", gate.port, at.path.replace("{base}", &format!("{secret}/")));
         let (stop, shown) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Shown::Opening(None))));
-        let (id, by, stopped, says) = (host.clone(), provider.clone(), stop.clone(), shown.clone());
+        let (id, by, stopped, says) = (host.clone(), reach.clone(), stop.clone(), shown.clone());
         std::thread::spawn(move || {
             let _dir = dir;
             super::hosts::again(&stopped.clone(), || {
@@ -175,7 +176,7 @@ impl Desk {
                 say(&says, Shown::Opening(Some(why)));
             });
         });
-        Some(Self { host, provider, secret, doors: gate.doors.clone(), stop, shown })
+        Some(Self { host, reach, secret, doors: gate.doors.clone(), stop, shown })
     }
 }
 
@@ -187,7 +188,7 @@ fn say(shown: &Mutex<Shown>, now: Shown) {
 
 /// One SSH session, its forward from `door` to the machine's page. Returns why it ended.
 fn carry(
-    provider: &Provider,
+    reach: &Reach,
     host: &HostId,
     at: &At,
     door: &Path,
@@ -202,7 +203,7 @@ fn carry(
     // `over`: this session ended, its forward with it.
     let (says, over) = (shown.clone(), Arc::new(AtomicBool::new(false)));
     let ended = over.clone();
-    let why = super::hosts::hold(provider, host, &["-L", &forward], HERE, None, stop, move |line| {
+    let why = super::hosts::hold(reach, host, &["-L", &forward], &There::Desktop, None, stop, move |line| {
         if line != "desktop:up" {
             return;
         }
@@ -259,20 +260,20 @@ pub(crate) struct Desks {
 impl Desks {
     /// One for each of `wanted`, started only while `may` says so; the rest end. Whether any is shown another
     /// way since the last call: draw again.
-    pub(crate) fn keep(&mut self, wanted: Vec<(HostId, Provider)>, may: impl Fn(&HostId) -> bool) -> bool {
-        let same = |d: &Desk, (host, provider): &(HostId, Provider)| {
-            d.host == *host && d.provider.reaches_as(provider) && d.provider.desktop == provider.desktop
+    pub(crate) fn keep(&mut self, wanted: Vec<(HostId, Reach)>, may: impl Fn(&HostId) -> bool) -> bool {
+        let same = |d: &Desk, (host, reach): &(HostId, Reach)| {
+            d.host == *host && d.reach.same(reach) && d.reach.provider.desktop == reach.provider.desktop
         };
         self.desks.retain(|d| wanted.iter().any(|w| same(d, w)));
-        for (host, provider) in wanted {
+        for (host, reach) in wanted {
             if self.desks.iter().any(|d| d.host == host) || !may(&host) {
                 continue;
             }
-            let Some(at) = provider.desktop.clone() else { continue };
+            let Some(at) = reach.provider.desktop.clone() else { continue };
             if self.gate.is_none() {
                 self.gate = Gate::start().ok();
             }
-            self.desks.extend(self.gate.as_ref().and_then(|gate| Desk::start(gate, host, provider, at)));
+            self.desks.extend(self.gate.as_ref().and_then(|gate| Desk::start(gate, host, reach, at)));
         }
         let shown = self.desks.iter().filter_map(|d| Some((d.host.clone(), self.shown(&d.host)?))).collect();
         let was = std::mem::replace(&mut self.drawn, shown);

@@ -1,0 +1,1007 @@
+//! The user's `config.ts` (`config_ts`), read and run: `<home>/config.ts`, and the text of it they turned on, kept in
+//! `<home>/config-on/config.ts`. What runs is that text, never the file as it is now; where they chose reload on save
+//! (`config-on/reload` is there), a save is run once and then is that text. It runs in bun, once, in a
+//! folder of its own that goes after; `ottospace config check` runs the file itself, asked by hand.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use gpui::{Context, KeyBinding, Keystroke, Window};
+use ottospace_core::agents;
+use ottospace_core::applets::{API, Refused};
+use ottospace_core::commands::ALL;
+use ottospace_core::features::Feature;
+use ottospace_core::model::config_ts::{Ask, Own, Registered, Status, Step, ask, counted};
+use ottospace_core::model::desktop::Listed;
+use ottospace_core::model::own_sections::Row;
+use ottospace_core::projects::READ_EVERY_MS;
+use ottospace_core::{Action, Effect, Origin, skills};
+use ottospace_routines::hash;
+use ottospace_routines::skills::Globals;
+use serde::Deserialize;
+
+use crate::config::Stamp;
+use crate::{Workspace, applets, child, commands, config};
+
+const FILE: &str = "config.ts";
+/// Beside the text turned on: each save is reloaded; and what the last Undo took back.
+const RELOAD: &str = "reload";
+const UNDONE: &str = "undone.ts";
+const HOST: &str = include_str!("../assets/config-ts/host.ts");
+const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
+/// The commands that come with Taloplex: its own code, so nobody turns it on.
+pub(crate) const BUILT_INS: &str = include_str!("../assets/config-ts/config.builtins.ts");
+/// The most read of what a run prints.
+const MAX_SAID: u64 = 1 << 20;
+/// The most a run says: 2,000 rows of a section are well under it.
+const MAX_ANSWER: u64 = 4 << 20;
+const TIMEOUT: Duration = Duration::from_secs(5);
+/// The most a command may take.
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+const NO_BUN: &str = "this build of Taloplex carries no bun, and none is installed (https://bun.sh)";
+
+type Stamps = (Option<Stamp>, Option<Stamp>);
+/// What a run said, and the text of a save that ran.
+type Heard = (Step, String);
+
+pub(crate) struct ConfigTs {
+    /// The file and the text turned on at the last look, and as last read into the core.
+    looked: Stamps,
+    pub(crate) read: Option<Stamps>,
+    /// The file's stamp as last read: `read` is forgotten to look again, and that is no save.
+    file_read: Option<Option<Stamp>>,
+    /// When Taloplex's own file is run: once, and again a while after a run that failed. None: it runs, or has.
+    built_in_due: Option<u64>,
+    built_in_failed: bool,
+    ran: (Sender<Heard>, Receiver<Heard>),
+    /// The runs that go on, to end with ottospace.
+    runs: Vec<JoinHandle<()>>,
+    quits: Arc<AtomicBool>,
+    /// The windows in a pane now, for what a command asks as it runs.
+    pub(crate) hosted: Arc<Mutex<Vec<u32>>>,
+    /// The keys bound now (`Model::config_ts_keys`).
+    keys: Vec<(String, String, bool)>,
+    /// What failed, by command (none: the file), until dismissed or run again.
+    pub(crate) failed: Vec<(Option<String>, String)>,
+    /// The text an Undo puts back, and its hash.
+    before: Option<(String, String)>,
+    /// What the save now heard of was: what is kept is what ran, not the file as it is by then.
+    saved: String,
+}
+
+/// What a run is for.
+enum For {
+    /// What the text turned on, of this hash, registers; `Saved`: the file as saved since.
+    On(String),
+    Saved(String),
+    BuiltIns,
+    /// A command, by title: of the text of this hash, or none, of `BUILT_INS`.
+    Call(Option<String>, String),
+    /// The rows of a section, by title, as asked by this number: of a text as `Call`'s.
+    Rows(Option<String>, String, u64),
+}
+
+impl Default for ConfigTs {
+    fn default() -> Self {
+        Self {
+            looked: Default::default(),
+            read: None,
+            file_read: None,
+            built_in_due: Some(0),
+            built_in_failed: false,
+            ran: channel(),
+            runs: Vec::new(),
+            quits: Default::default(),
+            hosted: Default::default(),
+            keys: Vec::new(),
+            failed: Vec::new(),
+            before: None,
+            saved: Default::default(),
+        }
+    }
+}
+
+impl ConfigTs {
+    /// What failed, one line of all: none hides another.
+    pub(crate) fn failure(&self) -> Option<String> {
+        let all: Vec<&str> = self.failed.iter().map(|(_, text)| text.as_str()).collect();
+        (!all.is_empty()).then(|| all.join(" · "))
+    }
+
+    /// Ends each run with all it started, and its folder.
+    pub(crate) fn quit(&mut self) {
+        self.quits.store(true, Relaxed);
+        self.runs.drain(..).for_each(|run| drop(run.join()));
+    }
+}
+
+/// The folder of the text turned on.
+fn on_dir(home: &Path) -> PathBuf {
+    home.join("config-on")
+}
+
+/// The stamp of the file: one that cannot be read (too large, a folder) has its own, so it is not one that went.
+fn file_stamp(home: &Path) -> Option<Stamp> {
+    let file = home.join(FILE);
+    config::stamp(&file).or_else(|| file.exists().then_some((std::time::UNIX_EPOCH, 0)))
+}
+
+/// The text of `config.ts` in `dir`, if it is a small plain file.
+fn text(dir: &Path) -> Option<String> {
+    config::stamp(&dir.join(FILE))?;
+    std::fs::read_to_string(dir.join(FILE)).ok()
+}
+
+/// The text of `config.ts` in `dir`, if it is that of `asked`.
+fn text_of(dir: &Path, asked: &str) -> Option<String> {
+    text(dir).filter(|text| hash(text) == asked)
+}
+
+/// Keeps the file's text as the one turned on, if it still is that of `asked`, and whether each save after it is.
+fn turn_on(home: &Path, asked: &str, reloads: bool) -> Result<(), String> {
+    let text = text_of(home, asked).ok_or("config.ts changed meanwhile: turn it on again")?;
+    let dir = on_dir(home);
+    // The mark goes before the text comes, and comes after it: a crash between the two leaves the lesser yes.
+    let kept = config::removed(std::fs::remove_file(dir.join(RELOAD)))
+        .and_then(|()| config::write_private(&dir, FILE, text.as_bytes()))
+        .and_then(|()| if reloads { config::write_private(&dir, RELOAD, b"") } else { Ok(()) });
+    kept.map_err(|err| format!("config.ts is not on: {err}"))
+}
+
+fn turn_off(home: &Path) -> Result<(), String> {
+    let gone = |name: &str| config::removed(std::fs::remove_file(on_dir(home).join(name)));
+    // Both, whichever fails.
+    gone(RELOAD).and(gone(FILE)).map_err(|err| format!("config.ts could not be turned off: {err}"))
+}
+
+/// Keeps `text`, a save that ran, as the text on.
+fn keep(home: &Path, text: &str) -> Result<(), String> {
+    config::write_private(&on_dir(home), FILE, text.as_bytes()).map_err(|err| format!("config.ts not reloaded: {err}"))
+}
+
+/// Puts `before` back as the file and as the text on. What the file was is kept aside first: it may be an agent's hour.
+fn undo(home: &Path, before: &str) -> Result<(), String> {
+    let undone = || {
+        let (file, dir, name) = config::linked_file(home.join(FILE))?;
+        // A pipe's read would hang.
+        if file.exists() && !file.is_file() {
+            return Err("it is not a file".into());
+        }
+        let aside = match std::fs::read(&file) {
+            Ok(now) => config::write_private(&on_dir(home), UNDONE, &now),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        };
+        aside
+            .and_then(|()| config::write_private(&dir, &name, before.as_bytes()))
+            .and_then(|()| config::write_private(&on_dir(home), FILE, before.as_bytes()))
+            .map_err(|err| err.to_string())
+    };
+    undone().map_err(|err: String| format!("config.ts could not be put back: {err}"))
+}
+
+/// Puts `taloplex.ts` where an editor looks for what `config.ts` imports, the types it shares with apps, and the
+/// built-in commands, to read and copy from. Nothing runs them.
+fn put_types(home: &Path) {
+    let dir = home.join("node_modules/taloplex");
+    for (name, text) in [("index.ts", TALOPLEX), ("api.ts", API), ("config.builtins.ts", BUILT_INS)] {
+        if std::fs::read_to_string(dir.join(name)).ok().as_deref() != Some(text) {
+            let _ = config::write_private(&dir, name, text.as_bytes());
+        }
+    }
+}
+
+/// The app's own bun (`scripts/web-bundle`); a bare cargo build, which has none, uses the user's. A test run:
+/// `OTTOSPACE_BUN`, else the app's, never the user's.
+pub(crate) fn bun() -> Result<PathBuf, String> {
+    let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+    if let Some(bun) = std::env::var_os("OTTOSPACE_BUN").filter(|_| test) {
+        return Some(PathBuf::from(bun)).filter(|bun| bun.is_absolute() && bun.is_file()).ok_or(NO_BUN.into());
+    }
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok();
+    // `ottospace.app/Contents/MacOS/ottospace`: beside `MacOS`.
+    let ours = exe.and_then(|exe| Some(exe.ancestors().nth(2)?.join("Helpers/bun"))).filter(|bun| bun.is_file());
+    let theirs = || child::installed("bun", &[Path::new(&config::user_home()).join(".bun/bin")]).filter(|_| !test);
+    ours.or_else(theirs).ok_or(NO_BUN.into())
+}
+
+/// A folder of one run's, gone on drop.
+struct RunDir(PathBuf);
+
+impl RunDir {
+    fn new(text: &str) -> std::io::Result<Self> {
+        static RUNS: AtomicU32 = AtomicU32::new(0);
+        let name = format!("ottospace-config-{}-{}", std::process::id(), RUNS.fetch_add(1, Relaxed));
+        // Its real path, as bun's errors say it.
+        let dir = Self(std::env::temp_dir().canonicalize()?.join(name));
+        config::write_private(&dir.0, FILE, text.as_bytes())?;
+        config::write_private(&dir.0, "host.ts", HOST.as_bytes())?;
+        config::write_private(&dir.0.join("node_modules/taloplex"), "index.ts", TALOPLEX.as_bytes())?;
+        Ok(dir)
+    }
+}
+
+impl Drop for RunDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What `host.ts` says, in `said.json` beside it: what the file prints is no answer.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Said {
+    Registered(Registered),
+    Rows { rows: Vec<Row> },
+    Error { error: String, line: Option<u32> },
+}
+
+/// A command run by its key: one of `config.ts`, or of `config.builtins.ts`.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = ottospace, no_json)]
+pub(crate) struct OwnCommand {
+    pub(crate) title: String,
+    pub(crate) built_in: bool,
+}
+
+/// The keys of `commands` that are Taloplex's own or macOS's, each with why.
+fn taken(commands: &[Own]) -> Vec<(String, String)> {
+    let ours = crate::keymap();
+    let why = |own: &Own| {
+        let key = own.key.clone()?;
+        let stroke = Keystroke::parse(&key).ok()?;
+        let whose = match key.as_str() {
+            // macOS takes these before any app hears them.
+            "cmd-ctrl-d" => "macOS's Look Up".into(),
+            "cmd-ctrl-q" => "macOS's Lock Screen".into(),
+            crate::BUG_KEY => "Taloplex's bug report".into(),
+            _ => {
+                let of = ours.iter().find(|b| matches!(b.keystrokes(), [one] if *one.inner() == stroke))?;
+                let named = |c: &&ottospace_core::commands::Command| commands::action(**c).name() == of.action().name();
+                format!("Taloplex's {}", ALL.iter().find(named).map_or("own", |command| command.name()))
+            }
+        };
+        let why = format!("{} is {whose}", commands::key_text(&stroke));
+        Some((key, why))
+    };
+    commands.iter().filter_map(why).collect()
+}
+
+/// What a command that runs may ask of Taloplex (`store`, `windows`, `runners`, `skills` in `taloplex.ts`), and where from.
+pub(crate) struct Answers {
+    /// The folder of what it keeps.
+    pub(crate) data: PathBuf,
+    pub(crate) windows: Box<dyn Fn() -> Vec<Listed> + Send>,
+    pub(crate) runners: Vec<agents::Listed>,
+    /// Where skills are looked for, if anywhere, and the folder of the workspace the command was run in.
+    pub(crate) skills: (Option<Globals>, Option<PathBuf>),
+    /// That folder's repository, by name.
+    pub(crate) workspace: Option<String>,
+    /// Opens a file in the viewer; none while a section is read, which nobody pressed.
+    pub(crate) open: Option<Box<dyn Fn(String) + Send>>,
+}
+
+impl Answers {
+    /// A test's: no window and no skill.
+    #[cfg(test)]
+    pub(crate) fn kept_in(data: PathBuf) -> Self {
+        let runners = agents::Models::default().listed();
+        Self { data, windows: Box::new(Vec::new), runners, skills: (None, None), workspace: None, open: None }
+    }
+
+    /// Answers each line of `pipe` until its other end closes. No program but bun has that end, as any has of the
+    /// control socket: bun gives what it starts its own stdio alone.
+    fn serve(&self, pipe: UnixStream) {
+        // Two commands at once keep in one file.
+        static KEEPS: Mutex<()> = Mutex::new(());
+        for line in BufReader::new(&pipe).lines().map_while(Result::ok) {
+            let answer = ask(&line).and_then(|ask| match ask {
+                Ask::Store(call) => {
+                    let _one = KEEPS.lock().unwrap_or_else(|held| held.into_inner());
+                    applets::answered(&self.data, call)
+                }
+                Ask::Windows => Ok(serde_json::json!((self.windows)()).to_string()),
+                Ask::Runners => Ok(serde_json::json!(self.runners).to_string()),
+                Ask::Workspace => {
+                    let named = self.workspace.as_ref().zip(self.skills.1.as_ref());
+                    let now = named.map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }));
+                    Ok(serde_json::json!(now).to_string())
+                }
+                Ask::Open(path) => match &self.open {
+                    Some(open) => {
+                        open(path);
+                        Ok("null".into())
+                    }
+                    None => Err(Refused::Unavailable),
+                },
+                Ask::Skills => {
+                    let (globals, dir) = &self.skills;
+                    let read =
+                        globals.as_ref().map(|globals| ottospace_routines::skills::read(globals, dir.as_deref()));
+                    Ok(serde_json::json!(skills::listed(read.unwrap_or_default())).to_string())
+                }
+            });
+            let answer = match answer {
+                Ok(value) => serde_json::json!({ "value": value }),
+                Err(refused) => serde_json::json!({ "code": refused.code() }),
+            };
+            if writeln!(&pipe, "{answer}").is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// What is run of a text: a command, or a section's rows.
+#[derive(Clone, Copy, PartialEq)]
+enum Of {
+    Command,
+    Rows,
+}
+
+/// Runs `text`, then its command `call` if one is named, with what it may ask, for the titles it registers. `Err`: why
+/// not, e.g. "line 3: x is not defined". `quits`: the app's, which ends it with all it started; none by hand, where
+/// ⌃C must reach it, and nothing is answered.
+pub(crate) fn run(
+    bun: &Path,
+    text: &str,
+    call: Option<(&str, Answers)>,
+    quits: Option<&AtomicBool>,
+) -> Result<Registered, String> {
+    match said(bun, text, call.map(|(title, answers)| (Of::Command, title, answers)), quits)? {
+        Said::Registered(all) => Ok(all),
+        _ => Err("it gave rows, not what it registers".into()),
+    }
+}
+
+/// Runs `text`, then `rows` of its section `title`.
+fn rows(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicBool) -> Result<Vec<Row>, String> {
+    match said(bun, text, Some((Of::Rows, title, answers)), Some(quits))? {
+        Said::Rows { rows } => Ok(rows),
+        _ => Err("it gave no rows".into()),
+    }
+}
+
+fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option<&AtomicBool>) -> Result<Said, String> {
+    let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
+    // Its end of the pipe comes as stdin and is moved to 3: what reads stdin still finds none. Not by `pre_exec`, which
+    // forks: that can crash with Chromium loaded.
+    let mut command = Command::new(if call.is_some() { Path::new("/bin/sh") } else { bun });
+    if call.is_some() {
+        command.args(["-c", "exec 3<&0 </dev/null && exec \"$@\"", "sh"]).arg(bun);
+    }
+    // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
+    let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
+    let reads = (of == Some(Of::Rows)).then_some("rows");
+    command.args(["--no-install", "host.ts"]).args(title).args(reads).current_dir(&dir.0).env("NO_COLOR", "1");
+    // Its full path, whatever the app was given: the run is in another folder.
+    command.envs(config::settings_dir().map(|home| ("OTTOSPACE_HOME", home)));
+    let timeout = if of == Some(Of::Command) { CALL_TIMEOUT } else { TIMEOUT };
+    command.stdin(match call {
+        Some((.., answers)) => {
+            let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
+            std::thread::spawn(move || answers.serve(ours));
+            Stdio::from(std::os::fd::OwnedFd::from(theirs))
+        }
+        None => Stdio::null(),
+    });
+    let said = match quits {
+        Some(quits) => child::run_group(command, timeout, MAX_SAID, &|| quits.load(Relaxed)),
+        None => child::run(command, timeout, MAX_SAID),
+    };
+    // `sh` became bun.
+    let said = said.map_err(|why| if title.is_some() { why.replacen("sh ", "bun ", 1) } else { why })?;
+    let answer = dir.0.join("said.json");
+    if std::fs::metadata(&answer).is_ok_and(|answer| answer.len() > MAX_ANSWER) {
+        return Err("what it gave is over 4 MB".into());
+    }
+    let answer = std::fs::read_to_string(answer).unwrap_or_default();
+    let Some(answer) = serde_json::from_str(&answer).ok().filter(|_| said.ok) else {
+        // It ended by itself (`process.exit`), or bun did not start it.
+        let why = said.err.lines().find(|line| !line.trim().is_empty()).unwrap_or("it ended before it was done");
+        return Err(why.trim().to_string());
+    };
+    let (error, line) = match answer {
+        Said::Error { error, line } => (error, line),
+        said => return Ok(said),
+    };
+    // e.g. "Cannot find module './x' from '/tmp/…/config.ts'": the file the user knows.
+    let error = error.replace(&format!("{}/", dir.0.display()), "");
+    Err(match line {
+        Some(line) => format!("line {line}: {error}"),
+        None => error,
+    })
+}
+
+/// `ottospace config check [file]`: what the file registers, or why it fails.
+pub(crate) fn command(args: &[String]) -> ! {
+    let said = match args {
+        [check, file @ ..] if check == "check" && file.len() < 2 => check_file(file.first()),
+        _ => Err("usage: ottospace config check [file]".into()),
+    };
+    match said {
+        Ok(said) => {
+            println!("{said}");
+            std::process::exit(0)
+        }
+        Err(why) => {
+            eprintln!("{why}");
+            std::process::exit(1)
+        }
+    }
+}
+
+fn check_file(file: Option<&String>) -> Result<String, String> {
+    let file = match file {
+        Some(file) => PathBuf::from(file),
+        None => config::settings_dir().ok_or("no Taloplex folder in this run")?.join(FILE),
+    };
+    let text = std::fs::read_to_string(&file).map_err(|err| format!("{}: {err}", file.display()))?;
+    let all = run(&bun()?, &text, None, None).map_err(|why| format!("{}: {why}", file.display()))?;
+    let taken = taken(&all.commands);
+    let row = |Own { title, key }: &Own| {
+        let Some(key) = key else { return format!("\n  {title}") };
+        match taken.iter().find(|(taken, _)| taken == key) {
+            Some((_, why)) => format!("\n  {title}: no key, as {why}"),
+            None => format!("\n  {title}: {key}"),
+        }
+    };
+    let rows: String = all.commands.iter().map(row).collect();
+    let sections: String = all.sections.iter().map(|own| format!("\n  {} (a section)", own.title)).collect();
+    Ok(format!("{}: {}{rows}{sections}", file.display(), counted(&all)))
+}
+
+impl Workspace {
+    /// The file and the text turned on to the core when either changed, and what a run said.
+    pub(crate) fn sync_config_ts(&mut self, window: &Window, cx: &mut Context<Self>) {
+        for (step, saved) in self.config_ts.ran.1.try_iter().collect::<Vec<_>>() {
+            self.config_ts.saved = saved;
+            // Skills is one of its sections: a Mac too busy as Taloplex starts must not leave it out until the next start.
+            if let Step::BuiltIn { said } = &step {
+                self.config_ts.built_in_due = said.is_err().then(|| crate::now_ms() + READ_EVERY_MS);
+                // Told once: a card closed stays closed, and one that worked since takes it away.
+                if std::mem::replace(&mut self.config_ts.built_in_failed, said.is_err()) && said.is_err() {
+                    continue;
+                }
+                self.config_ts.failed.retain(|(of, _)| of.as_deref() != Some("config.builtins.ts"));
+            }
+            self.dispatch(Action::ConfigTs(step), Origin::System, window, cx);
+            cx.notify();
+        }
+        self.bind_config_ts(cx);
+        let Some(home) = config::settings_dir() else { return };
+        // Not in a test run with the app's bun: one of these sets the Mac's Dock.
+        let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
+        if stands_in && self.config_ts.built_in_due.take_if(|due| crate::now_ms() >= *due).is_some() {
+            self.run_config_ts(home.clone(), For::BuiltIns);
+        }
+        // The flag is of the user's own file.
+        if !self.model.features.on(Feature::ConfigTs) {
+            return;
+        }
+        self.config_ts_hosted();
+        let now = (file_stamp(&home), config::stamp(&on_dir(&home).join(FILE)));
+        // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
+        let held = std::mem::replace(&mut self.config_ts.looked, now) == now;
+        if held && self.config_ts.read != Some(now) {
+            let last = self.config_ts.file_read.replace(now.0);
+            let saved = last.is_some_and(|last| last != now.0);
+            self.config_ts.read = Some(now);
+            put_types(&home);
+            let of = |dir: &Path| text(dir).map(|text| hash(&text));
+            let (file, on) = (of(&home), of(&on_dir(&home)));
+            let reloads = on_dir(&home).join(RELOAD).is_file();
+            // There, but no text to run (too large, not UTF-8): a save that fails, not a file that went.
+            let file = file.or_else(|| (reloads && home.join(FILE).exists()).then(|| "unread".into()));
+            // The file is back as the text on: a save that failed is over.
+            if file == on && self.model.config_ts_status() == Status::On {
+                self.config_ts.failed.retain(|(of, _)| of.is_some());
+            }
+            self.dispatch(Action::ConfigTs(Step::Read { file, on, reloads, saved }), Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Binds the commands' keys as they are now, after Taloplex's own: GPUI takes no single binding back.
+    fn bind_config_ts(&mut self, cx: &mut Context<Self>) {
+        let keys = self.model.config_ts_keys();
+        if self.config_ts.keys != keys {
+            cx.clear_key_bindings();
+            cx.bind_keys(crate::keymap());
+            cx.bind_keys(
+                keys.iter()
+                    .cloned()
+                    .map(|(key, title, built_in)| KeyBinding::new(&key, OwnCommand { title, built_in }, None)),
+            );
+            self.config_ts.keys = keys;
+        }
+    }
+
+    /// Says which windows are in a pane: they are not the desktop's.
+    fn config_ts_hosted(&self) {
+        let hosted = self.hosted.values().map(|hosted| hosted.window_id).collect();
+        *self.config_ts.hosted.lock().unwrap_or_else(|held| held.into_inner()) = hosted;
+    }
+
+    pub(crate) fn config_ts_effect(&mut self, effect: &Effect) {
+        let Some(home) = config::settings_dir() else { return };
+        let done = match effect {
+            Effect::ConfigTsOn { hash, reloads } => turn_on(&home, hash, *reloads),
+            Effect::ConfigTsOff => {
+                self.config_ts.failed.retain(|(of, _)| of.is_some());
+                turn_off(&home)
+            }
+            Effect::ConfigTsReloaded { before } => {
+                self.config_ts.failed.retain(|(of, _)| of.is_some());
+                // The text on until now, unless the card's Undo already goes further back.
+                if self.config_ts.before.as_ref().map(|(of, _)| of) != before.as_ref() {
+                    let on = before.clone().and_then(|of| Some((of.clone(), text_of(&on_dir(&home), &of)?)));
+                    self.config_ts.before = on;
+                }
+                keep(&home, &self.config_ts.saved)
+            }
+            Effect::ConfigTsUndo => {
+                // None: a second click, before the file was read again.
+                let Some((_, before)) = &self.config_ts.before else { return };
+                let done = undo(&home, before);
+                if done.is_ok() {
+                    self.config_ts.before = None;
+                    let text = "Undone. What you undid is in ~/.ottospace/config-on/undone.ts".to_string();
+                    self.told = Some((text, std::time::Instant::now()));
+                }
+                done
+            }
+            Effect::ConfigTsTry { hash } => return self.run_config_ts(home, For::Saved(hash.clone())),
+            Effect::ConfigTsRun { hash } => return self.run_config_ts(home, For::On(hash.clone())),
+            Effect::ConfigTsCall { hash, title } => {
+                return self.run_config_ts(home, For::Call(hash.clone(), title.clone()));
+            }
+            Effect::ConfigTsRows { hash, title, ask } => {
+                return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask));
+            }
+            Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
+            Effect::ConfigTsKeyTaken { text } => return self.key_notice = Some(text.clone()),
+            _ => return,
+        };
+        // Told again at the next look, whichever way it went.
+        self.config_ts.read = None;
+        if let Err(why) = done {
+            self.error = Some(why);
+        }
+    }
+
+    /// Runs a text for `what`, off the main thread, if it still is that of its hash. A failure it said before is over.
+    fn run_config_ts(&mut self, home: PathBuf, what: For) {
+        let title = if let For::Call(_, title) = &what { Some(title.clone()) } else { None };
+        // A section's failure is said in its list, not on a card; one of ours is no news of the user's file.
+        let other = matches!(what, For::Rows(..) | For::BuiltIns);
+        self.config_ts.failed.retain(|(of, _)| other || *of != title);
+        let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
+        self.config_ts_hosted();
+        // Ours keep apart from the user's.
+        let ours = matches!(what, For::BuiltIns | For::Call(None, _) | For::Rows(None, ..));
+        let data = home.join(if ours { "config-builtins-data" } else { "config-data" });
+        let folder = self.model.workspace_folder();
+        let workspace = folder
+            .map(|dir| self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir)));
+        let open = title.clone().map(|title| {
+            let tx = tx.clone();
+            Box::new(move |path| {
+                let _ = tx.send((Step::Open { title: title.clone(), path }, String::new()));
+                ottospace_mac::wake::post();
+            }) as Box<dyn Fn(String) + Send>
+        });
+        let answers = Answers {
+            data,
+            open,
+            workspace,
+            windows: self.windows_lister(),
+            runners: self.model.models().listed(),
+            skills: (config::skills_globals(), folder.map(PathBuf::from)),
+        };
+        self.config_ts.runs.retain(|run| !run.is_finished());
+        self.config_ts.runs.push(std::thread::spawn(move || {
+            // Saved over before it was read: the next look runs that one.
+            if let For::Saved(asked) = &what
+                && text(&home).is_some_and(|now| hash(&now) != *asked)
+            {
+                return;
+            }
+            let kept = match &what {
+                For::On(asked) | For::Call(Some(asked), _) | For::Rows(Some(asked), ..) => {
+                    text_of(&on_dir(&home), asked)
+                }
+                For::Saved(asked) => text_of(&home, asked),
+                For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) => Some(BUILT_INS.into()),
+            };
+            let saves = matches!(what, For::Saved(_));
+            let gone = if saves { "it is not a text file of 1 MB or less" } else { "its text is gone" };
+            let kept = kept.ok_or_else(|| gone.to_string());
+            let text = kept.clone().ok().filter(|_| saves).unwrap_or_default();
+            if let For::Rows(_, title, ask) = what {
+                let said = kept.and_then(|text| rows(&bun()?, &text, &title, answers, &quits));
+                let _ = tx.send((Step::SectionRows { ask, now: crate::now_ms(), said }, String::new()));
+                return ottospace_mac::wake::post();
+            }
+            let call = title.as_deref().map(|title| (title, answers));
+            let said = kept.and_then(|text| run(&bun()?, &text, call, Some(&quits)));
+            let taken = || said.as_ref().map(|all| taken(&all.commands)).unwrap_or_default();
+            let step = match what {
+                For::Call(_, title) => Step::Called { title, said: said.map(drop) },
+                For::On(hash) => Step::Ran { hash, taken: taken(), said },
+                For::Saved(hash) => Step::Tried { hash, taken: taken(), said },
+                For::BuiltIns => Step::BuiltIn { said },
+                For::Rows(..) => return,
+            };
+            let _ = tx.send((step, text));
+            ottospace_mac::wake::post();
+        }));
+    }
+
+    /// The state's `config_ts`: no title, no error, as both are the user's words.
+    pub(crate) fn config_ts_json(&self) -> serde_json::Value {
+        let commands = self.model.config_ts_commands().len();
+        let (reloads, current) = self.model.config_ts_reloads();
+        // Saved since it was read: not known yet.
+        let stamp = config::settings_dir().and_then(|home| file_stamp(&home));
+        let current = current && self.config_ts.file_read == Some(stamp);
+        let status = self.model.config_ts_status();
+        serde_json::json!({ "status": status, "commands": commands, "reloads": reloads, "current": current,
+            "sections": self.own_sections_json() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ottospace_core::model::own_sections::Tone;
+
+    use super::*;
+    use crate::scratch::Scratch;
+
+    #[test]
+    fn only_the_text_asked_about_is_kept_and_off_forgets_it() {
+        let home = Scratch::dir(&format!("ottospace-config-ts-{}", std::process::id()));
+        std::fs::write(home.join(FILE), "one").unwrap();
+        assert!(turn_on(&home, &hash("other"), true).is_err());
+        assert_eq!(text(&on_dir(&home)), None);
+        let reloads = || on_dir(&home).join(RELOAD).is_file();
+        assert_eq!((turn_on(&home, &hash("one"), true), reloads()), (Ok(()), true));
+        assert_eq!((turn_on(&home, &hash("one"), false), reloads()), (Ok(()), false));
+        assert_eq!((turn_on(&home, &hash("one"), true), reloads()), (Ok(()), true));
+        std::fs::write(home.join(FILE), "two").unwrap();
+        assert_eq!(text(&on_dir(&home)).as_deref(), Some("one"), "not the file as it is now");
+        assert_eq!((turn_off(&home), turn_off(&home)), (Ok(()), Ok(())));
+        assert_eq!((text(&on_dir(&home)), reloads()), (None, false));
+    }
+
+    #[test]
+    fn an_undo_puts_the_text_back_through_a_link_and_keeps_what_it_took_back() {
+        let home = Scratch::dir(&format!("ottospace-config-ts-undo-{}", std::process::id()));
+        std::fs::create_dir(home.join("dotfiles")).unwrap();
+        let real = home.join("dotfiles/mine.ts");
+        std::fs::write(&real, "one").unwrap();
+        std::os::unix::fs::symlink(&real, home.join(FILE)).unwrap();
+        turn_on(&home, &hash("one"), true).unwrap();
+        std::fs::write(&real, "two").unwrap();
+        assert_eq!((keep(&home, "two"), text(&on_dir(&home)).as_deref()), (Ok(()), Some("two")));
+        assert_eq!(undo(&home, "one"), Ok(()));
+        assert!(std::fs::symlink_metadata(home.join(FILE)).unwrap().is_symlink());
+        let kept = std::fs::read_to_string(on_dir(&home).join(UNDONE)).unwrap();
+        assert_eq!((std::fs::read_to_string(&real).unwrap(), kept), ("one".into(), "two".into()));
+        assert_eq!(text(&on_dir(&home)).as_deref(), Some("one"));
+        // A link to nowhere is the user's to mend: nothing is written.
+        std::fs::remove_file(&real).unwrap();
+        assert!(undo(&home, "zero").is_err() && !real.exists());
+        assert_eq!(text(&on_dir(&home)).as_deref(), Some("one"));
+    }
+
+    /// Whose a key is, by name; none of a command that comes with Taloplex is taken.
+    #[test]
+    fn a_key_of_taloplexs_or_macos_own_is_known() {
+        let own = |key: &str| Own { title: "A".into(), key: Some(key.into()) };
+        let why = |key: &str| taken(&[own(key)]).pop().map(|(_, why)| why);
+        assert_eq!(why("cmd-ctrl-f").as_deref(), Some("⌘⌃F is Taloplex's Fill the Whole Display"));
+        assert_eq!(why("cmd-ctrl-b").as_deref(), Some("⌘⌃B is Taloplex's bug report"));
+        assert_eq!(why("cmd-ctrl-d").as_deref(), Some("⌘⌃D is macOS's Look Up"));
+        assert_eq!((why("cmd-ctrl-y"), why("cmd-ctrl-shift-f")), (None, None));
+        for key in ('a'..='z').filter_map(|letter| why(&format!("cmd-ctrl-{letter}"))) {
+            assert!(!key.ends_with(" own"), "{key} has no name");
+        }
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let built_in = run(&bun, BUILT_INS, None, None).unwrap().commands;
+        assert!(built_in.iter().any(|own| own.key.is_some()) && taken(&built_in).is_empty(), "{built_in:?}");
+    }
+
+    /// Stand-ins for bun: no answer of the host's, one of a run that failed, and one that leaves a child behind.
+    #[test]
+    fn only_the_hosts_answer_counts_and_what_a_run_started_ends_with_it() {
+        let dir = Scratch::dir(&format!("ottospace-config-ts-bun-{}", std::process::id()));
+        let says = |script: &str, quits: bool| {
+            let bun = dir.join("bun");
+            std::fs::write(&bun, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            run(&bun, "", None, Some(&AtomicBool::new(quits))).map(|all| all.commands)
+        };
+        assert!(says("echo '{}' > said.json", false).is_err());
+        assert!(says("echo '{\"commands\":[{\"title\":\"A\"}]}' > said.json; exit 1", false).is_err());
+        let gone = |file: &str| {
+            let pid: i32 = std::fs::read_to_string(dir.join(file)).unwrap().trim().parse().unwrap();
+            // SAFETY: signal 0 only asks whether the process is there.
+            (0..200).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                unsafe { libc::kill(pid, 0) != 0 }
+            })
+        };
+        let child = format!(
+            "sleep 60 & echo $! > {}/left; echo '{{\"commands\":[{{\"title\":\"A\"}}]}}' > said.json",
+            dir.display()
+        );
+        assert_eq!(says(&child, false), Ok(vec![Own { title: "A".into(), key: None }]));
+        assert!(gone("left"));
+        // ottospace quits: at once, not at the time limit.
+        let began = std::time::Instant::now();
+        assert!(says("sleep 60", true).is_err() && began.elapsed() < TIMEOUT);
+    }
+
+    /// With the bun of this machine; nothing where there is none.
+    #[test]
+    fn bun_says_what_a_file_registers_or_the_line_it_fails_at() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let import = "import { command } from \"taloplex\";\n";
+        let own = |title: &str, key: Option<&str>| Own { title: title.into(), key: key.map(Into::into) };
+        let said = |text: &str| run(&bun, text, None, None).map(|all| all.commands);
+        let two = "console.log('{}');\ncommand(\"Toggle Dock\", async () => {});\ncommand(\"Two\", () => {});";
+        assert_eq!(said(&format!("{import}{two}")), Ok(vec![own("Toggle Dock", None), own("Two", None)]));
+        let twice = format!("{import}command(\"A\", () => {{}});\ncommand(\"A\", () => {{}});");
+        assert_eq!(said(&twice), Err("line 3: command \"A\" is there twice".into()));
+        let keyed = |keys: [&str; 2]| {
+            let [a, b] = keys.map(|key| format!("() => {{}}, {{ key: \"{key}\" }}"));
+            said(&format!("{import}command(\"A\", {a});\ncommand(\"B\", {b});"))
+        };
+        let both = Ok(vec![own("A", Some("cmd-ctrl-y")), own("B", Some("cmd-ctrl-shift-y"))]);
+        assert_eq!(keyed(["ctrl-cmd-y", "shift-cmd-ctrl-y"]), both);
+        assert_eq!(
+            keyed(["cmd-ctrl-y", "ctrl-cmd-y"]),
+            Err("line 3: command \"B\": cmd-ctrl-y is the key of \"A\"".into())
+        );
+        assert!(
+            keyed(["cmd-y", "cmd-ctrl-y"]).is_err_and(|why| why.starts_with("line 2: command \"A\": its key is not"))
+        );
+        let odd = said(&format!("{import}command(\"A\", () => {{}}, {{ key: [\"cmd-ctrl-y\"] }});"));
+        assert!(odd.is_err_and(|why| why.starts_with("line 2: ")), "no text");
+        assert!(said("const a = ;").is_err_and(|why| why.starts_with("line 1: ")));
+        // The rest is each bun's own words; the folder it ran in is never among them.
+        let missing = said("import x from \"./x\";\nx();").unwrap_err();
+        assert!(
+            missing.starts_with("Cannot find module './x' ") && !missing.contains("ottospace-config-"),
+            "{missing}"
+        );
+        assert!(said("import x from \"left-pad\";\nx();").is_err_and(|why| why.contains("left-pad")));
+        assert_eq!(said("process.exit(0)"), Err("it ended before it was done".into()));
+        // A command: run alone, from the home folder, its failure at the line that asked.
+        let dir = Scratch::dir(&format!("ottospace-config-ts-call-{}", std::process::id()));
+        let file = dir.join("ran").display().to_string();
+        let calls = format!(
+            "import {{ command, shell }} from \"taloplex\";
+command(\"Write\", async () => {{
+  const {{ out, code }} = await shell.cmd(\"pwd; exit 3\", {{ ok: [3] }});
+  await shell.cmd(`printf '%s' '${{out.trim()}} ${{code}}' > '{file}'`);
+}});
+command(\"Fail\", async () => {{ await shell.cmd(\"echo no >&2; exit 2\"); }});
+command(\"Slow\", async () => {{ await shell.cmd(\"sleep 30\", {{ timeout: 0.2 }}); }});
+command(\"Loud\", () => {{ for (let i = 0; i < 40; i++) console.log(\"x\".repeat(100000)); }});
+command(\"Left\", () => shell.cmd(\"kill -9 $$\"));
+command(\"Alone\", () => {{ shell.cmd(\"exit 4\"); }});
+command(\"Codes\", async () => {{
+  const code = (line) => shell.cmd(line).catch((failure) => failure.code);
+  const late = await shell.cmd(\"sleep 30\", {{ timeout: 0.2 }}).catch((failure) => failure);
+  await new Promise((next) => setTimeout(next, 200));
+  throw new Error([await code(\"exit 2\"), await code(\"kill -9 $$\"), await code(\"echo \\0\"), late.code].join());
+}});"
+        );
+        let call = |title: &str| {
+            let answers = Answers::kept_in(dir.join("data"));
+            run(&bun, &calls, Some((title, answers)), Some(&AtomicBool::new(false))).map(drop)
+        };
+        assert_eq!((said(&calls).map(|all| all.len()), std::fs::exists(&file).unwrap()), (Ok(7), false));
+        assert_eq!(call("Write"), Ok(()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{} 3", config::user_home()));
+        assert_eq!(call("Loud"), Ok(()), "more than is read");
+        assert_eq!(call("Alone"), Err("line 10: `exit 4` ended with 4".into()), "nothing awaits it");
+        assert_eq!(call("Fail"), Err("line 6: `echo no >&2; exit 2` ended with 2: no".into()));
+        assert_eq!(call("Slow"), Err("line 7: `sleep 30` took longer than 0.2 seconds".into()));
+        assert_eq!(call("Codes"), Err("line 15: failed,failed,failed,timeout".into()));
+        // `() => shell.cmd(…)` is a tail call: no line is known.
+        assert!(call("Left").is_err_and(|why| why.starts_with("`kill -9 $$` did not run")));
+        assert_eq!(call("Other"), Err("config.ts did not register it this time".into()));
+    }
+
+    /// A section's rows as its file gives them, or what is wrong with them. With the bun of this machine.
+    #[test]
+    fn a_section_gives_rows_or_says_what_is_wrong() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-rows-{}", std::process::id()));
+        let file = |rows: &str| {
+            format!(
+                "import {{ open, section, skills, workspace }} from \"taloplex\";\nsection(\"Mine\", {{ icon: \"book\", rows: async () => {rows} }});"
+            )
+        };
+        let read = |text: &str, title: &str| {
+            let mut answers = Answers::kept_in(dir.join("data"));
+            (answers.workspace, answers.skills.1) = (Some("flow".into()), Some("/code/flow".into()));
+            rows(&bun, text, title, answers, &AtomicBool::new(false))
+        };
+        let all = run(&bun, &file("[]"), None, None).unwrap();
+        assert_eq!((all.commands.len(), all.sections.len()), (0, 1), "the check runs no rows");
+        assert_eq!(read(&file("[]"), "Other"), Err("config.ts did not register it this time".into()));
+        let good = "[{ title: (await workspace.current()).name, rows: (await skills.list()).concat({ title: \"a\", open: \"/a.md\", tone: \"dim\" }) }]";
+        let said = read(&file(good), "Mine").unwrap();
+        let under = said[0].rows.clone().unwrap();
+        assert_eq!((said[0].title.as_str(), under[0].open.as_deref()), ("flow", Some("/a.md")));
+        let cut = read(&file("[{ title: \"a🎉\".slice(0, 2), hover: \"🎉\".slice(1) }]"), "Mine").unwrap();
+        assert_eq!(cut[0].title, "a\u{fffd}", "half an emoji fails nothing");
+        let why = |rows: &str| read(&file(rows), "Mine").unwrap_err();
+        assert!(why("3").ends_with("rows: they are not a list"));
+        assert!(why("[{ title: \"a\", open: \"a.md\" }]").ends_with("row \"a\": its open is not a full path"));
+        assert!(
+            why("[{ title: \"a\", rows: [{ title: \"b\", rows: [{ title: \"c\", rows: [{ title: \"d\", rows: [] }] }] }] }]")
+                .contains("more than three deep")
+        );
+        assert!(why("Array.from({ length: 2001 }, () => ({ title: \"a\" }))").contains("more than 2,000"));
+        assert!(why("{ await open.file(\"/a.md\"); }").ends_with("open.file: unavailable"), "nobody pressed it");
+        let wrong = run(&bun, &file("[]").replace("book", "nope"), None, None).unwrap_err();
+        assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
+    }
+
+    /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own: links, copies alike and not, one unread.
+    #[test]
+    fn the_built_in_skills_are_by_scope_then_by_who_loads_them_one_row_a_name() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-skills-{}", std::process::id()));
+        let (user, app) = (dir.join("user"), dir.join("app"));
+        let skill = |folder: PathBuf, text: &str| {
+            std::fs::create_dir_all(&folder).unwrap();
+            let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+            std::fs::write(folder.join("SKILL.md"), format!("---\nname: {name}\ndescription: {text}\n---\n")).unwrap();
+        };
+        skill(app.join(".claude/skills/ship"), "Ships.");
+        // One folder, linked; two copies alike; two that are not; Codex's alone, though in both its folders.
+        skill(user.join(".agents/skills/tidy"), "Tidies.");
+        std::fs::create_dir_all(user.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink(user.join(".agents/skills/tidy"), user.join(".claude/skills/tidy")).unwrap();
+        for (at, text) in [(".agents", "Same."), (".claude", "Same.")] {
+            skill(user.join(at).join("skills/alike"), text);
+        }
+        for (at, text) in [(".codex", "Old."), (".claude", "New.")] {
+            skill(user.join(at).join("skills/voice"), text);
+        }
+        for at in [".agents", ".codex"] {
+            skill(user.join(at).join("skills/tour"), "Tours.");
+        }
+        // One that does not read, and a copy of `half` that does not.
+        skill(user.join(".claude/skills/half"), "Reads.");
+        for name in ["broken", "half"] {
+            let folder = user.join(".codex/skills").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("SKILL.md"), [0xff]).unwrap();
+        }
+        skill(user.join(".codex/skills/Zed"), "Last.");
+        let read = |here: Option<PathBuf>| {
+            let mut answers = Answers::kept_in(dir.join("data"));
+            answers.workspace = here.as_ref().map(|_| "app".into());
+            answers.skills = (Some(Globals::of_home(&user)), here);
+            rows(&bun, BUILT_INS, "Skills", answers, &AtomicBool::new(false)).unwrap()
+        };
+        let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
+        let all = read(Some(app.clone()));
+        assert_eq!((titles(&all), titles(&read(None))), (vec!["app".into(), "Global".into()], vec!["Global".into()]));
+        let under = |row: &Row| row.rows.clone().unwrap_or_default();
+        assert_eq!(
+            (titles(&under(&all[0])), titles(&under(&under(&all[0])[0]))),
+            (vec!["Claude Code only".into()], vec!["ship".into()])
+        );
+        let global = under(&all[1]);
+        assert_eq!(titles(&global), ["Common", "Codex only"], "none for a runner with none of its own");
+        let common = under(&global[0]);
+        assert_eq!(titles(&common), ["alike", "half", "tidy", "voice"]);
+        let hover = |row: &Row| row.hover.clone().unwrap_or_default();
+        assert!(common.iter().all(|row| row.runners.len() == 2), "{common:?}");
+        let (alike, half, tidy, voice) = (&common[0], &common[1], &common[2], &common[3]);
+        assert_eq!((half.tone, half.detail.as_deref()), (Some(Tone::Error), Some("can't read")), "said while folded");
+        assert!(half.rows.is_some() && hover(half).contains("Can't read: "), "{half:?}");
+        assert!(tidy.tone.is_none(), "a link is not dim");
+        assert!(alike.rows.is_none() && hover(alike).matches("SKILL.md").count() == 2, "{alike:?}");
+        assert!(tidy.open.as_ref().is_some_and(|file| file.ends_with(".agents/skills/tidy/SKILL.md")), "{tidy:?}");
+        assert!(
+            hover(tidy).starts_with("Tidies.\n")
+                && hover(tidy).contains("\nLinked into ")
+                && hover(tidy).ends_with("/user/.claude/skills"),
+            "{tidy:?}"
+        );
+        assert_eq!((voice.detail.as_deref(), voice.folded, voice.open.is_none()), (Some("differs"), true, true));
+        let copies = under(voice);
+        let of: Vec<_> = copies.iter().map(|copy| (copy.runners.join(" "), hover(copy).starts_with("New."))).collect();
+        assert_eq!(of, [("claude".to_string(), true), ("codex".into(), false)]);
+        assert!(copies.iter().all(|copy| copy.open.is_some()));
+        let codex = under(&global[1]);
+        assert_eq!(titles(&codex), ["broken", "tour", "Zed"], "case ignored");
+        assert_eq!((codex[0].tone, codex[0].detail.as_deref()), (Some(Tone::Error), Some("can't read")));
+        assert!(hover(&codex[0]).contains("Can't read: "), "{:?}", codex[0]);
+    }
+
+    /// With the bun of this machine; nothing where there is none.
+    #[test]
+    fn a_command_keeps_json_and_sees_the_windows_only_as_it_runs() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-asks-{}", std::process::id()));
+        let call = |text: &str| {
+            let zoom = Listed {
+                id: 7,
+                identifier: Some("zm.main".into()),
+                app: "us.zoom.xos".into(),
+                title: "Weekly\n🎡".into(),
+                frame: ottospace_core::ax::Frame::new(0., 25., 800., 600.),
+                front: true,
+            };
+            let mut answers = Answers::kept_in(dir.join("data"));
+            answers.windows = Box::new(move || vec![zoom.clone()]);
+            answers.skills = (Some(Globals::of_home(&dir.join("home"))), Some(dir.join("app")));
+            let text = format!(
+                "import {{ command, runners, skills, store, windows }} from \"taloplex\";
+const is = (a, b) => {{ if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(JSON.stringify(a)); }};
+const code = (ask) => ask.then(() => \"went\", (failure) => failure.code);
+command(\"A\", async () => {{
+{text}
+}});"
+            );
+            run(&bun, &text, Some(("A", answers)), Some(&AtomicBool::new(false))).map(drop)
+        };
+        let window = r#"[{ id: 7, identifier: "zm.main", app: "us.zoom.xos", title: "Weekly\n🎡", frame: { x: 0, y: 25, w: 800, h: 600 }, front: true }]"#;
+        assert_eq!(call(&format!("is(await windows.list(), {window});")), Ok(()));
+        // Not awaited: still kept, then read by another run.
+        assert_eq!(
+            call("is(await store.get(\"seen\"), null); store.set(\"seen\", JSON.parse('{\"__proto__\":[1,\"界\"]}'));"),
+            Ok(())
+        );
+        assert_eq!(call("is(await store.get(\"seen\"), JSON.parse('{\"__proto__\":[1,\"界\"]}'));"), Ok(()));
+        assert_eq!(call("await store.set(\"seen\", undefined); is(await store.get(\"seen\"), null);"), Ok(()));
+        let long = "const long = \"x\".repeat(900000); await store.set(\"a\", long);
+is((await Promise.all([store.get(\"a\"), store.set(\"b\", long), store.get(\"b\")])).map((said) => said?.length), [900000, null, 900000]);";
+        assert_eq!(call(long), Ok(()), "long lines both ways at once");
+        let codes = "const own = {}; own.own = own;
+is(await Promise.all([store.set(\"own\", own), store.get(\"\"), store.get(\"🎡\"[0]), store.set(\"é\".repeat(101), 1), store.set(\"big\", \"x\".repeat(3 << 20))].map(code)), [\"bad_input\", \"bad_input\", \"bad_input\", \"bad_input\", \"too_big\"]);";
+        assert_eq!(call(codes), Ok(()));
+        assert_eq!(call("await store.get(\"\");"), Err("line 5: store.get: bad_input".into()));
+        // The skills of the workspace, then of the home, with who loads each; and the runners.
+        for (at, name) in [("app/.codex/skills/mine", "mine"), ("home/.claude/skills/tidy", "tidy")] {
+            std::fs::create_dir_all(dir.join(at)).unwrap();
+            std::fs::write(dir.join(at).join("SKILL.md"), format!("---\nname: {name}\ndescription: Does it\n---\n"))
+                .unwrap();
+        }
+        let skills = "is((await skills.list()).map((s) => [s.name, s.description, s.folder, s.scope, s.runners, s.file.endsWith(\"/SKILL.md\"), s.source, s.error]), \
+[[\"mine\", \"Does it\", \"codex\", \"workspace\", [\"codex\"], true, null, null], [\"tidy\", \"Does it\", \"claude\", \"global\", [\"claude\"], true, null, null]]);";
+        assert_eq!(call(skills), Ok(()));
+        let runners = "const all = await runners.list(); is(all.map((r) => [r.name, r.title]), [[\"claude\", \"Claude Code\"], [\"codex\", \"Codex\"]]); \
+if (!all.every((r) => r.models.length && r.models[0].efforts.includes(\"high\"))) throw new Error(JSON.stringify(all));";
+        assert_eq!(call(runners), Ok(()));
+        // What reads stdin finds none, and what a command starts cannot ask.
+        let child = "is(await Bun.$`/bin/cat`.text(), \"\");
+is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().text(), \"\"); is(await windows.list().then((all) => all.length), 1);";
+        assert_eq!(call(child), Ok(()));
+        // The file's top level asks nothing, in a run of a command or, by a start or `ottospace config check`, of none.
+        let early = "}); let early; try { await windows.list(); } catch (failure) { early = failure.code; }\ncommand(\"B\", () => {\n";
+        assert_eq!(call(&format!("is(early, \"unavailable\"); {early}")), Ok(()));
+        let top = "import { windows } from \"taloplex\";\nawait windows.list();";
+        assert_eq!(
+            run(&bun, top, None, None),
+            Err("line 2: windows.list: only in a command or a section's rows, as they run".into())
+        );
+    }
+}

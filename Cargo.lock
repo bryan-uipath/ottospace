@@ -1567,9 +1567,9 @@ dependencies = [
 
 [[package]]
 name = "croner"
-version = "5.1.0"
+version = "5.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ce2669da8c43cfc155b0dd009b7e179e9b38ced20406300f5fe109e7f62d0c1"
+checksum = "2a43a7a5e466026996d96573b8cdec6a2f634375d36c05353a78489409dd3d0f"
 dependencies = [
  "chrono",
  "jiff",
@@ -3720,9 +3720,9 @@ checksum = "a5314d1d545fce0307c770d791adf20d997e0b63b64e1ffeed8a920e290eabe4"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libfuzzer-sys"
@@ -4669,6 +4669,7 @@ dependencies = [
  "ottospace-agents",
  "ottospace-core",
  "ottospace-link",
+ "ottospace-lsp",
  "ottospace-mac",
  "ottospace-moves",
  "ottospace-remote",
@@ -4744,6 +4745,14 @@ dependencies = [
  "serde",
  "serde_json",
  "snow",
+]
+
+[[package]]
+name = "ottospace-lsp"
+version = "0.1.0"
+dependencies = [
+ "ottospace-agents",
+ "serde_json",
 ]
 
 [[package]]
@@ -5223,9 +5232,9 @@ dependencies = [
 
 [[package]]
 name = "psl"
-version = "2.1.281"
+version = "2.1.283"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5bcf1e3d8eb325ab08fe8d234ee08fd869b5bee493cc7b8dee8b23554d7fa5db"
+checksum = "2340eed5346825622847452b39d0ed75c708776208659031cae68884585eabff"
 dependencies = [
  "psl-types",
 ]

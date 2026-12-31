@@ -3,7 +3,7 @@
 
 use super::worktrees::Making;
 use super::{Effect, Model, PaneId, Subject};
-use crate::bug::{self, Report};
+use crate::bug::{self, Beside, Report};
 use crate::tasks::{State, TaskId};
 
 impl Model {
@@ -19,7 +19,7 @@ impl Model {
         word: String,
         size: [f64; 2],
         (controls, panes): (Vec<(String, [f64; 4])>, Vec<(PaneId, [f64; 4])>),
-        picture: bool,
+        (picture, beside): (bool, Option<([f64; 2], Vec<(String, [f64; 4])>)>),
         (motion, at): (Vec<crate::motion::Moment>, u64),
         effects: &mut Vec<Effect>,
     ) {
@@ -33,6 +33,8 @@ impl Model {
         let panes = panes.into_iter().filter_map(|(id, rect)| Some((id, kind(id)?, rect))).collect();
         let mut report = Report::new(word, size, controls, panes);
         (report.picture, report.motion) = (picture, motion);
+        // Its picture is taken with the main window's: both or none.
+        report.beside = beside.filter(|_| picture).map(|(size, controls)| Beside::new(size, controls));
         report.notices = crate::bug::notices(&self.notice_log, at);
         self.bug = Some(report);
     }
@@ -173,6 +175,7 @@ mod tests {
             controls,
             panes: vec![(1, [300.0, 40.0, 350.0, 400.0])],
             picture: true,
+            beside: None,
             motion: vec![],
             at: 0,
         }
@@ -223,7 +226,14 @@ mod tests {
     fn only_the_user_starts_marks_and_sends_a_report() {
         let mut m = model();
         for origin in [Origin::Socket, Origin::System] {
-            for action in [start(), Action::BugWhole, Action::BugCancel, send(), Action::BugApps { on: Some(true) }] {
+            for action in [
+                start(),
+                Action::BugWhole,
+                Action::BugCancel,
+                send(),
+                Action::BugApps { on: Some(true) },
+                Action::BugShow { beside: true },
+            ] {
                 assert_eq!(m.refusal(&action, origin), Some(bug::USERS_ALONE), "{origin:?} {action:?}");
             }
         }
@@ -422,6 +432,7 @@ mod tests {
             controls: vec![],
             panes,
             picture: false,
+            beside: None,
             motion: vec![],
             at: 0,
         });

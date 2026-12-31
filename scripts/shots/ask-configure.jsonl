@@ -1,0 +1,40 @@
+# Ask changes ottospace itself (the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a
+# question about a setting answered (`answer`), the setting held for ↵ (`held`), then saved (`saved`), and a
+# command run at once (`command`); a running app misheard (`brought`); a setting left unanswered (`left`, then
+# `dropped`), and one left from another app as the user comes back (`back`).
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"ask_bar","text":"do I have a setting to hide the dock?"}
+{"until":"ask_bar.waiting","is":false}
+{"settle":900}
+{"shot":"answer"}
+{"cmd":"ask_bar","text":"hide the dock"}
+{"until":"ask_bar.keys.send","is":true}
+{"settle":600}
+{"shot":"held"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"ask_bar.proposal","is":null}
+{"settle":900}
+{"shot":"saved"}
+{"cmd":"ask_bar","text":"another terminal next to this one"}
+{"until":"ask_bar.said","is":"Split the pane right"}
+{"settle":900}
+{"shot":"command"}
+{"cmd":"desktop_fixture","windows":[{"id":9,"pid":9,"app":"com.made.up","name":"Slack","frame":{"x":0,"y":0,"w":400,"h":300},"title":"","front":false}]}
+{"cmd":"ask_bar","text":"bring Slag back"}
+{"until":"ask_bar.waiting","is":false}
+{"settle":900}
+{"shot":"brought"}
+{"cmd":"ask_bar","text":"show the dock again"}
+{"until":"ask_bar.keys.send","is":true}
+{"settle":600}
+{"shot":"left"}
+{"settle":30500}
+{"shot":"dropped"}
+{"cmd":"ask_front","front":false}
+{"cmd":"ask_bar","text":"show the dock again"}
+{"until":"ask_bar.keys.send","is":true}
+{"settle":30500}
+{"cmd":"ask_front","front":true}
+{"settle":900}
+{"shot":"back"}

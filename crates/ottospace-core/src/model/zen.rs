@@ -52,6 +52,7 @@ pub(super) struct Before {
     panes: usize,
     on_left: Option<Left>,
     live: Option<PaneId>,
+    code: bool,
 }
 
 impl Model {
@@ -60,12 +61,15 @@ impl Model {
         self.zen.is_some() || self.editor_zen.is_some()
     }
 
-    /// The panes drawn: the zen one alone, none under the editor alone, else every one of the tab on show.
+    /// The panes ottospace's window draws: the zen one alone, none under the code view or the editor alone, else
+    /// every one of the tab on show but the one on the rail's display (`stage`).
     pub fn drawn_panes(&self) -> Vec<PaneId> {
-        if self.editor_zen.is_some() {
+        if self.code_here() || self.editor_zen.is_some() {
             return Vec::new();
         }
-        self.zen.as_ref().map_or_else(|| self.shown_panes(), |zen| vec![zen.pane])
+        let mut drawn = self.zen.as_ref().map_or_else(|| self.shown_panes(), |zen| vec![zen.pane]);
+        drawn.retain(|pane| Some(*pane) != self.stage());
+        drawn
     }
 
     /// ⌘⇧↵: the focused pane alone, or every pane back. In the editor on a message, that editor.
@@ -74,7 +78,7 @@ impl Model {
             return self.editor_zen_end(effects);
         }
         // A comment's editor stays in its diff, beside the lines it is about.
-        if self.editor_keys() && self.editor_shown() {
+        if self.editor_keys() && self.editor_shown() && !self.editor_away() {
             self.close_overlay_sidebar();
             let filled = !self.fill_display;
             if filled {
@@ -102,10 +106,16 @@ impl Model {
         self.zen = Some(Zen { pane, filled });
     }
 
-    fn zen_end(&mut self, effects: &mut Vec<Effect>) {
+    pub(super) fn zen_end(&mut self, effects: &mut Vec<Effect>) {
         if self.zen.take().is_some_and(|zen| zen.filled) {
             self.fill_ended(effects);
         }
+    }
+
+    /// The editor is in its conversation's pane on the rail's display, in a window of its own.
+    fn editor_away(&self) -> bool {
+        let pane = || self.talk.as_ref().and_then(|talk| self.talk_pane(&talk.task));
+        !self.edits_compose() && self.stage().is_some() && pane() == self.stage()
     }
 
     fn editor_zen_end(&mut self, effects: &mut Vec<Effect>) {
@@ -124,22 +134,37 @@ impl Model {
         let under = !self.editor_keys()
             && matches!(
                 self.mode(),
-                Mode::Normal | Mode::App | Mode::List | Mode::Visual | Mode::Talk | Mode::Compose | Mode::Card
+                Mode::Normal
+                    | Mode::App
+                    | Mode::List
+                    | Mode::Visual
+                    | Mode::Talk
+                    | Mode::Compose
+                    | Mode::Card
+                    | Mode::Code
             );
         let user = before.filter(|_| origin == Origin::User);
-        let opened = user.is_some_and(|b| b.tab != self.tabs[self.active].id || b.on_left != self.on_left);
+        let opened = user.is_some_and(|b| {
+            b.tab != self.tabs[self.active].id || b.on_left != self.on_left || !b.code && self.code_here()
+        });
         // ⌘⇧L on a pinned sidebar it hid: shown again, not closed unseen.
         if let Some(was) = user.filter(|_| self.on_left.is_none()) {
             self.on_left = was.on_left;
         }
-        if !self.editor_shown() || under || opened || !self.fill_display {
+        if !self.editor_shown() || self.editor_away() || under || opened || !self.fill_display {
             self.editor_zen_end(effects);
         }
     }
 
     pub(super) fn zen_before(&self) -> Option<Before> {
         let tab = self.tabs[self.active].id;
-        self.in_zen().then(|| Before { tab, panes: self.shown_panes().len(), on_left: self.on_left, live: self.live })
+        self.in_zen().then(|| Before {
+            tab,
+            panes: self.shown_panes().len(),
+            on_left: self.on_left,
+            live: self.live,
+            code: self.code_here(),
+        })
     }
 
     /// After a step: zen follows the user's focus, and ends once it would hide what they opened (a
@@ -151,12 +176,18 @@ impl Model {
             self.reveal(zen, effects);
             if self.shown_panes().contains(&zen) {
                 self.focused = Some(zen);
+                // Nor does a conversation brought up behind it keep the keyboard.
+                if self.talk.as_ref().is_some_and(|talk| self.talk_pane(&talk.task) != Some(zen)) {
+                    self.talk.iter_mut().for_each(|talk| talk.keys = false);
+                }
                 if before.as_ref().is_some_and(|b| b.live == Some(zen)) {
                     self.live = Some(zen);
                     effects.retain(|effect| *effect != Effect::Parked(zen));
                 }
                 // Back from an empty tab: no arrival left for the next step to take in (seed 577).
                 self.settle_place_box(origin, false, effects);
+                // The other tab's slots offer nothing now it is hidden again (seed 236).
+                self.settle_slots(effects);
             }
         }
         let shown = self.shown_panes();
@@ -172,7 +203,11 @@ impl Model {
         let named = self.mark_input.as_ref().is_some_and(|input| {
             let in_pane = matches!(
                 input,
-                MarkInput::Jump | MarkInput::Address { .. } | MarkInput::Comment { .. } | MarkInput::Design { .. }
+                MarkInput::Address { .. }
+                    | MarkInput::Comment { .. }
+                    | MarkInput::Design { .. }
+                    | MarkInput::Packet { .. }
+                    | MarkInput::Board { .. }
             );
             !in_pane
         });

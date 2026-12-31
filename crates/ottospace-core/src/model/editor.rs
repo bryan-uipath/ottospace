@@ -410,6 +410,7 @@ mod tests {
             shown: "a.rs".into(),
             diff: false,
             base: None,
+            compared: None,
             rows: [0, 0],
             said: vec!["why?".into()],
             sent: 0,
@@ -423,6 +424,7 @@ mod tests {
             tour: false,
             github: None,
             spot: None,
+            spots: Vec::new(),
         });
         assert_eq!((m.space_comments().len(), m.viewer_foot(DRAFT)), (1, false));
         m.diff_comments.clear();

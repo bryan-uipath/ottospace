@@ -177,12 +177,14 @@ impl Jobs {
             runner: record.runner.clone(),
             model: record.model.clone(),
             alias: record.alias.clone(),
-            mode: None,
+            // An older worker refuses it: a stricter one is never dropped.
+            mode: record.access.map(|a| a.id().into()),
             prompt: record.prompt.clone(),
             policy_rev: rev,
             effort: record.effort.clone(),
             told: record.told.clone(),
             work: record.work.clone().map(|w| msg::Work { name: w.name, commit: w.commit, head: w.head }),
+            own: record.own.clone(),
         };
         let (sent, answered) = (record.stage != JobState::Unsent, record.stage == JobState::Running);
         self.changes.push((task, Some(record.clone())));
@@ -255,6 +257,13 @@ impl Jobs {
         }
     }
 
+    /// The same in each of `worker`'s jobs' conversations, one it has not answered too.
+    pub(crate) fn note_all(&self, worker: WorkerId, text: &str) {
+        for (job, _) in self.jobs.iter().filter(|(_, j)| j.worker == worker) {
+            self.note(job, text);
+        }
+    }
+
     /// What the conversations asked, queued on their jobs. A Stop before the worker had its
     /// `Start` ends the job here: the worker never runs it.
     pub(crate) fn take_asked(&mut self) {
@@ -293,8 +302,7 @@ impl Jobs {
         let mut out = Vec::new();
         // Changes not yet taken are not on disk either.
         let saving = self.saving || !self.changes.is_empty();
-        let version = self.versions.get(&worker).copied().unwrap_or(0);
-        let older = version < msg::TELLS;
+        let version = self.version(worker);
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
             j.link += u64::from(connected);
             j.held |= connected;
@@ -302,9 +310,7 @@ impl Jobs {
             if !j.answered && (j.again || !j.sent) {
                 // Kept as sent before it is: written once that is on disk, at a later call.
                 if j.record.stage == JobState::Unsent {
-                    if older {
-                        untold(j);
-                    }
+                    untold(j, version);
                     set(j, JobState::Sent, &mut self.changes);
                     continue;
                 }
@@ -312,10 +318,11 @@ impl Jobs {
                     continue;
                 }
                 // Kept as sent to a newer worker, which may have it: this one would journal another job.
-                if older && (j.record.effort.is_some() || j.record.told.is_some()) {
+                let tells = j.record.effort.is_some() || j.record.told.is_some();
+                if (tells && version < msg::TELLS) || (j.record.own.is_some() && version < msg::OWNS) {
                     if connected {
                         let text =
-                            "Waiting: the worker now runs an older ottospace than this task was sent to. Update it.";
+                            "Waiting: the worker now runs an older Taloplex than this task was sent to. Update it.";
                         drop(j.tx.send(Event::Note { text: note(text) }));
                     }
                     continue;
@@ -329,7 +336,13 @@ impl Jobs {
                     out.push(ToWorker::Stop { job: job.clone() });
                 }
             }
-            for msg in j.queued.drain(..) {
+            // Before its answer it may not be there yet (its worktree is made first): only a Stop goes.
+            let (now, later) = std::mem::take(&mut j.queued)
+                .into_iter()
+                .partition(|m| j.answered || matches!(m, ToWorker::Stop { .. }));
+            j.queued = later;
+            let now: Vec<ToWorker> = now;
+            for msg in now {
                 // An older worker would end the session at it.
                 if matches!(msg, ToWorker::ReadLimits { .. }) && version < msg::LIMITS {
                     continue;
@@ -348,6 +361,16 @@ impl Jobs {
             }
         }
         out
+    }
+
+    /// The task whose job on `worker` `job` is.
+    pub(crate) fn task(&self, worker: WorkerId, job: &JobId) -> Option<TaskId> {
+        self.jobs.get(job).filter(|j| j.worker == worker).map(|j| j.task)
+    }
+
+    /// `worker`'s `Hello.version`, as it last connected.
+    pub(crate) fn version(&self, worker: WorkerId) -> u32 {
+        self.versions.get(&worker).copied().unwrap_or(0)
     }
 
     /// `worker`'s policy revision now, from its `Hello`: what an answer is bound to; and its version.
@@ -377,11 +400,17 @@ impl Jobs {
             M::Hello(_)
             | M::Vitals(_)
             | M::Artifacts { .. }
+            | M::Trees { .. }
             | M::Has { .. }
             | M::Took { .. }
             | M::Work { .. }
             | M::Part { .. }
-            | M::Kept { .. } => return Vec::new(),
+            | M::Kept { .. }
+            // `proof`'s.
+            | M::Evidence { .. }
+            | M::EvidencePart { .. }
+            // `query`'s.
+            | M::Query { .. } => return Vec::new(),
         };
         let Some(j) = self.jobs.get_mut(&job).filter(|j| j.worker == worker) else { return Vec::new() };
         let say = |j: &Job, event: Event| drop(j.tx.send(event));
@@ -391,9 +420,11 @@ impl Jobs {
         }
         match msg {
             M::Accepted { .. } => j.answered = true,
-            // Drawn on its move's row.
+            // Drawn on its move's row; of a new task, its checkout there is free for another.
             M::Landed { branch, .. } => {
-                if j.record.work.is_some() && ottospace_core::repos::check_branch(&branch).is_ok() {
+                if (j.record.work.is_some() || j.record.own.is_some())
+                    && ottospace_core::repos::check_branch(&branch).is_ok()
+                {
                     j.record.branch = Some(branch);
                     self.changes.push((j.task, Some(j.record.clone())));
                 }
@@ -450,11 +481,17 @@ impl Jobs {
             M::Hello(_)
             | M::Vitals(_)
             | M::Artifacts { .. }
+            | M::Trees { .. }
             | M::Has { .. }
             | M::Took { .. }
             | M::Work { .. }
             | M::Part { .. }
-            | M::Kept { .. } => {}
+            | M::Kept { .. }
+            // `proof`'s.
+            | M::Evidence { .. }
+            | M::EvidencePart { .. }
+            // `query`'s.
+            | M::Query { .. } => {}
         }
         Vec::new()
     }
@@ -501,17 +538,28 @@ impl Jobs {
 
 /// An older worker would drop these unsaid: taken out, for good (the same job again must ask the same),
 /// and said.
-fn untold(j: &mut Job) {
-    let ToWorker::Start { effort, told, .. } = &mut j.start else { return };
-    let what = match (told.take(), effort.take()) {
-        (None, None) => return,
-        (Some(_), None) => "Its agent's instructions and skills stay",
-        (None, Some(_)) => "Its effort stays",
-        (Some(_), Some(_)) => "Its agent's instructions, skills and effort stay",
-    };
-    (j.record.effort, j.record.told) = (None, None);
+fn untold(j: &mut Job, version: u32) {
+    let ToWorker::Start { effort, told, own, .. } = &mut j.start else { return };
+    let mut said = Vec::new();
+    if version < msg::TELLS {
+        said.extend(match (told.take(), effort.take()) {
+            (None, None) => None,
+            (Some(_), None) => Some("Its agent's instructions and skills stay on this Mac"),
+            (None, Some(_)) => Some("Its effort stays on this Mac"),
+            (Some(_), Some(_)) => Some("Its agent's instructions, skills and effort stay on this Mac"),
+        });
+        (j.record.effort, j.record.told) = (None, None);
+    }
+    if version < msg::OWNS && own.take().is_some() {
+        said.push("It works in the shared folder itself, with no worktree of its own");
+        j.record.own = None;
+    }
+    if said.is_empty() {
+        return;
+    }
     let text = format!(
-        "{what} on this Mac: the worker is an older one. Update it (Set up again…, for a machine of a provider)."
+        "{}: the worker is an older one. Update it (Set up again…, for a machine of a provider).",
+        said.join(". ")
     );
     drop(j.tx.send(Event::Note { text: note(&text) }));
 }
@@ -571,7 +619,7 @@ fn pending_now(j: &mut Job, job: &JobId, pending: Vec<msg::Pending>) -> Vec<ToWo
         let mut ask = Ask { n, ticket: p.ticket, digest: p.digest, answer: None };
         // Not shown: denied at once (the worker takes no Allow for a request with questions).
         if let Event::AutoDenied { reason, .. } = &event {
-            let message = Some(format!("ottospace denied this: {reason}."));
+            let message = Some(format!("Taloplex denied this: {reason}."));
             let answer = msg::Answer {
                 job: job.clone(),
                 ticket: p.ticket,
@@ -658,7 +706,12 @@ fn event_of(event: msg::Event) -> Option<Event> {
         E::ToolStart { id: i, parent, tool, station: at, label: l, detail: d } => Event::ToolStart {
             id: id(&i)?,
             parent: parent.as_deref().and_then(id),
-            tool: station::tool_label(&tool),
+            // Labelled there already; a call that attached evidence is drawn as its piece here, one that filed a
+            // task as a way to it.
+            tool: match tool.as_str() {
+                ottospace_core::evidence::TOOL | ottospace_core::tasks::TASK_NEW => tool,
+                _ => station::tool_label(&tool),
+            },
             station: Station::named(&at).unwrap_or(Station::Other),
             label: label(&l),
             detail: detail(&d),
@@ -728,6 +781,7 @@ mod tests {
             effort: None,
             told: None,
             work: None,
+            own: None,
         }
     }
 
@@ -744,6 +798,8 @@ mod tests {
             effort: None,
             told: None,
             work: None,
+            own: None,
+            access: None,
             branch: None,
             stage: state,
             stopped: false,
@@ -784,6 +840,42 @@ mod tests {
             jobs.hello(WorkerId(1), 1, msg::TELLS);
             assert_eq!(jobs.outgoing(WorkerId(1), true).len(), 1, "updated: sent");
         }
+    }
+
+    /// A worktree of its own is asked of a worker that makes them; of an older one, that it has none is said.
+    #[test]
+    fn its_own_worktree_is_asked_of_a_newer_worker() {
+        for (version, sent) in [(msg::OWNS - 1, false), (msg::OWNS, true)] {
+            let mut jobs = Jobs::default();
+            let record = Kept { own: Some("Fix it".into()), told: Some("x".into()), ..kept("j", JobState::Unsent) };
+            let remote = jobs.start(WorkerId(1), 1, record);
+            on_disk(&mut jobs);
+            jobs.hello(WorkerId(1), 1, version);
+            assert!(jobs.outgoing(WorkerId(1), true).is_empty(), "kept as sent first");
+            on_disk(&mut jobs);
+            let out = jobs.outgoing(WorkerId(1), false);
+            let [ToWorker::Start { own, told, .. }] = &out[..] else { panic!("{out:?}") };
+            assert_eq!((own.is_some(), told.is_some()), (sent, true));
+            assert_eq!(remote.events.try_iter().count(), usize::from(!sent), "an older one's is said");
+        }
+    }
+
+    /// Its worktree is made before it is answered: words and Esc wait for that, in order; a Stop does not.
+    #[test]
+    fn what_is_said_before_the_answer_waits_for_it() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), 1, kept("j", JobState::Sent));
+        on_disk(&mut jobs);
+        jobs.hello(WorkerId(1), 1, msg::VERSION);
+        remote.send(Input::Send { text: "docs only".into(), images: Vec::new() }).unwrap();
+        remote.send(Input::Interrupt).unwrap();
+        jobs.take_asked();
+        let out = jobs.outgoing(WorkerId(1), true);
+        assert!(matches!(&out[..], [ToWorker::Start { .. }]), "{out:?}");
+        assert!(jobs.outgoing(WorkerId(1), false).is_empty());
+        jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("j".into()) });
+        let out = jobs.outgoing(WorkerId(1), false);
+        assert!(matches!(&out[..], [ToWorker::Send { .. }, ToWorker::Interrupt { .. }]), "{out:?}");
     }
 
     #[test]

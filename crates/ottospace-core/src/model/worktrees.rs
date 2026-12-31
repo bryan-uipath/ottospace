@@ -91,9 +91,9 @@ pub struct WorktreeChoice {
 pub(crate) struct NewWorktree {
     pub(super) repo: String,
     pub(super) branch: String,
-    root: String,
+    pub(super) root: String,
     /// Picked `branch` (`branch_pair`); the next pairs if git refuses it.
-    seed: u64,
+    pub(super) seed: u64,
     /// `branch` is there already.
     pub(super) there: bool,
 }
@@ -338,49 +338,13 @@ impl Model {
     /// the drawer's, the task would start an agent in a listed checkout (the line's `>repo`, else
     /// the workspace's), not in a folder of its own, and there is a folder for worktrees.
     pub(crate) fn box_worktree(&self) -> Option<NewWorktree> {
-        let root = self.repo_dirs.worktrees.clone()?;
-        // A routine's or agent's line is written in its folder: no worktree (`routine_draft`, `agent_draft`).
-        // Nor on a worker: it runs in the folder shared there.
-        if self.compose.is_none()
-            || self.box_sends()
-            || self.compose_folder().is_some()
-            || self.compose_routine
-            || self.compose_agent.is_some()
-        {
-            return None;
-        }
-        let draft = self.compose_draft()?;
-        // A worker's task runs in the worker's folder.
-        if self.tagged_machine(&draft).is_some() {
-            return None;
-        }
-        // The quick note's too: its ⌘↵ starts it.
-        let starts =
-            self.compose_plan().is_some_and(|plan| plan.starts || self.quick.is_some() && self.launches(&plan.agent));
-        let named = draft.repo.as_deref().and_then(|name| self.repo_named(name));
-        let place = match named {
-            Some(path) => path,
-            None => match self.box_shared_place() {
-                (Some(repo), None) => repo,
-                _ => return None,
-            },
-        };
-        let repo = self.repos.iter().find(|repo| paths(repo).any(|path| path == place)).filter(|_| starts)?;
-        let picked = self.box_branch().map(String::from);
-        let there = picked.is_some();
-        let branch = picked.unwrap_or_else(|| self.free_pair(&repo.path, &root, self.compose_seed, &[], ""));
-        Some(NewWorktree { repo: repo.path.clone(), branch, root, seed: self.compose_seed, there })
+        self.box_read().box_worktree()
     }
 
     /// The branch with no checkout picked in where's Existing branch: its worktree is made. A `>repo` or a folder in
     /// the line wins while it is there.
     pub(super) fn box_branch(&self) -> Option<&str> {
-        let picked = self.compose_picked.branch.as_deref().filter(|_| !self.compose_worktree)?;
-        let gone = self.compose_picked.repo.as_deref().is_none_or(|repo| !self.repo_listed(repo));
-        if gone || self.compose_folder().is_some() {
-            return None;
-        }
-        self.compose_line().is_some_and(|line| self.draft(line).repo.is_none()).then_some(picked)
+        self.box_read().box_branch()
     }
 
     /// A checkout of the repository at `repo` is on `branch`, or is being made on it.
@@ -393,7 +357,7 @@ impl Model {
 
     /// ↵ makes a worktree, where the box offers one: on a new branch, or the one picked.
     pub(super) fn box_makes(&self) -> bool {
-        self.compose_worktree || self.box_branch().is_some()
+        self.box_read().box_makes()
     }
 
     /// Where's list is open and a worktree can be made: its repository's branches are read, once a box.
@@ -462,9 +426,7 @@ impl Model {
 
     /// The box's choice of where the task works, while it offers one (`box_worktree`).
     pub fn compose_worktree(&self) -> Option<WorktreeChoice> {
-        let NewWorktree { repo, branch, there, .. } = self.box_worktree()?;
-        let repo = self.repos.iter().find(|r| r.path == repo).map_or(repo, |r| r.name.clone());
-        Some(WorktreeChoice { new: self.box_makes(), repo, branch, there })
+        self.box_read().compose_worktree()
     }
 
     /// The user's ↵ with a new worktree chosen: the task gets a new workspace, named for it,
@@ -472,6 +434,9 @@ impl Model {
     /// checkout" joins it). Git makes the worktree (`Effect::AddWorktree`), the workspace's default
     /// follows, and its agent starts there (`worktree_made`). A saved agent: as without.
     pub(crate) fn start_in_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
+        if self.hold_for_room(id, true, Some(new.clone().fresh()), effects) {
+            return;
+        }
         // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
         if let Some(task) = self.tasks.get_mut(id) {
             task.fresh = Some(new.clone().fresh());
@@ -570,10 +535,15 @@ impl Model {
         self.works_at(id, path);
         let subject = super::Subject::Task(id);
         // Nor one the user marked done or put away while git made it.
-        let busy = self.talk_live(&subject) || self.starting.iter().any(|(of, _)| *of == subject) || self.put_away(id);
+        let busy = self.talk_live(&subject) || self.starting.iter().any(|(of, _)| *of == subject)
+            || self.put_away(id)
+            // Its packet was stopped meanwhile.
+            || self.packet_over(id);
         if busy {
             // Its time's start is over with it: the next is the person's.
             self.later.fired.retain(|fired| fired.task != id);
+        } else if let Err(why) = self.packet_stands(id) {
+            self.packet_unmade(id, &why, effects);
         } else if self.later_holds(id, effects)
             && let Some(start) = self.agent_start(&subject)
         {
@@ -633,6 +603,10 @@ impl Model {
     /// checkout (one `open_repo` gave it or a new tab carried), else the default worktree of its
     /// tab's space, as listed now.
     pub(crate) fn start_in_default(&mut self, pane: u32) {
+        // On a machine: in no folder of this Mac's.
+        if self.shell_host(pane).is_some() {
+            return;
+        }
         let tab = self.tab_of(pane).and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
         let own = tab.and_then(|tab| tab.folder.as_deref()).filter(|path| self.repo_listed(path));
         let default = own.or_else(|| tab.and_then(|tab| self.space_worktree(&tab.space))).map(String::from);

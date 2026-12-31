@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::capture::plain;
+use crate::runner::RunnerId;
 use crate::settings::Provider;
-use crate::workers::{Os, State, Worker};
+use crate::workers::{Access, Os, State, Worker};
 
 /// The most machines listed, and the longest name or status kept of one.
 const MOST: usize = 64;
@@ -45,10 +46,14 @@ pub enum Ask {
     Create(String),
     /// The machine goes for good, and its worker here.
     Delete(HostId),
-    /// Agents there may do anything its account can, unasked; `false`: they ask again.
-    Access(HostId, bool),
+    /// What a runner there may do unasked from now on. Asked where it gives all, or takes back (`Worker::level_asks`).
+    Access(HostId, RunnerId, Access),
+    /// The user's editor opened on it: nothing to confirm, so never asked.
+    Editor(HostId),
     /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
     Remove(crate::workers::WorkerId),
+    /// A worktree a task got there goes, what is not committed in it with it: its folder's alias and name.
+    Tree(crate::workers::WorkerId, String, String),
 }
 
 /// Setting one up, step by step.
@@ -99,17 +104,24 @@ pub struct Listing {
 /// What the user signs in to on a machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Login {
-    Claude,
+    /// A runner's own sign-in for that machine's worker.
+    Runner(RunnerId),
     /// That machine's `gh`: its private repositories' clones, and what a task there does with it.
     GitHub,
 }
 
 impl Login {
-    pub fn title(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Login::Claude => "Sign in to Claude",
-            Login::GitHub => "Sign in to GitHub",
+            // The account, not its program: `Claude Code`.
+            Login::Runner(RunnerId::Claude) => "Claude",
+            Login::Runner(runner) => runner.spec().display,
+            Login::GitHub => "GitHub",
         }
+    }
+
+    pub fn title(self) -> String {
+        format!("Sign in to {}", self.name())
     }
 }
 
@@ -165,6 +177,8 @@ pub struct Signing {
 pub const SIGN_IN_USERS: &str = "this pane is a sign-in: the user's alone";
 /// What a sign-in's terminal says as one fails, a line of its own.
 pub const NOT_SIGNED_IN: &str = "Not signed in. Press return to close.";
+/// As a terminal on a machine ends with an error: its SSH down, or its last command's.
+pub const SHELL_ENDED: &str = "The terminal there ended. Press return to close.";
 
 /// The one-time code `gh auth login` says in `text`, by its whole line, the first: no other text gives one,
 /// as the user approves what it names.
@@ -183,10 +197,11 @@ pub(crate) fn is_code(code: &str) -> bool {
 }
 
 /// What is signed in on a machine: the last ask, and the last answers (`None`: none yet).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignedIn {
     pub ask: u64,
-    pub claude: Option<bool>,
+    /// By runner; one not installed there, or that its worker cannot say of, is not in it.
+    pub runners: BTreeMap<RunnerId, bool>,
     pub github: Option<Gh>,
 }
 
@@ -212,15 +227,23 @@ pub struct Hosts {
     pub sign_asks: u64,
     /// The terminal the user signs in through, and where.
     pub signing: Option<Signing>,
+    /// The open terminals on machines: kept over no restart, as a shell here is not theirs.
+    pub shells: Vec<(crate::model::PaneId, HostId)>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
     /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
     pub clones: Vec<crate::clone::Remote>,
+    /// What the one being cloned said last.
+    pub clone_said: CloneSaid,
     /// The machine last asked to clone, and each that failed there, a line each: until the next is asked
     /// for with none on its way, or that machine is changed.
     pub unclonable: Option<(HostId, String)>,
+    /// The machine last cloned on and what landed there, by name: as long as `unclonable`.
+    pub cloned: Option<(HostId, Vec<String>)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
+    /// The one the user's editor is being opened on.
+    pub opening: Option<HostId>,
     /// The variables on show, and how many asks of any so far.
     pub vars: Option<Vars>,
     pub var_asks: u64,
@@ -231,10 +254,19 @@ pub struct Hosts {
     pub failed: Option<(HostId, String)>,
 }
 
+/// A clone on a machine, as its worker tells it: each empty until said (an older worker says neither).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CloneSaid {
+    /// What it ran: `gh repo clone octo/hello`.
+    pub command: String,
+    /// git's last line: `Receiving objects:  45% (9/20)`.
+    pub line: String,
+}
+
 impl Hosts {
     /// Whether machine `id`'s row shows a question: Connect, Delete or its access.
     pub(crate) fn asks_of(&self, id: &HostId) -> bool {
-        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Access(of, _)) if of == id)
+        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Access(of, ..)) if of == id)
     }
 
     /// Every machine listed, provider by provider.
@@ -251,16 +283,17 @@ impl Hosts {
         let same = |key: &String| now.contains_key(key) && was.get(key) == now.get(key);
         self.of.retain(|key, _| same(key));
         self.asked = self.asked.take().filter(|ask| match ask {
-            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => same(&id.provider),
+            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, ..) | Ask::Editor(id) => same(&id.provider),
             Ask::Create(provider) => same(provider),
             // Its worker is the model's to look for (`remove_worker`).
-            Ask::Remove(_) => true,
+            Ask::Remove(_) | Ask::Tree(..) => true,
         });
         self.failed = self.failed.take().filter(|(id, _)| same(&id.provider));
         // Set up by commands that reach another machine now: given up.
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
+        self.cloned = self.cloned.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.vars = self.vars.take().filter(|v| ssh(was, &v.host) == ssh(now, &v.host));
         // The one on its way ends as it began; none waiting is sent to another machine.
         if self.cloning.as_ref().is_some_and(|id| ssh(was, id) != ssh(now, id)) {
@@ -292,13 +325,14 @@ impl Hosts {
     pub(crate) fn begin(&mut self, host: &HostId) {
         self.failed = None;
         self.unclonable = self.unclonable.take().filter(|(at, _)| at != host);
+        self.cloned = self.cloned.take().filter(|(at, _)| at != host);
     }
 }
 
 /// Why `host` cannot be set up now; `None`: it can. `worker`: the one it is already.
 pub fn unfit(host: &Host, worker: Option<&Worker>, now: u64) -> Option<&'static str> {
-    if host.os != Os::Linux {
-        return Some("Linux machines only for now");
+    if host.os == Os::Mac {
+        return Some("a Mac is paired by its code, under Workers");
     }
     if !host.ready {
         return Some("not running");
@@ -373,7 +407,9 @@ mod tests {
         assert_eq!(hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["atlas", "old[1m"]);
         assert_eq!(hosts[0].id, HostId { provider: "lab".into(), id: "ce22-1".into() });
         assert_eq!((hosts[0].ready, hosts[0].os, unfit(&hosts[0], None, 0)), (true, Os::Linux, None));
-        assert_eq!(unfit(&hosts[1], None, 0), Some("Linux machines only for now"));
+        let is = |os, ready| unfit(&Host { os, ready, ..hosts[1].clone() }, None, 0);
+        assert_eq!((is(Os::Windows, true), is(Os::Windows, false)), (None, Some("not running")));
+        assert!(is(Os::Mac, true).is_some_and(|why| why.contains("under Workers")));
         assert_eq!(unfit(&Host { ready: false, ..hosts[0].clone() }, None, 0), Some("not running"));
         assert!(parse("lab", &vms, "Sign in first").is_err());
         assert!(parse("lab", &vms, "{}").is_err_and(|why| why.contains("\"vms\"")));

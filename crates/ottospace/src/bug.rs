@@ -18,7 +18,7 @@ use ottospace_core::settings::{Settings, expand_home};
 use ottospace_core::{Action, Kind, Origin, PaneId, theme};
 
 use crate::look::rgb;
-use crate::{Workspace, collect, config, dialog, ns_view, rect, sneak, ui};
+use crate::{Workspace, collect, config, dialog, rect, sneak, ui};
 
 /// A comment's card, in points.
 const CARD: f32 = 260.;
@@ -33,9 +33,15 @@ pub(crate) fn repo_facts(settings: &Settings) -> Option<RepoFacts> {
     Some(RepoFacts { path, exists, git })
 }
 
-/// The window as frozen for report `word`: its pixels (RGBA), kept to write at Send, and the PNG drawn.
+/// What was frozen for report `word`: the main window, and the second display's code view if it is open.
 pub(crate) struct Frozen {
     word: String,
+    main: Shot,
+    beside: Option<Shot>,
+}
+
+/// A window as frozen: its pixels (RGBA), kept to write at Send, and the PNG drawn.
+struct Shot {
     size: (usize, usize),
     rgba: Vec<u8>,
     image: Arc<gpui::Image>,
@@ -69,15 +75,32 @@ fn blanked(mut rgba: Vec<u8>, w: usize, scale: f64, blank: &[[f64; 4]]) -> Vec<u
     rgba
 }
 
+impl Shot {
+    /// One picture of window `id`, `w`×`h` pixels, by its id alone. Not for the main thread.
+    fn take(id: u32, (w, h): (usize, usize)) -> Option<Self> {
+        let rgba = ottospace_mac::capture::window_rgba(id, w, h).ok()?;
+        let png = ottospace_mac::image::png_from_rgba(w, h, &rgba)?;
+        let image = collect::png_image(png);
+        Some(Self { size: (w, h), rgba, image })
+    }
+}
+
+/// A picture of `size` points as large as fits in `room`, in its middle: `[x, y, w, h]`.
+fn fitted([w, h]: [f32; 2], [rw, rh]: [f32; 2]) -> [f32; 4] {
+    let scale = (rw / w.max(1.)).min(rh / h.max(1.));
+    let (w, h) = (w * scale, h * scale);
+    [(rw - w) / 2., (rh - h) / 2., w, h]
+}
+
 /// The marks as the annotated copy draws them: each box with its number; the whole app as the
-/// picture's edge.
-fn shapes(brief: &Brief) -> Vec<Shape> {
+/// picture's edge. `beside`: those on the second display's.
+fn shapes(brief: &Brief, beside: bool) -> Vec<Shape> {
     let mark = |kept: &core_bug::Kept| {
         let rect = kept.rect.unwrap_or([0.004, 0.004, 0.992, 0.992]);
         let note = Shape::Note { at: [rect[0], (rect[1] - 0.03).max(0.0)], text: kept.n.to_string() };
         [Shape::Box { rect }, note]
     };
-    brief.marks.iter().flat_map(mark).collect()
+    brief.marks.iter().filter(|kept| kept.beside == beside).flat_map(mark).collect()
 }
 
 impl Workspace {
@@ -100,29 +123,38 @@ impl Workspace {
         // At the key: by Send, the comment typed, they would be too old.
         self.log_notices();
         let (motion, at) = (crate::motion::recent(), crate::now_ms());
-        let start = move |picture| Action::BugStart {
+        // The second display's code view: a picture of its own.
+        let beside = self.side_rail_code_drawn(window, cx);
+        let beside_file = self.model.rail_diff().map(|(path, _)| path.to_string());
+        let beside_drawn = (beside.clone(), beside_file);
+        let beside_kept = beside.as_ref().map(|(_, size, controls)| {
+            let controls = controls.iter().map(|(id, b)| (id.clone(), rect(*b).map(f64::from))).collect();
+            ([size.width, size.height].map(|v| f64::from(f32::from(v))), controls)
+        });
+        let start = move |picture, beside: bool| Action::BugStart {
             word: word.clone(),
             size: points,
             controls: controls.clone(),
             panes: panes.clone(),
             picture,
+            beside: beside_kept.clone().filter(|_| beside),
             motion: motion.clone(),
             at,
         };
-        if let Some(why) = self.model.refusal(&start(false), origin) {
+        if let Some(why) = self.model.refusal(&start(false, false), origin) {
             return Err(why.into());
         }
         // This window alone, by its id, at its pixels: what it shows now, before the report is drawn.
-        let id = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) }).filter(|id| *id > 0);
+        let id = crate::comment::own_window(window);
         let scale = window.scale_factor();
         let pixels = |v: gpui::Pixels| (f32::from(v) * scale).round().max(1.0) as usize;
-        let (w, h) = (pixels(size.width), pixels(size.height));
+        let pixels = |size: gpui::Size<gpui::Pixels>| (pixels(size.width), pixels(size.height));
+        let (main, beside) = (pixels(size), beside.map(|(id, size, _)| (id, pixels(size))));
         self.bug_pending = true;
         cx.spawn_in(window, async move |this, cx| {
             let shot = cx.background_executor().spawn(async move {
-                let rgba = ottospace_mac::capture::window_rgba(u32::try_from(id?).ok()?, w, h).ok()?;
-                let png = ottospace_mac::image::png_from_rgba(w, h, &rgba)?;
-                Some((rgba, png))
+                let main = Shot::take(id?, main)?;
+                Some((main, beside.and_then(|(id, size)| Shot::take(id, size))))
             });
             let shot = shot.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -131,12 +163,16 @@ impl Workspace {
                 // taken: what it blanks would miss them, so no picture is kept.
                 let now = (this.bug_panes(), this.bug_apps(), window.viewport_size());
                 let shot = shot.filter(|_| now == drawn);
-                this.dispatch(start(shot.is_some()), origin, window, cx);
+                // Another file or place there by then: its controls are not what the picture shows.
+                let file = this.model.rail_diff().map(|(path, _)| path.to_string());
+                let still = (this.side_rail_code_drawn(window, cx), file) == beside_drawn;
+                let shot = shot.map(|(main, beside)| (main, beside.filter(|_| still)));
+                let beside = shot.as_ref().is_some_and(|(_, beside)| beside.is_some());
+                this.dispatch(start(shot.is_some(), beside), origin, window, cx);
                 // Kept only for the report that started: one was open already, or it was refused.
                 let started = this.model.bug.as_ref().is_some_and(|report| report.word == word_kept);
-                if let Some((rgba, png)) = shot.filter(|_| started) {
-                    let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png));
-                    this.bug_shot = Some(Frozen { word: word_kept.clone(), size: (w, h), rgba, image });
+                if let Some((main, beside)) = shot.filter(|_| started) {
+                    this.bug_shot = Some(Frozen { word: word_kept.clone(), main, beside });
                 }
             });
         })
@@ -209,15 +245,24 @@ impl Workspace {
         let Some(shot) = shot.filter(|_| brief.picture.is_some()) else { return };
         let (dir, blank) = (dir.clone(), blank.to_vec());
         let work = cx.background_executor().spawn(async move {
-            let (w, h) = shot.size;
-            // Pixels a point: the picture's width over the window's.
-            let scale = w as f64 / pictured.captured.content.window[0].max(1.0);
-            let rgba = blanked(shot.rgba, w, scale, &blank);
-            let png = ottospace_mac::image::png_from_rgba(w, h, &rgba)?;
-            let drawn =
-                ottospace_mac::image::annotate(&png, &shapes(&pictured), crate::look::hex(theme::SNEAK), scale)?;
-            let taken = config::write_private(&dir, "report.png", &png);
-            taken.and_then(|()| config::write_private(&dir, "report.annotated.png", &drawn)).ok()
+            // `shot`'s picture, and a copy with its marks, in the files named.
+            let keep = |shot: Shot, points: f64, blank: &[[f64; 4]], beside: bool, [taken, marked]: [&str; 2]| {
+                let (w, h) = shot.size;
+                // Pixels a point: the picture's width over the window's.
+                let scale = w as f64 / points.max(1.0);
+                let png = ottospace_mac::image::png_from_rgba(w, h, &blanked(shot.rgba, w, scale, blank))?;
+                let (shapes, colour) = (shapes(&pictured, beside), crate::look::hex(theme::SNEAK));
+                let drawn = ottospace_mac::image::annotate(&png, &shapes, colour, scale)?;
+                config::write_private(&dir, taken, &png).ok()?;
+                config::write_private(&dir, marked, &drawn).ok()
+            };
+            let facts = &pictured.captured.content;
+            keep(shot.main, facts.window[0], &blank, false, ["report.png", "report.annotated.png"])?;
+            match (&pictured.beside, shot.beside, facts.beside) {
+                (Some([taken, marked]), Some(shot), Some([w, _])) => keep(shot, w, &[], true, [taken, marked]),
+                (None, ..) => Some(()),
+                _ => None,
+            }
         });
         let at = at.clone();
         let brief = brief.clone();
@@ -269,11 +314,21 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    /// Where `position` is on the window, 0..1 of it.
-    fn on_window(window: &Window, position: gpui::Point<gpui::Pixels>) -> [f64; 2] {
+    /// Where the picture shown is in the window: all of it, as the main window's own; the second display's
+    /// in its own shape.
+    fn bug_place(&self, window: &Window) -> [f32; 4] {
         let size = window.viewport_size();
-        let (w, h) = (f32::from(size.width).max(1.0), f32::from(size.height).max(1.0));
-        [f64::from(f32::from(position.x) / w), f64::from(f32::from(position.y) / h)]
+        let room = [f32::from(size.width), f32::from(size.height)];
+        let beside =
+            self.model.bug.as_ref().filter(|report| report.on_beside).and_then(|report| report.beside.as_ref());
+        beside.map_or([0., 0., room[0], room[1]], |beside| fitted(beside.size.map(|v| v as f32), room))
+    }
+
+    /// Where `position` in the window is on the picture shown, 0..1 of it.
+    fn bug_at(&self, window: &Window, position: gpui::Point<gpui::Pixels>) -> [f64; 2] {
+        let [x, y, w, h] = self.bug_place(window);
+        let of = |at: gpui::Pixels, from: f32, size: f32| f64::from((f32::from(at) - from) / size.max(1.0));
+        [of(position.x, x, w), of(position.y, y, h)]
     }
 
     /// The pointer moved, anywhere in the window: a box begun on the picture goes on.
@@ -281,7 +336,7 @@ impl Workspace {
         if !self.model.bug.as_ref().is_some_and(Report::pressed) {
             return;
         }
-        let at = Self::on_window(window, event.position);
+        let at = self.bug_at(window, event.position);
         let action = match event.pressed_button {
             Some(MouseButton::Left) => Action::BugDrag { to: at },
             // The button came up outside the window.
@@ -292,7 +347,7 @@ impl Workspace {
 
     pub(crate) fn bug_release(&mut self, position: gpui::Point<gpui::Pixels>, window: &Window, cx: &mut Context<Self>) {
         if self.model.bug.as_ref().is_some_and(Report::pressed) {
-            let at = Self::on_window(window, position);
+            let at = self.bug_at(window, position);
             self.dispatch(Action::BugRelease { at }, self.input, window, cx);
         }
     }
@@ -302,6 +357,8 @@ impl Workspace {
         let number = control.rsplit_once(':').and_then(|(_, n)| n.parse::<u32>().ok());
         let action = match (control.split(':').nth(1).unwrap_or_default(), number) {
             ("whole", _) => Action::BugWhole,
+            ("main", _) => Action::BugShow { beside: false },
+            ("beside", _) => Action::BugShow { beside: true },
             ("apps", _) => Action::BugApps { on: None },
             ("cancel", _) => Action::BugCancel,
             ("send", _) => return self.bug_send(false, window, cx),
@@ -338,6 +395,15 @@ impl Workspace {
         };
         let send = ui::dialog::keyed("bug:send", send, &["⌘", "↵"], ui::State::Rest);
         let apps = ui::dialog::choice_row("bug:apps", false, report.apps, "Include app panes", None, ui::State::Rest);
+        // Which display's picture: only while there are two.
+        let screens = report.beside.is_some().then(|| {
+            let screen = |name: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>| {
+                self.bug_control(name.into(), ui::dialog::segment(name, label, None, on, ui::State::Rest), cx)
+            };
+            let main = screen("bug:main", "This window", !report.on_beside, cx);
+            ui::dialog::segments([main, screen("bug:beside", "Second display", report.on_beside, cx)], false)
+        });
+        let whole = if report.on_beside { "All of it" } else { "Whole app" };
         let bar = dialog::panel(theme::BORDER_STRONG)
             .flex()
             .flex_col()
@@ -350,23 +416,27 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().text_sm().text_color(rgb(theme::TEXT)).child("Report a bug in ottospace"))
+                    .child(div().text_sm().text_color(rgb(theme::TEXT)).child("Report a bug in Taloplex"))
                     .child(div().text_xs().text_color(rgb(theme::MUTED)).child("drag a box round what is wrong"))
-                    .child(self.bug_button("bug:whole".into(), secondary("Whole app"), ui::State::Rest, cx))
+                    .children(screens)
+                    .child(self.bug_button("bug:whole".into(), secondary(whole), ui::State::Rest, cx))
                     .child(self.bug_control("bug:apps".into(), apps, cx))
                     .child(self.bug_button("bug:cancel".into(), secondary("Cancel"), ui::State::Rest, cx))
                     .child(self.bug_button("bug:later".into(), secondary("Save for Later"), ui::State::Rest, cx))
                     .child(self.bug_control("bug:send".into(), send, cx)),
             )
-            .child(div().text_xs().text_color(rgb(theme::MUTED)).child(
-                "Only ottospace's window is pictured, and it stays on this Mac for the agent you start. \
-                 It may show what is on screen now.",
-            ));
+            .child(div().text_xs().text_color(rgb(theme::MUTED)).child(if report.beside.is_some() {
+                "Only Taloplex's windows are pictured, and they stay on this Mac for the agent you start. \
+                     They may show what is on screen now."
+            } else {
+                "Only Taloplex's window is pictured, and it stays on this Mac for the agent you start. \
+                     It may show what is on screen now."
+            }));
         div().absolute().top(px(10.)).left_0().right_0().flex().justify_center().child(bar)
     }
 
     /// A mark's comment card, below its box (above it near the foot), within the window as it is
-    /// now (`ww`×`wh` points): the picture stretches with a resize.
+    /// now, or the picture in it (`ww`×`wh` points): it stretches with a resize.
     fn bug_card(&self, [ww, wh]: [f32; 2], report: &Report, mark: &Mark, cx: &mut Context<Self>) -> AnyElement {
         let (x, y) = match mark.rect {
             Some([x, y, _, h]) => {
@@ -396,7 +466,11 @@ impl Workspace {
                     .into_any_element()
             }
         };
-        let label = if mark.rect.is_some() { format!("{n}") } else { format!("{n} · whole app") };
+        let label = match mark.rect {
+            Some(_) => format!("{n}"),
+            None if mark.beside => format!("{n} · all of it"),
+            None => format!("{n} · whole app"),
+        };
         dialog::panel(if typing { theme::SNEAK } else { theme::BORDER_STRONG })
             .absolute()
             .left(px(x))
@@ -426,6 +500,7 @@ impl Workspace {
         let report = self.model.bug.as_ref()?;
         let layer = div().id("bug-report").absolute().top_0().left_0().size_full().occlude();
         let shot = self.bug_shot.as_ref().filter(|shot| shot.word == report.word);
+        let shot = shot.and_then(|shot| if report.on_beside { shot.beside.as_ref() } else { Some(&shot.main) });
         let picture = match shot {
             Some(shot) => img(shot.image.clone())
                 .absolute()
@@ -439,7 +514,7 @@ impl Workspace {
         };
         // In fractions of the frozen window, as the picture is stretched: a resize keeps them on the panes.
         let [ww, wh] = report.size;
-        let blanked = report.blanked().into_iter().map(|[x, y, w, h]| {
+        let blanked = report.blanked().into_iter().filter(|_| !report.on_beside).map(|[x, y, w, h]| {
             div()
                 .absolute()
                 .left(relative((x / ww) as f32))
@@ -466,7 +541,7 @@ impl Workspace {
                 .border_color(rgb(theme::SNEAK))
                 .when(lit, |d| d.bg(rgba(0xffb9001a)))
         };
-        let boxes = report.marks.iter().map(|mark| {
+        let boxes = report.shown_marks().map(|mark| {
             let lit = report.typing == Some(mark.n);
             match mark.rect {
                 Some(r) => outline(r, lit)
@@ -475,22 +550,22 @@ impl Workspace {
             }
         });
         let drag = report.drag.map(|r| outline(r, true));
-        let size = window.viewport_size();
-        let now = [f32::from(size.width), f32::from(size.height)];
-        let cards: Vec<AnyElement> = report.marks.iter().map(|mark| self.bug_card(now, report, mark, cx)).collect();
+        let [x, y, w, h] = self.bug_place(window);
+        let now = [w, h];
+        let cards: Vec<AnyElement> = report.shown_marks().map(|mark| self.bug_card(now, report, mark, cx)).collect();
+        let stage = div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
+        let stage = stage.child(picture).children(blanked).children(boxes).children(drag).children(cards);
         let layer = layer
             .cursor(CursorStyle::Crosshair)
-            .child(picture)
-            .children(blanked)
-            .children(boxes)
-            .children(drag)
-            .children(cards)
+            // Round the second display's picture, where it leaves room.
+            .when(report.on_beside, |layer| layer.bg(rgb(theme::WELL)))
+            .child(stage)
             .child(self.bug_bar(report, cx))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    let at = Self::on_window(window, event.position);
+                    let at = this.bug_at(window, event.position);
                     this.dispatch(Action::BugPress { at }, this.input, window, cx);
                 }),
             )
@@ -509,7 +584,7 @@ impl Workspace {
     /// the keyboard), what is blanked, the picture's size and where the overlay's controls are.
     /// Never the picture itself.
     pub(crate) fn bug_snapshot(&self) -> serde_json::Value {
-        let shot = self.model.bug.as_ref().and(self.bug_shot.as_ref()).map(|shot| shot.size);
+        let shot = self.model.bug.as_ref().and(self.bug_shot.as_ref()).map(|shot| shot.main.size);
         serde_json::json!({
             "icon": self.model.bug_icon(),
             "report": self.model.bug,
@@ -527,6 +602,12 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_second_displays_picture_keeps_its_shape() {
+        assert_eq!(fitted([1920., 1080.], [960., 700.]), [0., 80., 960., 540.]);
+        assert_eq!(fitted([1000., 2000.], [800., 1000.]), [150., 0., 500., 1000.]);
+    }
 
     /// An app pane's rect in points is filled at the picture's scale, and only what is in the picture.
     #[test]

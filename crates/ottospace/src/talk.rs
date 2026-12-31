@@ -149,15 +149,15 @@ pub(crate) fn resumed(
 }
 
 /// ottospace's MCP server for the task's agent whose pass is `pass`: this program, its socket and
-/// the pass's file (`agents::mcp_args`). None: a path that is not text.
-pub(crate) fn mcp_server(pass: &crate::pass::Live) -> Option<agents::McpServer> {
+/// the pass's file, and the user's checkout of ottospace (`agents::mcp_args`). None: a path that is not text.
+pub(crate) fn mcp_server(pass: &crate::pass::Live, dev_repo: Option<String>) -> Option<agents::McpServer> {
     let program = std::env::current_exe().ok()?.to_string_lossy().into_owned();
     // Whole: a relative one would be read from the agent's folder, not ottospace's. Always given,
     // a path that is not text as near as text goes: what the context dot says was sent.
     let whole = |path: &std::path::Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let socket = whole(&crate::control::path()).to_string_lossy().into_owned();
     let pass_file = whole(pass.file()).to_string_lossy().into_owned();
-    Some(agents::McpServer { program, socket, pass_file })
+    Some(agents::McpServer { program, socket, pass_file, dev_repo })
 }
 
 /// How a conversation is named in the state reply: a task's id,
@@ -213,7 +213,7 @@ impl Workspace {
         // The agent can ask for its task's brief over the socket, as in a task's own terminals; its
         // pass says the request is the agent's own. Its MCP server carries the same pass.
         let pass = task.map(|_| crate::pass::Live::mint()).transpose()?;
-        let server = pass.as_ref().and_then(mcp_server);
+        let server = pass.as_ref().and_then(|pass| mcp_server(pass, self.model.bug_repo.clone()));
         let (command, session, model) = match start {
             Start::New(launch) => {
                 let session = new_uuid().ok_or("no random bytes for a session id")?;
@@ -348,10 +348,14 @@ impl Workspace {
         if crate::config::session_dirs().is_none() {
             return Some(Action::SessionRead { runner, id, found: None, past: Vec::new() });
         }
+        // Looked for in its task's own folder only where a resume may go on: else found, then refused.
+        let own = self.model.session_folder(&runner, &id);
+        let own = own.filter(|(task, dir)| self.resumes_in(Some(*task), dir).is_ok());
+        let own = own.map(|(_, dir)| std::path::PathBuf::from(dir));
         let (send, read) = std::sync::mpsc::channel();
         self.drawer.session_reads.push((runner.clone(), id.clone(), read));
         std::thread::spawn(move || {
-            let (found, past) = crate::sessions::read_one(&runner, &id, crate::now_ms(), past);
+            let (found, past) = crate::sessions::read_one(&runner, &id, own.as_deref(), crate::now_ms(), past);
             let _ = send.send(Action::SessionRead { runner, id, found, past });
             ottospace_mac::wake::post();
         });
@@ -369,7 +373,7 @@ impl Workspace {
                 _ => None,
             };
             let _ = send.send(of.map(|(runner, id)| {
-                let found = crate::sessions::read_one(&runner, &id, crate::now_ms(), false).0.map(Box::new);
+                let found = crate::sessions::read_one(&runner, &id, None, crate::now_ms(), false).0.map(Box::new);
                 Go::Session { runner, id, found }
             }));
             ottospace_mac::wake::post();
@@ -523,8 +527,8 @@ impl Workspace {
             }
             return true;
         }
-        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`.
-        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move") {
+        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`, `chat-todo:…:add`, `chat-note:…:leave`.
+        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move" | "chat-todo" | "chat-note") {
             let mut parts = name.rsplitn(3, ':');
             let (act, id) = (parts.next(), parts.next().and_then(|id| id.parse().ok()));
             if let Some((act, id)) = act.and_then(ottospace_core::chat_page::RowAct::named).zip(id) {
@@ -533,7 +537,10 @@ impl Workspace {
             return true;
         }
         // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
-        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
+        if matches!(
+            kind,
+            "chat-row" | "chat-proof" | "chat-group" | "chat-activity" | "chat-file" | "chat-step" | "chat-acted"
+        ) {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
@@ -541,8 +548,9 @@ impl Workspace {
                 match kind {
                     // A call's row that leads somewhere, as its click.
                     "chat-row" if self.call_go(subject, id, window, cx) => {}
-                    "chat-row" => self.toggle_row(subject, id, cx),
+                    "chat-row" | "chat-activity" => self.toggle_row(subject, id, cx),
                     "chat-file" => self.open_call_file(subject, id, window, cx),
+                    "chat-step" | "chat-acted" => self.steps_show(subject, id, window, cx),
                     // Its piece beside, as its click.
                     "chat-proof" => {
                         if let Some(row) = self.proof_row(subject, id) {
@@ -750,6 +758,10 @@ impl Workspace {
                 self.done(id, window, cx);
                 return true;
             }
+            ("talk", "talk-priority", _) if let Some(id) = place => {
+                self.open_row_menu(MenuOf::HeadPriority(id), false, window, cx);
+                return true;
+            }
             ("talk", "talk-more", _) if let Some(id) = place => {
                 self.open_row_menu(MenuOf::Task(id), false, window, cx);
                 return true;
@@ -819,11 +831,15 @@ impl Workspace {
             }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             // As its click: an open picker's list closes first, its row not taken.
-            ("compose-start", _, _) => {
+            ("compose-start" | "compose-there" | "compose-now", _, _) => {
                 if self.model.picker_menu().is_some() {
                     self.dispatch(Action::ComposePicker { mark: None }, self.input, window, cx);
                 }
-                Action::ComposeEnter
+                match kind {
+                    "compose-there" => Action::ComposeThere,
+                    "compose-now" => Action::ComposeSubmit { open: true },
+                    _ => Action::ComposeEnter,
+                }
             }
             _ => return false,
         };
@@ -998,7 +1014,11 @@ impl Workspace {
     /// Resume session (or Start agent) for the conversation shown, while `TalkStart` would do
     /// something: the one way to start or go on with an agent once it is not running.
     pub(crate) fn start_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let (label, tip) = start_words(self.model.talk_resumes()?);
+        // In a terminal's view the conversation takes no key.
+        let native = |of: &Subject| self.model.talk_view(of) == ottospace_core::transcript::View::Native;
+        let id = self.model.talk_lane().filter(native).and_then(|of| of.task());
+        let keyed = id.is_some_and(|id| self.model.key_starts(id));
+        let (label, tip) = start_words(self.model.talk_resumes()?, keyed);
         let button = self.talk_button("talk-start", label, tip).text_color(rgb(theme::PRIMARY));
         Some(button.on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkStart, this.input, window, cx))),
@@ -1344,7 +1364,7 @@ impl Workspace {
             }
             _ => None,
         };
-        // Snooze, the turn's Stop while one runs, then Done.
+        // Its priority, Snooze, the turn's Stop while one runs, then Done.
         let mut finish = self.finish_buttons(place, cx);
         let done = finish.pop_if(|_| self.model.finish(place).is_some_and(|b| b.done));
         // One line, the rest on hover with the facts.
@@ -1394,10 +1414,12 @@ impl Workspace {
                 .text_color(rgb(theme::MUTED))
                 .child(line)
         });
-        // Chat · Terminal at the left, the actions at the right.
+        // Chat · Terminal at the left, the actions at the right; narrow, they wrap: Done is never cut.
         let controls = div()
-            .h(px(32.))
+            .min_h(px(32.))
             .flex()
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap_2()
             .children(self.view_switch(subject, cx))
@@ -1533,7 +1555,7 @@ impl Workspace {
         let docked =
             |body: Div| div().flex_1().min_h_0().flex().flex_col().child(body).children(dock).into_any_element();
         let muted = |text: String| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(text);
-        // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
+        // An ask kept in this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
         if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
             if let Some(view) = self.ask_preamble_view(preamble, cx) {
                 return docked(div().relative().flex_1().min_h_0().child(record).child(view));
@@ -1854,11 +1876,12 @@ impl Workspace {
     }
 }
 
-/// The start button's label and tip: Resume a session (`resumes`), or Start the agent.
-pub(crate) fn start_words(resumes: bool) -> (&'static str, &'static str) {
-    match resumes {
-        true => ("Resume session", "Go on with this session here: nothing is sent again"),
-        false => ("Start agent", "Start this task's agent: its task is sent once"),
+/// The start button's label and tip: Resume a session (`resumes`), or Start the agent; `keyed`: ⌘↵ does.
+pub(crate) fn start_words(resumes: bool, keyed: bool) -> (&'static str, &'static str) {
+    match (resumes, keyed) {
+        (true, _) => ("Resume session", "Go on with this session here: nothing is sent again"),
+        (false, true) => ("Start agent", "Start this task's agent: its task is sent once · ⌘↵"),
+        (false, false) => ("Start agent", "Start this task's agent: its task is sent once"),
     }
 }
 

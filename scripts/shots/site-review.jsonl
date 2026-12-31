@@ -1,0 +1,35 @@
+# The site's review demo, from the real app: the tour's first two stops, a city of the checkout beside flying to each.
+# The made-up change is the page's own (`DEMOS.review`).
+{"env":{"OTTOSPACE_FEATURES": "-side_rail", "OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WINDOW":"1232x720","FAKE_SAY_PASS":"1"}}
+{"tree":"repos/taloplex","files":300}
+{"write":"repos/taloplex/crates/taloplex-core/src/model.rs","text":"// made up\n","repeat":409,"tail":"    /// The question ⌘J opens next.\n    pub fn next_needs(&self) -> Option<TaskId> {\n        self.asks.first().map(|ask| ask.task)\n    }\n\n    pub fn needs_count(&self) -> usize {\n        self.asks.len()\n    }\n"}
+{"write":"repos/taloplex/crates/taloplex-core/src/model/tests/prop.rs","text":"// made up\n","repeat":87,"tail":"fn check(m: &Model) {\n    check_focus(m);\n    }\n    check_members(m);\n}\n"}
+{"write":"repos/taloplex/docs/reference.md","text":"Made up.\n","repeat":56,"tail":"| Key | What it does |\n|---|---|\n| ⌘J | Go to the next question |\n| ⌘P | Go to a place or a file |\n"}
+{"commit":"repos/taloplex"}
+{"write":"repos/taloplex/crates/taloplex-core/src/model.rs","text":"// made up\n","repeat":409,"tail":"    /// The question ⌘J opens next.\n    pub fn next_needs(&self) -> Option<TaskId> {\n        let now = self.now;\n        self.asks.iter()\n            .find(|ask| !ask.snoozed(now))\n            .map(|ask| ask.task)\n    }\n\n    pub fn needs_count(&self) -> usize {\n        self.asks.len()\n    }\n"}
+{"write":"repos/taloplex/crates/taloplex-core/src/model/tests/prop.rs","text":"// made up\n","repeat":87,"tail":"fn check(m: &Model) {\n    check_focus(m);\n    // What ⌘J opens is never put off.\n    if let Some(id) = m.next_needs() {\n        let ask = m.ask_of(id);\n        assert!(!ask.snoozed(m.now));\n    }\n    check_members(m);\n}\n"}
+{"write":"repos/taloplex/docs/reference.md","text":"Made up.\n","repeat":56,"tail":"| Key | What it does |\n|---|---|\n| ⌘J | Go to the next question, past snoozed ones |\n| ⌘P | Go to a place or a file |\n"}
+{"commit":"repos/taloplex","branch":"skip-snoozed"}
+{"cmd":"repo_add","path":"{ROOT}/repos/taloplex"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"⌘J should skip a question I snoozed >taloplex"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"cmd":"key","keys":"cmd-shift-p r e v i e w space c h a n g e s enter","as":"user"}
+{"settle":2500}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"until":"city.picture"}
+{"settle":1500}
+{"cmd":"key","keys":"g t","as":"user"}
+{"settle":900}
+{"cmd":"review_tour","checkout":"{ROOT}/repos/taloplex","stops":[{"file":"crates/taloplex-core/src/model.rs","line":414,"title":"A snoozed question is no longer next","text":"⌘J took the first question in the list, snoozed or not. It now skips the ones you put off until later."},{"file":"crates/taloplex-core/src/model/tests/prop.rs","line":93,"title":"Checked after every random step","text":"The random test now holds this rule at each of its steps. Without the fix it fails within a few hundred."},{"file":"docs/reference.md","line":59,"title":"The page people read says so","text":"One line. The status bar still counts a snoozed question, so the words say which is which."}],"pass":"{PASS}"}
+{"settle":900}
+{"cmd":"key","keys":"g t","as":"user"}
+{"settle":1800}
+{"shot":"first"}
+{"cmd":"key","keys":"] t","as":"user"}
+{"settle":1800}
+{"shot":"second"}

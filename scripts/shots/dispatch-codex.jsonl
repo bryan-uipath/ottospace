@@ -1,0 +1,22 @@
+# A `dispatcher.md` on Codex (the web bundle): its row in Agents (`row`), Ask's card
+# held for Send with its look-ups (`card`), then Codex signed out (`out`). `codex.sh` stands for `codex app-server`.
+{"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_SAY_WARM": "{ROOT}/codex.sh"}}
+{"write": "home/settings.json", "first": true, "text": "{\"repos\": [], \"restore_layout\": false, \"theme\": \"ottospace\"}"}
+{"write": "home/agents/dispatcher.md", "first": true, "text": "---\nrunner: codex\n---\n"}
+{"write": "home/tasks/1.json", "first": true, "text": "{\"id\": 1, \"title\": \"Bump the made-up auth crate\", \"state\": \"captured\", \"priority\": 3, \"body\": \"Move the made-up auth crate to 3.1.\\nKeep the return path in the session.\"}"}
+{"write": "home/tasks/2.json", "first": true, "text": "{\"id\": 2, \"title\": \"Fix the made-up login redirect\", \"state\": \"captured\", \"priority\": 3}"}
+{"cmd": "split", "kind": "empty"}
+{"section": "agents"}
+{"until": "agents_bar.rows.2", "exists": true}
+{"settle": 500}
+{"shot": "row"}
+{"cmd": "ask_bar", "text": "tell the one about the crate to finish"}
+{"settle": 4000}
+{"shot": "card"}
+{"click": {"rect": "ask_rects.slip.close"}}
+{"write": "codex.sh.out", "text": ""}
+{"write": "home/agents/dispatcher.md", "text": "---\nrunner: codex\neffort: medium\n---\n"}
+{"sleep_ms": 2600}
+{"cmd": "ask_bar", "text": "what is next?"}
+{"settle": 2500}
+{"shot": "out"}

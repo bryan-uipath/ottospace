@@ -300,6 +300,8 @@ pub struct Screen {
 pub struct Terminal {
     /// Started as the user's shell (`spawn`): not an agent, an editor or a throwaway `cat`.
     is_shell: bool,
+    /// On a machine, over SSH (`elsewhere`): its folders are none of this Mac's.
+    there: bool,
     term: Arc<FairMutex<Term<Listener>>>,
     shared: Arc<Shared>,
     input: EventLoopSender,
@@ -452,6 +454,7 @@ impl Terminal {
         let (touched, kept) = (Default::default(), Default::default());
         Ok(Self {
             is_shell: false,
+            there: false,
             term,
             shared,
             input,
@@ -541,9 +544,23 @@ impl Terminal {
 
     /// The directory the shell is in now: that of the process in front (at a prompt, the shell
     /// itself). `None`: it could not be read, e.g. the shell is gone.
+    /// None for one on a machine: `ssh`'s own is not where the user is.
     pub fn cwd(&self) -> Option<String> {
+        if self.there {
+            return None;
+        }
         let foreground = self.pty.as_ref().and_then(|pty| process::foreground(pty.as_fd()));
         foreground.and_then(process::cwd).or_else(|| process::cwd(self.child as i32))
+    }
+
+    /// It is on a machine: no folder or path in it is this Mac's.
+    pub fn elsewhere(mut self) -> Self {
+        self.there = true;
+        self
+    }
+
+    pub fn is_elsewhere(&self) -> bool {
+        self.there
     }
 
     /// The process started in the PTY: the root of everything run in it.
@@ -559,6 +576,9 @@ impl Terminal {
 
     /// The shell's own directory, whatever program is in front of it.
     pub fn shell_cwd(&self) -> Option<String> {
+        if self.there {
+            return None;
+        }
         let child = self.child as i32;
         // macOS login may wait for its shell. A foreground build can have its own cwd.
         if process::name(child).as_deref() == Some("login") {

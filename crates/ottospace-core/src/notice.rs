@@ -9,6 +9,10 @@ use crate::model::Origin;
 pub const USERS_ALONE: &str = "only the user dismisses a notice";
 /// A meeting's notice in the state: its title is other people's text, and every reply carries the state.
 pub const MEETING: &str = "Meeting started";
+/// A failure of the user's `config.ts` in the state: its title and error are the file's words.
+pub const CONFIG_TS: &str = "config.ts failed";
+/// And of one reloaded: which commands came or went are the user's words.
+pub const CONFIG_TS_RELOADED: &str = "config.ts reloaded";
 
 /// How pressing a notice is, least first: the bar's colour, and what may replace what. A
 /// meeting that started is time-critical: over a warning, under an error.
@@ -39,6 +43,8 @@ pub enum Level {
 /// | `keys` | warning | the app | yes |
 /// | `editor` | info | the app | yes |
 /// | `undo` | info | the sender: a workspace deleted or updated (a tab saved again, added or removed), offered back (`Workbooks::notice`) | no |
+/// | `config_ts` | error | the app: the user's `config.ts`, or a command of it, failed | yes |
+/// | `config_ts_reloaded` | info | the app: a save of `config.ts` is on, offered back (`Model::config_ts_reloaded`) | yes |
 /// | `meeting` | meeting | the app: a meeting started and no call is on (`Calendar::banner`) | yes |
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,7 +63,7 @@ pub enum Kind {
     SettingsProblem,
     /// `settings.json` changed a key that applies at the next start.
     SettingsRestart,
-    /// Found at start: a config or font problem, a file of marks, workbooks or layout not read.
+    /// Found at start: a config or font problem, a file of workbooks or layout not read.
     Start,
     /// A global key (return, capture) that could not be registered.
     Keys,
@@ -65,6 +71,10 @@ pub enum Kind {
     Editor,
     /// A meeting started and no call is on. Its title is drawn, never in the state (`MEETING`).
     Meeting,
+    /// The user's `config.ts` failed, or a command of it. Why is drawn, never in the state (`CONFIG_TS`).
+    ConfigTs,
+    /// A save of `config.ts` was reloaded. What changed is drawn, never in the state (`CONFIG_TS_RELOADED`).
+    ConfigTsReloaded,
     /// The user's change that may be taken back for a few seconds: a workspace deleted or updated.
     Undo,
 }
@@ -72,9 +82,11 @@ pub enum Kind {
 impl Kind {
     pub fn level(self) -> Level {
         match self {
-            Kind::Failed | Kind::Unsaved | Kind::Unstarted | Kind::SettingsProblem | Kind::Start => Level::Error,
+            Kind::Failed | Kind::Unsaved | Kind::Unstarted | Kind::SettingsProblem | Kind::Start | Kind::ConfigTs => {
+                Level::Error
+            }
             Kind::Refused | Kind::Keys => Level::Warning,
-            Kind::Told | Kind::SettingsRestart | Kind::Editor | Kind::Undo => Level::Info,
+            Kind::Told | Kind::SettingsRestart | Kind::Editor | Kind::Undo | Kind::ConfigTsReloaded => Level::Info,
             Kind::Meeting => Level::Meeting,
         }
     }
@@ -94,7 +106,7 @@ impl Kind {
             // Only a meeting with an `https:` link: the shell asks the calendar.
             Kind::Meeting => Some(Offer::Join),
             // Taken only from the user's click: a client's is refused (`WorkbookUndo`).
-            Kind::Undo => Some(Offer::Undo),
+            Kind::Undo | Kind::ConfigTsReloaded => Some(Offer::Undo),
             _ => None,
         }
     }
@@ -113,7 +125,8 @@ impl Kind {
     /// Zen holds its card back until it ends: news of the app or the calendar, not an answer to the
     /// user's step, a failure or unsaved work.
     pub fn waits_in_zen(self) -> bool {
-        matches!(self, Kind::Meeting | Kind::SettingsProblem | Kind::SettingsRestart | Kind::Start | Kind::Keys)
+        use Kind::*;
+        matches!(self, Meeting | SettingsProblem | SettingsRestart | Start | Keys | ConfigTsReloaded)
     }
 
     /// How long its card's bar takes from whole to nothing, in ms. None: it has none.
@@ -185,6 +198,8 @@ impl Notice {
     pub fn public_text(&self) -> &str {
         match self.kind {
             Kind::Meeting => MEETING,
+            Kind::ConfigTs => CONFIG_TS,
+            Kind::ConfigTsReloaded => CONFIG_TS_RELOADED,
             _ => &self.text,
         }
     }
@@ -212,7 +227,7 @@ const LOG_LINE: usize = 90;
 /// Why a client may not read the log: it holds paths and meetings' titles.
 pub const LOG_USERS: &str = "the notices said before are the user's to read";
 /// Why only the shell adds to it.
-pub const LOG_SHELLS: &str = "only ottospace says what its toast showed";
+pub const LOG_SHELLS: &str = "only Taloplex says what its toast showed";
 
 /// A notice the toast had, and when (ms since 1970). `n`: its own number, never used again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -359,10 +374,10 @@ pub fn on_bar(kind: Kind, by: Origin) -> bool {
     by == Origin::User || kind.about() == About::App
 }
 
-/// Whether a window that could not be hosted goes on the bar. `in_pane`: a pane waits for it
-/// and says why. A step of the system's (a layout restored at start) leaves it to that pane.
-pub fn unhosted_on_bar(by: Origin, in_pane: bool) -> bool {
-    !(by == Origin::System && in_pane)
+/// Whether a window that could not be hosted goes on the bar. The pane that waits for it says
+/// why: a step of the system's (a layout restored at start) leaves it to that pane.
+pub fn unhosted_on_bar(by: Origin) -> bool {
+    by != Origin::System
 }
 
 /// The kind of a step's line. `refused`: the core's own reason (`Effect::Notice`). `broke`: the
@@ -443,6 +458,8 @@ mod tests {
             (Editor, Level::Info, None, true),
             (Meeting, Level::Meeting, Some(Offer::Join), true),
             (Undo, Level::Info, Some(Offer::Undo), true),
+            (ConfigTs, Level::Error, None, true),
+            (ConfigTsReloaded, Level::Info, Some(Offer::Undo), true),
         ];
         for (kind, level, offer, held) in table {
             assert_eq!((kind.level(), kind.offer(), kind.held()), (level, offer, held), "{kind:?}");
@@ -461,7 +478,7 @@ mod tests {
         use Kind::*;
         use Origin::*;
         let all = [Failed, Refused, Unsaved, Told, SettingsProblem, SettingsRestart, Start, Keys];
-        for kind in all.into_iter().chain([Editor, Meeting, Undo]) {
+        for kind in all.into_iter().chain([Editor, Meeting, Undo, ConfigTs, ConfigTsReloaded]) {
             let answer = matches!(kind, Refused | Told | Undo);
             assert_eq!(kind.about() == About::Sender, answer, "{kind:?}");
             // The user's own always shows; anyone else's only when it is about the app.
@@ -473,10 +490,9 @@ mod tests {
     fn a_restored_pane_that_waits_for_its_window_raises_no_bar() {
         use Origin::*;
         // A layout restored at start: its pane says "Spotify is not running"; the bar does not.
-        assert!(!unhosted_on_bar(System, true));
-        // The user's "Open", a client's request, a window with no pane to wait in: on the bar.
-        assert!(unhosted_on_bar(User, true) && unhosted_on_bar(Socket, true));
-        assert!(unhosted_on_bar(System, false));
+        assert!(!unhosted_on_bar(System));
+        // The user's "Open", a client's request: on the bar.
+        assert!(unhosted_on_bar(User) && unhosted_on_bar(Socket));
     }
 
     #[test]
@@ -550,13 +566,13 @@ mod tests {
     #[test]
     fn information_and_warnings_run_out_and_errors_meetings_and_undos_do_not() {
         use Kind::*;
-        for kind in [Told, SettingsRestart, Editor] {
+        for kind in [Told, SettingsRestart, Editor, ConfigTsReloaded] {
             assert_eq!(kind.lasts(), Some(INFO_MS), "{kind:?}");
         }
         for kind in [Refused, Keys] {
             assert_eq!(kind.lasts(), Some(WARNING_MS), "{kind:?}");
         }
-        for kind in [Failed, Unsaved, Unstarted, SettingsProblem, Start, Meeting, Undo] {
+        for kind in [Failed, Unsaved, Unstarted, SettingsProblem, Start, Meeting, Undo, ConfigTs] {
             assert_eq!(kind.lasts(), None, "{kind:?}");
         }
         assert_eq!(

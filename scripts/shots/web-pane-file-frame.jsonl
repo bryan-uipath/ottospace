@@ -1,0 +1,10 @@
+# A local file with a frame of another local file (the web bundle), in a pane at See and act: the
+# frame shows its page.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"terminal"}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"{ROOT}/mockup/index.html"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":2000}
+{"print":"agent_mode"}
+{"shot":"frame"}

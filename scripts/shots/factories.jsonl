@@ -1,0 +1,16 @@
+# The Factories section (`factories` flag): a made-up factory with nothing wrong, its stations on hover, and
+# one that names a station and an agent that are not there, all of it said on hover.
+{"env":{"OTTOSPACE_FEATURES":"factories"}}
+{"cmd":"split","kind":"empty"}
+{"section":"factories"}
+{"until":"factories_bar.rows","len":2}
+{"settle":300}
+{"shot":"section"}
+{"hover":"factory:0"}
+{"sleep_ms":900}
+{"settle":300}
+{"shot":"stations"}
+{"hover":"factory:1"}
+{"sleep_ms":900}
+{"settle":300}
+{"shot":"problems"}

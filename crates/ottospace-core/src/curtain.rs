@@ -9,14 +9,16 @@ use crate::awake::{Hold, Power};
 use crate::ax::Frame;
 use crate::model::{Effect, Model};
 
+pub mod board;
 pub mod face;
+pub mod turn;
 
 /// What a client's draw or key answers.
 pub const USERS_ALONE: &str = "only you draw the Curtain or open its prompt";
 /// What anyone's made-up answer answers: only the system's lifts it.
 pub const SYSTEMS_ALONE: &str = "only the system's answer lifts the Curtain";
 /// What anyone's made-up "another app came forward" answers.
-pub const FRONT_SHELLS: &str = "only ottospace sees another app come to the front";
+pub const FRONT_SHELLS: &str = "only Taloplex sees another app come to the front";
 /// How long the prompt shows after a key or click (each one more keeps it).
 pub const PROMPT_MS: u64 = 5_000;
 /// The covers' window level while nothing asks: over every app, the Dock (20) and the menu bar
@@ -34,6 +36,9 @@ pub const BATTERY_FLOOR: u8 = 20;
 pub const DRIFT_MS: u64 = 60_000;
 /// How far it moves from the middle, at most: points across and down.
 pub const DRIFT_PT: (f32, f32) = (40., 24.);
+
+/// Which repository's city it shows is looked at again this often.
+pub(crate) const PICK_MS: u64 = 5_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Curtain {
@@ -60,6 +65,46 @@ pub struct Curtain {
     /// The user's pointer, last moved: its face looks at it (`face::Look`).
     #[serde(skip)]
     pub look: Option<face::Look>,
+    /// It shows a city (`Model::curtain_dir`): no face over it.
+    #[serde(skip)]
+    pub city: bool,
+    /// When whose city it shows was last looked at.
+    #[serde(skip)]
+    pub picked: u64,
+    /// Its city's turn.
+    #[serde(skip)]
+    pub turn: turn::Turn,
+    /// Since when it has shown a city, turn after turn: its board's start (`board`).
+    #[serde(skip)]
+    pub listed: u64,
+}
+
+/// The city it shows: whose, and its agents, counted as they are drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown<'a> {
+    /// Its repository's folder.
+    pub dir: &'a str,
+    pub count: Count,
+}
+
+/// Agents counted: each task the status bar counts is in one of these, never in none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Count {
+    pub working: usize,
+    /// Its turn over, it goes on by itself: a background task runs, or a wake is set.
+    pub waiting: usize,
+    pub needs_you: usize,
+}
+
+impl Shown<'_> {
+    /// `2 working · 1 waiting`, and `1 needs you`; none for a count of 0.
+    pub fn parts(&self) -> (Option<String>, Option<String>) {
+        let Count { working, waiting, needs_you } = self.count;
+        let needs = if needs_you == 1 { "needs" } else { "need" };
+        let said = |n: usize, words: &str| (n > 0).then(|| format!("{n} {words}"));
+        let calm: Vec<String> = [said(working, "working"), said(waiting, "waiting")].into_iter().flatten().collect();
+        ((!calm.is_empty()).then(|| calm.join(" · ")), said(needs_you, &format!("{needs} you")))
+    }
 }
 
 /// One of the Curtain's windows: a display's whole frame, and whether it shows the counts and
@@ -95,7 +140,12 @@ impl Model {
                 peeks_from,
                 closed: None,
                 look: None,
+                city: false,
+                picked: since,
+                turn: turn::Turn::default(),
+                listed: since,
             });
+            self.curtain_pick(since);
             if note {
                 self.curtain_noted = true;
                 effects.push(Effect::SaveCurtainNoted);
@@ -133,9 +183,10 @@ impl Model {
         if let Some(curtain) = self.curtain.as_mut().filter(|c| c.asking && c.since == since) {
             curtain.asking = false;
             if ok {
-                // Down at once; its wink and fade play over the workspace (`face::lift`).
-                self.curtain = None;
-                effects.push(Effect::CurtainLift { since });
+                // Down at once; its wink, or its city, fades over the workspace (`face::lift`).
+                let city = self.curtain_dir().map(String::from);
+                effects.extend(self.curtain.take().map(|curtain| Effect::CurtainLift { curtain, city }));
+                self.curtain_city = None;
             } else {
                 effects.push(Effect::CurtainFront);
             }
@@ -165,11 +216,74 @@ impl Model {
             curtain.closed = Some(until);
             curtain.peeks_from = until.saturating_add(face::OUT_MS + face::QUIET_MS);
         }
+        if self.curtain_pick_due().is_some_and(|at| now >= at) {
+            self.curtain_pick(now);
+        }
     }
 
-    /// When a `Tick` is due to close the prompt.
+    /// Whose city it shows, looked at again `now`: first the repository with the most agents that need the
+    /// person, else at work; then each with one, in Repos' order, a turn each. One alone stays. None with
+    /// no agent in any: the plain Curtain.
+    fn curtain_pick(&mut self, now: u64) {
+        let counts = self.curtain_tally().repos.into_iter().enumerate();
+        let active: Vec<(usize, Count)> = counts.filter(|(_, count)| *count != Count::default()).collect();
+        let on = self.curtain_dir().and_then(|dir| self.repos.iter().position(|repo| repo.path == dir));
+        let Some(curtain) = &mut self.curtain else { return };
+        curtain.picked = now;
+        let next = match on {
+            Some(on) => {
+                let here = active.iter().any(|(at, _)| *at == on);
+                if !curtain.turn_over(now, here, active.len() > 1) {
+                    return;
+                }
+                active.iter().find(|(at, _)| *at > on).or(active.first())
+            }
+            // The first listed of equals.
+            None => active.iter().rev().max_by_key(|(_, n)| (n.needs_you, n.working, n.waiting)),
+        };
+        if !curtain.city {
+            curtain.listed = now;
+        }
+        curtain.city = next.is_some();
+        curtain.turn = turn::Turn { since: now, ends: (active.len() > 1).then(|| now.saturating_add(turn::TURN_MS)) };
+        self.curtain_city = next.map(|(at, _)| self.repos[*at].path.clone());
+    }
+
+    /// When whose city it shows is looked at again: each `PICK_MS`, and as its turn ends.
+    fn curtain_pick_due(&self) -> Option<u64> {
+        let curtain = self.curtain?;
+        Some(curtain.turn.ends.unwrap_or(u64::MAX).min(curtain.picked.saturating_add(PICK_MS)))
+    }
+
+    /// The folder of the repository whose city it shows, while it is up and Repos lists it.
+    pub fn curtain_dir(&self) -> Option<&str> {
+        let dir = self.curtain_city.as_deref().filter(|_| self.curtain.is_some_and(|c| c.city))?;
+        self.repos.iter().any(|repo| repo.path == dir).then_some(dir)
+    }
+
+    /// Whether its city turns slowly: only on the power adapter, each step a picture drawn anew. Never
+    /// under Reduce Motion (`still`).
+    pub fn curtain_spins(&self, still: bool) -> bool {
+        !still && self.curtain_dir().is_some() && self.awake.power == Power::Adapter
+    }
+
+    /// The city it shows, named and counted.
+    pub fn curtain_shown(&self) -> Option<Shown<'_>> {
+        self.curtain_dir().map(|dir| self.curtain_counted(dir))
+    }
+
+    /// The city of the repository at `dir`, counted: a lifted Curtain's too, while it fades.
+    pub fn curtain_counted<'a>(&'a self, dir: &'a str) -> Shown<'a> {
+        let at = self.repos.iter().position(|repo| repo.path == dir);
+        Shown { dir, count: at.map(|at| self.curtain_tally().repos[at]).unwrap_or_default() }
+    }
+
+    /// When a `Tick` is due: to close the prompt, or to look again whose city it shows.
     pub(crate) fn curtain_ends(&self) -> Option<u64> {
-        self.curtain.and_then(|c| c.prompt_until)
+        let curtain = self.curtain?;
+        // A city whose repository is no longer listed too: its face comes back.
+        let picks = self.curtain_pick_due().filter(|_| curtain.city || !self.repos.is_empty());
+        curtain.prompt_until.into_iter().chain(picks).min()
     }
 
     /// While it is up, a window over each display, in screen order; the counts and prompt on the

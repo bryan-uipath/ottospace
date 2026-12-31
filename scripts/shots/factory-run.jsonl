@@ -1,0 +1,54 @@
+# A factory turned on (`factories` flag): a packet the user sends, the stand-in agent at work on it, and handed on.
+{"env": {"OTTOSPACE_FEATURES": "factories", "FAKE_CTL": "{\"cmd\":\"factory_result\",\"done\":true,\"summary\":\"The menu says Settings, not Setings; its test covers it\",\"pr\":\"o/app#12\"}", "FAKE_OTTOSPACE": "{REPO}/target/web/ottospace.app/Contents/MacOS/ottospace"}}
+{"tree": "repos/app", "files": 400}
+{"write": "home/factories/app.yml", "text": "version: 1\nname: app\nrepo: {ROOT}/repos/app\n\nlimits:\n  runs_at_once: 2\n  runs_per_day: 12\n  open_items: 30\n\nstations:\n  e2e:\n    routine: e2e-nightly\n    trust: internal\n    to: backlog\n\n  logs:\n    routine: e2e-nightly\n    trust: internal\n    to: backlog\n\n  backlog:\n    queue: priority\n    release: ask\n    to: fix\n\n  fix:\n    agent: fixer\n    worktree: new\n    unasked: true\n    timeout: 90m\n    attempts: 2\n    to: review\n\n  review:\n    agent: reviewer\n    access: read\n    worktree: fix\n    on: { approve: land, changes: fix }\n    rounds: 2\n    model: claude/opus@high\n    prompt: |\n      Check each changed screen against the design system:\n      * spacing and type\n      * words and order\n      * empty, broken and selected states\n      * keys: Enter, Esc and the list's own\n\n      Open the nearest screen we have and compare. Name the file and line of each finding. Leave out what was there before this change.\n    output:\n      type: object\n      required: [findings]\n      properties:\n        findings: { type: array, items: { type: string } }\n        screens: { type: array, items: { type: string } }\n\n  land:\n    gate: ready-to-land\n    release: ask\n"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "close"}
+{"cmd": "open_file", "path": "{ROOT}/home/factories/app.yml"}
+{"until": "viewers.1.factory.stations", "is": 6}
+{"until": "viewers.1.factory.code", "is": true}
+{"click": "factory-station:1:backlog"}
+{"settle": 400}
+{"click": "factory-write:1"}
+{"cmd": "key", "keys": "A space t y p o space i n space a space m e n u enter A space s l o w space s t a r t enter", "as": "user"}
+{"until": "viewers.1.factory.held.2", "is": 2}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"settle": 400}
+{"shot": "off"}
+{"click": "factory-power:1"}
+{"until": "state.confirm.factory", "is": true}
+{"settle": 300}
+{"shot": "ask"}
+{"cmd": "key", "keys": "cmd-enter", "as": "user"}
+{"until": "viewers.1.factory.power", "is": "On"}
+{"settle": 300}
+{"shot": "on"}
+{"click": "factory-start:1:1"}
+{"until": "viewers.1.factory.running", "is": 1}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"click": "factory-station:1:fix"}
+{"settle": 600}
+{"shot": "working"}
+{"write": "agent-record/ask-1", "text": ""}
+{"until": "viewers.1.factory.held.4", "is": 1}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"click": "factory-station:1:review"}
+{"settle": 600}
+{"shot": "handed-on"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"click": "factory-station:1:backlog"}
+{"settle": 400}
+{"click": "factory-start:1:2"}
+{"until": "viewers.1.factory.running", "is": 1}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"click": "factory-station:1:fix"}
+{"settle": 400}
+{"click": "factory-stop:1:2"}
+{"until": "viewers.1.factory.running", "is": 0}
+{"write": "home/agents/fixer.md", "text": "---\nrunner: claude\n---\nFix it, and its test.\n"}
+{"until": "viewers.1.factory.power", "is": "Changed"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"click": "factory-station:1:backlog"}
+{"settle": 600}
+{"shot": "changed"}

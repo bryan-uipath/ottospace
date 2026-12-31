@@ -78,8 +78,8 @@ impl StartRow {
 
 impl Model {
     /// Task `id`, while what its start uses can still be changed: never started, no routine's run.
-    fn start_open(&self, id: TaskId) -> Option<&Task> {
-        let task = self.tasks.live(id).filter(|task| task.undone() && task.routine.is_none())?;
+    pub(super) fn start_open(&self, id: TaskId) -> Option<&Task> {
+        let task = self.tasks.live(id).filter(|task| task.undone() && !task.unattended())?;
         self.never_started(id).then_some(task)
     }
 
@@ -117,7 +117,8 @@ impl Model {
     fn start_agents(&self, task: &Task) -> Vec<StartRow> {
         let now = task.who().unwrap_or(self.default_agent()).to_string();
         let saved = self.saved_agents.iter().map(|saved| saved.name.clone()).filter(|name| self.is_saved(name));
-        let built_in = agents::names(&self.models, Vec::new());
+        // No aliases: a row has no room for the model one stands for, and that model has a row.
+        let built_in = agents::names(&self.models, Vec::new()).into_iter().filter(|name| self.alias(name).is_none());
         // On a worker, only what it runs (as it last said).
         let worker = task.machine.and_then(|id| self.workers.iter().find(|w| w.id == id));
         let runs = |runner| worker.is_none_or(|w| crate::workers::unrun(w, runner).is_none());

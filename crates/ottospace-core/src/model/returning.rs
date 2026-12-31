@@ -57,7 +57,7 @@ impl Model {
             return Err("it is on its way already".into());
         }
         if !w.gives {
-            return Err(format!("{} runs an older ottospace: set it up again in Machines", w.name));
+            return Err(format!("{} runs an older Taloplex: set it up again in Machines", w.name));
         }
         if w.link != Link::Up {
             return Err(format!("{} is not connected", w.name));
@@ -69,7 +69,7 @@ impl Model {
             return Err("its agent is stopping: try again once it has".into());
         }
         // A worker moves one at a time, either way.
-        if self.returning.iter().any(|r| r.worker == w.id) || self.sending.iter().any(|m| m.worker == w.id) {
+        if self.worker_moves(w.id) {
             return Err(format!("another task is moving from or to {}: try again once it has", w.name));
         }
         let repo = self.task_repo(task).ok_or("its repository is not listed in Repos here")?.path.clone();
@@ -266,7 +266,7 @@ impl JobState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::chat::tests::{events, texts, typed};
     use crate::model::sending::tests::{ATLAS, job, live, rows};
@@ -274,7 +274,7 @@ mod tests {
     use crate::transcript::{Event, Outcome};
 
     /// A task whose agent runs on `atlas`, its turn over.
-    fn there() -> (Model, Subject, TaskId) {
+    pub(crate) fn there() -> (Model, Subject, TaskId) {
         let (mut m, two, id) = live();
         m.repo_dirs.worktrees = Some("/trees".into());
         m.tasks.set_machine(id, Some(ATLAS));
@@ -529,7 +529,7 @@ mod tests {
             assert!(!back(&mut m, id).iter().any(|e| !matches!(e, Effect::Notice { .. })), "{why}");
             why
         };
-        assert!(why(&|m, _| m.workers[0].gives = false).contains("older ottospace"));
+        assert!(why(&|m, _| m.workers[0].gives = false).contains("older Taloplex"));
         assert!(why(&|m, _| m.workers[0].link = Link::Lost { since: 0 }).contains("not connected"));
         assert!(why(&|m, _| m.repo_dirs.worktrees = None).contains("worktrees_dir"));
         assert!(why(&|m, _| m.repos.clear()).contains("not listed"));

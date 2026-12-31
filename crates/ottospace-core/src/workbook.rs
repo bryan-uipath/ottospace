@@ -628,7 +628,7 @@ impl Model {
 
     /// Whether `action` would bring a closing workspace back or change what it keeps for its Undo:
     /// a tab of it selected or closed; a pane of it focused, entered, closed or moved,
-    /// or one moved into it; a mark in it gone to. Refused from a client (`CLOSING`); any other
+    /// or one moved into it. Refused from a client (`CLOSING`); any other
     /// step not the user's that puts it on the row is undone (`keep_closing`).
     pub(crate) fn touches_closing(&self, action: &Action) -> bool {
         let closing_space = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));
@@ -642,10 +642,6 @@ impl Model {
             Action::Close { pane } => closing(pane.or(self.focused).and_then(of_pane)),
             Action::MovePane { pane, tab } => closing(Some(*tab)) || closing(pane.or(self.focused).and_then(of_pane)),
             Action::DropPane { source, target, .. } => closing(of_pane(*source)) || closing(of_pane(*target)),
-            Action::MarkGo { mark, .. } => {
-                let Some(mark) = self.marks.find(mark).and_then(|id| self.marks.get(id)) else { return false };
-                closing(self.mark_pane(mark).and_then(of_pane).or_else(|| self.mark_tab(mark)))
-            }
             _ => false,
         }
     }
@@ -796,6 +792,61 @@ mod tests {
     const UID: &str = "9f3a61c2d4e5b708";
     const UID_2: &str = "1b7c0e9a55d2f346";
 
+    /// An empty workspace, named or not, closes once left; not one that holds a terminal, whose name is being
+    /// typed, or never yet on show (a client's, about to be filled). Nor is one on show.
+    #[test]
+    fn an_empty_workspace_closes_once_left() {
+        let tick = |m: &mut Model| {
+            assert!(m.due(m.now) || m.spent_spaces().is_empty(), "the shell looks at once");
+            m.update(Action::Tick { now: m.now }.sent_by(Origin::System));
+        };
+        let home = Action::SpaceOpen { space: Owner::Home };
+        let mut m = Model::default();
+        m.update(Action::WorkbookNew { uid: UID.into() });
+        let id = m.workbooks.list[0].id;
+        m.workbooks.list[0].name = "Budget".into();
+        tick(&mut m);
+        assert_eq!(names(&m), ["Budget"], "on show");
+        m.update(home.clone());
+        m.mark_input = Some(MarkInput::Workbook { workbook: id, text: Field::default() });
+        assert_eq!(m.spent_spaces(), [], "its name is being typed");
+        m.mark_input = None;
+        tick(&mut m);
+        assert!(names(&m).is_empty() && m.space_tabs(&Owner::Workbook { id }).is_empty());
+        assert_eq!(m.workbooks.notice(), None, "nothing is said");
+        // A terminal in it.
+        m.update(Action::WorkbookNew { uid: UID.into() });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        m.update(home);
+        tick(&mut m);
+        assert_eq!(names(&m).len(), 1);
+        // One not seen yet.
+        let book = m.workbooks.add(Workbook::new(UID_2.into(), "Later".into()));
+        let of = Owner::Workbook { id: book };
+        m.spaces.push(crate::model::Space::new(of.clone()));
+        assert_eq!(m.spent_spaces(), []);
+        m.spaces.iter_mut().filter(|space| space.of == of).for_each(|space| space.seen = true);
+        assert_eq!(m.spent_spaces(), [of.clone()]);
+        // A window on its way there, and a question on show: it waits.
+        let (axis, tab_of) = (Right, Some(of.clone()));
+        m.new_window =
+            Some(crate::model::NewWindowWait { app: "Notes".into(), since: 0, axis, tab_of, tab: 0, beside: None });
+        assert_eq!(m.spent_spaces(), []);
+        m.new_window = None;
+        m.confirm = Some(crate::model::Confirm::default());
+        assert_eq!(m.spent_spaces(), []);
+        m.confirm = None;
+        // Bound to a task: with it, once done.
+        let task = m.tasks.add("plan".into(), 3, crate::tasks::State::NeedsYou);
+        m.workbooks.bind(book, Some(task));
+        m.spaces.iter_mut().filter(|space| space.of == of).for_each(|space| space.of = Owner::Task { id: task });
+        assert_eq!(m.spent_spaces(), []);
+        m.tasks.set_state(task, crate::tasks::State::Done);
+        assert_eq!(m.spent_spaces(), [Owner::Task { id: task }]);
+        m.close_spent_spaces(&mut Vec::new());
+        assert_eq!(m.workbooks.bound_to(task), None);
+    }
+
     fn names(m: &Model) -> Vec<&str> {
         m.workbooks.listed().map(|book| book.name.as_str()).collect()
     }
@@ -865,13 +916,7 @@ mod tests {
             m.update(Action::WorkbookEdit { workbook: 1 });
             let before = format!("{m:?}");
             // A client's key in the name being typed, its ↵ and its Esc, are refused as well.
-            let typed = [
-                Action::FieldEdit { edit: Edit::Insert("x".into()) },
-                Action::MarkSubmit,
-                Action::MarkBackspace,
-                Action::MarkCancel,
-                Action::MarkPrefix,
-            ];
+            let typed = [Action::FieldEdit { edit: Edit::Insert("x".into()) }, Action::MarkSubmit, Action::MarkCancel];
             for action in typed {
                 assert_eq!(m.refusal(&action, origin), Some(USERS_ALONE), "{action:?}");
             }

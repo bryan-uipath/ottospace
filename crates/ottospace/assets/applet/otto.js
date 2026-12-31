@@ -1,4 +1,4 @@
-// `otto`: what an app's page may ask of ottospace (docs/ai/apps/api.md). Runs before the page's own
+// `taloplex`: what an app's page may ask of ottospace (docs/ai/apps/api.md). Runs before the page's own
 // scripts. An ask is a marked console line; the answer comes by `__otto`, run in the page.
 (() => {
   "use strict";
@@ -6,9 +6,10 @@
   // This document's own: an answer to the one before a reload is not for it.
   const token = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
   const asked = new Map(), waiting = [], heard = new Set();
-  // Which load of it in Design this is; none: the app as it is kept.
-  const load = window.__ottoLoad, view = "__ottoView";
+  // Whether it is loaded in Design, and which document this is.
+  const load = window.__ottoLoad, doc = window.__ottoDoc, view = "__ottoView";
   let last = 0;
+  // Its words are the first name's: an app of then may match them.
   const failed = code => Object.assign(new Error("otto: " + code), { code });
   // At most 64 on their way: the app drops lines past its queue.
   const next = () => {
@@ -21,10 +22,10 @@
   // Each line sent is answered: one the app could not read (half an emoji in a key, a value past
   // 1 MB) is refused here.
   const ask = (op, key, value) => new Promise((yes, no) => {
-    if (!["ready", "broke", "parts"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
+    if (!["ready", "broke", "parts", "fetch"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
     if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(failed("too_big"));
     const id = ++last;
-    waiting.push({ id, line: JSON.stringify({ token, load, id, op, key, value }), done: { yes, no } });
+    waiting.push({ id, line: JSON.stringify({ token, doc, id, op, key, value }), done: { yes, no } });
     next();
   });
   const fixed = (name, value) => Object.defineProperty(window, name, { value });
@@ -46,7 +47,8 @@
   if (load) {
     const broke = why => ask("broke", undefined, String(why).slice(0, 500).toWellFormed()).catch(() => {});
     addEventListener("error", e => broke(e.message || "a part of the page did not load"), true);
-    addEventListener("unhandledrejection", e => broke(e.reason?.message ?? e.reason));
+    // The user's Block or ×, or a host that is down, is no fault of the draft.
+    addEventListener("unhandledrejection", e => ["not_approved", "unavailable"].includes(e.reason?.code) || broke(e.reason?.message ?? e.reason));
     addEventListener("securitypolicyviolation", e => broke(`refused: ${e.effectiveDirective} ${e.blockedURI}`));
   }
   // An element's place in the page, for the next version of it: its id, else its steps down from the body.
@@ -131,7 +133,17 @@
     }
     scrollTo(...page);
   };
-  fixed("otto", Object.freeze({
+  // Four at a time, as Taloplex makes them: the rest wait here, not refused as busy.
+  let out = 0;
+  const line = [];
+  const turn = async made => {
+    if (out >= 4) await new Promise(go => line.push(go));
+    else out++;
+    try { return await made(); } finally { line.length ? line.shift()() : out--; }
+  };
+  // Not `fixed`: an app of before may have a `taloplex` of its own.
+  // Its types, which a test holds it to: `ottospace-core/assets/api.ts`.
+  window.taloplex = Object.freeze(/** @satisfies {import("./api").App} */ ({
     ready: async () => {
       if (load && !drew) resume();
       drew = true;
@@ -139,11 +151,22 @@
       if (load) await new Promise(done => setTimeout(done));
       return ask("ready");
     },
-    store: Object.freeze({
+    store: Object.freeze(/** @satisfies {import("./api").Store} */ ({
       get: key => ask("get", key),
       // Its JSON, kept as written. `undefined` takes the key out, as `null`.
-      set: async (key, value) => ask("set", key, JSON.stringify(value) ?? "null"),
-    }),
+      set: async (key, value) => {
+        let json;
+        // One that holds itself has none.
+        try { json = JSON.stringify(value) ?? "null"; } catch { throw failed("bad_input"); }
+        return ask("set", key, json);
+      },
+    })),
+    // The network, by Taloplex: only a host in `uses` of `app.json` the user allowed.
+    fetch: async (url, { method = "GET", headers = {}, body } = {}) => {
+      const asks = { url: String(url), method: String(method).toUpperCase(), headers: Object.entries(headers).map(([k, v]) => [k, String(v)]), body };
+      if (body !== undefined && typeof body !== "string") throw failed("bad_input");
+      return turn(() => ask("fetch", undefined, JSON.stringify(asks)));
+    },
     theme: Object.freeze({
       // As the colours given last say.
       get kind() { return document.getElementById("otto-theme").textContent.startsWith(":root{color-scheme:light") ? "light" : "dark"; },
@@ -155,4 +178,6 @@
       return () => heard.delete(fn);
     },
   }));
+  // Its name before: apps written with it still run.
+  fixed("otto", window.taloplex);
 })();

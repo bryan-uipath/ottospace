@@ -165,13 +165,6 @@ impl Workspace {
         if self.paste_files(window, cx) {
             return true;
         }
-        // One copied in Finder goes into a new app's line, by its path.
-        if matches!(self.model.field(), Some(("applet", _)))
-            && let Some(file) = self.clipboard.files().first()
-        {
-            self.edit(Edit::Paste(file.to_string_lossy().into_owned()), window, cx);
-            return true;
-        }
         // An image and no text (a screenshot copied): attached to the message being written.
         let writing = self.model.field().is_some_and(|(of, _)| matches!(of, "compose" | "talk"));
         if writing && self.clipboard.text(cx).is_none() && self.paste_image(window, cx) {
@@ -191,8 +184,8 @@ impl Workspace {
             "bug" => self.bug_field.clone(),
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
-            "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-            | "applet" => self.mark_field.clone(),
+            "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
+            | "packet" | "board" => self.mark_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.
@@ -229,14 +222,15 @@ impl Workspace {
             "compose",
             "note",
             "picker",
-            "mark",
             "workbook",
             "tab",
             "worktree",
             "address",
             "comment",
             "design",
-            "applet",
+            "name",
+            "packet",
+            "board",
             "inspector",
             "slot",
         ] {
@@ -248,14 +242,13 @@ impl Workspace {
         }
     }
 
-    /// True if a mark's name is being typed and `position` is in its field: a click there
+    /// True if a name is being typed and `position` is in its field: a click there
     /// places the cursor, and does not end the typing.
     pub fn in_mark_name(&self, position: gpui::Point<Pixels>) -> bool {
         let renaming = self.model.field().is_some_and(|(of, _)| {
             matches!(
                 of,
-                "mark"
-                    | "workbook"
+                "workbook"
                     | "tab"
                     | "task"
                     | "worktree"
@@ -263,13 +256,15 @@ impl Workspace {
                     | "address"
                     | "comment"
                     | "design"
-                    | "applet"
+                    | "name"
+                    | "packet"
+                    | "board"
             )
         });
         // A comment's: who sees it, under its field.
         let typed = self.marks.borrow().get(&crate::Mark::ThreadTyped).is_some_and(|at| at.contains(&position));
         (typed && self.model.edits_comment())
-            || renaming && (typed || self.drawn_of("mark").borrow().bounds.contains(&position))
+            || renaming && (typed || self.mark_field.borrow().bounds.contains(&position))
     }
 
     /// The Edit menu's Cut, Select All, Undo and Redo, and their keys when no handler took them.
@@ -372,8 +367,8 @@ impl Workspace {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     this.drawn_of(of).borrow_mut().pointer_y = event.position.y;
                     this.field_press(event.position.x, event.click_count, event.modifiers.shift, window, cx);
-                    // A mark's name sits in its row: the row's click would go to the mark, and
-                    // the section's take the keyboard back. Either ends the rename.
+                    // A name sits in its row: the row's click would open it, and the section's
+                    // take the keyboard back. Either ends the rename.
                     if this.in_mark_name(event.position) {
                         cx.stop_propagation();
                     }
@@ -393,7 +388,7 @@ impl Workspace {
                 accent: theme::accent(self.model.mode()),
                 // The new-task box has several rows.
                 rows: match of {
-                    "btw" => ROWS,
+                    "btw" | "board" => ROWS,
                     "comment" => crate::viewer::comment_rows(&self.model)[1],
                     "compose" => ROWS,
                     _ => 1,

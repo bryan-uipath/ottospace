@@ -4,6 +4,7 @@ use super::{Action, Model};
 use crate::Rect;
 use crate::act::{self, Act, Place};
 use crate::agent_mode::{AppUse, Level};
+use crate::features::Feature;
 
 impl Model {
     /// The shell's news of an act; anyone else's is ignored. An act only on a pane at See and act.
@@ -41,11 +42,7 @@ impl Model {
     pub(super) fn act_whole(&mut self, pane: super::PaneId, task: crate::tasks::TaskId, what: AppUse, at: u64) {
         // The shell tells of these as they start (`ActStarted`).
         let told = matches!(what, AppUse::Scroll | AppUse::Eval);
-        // Its act just before (a list's `type`, then `wait`) is seen first: its mark and words stay.
-        let seen = self.acts.get(&pane).is_none_or(|last| {
-            last.task != task || last.kind.whole() || last.marked_until().is_none_or(|until| at >= until)
-        });
-        if what.whole() && !told && seen && self.acts_on(pane) {
+        if what.whole() && !told && seen(self.acts.get(&pane), task, at) && self.acts_on(pane) {
             // The last act's number: the next one told is newer.
             let id = self.acts.get(&pane).map_or(0, |last| last.id);
             self.act_new(pane, (id, task), (what, false), (None, None), None, at);
@@ -66,68 +63,43 @@ impl Model {
         at: u64,
     ) {
         let last = self.acts.remove(&pane);
-        let (last, other) = match last {
-            Some(last) if last.task == task => {
-                let other = last.others(at);
-                (Some(last), other)
-            }
-            other => (None, other.map(|other| (Box::new(Act { other: None, ..other }), at))),
-        };
-        // From where its task's cursor is: a quick run of acts is one path, never back to the robot.
-        let (from, shows) = last.as_ref().map_or_else(|| (vec![(Place::Robot, 1.)], 0.), |last| last.onward(at));
-        // Of the whole page: it stays where it is, if it shows.
-        let rest = match &last {
-            _ if !kind.whole() => Place::Header,
-            Some(last) if shows > 0. => last.to(),
-            _ => Place::Corner,
-        };
-        // A reaction still floating floats on, and a status not said again holds.
-        let said = match status {
-            Some(status) => act::status_line(&status).map(|status| (status, at)),
-            None => last.as_ref().and_then(|last| last.said.clone()),
-        };
-        let left = last.as_ref().and_then(|last| last.leaves_mark(at));
-        let stays = last.as_ref().filter(|last| {
-            let marks = last.marked_until().is_none_or(|until| at < until);
-            marks && kind.whole() && last.mark() == act::Mark::Whole
-        });
-        let stays = stays.map(|last| (last.from.clone(), last.shows, last.at, last.left));
-        let floats = last.map(|last| last.floats).unwrap_or_default();
-        let target = act::aimable(target).filter(|_| !kind.whole());
-        let typed = typed.as_deref().and_then(act::typed_line);
-        let (used, ended) = (at, None);
-        let mut act = Act {
-            id,
-            task,
-            kind,
-            right,
-            target,
-            rest,
-            at,
-            from,
-            shows,
-            used,
-            held: at,
-            ended,
-            typed,
-            said,
-            floats,
-            left,
-            other,
-        };
-        if self.acts_met.insert((pane, task)) {
-            act.react(act::Float::Hello, at);
-        }
-        // One read after another: the page's outline stays, not lit anew.
-        if let Some((from, shows, at, left)) = stays {
-            act = Act { from, shows, at, left, ..act };
-        }
+        let hello = self.acts_met.insert((pane, task));
+        let act = next(last, hello, (id, task), (kind, right), (target, typed), status, at);
         self.acts.insert(pane, act);
+    }
+
+    /// `task`'s use of desktop window `window` in no pane (`WindowUsed`), a read as it starts, an act once done:
+    /// its cursor there, as on a pane. Hello at its first there.
+    pub(super) fn window_acted(
+        &mut self,
+        window: u32,
+        task: crate::tasks::TaskId,
+        what: AppUse,
+        (target, typed, status): (Option<Rect>, Option<String>, Option<String>),
+        ok: bool,
+        at: u64,
+    ) {
+        // A read right after its act: the act's mark and words stay, as on a pane.
+        let last = self.window_acts.get_mut(&window);
+        if let Some(last) = last.filter(|last| what.whole() && !seen(Some(&**last), task, at)) {
+            return last.touch(at);
+        }
+        let last = self.window_acts.remove(&window);
+        let hello = self.windows_met.insert((window, task));
+        let mut act = next(last, hello, (0, task), (what, false), (target, typed), status, at);
+        act.end(ok, at);
+        self.window_acts.insert(window, act);
     }
 
     /// `task`'s turn ended well at `at`: its cursor cheers on the pane it last acted on.
     pub(super) fn acts_cheer(&mut self, task: crate::tasks::TaskId, at: u64) {
-        if let Some(act) = self.acts.values_mut().filter(|act| act.task == task).max_by_key(|act| act.used) {
+        if let Some(act) = self
+            .acts
+            .values_mut()
+            .chain(self.window_acts.values_mut())
+            .filter(|act| act.task == task)
+            .max_by_key(|act| act.used)
+        {
             act.cheer(at);
         }
     }
@@ -153,7 +125,96 @@ impl Model {
         let mut met = std::mem::take(&mut self.acts_met);
         met.retain(|(pane, _)| self.pane(*pane).is_some());
         self.acts_met = met;
+        // A desktop window's, while it is there and its app at See or more.
+        let mut acts = std::mem::take(&mut self.window_acts);
+        acts.retain(|id, _| {
+            let app = self.desktop.windows.iter().find(|w| w.id == *id).map(|w| w.app.as_str());
+            app.is_some_and(|app| self.desktop_level(app) >= Level::See) && self.features.on(Feature::DesktopApps)
+        });
+        self.window_acts = acts;
+        let mut met = std::mem::take(&mut self.windows_met);
+        met.retain(|(id, _)| self.desktop.windows.iter().any(|w| w.id == *id));
+        self.windows_met = met;
+        let taken = self.window_acts.keys().filter(|id| self.user_in(**id) || self.desktop.taken.contains(id));
+        self.desktop.taken = taken.copied().collect();
     }
+}
+
+/// Whether a use of the whole of what `last` acted on shows now: that act of the same task's (a list's
+/// `type`, then `wait`) is seen first.
+fn seen(last: Option<&Act>, task: crate::tasks::TaskId, at: u64) -> bool {
+    last.is_none_or(|last| {
+        last.task != task || last.kind.whole() || last.marked_until().is_none_or(|until| at >= until)
+    })
+}
+
+/// `task`'s act number `id`, from where the cursor of `last` is. `hello`: its first there.
+fn next(
+    last: Option<Act>,
+    hello: bool,
+    (id, task): (u64, crate::tasks::TaskId),
+    (kind, right): (AppUse, bool),
+    (target, typed): (Option<Rect>, Option<String>),
+    status: Option<String>,
+    at: u64,
+) -> Act {
+    let (last, other) = match last {
+        Some(last) if last.task == task => {
+            let other = last.others(at);
+            (Some(last), other)
+        }
+        other => (None, other.map(|other| (Box::new(Act { other: None, ..other }), at))),
+    };
+    // From where its task's cursor is: a quick run of acts is one path, never back to the robot.
+    let (from, shows) = last.as_ref().map_or_else(|| (vec![(Place::Robot, 1.)], 0.), |last| last.onward(at));
+    // Of the whole page: it stays where it is, if it shows.
+    let rest = match &last {
+        _ if !kind.whole() => Place::Header,
+        Some(last) if shows > 0. => last.to(),
+        _ => Place::Corner,
+    };
+    // A reaction still floating floats on, and a status not said again holds.
+    let said = match status {
+        Some(status) => act::status_line(&status).map(|status| (status, at)),
+        None => last.as_ref().and_then(|last| last.said.clone()),
+    };
+    let left = last.as_ref().and_then(|last| last.leaves_mark(at));
+    let stays = last.as_ref().filter(|last| {
+        let marks = last.marked_until().is_none_or(|until| at < until);
+        marks && kind.whole() && last.mark() == act::Mark::Whole
+    });
+    let stays = stays.map(|last| (last.from.clone(), last.shows, last.at, last.left));
+    let floats = last.map(|last| last.floats).unwrap_or_default();
+    let target = act::aimable(target).filter(|_| !kind.whole());
+    let typed = typed.as_deref().and_then(act::typed_line);
+    let (used, ended) = (at, None);
+    let mut act = Act {
+        id,
+        task,
+        kind,
+        right,
+        target,
+        rest,
+        at,
+        from,
+        shows,
+        used,
+        held: at,
+        ended,
+        typed,
+        said,
+        floats,
+        left,
+        other,
+    };
+    if hello {
+        act.react(act::Float::Hello, at);
+    }
+    // One read after another: the page's outline stays, not lit anew.
+    if let Some((from, shows, at, left)) = stays {
+        act = Act { from, shows, at, left, ..act };
+    }
+    act
 }
 
 #[cfg(test)]

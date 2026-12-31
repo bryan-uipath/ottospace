@@ -546,6 +546,19 @@ pub unsafe fn float_panel(ns_view: *mut c_void) {
     }
 }
 
+/// A `float_panel` with nothing of macOS's round it: no shadow (it outlines the room round Ask's card), no
+/// fade as it goes out and back (`give_keys`).
+///
+/// # Safety
+/// As `float_panel`.
+pub unsafe fn bare_panel(ns_view: *mut c_void) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.setHasShadow(false);
+        window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::None);
+    }
+}
+
 /// Makes the view's window the side rail's: over other apps, on every Space of its display, a full
 /// screen app's too. Click-through until `click_through` says otherwise.
 ///
@@ -586,19 +599,23 @@ pub unsafe fn backdrop_panel(ns_view: *mut c_void) {
     );
 }
 
-/// The backdrop over the apps on its display, a full screen one too, until one comes to the front; or under
-/// them all again.
+/// The backdrop over the apps on its display (`front`), a full screen one too, until one comes to the front. Then
+/// left where it is `among` their windows, or under them all again.
 ///
 /// # Safety
 /// As `rail_panel`.
-pub unsafe fn backdrop_front(ns_view: *mut c_void, on: bool) {
+pub unsafe fn backdrop_front(ns_view: *mut c_void, front: bool, among: bool) {
     let view = unsafe { &*(ns_view as *const NSView) };
     let Some(window) = view.window() else { return };
-    window.setLevel(if on { NSNormalWindowLevel } else { NSNormalWindowLevel - 1 });
+    // Only a change: setting its level may move it over its peers.
+    let level = if among { NSNormalWindowLevel } else { NSNormalWindowLevel - 1 };
+    if window.level() != level {
+        window.setLevel(level);
+    }
     let full_screen = NSWindowCollectionBehavior::FullScreenAuxiliary;
     let behavior = window.collectionBehavior() & !full_screen;
-    window.setCollectionBehavior(if on { behavior | full_screen } else { behavior });
-    if on {
+    window.setCollectionBehavior(if front { behavior | full_screen } else { behavior });
+    if front {
         window.orderFrontRegardless();
     }
 }
@@ -748,6 +765,30 @@ pub unsafe fn curtain_alpha(ns_view: *mut c_void, alpha: f64, through: bool) {
         window.setAlphaValue(alpha.clamp(0., 1.));
         window.setIgnoresMouseEvents(through);
     }
+}
+
+/// The alpha at which a window over others looks opaque, yet macOS does not call them hidden: under one at
+/// 1, a covered app's web pages stop (tried on macOS 26, 2026-12-30: 0.999 is enough, over all that cover).
+pub const LETS_BEHIND_DRAW: f64 = 0.999;
+
+/// Whether what is under the view's window draws on while it covers it (`LETS_BEHIND_DRAW`).
+///
+/// # Safety
+/// As `curtain_panel`.
+pub unsafe fn let_behind_draw(ns_view: *mut c_void, on: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.setAlphaValue(if on { LETS_BEHIND_DRAW } else { 1. });
+    }
+}
+
+/// The view's window's alpha.
+///
+/// # Safety
+/// As `curtain_panel`.
+pub unsafe fn alpha(ns_view: *mut c_void) -> Option<f64> {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    view.window().map(|window| window.alphaValue())
 }
 
 /// The system's Reduce Transparency.

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Effect, Kind, Model, PaneId};
+use super::{Action, Effect, Kind, Model, Origin, PaneId};
 use crate::edit::{Edit, Field};
 use crate::marks::MarkInput;
 use crate::tasks::TaskId;
@@ -23,8 +23,12 @@ const MAX_ADDRESS: usize = 8192;
 pub enum Page {
     /// A routine run's `report.html` (`routines::report_path`).
     Report { task: crate::tasks::TaskId },
+    /// What a task's agent did in the desktop's windows (`audit`), step by step: its audit's `steps.jsonl`.
+    Steps { task: crate::tasks::TaskId },
     /// An HTML file an agent opened (`OpenPage`): its absolute path.
     File { path: String },
+    /// A page a machine's agent attached (`sealed`), by its kept copy's path: no network, no other file, no way out.
+    Sealed { path: String },
     /// An app of the user's (`applets`), by its id: its folder's `index.html`.
     App { id: String },
     /// A machine's desktop (`hosts`), as its provider's `desktop` serves it: that one page alone. Its id is
@@ -92,7 +96,7 @@ impl RendererEnd {
     }
 }
 
-/// Why a page of ours (a report, the conversation) is not shown: its renderer ended.
+/// Why a page (a web page, a report, the conversation) is not shown: its renderer ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageStop {
     pub end: RendererEnd,
@@ -145,6 +149,8 @@ impl PageStop {
                 format!("Renderer exited with status {WEBRTC_EXIT}: WebRTC's removal was not confirmed")
             }
             RendererEnd::Exited(code) => format!("Renderer exited with status {code}"),
+            // Chromium's `RESULT_CODE_KILLED_BAD_MESSAGE`: it broke a rule of what a page may ask.
+            RendererEnd::Killed(3) => "Chromium killed the renderer for a bad message (code 3)".into(),
             RendererEnd::Killed(code) => format!("Renderer was killed (code {code})"),
             RendererEnd::Crashed(signal) => format!("Renderer crashed (signal {signal})"),
             RendererEnd::OutOfMemory => "Renderer ran out of memory".into(),
@@ -198,6 +204,43 @@ pub(crate) fn page_url(url: &str) -> Option<String> {
 
 /// Why a task may not read or act on a web pane: it shows no web page (a local file, or none known).
 pub(crate) const FILES_USERS: &str = "shows no web page (a local file, or none yet): no task reads or acts on it";
+
+/// How the kept copy of a page a machine's agent attached ends: said by its name, it stays sealed though its
+/// task or its record is gone.
+const SEALED: &str = ".sealed.html";
+
+/// `name`, a kept copy's, as a machine's page: `1-0.html` → `1-0.sealed.html`.
+pub fn seal(name: &str) -> String {
+    format!("{}{SEALED}", name.rsplit_once('.').map_or(name, |(stem, _)| stem))
+}
+
+/// Whether the file at `path` opens as `Page::Sealed` alone, whatever opens it. In any case the disk takes for the
+/// same: `ſ` (U+017F) is an `s` to it.
+pub fn sealed(path: &str) -> bool {
+    path.to_uppercase().ends_with(&SEALED.to_uppercase())
+}
+
+/// The pane that shows the HTML file at `path` as a page: a machine's sealed, any other a web pane on its
+/// `file:///` address. None: no address takes it.
+pub(super) fn file_kind(path: &str) -> Option<Kind> {
+    let url = address(path)?;
+    Some(match sealed(path) {
+        true => Kind::Page { page: Page::Sealed { path: path.into() } },
+        false => Kind::Web { url, profile: None },
+    })
+}
+
+/// Whether a pane of `kind` shows the file at `path` as a page.
+pub(super) fn on_file(kind: &Kind, path: &str) -> bool {
+    match kind {
+        Kind::Web { url, .. } => file_path(url).as_deref() == Some(path),
+        Kind::Page { page: Page::Sealed { path: of } } => of == path,
+        _ => false,
+    }
+}
+
+/// Why a machine's page does not open at a typed address.
+const SEALED_ELSEWHERE: &str = "A machine's page opens from its task's evidence";
 
 /// Why a typed address opens nothing, for the toast.
 pub(crate) const NOT_AN_ADDRESS: &str = "Not an address: try https://… or a file's /path";
@@ -329,12 +372,12 @@ impl Model {
         }
     }
 
-    /// The user's click on web pane `pane`'s address: the pane focused (its page has the keys
+    /// The user's click on web pane `pane`'s address, ⌘L or ⌘B: the pane focused (its page has the keys
     /// after ↵), its URL in a field there, all selected.
     pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind) else { return };
         // Only a pane on show has its address to click: none of another tab.
-        if !self.mark_input_may_start() || !self.shown_panes().contains(&pane) {
+        if !self.mark_input_may_start() || !self.on_show(pane) {
             return;
         }
         let url = url.clone();
@@ -344,12 +387,30 @@ impl Model {
         self.mark_input = Some(MarkInput::Address { pane, text });
     }
 
+    /// What the user's ⌘L does on a web page: its address to type, or, typed in already, all of it
+    /// selected again, words kept. None: no page has the keyboard, or a client's key: ⌘L is the
+    /// conversation's (`TalkKeys`).
+    pub fn address_key(&self, by: Origin) -> Option<Action> {
+        // A dialog over the page has the keyboard, though `keyboard_web` still names the page.
+        if by != Origin::User || self.slot_dialog.is_some() || self.cookie_import.is_some() {
+            return None;
+        }
+        if matches!(self.field(), Some(("address", _))) {
+            return Some(Action::FieldEdit { edit: Edit::SelectAll });
+        }
+        let pane = self.keyboard_web()?;
+        matches!(self.pane(pane)?.kind, Kind::Web { .. }).then_some(Action::WebAddressEdit { pane })
+    }
+
     /// ↵ in the address: an address goes (`Effect::WebLoad`) and is the pane's; anything else
     /// leaves the field open, as typed, and the toast says why.
     pub(crate) fn web_address_submit(&mut self, pane: PaneId, typed: &str, effects: &mut Vec<Effect>) {
         let Some(url) = in_home(typed, self.home.as_deref()).and_then(|typed| address(&typed)) else {
             return effects.push(Effect::Notice { text: NOT_AN_ADDRESS.into() });
         };
+        if file_path(&url).is_some_and(|path| sealed(&path)) {
+            return effects.push(Effect::Notice { text: SEALED_ELSEWHERE.into() });
+        }
         self.mark_input = None;
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
             && let Kind::Web { url: was, .. } = &mut found.kind
@@ -430,7 +491,7 @@ impl Model {
             // `owner_place`: a workspace closing takes none, and one off screen is marked.
             Some(at) if self.owner_place(task, Some(at)).is_some() => Some(self.open_tab(at, kind, effects)),
             Some(_) => None,
-            None => self.open_beside_talk(task, kind, effects),
+            None => self.open_beside_talk(task, kind, crate::layout::Axis::Right, effects),
         };
         if let Some(id) = id {
             self.agent.opened.insert(id, task);
@@ -438,10 +499,12 @@ impl Model {
     }
 
     /// The page task `task`'s agent opened that is drawn in its workspace: its next one is a tab there, not one
-    /// more split. Never one with the focus, there or kept for the user's return: they may be typing in it.
+    /// more split. Never one with the focus, there or kept for the user's return: they may be typing in it. Nor the
+    /// one on the rail's display: a tab over it would send it home.
     fn opened_drawn(&self, task: TaskId) -> Option<PaneId> {
         let theirs = |id: &PaneId| {
             self.agent.opened.get(id) == Some(&task)
+                && self.stage() != Some(*id)
                 && self.focused != Some(*id)
                 && self.tabs.iter().all(|tab| tab.focused != Some(*id))
         };
@@ -451,24 +514,29 @@ impl Model {
 
     /// A pane of `kind` a task's agent asked for, in its workspace (`owner_place`), never taking the
     /// keyboard; `None`: its workspace is gone.
-    pub(super) fn open_beside_talk(&mut self, task: TaskId, kind: Kind, effects: &mut Vec<Effect>) -> Option<PaneId> {
-        let right = crate::layout::Axis::Right;
+    pub(super) fn open_beside_talk(
+        &mut self,
+        task: TaskId,
+        kind: Kind,
+        axis: crate::layout::Axis,
+        effects: &mut Vec<Effect>,
+    ) -> Option<PaneId> {
         Some(match self.owner_place(task, None) {
             None => return None,
             Some(super::spaces::Place::Behind(at, from)) => {
-                self.open_in_background(at, kind, right, from, false, effects)
+                self.open_in_background(at, kind, axis, from, false, effects)
             }
             // On show: a split beside its conversation, as `open_file`'s; the keyboard stays where it was.
             // Not `open`: it would take the keyboard, end a mode or fill an empty pane.
             // A first pane no one's keys are in would take them: in a tab behind instead.
             Some(super::spaces::Place::Shown(None)) if self.focused.is_none() && self.keys_to_pane() => {
                 let at = self.push_tab_behind(self.task_space(task));
-                self.open_in_background(at, kind, right, None, false, effects)
+                self.open_in_background(at, kind, axis, None, false, effects)
             }
             Some(super::spaces::Place::Shown(from)) => {
                 let was = self.focused;
                 // Beside its conversation, else the focused pane (as `open_page`): never the whole tab.
-                let id = self.add(kind, from.or(was), right);
+                let id = self.add(kind, from.or(was), axis);
                 // A tab's first pane must be focused; the conversation keeps the keyboard (`talk.keys`).
                 self.focused = was.or(Some(id));
                 effects.push(Effect::Opened(id));
@@ -505,7 +573,7 @@ impl Model {
     }
 
     /// The pane showing `page`: one on show first. Not a closing workspace's.
-    pub(crate) fn page_pane(&self, page: &Page) -> Option<PaneId> {
+    pub fn page_pane(&self, page: &Page) -> Option<PaneId> {
         self.pane_where(|p| matches!(&p.kind, Kind::Page { page: of } if of == page))
     }
 
@@ -524,7 +592,8 @@ impl Model {
             Page::Report { task } => {
                 self.tasks.get(*task).and_then(|t| t.report) == Some(crate::routines::Report::Html)
             }
-            Page::File { .. } => false,
+            Page::Steps { task } => self.audited(*task),
+            Page::File { .. } | Page::Sealed { .. } => false,
             Page::App { id } => self.applets.listed.iter().any(|app| app.id == *id && app.why.is_none()),
             Page::Desktop { host } => self.host_desktop(host),
         };
@@ -539,7 +608,7 @@ impl Model {
         }
     }
 
-    /// `OpenPage`: a web pane on the file's address (`file:///…`, its full path) right of `beside`
+    /// `OpenPage`: a pane showing the file as a page (`file_kind`) right of `beside`
     /// (default: the focused pane), taking no keyboard: an agent shows the person a page, it never
     /// takes their typing. One showing it already reloads (the agent rewrote it). A `beside` not on
     /// show: nothing, no tab switched. Task `owner`'s: in its workspace (`owner_place`); off screen,
@@ -555,9 +624,10 @@ impl Model {
         if !crate::viewer::sound(&path) {
             return;
         }
-        let Some(url) = address(&path) else { return };
-        let kind = Kind::Web { url, profile: None };
-        let reload = |pane| Effect::WebGo { pane, step: WebStep::Reload, user: false };
+        let Some(kind) = file_kind(&path) else { return };
+        // A sealed one's copy never changes: nothing to load again.
+        let again = !sealed(&path);
+        let reload = |pane| again.then_some(Effect::WebGo { pane, step: WebStep::Reload, user: false });
         let named = beside;
         // An owner's: where its workspace takes it, and a pane there showing it already reloads.
         let beside = match owner.map(|owner| self.owner_place(owner, beside)) {
@@ -565,7 +635,7 @@ impl Model {
             Some(Some(super::spaces::Place::Behind(at, from))) => {
                 let showing = self.with_stacked(self.leaves_of(at)).into_iter().find(|id| self.shows_file(*id, &path));
                 if let Some(id) = showing {
-                    return effects.push(reload(id));
+                    return effects.extend(reload(id));
                 }
                 match tab.then(|| self.tab_target(at, named.and(from))).flatten() {
                     Some(to) => self.open_tab(to, kind, effects),
@@ -576,14 +646,14 @@ impl Model {
             Some(Some(super::spaces::Place::Shown(from))) => {
                 let held = self.with_stacked(self.leaves_of(self.active));
                 if let Some(id) = held.into_iter().find(|id| self.shows_file(*id, &path)) {
-                    return effects.push(reload(id));
+                    return effects.extend(reload(id));
                 }
                 from
             }
             // A pane kept behind a pane tab stands for its stack's place.
             None if beside.is_some_and(|id| !self.shown_panes().contains(&self.shown_of(id))) => return,
-            None => match self.web_pane(|of| file_path(of).as_deref() == Some(path.as_str())) {
-                Some(id) => return effects.push(reload(id)),
+            None => match self.pane_where(|p| on_file(&p.kind, &path)) {
+                Some(id) => return effects.extend(reload(id)),
                 None => beside,
             },
         };
@@ -599,12 +669,9 @@ impl Model {
         effects.push(Effect::Opened(id));
     }
 
-    /// Pane `id` is a web pane on the file at `path` (Chromium's escaping aside), not in a closing workspace.
+    /// Pane `id` shows the file at `path` as a page (Chromium's escaping aside), not in a closing workspace.
     fn shows_file(&self, id: PaneId, path: &str) -> bool {
-        let on = |url: &str| file_path(url).as_deref() == Some(path);
-        self.pane(id).is_some_and(|p| matches!(&p.kind, Kind::Web { url, .. } if on(url)))
-            && !self.in_closing(id)
-            && self.asker_reaches(id)
+        self.pane(id).is_some_and(|p| on_file(&p.kind, path)) && !self.in_closing(id) && self.asker_reaches(id)
     }
 
     /// The web pane whose address passes `on`: one on show first. Not a closing workspace's.
@@ -615,15 +682,24 @@ impl Model {
     /// The pane that passes `on`: one on show first. Not a closing workspace's.
     pub(crate) fn pane_where(&self, on: impl Fn(&super::Pane) -> bool) -> Option<PaneId> {
         let open: Vec<PaneId> = self.panes.iter().filter(|p| on(p) && !self.in_closing(p.id)).map(|p| p.id).collect();
-        let shown = self.shown_panes();
-        open.iter().find(|id| shown.contains(id)).or(open.first()).copied()
+        open.iter().find(|id| self.on_show(**id)).or(open.first()).copied()
     }
 
     /// What a page's header says in place of an address: `report · made-up-ci`, `brief.html`.
     pub fn page_title(&self, page: &Page) -> String {
         let task = match page {
             Page::Report { task } => task,
+            Page::Steps { task } => {
+                let title = self.tasks.get(*task).map_or("", |t| &t.title);
+                return format!("What it did · {title}");
+            }
             Page::File { path } => return path.rsplit('/').next().unwrap_or_default().to_string(),
+            // As its agent named it.
+            Page::Sealed { path } => {
+                let file = path.rsplit('/').next().unwrap_or_default();
+                let piece = self.evidence.list.iter().find(|p| p.file == file);
+                return piece.map_or(file, |p| &p.name).to_string();
+            }
             Page::App { id } => return self.applets.name(id).to_string(),
             Page::Desktop { host } => return format!("{} · desktop", self.host_name(host)),
         };
@@ -660,7 +736,6 @@ impl Model {
 mod tests {
     use super::*;
     use crate::layout::Axis;
-    use crate::model::{Action, Origin};
 
     #[test]
     fn a_pages_picture_fills_a_place_of_its_size_and_is_never_stretched_in_another() {
@@ -847,6 +922,39 @@ mod tests {
     }
 
     #[test]
+    fn cmd_l_is_the_focused_pages_address_and_the_conversations_elsewhere() {
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        m.update(Action::Focus { pane });
+        let selected = |m: &Model| m.field().map(|(of, f)| (of, f.selected().to_string()));
+        let key = |m: &mut Model| m.address_key(Origin::User).map(|action| m.update(action)).is_some();
+        assert!(key(&mut m));
+        assert_eq!(selected(&m), Some(("address", "https://example.com/a".into())));
+        // Again, the words typed so far: kept, all selected.
+        m.update(Action::FieldEdit { edit: Edit::Insert("example.org".into()) });
+        assert_eq!(selected(&m), Some(("address", String::new())));
+        assert!(key(&mut m));
+        assert_eq!(selected(&m), Some(("address", "example.org".into())));
+        m.update(Action::MarkCancel);
+        // A client's is the conversation's, as before.
+        assert_eq!(m.address_key(Origin::Socket), None);
+        // Nor under a dialog, though the page keeps the focus.
+        m.update(Action::CookieImportOpen { pane });
+        assert!(m.cookie_import.is_some() && m.focused == Some(pane));
+        assert_eq!(m.address_key(Origin::User), None);
+        m.update(Action::CookieImportClose);
+        assert!(m.address_key(Origin::User).is_some());
+        // The key reference over the page, its DevTools or a terminal: not the address.
+        m.update(Action::ToggleKeys);
+        assert_eq!(m.address_key(Origin::User), None);
+        m.update(Action::ToggleKeys);
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.address_key(Origin::User), None);
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        assert_eq!(m.address_key(Origin::User), None);
+    }
+
+    #[test]
     fn the_users_key_opens_a_web_pane_while_a_conversation_has_the_keys() {
         for axis in [Axis::Right, Axis::Down] {
             let mut m = Model::default();
@@ -1022,6 +1130,8 @@ mod tests {
         }
         assert_eq!(PageStop { end: RendererEnd::Crashed(11) }.detail(), "Renderer crashed (signal 11)");
         assert_eq!(PageStop { end: RendererEnd::Exited(1) }.detail(), "Renderer exited with status 1");
+        assert_eq!(PageStop { end: RendererEnd::Killed(9) }.detail(), "Renderer was killed (code 9)");
+        assert!(PageStop { end: RendererEnd::Killed(3) }.detail().contains("bad message"));
         // Chromium on macOS gives the raw wait status: `_exit(77)` is 19712.
         assert_eq!(RendererEnd::exited(19712), RendererEnd::Exited(WEBRTC_EXIT));
         assert_eq!(RendererEnd::exited(77), RendererEnd::Exited(WEBRTC_EXIT));
@@ -1076,6 +1186,47 @@ mod tests {
                 .sent_by(Origin::Socket),
         );
         assert_eq!(m.panes.len(), panes);
+    }
+
+    /// A machine's page is never a web pane's, whoever opens it: an agent, a chat's link, a typed address.
+    #[test]
+    fn a_machines_page_opens_sealed_whatever_opens_it() {
+        assert_eq!(seal("1-0.html"), "1-0.sealed.html");
+        assert!(sealed("/h/1-0.\u{17f}ealed.html") && !sealed("/h/1-0.html") && !sealed("/h/sealed.html"));
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let typing = m.focused;
+        let path = "/h/evidence/1/1-0.Sealed.HTML".to_string();
+        let page = Page::Sealed { path: path.clone() };
+        let open = Action::OpenPage { path: path.clone(), beside: None, owner: None, tab: false };
+        m.update(open.clone().sent_by(Origin::Socket));
+        let pane = m.page_pane(&page).expect("its page");
+        assert_eq!(m.focused, typing, "the keyboard stays");
+        assert_eq!(m.update(open.sent_by(Origin::Socket)), [], "the one pane, nothing loaded again");
+        let link = |browser| Action::LinkOpen { url: path.clone(), pane: None, browser };
+        assert_eq!(m.update(link(true)), [], "nor in the browser");
+        m.update(link(false));
+        assert_eq!((m.focused, m.panes.len()), (Some(pane), 2));
+        m.update(Action::Close { pane: Some(pane) });
+        m.update(link(false));
+        assert!(m.page_pane(&page).is_some());
+        assert_eq!(m.title_path(m.page_pane(&page).unwrap()), None, "no menu, so no browser");
+        // The row of the call that opened it.
+        let go = || {
+            let opened = super::super::call_rows::Opened::File { path: path.clone(), page: true };
+            Action::CallGo { go: super::super::call_rows::Go::Pane(opened) }
+        };
+        let panes = m.panes.len();
+        m.update(go());
+        assert_eq!((m.focused, m.panes.len()), (m.page_pane(&page), panes), "the one pane");
+        m.update(Action::Close { pane: m.page_pane(&page) });
+        m.update(go());
+        assert!(m.page_pane(&page).is_some());
+        let web = m.open(Kind::Web { url: String::new(), profile: None }, Axis::Right, None, &mut Vec::new());
+        let mut effects = Vec::new();
+        m.web_address_submit(web, &path, &mut effects);
+        assert_eq!(effects, [Effect::Notice { text: SEALED_ELSEWHERE.into() }]);
+        assert!(m.panes.iter().all(|p| !matches!(&p.kind, Kind::Web { url, .. } if !url.is_empty())));
     }
 
     #[test]

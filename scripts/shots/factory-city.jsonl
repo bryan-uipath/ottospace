@@ -1,0 +1,55 @@
+# A factory's file as its city (`factories` flag): its stations, belts and its repository's own code city, in 3D
+# and 2D; a station's card; a broken one's; and its text.
+{"env": {"OTTOSPACE_FEATURES": "factories"}}
+{"tree": "repos/app", "files": 400}
+{"write": "home/factories/app.yml", "text": "version: 1\nname: app\nrepo: {ROOT}/repos/app\n\nlimits:\n  runs_at_once: 2\n  runs_per_day: 12\n  open_items: 30\n\nstations:\n  e2e:\n    routine: e2e-nightly\n    trust: internal\n    to: backlog\n\n  logs:\n    routine: e2e-nightly\n    trust: internal\n    to: backlog\n\n  backlog:\n    queue: priority\n    release: ask\n    to: fix\n\n  fix:\n    agent: fixer\n    worktree: new\n    unasked: true\n    timeout: 90m\n    attempts: 2\n    to: review\n\n  review:\n    agent: reviewer\n    access: read\n    worktree: fix\n    on: { approve: land, changes: fix }\n    rounds: 2\n    model: claude/opus@high\n    prompt: |\n      Check each changed screen against the design system:\n      * spacing and type\n      * words and order\n      * empty, broken and selected states\n      * keys: Enter, Esc and the list's own\n\n      Open the nearest screen we have and compare. Name the file and line of each finding. Leave out what was there before this change.\n    output:\n      type: object\n      required: [findings]\n      properties:\n        findings: { type: array, items: { type: string } }\n        screens: { type: array, items: { type: string } }\n\n  land:\n    gate: ready-to-land\n    release: ask\n", "first": true}
+{"write": "home/factories/torn.yml", "text": "version: 1\nname: torn\nrepo: {ROOT}/repos/app\n\nlimits:\n  runs_at_once: 2\n  runs_per_day: 12\n  open_items: 30\n\nstations:\n  e2e:\n    routine: e2e-nightly\n    trust: internal\n    to: backlog\n\n  logs:\n    routine: e2e-nightly\n    trust: internal\n    to: backlog\n\n  backlog:\n    queue: priority\n    release: ask\n    to: fix\n\n  fix:\n    agent: fixer\n    worktree: new\n    unasked: true\n    timeout: 90m\n    attempts: 2\n    to: reveiw\n\n  review:\n    agent: reviewer\n    access: read\n    worktree: fix\n    on: { approve: land, changes: fix }\n    rounds: 2\n\n  land:\n    gate: ready-to-land\n    release: ask\n", "first": true}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "close"}
+{"cmd": "open_file", "path": "{ROOT}/home/factories/app.yml"}
+{"until": "viewers.1.factory.stations", "is": 6}
+{"until": "viewers.1.factory.code", "is": true}
+{"settle":600}
+{"shot":"3d"}
+{"click":"factory-station:1:fix"}
+{"until": "viewers.1.factory.picked", "is": true}
+{"settle":400}
+{"shot":"card"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"click":"factory-station:1:review"}
+{"until": "viewers.1.factory.picked", "is": true}
+{"settle":400}
+{"shot":"prompt"}
+{"click":"factory-told-fold:1"}
+{"until": "viewers.1.factory.told", "is": true}
+{"settle":400}
+{"wheel":"factory-told-fold:1","at":[0.5,-2],"dy":-2}
+{"sleep_ms":200}
+{"shot":"told"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"click":"factory-station:1:backlog"}
+{"settle":400}
+{"click":"factory-write:1"}
+{"cmd":"key","keys":"M a d e space u p space t e s t space f a i l s enter A space s l o w space s t a r t enter A space t y p o space i n space a space m e n u enter","as":"user"}
+{"until": "viewers.1.factory.held.2", "is": 3}
+{"cmd":"key","keys":"escape","as":"user"}
+{"click":"factory-urgent:1:2"}
+{"settle":600}
+{"shot":"work"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"click":"factory-2d:1"}
+{"until": "viewers.1.factory.flat", "is": true}
+{"until": "viewers.1.factory.stations", "is": 6}
+{"settle":400}
+{"shot":"2d"}
+{"cmd":"open_file","path":"{ROOT}/home/factories/torn.yml"}
+{"sleep_ms":2500}
+{"settle":400}
+{"shot":"broken"}
+{"write":"home/settings.json","text":"{\"city_synthwave\":false}"}
+{"settle":1400}
+{"shot":"slate"}
+{"write":"home/settings.json","text":"{\"theme\":\"ottospace light\"}"}
+{"settle":1400}
+{"shot":"light"}

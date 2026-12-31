@@ -117,6 +117,29 @@ pub fn parent(pid: i32) -> Option<i32> {
     short_info(pid).map(|info| info.parent as i32)
 }
 
+/// `PRIO_DARWIN_PROCESS` and `PRIO_DARWIN_BG` (`<sys/resource.h>`).
+const DARWIN_PROCESS: c_int = 4;
+const DARWIN_BG: c_int = 0x1000;
+/// `PROC_FLAG_EXT_DARWINBG` (`<sys/proc_info.h>`): put in the background from outside. A process's own
+/// ask (`taskpolicy -b`) is another flag, which `set_background` never clears.
+const EXT_BACKGROUND: u32 = 0x10000;
+
+/// Whether `pid` was put in the background from outside, or was started by one that was.
+pub fn in_background(pid: i32) -> bool {
+    short_info(pid).is_some_and(|info| info.flags & EXT_BACKGROUND != 0)
+}
+
+/// Puts `pid` in the background (efficiency cores, throttled disk), or back. What it starts from then
+/// on follows it; what it had started does not. False: it is gone, or another user's.
+pub fn set_background(pid: i32, on: bool) -> bool {
+    unsafe extern "C" {
+        fn setpriority(which: c_int, who: u32, priority: c_int) -> c_int;
+    }
+    // 0 is this process.
+    // SAFETY: plain integers.
+    pid > 0 && unsafe { setpriority(DARWIN_PROCESS, pid as u32, if on { DARWIN_BG } else { 0 }) } == 0
+}
+
 /// The process group of `pid`. `None`: it is gone.
 pub fn group(pid: i32) -> Option<i32> {
     short_info(pid).map(|info| info.group as i32)
@@ -404,6 +427,33 @@ mod tests {
         child.wait().expect("wait");
         // Low on a loaded Mac; in the wrong units it would be 40 times over.
         assert!((1..1_200_000).contains(&share), "{share}");
+    }
+
+    #[test]
+    fn a_process_in_the_background_takes_its_new_children_along_and_comes_back() {
+        // An agent running this in a call: all of it is in the background already.
+        if in_background(std::process::id() as i32) {
+            return eprintln!("skipped: call mode slows this test run");
+        }
+        let mut shell = std::process::Command::new("/bin/sh");
+        let mut shell = shell.args(["-c", "read go; sleep 30 & wait"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let pid = shell.id() as i32;
+        assert!(!in_background(pid) && set_background(pid, true) && in_background(pid));
+        drop(shell.stdin.take());
+        let child = (0..200).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            children(pid).first().copied()
+        });
+        let child = child.expect("its child");
+        assert!(in_background(child), "started by one in the background");
+        assert!(set_background(pid, false) && !in_background(pid));
+        assert!(in_background(child), "each is put back on its own");
+        assert!(set_background(child, false) && !in_background(child));
+        for pid in [child, pid] {
+            std::process::Command::new("/bin/kill").arg(pid.to_string()).status().expect("kill");
+        }
+        shell.wait().expect("wait");
+        assert!(!set_background(i32::MAX, true) && !set_background(0, true) && !set_background(1, true));
     }
 
     #[test]

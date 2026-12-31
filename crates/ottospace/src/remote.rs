@@ -22,7 +22,7 @@ use crate::collect::random_hex;
 use crate::{Workspace, config, event_log, tags};
 
 mod changes;
-mod say;
+pub(crate) mod say;
 mod voice;
 
 /// How often the interfaces' addresses are read again: a new Wi-Fi address moves the listener.
@@ -545,7 +545,9 @@ impl Workspace {
                 Some(url) => host(url).into(),
                 None => self.pane_label(pane).to_string().into(),
             };
-            if let Some(terminal) = id.and_then(|id| self.terminals.get(&id)) {
+            // Never one the device may not watch (`Ask::Terminal`): a machine's, a sign-in.
+            let watched = id.filter(|id| self.model.remote_input_check(*id).is_ok());
+            if let Some(terminal) = watched.and_then(|id| self.terminals.get(&id)) {
                 tab["screen"] = terminal.remote_screen();
             }
         }

@@ -3,8 +3,6 @@
 //! element is pressed (`AXPress`) or, a text field, focused. A task's agent (`act`) presses or sets
 //! a text field's value, never focuses. No event posted.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::{CFBoolean, CFRetained, CFString};
 use ottospace_core::agent_mode;
@@ -18,8 +16,8 @@ use crate::ax_tree;
 pub const GONE: &str = "the window is gone: nothing was pressed";
 const BUSY: &str = "the control is gone or the app did not answer: nothing was pressed";
 const REFUSED: &str = "the app refused the press";
-/// An agent's act, when the user took the pane (or its grant went) while it was found.
-const TAKEN: &str = "the user took the pane, or agent mode changed, before the press: nothing was pressed";
+/// An agent's act, when the user took the pane or window (or its grant went) while it was found.
+const TAKEN: &str = "the user took it, it was covered, agent mode changed, or the Curtain came or went, before the press: nothing was pressed";
 
 /// Finds the element at `path` in the window `id` of `pid` and presses it, if it is still the one
 /// labelled (`role`, `at`). Blocking AX IPC with the tree reader's short timeout: off the UI thread.
@@ -46,7 +44,7 @@ pub enum Act<'a> {
 
 /// As `press`, for a task's agent: the element found again and checked, the agent's own rules
 /// asked of it again (`agent_mode::act_kind`, no password field above it), then pressed or its
-/// value set while `gate` still says the act may go (the user took the pane: it closes); a text
+/// value set if `gate`, asked last with its frame on screen now, says the act may go (the user took the pane: it may not); a text
 /// field is never focused, so the app never takes the user's keyboard.
 pub fn act(
     pid: i32,
@@ -54,14 +52,14 @@ pub fn act(
     path: &[usize],
     (role, at): (&str, Frame),
     what: Act,
-    gate: &AtomicBool,
+    gate: impl FnOnce(Frame) -> bool,
 ) -> Result<(), &'static str> {
     let (element, press, now, secure_above) = found(pid, id, path, role, at)?;
     let set = matches!(what, Act::Set(_));
     if secure_above || agent_mode::act_kind(&now) != Some(set) {
         return Err(sneak_apps::MOVED);
     }
-    if !gate.load(Ordering::SeqCst) {
+    if !now.frame.is_some_and(gate) {
         return Err(TAKEN);
     }
     let err = match (what, press) {

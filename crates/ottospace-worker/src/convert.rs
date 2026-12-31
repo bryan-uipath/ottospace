@@ -1,6 +1,7 @@
 //! A runner's `Event` as the link carries it: a `match` with no wildcard, so a new variant fails
 //! to compile until it is carried or dropped here on purpose. Images and session ids stay here.
 
+use ottospace_agents::attach::{self, Attach, Call};
 use ottospace_agents::{Event, Ticket};
 use ottospace_core::activity::Station;
 use ottospace_core::ask::Question;
@@ -19,6 +20,8 @@ pub(crate) enum Carried {
         questions: Vec<msg::Question>,
     },
     Closed(Ticket),
+    Attach(Call, Attach),
+    Query(Call, msg::Query),
     Exited {
         code: Option<i32>,
         signal: Option<i32>,
@@ -32,7 +35,7 @@ pub(crate) enum Carried {
     Dropped,
 }
 
-fn name<T: serde::Serialize>(value: &T) -> String {
+pub(crate) fn name<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "other".into())
 }
 
@@ -53,7 +56,12 @@ pub(crate) fn carry(event: Event) -> Carried {
         Event::TextDelta { text } => E::TextDelta { text: text.text().into() },
         Event::Text { text } => E::Text { text: text.text().into() },
         Event::ToolStart { id, parent, tool, station, label, detail, diff: _, gist: _ } => {
-            E::ToolStart { id, parent, tool, station: station.id().into(), label, detail: detail.text().into() }
+            let mut detail = detail.text().to_string();
+            // The main finds the piece by its file's name, and splits no Windows path.
+            if tool == ottospace_core::evidence::TOOL {
+                detail = detail.replace(std::path::MAIN_SEPARATOR, "/");
+            }
+            E::ToolStart { id, parent, tool, station: station.id().into(), label, detail }
         }
         Event::ToolEnd { id, failed, output } => E::ToolEnd { id, failed, output: output.text().into() },
         Event::Subtask { id, description } => E::Subtask { id, description: description.text().into() },
@@ -90,6 +98,14 @@ pub(crate) fn carry(event: Event) -> Carried {
             let window =
                 |w: ottospace_core::limits::Window| msg::Window { mins: w.mins, used: w.used, resets: w.resets };
             return Carried::Limits { windows: windows.into_iter().map(window).collect(), whole };
+        }
+        Event::Attach { call, file } => return Carried::Attach(call, file),
+        Event::Query { call, query } => {
+            let query = match query {
+                attach::Query::Machines => msg::Query::Machines,
+                attach::Query::TaskNew { line, body, machine } => msg::Query::TaskNew { line, body, machine },
+            };
+            return Carried::Query(call, query);
         }
         Event::SideStarted { .. }
         | Event::SideAnswer { .. }

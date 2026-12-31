@@ -1,4 +1,4 @@
-# An agent's message to a session in the user's own terminal (`session_send` flag): ottospace never
+# An agent's message to a session in the user's own terminal: ottospace never
 # writes there, so its row offers Copy in Send's place.
 {"env":{"FAKE_SAY_PASS":"1"}}
 {"write":"repos/app/README.md","text":"# App\n"}

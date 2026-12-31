@@ -18,7 +18,7 @@ const MOST_LEFT: usize = 20;
 const MOST_TICK_MS: u64 = 60_000;
 
 /// Why a client's report of the disk or a member's worktree is refused.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what git and the disk say";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what git and the disk say";
 
 /// Why a line that tags more is not sent.
 pub(crate) const TOO_MANY: &str = "at most 4 agents in a call";
@@ -37,6 +37,8 @@ impl Model {
     ) -> Result<(), &'static str> {
         let mut members: Vec<Member> = Vec::new();
         for (name, effort) in agents {
+            // As its task is filed: an arm set now names the same agent then.
+            let name = self.filed_tag(name);
             if !members.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
                 // Settled here, as the box said it: a saved agent moved to another runner since gains no mode.
                 let mode = mode.filter(|_| self.takes_mode(&name));
@@ -236,6 +238,11 @@ impl Model {
         for task in std::mem::take(&mut self.finish.leaving) {
             if self.agent_runs(&Subject::Task(task)) {
                 self.finish.leaving.push(task);
+                continue;
+            }
+            // Done taken back meanwhile: it stays. Cleaned is done with too.
+            let host = self.tasks.get(self.tasks.host(task));
+            if !host.is_some_and(|host| matches!(host.state, State::Done | State::Cleaned)) {
                 continue;
             }
             let Some(why) = self.remove_worktree(task, effects) else { continue };
@@ -446,7 +453,15 @@ impl Model {
         let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
         match self.agent_start(&subject).filter(|_| !self.agent_runs(&subject)) {
             Some(start) => self.launch(subject, start, brief, effects),
-            None => self.tasks.set_state(id, State::NeedsYou),
+            None => {
+                self.tasks.set_state(id, State::NeedsYou);
+                // Nothing to answer it: over in this step, not at whatever comes next.
+                if self.run_over(id)
+                    && let Some(call) = self.board(id)
+                {
+                    call.phase = Phase::Over;
+                }
+            }
         }
     }
 
