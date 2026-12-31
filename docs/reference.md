@@ -45,7 +45,7 @@ terminals do not keep running. What is designed but not built: the
 | Sneak mode (⌘; or ⌘⌃G): a letter label on each of Taloplex's own controls, and on the buttons and text fields of the focused app pane; typing it clicks the control, presses the app's button, or focuses its text field | Works today |
 | Scrolling over an app pane you are not in enters it (`APP`), as a click does, and that first scroll reaches the app | Verified on CI (`e2e-apps`): the wheel enters, the window comes up under the pointer and the canary receives the first scroll |
 | [Command palette](#command-palette) (⌘⇧P): every command of the menu bar by name, with its key; a Developer group | Works today |
-| [Go to](#go-to) (⌘P): a task, done ones too, by its name, number, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
+| [Go to](#go-to) (⌘P): a task, done ones too, by its name, number, pull requests, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
 | [Accessibility inspector](#accessibility-inspector): a hosted app's accessibility tree in the right drawer's place, read-only | Works today |
 | [Zoom out](#zoom-out) (⌘⇧\\): every tab of the workspace on show as a tile on a grid, each a live miniature; arrows select, ↵ goes in, Esc goes back | Works today |
 | Marks (Mark Pane, Mark Tab, ⌘' and a letter): named ways back to a pane or a tab, kept in `~/.ottospace/marks.json` | Works today |
@@ -152,7 +152,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘' then a letter | Go to the mark with that letter. The status bar shows `GO TO` while it waits; Esc, or a letter of no mark, ends the wait and nothing else happens. If the mark's pane or tab is open, its tab comes forward and the pane takes focus (an app pane is focused, not entered). Else it is opened: a terminal in the recorded directory, the app's window in a pane (the one with the recorded title, else its only window, else its main one; an app that is not running is started), or the tab with its splits. A tab opens with what can be opened: a pane whose directory is gone or whose window could not be hosted is empty and says why, and going to the tab again tries it again |
 | ⌘⌥1 … ⌘⌥9 | Go to one of the first nine marks, in the order of the Marks section |
 | ⌘⌃E | List mode: the bar (Repos, Tasks, Calendar while a feed is set, Marks) takes the keyboard, on the open section, or the first if none is. On a mark `x` removes it, `r` renames it, `m` gives it a letter, ⇧J / ⇧K move it down / up, and `u` puts the last removed mark back. `j`/`k` or arrows move, `gg` / `G` go to the first / last row, ⌃D / ⌃U half a page down / up, ⌃F / ⌃B a page, a count repeats a move or names a row (`5j`, `3G`) (the selected row always scrolled into view); ↵ opens the row (⇧↵ splits down); in Tasks a heading is a row too, and ↵ or space on it folds or unfolds it; in Repos so is a repository's name: ↵ or space folds or unfolds it, ← folds the selected row's repository and → unfolds it, `a` makes a worktree of it; Tab changes section; on a task `s` snoozes one hour, `h` holds, `x` dismisses, `u` undoes; in Calendar ← and → go a day back and on, `t` to today; Esc or ⌘⌃E leaves |
-| ⌘; or ⌘⌃G | Sneak mode: every control Taloplex draws (rail icons, bar rows, tabs and their ×, top-bar buttons, pane headers and their ×, each pane, the drawer's buttons and picks, the top row's spaces and their ×, the home screen's buttons, rows and nodes) gets a short label, home-row letters first. A control whose click a key does too gets no letters: its key shows instead, outlined (the top row's splits ⌘E and ⌘⇧E, its fill and bug buttons, the first nine tabs ⌘1–⌘9, the drawer rail's + ⌘N), until a letter is typed; Home's rows, which show their keys already, get nothing. Type a label and the control does what a click does; a pane's label focuses it, or gives an app pane the keyboard. A × (pane or tab) always has a two-letter label. On a small control (an icon, a ×, a tab, a row, a header: under three labels wide or high) the label sits beside it, touching its edge, and the control gets a thin outline in the label's colour; above or below first, or at the side in a column such as the rail. It stays in the window and in the control's own scroll area or pane, and covers no other small control and no other label; with no room beside it, it takes the control's freest corner. A pane's label stays in its middle. The side rail's display has labels too, the rail while it is out, its grid of apps and their pins, an app's menu, and the code view while no app is over it: the window's own controls get the short ones first, and ⌘; works in its diff as well. Two-letter labels narrow on the first letter; ⌫ takes it back. Esc, a click, a letter that goes on with no label, or any ⌘ shortcut leaves; the shortcut then runs (⌘C copies, ⌘V pastes). Other keys do nothing. The labels follow what is drawn: if a control moves its label moves, and if it goes its label goes. What happens by itself (a shell exits, an agent files a task) does not end the mode. Starting it hides the accessibility overlay (⌘⌃A). Not ⌃G alone: a terminal needs that key. On a keyboard layout with no Latin letters, the keys type the letters they have under ⌘. From `APP` mode return first. Over the new-task box only your own ⌘; starts it (a socket client's is refused: your keys type its line), and only its own controls get labels (+, the mic, comment, ?, its pickers, this checkout or a new worktree, Start, the tags' caps; and in two letters its ×, and the × of a snapshot, an image, a quick note's pill, its folder or its project); Esc gives its line the keys back. The focused app pane's elements get labels too, in orange (APP mode's colour), always two letters or more so one stray key presses nothing in another app: those its accessibility tree says can be pressed (`AXPress`) or typed in (text fields), enabled, at least 4 points each way where the pane shows them, the innermost of nested ones, at most 150 (nearest the pane's top left). They are placed as Taloplex's own are, inside the pane, around Taloplex's labels. Their labels start with the letters Taloplex's own leave free, 19 two-letter labels to each such letter (e.g. `ta`, `ts`, `td`); the first letter only narrows. Only when those letters run out do they go under a × label's first letter, or take three letters. They appear once the app's tree is read, a moment after Taloplex's own, and follow it while the mode is on (read again each second); the status bar says how many, e.g. `12 controls in Calculator`. An orange label presses that element (`AXPress`) and the pane stays parked; a text field's label focuses the field and gives the app the keyboard, so you type there. Before it presses, Taloplex finds the element again and checks it is the same (role, enabled, place in its window within 2 points); if not, nothing is pressed and the status bar says the control moved. Sneak sets no value, opens no menu and scrolls nothing in the app, and only your own typed letter presses: a socket client's letter of an orange label is refused. Apps that build their accessibility tree only on request (Electron, Chrome's pages, Spotify) show few elements, and get few labels; Taloplex asks an Electron or Chromium app for its full tree while your sneak mode is on its pane, and turns it off after (below). Entering an app pane raises its window, as a click on the pane does |
+| ⌘; or ⌘⌃G | Sneak mode: every control Taloplex draws (rail icons, bar rows, tabs and their ×, top-bar buttons, pane headers and their ×, each pane, the drawer's buttons and picks, the top row's spaces and their ×, the home screen's buttons, rows and nodes) gets a short label, home-row letters first. A control whose click a key does too gets no letters: its key shows instead, outlined (the top row's splits ⌘E and ⌘⇧E, its fill and bug buttons, the first nine tabs ⌘1–⌘9, the drawer rail's + ⌘N), until a letter is typed; Home's rows, which show their keys already, get nothing. Type a label and the control does what a click does; a pane's label focuses it, or gives an app pane the keyboard. A × (pane or tab) always has a two-letter label. A card that asks for a permission (an app's network, a site's `localhost`) has none: only a click answers it. On a small control (an icon, a ×, a tab, a row, a header: under three labels wide or high) the label sits beside it, touching its edge, and the control gets a thin outline in the label's colour; above or below first, or at the side in a column such as the rail. It stays in the window and in the control's own scroll area or pane, and covers no other small control and no other label; with no room beside it, it takes the control's freest corner. A pane's label stays in its middle. The side rail's display has labels too, the rail while it is out, its grid of apps and their pins, an app's menu, and the code view while no app is over it: the window's own controls get the short ones first, and ⌘; works in its diff as well. Two-letter labels narrow on the first letter; ⌫ takes it back. Esc, a click, a letter that goes on with no label, or any ⌘ shortcut leaves; the shortcut then runs (⌘C copies, ⌘V pastes). Other keys do nothing. The labels follow what is drawn: if a control moves its label moves, and if it goes its label goes. What happens by itself (a shell exits, an agent files a task) does not end the mode. Starting it hides the accessibility overlay (⌘⌃A). Not ⌃G alone: a terminal needs that key. On a keyboard layout with no Latin letters, the keys type the letters they have under ⌘. From `APP` mode return first. Over the new-task box only your own ⌘; starts it (a socket client's is refused: your keys type its line), and only its own controls get labels (+, the mic, comment, ?, its pickers, this checkout or a new worktree, Start, the tags' caps; and in two letters its ×, and the × of a snapshot, an image, a quick note's pill, its folder or its project); Esc gives its line the keys back. The focused app pane's elements get labels too, in orange (APP mode's colour), always two letters or more so one stray key presses nothing in another app: those its accessibility tree says can be pressed (`AXPress`) or typed in (text fields), enabled, at least 4 points each way where the pane shows them, the innermost of nested ones, at most 150 (nearest the pane's top left). They are placed as Taloplex's own are, inside the pane, around Taloplex's labels. Their labels start with the letters Taloplex's own leave free, 19 two-letter labels to each such letter (e.g. `ta`, `ts`, `td`); the first letter only narrows. Only when those letters run out do they go under a × label's first letter, or take three letters. They appear once the app's tree is read, a moment after Taloplex's own, and follow it while the mode is on (read again each second); the status bar says how many, e.g. `12 controls in Calculator`. An orange label presses that element (`AXPress`) and the pane stays parked; a text field's label focuses the field and gives the app the keyboard, so you type there. Before it presses, Taloplex finds the element again and checks it is the same (role, enabled, place in its window within 2 points); if not, nothing is pressed and the status bar says the control moved. Sneak sets no value, opens no menu and scrolls nothing in the app, and only your own typed letter presses: a socket client's letter of an orange label is refused. Apps that build their accessibility tree only on request (Electron, Chrome's pages, Spotify) show few elements, and get few labels; Taloplex asks an Electron or Chromium app for its full tree while your sneak mode is on its pane, and turns it off after (below). Entering an app pane raises its window, as a click on the pane does |
 | ⌘⇧C | Visual mode on the terminal (the status bar says `SELECT`): `hjkl`/arrows, `w b e 0 ^ $`, `H M L` move; `v` / `V` select; `y` or ↵ copies and leaves; Esc leaves |
 
 **Text fields.** The new-task box's line and the picker's filter are the same field, with the
@@ -574,11 +574,30 @@ import { command, shell } from "taloplex";
 
 command("Open Today's Note", async () => {
   await shell.cmd("mkdir -p ~/notes && touch ~/notes/$(date +%F).md && open ~/notes/$(date +%F).md");
+}, { key: "cmd-ctrl-y" });
+```
+
+`key` runs it with no palette, while Taloplex has the keyboard (not while an app's window in a pane has it): `cmd-ctrl-` and a letter, or `cmd-ctrl-shift-` and a letter.
+Its row in ⌘⇧P shows it. A key that is Taloplex's own, or macOS's (⌘⌃D looks a word up, ⌘⌃Q locks the screen), stays so: the command has none, and a card and
+`ottospace config check` say whose it is.
+
+A command can also ask Taloplex, as it runs: `windows.list()` gives the windows on screen, front to back, each with its `app` (a bundle id), `title`,
+`identifier` (macOS's own name for it, or null), `frame`, `front` and `id`; not Taloplex's own, nor one in a pane of it. `store.get(key)` and
+`store.set(key, value)` keep JSON from one run to the next, in `~/.ottospace/config-data` (a value to 1 MB, 16 MB in all; null takes it out). For example:
+
+```ts
+import { command, shell, store, windows } from "taloplex";
+
+command("Back to the Last Meeting App", async () => {
+  const meeting = (await windows.list()).find((w) => ["us.zoom.xos", "com.microsoft.teams2"].includes(w.app));
+  if (meeting) await store.set("meeting", meeting.app);
+  const app = meeting?.app ?? (await store.get("meeting"));
+  if (typeof app === "string") await shell.cmd(`open -b ${app}`);
 });
 ```
 
 Commands that come with Taloplex, in its own `config.builtins.ts`, need no turning on, only the flag: they are rows of the App group. A command of yours with
-the same title is run in its place. Toggle Dock hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
+the same title is run in its place, and one with its key takes the key. Toggle Dock (⌘⌃⇧D) hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.
 
 Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.
@@ -644,19 +663,29 @@ Type to find one. Each word is looked for everywhere, and every word must be fou
 (`app login`), best first:
 
 1. a task's number, whole (`629` or `#629`);
-2. its name, as the Tasks section shows it;
-3. its repository, worktree (its label or its folder), branch, `#project` or state (`running`, `needs`)
-   (a branch named `main` or `master` finds none: most tasks in a repository's own folder have it);
-4. what its panes show: a web page's address, a file's path, an app and its window's title;
-5. its prompt, from the start of a word;
-6. the word's letters, in order but apart, in its name (`fxl`: fix-login).
+2. a pull request of its own, by its whole number (`7645`, `app#7645`) or its link pasted;
+3. its name, as the Tasks section shows it;
+4. its repository, worktree (its label or its folder), branch, `#project` or state (`running`, `needs`)
+   (a branch named `main` or `master` finds none: most tasks in a repository's own folder have it); a pull
+   request's title, or how it stands (`draft`, `failing`, `changes requested`, `conflicts`, `checks running`,
+   `review required`, `ready`, `merged`), while it is in what Repos reads (open, or of a branch checked out);
+5. a pull request its agent's commands named (`gh pr view 7645`), by its number;
+6. what its panes show: a web page's address, a file's path, an app and its window's title;
+7. its prompt, from the start of a word;
+8. the word's letters, in order but apart, in its name (`fxl`: fix-login).
+
+**A task's pull requests** are its own when its agent opened them (`gh pr create`, `gh stack submit`), when
+its worktree's branch has one open (each branch of a stack, as it is checked out; of several tasks there,
+only the one the worktree was made for), or when its agent links
+them (`task_link_pr`). They stay its once merged and its worktree gone; its hover card lists them. Tasks done before
+this was kept are read a few at a time in the background, the last done first.
 
 Among equals a task not done comes before one done, then the one used last; tasks that share the space on show, right after the space
 before it. Workspaces are found by name, folder and panes, and the
 checkouts the Repos section lists, once something is typed, by name, folder and branch.
 
 A row is a mark in its state's colour (a ring: nothing under way; a workspace's or a checkout's
-icon), its name, its repository and worktree, its number, and how long ago it was filed, started or
+icon), its name, its repository and worktree, its newest pull request (`PR #7646 +1`: a stack's others), its number, and how long ago it was filed, started or
 ended. What matched is in bold; matched by words the row does not show, it has a line more that quotes
 them (`prompt …after a token refresh`, `open https://…`). The foot says what each key does now.
 
@@ -1533,7 +1562,8 @@ else the first pane there showing a file or page. An agent's several summaries s
   server is ready (`editor.suggest_as_you_type`: `false`, at ⌃Space alone). A list that came so offers only what begins with your first letter, leaves ↵ a line break until you
   typed part of what it would finish, says nothing with nothing to offer, and goes with vim's Esc. ⌃Space lists it anywhere
   (⌥Esc too: macOS may keep ⌃Space for its input sources). Typing on narrows it; ↑ ↓ (⌃P ⌃N) move, ↵, ⇥ or a click takes one, Esc closes. In vim's
-  Insert only, and with one cursor. What would add an import is not listed yet.
+  Insert only, and with one cursor. One of another file or package says which on its right, and taking it adds
+  the import: one undo with the word, or, if you typed on before the server answered, one of its own.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
   `crontab -e`, or ⌃G in an agent's CLI, run in one of Taloplex's terminals. A terminal opened with the flag on
   has `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your
@@ -2176,7 +2206,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   the dark and back into it. On the power adapter it turns slowly, never under Reduce Motion. Under it its `owner/name` (its folder's name with no GitHub remote) and its
   agents' counts, the name typed as its turn comes and taken back as it goes; no file, folder, task,
   change or pull request is named, and no agent says in words what it does or asks (its icon shows its tool). Every other display lists each repository with an agent, as a terminal
-  would: `agents --all` typed, then a row each with its counts, a blinking cursor at the one whose city shows, and `no repository` last for the agents in none Repos lists. An agent is `working`, `waiting` (its turn over, a background task or a wake to come: a hollow block; dimmed on the city over the file it was last at, if any) or needs you, so the rows add up to the status bar's. A key or click dims it with the prompt. While macOS
+  would: `agents --all` typed, then a row each with its counts, a blinking cursor at the one whose city shows, and `no repository` last for the agents in none Repos lists. An agent is `working`, `waiting` (its turn over, a background task or a wake to come: a hollow block; dimmed on the city over the file it was last at, if any) or needs you, so the rows add up to the status bar's. With the `workers` flag, `machines --all` is typed under them: this Mac, then each paired machine by name, a dot a core coloured by its load (12 at most, neighbours together), its CPU and memory in percent and its agents; one that is not up says so instead. Those that do not fit are the last line, `2 more`, never one with agents while another can go. A key or click dims it with the prompt. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings Taloplex forward, so keys go
@@ -2506,9 +2536,10 @@ pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
 <a id="an-apps-network"></a>**An app's network.** An app lists each host in its `app.json`: `"uses": {"network": {"api.example.com":
 {"access": "read"}}}`; `read` is `GET` and `HEAD`, `write` every method. A list with a word it does not know makes the app say so
-and stay shut. Listing only asks: the first call to a host puts a card over the app, **Allow** or **Don't allow**, for that line alone.
-Only you answer, with a click or its sneak letter, never ↵, a client or an agent. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
-app's folder; the row's ⋯ lists each (**Take back**, or **Ask again** for a no), at once: a call on its way ends.
+and stay shut. Listing only asks: the first call to a host puts a card over the app, **Allow** or **Block**, for that line alone.
+Only your click answers, never a key, a sneak label, a client or an agent; it stays until you do. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
+app's folder; the ⋯ of its row and of its pane lists each (**Take back**, or **Ask again** for a no), at once: a call on its way ends.
+× is not now: nothing is kept, the call fails (`unavailable`), and that line is not asked in that pane again until you click in the app or open it anew.
 
 | | |
 |---|---|
@@ -2527,7 +2558,7 @@ the document as Taloplex read it, comments gone; one with a `"""` string is refu
 redirects, and looks its host up itself.
 
 Taloplex makes any other call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the card
-names all it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
+names each other one it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
 looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
 
 **Make one.** + in the section's header (with none yet, its one row, + New app) opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
@@ -2630,14 +2661,14 @@ two minutes. The listener takes `workers.port` on loopback and the checked inter
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says
-only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
-the agents found there and whether each asks first (`claude · asks first`, `claude · auto`, `claude · full access`);
-lost with jobs running, how long they go on before it stops them (its offline limit); then its tasks not done, in the Tasks section's rows and
-order (a click opens one, a right click its menu). **Repos** under it (**Folders** on one paired by hand) opens to the
-repositories it shares, and each of those to the worktrees tasks got there: each one's branch, who has it (an agent `at
+only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its cores, CPU, memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
+lost with jobs running, how long they go on before it stops them (its offline limit); then its sections. **Coding agents**: Claude and Codex, each signed in there or
+not (a provider's machine), and what it may do unasked (`Ask first`, `Auto`, `Full access`; a click changes it on a provider's machine). **Tasks**: those not done, in the Tasks section's rows and
+order (a click opens one, a right click its menu), and a + for another. **Repos** (**Folders** on one paired by hand): the
+repositories it shares, each opening to the worktrees tasks got there. **Resources**: GitHub, signed in there or not. A worktree's row says its branch, who has it (an agent `at
 work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…**, on hover, on one whose task is
 done asks, then removes it there; its branch stays while it has such commits. Open or closed, each is so again after a restart. The **+** on its row, on hover, also New task… in its menu, opens the new-task
-box with that machine picked. ⋯ or a right click opens the menu: Remove… asks (Remove or Keep), then forgets its key (and
+box with that machine picked. ⋯ or a right click opens the menu: Unpair… asks (Unpair or Keep), then forgets its key (and
 tells it, if connected).
 
 **Machine providers.** Whatever makes your machines (a cloud's CLI, a script) gets a section of its own once
@@ -2679,9 +2710,9 @@ that SSH, pairs it with no code, shares the git repositories in its home folder 
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
 (the row says why while it is down). Set up again…, in its menu (⋯), updates the worker and shares new repositories; not while a task
 runs there. Tasks there run as you, with the sign-ins the machine holds (see below): the machine
-is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays.
+is the boundary, not the worker's policy. Unpair… forgets the worker; the machine itself stays.
 
-Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude…: a
+Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude… (open, Sign in… on Claude's row): a
 terminal at the sign-in there, which closes once you have signed in. Asked after Connect, each time its link comes up and at each Refresh; Claude
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older Taloplex
 installed cannot say: Set up again….
@@ -2689,13 +2720,13 @@ installed cannot say: Set up again….
 Codex, where it is installed, is signed in the same way, on its own: **Sign in to Codex…** beside it, by a code typed on the page
 its terminal names. Until then a task for Codex is not sent there, and its box says so. Your own Codex sign-in there is not used.
 
-Its `gh`, once Claude is signed in: **Sign in to GitHub…**. GitHub's page opens in this Mac's browser, the code already
+Its `gh`, once Claude is signed in: **Sign in…** on GitHub's row, under Resources. GitHub's page opens in this Mac's browser, the code already
 copied: paste it there, and the rest ends by itself. The machine's row says the code meanwhile, with Copy code and Open GitHub.
 Private repositories then clone there, and tasks there, and `git`, can use it as you.
 Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
 still counts as one: `gh auth login` there.
 
-The **+** on a set-up machine's Repos, on hover, also Add repo… in its menu (⋯), lists this Mac's repositories on GitHub, those whose
+The **+** on a set-up machine's Repos lists this Mac's repositories on GitHub, those whose
 name a folder shared there has marked ✓: ↵ on one says so, and ↵ again
 asks for it all the same (its folder is another owner's, say, or was deleted). Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
 The machine's row then shows how far it is, the command run there and git's last line, then what was cloned. Another added meanwhile waits its turn under it, × to
@@ -2704,8 +2735,8 @@ into `~/workspace` (none there: its home folder), by its own `gh` where that is 
 and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a
 branch is the task's to check out. A worker an older Taloplex installed clones, but does not say how far: Set up again….
 
-**Claude's access…**, in the menu (⋯) of a machine set up, is what Claude does there without asking you, its default for
-every task there. The row then asks which, and says what each means:
+**Claude's level**, on its row under Coding agents, is what Claude does there without asking you, its default for
+every task there. A click opens its menu. Full access asks first, and so does less than it has:
 
 | | |
 |---|---|
@@ -2713,7 +2744,7 @@ every task there. The row then asks which, and says what each means:
 | Auto | Claude's own auto mode: it runs what it judges safe; what it still asks comes to you. No folder holds it: such a command reaches all the account can |
 | Full access | any command, any file and the machine's sign-ins, unasked: it can install tools and clone what it needs. For a machine kept for agents |
 
-Codex's own line there (**Codex's access…**) says the same of Codex, whose Auto is narrower: its sandbox lets it read any file and write
+Codex's own row says the same of Codex, whose Auto is narrower: its sandbox lets it read any file and write
 in its task's folder alone, with no network; more than that, a commit too, comes to you. One runner's
 Full access reaches the other's sign-in: they share the account.
 
@@ -2804,7 +2835,7 @@ to look and start it. A changed file an unchanged `CLAUDE.md` imports (`@notes.m
 files, a sparse checkout. A worker an older Taloplex installed: Set up again… first. Only you bring a task back.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
-`delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
+`delete`, a machine's menu (⋯ or a right click) has Delete machine…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
 there, or may (its link lost, until its offline limit).
 Neither is ever an agent's. Quit as one runs and it may still end: Refresh says what is there. A worker keeps its
 provider's key: rename the key, and Connect it again.

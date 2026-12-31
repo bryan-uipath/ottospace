@@ -220,6 +220,8 @@ pub struct Apps {
     pub kept: grants::Kept,
     /// What is asked of them now, oldest first.
     pub cards: Vec<grants::Card>,
+    /// Lines the user put off (×), by pane: not asked there again until they click in the app, or open it anew.
+    pub(crate) put_off: Vec<(crate::PaneId, grants::Line)>,
 }
 
 impl Apps {
@@ -255,6 +257,11 @@ impl Apps {
         self.kept.grants.get(id).map_or(&[], |answers| answers.lines())
     }
 
+    /// Whether the user put a card of `pane`'s off.
+    pub fn put_off(&self, pane: crate::PaneId) -> bool {
+        self.put_off.iter().any(|(of, _)| *of == pane)
+    }
+
     /// The model that builds app `id`.
     pub(crate) fn builder(&self, id: &str) -> String {
         self.models.get(id).cloned().flatten().unwrap_or_else(|| BUILDS.into())
@@ -277,7 +284,8 @@ pub fn is_id(id: &str) -> bool {
 pub enum Refused {
     BadInput,
     TooBig,
-    /// What it keeps could not be read or written; or a call not to be made here or now, or that did not go through.
+    /// What it keeps could not be read or written; or a call not to be made here or now (the user's × too), or that
+    /// did not go through.
     Unavailable,
     /// It does not list it in `uses`, or the user said no.
     NotApproved,
@@ -428,10 +436,6 @@ pub fn ask(line: &str) -> Option<Ask> {
     let line: Value = serde_json::from_str(line).ok()?;
     let token = line["token"].as_str().filter(|t| t.len() == 16 && t.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let (token, id) = (token.to_string(), line["id"].as_u64()?);
-    let key = || match line["key"].as_str() {
-        Some(key) if !key.is_empty() && key.len() <= MAX_KEY => Ok(key.to_string()),
-        _ => Err(Refused::BadInput),
-    };
     let call = match line["op"].as_str() {
         Some("ready") => Ok(Call::Ready),
         Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
@@ -439,18 +443,27 @@ pub fn ask(line: &str) -> Option<Ask> {
             let parts = line["value"].as_str().and_then(|text| serde_json::from_str::<Vec<Part>>(text).ok());
             parts.filter(|parts| parts.len() <= 64).map(|parts| Call::Parts { parts }).ok_or(Refused::BadInput)
         }
-        Some("get") => key().map(|key| Call::Get { key }),
-        Some("set") => key().and_then(|key| {
-            let value = line["value"].as_str().ok_or(Refused::BadInput)?;
-            if value.len() > MAX_VALUE { Err(Refused::TooBig) } else { Ok(Call::Set { key, value: value.into() }) }
-        }),
         Some("fetch") => {
             line["value"].as_str().ok_or(Refused::BadInput).and_then(fetch::Request::read).map(Call::Fetch)
         }
-        _ => Err(Refused::BadInput),
+        _ => stored(&line),
     };
     let doc = line["doc"].as_str().unwrap_or_default().to_string();
     Some(Ask { token, id, doc, call })
+}
+
+/// A line as a call of the store, a page's or `config.ts`'s.
+pub(crate) fn stored(line: &Value) -> Result<Call, Refused> {
+    let key = line["key"].as_str().filter(|key| !key.is_empty() && key.len() <= MAX_KEY);
+    let key = || key.map(String::from).ok_or(Refused::BadInput);
+    match line["op"].as_str() {
+        Some("get") => Ok(Call::Get { key: key()? }),
+        Some("set") => {
+            let (key, value) = (key()?, line["value"].as_str().ok_or(Refused::BadInput)?);
+            if value.len() > MAX_VALUE { Err(Refused::TooBig) } else { Ok(Call::Set { key, value: value.into() }) }
+        }
+        _ => Err(Refused::BadInput),
+    }
 }
 
 /// The theme's colours an app is told, by variable: `var(--taloplex-ground)`.

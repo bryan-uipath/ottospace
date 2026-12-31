@@ -2,24 +2,28 @@
 //! `<home>/config-on/config.ts`. What runs is that text, never the file as it is now. It runs in bun, once, in a
 //! folder of its own that goes after; `ottospace config check` runs the file itself, asked by hand.
 
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use gpui::{Context, Window};
+use gpui::{Context, KeyBinding, Keystroke, Window};
 use ottospace_core::applets::API;
+use ottospace_core::commands::ALL;
 use ottospace_core::features::Feature;
-use ottospace_core::model::config_ts::{Step, counted};
+use ottospace_core::model::config_ts::{Ask, Own, Step, ask, counted};
+use ottospace_core::model::desktop::Listed;
 use ottospace_core::{Action, Effect, Origin};
 use ottospace_routines::hash;
 use serde::Deserialize;
 
 use crate::config::Stamp;
-use crate::{Workspace, child, config};
+use crate::{Workspace, applets, child, commands, config};
 
 const FILE: &str = "config.ts";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
@@ -45,6 +49,10 @@ pub(crate) struct ConfigTs {
     /// The runs that go on, to end with ottospace.
     runs: Vec<JoinHandle<()>>,
     quits: Arc<AtomicBool>,
+    /// The windows in a pane now, for what a command asks as it runs.
+    pub(crate) hosted: Arc<Mutex<Vec<u32>>>,
+    /// The keys bound now (`Model::config_ts_keys`).
+    keys: Vec<(String, String, bool)>,
     /// What failed, by command (none: the file), until dismissed or run again.
     pub(crate) failed: Vec<(Option<String>, String)>,
 }
@@ -58,6 +66,8 @@ impl Default for ConfigTs {
             ran: channel(),
             runs: Vec::new(),
             quits: Default::default(),
+            hosted: Default::default(),
+            keys: Vec::new(),
             failed: Vec::new(),
         }
     }
@@ -150,30 +160,109 @@ impl Drop for RunDir {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Said {
-    Commands { commands: Vec<String> },
+    Commands { commands: Vec<Own> },
     Error { error: String, line: Option<u32> },
 }
 
-/// Runs `text`, then its command `title` if one is named, for the titles it registers. `Err`: why not, e.g.
-/// "line 3: x is not defined". `quits`: the app's,
-/// which ends it with all it started; none by hand, where ⌃C must reach it.
+/// A command run by its key: one of `config.ts`, or of `config.builtins.ts`.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = ottospace, no_json)]
+pub(crate) struct OwnCommand {
+    pub(crate) title: String,
+    pub(crate) built_in: bool,
+}
+
+/// The keys of `commands` that are Taloplex's own or macOS's, each with why.
+fn taken(commands: &[Own]) -> Vec<(String, String)> {
+    let ours = crate::keymap();
+    let why = |own: &Own| {
+        let key = own.key.clone()?;
+        let stroke = Keystroke::parse(&key).ok()?;
+        let whose = match key.as_str() {
+            // macOS takes these before any app hears them.
+            "cmd-ctrl-d" => "macOS's Look Up".into(),
+            "cmd-ctrl-q" => "macOS's Lock Screen".into(),
+            crate::BUG_KEY => "Taloplex's bug report".into(),
+            _ => {
+                let of = ours.iter().find(|b| matches!(b.keystrokes(), [one] if *one.inner() == stroke))?;
+                let named = |c: &&ottospace_core::commands::Command| commands::action(**c).name() == of.action().name();
+                format!("Taloplex's {}", ALL.iter().find(named).map_or("own", |command| command.name()))
+            }
+        };
+        let why = format!("{} is {whose}", commands::key_text(&stroke));
+        Some((key, why))
+    };
+    commands.iter().filter_map(why).collect()
+}
+
+/// What a command that runs may ask of Taloplex (`store`, `windows` in `taloplex.ts`), and where from.
+pub(crate) struct Answers {
+    /// The folder of what it keeps.
+    pub(crate) data: PathBuf,
+    pub(crate) windows: Box<dyn Fn() -> Vec<Listed> + Send>,
+}
+
+impl Answers {
+    /// Answers each line of `pipe` until its other end closes. No program but bun has that end, as any has of the
+    /// control socket: bun gives what it starts its own stdio alone.
+    fn serve(&self, pipe: UnixStream) {
+        // Two commands at once keep in one file.
+        static KEEPS: Mutex<()> = Mutex::new(());
+        for line in BufReader::new(&pipe).lines().map_while(Result::ok) {
+            let answer = ask(&line).and_then(|ask| match ask {
+                Ask::Store(call) => {
+                    let _one = KEEPS.lock().unwrap_or_else(|held| held.into_inner());
+                    applets::answered(&self.data, call)
+                }
+                Ask::Windows => Ok(serde_json::json!((self.windows)()).to_string()),
+            });
+            let answer = match answer {
+                Ok(value) => serde_json::json!({ "value": value }),
+                Err(refused) => serde_json::json!({ "code": refused.code() }),
+            };
+            if writeln!(&pipe, "{answer}").is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// Runs `text`, then its command `call` if one is named, with what it may ask, for the titles it registers. `Err`: why
+/// not, e.g. "line 3: x is not defined". `quits`: the app's, which ends it with all it started; none by hand, where
+/// ⌃C must reach it, and nothing is answered.
 pub(crate) fn run(
     bun: &Path,
     text: &str,
-    title: Option<&str>,
+    call: Option<(&str, Answers)>,
     quits: Option<&AtomicBool>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Own>, String> {
     let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
-    let mut command = Command::new(bun);
+    // Its end of the pipe comes as stdin and is moved to 3: what reads stdin still finds none. Not by `pre_exec`, which
+    // forks: that can crash with Chromium loaded.
+    let mut command = Command::new(if call.is_some() { Path::new("/bin/sh") } else { bun });
+    if call.is_some() {
+        command.args(["-c", "exec 3<&0 </dev/null && exec \"$@\"", "sh"]).arg(bun);
+    }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
+    let title = call.as_ref().map(|(title, _)| *title);
     command.args(["--no-install", "host.ts"]).args(title).current_dir(&dir.0).env("NO_COLOR", "1");
     // Its full path, whatever the app was given: the run is in another folder.
     command.envs(config::settings_dir().map(|home| ("OTTOSPACE_HOME", home)));
     let timeout = if title.is_some() { CALL_TIMEOUT } else { TIMEOUT };
+    command.stdin(match call {
+        Some((_, answers)) => {
+            let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
+            std::thread::spawn(move || answers.serve(ours));
+            Stdio::from(std::os::fd::OwnedFd::from(theirs))
+        }
+        None => Stdio::null(),
+    });
     let said = match quits {
         Some(quits) => child::run_group(command, timeout, MAX_SAID, &|| quits.load(Relaxed)),
         None => child::run(command, timeout, MAX_SAID),
-    }?;
+    };
+    // `sh` became bun.
+    let said = said.map_err(|why| if title.is_some() { why.replacen("sh ", "bun ", 1) } else { why })?;
     let answer = std::fs::read_to_string(dir.0.join("said.json")).unwrap_or_default();
     let Some(answer) = serde_json::from_str(&answer).ok().filter(|_| said.ok) else {
         // It ended by itself (`process.exit`), or bun did not start it.
@@ -217,7 +306,15 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
     };
     let text = std::fs::read_to_string(&file).map_err(|err| format!("{}: {err}", file.display()))?;
     let commands = run(&bun()?, &text, None, None).map_err(|why| format!("{}: {why}", file.display()))?;
-    let rows: String = commands.iter().map(|title| format!("\n  {title}")).collect();
+    let taken = taken(&commands);
+    let row = |Own { title, key }: &Own| {
+        let Some(key) = key else { return format!("\n  {title}") };
+        match taken.iter().find(|(taken, _)| taken == key) {
+            Some((_, why)) => format!("\n  {title}: no key, as {why}"),
+            None => format!("\n  {title}: {key}"),
+        }
+    };
+    let rows: String = commands.iter().map(row).collect();
     Ok(format!("{}: {}{rows}", file.display(), counted(commands.len())))
 }
 
@@ -228,9 +325,11 @@ impl Workspace {
             self.dispatch(Action::ConfigTs(step), Origin::System, window, cx);
             cx.notify();
         }
+        self.bind_config_ts(cx);
         if !self.model.features.on(Feature::ConfigTs) {
             return;
         }
+        self.config_ts_hosted();
         let Some(home) = config::settings_dir() else { return };
         // Not in a test run with the app's bun: one of these sets the Mac's Dock.
         let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
@@ -250,6 +349,27 @@ impl Workspace {
         }
     }
 
+    /// Binds the commands' keys as they are now, after Taloplex's own: GPUI takes no single binding back.
+    fn bind_config_ts(&mut self, cx: &mut Context<Self>) {
+        let keys = self.model.config_ts_keys();
+        if self.config_ts.keys != keys {
+            cx.clear_key_bindings();
+            cx.bind_keys(crate::keymap());
+            cx.bind_keys(
+                keys.iter()
+                    .cloned()
+                    .map(|(key, title, built_in)| KeyBinding::new(&key, OwnCommand { title, built_in }, None)),
+            );
+            self.config_ts.keys = keys;
+        }
+    }
+
+    /// Says which windows are in a pane: they are not the desktop's.
+    fn config_ts_hosted(&self) {
+        let hosted = self.hosted.values().map(|hosted| hosted.window_id).collect();
+        *self.config_ts.hosted.lock().unwrap_or_else(|held| held.into_inner()) = hosted;
+    }
+
     pub(crate) fn config_ts_effect(&mut self, effect: &Effect) {
         let Some(home) = config::settings_dir() else { return };
         let done = match effect {
@@ -258,6 +378,7 @@ impl Workspace {
             Effect::ConfigTsRun { hash } => return self.run_config_ts(home, Some(hash.clone()), None),
             Effect::ConfigTsCall { hash, title } => return self.run_config_ts(home, hash.clone(), Some(title.clone())),
             Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
+            Effect::ConfigTsKeyTaken { text } => return self.key_notice = Some(text.clone()),
             _ => return,
         };
         // Told again at the next look, whichever way it went.
@@ -272,6 +393,10 @@ impl Workspace {
     fn run_config_ts(&mut self, home: PathBuf, asked: Option<String>, title: Option<String>) {
         self.config_ts.failed.retain(|(of, _)| *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
+        self.config_ts_hosted();
+        // Ours keep apart from the user's.
+        let data = home.join(if asked.is_some() { "config-data" } else { "config-builtins-data" });
+        let answers = Answers { data, windows: self.windows_lister() };
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
             let kept = match &asked {
@@ -279,10 +404,14 @@ impl Workspace {
                 None => Some(BUILT_INS.into()),
             };
             let kept = kept.ok_or_else(|| "its text is gone".to_string());
-            let said = kept.and_then(|text| run(&bun()?, &text, title.as_deref(), Some(&quits)));
+            let call = title.as_deref().map(|title| (title, answers));
+            let said = kept.and_then(|text| run(&bun()?, &text, call, Some(&quits)));
             let _ = tx.send(match (title, asked) {
                 (Some(title), _) => Step::Called { title, said: said.map(drop) },
-                (None, Some(hash)) => Step::Ran { hash, said },
+                (None, Some(hash)) => {
+                    let taken = said.as_deref().map(taken).unwrap_or_default();
+                    Step::Ran { hash, said, taken }
+                }
                 (None, None) => Step::BuiltIn { said },
             });
             ottospace_mac::wake::post();
@@ -314,6 +443,23 @@ mod tests {
         assert_eq!(text(&on_dir(&home)), None);
     }
 
+    /// Whose a key is, by name; none of a command that comes with Taloplex is taken.
+    #[test]
+    fn a_key_of_taloplexs_or_macos_own_is_known() {
+        let own = |key: &str| Own { title: "A".into(), key: Some(key.into()) };
+        let why = |key: &str| taken(&[own(key)]).pop().map(|(_, why)| why);
+        assert_eq!(why("cmd-ctrl-f").as_deref(), Some("⌘⌃F is Taloplex's Fill the Whole Display"));
+        assert_eq!(why("cmd-ctrl-b").as_deref(), Some("⌘⌃B is Taloplex's bug report"));
+        assert_eq!(why("cmd-ctrl-d").as_deref(), Some("⌘⌃D is macOS's Look Up"));
+        assert_eq!((why("cmd-ctrl-y"), why("cmd-ctrl-shift-f")), (None, None));
+        for key in ('a'..='z').filter_map(|letter| why(&format!("cmd-ctrl-{letter}"))) {
+            assert!(!key.ends_with(" own"), "{key} has no name");
+        }
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let built_in = run(&bun, BUILT_INS, None, None).unwrap();
+        assert!(built_in.iter().any(|own| own.key.is_some()) && taken(&built_in).is_empty(), "{built_in:?}");
+    }
+
     /// Stand-ins for bun: no answer of the host's, one of a run that failed, and one that leaves a child behind.
     #[test]
     fn only_the_hosts_answer_counts_and_what_a_run_started_ends_with_it() {
@@ -325,7 +471,7 @@ mod tests {
             run(&bun, "", None, Some(&AtomicBool::new(quits)))
         };
         assert!(says("echo '{}' > said.json", false).is_err());
-        assert!(says("echo '{\"commands\":[\"A\"]}' > said.json; exit 1", false).is_err());
+        assert!(says("echo '{\"commands\":[{\"title\":\"A\"}]}' > said.json; exit 1", false).is_err());
         let gone = |file: &str| {
             let pid: i32 = std::fs::read_to_string(dir.join(file)).unwrap().trim().parse().unwrap();
             // SAFETY: signal 0 only asks whether the process is there.
@@ -334,8 +480,11 @@ mod tests {
                 unsafe { libc::kill(pid, 0) != 0 }
             })
         };
-        let child = format!("sleep 60 & echo $! > {}/left; echo '{{\"commands\":[\"A\"]}}' > said.json", dir.display());
-        assert_eq!(says(&child, false), Ok(vec!["A".into()]));
+        let child = format!(
+            "sleep 60 & echo $! > {}/left; echo '{{\"commands\":[{{\"title\":\"A\"}}]}}' > said.json",
+            dir.display()
+        );
+        assert_eq!(says(&child, false), Ok(vec![Own { title: "A".into(), key: None }]));
         assert!(gone("left"));
         // ottospace quits: at once, not at the time limit.
         let began = std::time::Instant::now();
@@ -347,11 +496,27 @@ mod tests {
     fn bun_says_what_a_file_registers_or_the_line_it_fails_at() {
         let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
         let import = "import { command } from \"taloplex\";\n";
+        let own = |title: &str, key: Option<&str>| Own { title: title.into(), key: key.map(Into::into) };
         let said = |text: &str| run(&bun, text, None, None);
         let two = "console.log('{}');\ncommand(\"Toggle Dock\", async () => {});\ncommand(\"Two\", () => {});";
-        assert_eq!(said(&format!("{import}{two}")), Ok(vec!["Toggle Dock".into(), "Two".into()]));
+        assert_eq!(said(&format!("{import}{two}")), Ok(vec![own("Toggle Dock", None), own("Two", None)]));
         let twice = format!("{import}command(\"A\", () => {{}});\ncommand(\"A\", () => {{}});");
         assert_eq!(said(&twice), Err("line 3: command \"A\" is there twice".into()));
+        let keyed = |keys: [&str; 2]| {
+            let [a, b] = keys.map(|key| format!("() => {{}}, {{ key: \"{key}\" }}"));
+            said(&format!("{import}command(\"A\", {a});\ncommand(\"B\", {b});"))
+        };
+        let both = Ok(vec![own("A", Some("cmd-ctrl-y")), own("B", Some("cmd-ctrl-shift-y"))]);
+        assert_eq!(keyed(["ctrl-cmd-y", "shift-cmd-ctrl-y"]), both);
+        assert_eq!(
+            keyed(["cmd-ctrl-y", "ctrl-cmd-y"]),
+            Err("line 3: command \"B\": cmd-ctrl-y is the key of \"A\"".into())
+        );
+        assert!(
+            keyed(["cmd-y", "cmd-ctrl-y"]).is_err_and(|why| why.starts_with("line 2: command \"A\": its key is not"))
+        );
+        let odd = said(&format!("{import}command(\"A\", () => {{}}, {{ key: [\"cmd-ctrl-y\"] }});"));
+        assert!(odd.is_err_and(|why| why.starts_with("line 2: ")), "no text");
         assert!(said("const a = ;").is_err_and(|why| why.starts_with("line 1: ")));
         // The rest is each bun's own words; the folder it ran in is never among them.
         let missing = said("import x from \"./x\";\nx();").unwrap_err();
@@ -382,7 +547,10 @@ command(\"Codes\", async () => {{
   throw new Error([await code(\"exit 2\"), await code(\"kill -9 $$\"), await code(\"echo \\0\"), late.code].join());
 }});"
         );
-        let call = |title: &str| run(&bun, &calls, Some(title), None).map(drop);
+        let call = |title: &str| {
+            let answers = Answers { data: dir.join("data"), windows: Box::new(Vec::new) };
+            run(&bun, &calls, Some((title, answers)), Some(&AtomicBool::new(false))).map(drop)
+        };
         assert_eq!((said(&calls).map(|all| all.len()), std::fs::exists(&file).unwrap()), (Ok(7), false));
         assert_eq!(call("Write"), Ok(()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{} 3", config::user_home()));
@@ -394,5 +562,57 @@ command(\"Codes\", async () => {{
         // `() => shell.cmd(…)` is a tail call: no line is known.
         assert!(call("Left").is_err_and(|why| why.starts_with("`kill -9 $$` did not run")));
         assert_eq!(call("Other"), Err("config.ts did not register it this time".into()));
+    }
+
+    /// With the bun of this machine; nothing where there is none.
+    #[test]
+    fn a_command_keeps_json_and_sees_the_windows_only_as_it_runs() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-asks-{}", std::process::id()));
+        let call = |text: &str| {
+            let zoom = Listed {
+                id: 7,
+                identifier: Some("zm.main".into()),
+                app: "us.zoom.xos".into(),
+                title: "Weekly\n🎡".into(),
+                frame: ottospace_core::ax::Frame::new(0., 25., 800., 600.),
+                front: true,
+            };
+            let answers = Answers { data: dir.join("data"), windows: Box::new(move || vec![zoom.clone()]) };
+            let text = format!(
+                "import {{ command, store, windows }} from \"taloplex\";
+const is = (a, b) => {{ if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(JSON.stringify(a)); }};
+const code = (ask) => ask.then(() => \"went\", (failure) => failure.code);
+command(\"A\", async () => {{
+{text}
+}});"
+            );
+            run(&bun, &text, Some(("A", answers)), Some(&AtomicBool::new(false))).map(drop)
+        };
+        let window = r#"[{ id: 7, identifier: "zm.main", app: "us.zoom.xos", title: "Weekly\n🎡", frame: { x: 0, y: 25, w: 800, h: 600 }, front: true }]"#;
+        assert_eq!(call(&format!("is(await windows.list(), {window});")), Ok(()));
+        // Not awaited: still kept, then read by another run.
+        assert_eq!(
+            call("is(await store.get(\"seen\"), null); store.set(\"seen\", JSON.parse('{\"__proto__\":[1,\"界\"]}'));"),
+            Ok(())
+        );
+        assert_eq!(call("is(await store.get(\"seen\"), JSON.parse('{\"__proto__\":[1,\"界\"]}'));"), Ok(()));
+        assert_eq!(call("await store.set(\"seen\", undefined); is(await store.get(\"seen\"), null);"), Ok(()));
+        let long = "const long = \"x\".repeat(900000); await store.set(\"a\", long);
+is((await Promise.all([store.get(\"a\"), store.set(\"b\", long), store.get(\"b\")])).map((said) => said?.length), [900000, null, 900000]);";
+        assert_eq!(call(long), Ok(()), "long lines both ways at once");
+        let codes = "const own = {}; own.own = own;
+is(await Promise.all([store.set(\"own\", own), store.get(\"\"), store.get(\"🎡\"[0]), store.set(\"é\".repeat(101), 1), store.set(\"big\", \"x\".repeat(3 << 20))].map(code)), [\"bad_input\", \"bad_input\", \"bad_input\", \"bad_input\", \"too_big\"]);";
+        assert_eq!(call(codes), Ok(()));
+        assert_eq!(call("await store.get(\"\");"), Err("line 5: store.get: bad_input".into()));
+        // What reads stdin finds none, and what a command starts cannot ask.
+        let child = "is(await Bun.$`/bin/cat`.text(), \"\");
+is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().text(), \"\"); is(await windows.list().then((all) => all.length), 1);";
+        assert_eq!(call(child), Ok(()));
+        // The file's top level asks nothing, in a run of a command or, by a start or `ottospace config check`, of none.
+        let early = "}); let early; try { await windows.list(); } catch (failure) { early = failure.code; }\ncommand(\"B\", () => {\n";
+        assert_eq!(call(&format!("is(early, \"unavailable\"); {early}")), Ok(()));
+        let top = "import { windows } from \"taloplex\";\nawait windows.list();";
+        assert_eq!(run(&bun, top, None, None), Err("line 2: windows.list: only in a command, as it runs".into()));
     }
 }

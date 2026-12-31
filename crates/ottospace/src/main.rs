@@ -46,6 +46,7 @@ use ottospace_core::model::repo_dots::{Look, Looks};
 use ottospace_core::model::zones::RailFocus;
 use ottospace_core::model::{CONFIRM_UP, Glyph, Owner, Space, TabAt, repo_dots};
 use ottospace_core::notice::{self, Notice};
+use ottospace_core::pr_links::Link;
 use ottospace_core::repos::{Checkout, Repo};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::rules::{self, Facts};
@@ -739,6 +740,10 @@ impl AssetSource for Assets {
             "icons/run-done.svg" => Some(include_bytes!("../assets/icons/run-done.svg")),
             "icons/runner-claude.svg" => Some(include_bytes!("../assets/icons/runner-claude.svg")),
             "icons/runner-codex.svg" => Some(include_bytes!("../assets/icons/runner-codex.svg")),
+            "icons/os-mac.svg" => Some(include_bytes!("../assets/icons/os-mac.svg")),
+            "icons/os-windows.svg" => Some(include_bytes!("../assets/icons/os-windows.svg")),
+            "icons/os-linux.svg" => Some(include_bytes!("../assets/icons/os-linux.svg")),
+            "icons/github.svg" => Some(include_bytes!("../assets/icons/github.svg")),
             "icons/bug.svg" => Some(include_bytes!("../assets/icons/bug.svg")),
             "icons/comment.svg" => Some(include_bytes!("../assets/icons/comment.svg")),
             "icons/flask.svg" => Some(include_bytes!("../assets/icons/flask.svg")),
@@ -3420,13 +3425,15 @@ impl Workspace {
                 Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
-                Effect::LanguagePlace { .. } | Effect::LanguageRead { .. } | Effect::LanguageAsk { .. } => {
-                    self.language_effect(effect)
-                }
+                Effect::LanguagePlace { .. }
+                | Effect::LanguageRead { .. }
+                | Effect::LanguageAsk { .. }
+                | Effect::LanguageAdds { .. } => self.language_effect(effect),
                 Effect::ConfigTsOn { .. }
                 | Effect::ConfigTsOff
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
+                | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
                     self.save_list(|| config::save_language_repo(repo));
@@ -5288,6 +5295,22 @@ impl Workspace {
                     });
                     continue;
                 }
+                Request::TaskLinkPr { pr } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("task_link_pr requires a live task pass"));
+                        continue;
+                    };
+                    let Some(link) = Link::parse(&pr) else {
+                        let _ = reply.send(control::error("pr: a GitHub pull request's URL, owner/repo#12 or 12"));
+                        continue;
+                    };
+                    let links = vec![Link { own: true, ..link }];
+                    self.dispatch(Action::TaskPrs { id, links, read: false }, Origin::Socket, window, cx);
+                    let own = self.model.tasks.get(id).map(|task| task.prs.iter().filter(|link| link.own));
+                    let own: Vec<&Link> = own.into_iter().flatten().collect();
+                    let _ = reply.send(serde_json::json!({ "ok": true, "task": id, "prs": own }).to_string());
+                    continue;
+                }
                 Request::AgentMemory { note, key, scope } => {
                     let Caller::Task(id) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("agent_memory requires a live task pass"));
@@ -6214,7 +6237,9 @@ impl Workspace {
         let model = &self.model;
         let terminals = &self.terminals;
         let panes = || pane_runners(terminals);
-        poller.ask(open, || model.followed_sessions(), model.worked_sessions(), panes, now, day_start(now));
+        // Then a few never read for their pull requests: tasks done before those were kept.
+        let work = || [model.worked_sessions(), model.unread_prs()].concat();
+        poller.ask(open, || model.followed_sessions(), work, panes, now, day_start(now));
         let (read, stopped) = (poller.take(), poller.stopped());
         let (mut found, mut seen, mut worked, mut in_panes) = (None, None, Vec::new(), None);
         for read in read {
@@ -6231,9 +6256,20 @@ impl Workspace {
             self.dispatch(Action::SessionsInPanes { found }, Origin::System, window, cx);
             cx.notify();
         }
-        for (work, cwd) in worked {
-            self.dispatch(Action::SessionWork { work, cwd }, Origin::System, window, cx);
-            cx.notify();
+        let at_work = if worked.is_empty() { Vec::new() } else { self.model.worked_sessions() };
+        for sessions::Worked { work, cwd, prs, gone } in worked {
+            let is_at_work = at_work.iter().any(|(runner, id, _)| (runner, id) == (&work.runner, &work.session));
+            // One at work with no file yet may have one later.
+            if gone && is_at_work {
+                continue;
+            }
+            if let Some(linked) = self.model.session_prs(&work.runner, &work.session, prs) {
+                self.dispatch(linked, Origin::System, window, cx);
+            }
+            if is_at_work {
+                self.dispatch(Action::SessionWork { work, cwd }, Origin::System, window, cx);
+                cx.notify();
+            }
         }
         if let Some(seen) = seen {
             // Adopted tasks follow their sessions by this, with the section closed.
@@ -8510,7 +8546,11 @@ impl Workspace {
             body = body
                 .on_mouse_down(
                     button,
-                    cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        // Not the second press of a double click on ×, which lands on the page under it.
+                        if e.click_count == 1 {
+                            this.applet_pressed(id, window, cx);
+                        }
                         send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
                     }),
                 )

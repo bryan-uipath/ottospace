@@ -329,6 +329,12 @@ pub enum Request {
         #[serde(default)]
         files: Vec<String>,
     },
+    /// Links a pull request to the live task named by the caller's pass, as its own: `pr` is its
+    /// GitHub URL, `owner/repo#12` or `12` (in the task's repository). For one its session or branch does not show. The
+    /// reply is `{"ok":true,"task":7,"prs":[{"repo":"o/r","number":12,"own":true}]}`, all its own.
+    TaskLinkPr {
+        pr: String,
+    },
     /// Saves a note to the memory of the agent of the live task named by the caller's pass
     /// (`<agent>.memory.md` in the agents folder): `scope` `general` (the default) or `repo`, the
     /// task's repository's section. A `key` replaces that note; a key with no `note` forgets it.
@@ -1450,6 +1456,7 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         // The caller's own task's alone, or by the posts' rule (`call_waits`).
         Request::TaskDecision { .. }
         | Request::TaskHandoff { .. }
+        | Request::TaskLinkPr { .. }
         | Request::Handoff { .. }
         | Request::AgentMemory { .. }
         | Request::CommentReply { .. }

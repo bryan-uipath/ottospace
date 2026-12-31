@@ -272,7 +272,7 @@ impl Render for Card {
 }
 
 /// `call` carried out in data folder `dir`: its value as JSON text. A set is on disk before it is answered.
-fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
+pub(crate) fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
     match call {
         Call::Ready | Call::Broke { .. } | Call::Parts { .. } => Ok("null".into()),
         // Made apart (`network`): never here.

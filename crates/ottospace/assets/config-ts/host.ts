@@ -1,9 +1,9 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any. Says what the file registered, or
 // what failed, in `said.json`.
 import { writeFileSync } from "node:fs";
-import { idle, registered } from "taloplex";
+import { type Command, begin, idle, registered } from "taloplex";
 
-type Said = { commands: string[] } | { error: string; line?: number };
+type Said = { commands: Command[] } | { error: string; line?: number };
 
 function end(said: Said): never {
   writeFileSync(`${import.meta.dir}/said.json`, JSON.stringify(said));
@@ -28,10 +28,12 @@ try {
   if (title !== undefined) {
     const chosen = registered.find((command) => command.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
+    begin();
     await chosen.run();
     await idle();
   }
 } catch (thrown) {
   fail(thrown);
 }
-end({ commands: registered.map((command) => command.title) });
+// JSON leaves out what each runs.
+end({ commands: registered });

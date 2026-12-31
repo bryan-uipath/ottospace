@@ -1509,11 +1509,15 @@ pub enum Action {
     },
     /// An app's page asks for the network (`applets::grants`), as the shell read its files. The shell's alone.
     AppletUse(crate::applets::grants::Use),
-    /// The user's Allow or Don't allow on the card call `n` made over app pane `pane`.
+    /// The user's Allow or Block on the card call `n` made over app pane `pane`; none: ×, not now.
     AppletAnswer {
         pane: PaneId,
         n: u64,
-        allowed: bool,
+        allowed: Option<bool>,
+    },
+    /// The user clicked in the app in `pane`, where they had put a card off: it may ask again.
+    AppletClicked {
+        pane: PaneId,
     },
     /// Another document is in app pane `pane`: what the one before asked is nobody's.
     AppletGone {
@@ -1642,6 +1646,13 @@ pub enum Action {
         id: TaskId,
         given: Box<crate::handoff::Given>,
         at: u64,
+    },
+    /// Task `id` is linked to the pull requests `links` (`pr_links::add`). `read`: they are what the
+    /// shell read of its session, the shell's alone; else its agent said so (`task_link_pr`).
+    TaskPrs {
+        id: TaskId,
+        links: Vec<crate::pr_links::Link>,
+        read: bool,
     },
     /// Task `id`'s agent saved to its memory (`agent_memory`, checked by `Model::memory_op`):
     /// `text`, its file as written. Only a client's, with the task's pass.
@@ -1835,11 +1846,10 @@ pub enum Action {
     MachineOpen {
         worker: crate::workers::WorkerId,
     },
-    /// The user's click on a machine's Repos (`repo` none: the repositories in it), or on one of those (its
-    /// worktrees): shown, or hidden again.
+    /// The user's click on a repository of a machine's Repos: its worktrees shown, or hidden again.
     MachineRepos {
         worker: crate::workers::WorkerId,
-        repo: Option<String>,
+        repo: String,
     },
     /// The user's check or uncheck of a network interface under Trusted networks: workers reach
     /// this Mac on it (`workers.interfaces`, written to `settings.json`).
@@ -4972,6 +4982,7 @@ impl Action {
             | Action::AppletMade { .. }
             | Action::AppletUse(_)
             | Action::AppletAnswer { .. }
+            | Action::AppletClicked { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -5006,6 +5017,7 @@ impl Action {
             | Action::ComposePick { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::TaskPrs { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
             | Action::TourOffered { .. }
@@ -5898,6 +5910,7 @@ impl Action {
             | Action::DesignSaid { .. }
             | Action::AppletUse(_)
             | Action::AppletAnswer { .. }
+            | Action::AppletClicked { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -6065,6 +6078,7 @@ impl Action {
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::TaskPrs { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
             | Action::TourOffered { .. }
@@ -6427,6 +6441,8 @@ pub struct Card {
     pub model: Option<String>,
     /// `#project`, `>repo`, `@agent`, then counts: `2 paths`, `1 skill`, `1 reference`, `1 capture`.
     pub tags: Vec<String>,
+    /// Its own pull requests, a stack's all, with how each stands where that is known: `#12 draft`.
+    pub prs: Vec<String>,
     /// How long ago its agent first started: `3h`.
     pub started: Option<String>,
     pub agent_time: String,
@@ -6678,6 +6694,10 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
     },
+    /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
+    ConfigTsKeyTaken {
+        text: String,
+    },
     /// `config.ts`, or a command of it, failed: its card, whose words the state never has (`notice::CONFIG_TS`).
     /// `title`: the command's, none for the file.
     ConfigTsFailed {
@@ -6696,6 +6716,14 @@ pub enum Effect {
         repo: String,
         file: String,
         byte: usize,
+    },
+    /// Offer `item` of question `ask`'s answer was taken: ask what else it changes in `file`, as its text is then, and
+    /// again if that changes meanwhile (`language::Step::Added`).
+    LanguageAdds {
+        ask: u64,
+        item: usize,
+        repo: String,
+        file: String,
     },
     /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
     SaveDesktopGrant {
@@ -7766,6 +7794,7 @@ mod pick;
 pub mod pickers;
 mod place_box;
 pub mod pr_comments;
+mod pr_links;
 pub mod pr_post;
 mod profile_rules;
 pub mod program_edit;
@@ -7842,7 +7871,7 @@ pub struct Model {
     config_ts_calls: Vec<String>,
     /// What `config.builtins.ts` registered. Ask `config_ts_built_in()`.
     #[serde(skip)]
-    config_ts_built_in: Vec<String>,
+    config_ts_built_in: Vec<config_ts::Own>,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8345,10 +8374,10 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
-    /// Those whose Repos are open (none), and which repositories in it are.
+    /// The repositories open in each one's Repos.
     #[serde(skip)]
-    pub machine_repos_open: Vec<(crate::workers::WorkerId, Option<String>)>,
-    /// The worktrees on each, once its Repos were opened.
+    pub machine_repos_open: Vec<(crate::workers::WorkerId, String)>,
+    /// The worktrees on each, once its row was opened.
     #[serde(skip)]
     pub trees: std::collections::BTreeMap<crate::workers::WorkerId, trees::Trees>,
     /// The dispatcher's tasks on their way to be filed for Ask (`Effect::AskFile`, `AskRouted`): the
@@ -10011,7 +10040,7 @@ impl Model {
             Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
             Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
             Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-            Action::AppletAnswer { .. } => Some(crate::applets::grants::USERS_ALONE),
+            Action::AppletAnswer { .. } | Action::AppletClicked { .. } => Some(crate::applets::grants::USERS_ALONE),
             Action::AppletUse(_)
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
@@ -10132,7 +10161,7 @@ impl Model {
             }
             Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
             Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-            Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+            Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
             Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only Taloplex reads its files"),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
@@ -11659,6 +11688,7 @@ impl Model {
                     self.prs.push((repo.clone(), prs, branches));
                     self.prs_watch_known(&repo);
                 }
+                self.link_read_prs();
             }
             Action::PrOpen { path, browser } => {
                 let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
@@ -11721,6 +11751,7 @@ impl Model {
             Action::AppletMade { app, make } => self.applet_made(app, make, effects),
             Action::AppletUse(asks) => self.applet_use(asks, effects),
             Action::AppletAnswer { pane, n, allowed } => self.applet_answer(pane, n, allowed, effects),
+            Action::AppletClicked { pane } => self.applet_clicked(pane),
             Action::AppletGone { pane } => self.applet_gone(pane, effects),
             Action::AppletKept { id, was, now } => self.applet_restamp(&id, &was, now, effects),
             Action::SetAppletGrants { kept } => self.applets.kept = kept,
@@ -11833,6 +11864,7 @@ impl Model {
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
+            Action::TaskPrs { id, links, read } => self.link_prs(id, links, read),
             Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
             Action::TourOffered { task, checkout, stops } => self.tour_offered(task, &checkout, stops, effects),
@@ -13153,8 +13185,8 @@ impl Model {
                 });
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
-                let own = self.config_ts_commands().to_vec();
-                let built_in = self.config_ts_built_in().iter().filter(|title| !own.contains(title)).cloned().collect();
+                let own = self.config_ts_commands().iter().map(|own| own.title.clone()).collect();
+                let built_in = self.config_ts_built_in().map(|own| own.title.clone()).collect();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
                 self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own, built_in });
@@ -13391,7 +13423,10 @@ impl Model {
                 match letters.find(|typed| *typed != Typed::Narrowed) {
                     Some(Typed::Chosen(id)) => {
                         self.sneak = None;
-                        effects.push(Effect::Activate { id });
+                        // None has a label (`leaving_room`): nor would one it had answer.
+                        if !crate::sneak::permission(&id) {
+                            effects.push(Effect::Activate { id });
+                        }
                     }
                     Some(Typed::App(target)) => {
                         self.sneak = None;
@@ -18147,6 +18182,7 @@ impl Model {
             live: session.and_then(Found::doing),
             model: session.and_then(|s| s.model.clone()),
             tags,
+            prs: self.own_prs(task),
             started: task.started_at.map(|at| tasks::age(at, now)),
             agent_time: progress::duration(task.work.iter().map(|w| w.clock.ms).sum()),
             workspace: format!("{} · {}", plural(tabs, "tab"), plural(panes, "pane")),
@@ -20170,6 +20206,30 @@ mod tests {
         assert_eq!(m.update(Action::SneakType { text: "a".into() }), []);
     }
 
+    /// Neither a permission card's label typed by anyone, nor one it should not have, answers it.
+    #[test]
+    fn no_letters_answer_a_permission_card() {
+        let ids =
+            ["applet-allow:1", "applet-block:1", "applet-later:1", "local-allow:1", "local-block:1", "local-later:1"];
+        let drawn = || ids.iter().chain(&["tab:1"]).enumerate().map(|(n, id)| control(id, n as f64 * 30.)).collect();
+        for origin in [Origin::User, Origin::Socket] {
+            for start in [Action::Sneak { targets: drawn() }, Action::SneakEnter { targets: drawn() }] {
+                let mut m = Model::default();
+                m.update(start.sent_by(origin));
+                assert!(ids.iter().all(|id| label_of(&m, id).is_none()), "{origin:?}");
+                let letter = label_of(&m, "tab:1").unwrap();
+                // A label one had all the same.
+                let mut stale = m.sneak.clone().unwrap();
+                stale.targets[0].target = control(ids[0], 0.);
+                let pressed = m.update(Action::SneakType { text: letter.clone() }.sent_by(origin));
+                assert_eq!(pressed, [Effect::Activate { id: "tab:1".into() }]);
+                m.sneak = Some(stale);
+                assert_eq!(m.update(Action::SneakType { text: letter }.sent_by(origin)), []);
+                assert!(m.sneak.is_none());
+            }
+        }
+    }
+
     #[test]
     fn a_letter_of_no_label_leaves_sneak_and_the_letters_after_it_are_dropped() {
         let mut m = Model::default();
@@ -20515,6 +20575,7 @@ mod tests {
         Action::AppletMade { .. },
         Action::AppletUse(_),
         Action::AppletAnswer { .. },
+        Action::AppletClicked { .. },
         Action::AppletGone { .. },
         Action::AppletKept { .. },
         Action::SetAppletGrants { .. },
@@ -20551,6 +20612,7 @@ mod tests {
         Action::ComposePick { .. },
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
+        Action::TaskPrs { .. },
         Action::AgentMemory { .. },
         Action::CommentReply { .. },
         Action::TourOffered { .. },
@@ -21315,7 +21377,8 @@ mod tests {
                 keeps: false,
                 repo: None,
             }),
-            Action::AppletAnswer { pane: 1, n: 1, allowed: true },
+            Action::AppletAnswer { pane: 1, n: 1, allowed: Some(true) },
+            Action::AppletClicked { pane: 1 },
             Action::AppletGone { pane: 1 },
             Action::AppletKept { id: "wheel".into(), was: "a".into(), now: "b".into() },
             Action::SetAppletGrants { kept: Default::default() },
@@ -21367,6 +21430,7 @@ mod tests {
                 given: Box::new(crate::handoff::Given { summary: "s".into(), ..Default::default() }),
                 at: 1,
             },
+            Action::TaskPrs { id: 1, links: Vec::new(), read: false },
             Action::AgentMemory { id: 1, text: String::new() },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
             Action::TourOffered { task: 1, checkout: String::new(), stops: Vec::new() },
@@ -21815,7 +21879,7 @@ mod tests {
             Action::MachinesPairConfirm,
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
-            Action::MachineRepos { worker: crate::workers::WorkerId(1), repo: None },
+            Action::MachineRepos { worker: crate::workers::WorkerId(1), repo: "app".into() },
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::HostsRead { provider: "p".into() },
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
@@ -23299,7 +23363,9 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-                    Action::AppletAnswer { .. } => Some(crate::applets::grants::USERS_ALONE),
+                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                        Some(crate::applets::grants::USERS_ALONE)
+                    }
                     Action::AppletUse(_)
                     | Action::AppletGone { .. }
                     | Action::AppletKept { .. }
@@ -23343,7 +23409,9 @@ mod tests {
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
                     Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+                    Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => {
+                        Some("only Taloplex reads sessions")
+                    }
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
                         if origin == Origin::Socket =>
@@ -35061,7 +35129,9 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-                    Action::AppletAnswer { .. } => Some(crate::applets::grants::USERS_ALONE),
+                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                        Some(crate::applets::grants::USERS_ALONE)
+                    }
                     Action::AppletUse(_)
                     | Action::AppletGone { .. }
                     | Action::AppletKept { .. }
@@ -35105,7 +35175,9 @@ mod tests {
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
                     Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+                    Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => {
+                        Some("only Taloplex reads sessions")
+                    }
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
                         if origin == Origin::Socket =>

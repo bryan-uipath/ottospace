@@ -271,11 +271,12 @@ impl Worker {
         self.access.get(&runner).copied().unwrap_or_default()
     }
 
-    /// The levels the user may change `runner` to there: never the one it has.
+    /// The levels on `runner`'s menu there: the one it has, and those it may be changed to. A worker an older
+    /// ottospace installed has no Auto.
     pub fn offers(&self, runner: RunnerId) -> Vec<Access> {
         let auto = self.levels && runner.spec().confined.is_some_and(|c| c.has_auto());
         let had = self.access(runner);
-        Access::ALL.into_iter().filter(|a| *a != had && (*a != Access::Auto || auto)).collect()
+        Access::ALL.into_iter().filter(|a| *a == had || *a != Access::Auto || auto).collect()
     }
 
     /// The levels a task of `runner` may be started with there, for itself alone.
@@ -286,40 +287,26 @@ impl Worker {
         Access::ALL.into_iter().filter(|a| *a <= most && (*a != Access::Auto || auto)).collect()
     }
 
-    /// The question over `offers`: what `runner` has now, and what each would mean.
-    pub fn levels_words(&self, runner: RunnerId) -> String {
-        let (who, now) = (runner.spec().display, self.access(runner));
-        let mut words = format!("{who} on {} now: {}.", self.name, now.words());
-        for to in self.offers(runner) {
-            words += match to {
-                Access::Ask => " Ask first: you approve each command and change, in shared folders alone.",
-                Access::Auto if runner == RunnerId::Codex => {
-                    " Auto: it reads any file and writes in its task's folder without asking you, with no network; \
-                     more than that, a commit too, comes to you."
-                }
-                Access::Auto => {
-                    " Auto: it runs what it judges safe without asking you, and no folder holds it: it can reach all \
-                     its account can."
-                }
-                Access::Full => {
-                    " Full access: any command, any file and the machine's sign-ins, never asking; a task needs no \
-                     repository. For a machine kept for agents."
-                }
-            };
+    /// What `runner` changed to `to` there is asked first: all of the machine given, or less than now, which stops
+    /// its tasks. `None`: not asked.
+    pub fn level_asks(&self, runner: RunnerId, to: Access) -> Option<String> {
+        let (who, name) = (runner.spec().display, &self.name);
+        match to {
+            Access::Full => Some(format!(
+                "Full access for {who} on {name}: any command, any file and the machine's sign-ins, never asking; a \
+                 task needs no repository. For a machine kept for agents."
+            )),
+            to if to < self.access(runner) => {
+                Some(format!("{} for {who} on {name}: less than now stops its tasks there.", to.title()))
+            }
+            _ => None,
         }
-        if now != Access::Ask {
-            words += " Less than now stops its tasks there.";
-        }
-        words
     }
 
-    /// Its runners and what each may do unasked, for its row: `claude · asks first`. None: not heard from yet.
-    pub fn runners_line(&self) -> Option<String> {
-        if self.runners.is_empty() {
-            return (self.link == Link::Up).then(|| "no agent there: install Claude Code or Codex, on its PATH".into());
-        }
-        let each = self.runners.iter().map(|r| format!("{} · {}", r.name(), self.access(*r).words()));
-        Some(each.collect::<Vec<_>>().join(", "))
+    /// For its row, up with no agent there. Not heard from yet: none said.
+    pub fn no_agent(&self) -> Option<&'static str> {
+        let none = self.link == Link::Up && self.runners.is_empty();
+        none.then_some("No agent there: install Claude Code or Codex, on its PATH")
     }
 
     pub fn state(&self, now: u64) -> State {
@@ -504,20 +491,31 @@ impl Access {
         Self::ALL.into_iter().find(|a| a.id() == id)
     }
 
+    /// As a machine's row and its menu name it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Access::Ask => "Ask first",
+            Access::Auto => "Auto",
+            Access::Full => "Full access",
+        }
+    }
+
+    /// What it means for `runner`, under it in that menu.
+    pub fn says(self, runner: RunnerId) -> &'static str {
+        match self {
+            Access::Ask => "You approve each command and change",
+            Access::Auto if runner == RunnerId::Codex => "Reads any file, writes in its task's folder; no network",
+            Access::Auto => "Runs what it judges safe, in any folder",
+            Access::Full => "Any command, any file, never asks",
+        }
+    }
+
     /// As the new-task box names it.
     pub fn label(self) -> &'static str {
         match self {
             Access::Ask => "ask first",
             Access::Auto => "auto",
             Access::Full => "full access",
-        }
-    }
-
-    /// As a machine's row says it.
-    pub fn words(self) -> &'static str {
-        match self {
-            Access::Ask => "asks first",
-            other => other.label(),
         }
     }
 }
@@ -941,20 +939,14 @@ mod tests {
     }
 
     #[test]
-    fn a_workers_row_says_its_runners_and_what_they_may_do() {
+    fn a_worker_up_with_no_agent_says_so() {
         let mut w = worker(1, "atlas", Os::Linux);
-        assert_eq!(w.runners_line().as_deref(), Some("claude · asks first"));
-        w.access.insert(RunnerId::Claude, Access::Auto);
-        assert_eq!(w.runners_line().as_deref(), Some("claude · auto"));
-        w.access.insert(RunnerId::Claude, Access::Full);
-        assert_eq!(w.runners_line().as_deref(), Some("claude · full access"));
-        // Its last word stands while it is away; none said yet, nothing is claimed.
-        w.link = Link::Lost { since: 0 };
-        assert_eq!(w.runners_line().as_deref(), Some("claude · full access"));
+        assert_eq!(w.no_agent(), None);
         w.runners.clear();
-        assert_eq!(w.runners_line(), None);
-        w.link = Link::Up;
-        assert!(w.runners_line().is_some_and(|line| line.contains("install Claude Code")));
+        assert!(w.no_agent().is_some_and(|line| line.contains("install Claude Code")));
+        // None said yet: nothing is claimed.
+        w.link = Link::Lost { since: 0 };
+        assert_eq!(w.no_agent(), None);
     }
 
     /// Its link down: what its tasks say, by how long; back after it was offline, said once.
