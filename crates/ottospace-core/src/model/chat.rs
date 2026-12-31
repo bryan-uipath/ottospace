@@ -1195,7 +1195,11 @@ impl Model {
         self.runs += 1;
         let run = self.runs;
         let called = subject.task().is_some_and(|id| self.call_phase(id).is_some());
+        let away = subject.task().filter(|id| self.tasks.get(*id).is_some_and(|task| task.machine.is_some()));
+        let there = away.map(|id| self.evidence.newest(id));
         if let Some(chat) = self.chat_mut(subject) {
+            // Until its next process: one a machine refuses is this Mac's before its last words are read.
+            chat.transcript.there = there;
             (chat.run, chat.unasked) = (run, added.as_ref().is_some_and(|added| added.bypass));
             chat.transcript.started(resumed);
             (chat.mode_asked, chat.unheard, chat.device) = (None, None, None);
@@ -2146,10 +2150,9 @@ impl Model {
                 self.close_ended();
             }
             Action::AgentEvents { task: subject, events, at } => {
-                let away = subject.task().filter(|id| self.tasks.get(*id).is_some_and(|task| task.machine.is_some()));
-                let there = away.map(|id| self.evidence.of(id).map(|p| p.n).max().unwrap_or(0));
+                let newest = subject.task().map_or(0, |id| self.evidence.newest(id));
                 let Some(chat) = self.chat_mut(&subject).filter(|chat| chat.transcript.live) else { return };
-                chat.transcript.there = there;
+                chat.transcript.there = chat.transcript.there.map(|_| newest);
                 // A turn's start or end, or a request's, may cancel out within one batch: the task's
                 // state is set again after any of them, not only when the end state differs.
                 let turns = events.iter().any(|event| {
@@ -5744,10 +5747,12 @@ pub(in crate::model) mod tests {
         };
         assert_eq!(say(&mut m), None);
         m.tasks.set_machine(id, Some(crate::workers::WorkerId(9)));
-        events(&mut m, &one, vec![Event::TurnStarted]);
+        assert_eq!(say(&mut m), None, "the process here still speaks");
+        m.chat_started(&one, true, &mut Vec::new());
         assert_eq!(say(&mut m), Some(0));
         m.tasks.set_machine(id, None);
-        events(&mut m, &one, vec![Event::TurnStarted]);
+        assert_eq!(say(&mut m), Some(0), "refused there: its last words are the machine's");
+        m.chat_started(&one, true, &mut Vec::new());
         assert_eq!(say(&mut m), None);
         let made: Vec<_> = m.chat(&one).expect("its chat").transcript.items().map(|item| item.there).collect();
         assert!(made.contains(&Some(0)), "{made:?}");

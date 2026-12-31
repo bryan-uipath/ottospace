@@ -1126,7 +1126,7 @@ pub enum Mood {
 pub struct Transcript {
     items: VecDeque<Item>,
     next: u64,
-    /// Its agent runs on a machine: the number of the newest piece it attached (0: none).
+    /// Its process was started on a machine: the number of the newest piece its agent attached (0: none).
     pub(crate) there: Option<u32>,
     /// Bumped by every change to an entry's content; kept when a watched file is read anew, so a
     /// replaced file's rows never pass for the old ones (ids start again, revisions do not).

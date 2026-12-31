@@ -469,12 +469,19 @@ impl Evidence {
     }
 
     /// The piece of `task`'s that `raw`, a picture's destination in its agent's reply on a machine, names: the last
-    /// up to `newest`, the newest as the reply was made; else the first after it.
+    /// up to `newest`, the newest as the reply was made; else the first after it, unless one let go may be meant.
     pub fn called(&self, task: TaskId, raw: &str, newest: u32) -> Option<&Proof> {
         let raw = crate::links::decode(raw)?;
         let called = |at: &There| at.said == raw || there(&raw, &at.root).as_ref() == Some(&at.path);
         let all = || self.of(task).filter(|p| p.there.as_ref().is_some_and(called));
-        all().filter(|p| p.n <= newest).max_by_key(|p| p.n).or_else(|| all().min_by_key(|p| p.n))
+        let whole = self.of(task).any(|p| p.n == 1);
+        let after = || all().min_by_key(|p| p.n).filter(|_| whole);
+        all().filter(|p| p.n <= newest).max_by_key(|p| p.n).or_else(after)
+    }
+
+    /// The number of `task`'s newest piece; 0: none.
+    pub fn newest(&self, task: TaskId) -> u32 {
+        self.of(task).map(|p| p.n).max().unwrap_or(0)
     }
 
     /// Task `task`'s pieces, each with its status as last checked; `None` before a check.
@@ -486,7 +493,7 @@ impl Evidence {
     /// Adds `proof` as its task's next; the oldest past
     /// `MAX_PER_TASK` goes. Returns the copies of those that went.
     pub fn add(&mut self, mut proof: Proof) -> Vec<String> {
-        proof.n = self.of(proof.task).map(|p| p.n).max().unwrap_or(0) + 1;
+        proof.n = self.newest(proof.task) + 1;
         let task = proof.task;
         self.list.push(proof);
         let mut gone = Vec::new();
@@ -794,6 +801,8 @@ pub(crate) mod tests {
         let task = all.list[0].task;
         let then = |newest| all.called(task, "out/a.png", newest).map(|p| p.n);
         assert_eq!([0, 1, 2, 3].map(then), [1, 1, 1, 3].map(Some), "as its reply was made, else the first after");
+        let let_go = Evidence { list: all.list[2..].into(), ..Default::default() };
+        assert!(let_go.called(task, "out/a.png", 1).is_none(), "the one it showed is gone: no later one");
         let called = |raw: &str| all.called(task, raw, 9).map(|p| p.n);
         assert_eq!(called("/tmp/w/b.png"), Some(2));
         for raw in ["out/a.png", "./out/a.png", "/w/out/a.png", "file:///w/out/a.png"] {
