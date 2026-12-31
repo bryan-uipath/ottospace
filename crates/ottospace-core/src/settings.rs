@@ -199,7 +199,7 @@ pub struct Settings {
     pub usage_commands: Option<std::collections::BTreeMap<String, String>>,
     /// Percent of usage left under which a routine's run passes a model over (`model_low`). Default: 15.
     #[serde(default)]
-    pub model_cutoff: Option<u8>,
+    pub model_cutoff: Option<i64>,
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
@@ -668,6 +668,11 @@ impl Terminal {
 }
 
 impl Settings {
+    /// `model_cutoff`, checked as it was read.
+    pub(crate) fn cutoff(&self) -> u8 {
+        self.model_cutoff.and_then(|left| u8::try_from(left).ok()).unwrap_or(crate::model_pick::CUTOFF)
+    }
+
     /// Reads the file's text. An empty file is the defaults. The error names the place, e.g.
     /// `unknown field "font_family" at line 1 column 28`.
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -732,9 +737,9 @@ impl Settings {
         }
         let commands = settings.agent_commands.iter().flatten().map(|(runner, text)| (runner, text, " {runner}"));
         let switches = settings.account_switch.iter().flatten().map(|(runner, text)| (runner, text, ""));
-        let usage = settings.usage_commands.iter().flatten().map(|(runner, text)| (runner, text, " status"));
-        if settings.model_cutoff.is_some_and(|left| left > 100) {
-            return Err("model_cutoff: percent left, 0 to 100".into());
+        let usage = settings.usage_commands.iter().flatten().map(|(runner, text)| (runner, text, "-usage --json"));
+        if let Some(left) = settings.model_cutoff.filter(|left| !(0..=100).contains(left)) {
+            return Err(format!("{left} is not a percent left, 0 to 100, e.g. 20"));
         }
         for (runner, command, after) in commands.chain(switches).chain(usage) {
             if crate::runner::RunnerId::named(runner).is_none() {
@@ -847,7 +852,7 @@ impl Settings {
         }
         // Its text may be private: a wrong shape is said without it.
         for (key, example) in
-            [("agent_commands", "ja claude"), ("account_switch", "ja"), ("usage_commands", "ja status")]
+            [("agent_commands", "ja claude"), ("account_switch", "ja"), ("usage_commands", "ja-usage --json")]
         {
             let commands = keys.get(key);
             if commands
@@ -2137,6 +2142,20 @@ mod tests {
             assert!(wrong[0].starts_with("agent_commands: ") && wrong[0].contains(said), "{wrong:?}");
             assert!(!wrong[0].contains("private"), "its text is never said: {wrong:?}");
         }
+    }
+
+    #[test]
+    fn the_model_cutoff_is_a_percent_and_usage_commands_one_line_each() {
+        let read = |text: &str| Settings::read(text);
+        let (settings, wrong) = read(r#"{ "model_cutoff": 20, "usage_commands": { "claude": "ja-usage --json" } }"#);
+        assert_eq!((settings.cutoff(), wrong.len(), settings.usage_commands.unwrap().len()), (20, 0, 1));
+        for left in ["101", "300", "-5"] {
+            let (settings, wrong) = read(&format!(r#"{{ "model_cutoff": {left} }}"#));
+            assert_eq!(settings.cutoff(), crate::model_pick::CUTOFF);
+            assert_eq!(wrong, [format!("model_cutoff: {left} is not a percent left, 0 to 100, e.g. 20")]);
+        }
+        let (_, wrong) = read(r#"{ "usage_commands": { "claude": "a\nb" } }"#);
+        assert!(wrong[0].contains("ja-usage --json"), "{wrong:?}");
     }
 
     #[test]

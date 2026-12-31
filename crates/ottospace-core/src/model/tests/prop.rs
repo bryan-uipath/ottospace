@@ -3465,7 +3465,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::UsageRead {
         asked: if g.rng.one_in(4) { 0 } else { g.m.usage.ask },
-        left: vec![(RunnerId::Claude, Some(g.rng.below(101) as u8)), (RunnerId::Codex, None)],
+        left: vec![(RunnerId::Claude, g.rng.below(101) as u8, g.rng.coin().then(|| g.time()))],
     },
     |g| {
         // Mostly the conversation on show, so its cards and turns come and go.

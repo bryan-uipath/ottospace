@@ -35,14 +35,6 @@ impl By {
             _ => None,
         }
     }
-
-    fn said(self) -> &'static str {
-        match self {
-            By::MostLeft => "most usage left",
-            By::Random => "at random",
-            By::First => "first with room",
-        }
-    }
 }
 
 /// What a file says of picking, its models apart.
@@ -78,11 +70,17 @@ impl Rule {
         list(models).chain(self.low.as_deref().into_iter().flat_map(list))
     }
 
-    /// The rule in words, a hover's: `most usage left; under 15% left, claude/claude-sonnet-5-6`.
-    pub fn said(&self, cutoff: u8) -> String {
+    /// The rule in words, a hover's: `agent picked at each run: most usage left; under 15% left, claude/opus`.
+    pub fn said(&self, models: &str, cutoff: u8) -> String {
         let cutoff = self.cutoff.unwrap_or(cutoff);
-        let low = self.low.as_deref().map(|low| format!("; under {cutoff}% left, {low}"));
-        format!("{}{}", self.take.said(), low.unwrap_or_default())
+        let low = self.low.as_deref().map(|low| format!("; under {cutoff}% left, {}", low.replace(" | ", " or ")));
+        let first = match (list(models).count(), self.take) {
+            (..=1, _) => format!("agent {models}"),
+            (_, By::MostLeft) => "agent picked at each run: most usage left".into(),
+            (_, By::Random) => format!("agent picked at each run: at random, of those with {cutoff}% left or more"),
+            (_, By::First) => format!("agent picked at each run: the first with {cutoff}% left or more"),
+        };
+        first + &low.unwrap_or_default()
     }
 
     /// The one of `models` to start. `runner`: a candidate's; one with none is passed over. `left`:
@@ -102,16 +100,29 @@ impl Rule {
             list(models).filter_map(one).collect()
         };
         let all = read(models);
+        // None of them names a runner (an alias): no step down from it, the file runs as with no rule.
+        if all.is_empty() {
+            return None;
+        }
         let roomy: Vec<_> = all.iter().filter(|(_, _, left)| left.is_none_or(|left| left >= cutoff)).cloned().collect();
         let low = self.low.as_deref().map(read).unwrap_or_default();
         let (from, by, note) = match (roomy.is_empty(), low.is_empty()) {
-            (false, _) => (roomy, self.take, self.take.said().to_string()),
+            (false, _) => {
+                let note = match self.take {
+                    _ if all.len() == 1 => "the file's own, not known to be under its cutoff".to_string(),
+                    By::MostLeft if roomy.iter().all(|(_, _, left)| left.is_none()) => "the first of them".into(),
+                    By::MostLeft => "most usage left".into(),
+                    By::Random => "at random".into(),
+                    By::First => format!("the first not under {cutoff}% left"),
+                };
+                (roomy, self.take, note)
+            }
             (true, false) => (low, By::MostLeft, format!("model_low, the others under {cutoff}% left")),
             (true, true) => (all.clone(), By::MostLeft, format!("most usage left, all under {cutoff}%")),
         };
         let at = match by {
             By::First => 0,
-            By::Random => (mix(seed) % from.len().max(1) as u64) as usize,
+            By::Random => (crate::repos::splitmix(seed) % from.len() as u64) as usize,
             // The first of equals.
             By::MostLeft => (0..from.len()).rev().max_by_key(|at| from[*at].2)?,
         };
@@ -126,66 +137,85 @@ impl Rule {
     }
 }
 
-/// `seed` spread over all its bits (splitmix64): times a minute apart are no pattern.
-fn mix(seed: u64) -> u64 {
-    let z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    let z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
-/// What to do of the reading before a run picks.
+/// What to do of a runner's reading before a run picks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     /// Fresh, or asked for in vain: pick.
     Ready,
     Ask,
-    Wait,
+    /// Asked for: no longer than until then.
+    Wait(u64),
 }
 
-/// Percent left of each runner's account, its fullest window's, as last read.
+/// A runner's account: what was read of it, and what is asked.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Account {
+    /// Percent left in its fullest window, when it was read, and when a window starts again.
+    read: Option<(u8, u64, Option<u64>)>,
+    /// The ask still to be answered, and when it was sent.
+    pending: Option<(u64, u64)>,
+    /// When to ask again.
+    next: u64,
+}
+
+/// Each runner's account as last read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Usage {
-    left: BTreeMap<RunnerId, u8>,
-    read: Option<u64>,
-    asked: Option<u64>,
-    /// The last ask's number: only its answer counts.
+    of: BTreeMap<RunnerId, Account>,
+    /// The last ask's number.
     pub ask: u64,
 }
 
 impl Usage {
+    /// Percent left. None: not read lately, or a window started again since.
     pub fn left(&self, runner: RunnerId, now: u64) -> Option<u8> {
-        self.read.filter(|at| now.saturating_sub(*at) < KNOWN_MS)?;
-        self.left.get(&runner).copied()
+        let (left, at, resets) = self.of.get(&runner)?.read?;
+        (now.saturating_sub(at) < KNOWN_MS && resets.is_none_or(|at| now < at)).then_some(left)
     }
 
-    pub fn step(&self, now: u64) -> Step {
-        let within = |at: Option<u64>, ms: u64| at.is_some_and(|at| now.saturating_sub(at) < ms);
-        match () {
-            _ if within(self.read, FRESH_MS) => Step::Ready,
-            _ if within(self.asked, WAIT_MS) => Step::Wait,
-            _ if within(self.asked, FRESH_MS) => Step::Ready,
-            _ => Step::Ask,
+    pub fn step(&self, runner: RunnerId, now: u64) -> Step {
+        let Some(account) = self.of.get(&runner) else { return Step::Ask };
+        let until = account.pending.map(|(_, at)| at.saturating_add(WAIT_MS)).filter(|until| now < *until);
+        match until {
+            Some(until) => Step::Wait(until),
+            None if now >= account.next => Step::Ask,
+            None => Step::Ready,
         }
     }
 
-    /// When `step` says `Ask` next, if nothing is read or asked before.
-    pub fn stale_at(&self) -> u64 {
-        self.read.max(self.asked).map_or(0, |at| at.saturating_add(FRESH_MS))
+    /// When `runner` is asked again.
+    pub fn next(&self, runner: RunnerId) -> u64 {
+        self.of.get(&runner).map_or(0, |account| account.next)
     }
 
-    pub fn asking(&mut self, now: u64) -> u64 {
-        self.asked = Some(now);
+    /// `runners` are asked at `now`: the ask's number.
+    pub fn asking(&mut self, runners: &[RunnerId], now: u64) -> u64 {
         self.ask += 1;
+        for runner in runners {
+            let account = self.of.entry(*runner).or_default();
+            (account.pending, account.next) = (Some((self.ask, now)), now.saturating_add(FRESH_MS));
+        }
         self.ask
     }
 
-    /// Ask `ask`'s answer; a runner with none is not known.
-    pub fn answered(&mut self, ask: u64, left: Vec<(RunnerId, Option<u8>)>, now: u64) {
-        if ask == self.ask && self.asked.is_some() {
-            self.left = left.into_iter().filter_map(|(runner, left)| Some((runner, left?.min(100)))).collect();
-            self.read = Some(now);
+    /// Ask `ask`'s answer: percent left, and when a window starts again. A runner it does not name keeps its
+    /// last reading.
+    pub fn answered(&mut self, ask: u64, left: Vec<(RunnerId, u8, Option<u64>)>, now: u64) {
+        for (runner, account) in &mut self.of {
+            if account.pending.take_if(|(of, _)| *of == ask).is_none() {
+                continue;
+            }
+            if let Some((_, left, resets)) = left.iter().find(|(of, ..)| of == runner) {
+                let resets = resets.filter(|at| *at > now);
+                account.read = Some(((*left).min(100), now, resets));
+                account.next = resets.unwrap_or(u64::MAX).min(now.saturating_add(FRESH_MS));
+            }
         }
+    }
+
+    /// What says it changed (a command, the account): nothing read or asked before counts.
+    pub fn forget(&mut self) {
+        self.of.clear();
     }
 }
 
@@ -228,7 +258,11 @@ mod tests {
         let own = Rule { cutoff: Some(40), ..low.clone() };
         assert_eq!([model(&own, 40), model(&own, 39)], [opus, "claude/claude-sonnet-5-6"], "its own cutoff");
         assert_eq!(pick(&Rule::default(), BOTH, Some(3), Some(9), 0).0, "codex");
-        assert_eq!(low.said(20), "most usage left; under 20% left, claude/claude-sonnet-5-6");
+        assert_eq!(low.said(opus, 20), "agent claude/claude-opus-5-6; under 20% left, claude/claude-sonnet-5-6");
+        let random = Rule { take: By::Random, low: Some("claude/a | codex/b".into()), cutoff: None };
+        let said =
+            "agent picked at each run: at random, of those with 15% left or more; under 15% left, claude/a or codex/b";
+        assert_eq!(random.said(BOTH, 15), said);
         assert!(low.chooses(Some(opus)) && !Rule::default().chooses(Some(opus)) && !low.chooses(None));
     }
 
@@ -250,19 +284,41 @@ mod tests {
         let pick = |models| Rule::default().pick(models, CUTOFF, runner, left, 0).map(|pick| pick.model);
         assert_eq!(pick("investigate | codex/gpt-6-astra").as_deref(), Some("codex/gpt-6-astra"));
         assert_eq!(pick("investigate | nope"), None);
+        let low = Rule { low: Some("claude/claude-sonnet-5-6".into()), ..Rule::default() };
+        assert_eq!(low.pick("investigate", CUTOFF, runner, left, 0), None, "no step down from no model");
     }
 
     #[test]
     fn a_reading_is_asked_for_waited_for_and_kept_a_while() {
         let mut usage = Usage::default();
-        assert_eq!(usage.step(5), Step::Ask);
-        let ask = usage.asking(5);
-        assert_eq!([usage.step(6), usage.step(5 + WAIT_MS)], [Step::Wait, Step::Ready], "in vain: no more waiting");
-        usage.answered(ask + 1, vec![(Codex, Some(1))], 7);
+        assert_eq!(usage.step(Codex, 5), Step::Ask);
+        let ask = usage.asking(&[Codex], 5);
+        assert_eq!(usage.step(Codex, 6), Step::Wait(5 + WAIT_MS));
+        assert_eq!(usage.step(Codex, 5 + WAIT_MS), Step::Ready, "in vain: no more waiting");
+        assert_eq!(usage.step(Claude, 6), Step::Ask, "each runner its own");
+        usage.answered(ask + 1, vec![(Codex, 1, None)], 7);
         assert_eq!(usage.left(Codex, 7), None, "another ask's");
-        usage.answered(ask, vec![(Codex, Some(72)), (Claude, None)], 7);
-        assert_eq!([usage.left(Codex, 8), usage.left(Claude, 8)], [Some(72), None]);
-        assert_eq!([usage.step(8), usage.step(7 + FRESH_MS)], [Step::Ready, Step::Ask]);
-        assert_eq!((usage.stale_at(), usage.left(Codex, 7 + KNOWN_MS)), (7 + FRESH_MS, None));
+        usage.answered(ask, vec![(Codex, 72, None), (Claude, 9, None)], 7);
+        assert_eq!([usage.left(Codex, 8), usage.left(Claude, 8)], [Some(72), None], "one not asked");
+        let stale = 7 + FRESH_MS;
+        assert_eq!([usage.step(Codex, 8), usage.step(Codex, stale)], [Step::Ready, Step::Ask]);
+        // A read that fails keeps the last one, for a while.
+        let ask = usage.asking(&[Codex], stale);
+        usage.answered(ask, Vec::new(), stale + 1);
+        assert_eq!((usage.step(Codex, stale + 1), usage.left(Codex, stale + 1)), (Step::Ready, Some(72)));
+        assert_eq!(usage.left(Codex, 7 + KNOWN_MS), None);
+    }
+
+    #[test]
+    fn a_reading_ends_as_its_window_starts_again_and_with_what_said_it() {
+        let mut usage = Usage::default();
+        let ask = usage.asking(&[Claude], 0);
+        usage.answered(ask, vec![(Claude, 3, Some(500))], 1);
+        assert_eq!((usage.step(Claude, 499), usage.left(Claude, 499)), (Step::Ready, Some(3)));
+        assert_eq!((usage.step(Claude, 500), usage.left(Claude, 500)), (Step::Ask, None));
+        let ask = usage.asking(&[Claude], 600);
+        usage.forget();
+        usage.answered(ask, vec![(Claude, 90, None)], 601);
+        assert_eq!((usage.step(Claude, 602), usage.left(Claude, 602)), (Step::Ask, None), "the old command's");
     }
 }

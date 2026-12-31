@@ -35,7 +35,7 @@ struct Front {
     model: Option<Model>,
     model_pick: Option<String>,
     model_low: Option<Model>,
-    model_cutoff: Option<u8>,
+    model_cutoff: Option<i64>,
     agent: Option<String>,
     effort: Option<String>,
     permission_mode: Option<String>,
@@ -169,10 +169,10 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
         None => Default::default(),
         Some(by) => By::named(by.trim()).ok_or_else(|| format!("model_pick {by:?}: not most_left, random or first"))?,
     };
-    if let Some(cutoff) = front.model_cutoff.filter(|cutoff| *cutoff > 100) {
-        return Err(format!("model_cutoff {cutoff}: percent left, 0 to 100"));
-    }
-    let pick = Rule { take, low: front.model_low.map(Model::text), cutoff: front.model_cutoff };
+    let percent = |cutoff: i64| u8::try_from(cutoff).ok().filter(|cutoff| *cutoff <= 100);
+    let wrong = |cutoff| format!("model_cutoff {cutoff}: not a percent left, 0 to 100, e.g. 20");
+    let cutoff = front.model_cutoff.map(|cutoff| percent(cutoff).ok_or_else(|| wrong(cutoff))).transpose()?;
+    let pick = Rule { take, low: front.model_low.map(Model::text), cutoff };
     let agent = front.agent.map(|agent| agent.trim().to_string()).filter(|agent| !agent.is_empty());
     let effort = front.effort.map(|effort| effort.trim().to_string()).filter(|effort| !effort.is_empty());
     if let Some(effort) = effort.as_deref().filter(|effort| !ottospace_core::agents::is_effort(effort)) {
@@ -353,7 +353,9 @@ pub(crate) mod tests {
         let all = "model_pick: random\nmodel_low: [claude/claude-sonnet-5-6, codex]\nmodel_cutoff: 20\n";
         assert_eq!(pick(all), Ok(Rule { take: By::Random, low, cutoff: Some(20) }));
         assert!(pick("model_pick: best\n").unwrap_err().contains("not most_left, random or first"));
-        assert!(pick("model_cutoff: 101\n").is_err());
+        for cutoff in ["101", "300", "-5"] {
+            assert!(pick(&format!("model_cutoff: {cutoff}\n")).unwrap_err().contains("e.g. 20"));
+        }
         // `effort:` its level, checked; the model's `@high` its effort too.
         let high = parse("h.md", "---\nagent: claude-opus-5-6\neffort: high\ntrigger:\n  watch: x\n---\n", 0);
         let high = high.unwrap().unwrap();
