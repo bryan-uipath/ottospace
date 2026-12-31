@@ -43949,7 +43949,7 @@ fn rig_result() -> String {
 }
 
 /// What a job's agent attaches on its worker is on its task's shelf here: the picture whole, more than one part
-/// of the link, a log's verdict; the same file again the piece it was; no page yet. Its calls are proof rows.
+/// of the link, a log's verdict; the same file again the piece it was; a page, which opens sealed. Its calls are proof rows.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_paired_workers_agent_attaches_evidence_kept_here() {
@@ -43974,7 +43974,7 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     turn.extend(attach("e1", "after.png", "screenshot", false));
     turn.extend(attach("e2", "test.log", "tests", false));
     turn.extend(attach("e3", "after.png", "screenshot", false));
-    turn.extend(attach("e4", "page.html", "html", true));
+    turn.extend(attach("e4", "page.html", "html", false));
     // Another folder's file of that name, then the first again: the newest shows, a third piece.
     turn.extend(attach("e5", "red/test.log", "tests", false));
     turn.extend(attach("e6", "test.log", "tests", false));
@@ -43994,7 +43994,18 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     std::fs::write(work.join("test.log"), "test result: ok. 12 passed; 0 failed\n").unwrap();
     std::fs::create_dir(work.join("red")).unwrap();
     std::fs::write(work.join("red/test.log"), "test result: FAILED. 11 passed; 1 failed\n").unwrap();
-    std::fs::write(work.join("page.html"), "<p>made-up</p>").unwrap();
+    // Tries each way out, saying how it was opened; all of it is a link.
+    let (port, seen) = dev_server();
+    let page = r#"<!doctype html><title>Made up</title><a href="OUT/link" style="position:fixed;inset:0">made-up</a>
+        <script>
+        const out = "OUT/" + location.protocol.slice(0, -1);
+        fetch(out + "-fetch", { mode: "no-cors" }).catch(() => {});
+        navigator.sendBeacon(out + "-beacon");
+        window.open(out + "-open");
+        new Image().src = out + "-image";
+        setTimeout(() => { location.href = out + "-left"; }, 500);
+    </script>"#;
+    std::fs::write(work.join("page.html"), page.replace("OUT", &format!("http://127.0.0.1:{port}"))).unwrap();
     git(&work, &["init", "-q"]);
     git(&work, &["add", "."]);
     git(&work, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base"]);
@@ -44004,27 +44015,57 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
             rig.stdin().lines().find(|l| l.contains(&format!(r#""request_id":"{id}""#))).map(str::to_string)
         })
     };
-    for id in ["e1", "e2", "e3", "e5", "e6"] {
+    for id in ["e1", "e2", "e3", "e4", "e5", "e6"] {
         assert!(answer(id).contains(r#""isError":false"#), "{id}: {}", answer(id));
     }
-    assert!(answer("e4").contains(r#""isError":true"#), "{}", answer("e4"));
     let listed = otto.call(json!({"cmd": "task_evidence", "id": 1}));
     let rows = listed["evidence"].as_array().unwrap();
     let names: Vec<_> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["after.png", "test.log", "test.log", "test.log"], "{listed}");
+    assert_eq!(names, ["after.png", "test.log", "page.html", "test.log", "test.log"], "{listed}");
     assert!(rows.iter().all(|r| r["status"] == "unknown"), "{listed}");
     assert_eq!(std::fs::read(rows[0]["path"].as_str().unwrap()).unwrap(), shot);
     assert_eq!((&rows[1]["verdict"]["passed"], &rows[1]["commit"]), (&json!(12), &Value::Null));
-    assert_eq!((&listed["shelf"]["see"], &listed["shelf"]["check"]), (&json!([1]), &json!(4)), "{listed}");
+    assert_eq!((&listed["shelf"]["see"], &listed["shelf"]["check"]), (&json!([1]), &json!(5)), "{listed}");
     // The newest call that attached each, a proof row of the piece here.
     let proofs = otto.wait_for("its proof rows", |_| {
         let chat = rig.chat();
         let entries = chat["transcript"]["entries"].as_array()?;
         let proofs: Vec<Value> =
             entries.iter().filter(|e| e["proof"].is_object()).map(|e| e["proof"]["n"].clone()).collect();
-        (proofs.len() == 4).then_some(proofs)
+        (proofs.len() == 5).then_some(proofs)
     });
-    assert_eq!(proofs, [json!(2), json!(1), json!(3), json!(4)]);
+    assert_eq!(proofs, [json!(2), json!(1), json!(3), json!(4), json!(5)]);
+    // Its page, opened by its path as an agent would: sealed, and a click on its link goes nowhere.
+    let kept = PathBuf::from(rows[2]["path"].as_str().unwrap());
+    otto.call(json!({"cmd": "open_file", "path": kept}));
+    let panes = |kind: &str| -> Vec<Value> {
+        let panes = otto.call(json!({"cmd": "state"}))["state"]["panes"].as_array().unwrap().clone();
+        panes.into_iter().filter(|p| p["kind"]["type"] == kind).collect()
+    };
+    let sealed = panes("page");
+    assert_eq!((sealed.len(), &sealed[0]["kind"]["page"]["source"]), (1, &json!("sealed")), "{sealed:?}");
+    assert!(panes("web").is_empty());
+    let place = otto.bounds(&[sealed[0]["id"].as_u64().unwrap()])[0];
+    std::thread::sleep(Duration::from_secs(2));
+    otto.user_click(at(place, 0.5, 0.7));
+    // Framed by a page of this Mac's own: not loaded there. A copy that is no machine's is, and gets out: what the
+    // sealed one was kept from.
+    let own = rig.wdir.join("own.html");
+    std::fs::copy(&kept, &own).unwrap();
+    let frame = |name: &str, of: &Path| {
+        let page = rig.wdir.join(name);
+        std::fs::write(&page, format!("<iframe src='file://{}'></iframe>", of.display())).unwrap();
+        otto.call(json!({"cmd": "open_file", "path": page}));
+    };
+    frame("frames-sealed.html", &kept);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(*seen.lock().unwrap(), Vec::<String>::new());
+    frame("frames-own.html", &own);
+    let asked = otto.wait_for("the page as a file reaches the server", |_| {
+        let seen = seen.lock().unwrap().clone();
+        seen.iter().any(|path| path.starts_with("/file-")).then_some(seen)
+    });
+    assert!(asked.iter().all(|path| !path.starts_with("/ottospace") && path != "/link"), "{asked:?}");
 }
 
 /// A task tagged `%atlas` runs on that paired worker (the real `ottospace-worker` over loopback,

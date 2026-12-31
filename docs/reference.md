@@ -1022,8 +1022,9 @@ before/after or a diagram.
 - **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
   Taloplex's own folder. A task's agent reaches only its own task.
 - **On a machine**: a Claude Code task in a worktree of its own there attaches a file of that worktree (`tests`,
-  `screenshot` or `demo`; not `html` or `snippet` yet). It is sent here and kept as below, its status `unknown`. With
-  this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
+  `screenshot`, `demo` or `html`, at most 16 MB; no `snippet`). It is sent here and kept as below, its status
+  `unknown`. An `html` page opens sealed: its scripts run, but it reaches no network and no other file, and its links
+  open nothing, so it must be self-contained. With this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
   none: update it first.
 - **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
   shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
