@@ -14534,7 +14534,7 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     let listed = otto.user_key("cmd-alt-right");
     assert_eq!((listed["row_menu"]["rail_tools"].as_bool(), &listed["row_menu"]["selected"]), (Some(true), &json!(0)));
     let opened = otto.user_key("enter");
-    assert_eq!((&opened["row_menu"], &opened["focus"]), (&Value::Null, &json!({"list": 1})), "{}", opened["focus"]);
+    assert_eq!((&opened["row_menu"], &opened["focus"]), (&Value::Null, &json!({"list": 2})), "{}", opened["focus"]);
     assert_eq!(opened["state"]["sidebar"], json!({"own": 0}));
     drop(otto);
 
@@ -41278,7 +41278,7 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn list_mode_keeps_its_selected_row_in_view_past_headings() {
-    // 40 made-up skills under Global and two runners' names: more than the list shows.
+    // 40 made-up skills under Global and its two headings: more than the list shows.
     let home = support::temp("ottospace-e2e-reveal");
     for (folder, n) in [(".agents/skills", 0..20), (".claude/skills", 20..40)] {
         for i in n {
@@ -41296,19 +41296,19 @@ fn list_mode_keeps_its_selected_row_in_view_past_headings() {
     otto.wait_for("40 skills", |o| (skills(&o.drawn())?.len() == 40).then_some(()));
     let (track, _, _) = otto.wait_for("the list overflows", |o| scrollbar(&o.drawn(), "own-section"));
     otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
-    // The selected skill (list row 0 is Global's heading) wholly inside the list: its scrollbar's
+    // The selected row (0 is Global's heading, 1 the one in it) wholly inside the list: its scrollbar's
     // track, 1 point in from the list's edges.
     let shown = |o: &Otto, want: u64| {
         let reply = o.drawn();
         let at = reply["state"]["list"].as_u64().filter(|at| *at == want)?;
-        let row = rect(&skills(&reply)?[at as usize - 1]["row"]);
+        let row = rect(&reply["config_ts"]["sections"][0]["rows"][at as usize]["row"]);
         (row[1] >= track[1] - 1.5 && row[1] + row[3] <= track[1] + track[3] + 1.5).then_some(())
     };
-    otto.wait_for("the first skill", |o| shown(o, 1));
+    otto.wait_for("the first skill", |o| shown(o, 2));
     // Vim's motions, each row scrolled into view: `G` the last, `gg` the first (Global's heading),
     // `⌃d` half a page down, `⌃u` back up; none wraps.
     otto.call(json!({"cmd": "key", "keys": "shift-g"}));
-    otto.wait_for("G: the last skill", |o| shown(o, 40));
+    otto.wait_for("G: the last skill", |o| shown(o, 42));
     otto.call(json!({"cmd": "key", "keys": "g g"}));
     // The heading on show: the list at its top, no fade there.
     let top = |o: &Otto| {
@@ -41322,23 +41322,23 @@ fn list_mode_keeps_its_selected_row_in_view_past_headings() {
     otto.call(json!({"cmd": "key", "keys": "ctrl-u ctrl-u"}));
     otto.wait_for("⌃u: back to the top", |o| (o.drawn()["state"]["list"] == 0).then_some(()));
     otto.call(json!({"cmd": "key", "keys": "j"}));
-    otto.wait_for("the first skill", |o| shown(o, 1));
+    otto.wait_for("the heading in it", |o| shown(o, 1));
     // A count: `5j` five rows down. A `g` left waiting as list mode ends is dropped: `j` moves.
     otto.call(json!({"cmd": "key", "keys": "5 j"}));
     otto.wait_for("5j", |o| shown(o, 6));
     otto.call(json!({"cmd": "key", "keys": "g cmd-ctrl-e cmd-ctrl-e j"}));
-    otto.wait_for("j after a dropped g", |o| shown(o, 2));
+    otto.wait_for("j after a dropped g", |o| shown(o, 3));
     otto.call(json!({"cmd": "key", "keys": "k"}));
-    otto.wait_for("the first skill", |o| shown(o, 1));
+    otto.wait_for("the first skill", |o| shown(o, 2));
 
     // Down past the bottom, then back up past the top: each step's row scrolled into view.
-    for want in 2..=40 {
+    for want in 3..=42 {
         otto.call(json!({"cmd": "key", "keys": "j"}));
-        otto.wait_for(&format!("skill {want} shown"), |o| shown(o, want));
+        otto.wait_for(&format!("row {want} shown"), |o| shown(o, want));
     }
-    for want in (1..40).rev() {
+    for want in (1..42).rev() {
         otto.call(json!({"cmd": "key", "keys": "k"}));
-        otto.wait_for(&format!("skill {want} shown"), |o| shown(o, want));
+        otto.wait_for(&format!("row {want} shown"), |o| shown(o, want));
     }
 }
 
@@ -41429,7 +41429,7 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
         (rects && rows.iter().map(line).eq(want.iter().map(|line| line.to_string()))).then_some(rows)
     };
     // Agents, Claude (the link to the shared one, its own), Codex, the plugin's.
-    let global = ["heading 5", "name 1", "row", "name 2", "row", "row", "name 1", "row", "name 1", "row"];
+    let global = ["heading 5", "heading 1", "row", "heading 2", "row", "row", "heading 1", "row", "heading 1", "row"];
     let rows = otto.wait_for("five skills drawn", |o| drawn(o, &global));
     let tops: Vec<f64> = rows.iter().filter(|r| r["kind"] == "row").map(|r| rect(&r["row"])[1]).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
@@ -41437,7 +41437,7 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
 
     // A tab in the repository: its skill listed first, its own group over Global's.
     otto.call(json!({"cmd": "open_repo", "path": repo_s}));
-    let ours = ["heading 1", "name 1", "row"];
+    let ours = ["heading 1", "heading 1", "row"];
     let all = [&ours[..], &global[..]].concat();
     let rows = otto.wait_for("the workspace's skill drawn", |o| drawn(o, &all));
     let (repo_head, head) = (otto.control("own-group:0"), otto.control("own-group:3"));
@@ -42152,7 +42152,7 @@ fn config_ts_gives_a_section_whose_rows_open_files() {
     otto.wait_for("the section", |_| state()["own"].is_u64().then_some(()));
     assert!(!reads.exists(), "read while it is closed");
     otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
-    let all = ["heading", "name", "row", "row"];
+    let all = ["heading", "heading", "row", "row"];
     let own = otto
         .wait_for("its rows", |_| Some(state()).filter(|own| kinds(own) == all && own["rows"][2]["row"].is_array()));
     assert_eq!((&own["built_in"], &own["failed"], &own["rows"][0]["count"]), (&json!(false), &json!(false), &json!(1)));
@@ -42163,6 +42163,11 @@ fn config_ts_gives_a_section_whose_rows_open_files() {
     let own = otto.wait_for("the rows again", |_| {
         Some(state()).filter(|own| kinds(own) == all && own["rows"][2]["row"].is_array())
     });
+    // The heading in it folds alone.
+    otto.user_click(at(rect(&own["rows"][1]["row"]), 0.3, 0.5));
+    otto.wait_for("the inner fold", |_| (kinds(&state()) == ["heading", "heading", "row"]).then_some(()));
+    otto.user_click(at(rect(&state()["rows"][1]["row"]), 0.3, 0.5));
+    otto.wait_for("its row again", |_| (kinds(&state()) == all).then_some(()));
     // A failure is said, and the rows stay.
     std::fs::write(home.join("rows.json"), json!({"error": "Secret trouble", "line": 1}).to_string()).unwrap();
     // Closed and opened again, it is read at once.

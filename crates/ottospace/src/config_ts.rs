@@ -851,8 +851,8 @@ command(\"Codes\", async () => {{
         assert!(why("3").ends_with("rows: they are not a list"));
         assert!(why("[{ title: \"a\", open: \"a.md\" }]").ends_with("row \"a\": its open is not a full path"));
         assert!(
-            why("[{ title: \"a\", rows: [{ title: \"b\", rows: [{ title: \"c\", rows: [] }] }] }]")
-                .contains("a heading of a heading")
+            why("[{ title: \"a\", rows: [{ title: \"b\", rows: [{ title: \"c\", rows: [{ title: \"d\", rows: [] }] }] }] }]")
+                .contains("more than three deep")
         );
         assert!(why("Array.from({ length: 2001 }, () => ({ title: \"a\" }))").contains("more than 2,000"));
         assert!(why("{ await open.file(\"/a.md\"); }").ends_with("open.file: unavailable"), "nobody pressed it");
