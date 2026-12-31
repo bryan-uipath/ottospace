@@ -22,7 +22,8 @@ use crate::hosts::HostId;
 use crate::ics::Show;
 use crate::layout_file;
 use crate::listen::Heard;
-use crate::marks::{Extra, PaneRecord, RecordKind, TabRecord};
+use crate::inline_input;
+use crate::records::{Extra, PaneRecord, RecordKind, TabRecord};
 use crate::model::city::CameraStep;
 use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
@@ -2623,7 +2624,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::TalkDrop { paths: vec![g.text()], unreadable: 0 },
     |g| {
-        let waiting: Vec<PaneId> = g.m.marks.unfilled().iter().map(|empty| empty.pane).collect();
+        let waiting: Vec<PaneId> = g.m.unfilled.iter().map(|empty| empty.pane).collect();
         Action::Unfilled { pane: g.one_of(&waiting, Gen::pane), why: g.name(&["Slack is not running"]) }
     },
     |_| Action::ListUndo,
@@ -2631,9 +2632,9 @@ const MAKERS: &[Make] = &[
         let empty: Vec<PaneId> = g.m.panes.iter().filter(|p| p.kind == Kind::Empty).map(|p| p.id).collect();
         Action::Fill { pane: g.one_of(&empty, Gen::pane), kind: g.kind() }
     },
-    |_| Action::MarkSubmit,
-    |_| Action::MarkCancel,
-    |_| Action::MarkLeave,
+    |_| Action::InlineSubmit,
+    |_| Action::InlineCancel,
+    |_| Action::InlineLeave,
     |g| Action::CaptureStart {
         pane: g.rng.coin().then(|| g.pane()),
         draft: g.name(UIDS),
@@ -4954,8 +4955,8 @@ const WAYS_OUT: &[Action] = &[
     Action::QuitCancel,
     Action::Leave,
     Action::LeaveList,
-    Action::MarkCancel,
-    Action::MarkLeave,
+    Action::InlineCancel,
+    Action::InlineLeave,
     Action::AnnotateLeave { title: false },
 ];
 
@@ -5106,7 +5107,7 @@ fn selects_tab(action: &Action) -> bool {
             // Go to's ↵: a place's own row's step.
             | Action::PaletteChoose { .. }
             | Action::GoToSplit
-            | Action::MarkSubmit
+            | Action::InlineSubmit
             | Action::CaptureBack
             | Action::RestoreLayout { .. }
             | Action::ListenShow { on: true }
@@ -6417,7 +6418,7 @@ fn check(m: &Model) -> Result<(), String> {
     // The text field is the picker's filter, else the new-task box's line; with neither open
     // there is none. It has the keyboard in their modes only, and not under the key reference.
     // A name being typed is a text field too, before either.
-    let renaming = m.mark_input.as_ref().map(MarkInput::text);
+    let renaming = m.inline_input.as_ref().map(InlineInput::text);
     // Else a note being typed on a capture, unless the draft's title has the keyboard.
     let note = m.note().filter(|_| !m.compose_keys());
     let whose = match (m.open_field(), renaming, &m.picker, note, &m.compose) {
@@ -6456,7 +6457,7 @@ fn check(m: &Model) -> Result<(), String> {
         && match m.mode() {
             _ if m.slot_words().is_some() => true,
             // A comment's field, unless the editor has it.
-            Mode::Mark => renaming.is_some() && !m.edits_comment(),
+            Mode::Inline => renaming.is_some() && !m.edits_comment(),
             Mode::Pick | Mode::Palette | Mode::Clone | Mode::Inspect => true,
             // The import dialog's filter, over the modes under it.
             mode if m.cookie_import.is_some() && !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate) => true,
@@ -6564,7 +6565,7 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some((of, field)) = m.open_field() {
         let most = match of {
             "compose" => crate::tasks::MAX_PROMPT,
-            "workbook" | "tab" => marks::MAX_NAME,
+            "workbook" | "tab" => inline_input::MAX_NAME,
             "worktree" => crate::repos::MAX_BRANCH,
             "note" => capture::MAX_NOTE,
             // Whole: a window's title or a kept pattern (`slot_dialog_open`).
@@ -6632,7 +6633,7 @@ fn check(m: &Model) -> Result<(), String> {
         let over_box = m.compose_keys() && sneak.targets.iter().all(own);
         ensure!(!m.compose_keys() || over_box, "a label over the new-task box is not the box's");
         let boxed = boxed && !over_box;
-        let covered = boxed || m.keys || m.live.is_some() || m.visual.is_some() || m.mark_input.is_some();
+        let covered = boxed || m.keys || m.live.is_some() || m.visual.is_some() || m.inline_input.is_some();
         ensure!(!covered && !m.ax_overlay && m.confirm.is_none(), "sneak mode is on under something else");
         let _ = sneak.visible().count();
     }
@@ -6672,50 +6673,50 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(m.sidebar().is_some(), "the list has a selection and the bar is closed");
         ensure!(at < rows.len().max(1), "the list selects row {at} of {}", rows.len());
     }
-    match &m.mark_input {
-        Some(MarkInput::Workbook { workbook, .. }) => {
+    match &m.inline_input {
+        Some(InlineInput::Workbook { workbook, .. }) => {
             ensure!(m.workbooks.get(*workbook).is_some(), "a name is typed for workbook {workbook}, which is gone")
         }
-        Some(MarkInput::Tab { tab, text }) => {
+        Some(InlineInput::Tab { tab, text }) => {
             ensure!(m.tabs.iter().any(|open| open.id == *tab), "a name is typed for tab {tab}, which is gone");
-            ensure!(text.text().chars().count() <= marks::MAX_NAME, "a typed tab name is too long");
+            ensure!(text.text().chars().count() <= inline_input::MAX_NAME, "a typed tab name is too long");
         }
-        Some(MarkInput::Task { task, text }) => {
+        Some(InlineInput::Task { task, text }) => {
             ensure!(m.task_listed(*task), "a name is typed for task {task}, whose row is gone");
-            ensure!(text.text().chars().count() <= marks::MAX_NAME, "a typed task name is too long");
+            ensure!(text.text().chars().count() <= inline_input::MAX_NAME, "a typed task name is too long");
         }
-        Some(MarkInput::Worktree { repo, text }) => {
+        Some(InlineInput::Worktree { repo, text }) => {
             ensure!(m.repos.iter().any(|r| r.path == *repo), "a branch is typed for {repo:?}, which is not listed");
             ensure!(text.text().len() <= crate::repos::MAX_BRANCH, "a typed branch has {} bytes", text.text().len());
         }
-        Some(MarkInput::Project { .. } | MarkInput::Todo { .. }) => {
+        Some(InlineInput::Project { .. } | InlineInput::Todo { .. }) => {
             ensure!(m.sidebar() == Some(Section::Projects), "a project's name is typed with its section closed");
         }
-        Some(MarkInput::Address { pane, .. }) => {
+        Some(InlineInput::Address { pane, .. }) => {
             let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
             ensure!(web, "an address is typed for pane {pane}, which is no web pane");
         }
-        Some(MarkInput::Comment { pane, comment, text, .. }) => {
+        Some(InlineInput::Comment { pane, comment, text, .. }) => {
             let selects = m.viewers.get(pane).is_some_and(|view| view.select.is_some());
             ensure!(selects, "a comment is typed for viewer {pane}, which selects nothing");
             let known = comment.is_none_or(|id| m.diff_comments.iter().any(|c| c.id == id));
             ensure!(known, "comment {comment:?} is written again, and is gone");
             ensure!(text.text().chars().count() <= super::diff_comments::MAX_COMMENT, "a typed comment is too long");
         }
-        Some(MarkInput::Design { pane, text }) => {
+        Some(InlineInput::Design { pane, text }) => {
             ensure!(m.design.as_ref().is_some_and(|d| d.pane == *pane), "a change is typed for {pane}, not in Design");
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
         }
-        Some(MarkInput::Packet { pane, station, .. }) => {
+        Some(InlineInput::Packet { pane, station, .. }) => {
             ensure!(m.packet_typed_in(*pane, station), "a packet is typed for {station}, whose card is closed");
         }
-        Some(MarkInput::Board { pane, routine, .. }) => {
+        Some(InlineInput::Board { pane, routine, .. }) => {
             ensure!(
                 m.board_in(*pane) == Some(routine.as_str()),
                 "a note is typed on the board of {routine}, not on show"
             );
         }
-        Some(MarkInput::Name { text }) => {
+        Some(InlineInput::Name { text }) => {
             ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
             ensure!(text.text().chars().count() <= crate::applets::MAX_NAME, "a box's name is too long");
         }
@@ -6743,12 +6744,12 @@ fn check(m: &Model) -> Result<(), String> {
             c.id
         );
     }
-    if m.mark_input.is_some() {
+    if m.inline_input.is_some() {
         // The box's name is typed over its box.
-        let boxed = boxed && !matches!(m.mark_input, Some(MarkInput::Name { .. }));
+        let boxed = boxed && !matches!(m.inline_input, Some(InlineInput::Name { .. }));
         let covered = boxed || m.keys || m.live.is_some() || m.visual.is_some();
         ensure!(
-            !covered && m.mode() == Mode::Mark,
+            !covered && m.mode() == Mode::Inline,
             "a mark waits for input in {:?} mode, under something else",
             m.mode()
         );
@@ -6946,7 +6947,7 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(unique(&uids) && uids.iter().all(|uid| workbook::valid_uid(uid)), "workbook file names {uids:?}");
     let names: Vec<&str> = books.iter().map(|book| book.name.as_str()).collect();
     let named = |name: &&str| {
-        !name.is_empty() && name.chars().count() <= marks::MAX_NAME && !name.chars().any(char::is_control)
+        !name.is_empty() && name.chars().count() <= inline_input::MAX_NAME && !name.chars().any(char::is_control)
     };
     ensure!(unique(&names) && names.iter().all(named), "workbook names {names:?}");
     // A task whose worktree is being made has no agent yet: it starts once git made it.
@@ -7017,7 +7018,7 @@ fn check(m: &Model) -> Result<(), String> {
         };
         ensure!(book.is_some_and(|book| kept(&book)), "layout.json names a workspace as it is not");
     }
-    let waiting: Vec<PaneId> = m.marks.unfilled().iter().map(|empty| empty.pane).collect();
+    let waiting: Vec<PaneId> = m.unfilled.iter().map(|empty| empty.pane).collect();
     let empty = |id: &PaneId| m.pane(*id).is_some_and(|p| p.kind == Kind::Empty);
     ensure!(
         unique(&waiting) && waiting.iter().all(empty),
@@ -7283,7 +7284,7 @@ fn closed_with(m: &Model, action: &Action, closing_was: &[(u32, Vec<(PaneId, boo
 /// a window is offered by one slot at most, never one in a pane or passed over; a slot on a
 /// hidden tab offers nothing.
 fn check_slots(m: &Model) -> Result<(), String> {
-    use crate::marks::same_app;
+    use crate::records::same_app;
     for pane in &m.panes {
         let slot = m.slots.get(&pane.id);
         match &pane.kind {
@@ -7678,7 +7679,7 @@ impl Run {
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         let webs_before = webs(m);
         // Web pages waiting to be put back (a tab restored, a workspace reopened): their panes'.
-        let waiting_webs = m.marks.unfilled.iter().filter(|empty| empty.record.web().is_some()).count();
+        let waiting_webs = m.unfilled.iter().filter(|empty| empty.record.web().is_some()).count();
         // A project's link, by a click or ↵ on its row.
         let to_link = match &action {
             Action::ListChoose { .. } => matches!(m.list_row(), Some(crate::list::ListRow::ProjectLink(..))),
@@ -7702,7 +7703,7 @@ impl Run {
         let asked: Option<Vec<PaneId>> =
             m.confirm.as_ref().map(|confirm| confirm.running.iter().map(|r| r.pane).collect());
         let comment_edited = m.editor_keys() && m.edits_comment();
-        let mark_input = m.mark_input.clone();
+        let inline_input = m.inline_input.clone();
         let rows = m.picker.iter().flat_map(|picker| picker.matches());
         let offered: Vec<String> = rows.map(|row| row.label().to_string()).collect();
         // The second step's windows, by app and id: only one of them is hosted.
@@ -7965,7 +7966,7 @@ impl Run {
         let zen_before = m.zen.is_some();
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
         // The level each empty pane that waits to be filled from a record is kept at.
-        let unfilled = m.marks.unfilled.iter();
+        let unfilled = m.unfilled.iter();
         let unfilled_levels: Vec<(PaneId, Level)> =
             unfilled.filter_map(|empty| Some((empty.pane, empty.record.kept_level()?))).collect();
         let last_before = m.agent.last.clone();
@@ -8339,7 +8340,7 @@ impl Run {
             ensure!(!gone || m.pane(*id).is_none() || users, "{origin:?}'s {action:?} cleared slot {id}");
             // A window of its own app keeps it a slot: only Clear makes it an app pane (an app's quit then closed it).
             let own = matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::App { bundle, name, .. })
-                if crate::marks::same_app((bundle.as_deref(), name), (run.bundle.as_deref(), &run.name)));
+                if crate::records::same_app((bundle.as_deref(), name), (run.bundle.as_deref(), &run.name)));
             ensure!(
                 !gone
                     || !own
@@ -9253,7 +9254,7 @@ impl Run {
                 _ => false,
             };
             // A comment's ends with the comment (its pane closed).
-            let left = comment_left && m.editing.is_none() && m.mark_input.is_none();
+            let left = comment_left && m.editing.is_none() && m.inline_input.is_none();
             ensure!(
                 renamed || left,
                 "{origin:?}'s {action:?} changed the editor: {editing_before:?} to {:?}",
@@ -9283,9 +9284,9 @@ impl Run {
         let mark_own = counted
             || matches!(
                 action,
-                Action::MarkSubmit
-                | Action::MarkCancel
-                | Action::MarkLeave
+                Action::InlineSubmit
+                | Action::InlineCancel
+                | Action::InlineLeave
                 | Action::AppWheel { .. }
                 // These start the typing of a workbook's name.
                 | Action::WorkbookEdit { .. }
@@ -9307,13 +9308,13 @@ impl Run {
                 | Action::AppletNew
             );
         // A name being typed is a text field: an edit of it is the wait's own, whoever sends it.
-        let typing = mark_input.is_some();
+        let typing = inline_input.is_some();
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Another note of the board answered leaves the one typed, as a press in its pane.
-        let pressed = matches!((&mark_input, &action), (Some(MarkInput::Board { pane, .. }), Action::Focus { pane: at }) if pane == at);
+        let pressed = matches!((&inline_input, &action), (Some(InlineInput::Board { pane, .. }), Action::Focus { pane: at }) if pane == at);
         let mark_own = mark_own || pressed;
-        let noting = matches!(&mark_input, Some(MarkInput::Board { .. }));
+        let noting = matches!(&inline_input, Some(InlineInput::Board { .. }));
         let mark_own = mark_own
             || (noting
                 && matches!(action, Action::RoutineNoteAnswer { .. } | Action::RoutineNotesClear { all: false, .. }));
@@ -9354,31 +9355,31 @@ impl Run {
                 "a quit under the question, not by an answer"
             );
         }
-        if mark_input.is_some() && !mark_own {
-            let gone = matches!(&mark_input, Some(MarkInput::Workbook { workbook, .. }) if m.workbooks.get(*workbook).is_none());
+        if inline_input.is_some() && !mark_own {
+            let gone = matches!(&inline_input, Some(InlineInput::Workbook { workbook, .. }) if m.workbooks.get(*workbook).is_none());
             // A branch being typed goes with its repository (`repo_field_gone`).
             let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Worktree { repo, .. }) if !m.repos.iter().any(|r| r.path == *repo));
+                || matches!(&inline_input, Some(InlineInput::Worktree { repo, .. }) if !m.repos.iter().any(|r| r.path == *repo));
             // A project's name being typed goes with its section (`settle_project_name`).
             let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Project { .. } | MarkInput::Todo { .. }) if m.sidebar() != Some(Section::Projects));
+                || matches!(&inline_input, Some(InlineInput::Project { .. } | InlineInput::Todo { .. }) if m.sidebar() != Some(Section::Projects));
             // A tab's name being typed goes with its tab (`settle_tab_name`).
             let gone =
-                gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
+                gone || matches!(&inline_input, Some(InlineInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
             // A task's name being typed goes with its row (`settle_task_name`).
-            let gone = gone || matches!(&mark_input, Some(MarkInput::Task { task, .. }) if !m.task_listed(*task));
+            let gone = gone || matches!(&inline_input, Some(InlineInput::Task { task, .. }) if !m.task_listed(*task));
             // A comment being typed goes with its selection (`settle_diff_comments`).
             let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Comment { pane, .. }) if m.viewers.get(pane).is_none_or(|v| v.select.is_none()));
+                || matches!(&inline_input, Some(InlineInput::Comment { pane, .. }) if m.viewers.get(pane).is_none_or(|v| v.select.is_none()));
             // An address being typed goes with its pane (`settle_web_address`).
             let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
+                || matches!(&inline_input, Some(InlineInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
             // A packet being typed goes with its card (`settle_packet`).
             let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Packet { pane, station, .. }) if !m.packet_typed_in(*pane, station));
+                || matches!(&inline_input, Some(InlineInput::Packet { pane, station, .. }) if !m.packet_typed_in(*pane, station));
             // A note for a routine goes with its board (`settle_board`).
             let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Board { pane, routine, .. }) if m.board_in(*pane) != Some(routine.as_str()));
+                || matches!(&inline_input, Some(InlineInput::Board { pane, routine, .. }) if m.board_in(*pane) != Some(routine.as_str()));
             // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
             let starts = matches!(
                 action,
@@ -9387,30 +9388,30 @@ impl Run {
                     | Action::ViewerInput { .. }
                     | Action::Thread { .. }
             );
-            let commenting = starts && matches!(m.mark_input, Some(MarkInput::Comment { .. }));
+            let commenting = starts && matches!(m.inline_input, Some(InlineInput::Comment { .. }));
             // A change being typed goes with its Design (`settle_design`).
-            let gone = gone || matches!(&mark_input, Some(MarkInput::Design { .. })) && m.design.is_none();
+            let gone = gone || matches!(&inline_input, Some(InlineInput::Design { .. })) && m.design.is_none();
             // A box's name goes with it.
             let boxed = m.compose_modal() && m.box_names();
-            let gone = gone || matches!(&mark_input, Some(MarkInput::Name { .. })) && !boxed;
+            let gone = gone || matches!(&inline_input, Some(InlineInput::Name { .. })) && !boxed;
             // An app just made opens in Design, its line typed in: after the user's wait their own step ended,
             // else only over another Design's line with no words (seed 16500).
             // And the user's comment on an app's pane.
             let designing = matches!(action, Action::AppletMade { .. } | Action::CommentTake)
-                && matches!(m.mark_input, Some(MarkInput::Design { .. }));
-            let empty = matches!(&mark_input, Some(MarkInput::Design { text, .. }) if text.text().is_empty());
+                && matches!(m.inline_input, Some(InlineInput::Design { .. }));
+            let empty = matches!(&inline_input, Some(InlineInput::Design { text, .. }) if text.text().is_empty());
             // The box's name picker again, from its own field.
             let naming = matches!(
                 action,
                 Action::ComposePicker { .. } | Action::ComposePickerStep { .. } | Action::ComposeComplete
-            ) && matches!(m.mark_input, Some(MarkInput::Name { .. }));
+            ) && matches!(m.inline_input, Some(InlineInput::Name { .. }));
             // An action of a feature off ends none.
             let kept = if user && gated.is_none() {
-                m.mark_input.is_none() || commenting || designing || naming
+                m.inline_input.is_none() || commenting || designing || naming
             } else {
-                m.mark_input == mark_input || gone || (designing && empty)
+                m.inline_input == inline_input || gone || (designing && empty)
             };
-            ensure!(kept, "a name being typed: {mark_input:?} before, {:?} after", m.mark_input);
+            ensure!(kept, "a name being typed: {inline_input:?} before, {:?} after", m.inline_input);
         }
 
         // An edit goes to the field that has the keyboard, or nowhere. With none it is a move
@@ -10039,7 +10040,7 @@ impl Run {
                 ),
                 // A quote asked for the comment being written on the selection, of its rows.
                 Effect::CommentQuote { pane, rows } => {
-                    let writing = matches!(&m.mark_input, Some(MarkInput::Comment { pane: on, .. }) if on == pane);
+                    let writing = matches!(&m.inline_input, Some(InlineInput::Comment { pane: on, .. }) if on == pane);
                     let picked = m.viewers.get(pane).and_then(|view| view.selected()) == Some(*rows);
                     ensure!(writing && picked, "{action:?} asked a quote of {rows:?} in {pane}");
                 }
@@ -10054,7 +10055,7 @@ impl Run {
                     "{origin:?}'s {action:?} adds to the notes"
                 ),
                 Effect::ProjectMake { name, .. } => {
-                    ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} makes a project");
+                    ensure!(user && matches!(action, Action::InlineSubmit), "{origin:?}'s {action:?} makes a project");
                     ensure!(crate::compose::taggable('#', name), "a project no task can name: {name:?}");
                 }
                 // The notes' files move by the user's choice alone, to the Trash only after a question.
@@ -10063,14 +10064,14 @@ impl Run {
                 }
                 // A project's note is changed by the user's choice or typed value alone.
                 Effect::NoteSet { note, .. } => {
-                    let theirs = matches!(action, Action::RowMenuChoose { .. } | Action::MarkSubmit);
+                    let theirs = matches!(action, Action::RowMenuChoose { .. } | Action::InlineSubmit);
                     ensure!(user && theirs, "{origin:?}'s {action:?} sets a project's key");
                     ensure!(m.note_unsaved(note).is_none(), "a note with unsaved words is written");
                 }
                 // So is the to-do note.
                 Effect::TodoWrite { note, .. } => {
                     let theirs =
-                        matches!(action, Action::TodoTick { .. } | Action::ListChoose { .. } | Action::MarkSubmit);
+                        matches!(action, Action::TodoTick { .. } | Action::ListChoose { .. } | Action::InlineSubmit);
                     ensure!(user && theirs, "{origin:?}'s {action:?} writes the to-do note");
                     ensure!(m.note_unsaved(note).is_none(), "a to-do note with unsaved words is written");
                 }
@@ -10724,7 +10725,7 @@ impl Run {
                             action,
                             Action::RoutineNoteAnswer { .. }
                                 | Action::RoutineNotesClear { .. }
-                                | Action::MarkSubmit
+                                | Action::InlineSubmit
                                 | Action::QuitConfirm
                         ) && origin == Origin::User;
                     let noted = noted && (&kept.arms, kept.paused) == (&routines_before.0, routines_before.1);
@@ -10926,7 +10927,7 @@ impl Run {
                     );
                 }
                 Effect::FactoryLog { entry, .. } => {
-                    let acts = matches!(action, Action::MarkSubmit | Action::FactoryStep { .. });
+                    let acts = matches!(action, Action::InlineSubmit | Action::FactoryStep { .. });
                     // A try's end alone is also its agent's word, or its time that ran out.
                     let ended = matches!(entry.event, crate::factory_log::Event::Ended { .. });
                     ensure!(user && acts || ended, "{origin:?}'s {action:?} wrote {entry:?} in a factory's log");
@@ -10961,7 +10962,7 @@ impl Run {
                 // A worktree is the user's own ↵ in its field, or on a new task with the box's choice
                 // (a new branch, and the task waits for it): a branch git takes, in a folder of `root`.
                 Effect::AddWorktree { repo, branch, path, root, fresh, .. } => {
-                    let field = !fresh && matches!(action, Action::MarkSubmit);
+                    let field = !fresh && matches!(action, Action::InlineSubmit);
                     let boxed = *fresh
                         && matches!(
                             action,
@@ -11422,7 +11423,7 @@ impl Run {
                 }
                 // A web pane goes where the user typed, a web page or a file; steps by the user's ‹ › ↻ alone.
                 Effect::WebLoad { pane, url } => {
-                    ensure!(user && matches!(action, Action::MarkSubmit), "{origin:?}'s {action:?} loaded {url}");
+                    ensure!(user && matches!(action, Action::InlineSubmit), "{origin:?}'s {action:?} loaded {url}");
                     let web = crate::model::web::page_url(url).as_deref() == Some(url.as_str());
                     ensure!(web, "{url} is loaded in pane {pane}");
                 }
@@ -11738,7 +11739,7 @@ fn waiting_tab() -> Action {
     Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }
 }
 
-/// A new worktree's branch being typed, in three steps: `Mode::Mark` with nothing on show.
+/// A new worktree's branch being typed, in three steps: `Mode::Inline` with nothing on show.
 fn branch_dirs() -> Action {
     let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
     Action::SetRepoDirs { dirs }
@@ -12034,7 +12035,7 @@ const MODES: &[(Mode, Setup)] = &[
             },
         ],
     ),
-    (Mode::Mark, &[|_| Action::Leave, |_| branch_dirs(), |_| branch_repo(), |_| branch_typed()]),
+    (Mode::Inline, &[|_| Action::Leave, |_| branch_dirs(), |_| branch_repo(), |_| branch_typed()]),
     (
         Mode::Annotate,
         &[
@@ -12938,7 +12939,7 @@ fn every_start_is_in_its_mode() {
     // In normal mode: Esc closed the Tasks section the base opened (an overlay).
     assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar()), (3, 2, None));
     assert!(hosted.pane(1).is_some_and(|pane| pane.fit.is_some()));
-    assert_eq!(restored.marks.unfilled().len(), 1);
+    assert_eq!(restored.unfilled.len(), 1);
 }
 
 /// A slot, a look and a hosted kind are written as JSON, and read back as they were.
@@ -16334,7 +16335,7 @@ fn seed_977_no_pane_is_dropped_into_a_closing_workspace() {
     let readme = Kind::File { path: "/w/app/README.md".into() };
     let mut run = Run::default();
     run.step(waiting_tab().into()).unwrap();
-    let target = run.m.marks.unfilled()[0].pane;
+    let target = run.m.unfilled[0].pane;
     for sent in [
         Action::SpaceHide { index: None }.into(),
         by(Origin::System, Action::SetRepos { repos }),
@@ -17398,7 +17399,7 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
 fn seed_1061_a_pane_kept_behind_and_filled_since_asks_for_no_window() {
     let mut run = Run::default();
     run.step(waiting_tab().into()).unwrap();
-    let waiting = run.m.marks.unfilled()[0].pane;
+    let waiting = run.m.unfilled[0].pane;
     for sent in [
         Action::Focus { pane: waiting },
         Action::PaneTabNew,
@@ -17673,7 +17674,7 @@ fn seed_959_a_workspace_whose_task_a_restore_drops_goes_with_no_tab() {
 fn seed_1383_an_empty_panes_inspector_opens_beside_it() {
     let mut run = Run::default();
     run.step(waiting_tab().into()).unwrap();
-    let waiting = run.m.marks.unfilled()[0].pane;
+    let waiting = run.m.unfilled[0].pane;
     for sent in [
         set_features(&[]).into(),
         // The box the empty pane's arrival opened put aside: the inspector is the user's.

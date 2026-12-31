@@ -14,7 +14,7 @@ use crate::agents;
 use crate::complete::{self, Dropdown, Row};
 use crate::compose;
 use crate::later::{CLOCKS, Clock};
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 use crate::runner::RunnerId;
 use crate::workers::Access;
 
@@ -603,7 +603,7 @@ impl Model {
     /// last none (back to typing). One step, whatever the size of `delta`.
     pub(super) fn picker_step(&mut self, delta: i32) {
         // From the name's field: what is typed is kept.
-        let naming = matches!(self.mark_input, Some(MarkInput::Name { .. }));
+        let naming = matches!(self.inline_input, Some(InlineInput::Name { .. }));
         if naming && !self.by_user {
             return;
         }

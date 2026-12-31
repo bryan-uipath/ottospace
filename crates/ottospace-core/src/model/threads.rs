@@ -9,7 +9,7 @@ use super::editor::Target;
 use super::{Action, Effect, Model, PaneId};
 use crate::caret::Caret;
 use crate::edit::Field;
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 use crate::viewer::Viewer;
 use crate::vim_edit::{self, Mode};
 
@@ -96,7 +96,7 @@ impl Model {
 
     /// What is typed in viewer `pane`: its field is in the inset of thread `id`.
     pub fn typed_comment(&self, pane: PaneId) -> Option<Typed> {
-        let Some(MarkInput::Comment { pane: on, comment, reply, to, pr, tall, .. }) = &self.mark_input else {
+        let Some(InlineInput::Comment { pane: on, comment, reply, to, pr, tall, .. }) = &self.inline_input else {
             return None;
         };
         let rows = self.viewers.get(&pane).filter(|_| *on == pane)?.selected()?;
@@ -118,8 +118,8 @@ impl Model {
 
     /// The comment written again or answered in the field.
     pub(super) fn typed_on(&self) -> Option<u32> {
-        match &self.mark_input {
-            Some(MarkInput::Comment { comment, .. }) => *comment,
+        match &self.inline_input {
+            Some(InlineInput::Comment { comment, .. }) => *comment,
             _ => None,
         }
     }
@@ -234,8 +234,8 @@ impl Model {
         let typed = self.typed_comment(pane);
         // The comment being typed: who sees it, kept with it.
         if let (Some((audience, number)), Some(typed)) = (to, typed) {
-            if let Some(MarkInput::Comment { to, pr, .. }) =
-                self.mark_input.as_mut().filter(|_| typed.id == id && !typed.shared)
+            if let Some(InlineInput::Comment { to, pr, .. }) =
+                self.inline_input.as_mut().filter(|_| typed.id == id && !typed.shared)
             {
                 (*to, *pr) = (audience, number.or(*pr));
             }
@@ -244,8 +244,8 @@ impl Model {
         if act == ThreadAct::Tall {
             if self.edits_comment() {
                 self.editor_done(effects);
-            } else if let Some(MarkInput::Comment { tall, .. }) =
-                self.mark_input.as_mut().filter(|_| typed.is_some_and(|typed| typed.id == id))
+            } else if let Some(InlineInput::Comment { tall, .. }) =
+                self.inline_input.as_mut().filter(|_| typed.is_some_and(|typed| typed.id == id))
             {
                 *tall = !*tall;
                 // The editor open on a message: the field alone, bigger.
@@ -298,8 +298,8 @@ impl Model {
                 }
                 let reply = again.is_none();
                 self.comment_quote = None;
-                self.mark_input =
-                    Some(MarkInput::Comment { pane, comment: Some(id), reply, to, pr: None, tall: false, text });
+                self.inline_input =
+                    Some(InlineInput::Comment { pane, comment: Some(id), reply, to, pr: None, tall: false, text });
             }
             ThreadAct::WriteUp => {
                 let (rows, words) = (c.rows, self.written_up(pane, c));
@@ -315,7 +315,7 @@ impl Model {
                 let text = Field::lines_of(&words, MAX_COMMENT);
                 let (comment, to, pr) = (None, Audience::Pr, None);
                 self.comment_quote = None;
-                self.mark_input = Some(MarkInput::Comment { pane, comment, reply: false, to, pr, tall: false, text });
+                self.inline_input = Some(InlineInput::Comment { pane, comment, reply: false, to, pr, tall: false, text });
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     (view.select, view.reveal) = (Some(rows), Some(self.next_comment + 1));
                 }
@@ -480,7 +480,7 @@ mod tests {
 
     fn write(m: &mut Model, words: &str) {
         m.update(Action::FieldEdit { edit: Edit::Insert(words.into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
     }
 
     fn act(m: &mut Model, pane: PaneId, thread: u32, act: ThreadAct) {
@@ -498,7 +498,7 @@ mod tests {
         assert_eq!((typed.id, typed.rows, typed.adds, typed.shared), (1, [2, 4], true, false));
         write(&mut m, " more ");
         assert_eq!(m.diff_comments[0].said, ["first", "more"]);
-        assert_eq!((m.mark_input.is_none(), m.diff_comments[0].rows), (true, [2, 4]));
+        assert_eq!((m.inline_input.is_none(), m.diff_comments[0].rows), (true, [2, 4]));
         // Kept, it is in focus: `r` answers it again. A move leaves it, extending nothing.
         assert!(m.thread_takes(pane, "r"));
         keys(&mut m, "3 j");
@@ -508,7 +508,7 @@ mod tests {
         assert_eq!(m.field().map(|(_, field)| field.text().to_string()).as_deref(), Some("more"));
         m.update(Action::FieldEdit { edit: Edit::SelectAll });
         m.update(Action::FieldEdit { edit: Edit::Cut });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(m.diff_comments[0].said, ["first"]);
         // A move, or Esc, leaves it.
         keys(&mut m, "] n j");
@@ -611,11 +611,11 @@ mod tests {
         m.viewers.get_mut(&pane).unwrap().diff = true;
         // Nor into the field the user has open.
         keys(&mut m, "escape ] n r");
-        for typed in [Action::FieldEdit { edit: Edit::Insert("theirs".into()) }, Action::MarkSubmit, Action::MarkCancel]
+        for typed in [Action::FieldEdit { edit: Edit::Insert("theirs".into()) }, Action::InlineSubmit, Action::InlineCancel]
         {
             assert_eq!(m.refusal(&typed, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
         }
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         keys(&mut m, "escape ] n x");
         assert!(m.diff_comments.is_empty() && m.space_discarded().is_some_and(|gone| gone.count == 1));
         m.update(Action::DiffCommentsUndo);
@@ -779,9 +779,9 @@ mod tests {
         // Never kept, nor the others sent, from the editor.
         act(&mut m, pane, 1, ThreadAct::Tall);
         assert!(!m.comments_send_takes());
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!((m.diff_comments[0].said.len(), m.edits_comment()), (1, false));
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(m.diff_comments[0].said[1], "one\ntwo\ntwo");
 
         // Left while typed there: its words go to the clipboard, and that is said.

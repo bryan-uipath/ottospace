@@ -2306,7 +2306,7 @@ pub(super) mod tests {
         m.update(Action::MachineOpen { worker: at }.sent_by(Origin::User));
         assert!(menu(&mut m, runs) && !menu(&mut m, done) && !menu(&mut m, here));
         // Its name is typed there, and goes with its row.
-        let naming = |m: &Model| matches!(m.mark_input, Some(crate::marks::MarkInput::Task { .. }));
+        let naming = |m: &Model| matches!(m.inline_input, Some(crate::inline_input::InlineInput::Task { .. }));
         let rename = |m: &mut Model| {
             m.row_menu_open(MenuOf::Row(ListRow::Task(runs)), None, false);
             let at = m.row_menu().unwrap().1.iter().position(|item| *item == Item::Rename).unwrap();

@@ -695,7 +695,7 @@ pub struct Task {
     /// Keys this build does not know, written back as they were: a later build's (its tabs and
     /// layout, say) survive a write by this one.
     #[serde(flatten)]
-    pub extra: crate::marks::Extra,
+    pub extra: crate::records::Extra,
 }
 
 /// Why a client's rename of a task is refused.

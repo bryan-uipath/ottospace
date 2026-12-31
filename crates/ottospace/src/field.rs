@@ -185,7 +185,7 @@ impl Workspace {
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
             "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
-            | "packet" | "board" => self.mark_field.clone(),
+            | "packet" | "board" => self.inline_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.
@@ -242,9 +242,63 @@ impl Workspace {
         }
     }
 
+    /// While a name is typed it takes every key: its text, ⌫, ↵ and Esc.
+    pub(crate) fn inline_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        // A comment's ⇥: who sees it; ⌃G: a bigger field, or back.
+        let tall = key.key == "g" && key.modifiers.control;
+        if (key.key == "tab" || tall)
+            && let Some(InlineInput::Comment { pane, .. }) = self.model.inline_input
+            && let Some(typed) = self.model.typed_comment(pane)
+        {
+            cx.stop_propagation();
+            use ottospace_core::model::threads::ThreadAct;
+            let next = self.model.seen_next(pane, typed.id, typed.to, typed.pr);
+            let act = if tall { ThreadAct::Tall } else { next };
+            self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
+            return cx.notify();
+        }
+        // The box's name: ⇥ and ⇧⇥ go to its next picker, as from the line.
+        if key.key == "tab" && matches!(self.model.inline_input, Some(InlineInput::Name { .. })) {
+            cx.stop_propagation();
+            let delta = if key.modifiers.shift { -1 } else { 1 };
+            self.dispatch(Action::ComposePickerStep { delta }, self.input, window, cx);
+            return cx.notify();
+        }
+        // A name is a text field: it edits as the others do, and what types text is left to
+        // the input method.
+        if !matches!(key.key.as_str(), "escape" | "enter") {
+            if self.field_key(event, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        cx.stop_propagation();
+        let action = match key.key.as_str() {
+            "escape" => Action::InlineCancel,
+            "enter"
+                if key.modifiers.shift
+                    && matches!(self.model.inline_input, Some(InlineInput::Comment { .. } | InlineInput::Board { .. })) =>
+            {
+                Action::FieldEdit { edit: ottospace_core::edit::Edit::Insert("\n".into()) }
+            }
+            "enter" if !event.is_held => Action::InlineSubmit,
+            _ => return,
+        };
+        self.dispatch(action, self.input, window, cx);
+        // The key that ended the wait is still down: its repeats are for nothing else. A held ↵
+        // after a rename must not run what sits at the shell's prompt.
+        self.sneak_spent = self.model.inline_input.is_none();
+        // From a moved page's window its address is still to be sent.
+        if self.stage_window(window) {
+            let ws = cx.entity();
+            cx.defer(move |cx| ws.update(cx, |ws, _| ws.sneak_spent = ws.model.inline_input.is_none()));
+        }
+    }
+
     /// True if a name is being typed and `position` is in its field: a click there
     /// places the cursor, and does not end the typing.
-    pub fn in_mark_name(&self, position: gpui::Point<Pixels>) -> bool {
+    pub fn in_inline_field(&self, position: gpui::Point<Pixels>) -> bool {
         let renaming = self.model.field().is_some_and(|(of, _)| {
             matches!(
                 of,
@@ -264,7 +318,7 @@ impl Workspace {
         // A comment's: who sees it, under its field.
         let typed = self.marks.borrow().get(&crate::Mark::ThreadTyped).is_some_and(|at| at.contains(&position));
         (typed && self.model.edits_comment())
-            || renaming && (typed || self.mark_field.borrow().bounds.contains(&position))
+            || renaming && (typed || self.inline_field.borrow().bounds.contains(&position))
     }
 
     /// The Edit menu's Cut, Select All, Undo and Redo, and their keys when no handler took them.
@@ -369,7 +423,7 @@ impl Workspace {
                     this.field_press(event.position.x, event.click_count, event.modifiers.shift, window, cx);
                     // A name sits in its row: the row's click would open it, and the section's
                     // take the keyboard back. Either ends the rename.
-                    if this.in_mark_name(event.position) {
+                    if this.in_inline_field(event.position) {
                         cx.stop_propagation();
                     }
                 }),

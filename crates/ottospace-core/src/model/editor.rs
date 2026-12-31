@@ -4,7 +4,7 @@
 
 use super::{Effect, Mode, Model, PaneId, editing};
 use crate::caret::Caret;
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 use crate::talk::Subject;
 use crate::viewer::{Read, Shows, Viewer};
 
@@ -29,7 +29,7 @@ pub enum Target {
     Chat(Subject),
     /// The new-task box's line, in the drawer.
     Compose,
-    /// The comment being typed (`mark_input`), in its inset.
+    /// The comment being typed (`inline_input`), in its inset.
     Comment,
 }
 
@@ -70,7 +70,7 @@ impl Model {
     /// True if the editor runs on the comment being typed.
     pub fn edits_comment(&self) -> bool {
         self.editing.as_ref().is_some_and(|editing| editing.target == Target::Comment)
-            && matches!(self.mark_input, Some(MarkInput::Comment { tall: true, .. }))
+            && matches!(self.inline_input, Some(InlineInput::Comment { tall: true, .. }))
     }
 
     /// The editor is drawn: in the drawer, or in a comment's inset.
@@ -105,7 +105,7 @@ impl Model {
         let mode = match editing.target {
             Target::Compose => Mode::Compose,
             Target::Chat(_) => Mode::Talk,
-            Target::Comment => Mode::Mark,
+            Target::Comment => Mode::Inline,
         };
         // The slot dialog's title words take the keys over all else (`Model::field`); the cookie import's filter over it.
         self.editor_drawn() && self.mode() == mode && self.slot_words().is_none() && self.cookie_import.is_none()
@@ -201,7 +201,7 @@ impl Model {
         let text = text.as_str();
         // Back in its small field, where ↵ keeps it.
         let mut comment = None;
-        if let (Target::Comment, Some(MarkInput::Comment { tall, text, .. })) = (&target, &mut self.mark_input) {
+        if let (Target::Comment, Some(InlineInput::Comment { tall, text, .. })) = (&target, &mut self.inline_input) {
             *tall = false;
             comment = Some(text);
         }
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(shown(&m), "two");
         assert_eq!((m.unsaved_texts().count(), m.settled_texts().count()), (0, 0));
         ["g", "m"].into_iter().for_each(|k| drop(key(&mut m, k)));
-        assert!(m.mark_input.is_none() && m.editor_keys(), "no comment on a message");
+        assert!(m.inline_input.is_none() && m.editor_keys(), "no comment on a message");
         // Nor the bar of those waiting on files.
         m.diff_comments.push(crate::model::diff_comments::DiffComment {
             id: 1,

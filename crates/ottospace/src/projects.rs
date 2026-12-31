@@ -15,7 +15,7 @@ use gpui::{
     AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px, svg,
 };
 use ottospace_core::list::ListRow;
-use ottospace_core::marks::MarkInput;
+use ottospace_core::inline_input::InlineInput;
 use ottospace_core::model::shelve::ARCHIVES;
 use ottospace_core::note_front::{self, Front, Near, To};
 use ottospace_core::projects::{self, Add, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
@@ -599,10 +599,10 @@ impl Workspace {
 
     /// The new project's or area's name, or a new to-do, as it is typed, over the list.
     fn project_name_field(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let hint = match &self.model.mark_input {
-            Some(MarkInput::Project { area: true, set: None, .. }) => "Area name",
-            Some(MarkInput::Project { set: None, .. }) => "Project name",
-            Some(MarkInput::Todo { .. }) => "To do",
+        let hint = match &self.model.inline_input {
+            Some(InlineInput::Project { area: true, set: None, .. }) => "Area name",
+            Some(InlineInput::Project { set: None, .. }) => "Project name",
+            Some(InlineInput::Todo { .. }) => "To do",
             _ => return None,
         };
         let field = self.render_field(hint, cx);
@@ -883,9 +883,9 @@ impl Workspace {
                 .when(!idea, |row| row.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)))
                 .child(fold)
                 .child(icon)
-                .child(match &this.model.mark_input {
+                .child(match &this.model.inline_input {
                     // A key of its note being typed (its menu's): the field in its title's place.
-                    Some(MarkInput::Project { set: Some((of, key)), .. }) if *of == path => {
+                    Some(InlineInput::Project { set: Some((of, key)), .. }) if *of == path => {
                         let field = div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK));
                         let field = field.child(this.render_field(key.hint(), cx));
                         div()

@@ -742,9 +742,9 @@ mod tests {
         assert!(effects.contains(&Effect::CommentsAnchor { pane }), "read already: placed at once");
         place(&mut m);
         keys(&mut m, "r");
-        assert!(m.mark_input.is_some());
+        assert!(m.inline_input.is_some());
         crate::model::chat::tests::typed(&mut m, "who else calls it?");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let c = &m.diff_comments[0];
         assert_eq!((c.said.len(), c.waits(), m.space_comments().len()), (2, true, 1));
         keys(&mut m, "]t");

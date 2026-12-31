@@ -23,7 +23,7 @@ impl Workspace {
     /// + on the top row: a new workbook of no tab, its space open with one empty tab. Never the
     /// tab on show. Refused (for who sent it, or behind what has the keyboard), the status bar says why.
     pub(crate) fn new_workspace(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let action = Action::WorkbookNew { uid: marks::new_uid() };
+        let action = Action::WorkbookNew { uid: host_window::new_uid() };
         if let Some(why) = self.model.refusal(&action, self.input).or(self.model.waits_for(&action, self.input)) {
             self.error = Some(why.into());
             cx.notify();

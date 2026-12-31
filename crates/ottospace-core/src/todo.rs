@@ -342,12 +342,12 @@ impl crate::model::Model {
     pub(crate) fn todo_submit(&mut self, typed: &str, effects: &mut Vec<crate::Effect>) {
         let words = typed.trim().to_string();
         if words.is_empty() {
-            self.mark_input = None;
+            self.inline_input = None;
             return;
         }
         let Some(note) = self.todo_note(effects) else { return };
         self.projects.turned.remove(&crate::projects::Group::Todo);
-        self.mark_input = Some(crate::marks::MarkInput::Todo { text: crate::edit::Field::new("", MAX_WORDS) });
+        self.inline_input = Some(crate::inline_input::InlineInput::Todo { text: crate::edit::Field::new("", MAX_WORDS) });
         effects.push(crate::Effect::TodoWrite { note, change: Change::Add { words } });
     }
 
@@ -649,16 +649,16 @@ mod tests {
         m.update(Action::ProjectAdd { add: Add::Todo });
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("buy milk".into()) });
         let wrote = Effect::TodoWrite { note: "/n/todo.md".into(), change: Change::Add { words: "buy milk".into() } };
-        assert_eq!(m.update(Action::MarkSubmit), [wrote]);
+        assert_eq!(m.update(Action::InlineSubmit), [wrote]);
         assert!(!m.projects.is_folded(Group::Todo));
-        assert_eq!(m.mark_input.as_ref().map(|input| input.text().text()), Some(""));
-        m.update(Action::MarkSubmit);
-        assert_eq!(m.mark_input, None);
+        assert_eq!(m.inline_input.as_ref().map(|input| input.text().text()), Some(""));
+        m.update(Action::InlineSubmit);
+        assert_eq!(m.inline_input, None);
         // No note to write: said, and the words stay.
         m.update(Action::SetTodos { note: None, listed: vec![] }.sent_by(Origin::System));
         m.update(Action::ProjectAdd { add: Add::Todo });
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("x".into()) });
-        assert!(matches!(m.update(Action::MarkSubmit)[..], [Effect::Notice { .. }]));
-        assert!(m.mark_input.is_some());
+        assert!(matches!(m.update(Action::InlineSubmit)[..], [Effect::Notice { .. }]));
+        assert!(m.inline_input.is_some());
     }
 }

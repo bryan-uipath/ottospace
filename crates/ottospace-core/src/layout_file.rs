@@ -1,12 +1,12 @@
 //! The layout file, `layout.json`: the top row's spaces (hidden ones too), the tabs in row order
 //! (each with its space, and its task, if any), their splits and panes, the tab on show, the
 //! section and the drawer, kept between runs. Session restore's layer 1 (`docs/ai/session-restore.md`). A pane is kept as a workbook
-//! keeps one (`marks::PaneRecord`, `workbook::History`), by the same rules. The shell reads and
+//! keeps one (`records::PaneRecord`, `workbook::History`), by the same rules. The shell reads and
 //! writes the file; read, it is untrusted input and is checked here.
 
 use serde::{Deserialize, Serialize};
 
-use crate::marks::{self, Extra, PaneRecord, RecordKind, TabRecord};
+use crate::records::{self, Extra, PaneRecord, RecordKind, TabRecord};
 use crate::model::kept_comments::{SavedComment, SavedReply, number};
 use crate::model::{Effect, HOME_TAB, Kind, Model, Owner, PaneId, Section, Space};
 use crate::sidebar;
@@ -481,7 +481,7 @@ impl Model {
             // Panes by their place in reading order, from 1: the file says nothing of this run's ids.
             let ids: Vec<(u32, PaneId)> = record.panes.iter().zip(1..).map(|(pane, new)| (pane.id, new)).collect();
             let new_id = |old: u32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
-            record.layout = record.layout.as_ref().and_then(|tree| marks::renumber(tree, &ids));
+            record.layout = record.layout.as_ref().and_then(|tree| records::renumber(tree, &ids));
             record.focused = record.focused.and_then(new_id);
             record.stacks =
                 (record.stacks.iter()).filter_map(|tabs| tabs.iter().map(|id| new_id(*id)).collect()).collect();
@@ -495,7 +495,7 @@ impl Model {
                 (saved.tab, *last) = (Some(records.len()), None);
             }
             records.push(record);
-            let auto = tab.auto.as_deref().map(|title| marks::kept_title(title, 256));
+            let auto = tab.auto.as_deref().map(|title| records::kept_title(title, 256));
             links.push((settings, space, self.placed.get(&tab.id).copied(), auto));
         }
         workbook::fit_history(&mut records);
@@ -759,7 +759,7 @@ impl Model {
                 self.placed.insert(tab, at);
             }
             // The user's name stays theirs: the automatic title goes back under it.
-            let auto = saved.auto.as_deref().map(|title| marks::kept_title(title, 256));
+            let auto = saved.auto.as_deref().map(|title| records::kept_title(title, 256));
             if let Some(open) = self.tabs.iter_mut().find(|open| open.id == tab) {
                 open.auto = auto;
             }
@@ -858,7 +858,7 @@ impl Model {
     /// "Open <App>" on a restored app pane that waits: its app's window is hosted there, the
     /// app started if it is not running.
     pub(crate) fn unfilled_open(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
-        let Some(empty) = self.marks.unfilled().iter().find(|empty| empty.pane == pane) else { return };
+        let Some(empty) = self.unfilled.iter().find(|empty| empty.pane == pane) else { return };
         if let RecordKind::App { bundle, name, .. } = &empty.record.kind {
             let (bundle, name) = (bundle.clone(), name.clone());
             effects.push(Effect::HostWindow { bundle, name, title: String::new(), into: pane, launch: true });
@@ -1245,7 +1245,7 @@ mod tests {
     /// stacks is in neither. Fifty tabs in a pane: a file keeps them.
     #[test]
     fn stacks_a_file_gets_wrong_are_left_out_and_fifty_tabs_are_kept() {
-        let pane = |id| crate::marks::PaneRecord { id, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
+        let pane = |id| crate::records::PaneRecord { id, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
         let split = Node::Split { axis: Right, ratio: 0.5, a: Box::new(Node::Leaf(1)), b: Box::new(Node::Leaf(2)) };
         let mut on = Model::default();
         on.update(Action::SetFeatures { features: crate::features::Features::all() });
@@ -1541,8 +1541,8 @@ mod tests {
         task(&mut m, "one");
         task(&mut m, "two");
         let mut file = Model::default().layout_file(&[], &[], 0);
-        let pane = crate::marks::PaneRecord { id: 1, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
-        let tab = |title: &str, task, panes: Vec<crate::marks::PaneRecord>| SavedTab {
+        let pane = crate::records::PaneRecord { id: 1, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
+        let tab = |title: &str, task, panes: Vec<crate::records::PaneRecord>| SavedTab {
             tab: TabRecord {
                 title: title.into(),
                 task,
@@ -2005,7 +2005,7 @@ mod tests {
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::Off });
         assert_eq!(m.agent.level(1), Level::Act, "the default, not picked");
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
-        let name = |pane: &marks::PaneRecord| match &pane.kind {
+        let name = |pane: &records::PaneRecord| match &pane.kind {
             RecordKind::App { name, .. } => name.clone(),
             _ => String::new(),
         };

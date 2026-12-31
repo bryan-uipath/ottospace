@@ -11,7 +11,7 @@ use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*
 use ottospace_core::chat_page::RowAct;
 use ottospace_core::drafts::Status;
 use ottospace_core::list::ListRow;
-use ottospace_core::marks::MarkInput;
+use ottospace_core::inline_input::InlineInput;
 use ottospace_core::routine_board::{Note, Stage};
 use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Notes, Report, Routine, Trigger, Verdict};
 use ottospace_core::row_menu::MenuOf;
@@ -1055,14 +1055,14 @@ impl Workspace {
 
     /// A press in the pane whose board a note is typed on: the note stays, e.g. on another's Delete.
     pub(crate) fn board_press(&self, at: gpui::Point<gpui::Pixels>) -> bool {
-        let Some(MarkInput::Board { pane, .. }) = self.model.mark_input else { return false };
+        let Some(InlineInput::Board { pane, .. }) = self.model.inline_input else { return false };
         self.controls.bounds(&format!("pane:{pane}")).is_some_and(|b| b.contains(&at))
     }
 
     /// The user's own note for the next run, over the others: its field, or where a click starts it.
     fn board_write(&self, id: ottospace_core::PaneId, cx: &mut Context<Self>) -> gpui::AnyElement {
         const SAYS: &str = "Leave a note for its next run";
-        let typed = matches!(&self.model.mark_input, Some(MarkInput::Board { pane, .. }) if *pane == id);
+        let typed = matches!(&self.model.inline_input, Some(InlineInput::Board { pane, .. }) if *pane == id);
         let line =
             div().id(("board-write", id)).flex().px_2().py_1().rounded(px(theme::RADIUS_SM)).border_1().text_sm();
         let line = match typed {
@@ -1084,7 +1084,7 @@ impl Workspace {
     /// What clears the board: its handled notes at once, or all of them, asked first: not over words
     /// typed here, which the question would end.
     fn board_clear(&self, id: ottospace_core::PaneId, notes: &[&Note], cx: &mut Context<Self>) -> gpui::Div {
-        let typed = matches!(&self.model.mark_input, Some(MarkInput::Board { pane, text, .. }) if *pane == id && !text.text().is_empty());
+        let typed = matches!(&self.model.inline_input, Some(InlineInput::Board { pane, text, .. }) if *pane == id && !text.text().is_empty());
         let handled = notes.iter().filter(|note| note.stage == Stage::Handled).count();
         let clear = |all: bool, on: bool, tip: &'static str, cx: &mut Context<Self>| {
             let (what, label) = if all { ("all", "Delete all…") } else { ("handled", "Delete handled") };
