@@ -89,6 +89,15 @@ pub(crate) struct Languages {
     placed: (Sender<Step>, Receiver<Step>),
 }
 
+/// What is wrong is marked and said in one colour.
+pub(crate) fn level_colour(level: Level) -> theme::Token {
+    match level {
+        Level::Error => theme::ERROR,
+        Level::Warning => theme::WARNING,
+        Level::Hint => theme::MUTED,
+    }
+}
+
 impl Default for Languages {
     fn default() -> Self {
         Self { running: HashMap::new(), held: Vec::new(), offered: None, blocks: None, placed: mpsc::channel() }
@@ -346,7 +355,8 @@ impl Workspace {
                                     },
                                     text: of.text,
                                 };
-                                let faults = result.ok().and_then(|said| diagnostics(&said));
+                                let faults =
+                                    result.and_then(|said| diagnostics(&said).ok_or("not a whole answer".into()));
                                 Step::Faults {
                                     ask,
                                     faults: faults.map(|all| all.into_iter().map(fault).collect()),
@@ -520,11 +530,7 @@ impl Workspace {
         let problems: Vec<Div> = problems
             .into_iter()
             .map(|problem| {
-                let (level, colour) = match problem.level {
-                    Level::Error => ("Error", theme::ERROR),
-                    Level::Warning => ("Warning", theme::WARNING),
-                    Level::Hint => ("Hint", theme::MUTED),
-                };
+                let (level, colour) = (format!("{:?}", problem.level), level_colour(problem.level));
                 let level = div().flex_none().text_color(rgb(colour)).child(level);
                 div().flex().gap_2().child(level).child(div().min_w_0().child(clean(&problem.text)))
             })
@@ -575,14 +581,14 @@ impl Workspace {
         let mut servers: Vec<&String> = self.languages.running.keys().collect();
         servers.sort();
         let rect = shows.as_ref().and_then(|_| self.marks.borrow().get(&crate::Mark::LanguageHover).copied());
-        let lit = |id: PaneId| {
+        // The viewer's rows, each with its line in the file.
+        let rows = |id: PaneId| {
             let diff = self.model.viewer(id).is_some_and(|view| view.diff);
             let rows = self.model.viewer_buffer(id).map_or(0, |buffer| buffer.lines());
             let line = move |row: usize| if diff { self.diff_line(id, row as u32) } else { Some(row as u32) };
-            (0..rows).flat_map(move |row| {
-                self.model.language_uses(id, row, line(row)).iter().map(move |at| [row, at.start, at.end])
-            })
+            (0..rows).map(move |row| (id, row, line(row)))
         };
+        let shown = self.model.keyboard_viewer();
         let stops: Vec<[usize; 3]> = (self.model.keyboard_editor().into_iter())
             .flat_map(|id| {
                 let lines = self.model.viewer_buffer(id).map_or(0, |buffer| buffer.lines());
@@ -592,18 +598,17 @@ impl Workspace {
             })
             .collect();
         let wrong: Vec<&str> = self.model.hover_problems().into_iter().map(|problem| problem.text.as_str()).collect();
-        let problems: Vec<serde_json::Value> = (self.model.keyboard_viewer().into_iter())
-            .flat_map(|id| {
-                let diff = self.model.viewer(id).is_some_and(|view| view.diff);
-                let rows = self.model.viewer_buffer(id).map_or(0, |buffer| buffer.lines());
-                let line = move |row: usize| if diff { self.diff_line(id, row as u32) } else { Some(row as u32) };
-                (0..rows).flat_map(move |row| {
-                    let on = self.model.language_problems(id, row, line(row)).into_iter();
-                    on.map(move |(at, level)| json!([row, at.start, at.end, format!("{level:?}").to_lowercase()]))
-                })
+        let problems: Vec<serde_json::Value> = (shown.into_iter().flat_map(rows))
+            .flat_map(|(id, row, line)| {
+                let on = self.model.language_problems(id, row, line).into_iter();
+                on.map(move |(at, level)| json!([row, at.start, at.end, format!("{level:?}").to_lowercase()]))
             })
             .collect();
-        let uses: Vec<[usize; 3]> = self.model.keyboard_viewer().into_iter().flat_map(lit).collect();
+        let uses: Vec<[usize; 3]> = (shown.into_iter().flat_map(rows))
+            .flat_map(|(id, row, line)| {
+                self.model.language_uses(id, row, line).iter().map(move |at| [row, at.start, at.end])
+            })
+            .collect();
         Some(
             json!({ "uses": uses, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
         )

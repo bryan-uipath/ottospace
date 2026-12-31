@@ -3970,7 +3970,7 @@ const MAKERS: &[Make] = &[
                 let mut place = || [g.rng.below(6), g.rng.below(9)];
                 let fault = |from, to, level| Fault { from, to, level, text: "wrong".into() };
                 let faults = vec![fault(place(), place(), Level::Error), fault(place(), place(), Level::Hint)];
-                Step::Faults { ask, faults: Some(faults), utf16: g.rng.coin() }
+                Step::Faults { ask, faults: Ok(faults), utf16: g.rng.coin() }
             }
             0 | 1 => Step::Hover,
             20 => Step::Stop { back: g.rng.coin() },
@@ -12673,12 +12673,10 @@ fn code(sent: &Envelope) -> String {
             }
             ':' if in_access => out.push(','),
             '[' | '{' | '(' => {
-                let place = field.as_deref() == Some("from") && out.contains("problems::Fault");
-                let sizes = place
-                    || matches!(
-                        field.as_deref(),
-                        Some("content" | "outer" | "window" | "at" | "to" | "size" | "stamp" | "over")
-                    );
+                let sizes = matches!(
+                    field.as_deref(),
+                    Some("content" | "outer" | "window" | "at" | "from" | "to" | "size" | "stamp" | "over")
+                );
                 out += if c == '[' && !sizes { "vec![" } else { &token };
                 outer.push(field.clone());
             }

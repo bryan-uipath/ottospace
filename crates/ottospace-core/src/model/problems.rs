@@ -1,7 +1,7 @@
 //! What a language server finds wrong in the files on show: asked by itself once the text rests, again when another
 //! file it reads changed. Each mark moves with the text until the next answer.
 
-use super::language::{Hover, Revision, Want, units_in};
+use super::language::{Hover, LONGEST, Revision, Want, byte_in};
 use super::rail_review::RAIL;
 use super::{Effect, Model, PaneId};
 use crate::buffer::{Buffer, Splice};
@@ -10,8 +10,6 @@ use std::ops::Range;
 
 /// How long the text rests before it is asked about: not at each key.
 const REST_MS: u64 = 400;
-/// The longest line with marks, in bytes: as the longest that wraps.
-const LONGEST: usize = 20_000;
 
 /// The worst first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,22 +46,19 @@ struct Found {
     since: Option<u64>,
     /// The question about the texts as they are now, once asked.
     asked: Option<u64>,
-    answered: bool,
+    /// The last answer came, or why it did not.
+    said: Option<Result<(), String>>,
     all: Vec<Problem>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Problems {
     files: BTreeMap<String, Found>,
-    /// The open files as last seen: another's change may mend this one, or break it.
-    texts: BTreeMap<String, Option<Revision>>,
+    /// The open files as last seen, each with its repository: a change may mend that one's others, or break them.
+    texts: BTreeMap<String, (String, Option<Revision>)>,
 }
 
 impl Problems {
-    pub(super) fn clear(&mut self) {
-        self.files.clear();
-    }
-
     /// `file` has another text, not by edits: they were of the one before.
     pub(super) fn reread(&mut self, file: &str) {
         self.files.remove(file);
@@ -76,12 +71,12 @@ impl Problems {
     }
 }
 
-/// `fault` in `buffer`; never nothing wide, but on an empty line.
+/// `fault` in `buffer`, if it has its line; never nothing wide, but on an empty one.
 fn placed(fault: Fault, buffer: &Buffer, utf16: bool) -> Option<Problem> {
-    let byte = |[line, column]: [usize; 2]| {
-        let text = Some(buffer.line(line)).filter(|text| text.len() <= LONGEST)?;
-        Some(buffer.snap(buffer.line_start(line) + units_in(text, column, utf16)))
-    };
+    let byte = |at: [usize; 2]| (buffer.line(at[0]).len() <= LONGEST).then(|| byte_in(buffer, at, utf16));
+    if fault.from[0] >= buffer.lines() {
+        return None;
+    }
     let (mut from, mut to) = (byte(fault.from)?, byte(fault.to)?);
     let line = buffer.line_of(from);
     let [start, end] = [buffer.line_start(line), buffer.line_start(line) + buffer.line(line).len()];
@@ -104,11 +99,23 @@ impl Model {
             .filter_map(|pane| self.language_file(pane))
             .filter(|file| ready.contains(file) && self.language_text(file).is_some())
             .collect();
-        let texts = ready.iter().map(|file| (file.to_string(), self.revision_now(file))).collect();
+        let texts: BTreeMap<_, _> = (ready.iter())
+            .filter_map(|file| {
+                let Some(Some(Some(place))) = self.language.places.get(*file) else { return None };
+                Some((file.to_string(), (place.repo.clone(), self.revision_now(file))))
+            })
+            .collect();
         let Problems { files, texts: were } = &mut self.language.problems;
         files.retain(|file, _| ready.contains(file));
         if *were != texts {
-            files.values_mut().for_each(|found| (found.since, found.asked) = (None, None));
+            let changed = were.iter().filter(|(file, was)| texts.get(*file) != Some(was));
+            let changed = changed.chain(texts.iter().filter(|(file, _)| !were.contains_key(*file)));
+            let repos: BTreeSet<&String> = changed.map(|(_, (repo, _))| repo).collect();
+            let of = |file: &String| texts.get(file).is_some_and(|(repo, _)| repos.contains(repo));
+            files
+                .iter_mut()
+                .filter(|(file, _)| of(file))
+                .for_each(|(_, found)| (found.since, found.asked) = (None, None));
             *were = texts;
         }
         for file in &shown {
@@ -139,26 +146,33 @@ impl Model {
         files.iter_mut().filter(|(file, _)| of(file)).for_each(|(_, found)| (found.since, found.asked) = (None, None));
     }
 
-    /// None: it failed, and what it said before stays.
-    pub(super) fn problems_found(&mut self, ask: u64, faults: Option<Vec<Fault>>, utf16: bool) {
-        let files = &self.language.problems.files;
-        let of = files.iter().find(|(_, found)| found.asked == Some(ask)).map(|(file, _)| file.clone());
-        let Some((file, faults)) = of.zip(faults) else { return };
+    /// Failed, what it said before stays.
+    pub(super) fn problems_found(&mut self, ask: u64, faults: Result<Vec<Fault>, String>, utf16: bool) {
+        let files = &mut self.language.problems.files;
+        let Some((file, found)) = files.iter_mut().find(|(_, found)| found.asked == Some(ask)) else { return };
+        let faults = match faults {
+            Ok(faults) => faults,
+            Err(why) => return found.said = Some(Err(why)),
+        };
+        let file = file.clone();
         let Some(buffer) = self.language_buffer(&file) else { return };
         let mut all: Vec<Problem> = faults.into_iter().filter_map(|fault| placed(fault, buffer, utf16)).collect();
         all.sort_by_key(|problem| (problem.at.start, problem.level));
         if let Some(found) = self.language.problems.files.get_mut(&file) {
-            (found.all, found.answered) = (all, true);
+            (found.all, found.said) = (all, Some(Ok(())));
         }
     }
 
-    /// `file` changed: each moves with its text, and goes with it. `past`: as `shift_past`'s.
-    pub(super) fn problems_moved(&mut self, file: &str, splices: &[Splice], past: bool) {
+    /// `file` changed: each moves with its text, and goes with it.
+    pub(super) fn problems_moved(&mut self, file: &str, splices: &[Splice]) {
         let Self { buffers, language, .. } = self;
         let Some((doc, found)) = buffers.get(file).zip(language.problems.files.get_mut(file)) else { return };
-        let shift = crate::caret::shift_past(splices, &doc.buffer, past);
+        // What is typed right before one, or after, is no part of it.
+        let start = crate::caret::shift_past(splices, &doc.buffer, true);
+        let end = crate::caret::shift(splices, &doc.buffer);
         found.all.retain_mut(|Problem { at, .. }| {
-            let was = std::mem::replace(at, shift(at.start)..shift(at.end));
+            let from = start(at.start);
+            let was = std::mem::replace(at, from..end(at.end).max(from));
             at.start < at.end || was.is_empty() && at.start == at.end
         });
     }
@@ -178,6 +192,8 @@ impl Model {
     /// Those that row `row` of viewer `pane` shows, less what a worse one covers: bytes in it, the worst last. `line`: as `language_uses`'.
     pub fn language_problems(&self, pane: PaneId, row: usize, line: Option<u32>) -> Vec<(Range<usize>, Level)> {
         let on = || {
+            // Not a diff's page of the file as it was.
+            self.viewer(pane).filter(|view| !view.before)?;
             let (line, file) = (line? as usize, self.language_file(pane)?);
             let all = self.problems_in(&file);
             let (shown, now) = (&self.doc(pane)?.buffer, self.language_buffer(&file)?);
@@ -187,14 +203,13 @@ impl Model {
             let (start, len) = (now.line_start(line), now.line(line).len());
             // They are in the order of their starts.
             let before = &all[..all.partition_point(|problem| problem.at.start <= start + len)];
-            let cut = before.iter().filter(|problem| problem.at.end >= start).map(|Problem { at, level, .. }| {
-                (at.is_empty(), at.start.saturating_sub(start)..(at.end - start).min(len), *level)
-            });
-            // One over many lines has nothing on an empty one.
-            let mut on: Vec<(Range<usize>, Level)> = cut
-                .filter(|(empty, cut, _)| *empty || cut.start < cut.end)
-                .map(|(_, cut, level)| (cut, level))
-                .collect();
+            let cut = |Problem { at, level, .. }: &Problem| {
+                let cut = at.start.saturating_sub(start)..(at.end - start).min(len);
+                // One over many lines has nothing on an empty one.
+                (at.is_empty() || cut.start < cut.end).then_some((cut, *level))
+            };
+            let mut on: Vec<(Range<usize>, Level)> =
+                before.iter().filter(|problem| problem.at.end >= start).filter_map(cut).collect();
             on.sort_by_key(|(_, level)| std::cmp::Reverse(*level));
             // A line under a line: only the worst of one place is drawn.
             let covered = |n: usize, at: &Range<usize>| {
@@ -208,9 +223,10 @@ impl Model {
 
     /// What is wrong where the hover on show is, the worst first.
     pub fn hover_problems(&self) -> Vec<&Problem> {
-        let hover = self.language_hover().filter(|hover| hover.want == Want::Hover && hover.placed());
-        let Some((hover, byte)) = hover.map(|hover| (hover, Hover::byte(hover))) else { return Vec::new() };
-        let here = |problem: &&Problem| problem.at.start <= byte && (byte < problem.at.end || problem.at.is_empty());
+        let asks = |hover: &&Hover| hover.want == Want::Hover && hover.placed();
+        let Some(hover) = self.language_hover().filter(asks) else { return Vec::new() };
+        let byte = hover.byte();
+        let here = |problem: &&Problem| problem.at.contains(&byte) || problem.at == (byte..byte);
         let mut on: Vec<&Problem> = self.problems_in(&hover.file).iter().filter(here).collect();
         on.sort_by_key(|problem| problem.level);
         on
@@ -231,7 +247,8 @@ impl Model {
         if view.diff {
             return effects.push(notice("Errors are gone through in the file, not its diff"));
         }
-        let found = view.file.as_ref().and_then(|file| self.language.problems.files.get(file));
+        let file = view.file.clone();
+        let found = file.as_ref().and_then(|file| self.language.problems.files.get(file));
         // No server to say: the card says why, or offers to turn it on.
         let Some(found) = found else { return self.hover_ask(Want::Hover, effects) };
         let mut starts: Vec<usize> =
@@ -239,9 +256,17 @@ impl Model {
         starts.dedup();
         let Some(head) = view.caret.as_ref().map(|caret| caret.head) else { return };
         if starts.is_empty() {
-            let text =
-                if found.answered { "No errors or warnings here" } else { "TypeScript is still reading this file" };
-            return effects.push(notice(text));
+            effects.push(match &found.said {
+                Some(Ok(())) => notice("No errors or warnings here"),
+                Some(Err(why)) => notice(&format!("TypeScript's server: {}", crate::transcript::clean(why))),
+                None => notice("TypeScript is still reading this file"),
+            });
+            // It failed, and the user asks: so it is asked again.
+            let failed = |found: &&mut Found| matches!(found.said, Some(Err(_)));
+            if let Some(found) = file.and_then(|file| self.language.problems.files.get_mut(&file)).filter(failed) {
+                (found.since, found.asked, found.said) = (None, None, None);
+            }
+            return;
         }
         let (count, delta) = (starts.len() as i64, i64::from(delta));
         let to = match delta > 0 {

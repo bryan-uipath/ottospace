@@ -484,7 +484,7 @@ impl Workspace {
             Status::Placing => (theme::MUTED, "Reading this file".into()),
             Status::Runs(Doing::Ready) => (theme::MUTED, "TypeScript's language server is ready".into()),
             Status::Runs(_) => (theme::WARNING, "TypeScript's language server: answers may take a while".into()),
-            Status::Finds(_) => (theme::MUTED, "In this file\nClick, or F8, for the next".into()),
+            Status::Finds(_) => (theme::MUTED, "In this file\nClick to go to the next · F8".into()),
             Status::Stopped(why) => (theme::ERROR, format!("TypeScript's language server stopped: {}", clean(why))),
         };
         let starts = status.starts();
@@ -838,16 +838,15 @@ impl Workspace {
                 }
             }
             "language" => {
-                let status = self.model.language_status();
-                let starts = status.as_ref().is_some_and(Status::starts);
-                if !starts && !matches!(status, Some(Status::Finds(_))) {
-                    return;
-                }
+                let step = match self.model.language_status() {
+                    Some(Status::Finds(_)) => Step::Problem { delta: 1 },
+                    Some(status) if status.starts() => Step::Start,
+                    _ => return,
+                };
                 // The keyboard may be in the sidebar or a conversation: the word asked about is the file's.
                 if let Some(pane) = self.model.status_pane().map(|pane| pane.id) {
                     self.dispatch(Action::Focus { pane }, self.input, window, cx);
                 }
-                let step = if starts { Step::Start } else { Step::Problem { delta: 1 } };
                 self.dispatch(Action::Language(step), self.input, window, cx);
             }
             "agents" => self.next_task(window, cx),

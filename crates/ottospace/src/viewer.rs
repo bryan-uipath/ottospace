@@ -2646,7 +2646,7 @@ impl Workspace {
                                 let empty = stops.iter().filter(|at| at.is_empty()).map(|at| at.start).filter(here);
                                 lit.stops.extend(empty.map(|at| at - from_line..at - from_line));
                                 let problems = this.model.language_problems(id, at, Some(at as u32));
-                                lit.problems = problems_on(problems, from_line, row.len());
+                                lit.problems = problems_on(problems, from_line, row.len(), goes_on);
                                 (lit, Rc::<str>::from(line.as_str()))
                             });
                             // The other cursors on it.
@@ -3888,15 +3888,17 @@ fn lit_row(
     }
 }
 
-/// As `uses_on`, of a line's `problems`: one of an empty line stays.
+/// As `uses_on`, of a line's `problems`; an empty one on the one row it is at: the next, if this `goes_on`.
 fn problems_on(
     problems: Vec<(std::ops::Range<usize>, Level)>,
     from: usize,
     len: usize,
+    goes_on: bool,
 ) -> Vec<(std::ops::Range<usize>, Level)> {
     let on = |(at, level): (std::ops::Range<usize>, Level)| {
         let cut = at.start.saturating_sub(from)..at.end.saturating_sub(from).min(len);
-        (cut.start < cut.end || at.is_empty()).then_some((cut, level))
+        let here = at.is_empty() && (from..from + len + usize::from(!goes_on)).contains(&at.start);
+        (cut.start < cut.end || here).then_some((cut, level))
     };
     problems.into_iter().filter_map(on).collect()
 }
@@ -4026,12 +4028,8 @@ fn lit_canvas(
         }
         for (at, level) in &lit.problems {
             let Some((from, to)) = x(at.start).zip(x(at.end)) else { continue };
-            let (color, wavy) = match level {
-                Level::Error => (theme::ERROR, true),
-                Level::Warning => (theme::WARNING, true),
-                Level::Hint => (theme::MUTED, false),
-            };
-            let style = gpui::UnderlineStyle { color: Some(rgb(color).into()), thickness: px(1.), wavy };
+            let color = Some(rgb(crate::language::level_colour(*level)).into());
+            let style = gpui::UnderlineStyle { color, thickness: px(1.), wavy: *level != Level::Hint };
             window.paint_underline(point(from, row.bottom() - px(3.)), (to - from).max(px(6.)), &style);
         }
         if let Some((from, to)) = lit.marked.as_ref().and_then(|r| Some((x(r.start)?, x(r.end)?))) {
@@ -5054,7 +5052,7 @@ impl DiffCaret {
         let line = this.read(cx).diff_line(id, at as u32);
         let from = row.start - buffer.line_start(at);
         lit.uses = uses_on(model.language_uses(id, at, line), from, row.len());
-        lit.problems = problems_on(model.language_problems(id, at, line), from, row.len());
+        lit.problems = problems_on(model.language_problems(id, at, line), from, row.len(), goes_on);
         let y = (insets.insets.shown(at as u32) + part) as f32 * LINE + insets.shift(at as u32);
         let rides = insets.shift(self.motion.line.get());
         let focused = model.keyboard_viewer() == Some(id);

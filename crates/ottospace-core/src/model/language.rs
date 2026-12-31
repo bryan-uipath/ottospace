@@ -30,7 +30,7 @@ const IDLE_MS: u64 = 5 * 60 * 1000;
 /// How long the caret rests on a word before its uses are asked for: not at each word it passes.
 const REST_MS: u64 = 150;
 /// The longest line whose uses are lit, in bytes: as the longest that wraps.
-const LONGEST: usize = 20_000;
+pub(super) const LONGEST: usize = 20_000;
 
 /// One action (`Action::Language`).
 #[derive(Clone, Debug, PartialEq)]
@@ -118,10 +118,10 @@ pub enum Step {
         uses: Vec<Use>,
         utf16: bool,
     },
-    /// As `Used`, to a `Want::Problems`; none if it failed.
+    /// As `Used`, to a `Want::Problems`, or why it failed.
     Faults {
         ask: u64,
-        faults: Option<Vec<Fault>>,
+        faults: Result<Vec<Fault>, String>,
         utf16: bool,
     },
     /// `repo`'s server says what it found wrong may have changed.
@@ -194,10 +194,13 @@ pub struct Spot {
 
 impl Spot {
     pub(super) fn byte(&self, buffer: &Buffer) -> usize {
-        let (line, column) = (self.line as usize, self.column as usize);
-        let text = buffer.line(line);
-        buffer.snap(buffer.line_start(line) + units_in(text, column, self.utf16))
+        byte_in(buffer, [self.line as usize, self.column as usize], self.utf16)
     }
+}
+
+/// The byte of `buffer` at a line and a column, as a server says it.
+pub(super) fn byte_in(buffer: &Buffer, [line, column]: [usize; 2], utf16: bool) -> usize {
+    buffer.snap(buffer.line_start(line) + units_in(buffer.line(line), column, utf16))
 }
 
 /// The bytes of `units` of `text`, as a server counts them.
@@ -904,7 +907,10 @@ impl Model {
             after.read = read;
             if after.buffer.as_ref().map(Buffer::text) != text.as_deref() {
                 (after.buffer, after.version) = (text.as_deref().map(Buffer::new), after.version + 1);
-                self.language.problems.reread(&file);
+                // They are of the editor's text, where one has it open.
+                if !self.buffers.contains_key(&file) {
+                    self.language.problems.reread(&file);
+                }
             }
         }
         let now = self.revision_now(&file);
@@ -1171,7 +1177,7 @@ impl Model {
             self.language.ended.clear();
             self.language.hover = None;
             self.language.uses = None;
-            self.language.problems.clear();
+            self.language.problems = Problems::default();
             self.language.stops = None;
             self.language.came.clear();
             self.language.landing = None;
@@ -1260,7 +1266,7 @@ impl Model {
         let Language { servers, ended, places, repos, hover: on_show, asks, .. } = &mut self.language;
         let Some(hover) = on_show else { return };
         let Some(Some(place)) = places.get(&hover.file) else { return };
-        if hover.diff && hover.now.is_none() {
+        if !hover.placed() {
             return;
         }
         let served = |repo: &String| servers.iter().any(|server| server.repo == *repo);
@@ -2334,7 +2340,7 @@ mod tests {
     }
 
     fn faulty(m: &mut Model, ask: u64, faults: Vec<Fault>) {
-        step(m, Step::Faults { ask, faults: Some(faults), utf16: true }, Origin::System);
+        step(m, Step::Faults { ask, faults: Ok(faults), utf16: true }, Origin::System);
     }
 
     /// `A` open with `text`, its server ready and asked what is wrong, at 1000: the pane and the question.
@@ -2359,7 +2365,7 @@ mod tests {
         assert!(problems_asked(&rest(&mut m, 9000)).is_empty(), "asked once");
         faulty(&mut m, ask + 1, vec![fault([0, 0], [0, 3], Level::Error)]);
         assert!(wrong(&m, pane, 0).is_empty(), "another question's");
-        // The second is past its line's end, the third on an empty line, the last over two lines and the one between.
+        // The second is past its line's end, the third on an empty line, then one over two lines and the one between; the last is past the file.
         let faults = vec![
             fault([0, 4], [0, 5], Level::Error),
             fault([0, 4], [0, 5], Level::Hint),
@@ -2371,20 +2377,29 @@ mod tests {
         faulty(&mut m, ask, faults);
         assert_eq!(wrong(&m, pane, 0), [(9..13, Level::Hint), (12..13, Level::Warning), (4..6, Level::Error)]);
         assert_eq!((wrong(&m, pane, 1), wrong(&m, pane, 2)), (vec![(0..0, Level::Error)], vec![(0..3, Level::Hint)]));
-        assert_eq!(m.language_status(), Some(Status::Finds([3, 1])));
-        assert_eq!(m.language_status().unwrap().text(), "TypeScript: 3 errors, 1 warning");
+        assert_eq!(m.language_status(), Some(Status::Finds([2, 1])));
+        assert_eq!(m.language_status().unwrap().text(), "TypeScript: 2 errors, 1 warning");
         // Typed before, they move; a failure to answer leaves them.
         typed(&mut m, "xy");
         assert_eq!(wrong(&m, pane, 0)[2], (6..8, Level::Error));
         assert!(problems_asked(&rest(&mut m, 10_000)).is_empty() && problems_asked(&rest(&mut m, 10_399)).is_empty());
         let ask = problems_asked(&rest(&mut m, 10_400))[0].0;
-        step(&mut m, Step::Faults { ask, faults: None, utf16: true }, Origin::System);
+        step(&mut m, Step::Faults { ask, faults: Err("busy".into()), utf16: true }, Origin::System);
         assert_eq!(wrong(&m, pane, 0)[2], (6..8, Level::Error));
         // One whose text goes, goes.
         for name in ["cmd-a", "backspace"] {
             key(&mut m, name, Origin::User);
         }
         assert!(wrong(&m, pane, 0).iter().all(|(at, _)| at.is_empty()), "{:?}", wrong(&m, pane, 0));
+        // What is typed at either end of one is no part of it.
+        let mut m = with(&[APP]);
+        let (pane, ask) = asked_of(&mut m, "bad\n");
+        faulty(&mut m, ask, vec![fault([0, 0], [0, 3], Level::Error)]);
+        typed(&mut m, "x ");
+        assert_eq!(wrong(&m, pane, 0), [(2..5, Level::Error)]);
+        key(&mut m, "cmd-right", Origin::User);
+        typed(&mut m, ";");
+        assert_eq!(wrong(&m, pane, 0), [(2..5, Level::Error)]);
         // Read again, they were of another text.
         let mut m = with(&[APP]);
         let (pane, ask) = asked_of(&mut m, "let b\n");
@@ -2417,6 +2432,48 @@ mod tests {
         assert_eq!((m.seen(other), problems_asked(&rest(&mut m, 4400)).len()), (false, 1));
         step(&mut m, Step::Ended { repo: APP.into(), why: "gone".into() }, Origin::System);
         assert!(wrong(&m, pane, 0).is_empty());
+    }
+
+    #[test]
+    fn typing_in_one_repository_leaves_what_is_asked_of_another() {
+        let mut m = with(&[APP, "/code/lib"]);
+        let (pane, ask) = asked_of(&mut m, "let a\n");
+        let (other, _) = open(&mut m, "/code/lib/b.ts");
+        read_text(&mut m, other, "/code/lib/b.ts", "let b\n", 3);
+        placed(&mut m, "/code/lib/b.ts", "/code/lib", "/code/lib");
+        step(&mut m, Step::At { repo: "/code/lib".into(), at: Doing::Ready }, Origin::System);
+        typed(&mut m, "x");
+        faulty(&mut m, ask, vec![fault([0, 0], [0, 3], Level::Error)]);
+        assert_eq!(wrong(&m, pane, 0).len(), 1);
+    }
+
+    #[test]
+    fn f8_says_why_none_came_and_asks_again() {
+        let mut m = with(&[APP]);
+        let (_, ask) = asked_of(&mut m, "let a\n");
+        step(&mut m, Step::Faults { ask, faults: Err("busy".into()), utf16: true }, Origin::System);
+        assert_eq!(m.rest_due(), None, "not by itself");
+        let why = Effect::Notice { text: "TypeScript's server: busy".into() };
+        assert!(key(&mut m, "f8", Origin::User).contains(&why));
+        rest(&mut m, 2000);
+        assert_eq!(problems_asked(&rest(&mut m, 2400)).len(), 1);
+    }
+
+    #[test]
+    fn one_on_an_empty_line_is_said_there_alone() {
+        let mut m = with(&[APP]);
+        let (_, ask) = asked_of(&mut m, "let a\n\nlet b\n");
+        faulty(&mut m, ask, vec![fault([1, 0], [1, 0], Level::Error)]);
+        let said = |m: &mut Model| {
+            key(m, "cmd-y", Origin::User);
+            m.hover_problems().len()
+        };
+        key(&mut m, "f8", Origin::User);
+        assert_eq!(m.hover_problems().len(), 1);
+        for name in ["escape", "down"] {
+            key(&mut m, name, Origin::User);
+        }
+        assert_eq!((said(&mut m), m.language_hover().is_some()), (0, true));
     }
 
     #[test]
@@ -2473,12 +2530,39 @@ mod tests {
         assert_eq!(lit(&m, 2, Some(1)), [(0..3, Level::Error)]);
         assert!(lit(&m, 1, None).is_empty() && lit(&m, 1, Some(1)).is_empty(), "a line removed, or another now");
         assert_eq!(m.language_status(), Some(Status::Runs(Doing::Ready)));
-        let went = key(&mut m, "f8", Origin::User);
-        assert!(went.iter().any(|effect| matches!(effect, Effect::Notice { .. })), "{went:?}");
+        for keys in [&["f8"][..], &["]", "d"], &["[", "d"]] {
+            let went: Vec<Effect> = keys.iter().flat_map(|name| key(&mut m, name, Origin::User)).collect();
+            assert!(went.iter().any(|effect| matches!(effect, Effect::Notice { .. })), "{keys:?}: {went:?}");
+        }
         m.language.asks += 1;
         after(&mut m, "let a\nlet c\n", None);
         assert!(lit(&m, 2, Some(1)).is_empty());
         assert_eq!(m.rest_due(), Some(0));
+        // Its page of the file as it was has none.
+        rest(&mut m, 2000);
+        let ask = problems_asked(&rest(&mut m, 2400))[0].0;
+        faulty(&mut m, ask, vec![fault([0, 0], [0, 3], Level::Error)]);
+        assert_eq!(lit(&m, 0, Some(0)).len(), 1);
+        m.update(Action::DiffSide { pane, before: true }.sent_by(Origin::User));
+        diff_rows(&mut m, pane, "let a\nlet old\nlet b");
+        assert!(m.viewer(pane).unwrap().before && lit(&m, 0, Some(0)).is_empty());
+    }
+
+    #[test]
+    fn a_diffs_read_leaves_the_marks_of_its_file_open_beside_it() {
+        let mut m = with(&[APP]);
+        diffed(&mut m);
+        placed(&mut m, DIFFED, APP, APP);
+        after(&mut m, "let a\nlet b\n", None);
+        let (pane, _) = open(&mut m, DIFFED);
+        read_text(&mut m, pane, DIFFED, "let a\nlet b\n", 2);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        rest(&mut m, 1000);
+        let ask = problems_asked(&rest(&mut m, 1400))[0].0;
+        faulty(&mut m, ask, vec![fault([0, 0], [0, 3], Level::Error)]);
+        m.language.asks += 1;
+        after(&mut m, "let a\nlet c\n", None);
+        assert_eq!(wrong(&m, pane, 0), [(0..3, Level::Error)]);
     }
 
     #[test]
