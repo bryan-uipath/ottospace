@@ -27401,6 +27401,48 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     assert_eq!(files.filter(|f| f.path().extension().is_some_and(|e| e == "png")).count(), 1);
 }
 
+/// "What it did" in a task's menu opens its audit's page in a pane; gone from disk, the pane says so and stays.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_menu_opens_what_its_agent_did() {
+    let home = user_folder("what-it-did", r#"{"repos": []}"#);
+    // A task not started: its audit's name ends in 0. A time to come is never too old.
+    let audit = home.join("audit/1-0");
+    std::fs::create_dir_all(&audit).unwrap();
+    let step = json!({"at": 4102444800000_u64, "window": 1, "app": "Notes", "what": "read", "picture": "a.png"});
+    std::fs::write(audit.join("steps.jsonl"), format!("{step}\n")).unwrap();
+    std::fs::write(audit.join("a.png"), b"made up").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "desktop_apps")];
+    let otto = Otto::launch_with("what-it-did", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "slides"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = otto.wait_for("its row", |o| o.control_opt("task:1"));
+    // Offered once the audits are read, as the app starts.
+    let item = otto.wait_for("What it did", |o| {
+        let menu = o.drawn()["row_menu"]["items"].as_array().cloned().unwrap_or_default();
+        if menu.is_empty() {
+            let p = at(row, 0.3, 0.5);
+            for action in ["down", "up"] {
+                o.call(
+                    json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}),
+                );
+            }
+        }
+        let item = menu.iter().find(|i| i["label"] == "What it did")?;
+        rect_opt(&item["rect"])
+    });
+    otto.user_click(at(item, 0.5, 0.5));
+    let pane = otto.wait_for("its pane", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array()?.clone();
+        panes.into_iter().find(|p| p["kind"]["page"] == json!({"source": "steps", "task": 1}))
+    });
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["state"]["focused"], pane["id"], "its keys step it");
+    assert!(!state.to_string().contains("a.png"), "no step in the state");
+    assert!(state["page_stops"].as_array().is_none_or(Vec::is_empty), "{}", state["page_stops"]);
+}
+
 /// Behind the Curtain, or ottospace filling the display, a granted app's window is read, and ottospace's window is
 /// a hair clear while the agent works, so macOS does not stop what it covers; else at 1.
 #[test]

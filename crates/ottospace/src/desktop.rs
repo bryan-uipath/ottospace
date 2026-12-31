@@ -536,7 +536,8 @@ impl Workspace {
                 this.window_used(task, (id, what), step, window, cx);
             });
             cx.background_executor().spawn(async move { rest() }).await;
-            let _ = this.update_in(cx, |this, _, _| {
+            let _ = this.update_in(cx, |this, _, cx| {
+                this.steps_tell(task, cx);
                 this.looks.window_acting.remove(&id);
                 let done = if what == AppUse::Set { "set" } else { "press" };
                 let answer = match failed {

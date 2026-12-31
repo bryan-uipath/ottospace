@@ -3706,6 +3706,10 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
+    /// The shell's: the audits on disk now, by name (`audit::shown`).
+    AuditsRead {
+        there: std::collections::BTreeSet<String>,
+    },
     /// The shell's: how far a task's use of desktop window `window` is.
     WindowUsed {
         task: TaskId,
@@ -5327,6 +5331,7 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
             | Action::LayoutUndo
             | Action::AskBarClose
             | Action::AskBarHover { .. }
@@ -5673,6 +5678,7 @@ impl Action {
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
             Action::PageOpen { page: web::Page::Desktop { .. } } => Some(Feature::Workers),
+            Action::PageOpen { page: web::Page::Steps { .. } } => Some(Feature::DesktopApps),
             Action::PageOpen { page: web::Page::App { .. } }
             | Action::Design { .. }
             | Action::AppletNew
@@ -5802,6 +5808,7 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
             | Action::LayoutUndo
             | Action::AskBarOpen
             | Action::AskBarClose
@@ -7973,6 +7980,8 @@ pub struct Model {
     /// the state yet: titles are the user's.
     #[serde(skip)]
     pub(crate) desktop: desktop::Desktop,
+    /// The audits on disk (`audit_name`): whose task's menu offers what it did.
+    pub(crate) audits: std::collections::BTreeSet<String>,
     /// The Ask panel while open. Not in the state yet.
     #[serde(skip)]
     pub(crate) ask_bar: Option<ask_bar::AskBar>,
@@ -9009,6 +9018,7 @@ impl Default for Model {
             zen: None,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
+            audits: Default::default(),
             side_rail: side_rail::SideRail::default(),
             language: language::Language::default(),
             config_ts: Default::default(),
@@ -14493,6 +14503,7 @@ impl Model {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
             | Action::LayoutUndo => {}
             action @ (Action::AskBarOpen
             | Action::AskBarClose
@@ -21114,6 +21125,7 @@ mod tests {
         Action::DesktopGrant { .. },
         Action::WindowPlace { .. },
         Action::WindowUsed { .. },
+        Action::AuditsRead { .. },
         Action::WindowTile { .. },
         Action::AppOpen { .. },
         Action::LayoutUndo,
@@ -21993,6 +22005,7 @@ mod tests {
             Action::DesktopWindows { windows: Vec::new() },
             Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
             Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
+            Action::AuditsRead { there: Default::default() },
             Action::WindowUsed {
                 task: 1,
                 window: 1,
@@ -23443,7 +23456,9 @@ mod tests {
                     Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
                     Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
-                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
+                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } | Action::AuditsRead { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(desktop::SHELLS_ALONE)
                     }
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
@@ -35214,7 +35229,9 @@ mod tests {
                     Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
                     Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
-                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
+                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } | Action::AuditsRead { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(desktop::SHELLS_ALONE)
                     }
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),

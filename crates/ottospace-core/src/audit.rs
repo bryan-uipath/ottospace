@@ -28,6 +28,9 @@ pub struct Step {
     pub what: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
+    /// What hid the window from the user then (`Model::hidden_behind`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<Behind>,
     /// What an act was on, and the text it put there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control: Option<Control>,
@@ -45,6 +48,15 @@ pub struct Step {
     /// Why a served step has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_picture: Option<String>,
+}
+
+/// What a step's window was behind, out of the user's sight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Behind {
+    Curtain,
+    /// Taloplex, filling its display.
+    Filled,
 }
 
 /// The control an act was on: outlined on its pictures by who shows them.
@@ -91,7 +103,90 @@ pub fn kept(lines: Vec<Step>, now: u64) -> Vec<Step> {
     steps
 }
 
+/// A step as its page shows it (`web::Page::Steps`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Shown {
+    pub at: u64,
+    /// `Pressed Save`, `Tried to press a control`.
+    pub said: String,
+    pub app: String,
+    /// It pressed or filled something, or tried to.
+    pub acts: bool,
+    pub behind: Option<Behind>,
+    pub refused: Option<String>,
+    pub typed: Option<String>,
+    /// Its control on its pictures, as shares of them: left, top, width, height.
+    pub spot: Option<[f64; 4]>,
+    pub before: Option<String>,
+    pub no_before: Option<String>,
+    pub picture: Option<String>,
+    pub no_picture: Option<String>,
+    /// Its window shows what it did at the last step pictured there.
+    pub same: bool,
+}
+
+/// `steps` (`kept`), as their page shows them.
+pub fn shown(steps: &[Step]) -> Vec<Shown> {
+    let mut last: BTreeMap<u32, &String> = BTreeMap::new();
+    let mut out = Vec::new();
+    for step in steps {
+        let on = step.control.as_ref().map(|c| c.name.trim()).filter(|name| !name.is_empty()).unwrap_or("a control");
+        let (acts, said) = match (step.what.as_str(), step.refused.is_some()) {
+            ("press", false) => (true, format!("Pressed {on}")),
+            ("press", true) => (true, format!("Tried to press {on}")),
+            ("set", false) => (true, format!("Filled in {on}")),
+            ("set", true) => (true, format!("Tried to fill in {on}")),
+            ("read", false) => (false, "Read the window".into()),
+            ("read", true) => (false, "Tried to read the window".into()),
+            ("look", false) => (false, "Looked at the window".into()),
+            ("look", true) => (false, "Tried to look at the window".into()),
+            // A newer build's.
+            (other, _) => (true, other.to_string()),
+        };
+        let spot = step.control.as_ref().filter(|c| c.of[0] > 0. && c.of[1] > 0.);
+        let spot = spot.map(|c| [c.at.x / c.of[0], c.at.y / c.of[1], c.at.w / c.of[0], c.at.h / c.of[1]]);
+        let same = !acts && step.picture.is_some() && last.get(&step.window) == step.picture.as_ref().as_ref();
+        if let Some(picture) = step.picture.as_ref().or(step.before.as_ref()) {
+            last.insert(step.window, picture);
+        }
+        out.push(Shown {
+            at: step.at,
+            said,
+            app: step.app.clone(),
+            acts,
+            behind: step.behind,
+            refused: step.refused.clone(),
+            typed: step.typed.clone(),
+            spot,
+            before: step.before.clone(),
+            no_before: step.no_before.clone(),
+            picture: step.picture.clone(),
+            no_picture: step.no_picture.clone(),
+            same,
+        });
+    }
+    out
+}
+
 impl Model {
+    /// What hides the desktop's windows from the user now, as `looks_behind` asks.
+    pub fn hidden_behind(&self) -> Option<Behind> {
+        match self.curtain {
+            Some(_) => Some(Behind::Curtain),
+            None => self.fill_display.then_some(Behind::Filled),
+        }
+    }
+
+    /// `AuditsRead`: the audits there are now, by name.
+    pub(crate) fn audits_read(&mut self, there: BTreeSet<String>) {
+        self.audits = there;
+    }
+
+    /// Whether task `id`'s agent did anything in the desktop's windows that is still kept.
+    pub fn audited(&self, id: TaskId) -> bool {
+        self.features.on(crate::features::Feature::DesktopApps) && self.audits.contains(&self.audit_name(id))
+    }
+
     /// Task `id`'s audit's name: its number and when its agent first started, so another task given the same
     /// number (another tasks folder) has its own.
     pub fn audit_name(&self, id: TaskId) -> String {
@@ -118,6 +213,69 @@ mod tests {
 
     fn refused(at: u64) -> Step {
         Step { picture: None, refused: Some("covered".into()), ..step(at, "") }
+    }
+
+    #[test]
+    fn a_step_says_what_was_done_and_where_on_its_picture() {
+        let on = |name: &str| {
+            let at = Frame { x: 20., y: 10., w: 50., h: 20. };
+            Some(Control { role: "AXButton".into(), name: name.into(), at, of: [200., 100.] })
+        };
+        let act = |at, what: &str, name| Step { what: what.into(), control: on(name), ..step(at, "b") };
+        let tried = Step { what: "press".into(), ..refused(5) };
+        let steps = [step(1, "a"), step(2, "a"), act(3, "press", "Save"), step(4, "b"), tried, act(6, "set", " ")];
+        let shown = shown(&steps);
+        let said: Vec<_> = shown.iter().map(|s| (s.said.as_str(), s.acts, s.same)).collect();
+        let read = "Read the window";
+        assert_eq!(
+            said,
+            [
+                (read, false, false),
+                (read, false, true),
+                ("Pressed Save", true, false),
+                (read, false, true),
+                ("Tried to press a control", true, false),
+                ("Filled in a control", true, false)
+            ]
+        );
+        assert_eq!((shown[2].spot, shown[4].spot), (Some([0.1, 0.1, 0.25, 0.2]), None));
+        // Another window's picture is not its last one.
+        let other = Step { window: 2, ..step(2, "a") };
+        assert!(!super::shown(&[step(1, "a"), other])[1].same);
+    }
+
+    /// Its task's menu offers it while an audit is kept, and only the user opens it: one pane.
+    #[test]
+    fn what_it_did_opens_from_its_tasks_menu_while_kept() {
+        use crate::list::ListRow;
+        use crate::model::web::Page;
+        use crate::row_menu::Item;
+        let mut m = Model::default();
+        let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::Captured);
+        m.update(Action::TaskAdd { title: "Slides".into(), priority: 3, state, tab: None, assign });
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        let open = |m: &mut Model| {
+            m.update(Action::RowMenu { row: ListRow::Task(1).into(), dots: None, keys: false });
+            m.row_menu().and_then(|(_, items)| items.iter().position(|item| *item == Item::Steps))
+        };
+        assert_eq!(open(&mut m), None);
+        let there = Action::AuditsRead { there: [m.audit_name(1)].into() };
+        assert!(m.refusal(&there, Origin::Socket).is_some());
+        m.update(there.sent_by(Origin::System));
+        let page = Action::PageOpen { page: Page::Steps { task: 1 } };
+        assert!(m.refusal(&page, Origin::Socket).is_some());
+        let at = open(&mut m);
+        assert!(at.is_some());
+        m.update(Action::RowMenuChoose { index: at }.sent_by(Origin::User));
+        let pane = m.page_pane(&Page::Steps { task: 1 });
+        assert!(pane.is_some() && m.focused == pane);
+        assert_eq!(m.page_title(&Page::Steps { task: 1 }), "What it did · Slides");
+        let panes = m.panes.len();
+        m.update(page.clone().sent_by(Origin::User));
+        assert_eq!(m.panes.len(), panes, "the one there");
+        // Swept: no longer offered.
+        m.update(Action::AuditsRead { there: BTreeSet::new() }.sent_by(Origin::System));
+        assert_eq!(open(&mut m), None);
     }
 
     #[test]

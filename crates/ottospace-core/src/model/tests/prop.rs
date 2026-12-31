@@ -4111,6 +4111,7 @@ const MAKERS: &[Make] = &[
             crate::agent_mode::Level::Act,
         ]),
     },
+    |g| Action::AuditsRead { there: (0..g.rng.below(4)).map(|n| format!("{n}-0")).collect() },
     |g| Action::WindowUsed {
         task: g.task(),
         window: g.window_id(),
@@ -4433,8 +4434,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
-        page: match g.rng.below(4) {
+        page: match g.rng.below(5) {
             0 => crate::model::web::Page::Report { task: g.task() },
+            3 => crate::model::web::Page::Steps { task: g.task() },
             1 => crate::model::web::Page::Desktop { host: g.host_id() },
             2 => crate::model::web::Page::Sealed { path: "/w/1-0.sealed.html".into() },
             _ => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },

@@ -477,6 +477,7 @@ pub(super) fn acts_on(action: &Action) -> bool {
             | Action::AppOpen { .. }
             | Action::LayoutUndo
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
     )
 }
 
@@ -569,7 +570,7 @@ impl Model {
     /// Whether a read or act looks past Taloplex's main window: the Curtain is up, or it fills its display. Any other
     /// window still covers.
     pub fn looks_behind(&self) -> bool {
-        self.curtain.is_some() || self.fill_display
+        self.hidden_behind().is_some()
     }
 
     /// Whether it and the Curtain let what is behind them draw (macOS pauses a page under an opaque one): only
@@ -715,6 +716,7 @@ impl Model {
         };
         let name = self.desktop.windows.iter().find(|w| w.id == window).map(|w| crate::capture::plain(&w.name, 60));
         let app = name.filter(|name| !name.is_empty()).unwrap_or_else(|| agent_mode::NO_NAME.into());
+        self.audits.insert(self.audit_name(task));
         self.use_told(task, (app, agent_mode::NO_PANE), what, refused, at);
     }
 
@@ -792,7 +794,7 @@ impl Model {
     /// Why `origin` may not send `action`, a desktop one. The user's own may always.
     pub(super) fn desktop_refusal(&self, action: &Action, origin: Origin) -> Option<&'static str> {
         let moved: Vec<u32> = match action {
-            Action::DesktopWindows { .. } | Action::WindowUsed { .. } => {
+            Action::DesktopWindows { .. } | Action::WindowUsed { .. } | Action::AuditsRead { .. } => {
                 return (origin == Origin::Socket).then_some(SHELLS_ALONE);
             }
             Action::DesktopGrant { .. } => return (origin != Origin::User).then_some(USERS_ALONE),
@@ -852,6 +854,7 @@ impl Model {
                 self.side_rail_fronted(was);
                 self.place_pending(effects);
             }
+            Action::AuditsRead { there } if !by_user => self.audits_read(there),
             // The shell's own news, never the user's hand.
             Action::WindowUsed { task, window, what, step, at } if !by_user => {
                 self.window_used(task, window, what, step, at);
@@ -1256,6 +1259,7 @@ mod tests {
         // Behind the Curtain: as without it, so one another app covers is still refused.
         m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
         assert!(m.curtain.is_some() && m.looks_behind());
+        assert_eq!(m.hidden_behind(), Some(crate::audit::Behind::Curtain));
         assert_eq!(may(&m, task, &[]), Ok(1));
         assert_eq!(may(&m, task, &[whole]), hidden);
         m.curtain = None;
