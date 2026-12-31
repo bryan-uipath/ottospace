@@ -16010,14 +16010,15 @@ fn call_mode_lists_heavy_work_and_a_push_gives_it_full_speed() {
 }
 
 /// With `full_speed`, the user's Run slower in a task's menu slows what its agent runs, light work too, and
-/// a second pick ends it; at P4 it is slowed with no pick.
+/// a second pick ends it; at P4, the Mac busy (made up), it is slowed with no pick.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_runs_slower_from_its_menu_and_at_p4() {
     if ottospace_mac::process::in_background(std::process::id() as i32) {
         return eprintln!("skipped: call mode slows this test run");
     }
-    let otto = Otto::launch_with("run-slower", &[("OTTOSPACE_FEATURES", "full_speed")]);
+    let busy = [("OTTOSPACE_FEATURES", "full_speed"), ("OTTOSPACE_SYSTEM_USAGE", r#"{"cpu":96}"#)];
+    let otto = Otto::launch_with("run-slower", &busy);
     otto.call(json!({"cmd": "task_add", "title": "Made-up build", "priority": 3, "state": "running"}));
     otto.call(json!({"cmd": "task_open", "id": 1}));
     otto.call(json!({"cmd": "split"}));

@@ -22,7 +22,7 @@ Heavy work is a task whose agent's commands use 10% of the Mac or more. Each is 
 - **Pushed**: a pick there, or in the task's menu. Over every rule, a call too; it takes none of the 2
   places; it ends with that work, or picked again. The user's alone: an agent's work is what is slowed.
 - **P4 and lower** (the owner, 2026-12-30: "p4 or p5 get the economy cores", "only when the Mac is busy"): none of
-  the 2 places, free or not, light work too. One at full speed as the Mac becomes busy is slowed about 4 s on.
+  the 2 places, free or not, light work too. One at full speed as the Mac becomes busy is slowed about 6 s on.
 - **Run slower**: in a begun task's menu (this Mac's), the user's alone. Not kept over a restart, as
   call mode's On: one forgotten would be slow for good.
 - The task on show has no place of its own (the owner's choice).
@@ -38,7 +38,7 @@ These numbers and the 2 are first guesses.
 
 - Work whose slowed builds leave the Mac under 50% goes back to full speed, and may be slowed again 4 s on (a P4's alone, too).
 - Several agents in one workspace's terminals count as one, that workspace's task.
-- Light work is slowed only in a call, at P4 or lower on a busy Mac, or by `Run slower`; under 2% the phone does not list it.
+- Light work is slowed only in a call, at P4 or lower on a busy Mac, or by `Run slower`; the phone lists it from 2%, until it rests.
 - Work listed at 2% while slowed may take one of the 2 places after it, until it rests.
 - A command has its agent's full speed until the next look, 2 s at most; what it starts then is slowed with it.
 - What an agent left running when it closed is no task's: slowed in a call, else at full speed, never listed.

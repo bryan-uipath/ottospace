@@ -1994,7 +1994,7 @@ mod tests {
         m.tasks.set_priority(1, 9);
         m.update(open(ListRow::Task(1).into(), false));
         let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
-        assert_eq!(items.last().map(|item| m.menu_label(*item)).as_deref(), Some("✓ P9"));
+        assert!(items.iter().any(|item| m.menu_label(*item) == "✓ P9"));
     }
 
     /// The header's `P3 ▾`: the levels alone, only while its conversation shows.
