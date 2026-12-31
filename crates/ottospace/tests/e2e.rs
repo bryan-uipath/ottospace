@@ -11651,12 +11651,17 @@ fn a_key_still_held_after_a_rename_reaches_nothing() {
     otto.call(
         json!({"cmd": "type", "pane": 2, "text": "i=1; while [ $i -le 200 ]; do echo line-$i; i=$((i+1)); done\r"}),
     );
-    let (_, thumb, _) = otto.wait_for("the bar", |o| scrollbar(&o.drawn(), "terminal:2"));
-    let on = at(thumb, 0.5, 0.5);
     if otto.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
         otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     }
+    let (_, thumb, _) = otto.wait_for("the bar", |o| scrollbar(&o.drawn(), "terminal:2"));
+    let on = at(thumb, 0.5, 0.5);
     let typing = rename_task(&otto, 1);
+    // The pointer over it: a bar that has faded takes no press.
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": on[0], "y": on[1], "as": "user"}));
+    otto.wait_for("the bar shown", |o| {
+        scrollbar(&o.call(json!({"cmd": "state"})), "terminal:2").filter(|bar| bar.2 == 1.0)
+    });
     let down = json!({"cmd": "mouse", "action": "down", "x": on[0], "y": on[1]});
     assert_eq!(otto.raw(&down.to_string())["error"], "a name is being typed");
     let clicked = otto.user_click(on);
