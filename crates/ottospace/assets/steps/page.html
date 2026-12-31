@@ -80,12 +80,14 @@ function detail(s) {
   return out;
 }
 
+// A step asked for that is no longer kept: said in its place, no other one marked as it.
+let gone = false;
 function draw() {
   const list = shown();
   // The step on show filtered out: the next one, else the last.
   if (!list.some(s => s.at === at)) at = (list.find(s => s.at > at) || list.at(-1) || {}).at ?? null;
   const n = list.findIndex(s => s.at === at);
-  const tie = (e, s) => { e.dataset.at = s.at; e.setAttribute("aria-current", s.at === at); return e; };
+  const tie = (e, s) => { e.dataset.at = s.at; e.setAttribute("aria-current", !gone && s.at === at); return e; };
   // A day but today is said once, on its first row.
   const day = s => s && new Date(s.at).toDateString();
   $("list").replaceChildren(...list.map((s, i) => {
@@ -100,12 +102,12 @@ function draw() {
     return b;
   }));
   // The same step, told again: its pictures and scroll stay.
-  const now = JSON.stringify([n < 0 ? only : list[n], big]);
-  if (now !== drawn) $("view").replaceChildren(...(n < 0 ? [el("div", "taloplex-empty", only ? "It pressed and filled in nothing" : "Nothing is kept")] : detail(list[n])));
+  const now = JSON.stringify([gone, n < 0 ? only : list[n], big]);
+  if (now !== drawn) $("view").replaceChildren(...(gone || n < 0 ? [el("div", "taloplex-empty", gone ? "That step is no longer kept" : only ? "It pressed and filled in nothing" : "Nothing is kept")] : detail(list[n])));
   drawn = now;
-  $("n").textContent = `${n + 1} of ${list.length}`;
+  $("n").textContent = `${gone ? "–" : n + 1} of ${list.length}`;
   $("delete").disabled = !steps.length;
-  $("prev").disabled = n <= 0; $("next").disabled = n < 0 || n === list.length - 1;
+  $("prev").disabled = gone ? n < 0 : n <= 0; $("next").disabled = n < 0 || !gone && n === list.length - 1;
   $("all").setAttribute("aria-pressed", !only); $("acts").setAttribute("aria-pressed", only);
   const many = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
   const refused = steps.filter(s => s.refused != null).length;
@@ -129,11 +131,11 @@ function report() {
     say({ controls: out });
   });
 }
-function go(to) { at = to; big = false; drawn = ""; draw(); $("view").scrollTop = 0; $("list").querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" }); }
-function step(by) { const list = shown(), next = list[list.findIndex(s => s.at === at) + by]; if (next) go(next.at); }
+function go(to) { at = to; gone = false; big = false; drawn = ""; draw(); $("view").scrollTop = 0; $("list").querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" }); }
+function step(by) { if (gone) return at == null || go(at); const list = shown(), next = list[list.findIndex(s => s.at === at) + by]; if (next) go(next.at); }
 
 $("prev").onclick = () => step(-1); $("next").onclick = () => step(1);
-$("all").onclick = () => { only = false; draw(); }; $("acts").onclick = () => { only = true; draw(); };
+$("all").onclick = () => { only = gone = false; draw(); }; $("acts").onclick = () => { only = true; gone = false; draw(); };
 $("delete").onclick = () => say("delete");
 for (const id of ["list", "bar"]) $(id).onclick = e => { const b = e.target.closest("[data-at]"); if (b) go(+b.dataset.at); };
 addEventListener("keydown", e => {
@@ -149,7 +151,7 @@ window.__steps = list => { steps = list; at ??= list[0]?.at ?? null; const top =
 // A use clicked in the conversation: its step, or that it was let go.
 window.__go = to => {
   const s = steps.find(s => s.at === to);
-  if (s) { only &&= s.acts; go(to); } else $("view").replaceChildren(el("div", "taloplex-empty", "That step is no longer kept"));
+  if (s) { only &&= s.acts; go(to); } else { gone = true; draw(); }
   say("went");
 };
 // A sneak label's control, as its click.

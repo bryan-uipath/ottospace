@@ -19,7 +19,7 @@
 {"cmd":"act_fixture","window":1,"target":[60,90,120,32],"status":"Adding the kickoff","pass":"{PASS}"}
 {"settle":7000}
 {"shot":"rows"}
-{"click":"chat-step:1:4"}
+{"click":"chat-step:1:5"}
 {"settle":2500}
 {"shot":"step"}
 {"click":"steps:3:delete"}
