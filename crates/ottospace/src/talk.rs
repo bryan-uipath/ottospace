@@ -642,7 +642,7 @@ impl Workspace {
             ("talk", "talk-close", _) => Action::TalkToggle,
             ("talk", "dial" | "dial-marker", _) => Action::DialToggle,
             // The page header's pull request (`chat_page`): the native one's id names its checkout.
-            ("talk", "talk-pr", _) => match shown.as_ref().and_then(|subject| self.chat_checkout(subject)) {
+            ("talk", "talk-pr", _) => match shown.as_ref().and_then(|of| self.chat_checkout(&self.model.hosted(of))) {
                 Some(path) => Action::PrOpen { path, browser: false },
                 None => return true,
             },
@@ -1304,12 +1304,13 @@ impl Workspace {
         if let Some(face) = self.model.chat(subject).and_then(|chat| chat.drilled()).cloned() {
             return Some(self.drilled_header(subject, &title, &face, cx));
         }
+        // On every tab of a call the header is its task's, but the tab's own Stop.
         // Its name, as its row says it; the prompt under it when they differ, but not over a call's tabs.
         let place = &self.model.hosted(subject);
         let title = place.task().and_then(|id| self.model.tasks.get(id)).map_or(title, |task| task.title.clone());
         let (name, prompt) = self.head_name(place, &title);
         let prompt = prompt.filter(|_| self.model.lanes(place).is_empty());
-        let line = self.agent_line(subject);
+        let line = self.agent_line(place);
         let facts: gpui::SharedString =
             line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\n").into();
         // A session's: Adopt makes it a task, its conversation and all.
@@ -1371,8 +1372,8 @@ impl Workspace {
         // The lights' row has the picture; without it, the badge leads the title.
         // Not over the editor: it takes the conversation's place.
         let covered = self.model.editor_shown();
-        let lights = (!covered).then(|| self.talk_lights(subject, cx)).flatten();
-        let badge = match shown.and_then(|task| self.task_badge(task.id, 18.)) {
+        let lights = (!covered).then(|| self.talk_lights(place, cx)).flatten();
+        let badge = match place.task().and_then(|id| self.task_badge(id, 18.)) {
             Some(badge) => badge,
             None => home::dot(color),
         };
@@ -1382,9 +1383,9 @@ impl Workspace {
             .items_center()
             .gap_2()
             .when(lights.is_none(), |row| row.child(badge))
-            .children(self.dial_marker(subject, cx))
+            .children(self.dial_marker(place, cx))
             // Its number, as its ghost cursor says it.
-            .children(subject.task().map(|id| {
+            .children(place.task().map(|id| {
                 div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::tasks::number(id))
             }))
             .child(
@@ -1418,7 +1419,7 @@ impl Workspace {
             .justify_end()
             .items_center()
             .gap_2()
-            .children(self.view_switch(subject, cx))
+            .children(self.view_switch(place, cx))
             .child(div().flex_1())
             .children(adopt)
             .children(hide)
@@ -1436,10 +1437,10 @@ impl Workspace {
             .relative()
             .child(title_row)
             .children(prompt)
-            .children(self.talk_where(subject, cx))
+            .children(self.talk_where(place, cx))
             .children(lights)
             .child(controls)
-            .children((!covered).then(|| self.context_bar(subject)).flatten());
+            .children((!covered).then(|| self.context_bar(place)).flatten());
         Some(header.id("drawer-head"))
     }
 

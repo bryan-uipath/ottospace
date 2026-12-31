@@ -2013,12 +2013,14 @@ impl Model {
         picked.unwrap_or(!self.agent_runs(subject) && !watched)
     }
 
-    /// The shown conversation's dial, the other way: the user's pick, kept for its task.
+    /// The shown conversation's dial, the other way: the user's pick, kept for its task (a call's tabs
+    /// share their task's header).
     pub(super) fn dial_toggle(&mut self) {
-        let Some(subject) = self.talk_lane() else { return };
-        if self.chat(&subject).is_none() || self.talk_view(&subject) != View::Native {
+        let Some(lane) = self.talk_lane() else { return };
+        if self.chat(&lane).is_none() || self.talk_view(&lane) != View::Native {
             return;
         }
+        let subject = self.hosted(&lane);
         let collapsed = !self.dial_collapsed(&subject);
         self.dials.retain(|(of, _)| *of != subject);
         self.dials.push((subject, collapsed));

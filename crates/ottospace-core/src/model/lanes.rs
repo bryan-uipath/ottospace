@@ -557,6 +557,23 @@ mod tests {
     }
 
     #[test]
+    fn a_calls_tabs_share_their_tasks_dial_and_no_member_that_ended_is_called_read_only() {
+        let (mut m, _) = working();
+        show(&mut m, 2);
+        let was = m.dial_collapsed(&HOST);
+        m.update(Action::DialToggle);
+        assert_eq!(m.dial_collapsed(&HOST), !was, "on bob's tab");
+        show(&mut m, 3);
+        m.update(Action::DialToggle);
+        assert_eq!(m.dial_collapsed(&HOST), was, "on alice's");
+        show(&mut m, 2);
+        says(&mut m, BOB, "38 queries");
+        gone(&mut m, BOB);
+        assert!(!m.agent_runs(&BOB));
+        assert_eq!(m.talk_note(), None);
+    }
+
+    #[test]
     fn the_composer_writes_to_the_tabs_agent_and_the_mediators_to_everyone_or_the_one_named() {
         let (mut m, _) = working();
         assert_eq!(m.addressed_words(&HOST).as_deref(), Some("to everyone"));

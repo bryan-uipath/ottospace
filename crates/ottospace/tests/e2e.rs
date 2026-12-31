@@ -22478,6 +22478,17 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
         assert!(stdin(who).contains("slow login"), "{who}: {}", stdin(who));
     }
     assert!(stdin("host").contains("38 queries") && stdin("host").contains("bcrypt cost"), "{}", stdin("host"));
+    // Bob's tab, its agent ended: his conversation under the task's header, and nothing over it.
+    let head = |o: &Otto| {
+        let head = state(o)["drawer"]["page"]["head"].clone();
+        ["number", "state", "key", "controls"].map(|part| head[part].clone())
+    };
+    let tasks = head(&otto);
+    assert_eq!(tasks[0], "T1", "{tasks:?}");
+    otto.user_click(at(otto.control("talk:lane:2"), 0.5, 0.5));
+    otto.wait_for("bob's tab", |o| board(o).is_null().then_some(()));
+    assert_eq!(head(&otto), tasks);
+    assert_eq!(state(&otto)["drawer"]["note"], Value::Null);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
