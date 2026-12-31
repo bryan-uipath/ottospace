@@ -17,7 +17,7 @@ This sets aside the task's "nothing in Rust is removed until the new version is 
 
 ## What Marks does, and the call for it
 
-*Exists*: on `main`. *#1964*: `section`, open as a draft. *Planned*: in [plan.md](plan.md) or a filed task. *New*: nowhere yet.
+*Exists*: on `main`. *Planned*: in [plan.md](plan.md) or a filed task. *New*: nowhere yet.
 
 | Marks today | The call | State | A second use |
 |---|---|---|---|
@@ -27,7 +27,7 @@ This sets aside the task's "nothing in Rust is removed until the new version is 
 | Which are open, which cannot open and why | `place.list()` | New | none yet |
 | Goes to one, or opens it again | `place.go(id)`, and `go` on a row | New | Past conversations, for `go` on a row: a row that opens a task |
 | Stands for its pane or tab after a restart | in `place`: the layout file keeps its id | New | none yet |
-| Section: rows, folding, ↵, `j` `k` | `section` | #1964 | Skills |
+| Section: rows, folding, ↵, `j` `k` | `section` | exists (#1964) | Skills |
 | Rename, remove, reorder, letter: buttons and `x` `r` `m` ⇧J ⇧K `u` | `actions` on a row, each with a list-mode key | New | Task UI ("items in its menu"), an idea |
 | Types a name in the row | `input` on an action | New | none yet |
 | The list is right at once after a change | the open section read again when a command or action ends | New | any section with actions |

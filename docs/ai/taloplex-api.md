@@ -61,7 +61,7 @@ The file's top level has `command`, `section` and `shell.cmd` alone: it also run
 ## Sketched
 
 Not agreed and not built: shapes to start from when something needs one, in `config.ts` first. They come from asking what Marks would need
-([config-ts/marks.md](config-ts/marks.md)). `Row` is `section`'s, in #1964.
+([config-ts/marks.md](config-ts/marks.md)). `Row` is `section`'s.
 
 | Call | What for | Who else may want it |
 |---|---|---|
@@ -88,7 +88,7 @@ place.forget(id: string): Promise<void>;
 
 notice(text: string, how?: { undo?: () => unknown }): Promise<void>;   // undo runs in a run of its own: how it is found again is open
 
-// On #1964's Row:
+// On section's Row:
 go?: string;                                      // a place's id: data, as `open` is
 actions?: { title: string; key?: string; input?: string; run: (typed?: string) => unknown }[];
 ```
