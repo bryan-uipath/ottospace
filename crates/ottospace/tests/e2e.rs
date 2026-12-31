@@ -27955,7 +27955,9 @@ fn an_empty_enter_resumes_a_restored_task_and_sends_its_queue() {
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.wait_for("Resume", |o| o.controls().iter().any(|(control, _)| control == "talk:talk-start").then_some(()));
     assert!(!otto.controls().iter().any(|(control, _)| control == "talk:chat-take-over"), "no read-only line");
-    otto.user_click(at(otto.control("talk:field"), 0.5, 0.5));
+    // The list closed: it lies over the composer.
+    otto.user_key("escape");
+    otto.user_click(at(otto.control("talk:composer"), 0.5, 0.6));
     otto.user_key("enter");
     let said = otto.wait_for("the queued message sent", |_| {
         std::fs::read_to_string(fake.join("stdin")).ok().filter(|said| said.contains("made-up queued"))
