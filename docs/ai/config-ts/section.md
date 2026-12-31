@@ -50,8 +50,8 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 (`projects::due`), for any section. Each is one run of bun.
 
 - Measured: a read of `config.builtins.ts` took 61 ms at the median, 162 at most, 205 the first time (bun 1.3.10, 30 runs, the Mac at a load
-  of 85; `plan.md` has 20 ms on a quiet one). At one in 10 s that is under 1 % of one core, and none while closed.
-- The rows before stay up while it runs, and if it fails, with one line over them that says why. A first opening is empty until it
+  of 85; `plan.md` has 20 ms on a quiet one). At one in 10 s that is under 1 % of one core, and none while closed, after the first of Taloplex's own.
+- The rows before stay up while it runs, and if it fails, with one line over them that says why. A first opening of one of the user's is empty until it
   answers, the one place it is slower than Rust: 376 ms at the median against 62 (seven starts of a dev build, from the click to rows in the
   state, a Mac at a load of 35 to 75). Opened again, its rows are there at once.
 - So Taloplex's own sections are read once as it starts, before one is opened: one run of bun. The user's are not: their code runs as they open it.

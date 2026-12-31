@@ -130,6 +130,8 @@ struct Held {
     lines: Vec<Line>,
     /// The workspace's folder the lines are of.
     folder: Option<String>,
+    /// Whose code gave them: one of the user's may take the title of Taloplex's own.
+    built_in: bool,
     /// Why the last read failed: the lines are those of the one before.
     failed: Option<String>,
 }
@@ -269,25 +271,30 @@ impl Model {
     /// A click or ↵ on the row `key`: its file, in a viewer.
     pub fn own_open(&self, key: &str, axis: Axis) -> Option<Action> {
         let Some(Section::Own(id)) = self.sidebar() else { return None };
-        // Not of the workspace before, whose rows stay up while this one's are read.
-        let held = self.own_held(id).filter(|held| held.folder.as_deref() == self.workspace_folder())?;
-        let path = held.lines.iter().find(|line| line.key == key)?.open.clone()?;
+        let line = self.own_held(id)?.lines.iter().find(|line| line.key == key)?;
+        let path = line.open.clone().filter(|_| self.own_opens(id, line))?;
         Some(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false })
+    }
+
+    /// Whether a click on `line` opens a file: none of the workspace before, whose rows stay up while this one's are read.
+    pub fn own_opens(&self, id: u16, line: &Line) -> bool {
+        let ours = self.own_held(id).is_some_and(|held| held.folder.as_deref() == self.workspace_folder());
+        ours && line.open.is_some()
     }
 
     /// What a read now would be of: the open section, else one of Taloplex's own that was never read.
     fn own_of(&self) -> Option<Of> {
-        let id = match self.sidebar() {
-            Some(Section::Own(id)) => id,
-            _ => self.own_sections().iter().find(|own| own.built_in && self.own_held(own.id).is_none())?.id,
+        let own = match self.sidebar() {
+            Some(Section::Own(id)) => self.own_section(id)?,
+            _ => self.own_sections().into_iter().find(|own| own.built_in && self.own_held(own.id).is_none())?,
         };
-        let hash = match self.own_section(id)?.built_in {
+        let hash = match own.built_in {
             true => None,
             // A text that has not said yet what it registers is not asked for rows.
             false if self.config_ts_pending() => return None,
             false => self.config_ts.on.clone(),
         };
-        Some(Of { id, hash, folder: self.workspace_folder().map(String::from) })
+        Some(Of { id: own.id, hash, folder: self.workspace_folder().map(String::from) })
     }
 
     /// Whether a section is read now: the open one as it is `opened`, as its text or the workspace changes, then
@@ -296,7 +303,7 @@ impl Model {
         self.own_of().is_some_and(|of| match &self.own.asked {
             // Opened again while a read runs: anew, and what that one says is dropped. But not the first read, which it waits for.
             Some(asked) if asked.of == of => {
-                (opened && (asked.ended.is_some() || self.own_held(of.id).is_some()))
+                (opened && self.own_held(of.id).is_some())
                     || asked.ended.is_some_and(|at| now.saturating_sub(at) >= READ_EVERY_MS)
             }
             _ => true,
@@ -324,16 +331,14 @@ impl Model {
                 };
                 let empty = self.list_rows().is_empty();
                 let held = self.own.held.entry(asked.of.id).or_default();
-                let folder = asked.of.folder.clone();
+                // Rows of another workspace are not this one's old ones.
+                if held.folder != asked.of.folder {
+                    *held = Held { folder: asked.of.folder.clone(), ..Held::default() };
+                }
+                held.built_in = asked.of.hash.is_none();
                 match said {
-                    Ok(rows) => *held = Held { lines: flat(rows), folder, failed: None },
-                    Err(why) => {
-                        // Rows of another workspace are not this one's old ones.
-                        if held.folder != folder {
-                            *held = Held { folder, ..Held::default() };
-                        }
-                        held.failed = Some(truncate(&one_line(&why), TEXT));
-                    }
+                    Ok(rows) => (held.lines, held.failed) = (flat(rows), None),
+                    Err(why) => held.failed = Some(truncate(&one_line(&why), TEXT)),
                 }
                 self.own.asked = Some(Asked { ended: Some(now), ..asked });
                 // List mode follows its row (`update`); with none before, it starts past a heading.
@@ -355,7 +360,8 @@ impl Model {
             }
         }
         let live: Vec<u16> = self.own_sections().iter().map(|own| own.id).collect();
-        self.own.held.retain(|id, _| live.contains(id));
+        let whose: Vec<(u16, bool)> = self.own_sections().iter().map(|own| (own.id, own.built_in)).collect();
+        self.own.held.retain(|id, held| whose.contains(&(*id, held.built_in)));
         self.own.asked.take_if(|asked| !live.contains(&asked.of.id));
         for id in (0..self.own.titles.len() as u16).filter(|id| !live.contains(id)) {
             self.section_gone(Section::Own(id));
@@ -539,6 +545,23 @@ mod tests {
         assert!(!m.own_due(false, 60_000), "closed, it is not read again");
         open(&mut m, 0);
         assert!(m.own_lines(0).len() == 5 && m.own_due(true, 1), "there at once, then read anew");
+    }
+
+    #[test]
+    fn one_of_the_users_in_the_place_of_a_built_in_has_none_of_its_rows_nor_the_other_way_round() {
+        let mut m = Model::default();
+        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 1, 0, Ok(SKILLS));
+        on(&mut m, "a", &["Skills"]);
+        assert_eq!((m.own_lines(0).len(), m.own_read(0)), (0, (None, false)));
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 2, 0, Ok(SKILLS));
+        assert_eq!(m.own_lines(0).len(), 5);
+        open(&mut m, 0);
+        on(&mut m, "b", &[]);
+        assert!(m.own_lines(0).is_empty() && m.own_due(false, 0), "Taloplex's own again: read");
     }
 
     #[test]

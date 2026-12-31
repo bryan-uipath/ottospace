@@ -71,7 +71,7 @@ pub enum Step {
     Key { title: String, built_in: bool },
     /// The command `title` the user ran ended: why it failed.
     Called { title: String, said: Result<(), String> },
-    /// The open section is due (`Model::own_due`): its rows are read.
+    /// A section is due (`Model::own_due`): its rows are read.
     SectionRead,
     /// What the read `ask` said, `now` (ms).
     SectionRows { ask: u64, now: u64, said: Result<Vec<Row>, String> },

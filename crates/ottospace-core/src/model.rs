@@ -6791,7 +6791,7 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
     },
-    /// Run `rows` of its section `title`, which is open (`config_ts::Step::SectionRows`). No `hash`: one of
+    /// Run `rows` of its section `title` (`config_ts::Step::SectionRows`). No `hash`: one of
     /// `config.builtins.ts`.
     ConfigTsRows {
         hash: Option<String>,
