@@ -2209,7 +2209,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 | `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. P4 and lower run slower then even if they are the only ones. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed; Run slower in a task's menu slows one until you undo it (design: docs/ai/full-speed.md) |
 | `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click), what may finish it (⌃Space), its other uses in the file and what is wrong in it (F8), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
-| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md) |
+| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `desktop_act` | Experimental | off | Agents act on your apps' windows: With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window while you see it, and a frame in the task's colour round it until a minute after its last use. Only what shows uncovered (the Curtain does not count, nor Taloplex's window while it fills the display: there only once a picture from before the act is kept for you), never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `config_ts` | Experimental | off | Your own commands and sections (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands and sections, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone. Skills, a section that comes with Taloplex, needs no flag (design: docs/ai/config-ts/plan.md) |
@@ -2532,7 +2532,11 @@ lines of the file. Edit in its header, or ⌃G, shows the file's text, and Previ
 
 A queue's card lists the work packets that wait there, the next to go first. **Add work** writes one (↵ keeps it and
 starts the next, Esc ends); Next puts one before the others; × drops it. Each step is written to the factory's log in
-`~/.ottospace/factory-runs` before it shows, so the work is there after a restart. Only you change it, and an agent only what became of the packet it was sent.
+`~/.ottospace/factory-runs` before it shows, so the work is there after a restart. Only you change it; an agent says only what became of the packet it was sent, a routine only what it found.
+
+While the factory is on, what its routines find goes to their queue by itself: a run, by its schedule or your ▶ in Routines, hands over
+a list when it knows, one packet for each cause, however many tests show it. What is there already, or you dropped, is left out, as is
+what is over `open_items`. A packet says which routine found it (amber: that one reads what others wrote, `trust: external`); its hover, the evidence. The routine's card says what its last run found.
 
 **Turn on**, top left, lets the factory's agents work; asked first: it names those that run without permission prompts, and what changed since it was last on. Then ▶ on a
 packet sends it to the agent after its queue, in a new worktree of the repository; its hover says why one can't start (off,
@@ -2541,10 +2545,11 @@ it back in its queue. Done, it goes on to the next station with what its agent s
 takes it out. A packet the agent could not do is back in its queue, with why. **Turn off** starts no more; what runs goes on.
 Change the file or one of its agents, and nothing starts until you turn it on again. Reviewers and landing do not run yet.
 
-Where work waits, a station grows a floor for each item (twelve at most; its name has the count): amber waits for you, cyan is
-being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. The
-movement is only in **Play demo** for now, about a minute of made-up work: items ride the belts (white
-onward, red sent back, green landing). It never changes a file or starts anything; under Reduce Motion it is one still.
+Where work waits, a station grows a layer for each item, and has none without (twelve at most; its name has the count): amber waits for you, cyan is
+being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. A
+packet that moves rides its belt: white onward, red back to its queue, not done or stopped; it counts where it goes once it is there.
+Under Reduce Motion it is there at once. **Play demo** plays about a minute of made-up work, green landing too: it never
+changes a file or starts anything.
 
 A station is a saved agent (`agent:`), and may say more: `prompt:` what to do there, beside what the agent's own file
 says; `output:` what it must hand on, a JSON Schema; `model:` another model for it. With no agent, a `model:` and a

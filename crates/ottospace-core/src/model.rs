@@ -3863,7 +3863,7 @@ pub enum Action {
         file: String,
         log: Result<Vec<crate::factory_log::Entry>, String>,
     },
-    /// What agent `task` said of the work packet it was sent (`factory_result`), checked (`Model::packet_answer`).
+    /// What agent `task` said of the work packet it was sent, or a routine's run found (`factory_result`), checked (`Model::factory_answer`).
     FactoryResult {
         task: TaskId,
         given: crate::model::factory_run::Given,
@@ -17133,18 +17133,34 @@ impl Model {
         let id = self.file(routine.title(), 3, State::Captured);
         self.tasks.set_routine(id, &routine.name);
         self.tasks.set_folder(id, Some(dir));
-        self.tasks.set_body(id, Some(routine.instructions(by)));
+        self.routine_tell(id, routine, by);
         let (agent, effort) = self.routine_who(routine);
         self.assign(id, Assign { agent, effort, ..Assign::default() });
-        self.routines.filed.push(id);
         id
     }
 
+    /// Run `id` is asked what `routine`'s file says, and where its findings go as its factory is now.
+    fn routine_tell(&mut self, id: TaskId, routine: &crate::routines::Routine, by: &str) {
+        let (told, feeds) = self.routine_told(routine, by);
+        self.tasks.set_body(id, Some(told.clone()));
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.feeds = feeds;
+        }
+        self.routines.filed.insert(id, crate::routines::Filed { own: routine.instructions(by), body: told });
+    }
+
     /// An unstarted run started again: its agent and level as its routine says now (its file may
-    /// have changed since).
+    /// have changed since), and its factory, if no one changed what it is asked.
     fn routine_refile(&mut self, id: TaskId, routine: &crate::routines::Routine) {
         let Some(task) = self.tasks.get(id) else { return };
         let (paths, resolved, skills) = (task.paths.clone(), task.resolved.clone(), task.skills.clone());
+        let filed = self.routines.filed.get(&id).filter(|filed| task.body.as_ref() == Some(&filed.body));
+        let by = crate::routines::FILED_BY
+            .into_iter()
+            .find(|by| filed.is_some_and(|filed| filed.own == routine.instructions(by)));
+        if let Some(by) = by {
+            self.routine_tell(id, routine, by);
+        }
         let (agent, effort) = self.routine_who(routine);
         self.assign(id, Assign { agent, effort, paths, resolved, skills });
     }
@@ -17157,7 +17173,11 @@ impl Model {
         if self.routines.dir.is_none() {
             return;
         }
-        let due = self.routines.due(self.now);
+        let mut due = self.routines.due(self.now);
+        // The factories not read yet: a run would not be told where its findings go. Held, but never past its grace.
+        if self.factories.on && !self.factories.read {
+            due.retain(|(_, at, _)| self.now - at >= crate::routines::GRACE_MS - 30_000);
+        }
         for (name, at, missed) in &due {
             self.routines.fired(name, *at, *missed);
         }
@@ -17192,16 +17212,15 @@ impl Model {
     /// `task` is a run ottospace filed this session of an armed routine whose file is as armed and
     /// asks for `bypassPermissions`, still as filed: its title, body, agent, folder its own, nothing
     /// added (skills, images) and no worktree moved into.
-    fn routine_bypasses(&self, task: &Task) -> bool {
-        if !self.routines.filed.contains(&task.id) {
-            return false;
-        }
+    pub(crate) fn routine_bypasses(&self, task: &Task) -> bool {
+        let Some(filed) = self.routines.filed.get(&task.id) else { return false };
         let Some(name) = task.routine.as_deref() else { return false };
         let Some(routine) = self.routines.listed.iter().find(|r| r.name == name) else { return false };
-        let filed = crate::routines::FILED_BY.map(|by| Some(routine.instructions(by)));
+        // Its file's words, then perhaps where its findings go: a factory may be turned on or off since.
+        let own = crate::routines::FILED_BY.iter().any(|by| filed.own == routine.instructions(by));
         let armed = self.routines.armed(routine) == crate::routines::Armed::On;
         let as_filed = task.title == routine.title()
-            && filed.contains(&task.body)
+            && (own && task.body.as_ref() == Some(&filed.body))
             && (task.agent.clone(), task.effort.clone()) == self.routine_who(routine)
             && task.folder.is_some()
             && task.folder == self.routines.run_dir(routine)
