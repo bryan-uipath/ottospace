@@ -33,8 +33,8 @@ pub(crate) struct Sending {
 impl Sending {
     pub(crate) fn new(cwd: &str, attach: Attach, call: Call, (link, n): (u64, u64)) -> Result<Self, String> {
         let Attach { path, kind, summary, subject, role } = attach;
-        if matches!(kind, Kind::Html | Kind::Snippet) {
-            return Err("only tests, a screenshot or a demo goes from here".into());
+        if kind == Kind::Snippet {
+            return Err("only tests, a screenshot, a demo or an html page goes from here".into());
         }
         let name = Path::new(&path).file_name().and_then(|name| name.to_str()).unwrap_or_default().to_string();
         if let Some(why) = evidence::refusal(kind, &name, &summary, subject.as_deref(), role) {

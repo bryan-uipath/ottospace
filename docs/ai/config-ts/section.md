@@ -1,0 +1,95 @@
+# `section`: Skills, rebuilt on `config.ts`
+
+2026-12-30. Slice 9 of [plan.md](plan.md). Step 1 is built; Skills on it (steps 2 and 3) is not.
+
+Bryan: "maybe we can delegate a new task to replace our skills viewer with a custom app, primarily as an exercise to extend our API and
+pull out 'bespoke' functionality".
+
+## A tree, not an app's page
+
+| | Rows from the file, drawn by Taloplex | An app's page in the sidebar |
+|---|---|---|
+| List-mode keys, sneak labels, folding, theme | as every section has | each built again in the page |
+| At rest | nothing runs | a browser page alive |
+| Skill names and paths | `config.ts` has them, as it runs as you | apps have no `skills.list`; it needs a yes of its own |
+| Freedom to draw | the row's fields alone | all |
+
+**The tree.** Skills is a list, and "as good" is mostly keys, folding and look, which rows get for nothing. A page in the sidebar waits for
+a feature that is no list. (`open.html`, slice 10, is the page, in a pane.)
+
+## The API
+
+```ts
+section("Skills", { icon: "book", empty: "No skills yet: …", rows: async () => Row[] });
+
+type Row = {
+  title: string;
+  detail?: string;           // small, at the row's end: "can't read"
+  hover?: string;            // lines
+  icon?: "link";             // a closed set, as `section`'s own
+  tone?: "dim" | "error";
+  open?: string;             // a file, by full path: a click or ↵ opens it in the viewer
+  rows?: Row[];              // a heading over these: the first level folds, the second is a small heading; no third
+};
+
+open.file(path): Promise<void>;   // the same viewer, from a command
+```
+
+- `open` on a row is data, not a function: a click starts no bun, so it is as fast as today's.
+- `rows` runs when the section opens. At the top level `section` only registers, as `command` does.
+- Skills' first heading is the repository's name, which `skills.list` does not give. Added: `workspace.current()`,
+  `{ name, folder } | null`, `config.ts` alone at first.
+- `open.file` answers in a command alone: a read nobody pressed opens nothing. It waits for nothing: under a box, the palette or sneak
+  labels no file opens, and a notice says so.
+- `rows` may ask what a command may, and is held to 5 s, 2,000 rows and 4 MB, each text cut as a skill's is.
+
+## When it is read again
+
+On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s after the last run ended while it is open: today's rule
+(`projects::due`), for any section. Each is one run of bun.
+
+- Measured: a read of `config.builtins.ts` took 61 ms at the median, 162 at most, 205 the first time (bun 1.3.10, 30 runs, the Mac at a load
+  of 85; `plan.md` has 20 ms on a quiet one). At one in 10 s that is under 1 % of one core, and none while closed.
+- The rows before stay up while it runs, and if it fails, with one line over them that says why. A first opening is empty until it
+  answers: the one place it is slower than Rust, which must be measured in step 2.
+- Late rows (of another workspace, a file since reloaded, or a section closed since) are dropped, and asked for again.
+- An Undo of a reload keeps the open section, with its rows, until the text put back says what it registers.
+- Not chosen: running again only when an answer it asked for changed. It cannot see what `shell.cmd` read.
+
+## In the core
+
+- `Section` is a `Copy` enum that some 500 places name. One variant is added, `Own(u16)`: its title's number, the same for as long as Taloplex
+  runs, so a reload that reorders sections moves nothing. Never saved in `layout.json` (Skills is not either). A reload that drops the
+  one open closes it.
+- `Effect::ConfigTsRows { hash, title, ask }` runs it, `Step::SectionRows { ask, now, said }` answers; the core cleans, cuts and holds the rows and
+  the list's (`ListRow::Own`, by the titles down to it). Headings fold as every section's (`ListGroup::Own`), so a repository's fold is its own.
+- The user's section of a built-in's title takes its place, as a command's does.
+- The state (`config_ts.sections`) has, for each: built in or not, read, failed, and each line's kind and rect. Never a title, hover or path, nor in a bug report.
+- Only the user's opening or the timer runs it. A client may open a section, as today; a user's file runs only while it is on.
+
+## Steps
+
+1. **`section`, `open.file`, `workspace.current`**: `api.ts`, `taloplex.ts`, `host.ts`, the core, the rail and sidebar, `config check` naming sections;
+   their rows in [taloplex-api.md](../taloplex-api.md), `docs/reference.md`, the guide's line. → core tests, `prop.rs` makers, one e2e test with a
+   made-up section: opens, folds, ↵ opens the file, read again, a failure keeps the rows.
+2. **Skills in `config.builtins.ts`**, beside the Rust one, titled "Skills (config.ts)" until step 3. → `scripts/shot` of both on the same made-up
+   home, side by side; the time to first rows of each.
+3. **The Rust section goes**: `Section::Skills`, `SkillGroup`, `render_skills_section`, `skills_bar`. `ottospace-routines::skills`, `Skill` and what
+   `$skill` reads stay. → every line of "As good" below holds.
+
+## As good
+
+| `docs/reference.md` says | By |
+|---|---|
+| A heading per scope, the workspace's first, folding; a runner's name in each | nested `rows` |
+| A linked one dimmed, with its icon | `tone`, `icon` |
+| Description, where it really is, file, on hover | `hover` |
+| Click or ↵ opens `SKILL.md`; list-mode keys | `open` |
+| One that did not read | `tone: "error"`, `detail` |
+| Read on opening, on another workspace, each 10 s | above |
+
+## For Bryan, before step 3
+
+`config_ts` is experimental, off by default; Skills is there for everyone. Deleting the Rust section would take Skills from all who have
+not turned the flag on. Recommended: **built-in sections run without the flag**, which then guards only the user's own file. Else the flag
+becomes a preview, on by default. Steps 1 and 2 need neither.

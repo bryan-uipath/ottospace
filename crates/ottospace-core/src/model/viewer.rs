@@ -234,7 +234,7 @@ impl Model {
                 || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
                 || (view.is_page() && key == "a" && view.pending.after_g())
                 || (view.is_page() && (matches!(key, "]" | "[") || (matches!(key, "f" | "s" | "k") && view.bracket.is_some())))
-                || (view.diff && matches!(key, "c" | "n") && view.bracket.is_some())
+                || (view.diff && matches!(key, "c" | "n" | "d") && view.bracket.is_some())
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
                 || (view.selectable() && (key == "z" || (view.fold && matches!(key, "a" | "M" | "R"))))
@@ -852,6 +852,9 @@ impl Model {
                     return;
                 }
                 (Some(forward), "c") if view.diff => return self.change_step(id, forward, effects),
+                (Some(_), "d") if view.diff && self.by_user && self.features.on(crate::features::Feature::Language) => {
+                    return self.problem_go(1, effects);
+                }
                 // The next or previous file of the review list that opened it, or of the rail's, from the one on show.
                 (Some(forward), "f") if view.is_page() => {
                     if id == super::rail_review::RAIL {

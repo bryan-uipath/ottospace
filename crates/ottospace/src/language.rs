@@ -12,12 +12,14 @@ use ottospace_core::complete::MAX_ROWS;
 use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
 use ottospace_core::model::language::{Doing, Edit, Hover, Place, Revision, Shows, Spot, Step, Use, Want, Wanted};
+use ottospace_core::model::problems::{Fault, Level};
 use ottospace_core::settings::expand_home;
 use ottospace_core::snippet;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
 use ottospace_lsp::client::{
-    Completion, Event, additions, address, completion_item, completions, definition, highlights, hover_text,
+    Completion, Diagnostic, Event, additions, address, completion_item, completions, definition, diagnostics,
+    highlights, hover_text,
 };
 use ottospace_lsp::known::TYPESCRIPT;
 use ottospace_lsp::position::{Encoding, Position, position};
@@ -67,11 +69,12 @@ enum About {
     Item(Value),
 }
 
-/// Question `was` stays beside a new one of `want`: a word's uses take only their own's place, never the user's. An
-/// offer taken is always answered.
-fn apart(was: &Question, want: Want) -> bool {
+/// Question `was` stays beside a new one of `want`: one asked by itself takes only its own's place, a file's problems
+/// the same file's, never the user's. An offer taken is always answered.
+fn apart(was: &Question, want: Want, file: &str) -> bool {
+    let own = |want: Want| matches!(want, Want::Uses | Want::Problems).then_some(want);
     match was.about {
-        About::Word(was) => (was == Want::Uses) != (want == Want::Uses),
+        About::Word(of) => own(of) != own(want) || want == Want::Problems && was.file != file,
         About::Item(_) => true,
     }
 }
@@ -84,6 +87,15 @@ pub(crate) struct Languages {
     /// The hover's text parsed, by its question.
     blocks: Option<(u64, Vec<Block>)>,
     placed: (Sender<Step>, Receiver<Step>),
+}
+
+/// What is wrong is marked and said in one colour.
+pub(crate) fn level_colour(level: Level) -> theme::Token {
+    match level {
+        Level::Error => theme::ERROR,
+        Level::Warning => theme::WARNING,
+        Level::Hint => theme::MUTED,
+    }
 }
 
 impl Default for Languages {
@@ -205,11 +217,14 @@ impl Running {
             About::Word(Want::Definition) => ("textDocument/definition", params),
             About::Word(Want::Completion) => ("textDocument/completion", params),
             About::Word(Want::Uses) => ("textDocument/documentHighlight", params),
+            About::Word(Want::Problems) => {
+                ("textDocument/diagnostic", json!({ "textDocument": params["textDocument"] }))
+            }
             About::Item(item) => ("completionItem/resolve", item.clone()),
         };
         let Some(id) = self.server.ask(method, params) else { return Some(question) };
         if let About::Word(want) = question.about {
-            self.asked.retain(|(_, asked, ..)| apart(asked, want));
+            self.asked.retain(|(_, asked, ..)| apart(asked, want, &question.file));
         }
         let revision = self.files.get(&question.file).copied();
         self.asked.push((id, question, at, revision));
@@ -239,7 +254,7 @@ impl Workspace {
             }
             Effect::LanguageAsk { ask, want, repo, file, byte } => {
                 let (repo, file) = (repo.clone(), file.clone());
-                self.languages.held.retain(|held| apart(held, *want));
+                self.languages.held.retain(|held| apart(held, *want, &file));
                 self.languages.held.push(Question { ask: *ask, about: About::Word(*want), repo, file, byte: *byte });
             }
             Effect::LanguageAdds { ask, item, repo, file } => {
@@ -329,6 +344,25 @@ impl Workspace {
                                 let uses = result.map(|said| highlights(&said)).unwrap_or_default();
                                 Step::Used { ask, uses: uses.into_iter().map(used).collect(), utf16 }
                             }
+                            Want::Problems => {
+                                let fault = |of: Diagnostic| Fault {
+                                    from: [of.at[0].line, of.at[0].character],
+                                    to: [of.at[1].line, of.at[1].character],
+                                    level: match of.severity {
+                                        1 => Level::Error,
+                                        2 => Level::Warning,
+                                        _ => Level::Hint,
+                                    },
+                                    text: of.text,
+                                };
+                                let faults =
+                                    result.and_then(|said| diagnostics(&said).ok_or("not a whole answer".into()));
+                                Step::Faults {
+                                    ask,
+                                    faults: faults.map(|all| all.into_iter().map(fault).collect()),
+                                    utf16,
+                                }
+                            }
                             Want::Completion => {
                                 let said = result.map(|said| {
                                     let offers = offers(&said, &question.file, at, utf16);
@@ -342,6 +376,7 @@ impl Workspace {
                             }
                         });
                     }
+                    Event::Again => steps.push(Step::Again { repo: repo.clone() }),
                     Event::Broken(why) => running.broken = Some(why.text().to_string()),
                     Event::Exited { code, stderr, .. } => {
                         let last = stderr.text().trim().lines().last().unwrap_or_default().to_string();
@@ -489,6 +524,18 @@ impl Workspace {
                 div().flex().flex_col().gap_2().children(drawn.collect::<Vec<_>>())
             }
         };
+        let problems = self.model.hover_problems();
+        // With nothing more to say of the word, they are all there is.
+        let body = (problems.is_empty() || !matches!(hover.shows, Shows::Nothing)).then_some(body);
+        let problems: Vec<Div> = problems
+            .into_iter()
+            .map(|problem| {
+                let (level, colour) = (format!("{:?}", problem.level), level_colour(problem.level));
+                let level = div().flex_none().text_color(rgb(colour)).child(level);
+                div().flex().gap_2().child(level).child(div().min_w_0().child(clean(&problem.text)))
+            })
+            .collect();
+        let body = div().flex().flex_col().gap_2().children(problems).children(body);
         // The list's names hang under their word's start (9: their inset): it does not move as that is typed on.
         let inset = list.as_ref().map_or(0., |list| view.width_of(list.typed, cx) + 9.);
         let left = (caret.left() - px(inset)).max(area.left());
@@ -516,7 +563,7 @@ impl Workspace {
         Some(gpui::deferred(card).with_priority(1).into_any_element())
     }
 
-    /// A test run's: what the hover shows, the uses lit and a snippet's stops (each its row and the bytes in it), and the repositories
+    /// A test run's: what the hover shows, the uses lit, a snippet's stops and what is wrong (each its row and the bytes in it), and the repositories
     /// whose server runs.
     pub(crate) fn language_json(&self) -> Option<serde_json::Value> {
         std::env::var_os("OTTOSPACE_E2E")?;
@@ -534,14 +581,14 @@ impl Workspace {
         let mut servers: Vec<&String> = self.languages.running.keys().collect();
         servers.sort();
         let rect = shows.as_ref().and_then(|_| self.marks.borrow().get(&crate::Mark::LanguageHover).copied());
-        let lit = |id: PaneId| {
+        // The viewer's rows, each with its line in the file.
+        let rows = |id: PaneId| {
             let diff = self.model.viewer(id).is_some_and(|view| view.diff);
             let rows = self.model.viewer_buffer(id).map_or(0, |buffer| buffer.lines());
             let line = move |row: usize| if diff { self.diff_line(id, row as u32) } else { Some(row as u32) };
-            (0..rows).flat_map(move |row| {
-                self.model.language_uses(id, row, line(row)).iter().map(move |at| [row, at.start, at.end])
-            })
+            (0..rows).map(move |row| (id, row, line(row)))
         };
+        let shown = self.model.keyboard_viewer();
         let stops: Vec<[usize; 3]> = (self.model.keyboard_editor().into_iter())
             .flat_map(|id| {
                 let lines = self.model.viewer_buffer(id).map_or(0, |buffer| buffer.lines());
@@ -550,8 +597,21 @@ impl Workspace {
                 })
             })
             .collect();
-        let uses: Vec<[usize; 3]> = self.model.keyboard_viewer().into_iter().flat_map(lit).collect();
-        Some(json!({ "uses": uses, "stops": stops, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }))
+        let wrong: Vec<&str> = self.model.hover_problems().into_iter().map(|problem| problem.text.as_str()).collect();
+        let problems: Vec<serde_json::Value> = (shown.into_iter().flat_map(rows))
+            .flat_map(|(id, row, line)| {
+                let on = self.model.language_problems(id, row, line).into_iter();
+                on.map(move |(at, level)| json!([row, at.start, at.end, format!("{level:?}").to_lowercase()]))
+            })
+            .collect();
+        let uses: Vec<[usize; 3]> = (shown.into_iter().flat_map(rows))
+            .flat_map(|(id, row, line)| {
+                self.model.language_uses(id, row, line).iter().map(move |at| [row, at.start, at.end])
+            })
+            .collect();
+        Some(
+            json!({ "uses": uses, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
+        )
     }
 }
 

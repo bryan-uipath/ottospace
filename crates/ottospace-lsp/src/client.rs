@@ -22,6 +22,8 @@ pub enum Event {
     Answer { id: u64, result: Result<Value, Untrusted> },
     /// It began long work, by its own words for it ("Indexing"), or with `None` ended the last of it.
     Working(Option<Untrusted>),
+    /// What it found wrong in the files may have changed: another of them did.
+    Again,
     /// It cannot be spoken to, e.g. what it wrote is no message, or it refused our opening. It is
     /// killed; only `Exited` follows.
     Broken(Untrusted),
@@ -148,6 +150,34 @@ pub fn highlights(answer: &Value) -> Vec<[Position; 2]> {
     let ranges = answer.as_array().into_iter().flatten().take(USES);
     let ranges = ranges.filter_map(|at| Some([place(&at["range"]["start"])?, place(&at["range"]["end"])?]));
     ranges.filter(|[from, to]| from.line == to.line).collect()
+}
+
+/// What a server finds wrong in a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub at: [Position; 2],
+    /// 1: an error. 2: a warning. 3 and 4: less.
+    pub severity: u64,
+    pub text: String,
+}
+
+/// The most of a diagnostic answer that is kept, and of each one's words.
+const DIAGNOSTICS: usize = 2_000;
+const DIAGNOSTIC: usize = 2 << 10;
+
+/// What a `textDocument/diagnostic` answer finds, the errors first. None: it is no whole answer.
+pub fn diagnostics(answer: &Value) -> Option<Vec<Diagnostic>> {
+    let mut found: Vec<Diagnostic> = (answer["items"].as_array()?.iter())
+        .filter_map(|of| {
+            let mut text = of["message"].as_str()?.trim().to_string();
+            text.truncate(text.floor_char_boundary(DIAGNOSTIC));
+            let at = [place(&of["range"]["start"])?, place(&of["range"]["end"])?];
+            Some(Diagnostic { at, severity: of["severity"].as_u64().unwrap_or(1), text })
+        })
+        .collect();
+    found.sort_by_key(|of| of.severity);
+    found.truncate(DIAGNOSTICS);
+    Some(found)
 }
 
 /// What a server offers to finish a word.
@@ -290,13 +320,18 @@ impl Client {
             "capabilities": {
                 "general": { "positionEncodings": ["utf-8", "utf-16"] },
                 "window": { "workDoneProgress": true },
-                "workspace": { "workspaceFolders": true, "configuration": true },
+                "workspace": {
+                    "workspaceFolders": true,
+                    "configuration": true,
+                    "diagnostics": { "refreshSupport": true },
+                },
                 "textDocument": {
                     "synchronization": {},
                     // Without it TypeScript's answers in plain text.
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": {},
                     "documentHighlight": {},
+                    "diagnostic": {},
                     // Without it TypeScript names no range for `aria-label`, whose word is `label` to us.
                     "completion": { "completionItem": {
                         "insertReplaceSupport": true,
@@ -399,7 +434,10 @@ impl Client {
         let id = message.get("id").filter(|id| !id.is_null());
         let params = &message["params"];
         match (message["method"].as_str(), id) {
-            (Some(method), Some(id)) => Read { replies: vec![self.reply(id, method, params)], ..Read::default() },
+            (Some(method), Some(id)) => {
+                let again = (method == "workspace/diagnostic/refresh").then_some(Event::Again);
+                Read { replies: vec![self.reply(id, method, params)], events: again.into_iter().collect() }
+            }
             (Some("$/progress"), None) => Read { events: self.progress(params), ..Read::default() },
             (Some(_), None) => Read::default(),
             (None, id) => match id.and_then(Value::as_u64) {
@@ -443,9 +481,10 @@ impl Client {
                 params["items"].as_array().into_iter().flatten().map(set).cloned().collect()
             }
             "workspace/workspaceFolders" => self.folders.iter().map(|path| folder(path)).collect(),
-            "client/registerCapability" | "client/unregisterCapability" | "window/workDoneProgress/create" => {
-                Value::Null
-            }
+            "client/registerCapability"
+            | "client/unregisterCapability"
+            | "window/workDoneProgress/create"
+            | "workspace/diagnostic/refresh" => Value::Null,
             // An edit of the user's files among them: refused.
             _ => {
                 let error = json!({ "code": -32601, "message": "not supported" });
@@ -553,6 +592,25 @@ mod tests {
         assert_eq!(sent[1]["params"]["event"]["added"], json!([{ "uri": "file:///w/c", "name": "c" }]));
         assert_eq!(sent[2]["params"]["textDocument"]["text"], "ab");
         assert_eq!(sent[2]["params"]["textDocument"]["uri"], "file:///w/a%20b/1.ts");
+    }
+
+    #[test]
+    fn what_is_wrong_is_read_the_worst_first_and_again_when_it_says_so() {
+        let at =
+            |line: u64| json!({ "start": { "line": line, "character": 1 }, "end": { "line": line, "character": 2 } });
+        let items = json!([
+            { "range": at(3), "severity": 4, "message": "unused" },
+            { "range": at(1), "message": " bad " },
+            { "message": "nowhere" },
+            { "range": at(2), "severity": 2, "message": "é".repeat(DIAGNOSTIC) },
+        ]);
+        let found = diagnostics(&json!({ "kind": "full", "items": items })).unwrap();
+        let read: Vec<_> = found.iter().map(|of| (of.severity, of.at[0].line, of.text.len())).collect();
+        assert_eq!(read, [(1, 1, 3), (2, 2, DIAGNOSTIC), (4, 3, 6)]);
+        assert_eq!(diagnostics(&json!({ "kind": "unchanged", "resultId": "1" })), None);
+        let read = client().read(&json!({ "id": "r1", "method": "workspace/diagnostic/refresh" }));
+        assert_eq!((read.events, read.replies[0]["result"].clone()), (vec![Event::Again], Value::Null));
+        assert!(read.replies[0].get("error").is_none());
     }
 
     #[test]

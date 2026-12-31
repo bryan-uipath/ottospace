@@ -88,7 +88,7 @@ pub enum Kind {
     /// one; a restart brings it back empty.
     WebTools { of: PaneId },
     /// A page of ottospace's own drawn by Chromium (`web::Page`): a local file the shell checks, the
-    /// network shut. Never made from an action's kind: only `PageOpen`.
+    /// network shut. Never made from an action's kind: `PageOpen`, or a machine's page (`web::file_kind`).
     Page { page: web::Page },
     /// A conversation: a task's, or a session's no task owns, drawn as the drawer
     /// draws it. Never made from an action's kind: the shown conversation's opening makes it
@@ -839,6 +839,8 @@ pub enum Section {
     History,
     /// Paired worker machines, remote UIs and trusted networks. Only with the `workers` flag.
     Machines,
+    /// One `config.ts` or `config.builtins.ts` gave (`own_sections`), by its number.
+    Own(u16),
 }
 
 impl Section {
@@ -858,10 +860,11 @@ impl Section {
             Section::Changes => "changes",
             Section::History => "history",
             Section::Machines => "machines",
+            Section::Own(_) => "own",
         }
     }
 
-    /// Its words, as its cell's tooltip: `Skills`.
+    /// Its words, as its cell's tooltip: `Skills`. One of `config.ts` has its own: `Model::section_title`.
     pub fn label(self) -> &'static str {
         match self {
             Section::Repos => "Repos",
@@ -877,6 +880,7 @@ impl Section {
             Section::Changes => "Changes",
             Section::History => "History",
             Section::Machines => "Machines",
+            Section::Own(_) => "Your section",
         }
     }
 
@@ -890,6 +894,7 @@ impl Section {
                 | Section::Changes
                 | Section::History
                 | Section::Machines
+                | Section::Own(_)
         )
     }
 }
@@ -6786,6 +6791,13 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
     },
+    /// Run `rows` of its section `title`, which is open (`config_ts::Step::SectionRows`). No `hash`: one of
+    /// `config.builtins.ts`.
+    ConfigTsRows {
+        hash: Option<String>,
+        title: String,
+        ask: u64,
+    },
     /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
     ConfigTsKeyTaken {
         text: String,
@@ -7803,7 +7815,9 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod language;
 mod machine_room;
+pub mod own_sections;
 pub mod pane_record;
+pub mod problems;
 pub mod rail;
 pub mod rail_commits;
 pub mod rail_places;
@@ -7965,7 +7979,10 @@ pub struct Model {
     config_ts_calls: Vec<String>,
     /// What `config.builtins.ts` registered. Ask `config_ts_built_in()`.
     #[serde(skip)]
-    config_ts_built_in: Vec<config_ts::Own>,
+    config_ts_built_in: config_ts::Registered,
+    /// The sections of both, as read.
+    #[serde(skip)]
+    own: own_sections::OwnSections,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -9010,7 +9027,8 @@ impl Default for Model {
             language: language::Language::default(),
             config_ts: Default::default(),
             config_ts_calls: Vec::new(),
-            config_ts_built_in: Vec::new(),
+            config_ts_built_in: Default::default(),
+            own: Default::default(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -11735,12 +11753,12 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         let target = crate::links::target(&url, None).or_else(|| crate::links::page(&url, None));
-        let url = match target {
+        let mut kind = match target {
             Some(crate::links::Target::Web(url)) if browser => return effects.push(Effect::OpenWeb { url }),
-            Some(crate::links::Target::Web(url)) => url,
-            // As if the user typed its path in a web pane's address.
-            Some(crate::links::Target::Page(path)) if !browser => match web::address(&path) {
-                Some(url) => url,
+            Some(crate::links::Target::Web(url)) => Kind::Web { url, profile: None },
+            // As if the user typed its path in a web pane's address; a machine's page, sealed.
+            Some(crate::links::Target::Page(path)) if !browser => match web::file_kind(&path) {
+                Some(kind) => kind,
                 None => return,
             },
             _ => return,
@@ -11749,13 +11767,19 @@ impl Model {
         (self.list, self.rail_focus) = (None, None);
         // A pane already open on it is focused, not opened again: one on show first.
         // Not a closing workspace's: focusing it would cancel the user's close.
-        match self.web_pane(|of| of == url) {
+        let open = match &kind {
+            Kind::Web { url, .. } => self.web_pane(|of| of == url),
+            page => self.pane_where(|p| p.kind == *page),
+        };
+        match open {
             Some(id) => self.focus(id, effects),
             // A pane on show only: one of another tab would switch tabs.
             None => {
                 let beside = pane.filter(|pane| self.shown_panes().contains(pane));
-                let profile = self.web_profile_here();
-                self.open(Kind::Web { url, profile }, axis, beside, effects);
+                if let Kind::Web { profile, .. } = &mut kind {
+                    *profile = self.web_profile_here();
+                }
+                self.open(kind, axis, beside, effects);
             }
         }
     }
@@ -12405,6 +12429,8 @@ impl Model {
             Action::ToggleSection { section: Section::History } if !self.history.on => {}
             // Nor Machines with the `workers` flag off.
             Action::ToggleSection { section: Section::Machines } if !self.features.on(Feature::Workers) => {}
+            // Nor one `config.ts` no longer gives.
+            Action::ToggleSection { section: Section::Own(id) } if self.own_section(id).is_none() => {}
             // Nor Changes where the code view is in its place.
             Action::ToggleSection { section: Section::Changes } if self.features.on(Feature::SideRail) => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
@@ -13127,6 +13153,11 @@ impl Model {
                 Some(ListRow::ProjectGroup(group)) => self.act(Action::ProjectGroupFold { group }, effects),
                 Some(ListRow::Group(group)) => self.act(Action::GroupFold { group }, effects),
                 Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
+                Some(ListRow::Own(key)) => {
+                    if let Some(open) = self.own_open(&key, axis) {
+                        self.act(open, effects)
+                    }
+                }
                 Some(ListRow::Applet(id)) => self.act(Action::PageOpen { page: web::Page::App { id } }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
@@ -13807,6 +13838,7 @@ impl Model {
                             | Section::Changes
                             | Section::History
                             | Section::Machines
+                            | Section::Own(_)
                     )
                 ) => {}
             Action::ListUndo => self.later_undo(),
@@ -14923,6 +14955,7 @@ impl Model {
         if !self.features.on(Feature::ConfigTs) {
             self.config_ts = Default::default();
         }
+        self.own_settle();
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -16959,7 +16992,10 @@ impl Model {
             Section::Changes => !self.features.on(Feature::SideRail),
             _ => true,
         };
-        zones::SECTIONS.into_iter().filter(set).collect()
+        // Those of `config.ts` are after Skills.
+        let own = |after: Section| if after == Section::Skills { self.own_sections() } else { Vec::new() };
+        let own = |after| own(after).into_iter().map(|own| Section::Own(own.id));
+        zones::SECTIONS.into_iter().flat_map(|s| Some(s).filter(set).into_iter().chain(own(s))).collect()
     }
 
     /// Run now: the routine's run filed as a task (its name the title, its instructions the body,
@@ -19170,6 +19206,7 @@ impl Model {
                 }
                 rows
             }
+            Some(Section::Own(id)) => self.own_list_rows(id),
             Some(Section::Machines) | None => Vec::new(),
         }
     }

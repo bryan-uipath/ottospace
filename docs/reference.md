@@ -559,7 +559,7 @@ tab titled Settings; see [Settings](#settings).
 
 Turn config.ts On or Off (App, also in the Taloplex menu; the `config_ts` flag) asks, then turns on
 `~/.ottospace/config.ts` as it is now: a TypeScript file that registers commands
-(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), run by the bun in the app. It runs as you, so only your
+(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`) and sections of the left rail, run by the bun in the app. It runs as you, so only your
 key or click answers:
 
 - **Reload on save** (⌘↵): each save is run about a second later and is on if it registers without an error. A card says which commands came or
@@ -1022,8 +1022,9 @@ before/after or a diagram.
 - **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
   Taloplex's own folder. A task's agent reaches only its own task.
 - **On a machine**: a Claude Code task in a worktree of its own there attaches a file of that worktree (`tests`,
-  `screenshot` or `demo`; not `html` or `snippet` yet). It is sent here and kept as below, its status `unknown`. With
-  this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
+  `screenshot`, `demo` or `html`, at most 16 MB; no `snippet`). It is sent here and kept as below, its status
+  `unknown`. An `html` page opens sealed: its scripts run, but it reaches no network and no other file, and its links
+  open nothing, so it must be self-contained. With this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
   none: update it first.
 - **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
   shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
@@ -1586,6 +1587,11 @@ else the first pane there showing a file or page. An agent's several summaries s
 - **A word's other uses** (the same flag and server) in its file are tinted once the caret has rested on it a moment, until
   it or the text is elsewhere: this name's alone, not another's of the same letters. In a diff too, on the lines a hover reads.
   It asks only a server that already runs.
+- **What is wrong** (the same flag and server) is underlined in the file on show, once its text has rested: an error in red, a
+  warning in amber, what is unused, unreachable or deprecated in a plain grey line. Read again as another file of the repository changes, on
+  disk too. ⌘Y on one says what it is, above the word's type. F8 and ⇧F8 (vim's `]d` and `[d`; `2]d`: two on) go to the next and the
+  one before, round the file's end, and say it. The status bar counts the file's errors and warnings; a click there is F8. In a diff the lines
+  that are in the file as it is now are underlined too; F8 and the count are the file's alone. Of files on show, never the whole repository.
 - **A word finished** (the same flag and server): what may finish a word is listed as you begin it, or type a `.`, once the
   server is ready (`editor.suggest_as_you_type`: `false`, at ⌃Space alone). A list that came so offers only what begins with your first letter, leaves ↵ a line break until you
   typed part of what it would finish, says nothing with nothing to offer, and goes with vim's Esc. ⌃Space lists it anywhere
@@ -2201,11 +2207,11 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in Taloplex's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 | `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. P4 and lower run slower then even if they are the only ones. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed; Run slower in a task's menu slows one until you undo it (design: docs/ai/full-speed.md) |
-| `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click) what may finish it (⌃Space) and its other uses in the file, from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
+| `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click), what may finish it (⌃Space), its other uses in the file and what is wrong in it (F8), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
 | `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `desktop_act` | Experimental | off | Agents act on your apps' windows: With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window. Only what shows uncovered, never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
-| `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
+| `config_ts` | Experimental | off | Your own commands and sections (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands and sections, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the
@@ -2658,6 +2664,34 @@ changes only at Keep, which refuses if you changed it elsewhere meanwhile. The c
 `claude` (Sonnet), with file tools alone, in a folder that holds only the draft (`~/.ottospace/app-drafts/<id>`).
 **A draft uses the app's real data:** Undo and Discard take back its page, not what it stored. The state's
 `apps_bar.design` gives counts and yes or no alone, never your words.
+
+### A section of your own
+
+With `config_ts` on, `~/.ottospace/config.ts` can add a button to the rail's foot, under Skills, that opens a list:
+
+```ts
+import { section, shell } from "taloplex";
+
+const dir = `${process.env.HOME}/notes`;
+
+section("Notes", {
+  icon: "book",
+  empty: "No notes yet",
+  rows: async () => {
+    const files = (await shell.cmd(`cd "${dir}" && ls -t | grep '\\.md$' | head -50`, { ok: [0, 1] })).out.split("\n").filter(Boolean);
+    return [{ title: "Latest", rows: files.map((file) => ({ title: file, open: `${dir}/${file}` })) }];
+  },
+});
+```
+
+`icon` is `book`, `clock`, `folder`, `list`, `robot` or `web`. The file gives rows and Taloplex draws them: a row has a `title`, and if you like a
+`detail` at its end, a `hover`, `icon: "link"`, a `tone` (`dim` or `error`) and `open`, the full path of a file that a click or ↵ opens in the viewer (⇧: below).
+One with `rows` is a heading over them, which folds; one in a heading is a name over its rows, and no deeper. At most 8 sections, 2,000 rows.
+
+`rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
+most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why. It may ask what a command may
+(`skills.list()`, `workspace.current()`: the workspace's `{ name, folder }`, or null), but not open a file: `await open.file(path)` is a
+command's, and opens nothing while a box, the palette or the key reference is up. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
 
 ### Skills
 

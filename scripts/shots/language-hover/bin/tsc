@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # A made-up TypeScript server, for the picture and `a_word_is_explained_by_the_users_language_server`:
 # it says what `hover.json` beside it holds for the word asked about, else only its name, where one is defined and used,
-# and offers what the file declares, its fields, a `switch`'s cases as a snippet, and what the files beside it export, which an `import` line is added for.
+# finds a `string` given a number wrong, and offers what the file declares, its fields, a `switch`'s cases as a snippet, and what the files beside it export, which an `import` line is added for.
 use strict;
 use warnings;
 use JSON::PP;
@@ -51,6 +51,22 @@ while (defined(my $header = <STDIN>)) {
         $texts{$file} = $params->{textDocument}{text};
     } elsif ($method eq 'textDocument/didChange') {
         $texts{$file} = $params->{contentChanges}[0]{text};
+    } elsif ($method eq 'textDocument/diagnostic') {
+        # A `string` that is given a number, and a `const` nothing else names.
+        my ($n, @items) = (0);
+        for my $line (split /\n/, $texts{$file}, -1) {
+            my $at = sub { {start => {line => $n, character => $_[0]}, end => {line => $n, character => $_[1]}} };
+            if ($line =~ /\bconst (\w+): string = \d/) {
+                push @items, {range => $at->($-[1], $+[1]), severity => 1, code => 2322, message => "Type 'number' is not assignable to type 'string'."};
+            }
+            while ($line =~ /^\s*const (\w+)/g) {
+                my ($name, @on) = ($1, $-[1], $+[1]);
+                next if 1 < (() = $texts{$file} =~ /\b$name\b/g);
+                push @items, {range => $at->(@on), severity => 4, code => 6133, message => "'$name' is declared but its value is never read."};
+            }
+            $n++;
+        }
+        answer($id, {kind => 'full', items => \@items});
     } elsif ($method eq 'textDocument/completion') {
         my (@items, %seen);
         while ($texts{$file} =~ /\b(?:(const|function|type) (\w+)|(\w+)(?=\??: ))/g) {
