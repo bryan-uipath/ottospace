@@ -193,6 +193,13 @@ pub struct Settings {
     /// Per-runner command prefixes for account selection. Enables Try another account after a usage limit.
     #[serde(default)]
     pub account_switch: Option<std::collections::BTreeMap<String, String>>,
+    /// Per-runner shell commands that print `{"left": 72}`, the percent of usage left, for routines that pick
+    /// a model. Default: asked of the runner's CLI. Only the user can set them.
+    #[serde(default)]
+    pub usage_commands: Option<std::collections::BTreeMap<String, String>>,
+    /// Percent of usage left under which a routine's run passes a model over (`model_low`). Default: 15.
+    #[serde(default)]
+    pub model_cutoff: Option<u8>,
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
@@ -725,7 +732,11 @@ impl Settings {
         }
         let commands = settings.agent_commands.iter().flatten().map(|(runner, text)| (runner, text, " {runner}"));
         let switches = settings.account_switch.iter().flatten().map(|(runner, text)| (runner, text, ""));
-        for (runner, command, after) in commands.chain(switches) {
+        let usage = settings.usage_commands.iter().flatten().map(|(runner, text)| (runner, text, " status"));
+        if settings.model_cutoff.is_some_and(|left| left > 100) {
+            return Err("model_cutoff: percent left, 0 to 100".into());
+        }
+        for (runner, command, after) in commands.chain(switches).chain(usage) {
             if crate::runner::RunnerId::named(runner).is_none() {
                 return Err(format!("{runner:?} is not `claude` or `codex`"));
             }
@@ -835,7 +846,9 @@ impl Settings {
             });
         }
         // Its text may be private: a wrong shape is said without it.
-        for (key, example) in [("agent_commands", "ja claude"), ("account_switch", "ja")] {
+        for (key, example) in
+            [("agent_commands", "ja claude"), ("account_switch", "ja"), ("usage_commands", "ja status")]
+        {
             let commands = keys.get(key);
             if commands
                 .is_some_and(|c| !c.as_object().is_some_and(|map| map.values().all(serde_json::Value::is_string)))
@@ -1443,6 +1456,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Told to the core again on each good read.
         agent_commands: _,
         account_switch: _,
+        usage_commands: _,
+        model_cutoff: _,
         default_agent: _,
         default_effort: _,
         agent_colors: _,
@@ -1752,8 +1767,16 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
 /// command may name one, a profile at `off` is named (`workspace` lists the others), a layout holds
 /// windows' titles.
-pub const WITHHELD: [&str; 7] =
-    ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles", "workers", "window_layouts"];
+pub const WITHHELD: [&str; 8] = [
+    "calendar_ics",
+    "calendar_email",
+    "agent_commands",
+    "account_switch",
+    "usage_commands",
+    "web_profiles",
+    "workers",
+    "window_layouts",
+];
 
 /// A problem's line (`key: why`), a private key's without what it says: that may quote the value.
 fn redacted(line: &str) -> String {

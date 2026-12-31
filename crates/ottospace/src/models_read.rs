@@ -49,7 +49,11 @@ impl Workspace {
 /// `runner`'s models, as its CLI lists them, each with its effort levels. `None`: not started, or
 /// no answer in time.
 fn read(runner: RunnerId, command: Option<&str>) -> Option<Vec<ottospace_core::agents::Found>> {
-    let ask = ottospace_agents::models_ask(runner);
+    ask(ottospace_agents::models_ask(runner), command)
+}
+
+/// What `runner`'s CLI answers to `ask`, with no turn. `None`: as `read`.
+pub(crate) fn ask<T>(ask: ottospace_agents::CliAsk<T>, command: Option<&str>) -> Option<Vec<T>> {
     let mut run = if std::env::var_os("OTTOSPACE_E2E").is_some() {
         // Never the user's CLI: the stand-in, given the CLI's arguments.
         let mut stand_in = Command::new(std::env::var_os("OTTOSPACE_MODELS")?);
@@ -60,7 +64,7 @@ fn read(runner: RunnerId, command: Option<&str>) -> Option<Vec<ottospace_core::a
         let (script, argv, path) = crate::talk::shell_run(ask.argv.program, &ask.argv.args, command).ok()?;
         let (shell, flags) = crate::terminal::script_shell();
         let mut shell = Command::new(shell);
-        shell.args([flags, script, "ottospace-models"]).args(&argv).envs(path);
+        shell.args([flags, script, "ottospace-ask"]).args(&argv).envs(path);
         if std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|key| key.is_empty()) {
             shell.env_remove("ANTHROPIC_API_KEY");
         }

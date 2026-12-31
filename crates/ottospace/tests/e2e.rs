@@ -46624,6 +46624,72 @@ fn a_routine_runs_the_worker_at_its_effort_unless_it_names_its_own() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The user's `usage_commands` says 9% is left: a routine steps down to its `model_low`, one whose own
+/// cutoff is lower does not.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routine_under_its_cutoff_runs_its_low_model() {
+    let root = support::temp(&format!("ottospace-e2e-routine-pick-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let asked = root.join("asked");
+    let usage = format!("echo asked >> '{}'; echo '{{\"left\": 9}}'", asked.display());
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native",
+        "usage_commands": {"claude": usage}});
+    let home = user_folder("routine-pick", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |more: &str| {
+        let models = "model: claude/claude-opus-5-6\nmodel_low: claude/claude-haiku-5-5\n";
+        format!("---\n{models}{more}trigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up check.\n")
+    };
+    std::fs::write(dir.join("a-low.md"), file("")).unwrap();
+    std::fs::write(dir.join("b-own.md"), file("model_cutoff: 5\n")).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_SHELL", "/bin/sh"),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("routine-pick", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let steady = |control: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for(control, |o| {
+            let now = o.control_opt(control)?;
+            (last.replace(Some(now)) == Some(now)).then_some(now)
+        })
+    };
+    let started = |model: &'static str| {
+        let argv = record.join("argv");
+        move |_: &Otto| {
+            let argv = std::fs::read_to_string(&argv).ok()?;
+            let args: Vec<&str> = argv.lines().collect();
+            args.windows(2).any(|w| w == ["--model", model]).then_some(())
+        }
+    };
+    otto.wait_for("the usage read as the section opens", |_| asked.exists().then_some(()));
+    // The answer is told a moment after the command ran.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    otto.user_click(at(steady("routine-run:0"), 0.5, 0.5));
+    otto.wait_for("its low model", started("claude-haiku-5-5"));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    if otto.control_opt("routine-run:1").is_none() {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+    }
+    otto.user_click(at(steady("routine-run:1"), 0.5, 0.5));
+    otto.wait_for("its own model, over its own cutoff", started("claude-opus-5-6"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {

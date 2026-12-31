@@ -643,12 +643,26 @@ pub fn confined(
     }
 }
 
-/// How a runner's CLI is asked which models it offers: what to run, the lines written to it, and
+/// How a runner's CLI is asked one thing, with no turn: what to run, the lines written to it, and
 /// the reading of each line it writes back (`None` until the one that answers; `Some` empty: none).
-pub struct ModelsAsk {
+pub struct CliAsk<T> {
     pub argv: Argv,
     pub lines: Vec<String>,
-    pub read: fn(&str) -> Option<Vec<ottospace_core::agents::Found>>,
+    pub read: fn(&str) -> Option<Vec<T>>,
+}
+
+/// Which models it offers.
+pub type ModelsAsk = CliAsk<ottospace_core::agents::Found>;
+
+/// How full its account's windows are; none where they are not its to say (a token's account).
+pub type UsageAsk = CliAsk<ottospace_core::limits::Window>;
+
+/// `UsageAsk` for `runner`.
+pub fn usage_ask(runner: RunnerId) -> UsageAsk {
+    match runner {
+        RunnerId::Claude => claude::usage_ask(),
+        RunnerId::Codex => codex::usage_ask(),
+    }
 }
 
 /// `ModelsAsk` for `runner`.
