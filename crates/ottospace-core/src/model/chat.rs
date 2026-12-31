@@ -1582,7 +1582,9 @@ impl Model {
         // Room or not: it opening as the user presses must not turn a send into Done.
         let waits = |chat: &Chat| {
             let words = !chat.draft.text().trim().is_empty() && self.limited(&chat.subject);
-            words || (chat.lined && !self.queue_of(&chat.subject).is_empty())
+            // An ended agent's held queue too: its box says ⌘↵ sends now.
+            let held = chat.held && !chat.transcript.live && self.limited(&chat.subject);
+            words || ((chat.lined || held) && !self.queue_of(&chat.subject).is_empty())
         };
         if self.shown_draft_chat().is_some_and(|chat| chat.transcript.cards.is_empty() && !chat.deny && waits(chat)) {
             return true;
@@ -1919,6 +1921,13 @@ impl Model {
         }
         let found = self.session_of(subject).and_then(|(runner, id)| self.facts(&runner, &id).flatten());
         found.is_some_and(|found| self.in_use(found))
+    }
+
+    /// True if `chat`'s session is another program's, its composer closed until Take over: also one taken
+    /// since its file was read (nothing new in it, so not `watched` yet).
+    pub(crate) fn held_away(&self, chat: &Chat) -> bool {
+        let ours = chat.transcript.live || self.agent_runs(&chat.subject);
+        !ours && (chat.transcript.watched || self.watched_elsewhere(&chat.subject))
     }
 
     /// True if the watched session may be taken over here now: idle, and its runner can go on
@@ -2295,14 +2304,18 @@ impl Model {
                 let Some(chat) = self.shown_draft_chat_mut() else { return };
                 let text = chat.draft.text().to_string();
                 let subject = chat.subject.clone();
-                let blank = text.trim().is_empty();
+                let (blank, waits) = (text.trim().is_empty(), !self.queue_of(&subject).is_empty());
                 if matches!(action, Action::TalkSendNow) {
-                    // ⌘↵: past the line, with those in it.
-                    if !self.limited(&subject) || (blank && !self.chat(&subject).is_some_and(|chat| chat.lined)) {
+                    // ⌘↵: past the line, with those in it or held.
+                    let Some(chat) = self.chat(&subject).filter(|_| self.limited(&subject)) else { return };
+                    if blank && !(waits && (chat.lined || chat.held)) {
                         return;
                     }
                     if blank {
-                        self.unline(&subject);
+                        if let Some(chat) = self.chat_mut(&subject) {
+                            (chat.lined, chat.held) = (false, false);
+                        }
+                        self.end_snooze(&subject);
                         return self.talk_to(subject, true, effects);
                     }
                 } else if !blank && self.reply_waits(&subject) {
@@ -2313,7 +2326,17 @@ impl Model {
                 if text.trim().is_empty() && chat.transcript.preview && chat.queued.is_none() {
                     return self.talk_to(subject, true, effects);
                 }
-                if text.trim().is_empty() || chat.queued.is_some() {
+                // An empty ↵ with messages waiting: its agent goes on, then gets them; with no room, they
+                // wait in line, where they stay.
+                if blank && waits && chat.queued.is_none() && !chat.lined && chat.images.is_empty() {
+                    chat.held = false;
+                    self.end_snooze(&subject);
+                    if self.reply_waits(&subject) {
+                        return self.in_line(&subject, effects);
+                    }
+                    return self.talk_to(subject, true, effects);
+                }
+                if blank || chat.queued.is_some() {
                     return;
                 }
                 // Messages wait already, or a handover: this one behind them; they go in order once it runs.
@@ -3664,6 +3687,49 @@ pub(in crate::model) mod tests {
             fresh.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
         assert!(fresh.chat(&subject).is_some_and(|chat| chat.held), "{up:?}");
         assert_eq!(texts(&fresh, &subject), ["now"]);
+    }
+
+    /// Bug: "enter does nothing and no resume": a queue read back at a restart, its agent not
+    /// running. An empty ↵ goes on with the session, and the queue goes once it is up. While another
+    /// program has the session, the queue says so and ↵ starts nothing.
+    #[test]
+    fn an_empty_enter_resumes_an_ended_agent_and_sends_its_queue() {
+        let mut m = Model::default();
+        add(&mut m, "fix login");
+        let one = first(&m);
+        let id = one.task().unwrap_or_default();
+        started(&mut m, Action::TaskTalk { id });
+        let session = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+        let up = Action::AgentStarted { task: one.clone(), session: Some(session.into()), at: 1 };
+        m.update(up.sent_by(Origin::System));
+        events(&mut m, &one, vec![Event::TurnFinished { outcome: Outcome::Completed }]);
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        let queued = m.queued("yes".into(), Vec::new());
+        m.tasks.set_queued(id, vec![queued]);
+        let when = |m: &Model| m.chat(&one).and_then(|chat| crate::chat_page::queue(m, chat)).and_then(|q| q.when);
+        if let Some(chat) = m.chat_mut(&one) {
+            (chat.held, chat.transcript.watched) = (true, true);
+        }
+        assert_eq!(when(&m), Some("waiting for you: take over here first"));
+        assert_eq!(m.update(Action::TalkSend), []);
+        assert_eq!(texts(&m, &one), ["yes"]);
+        if let Some(chat) = m.chat_mut(&one) {
+            chat.transcript.watched = false;
+        }
+        assert_eq!(when(&m), Some("waiting for you: ↵ on an empty box sends the next"));
+        // An image pasted: the box is not empty, and the queue stays.
+        let image = crate::tasks::Pasted::new("0123456789abcdef", "png").unwrap();
+        m.chat_mut(&one).unwrap().images.push(image);
+        assert_eq!((m.update(Action::TalkSend), texts(&m, &one)), (vec![], vec!["yes".to_string()]));
+        m.chat_mut(&one).unwrap().images.clear();
+        // Not listed: where it started is read first.
+        let mut up = m.update(Action::TalkSend);
+        let read = Action::SessionRead { runner: "claude".into(), id: session.into(), found: None, past: Vec::new() };
+        up.extend(m.update(read.sent_by(Origin::System)));
+        assert!(up.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{up:?}");
+        let sent = m.update(Action::AgentStarted { task: one.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        assert!(sent.contains(&Effect::AgentSend { task: one.clone(), text: "yes".into() }), "{sent:?}");
+        assert!(texts(&m, &one).is_empty());
     }
 
     /// A row names its message by id: the turn ending between the row's draw and the click sends
