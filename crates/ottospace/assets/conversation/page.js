@@ -1533,7 +1533,7 @@
     else field.appendChild(el("span", "text" + (f.editing ? " editing" : " empty"), f.editing || f.placeholder));
     if (f.start) {
       const b = ctl(el("span", "startbtn", f.start), "talk:talk-start");
-      b.dataset.act = "start";
+      b.dataset.act = "start"; b.title = f.start_tip || "";
       if (f.start_key) b.appendChild(el("kbd", null, "⌘↵"));
       field.appendChild(b);
     }

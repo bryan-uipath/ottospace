@@ -13,10 +13,12 @@
 {"cmd":"key","keys":"g o space o n enter","as":"user"}
 {"until":"drawer.page.rows.working","is":true}
 {"cmd":"key","keys":"cmd-n","as":"user"}
-{"cmd":"key","keys":"s t o p space t h e space c r a s h space p 2 enter","as":"user"}
+{"cmd":"key","keys":"s t o p space t h e space c r a s h space p 2 cmd-alt-n enter","as":"user"}
 {"settle":500}
 {"section":"tasks"}
+{"settle":800}
 {"click":"task:2","at":[0.3,0.3]}
+{"until":"state.talk.task","is":2}
 {"until":"drawer.page.foot.draft","is":true}
 {"click":"talk:field"}
 {"settle":800}

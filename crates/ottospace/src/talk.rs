@@ -1006,9 +1006,11 @@ impl Workspace {
     /// Resume session (or Start agent) for the conversation shown, while `TalkStart` would do
     /// something: the one way to start or go on with an agent once it is not running.
     pub(crate) fn start_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let (label, tip) = start_words(self.model.talk_resumes()?);
-        let keyed = self.model.talk_lane().and_then(|of| of.task()).is_some_and(|id| self.model.key_starts(id));
-        let tip = if keyed { "Start this task's agent: its task is sent once · ⌘↵" } else { tip };
+        // In a terminal's view the conversation takes no key.
+        let native = |of: &Subject| self.model.talk_view(of) == ottospace_core::transcript::View::Native;
+        let id = self.model.talk_lane().filter(native).and_then(|of| of.task());
+        let keyed = id.is_some_and(|id| self.model.key_starts(id));
+        let (label, tip) = start_words(self.model.talk_resumes()?, keyed);
         let button = self.talk_button("talk-start", label, tip).text_color(rgb(theme::PRIMARY));
         Some(button.on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkStart, this.input, window, cx))),
@@ -1866,11 +1868,12 @@ impl Workspace {
     }
 }
 
-/// The start button's label and tip: Resume a session (`resumes`), or Start the agent.
-pub(crate) fn start_words(resumes: bool) -> (&'static str, &'static str) {
-    match resumes {
-        true => ("Resume session", "Go on with this session here: nothing is sent again"),
-        false => ("Start agent", "Start this task's agent: its task is sent once"),
+/// The start button's label and tip: Resume a session (`resumes`), or Start the agent; `keyed`: ⌘↵ does.
+pub(crate) fn start_words(resumes: bool, keyed: bool) -> (&'static str, &'static str) {
+    match (resumes, keyed) {
+        (true, _) => ("Resume session", "Go on with this session here: nothing is sent again"),
+        (false, true) => ("Start agent", "Start this task's agent: its task is sent once · ⌘↵"),
+        (false, false) => ("Start agent", "Start this task's agent: its task is sent once"),
     }
 }
 

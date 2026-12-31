@@ -13197,7 +13197,7 @@ fn a_task_filed_for_later_starts_in_the_new_worktree_its_box_chose() {
 }
 
 /// `max_running_tasks`: the user's ↵ over it files the task to wait for room, its row saying its place; it starts
-/// by itself once one ends; Start now in its menu, or ⌘↵ in its conversation, starts one over the limit.
+/// by itself once one ends, and Start now in its menu starts one over the limit.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
@@ -13214,12 +13214,12 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
         let task = task(o, id);
         (task["state"] == "running" && task["later"].is_null()).then_some(())
     };
-    for name in ["o n e", "t w o", "t h r e e", "f o u r"] {
+    for name in ["o n e", "t w o", "t h r e e"] {
         otto.user_key("cmd-n");
         otto.user_key(&format!("{name} enter"));
         otto.wait_for("one at work", |o| runs(o, 1));
     }
-    for id in [2, 3, 4] {
+    for id in [2, 3] {
         assert_eq!(task(&otto, id)["later"]["when"], "room", "{}", task(&otto, id));
     }
     let notice = otto.call(json!({"cmd": "state"}))["notice"].clone();
@@ -13235,12 +13235,6 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
     assert_eq!(otto.drawn()["row_menu"]["items"][0]["label"], "Start now");
     otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
     otto.wait_for("the third at work, over the limit", |o| runs(o, 3).and_then(|()| runs(o, 2)));
-    // ⌘↵ in the conversation of one in line starts it too: it was its Done.
-    otto.user_click(at(otto.control("task:4"), 0.3, 0.5));
-    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
-    assert_eq!(task(&otto, 4)["later"]["when"], "room");
-    otto.user_key("cmd-enter");
-    otto.wait_for("the fourth at work, not done", |o| runs(o, 4));
 }
 
 /// Where's list in the new-task box: its Existing branch tab, clicked, lists the repository's checkouts by branch,
@@ -24435,7 +24429,7 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
 }
 
 /// `max_running_tasks`: ↵ to an idle task while as many run waits under Later and is sent by itself once one ends;
-/// ⌘↵ with words sends at once, never Done.
+/// ⌘↵ with words sends at once, and starts a task never started: never Done.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_reply_over_the_most_that_run_waits_for_room_and_command_enter_does_not() {
@@ -24500,6 +24494,12 @@ fn a_reply_over_the_most_that_run_waits_for_room_and_command_enter_does_not() {
     otto.user_key("n o w cmd-enter");
     otto.wait_for("sent as one", |_| stdin().contains(r#""beta\n\nnow""#).then_some(()));
     assert!(chat(&otto, 2)["lined"] == false && !idle(&otto, 1), "the first is still at work");
+    // ⌘↵ in a task never started starts it: it was its Done.
+    otto.call(json!({"cmd": "task_new", "line": "task 3 >app"}));
+    open(&otto, 3);
+    otto.user_key("cmd-enter");
+    otto.wait_for("the third started", |o| idle(o, 3).then_some(()));
+    assert_ne!(otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][2]["state"], "done");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

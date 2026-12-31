@@ -221,18 +221,28 @@ impl Model {
 
     /// Whether ⌘↵ in task `id`'s conversation starts it: its Start says the key.
     pub fn key_starts(&self, id: TaskId) -> bool {
-        self.never_started(id) && self.call(id).next().is_none() && self.resumes(&Subject::Task(id)) == Some(false)
+        self.unbegun(id) && self.resumes(&Subject::Task(id)) == Some(false)
     }
 
-    /// Whether ⌘↵ in task `id`'s conversation is its Done: its Done says the key. Not while it is on its way
-    /// (its worktree made, its agent starting): a second press of the start.
+    /// Task `id`, no call's, never started: ⌘↵ is never its Done, though nothing here can start it.
+    fn unbegun(&self, id: TaskId) -> bool {
+        self.never_started(id) && self.tasks.host(id) == id && self.call(id).next().is_none()
+    }
+
+    /// Whether ⌘↵ in task `id`'s conversation is its Done: its Done says the key. Not while it sends what is
+    /// written or waits (`talk_sends`), nor while its agent is on its way: a second press of the start.
     pub fn key_finishes(&self, id: TaskId) -> bool {
         let subject = Subject::Task(id);
-        let comes = self.making.iter().any(|m| m.task == id) || self.starting.iter().any(|(of, _)| *of == subject);
+        let comes = self.worktree_making(id)
+            || self.starting.iter().any(|(of, _)| *of == subject)
+            || self.awaiting.contains(&subject)
+            || self.finish.resume.contains(&id)
+            || self.resume_reads.contains(&id);
+        let sends = self.talk.as_ref().is_some_and(|talk| talk.task == subject) && self.talk_sends();
         let idle = !self.call_waits(id)
             && !self.works(&subject)
             && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
-        idle && !comes && !self.key_starts(id) && self.finish(&subject).is_some_and(|buttons| buttons.done)
+        idle && !comes && !sends && !self.unbegun(id) && self.finish(&subject).is_some_and(|buttons| buttons.done)
     }
 
     /// The seal of the user's Done plays on while its task is done and put away: an Undo, or the
@@ -2002,11 +2012,11 @@ mod tests {
             repos: app(&[WORKTREE]),
         };
         m.update(made.sent_by(Origin::System));
-        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes · ⌘↵"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
         let mut switched = app(&[WORKTREE]);
         switched[0].worktrees[0].branch = Some("login-v2".into());
         m.update(Action::SetRepos { repos: switched }.sent_by(Origin::System));
-        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree login-v2: no longer as the task made it · ⌘↵"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree login-v2: no longer as the task made it"));
         assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
     }
 

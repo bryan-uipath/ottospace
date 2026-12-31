@@ -705,7 +705,7 @@ pub(super) mod tests {
         ends(&mut m, asks);
         says(&mut m, asks, "go on", false);
         // An empty box: ⌘↵ sends what waits.
-        assert!(m.talk_sends());
+        assert!(m.talk_sends() && !m.done_tip(asks).contains("⌘↵"), "Done does not say a key that sends");
         assert!(sent(&m.update(Action::TalkSendNow.sent_by(Origin::User)), asks));
         ends(&mut m, asks);
         says(&mut m, asks, "again", false);

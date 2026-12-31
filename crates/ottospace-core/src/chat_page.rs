@@ -1781,6 +1781,7 @@ pub struct Foot {
     pub comments: Vec<String>,
     /// Resume or Start, once the agent ended.
     pub start: Option<String>,
+    pub start_tip: Option<String>,
     /// ⌘↵ is Start's (`Model::key_starts`): it says so.
     pub start_key: bool,
     /// Under the last reply: a usage limit's way on.
