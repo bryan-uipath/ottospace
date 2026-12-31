@@ -49,6 +49,7 @@ use crate::keys::Store;
 use crate::load::{self, Load};
 use crate::moves::{Making, Move, Stage};
 use crate::paths;
+use crate::pictures::Pictures;
 use crate::query::Queries;
 use crate::signin;
 #[cfg(unix)]
@@ -188,6 +189,8 @@ struct Conn {
     evidence: bool,
     /// It said it answers `Query`.
     queries: bool,
+    /// The user's images, until their message.
+    pictures: Pictures,
 }
 
 /// A job the worker knows this run: running (`driver`), or ended and not yet acked.
@@ -242,6 +245,8 @@ struct Worker<'h> {
     attaches: u64,
     /// What jobs' agents asked of their mains, not answered yet.
     queries: Queries,
+    /// Images of prompts not given to their agents yet.
+    first: BTreeMap<(Key, JobId), Vec<agents::Image>>,
     /// New tasks' own worktrees being made.
     making: BTreeMap<(Key, JobId), Making>,
     /// Mains whose worktrees are read on a thread, one at a time each, and the folder one removes first.
@@ -355,6 +360,7 @@ impl<'h> Worker<'h> {
             attached: BTreeMap::new(),
             attaches: 0,
             queries: Queries::default(),
+            first: BTreeMap::new(),
             making: BTreeMap::new(),
             reading: BTreeMap::new(),
             moved: 0,
@@ -614,10 +620,18 @@ impl Worker<'_> {
                     let _ = stream.shutdown(Shutdown::Both);
                     return;
                 }
-                if let Some(old) = self
-                    .conns
-                    .insert(main, Conn { link, session, stream, limits: false, evidence: false, queries: false })
-                {
+                if let Some(old) = self.conns.insert(
+                    main,
+                    Conn {
+                        link,
+                        session,
+                        stream,
+                        limits: false,
+                        evidence: false,
+                        queries: false,
+                        pictures: Pictures::default(),
+                    },
+                ) {
                     let _ = old.stream.shutdown(Shutdown::Both);
                 }
                 self.connected(main);
@@ -754,6 +768,10 @@ impl Worker<'_> {
             ToWorker::Welcome { .. } => {}
             ToWorker::Start { job, runner, model, alias, mode, prompt, policy_rev, effort, told, work, own } => {
                 let spec = Spec { runner, model, alias, mode, prompt, policy_rev, effort, told, work, own };
+                let images = self.pictures(main, &job, 0);
+                if !images.is_empty() {
+                    self.first.insert((main, job.clone()), images);
+                }
                 self.start(main, job, spec);
             }
             ToWorker::Offer { job, alias, policy_rev, commits } => self.offered(main, job, &alias, policy_rev, commits),
@@ -775,12 +793,21 @@ impl Worker<'_> {
             }
             ToWorker::Got { job, n } => self.got(main, job, n),
             ToWorker::Resume { job } => self.resume(main, job),
+            ToWorker::Image { job, op, data, last } => {
+                if let Some(conn) = self.conns.get_mut(&main) {
+                    conn.pictures.part((job, op), &data, last);
+                }
+            }
             ToWorker::Send { job, op, text } => {
+                let images = self.pictures(main, &job, op);
+                if !images.is_empty() {
+                    self.send(main, &ToMain::Seen { job: job.clone(), op });
+                }
                 if let Some(record) = self.jobs.op(main, job.clone(), op)
                     && self.journal.append(&record).is_ok()
                 {
                     self.jobs.apply(&record);
-                    self.input(main, &job, Input::Send { text, images: Vec::new() });
+                    self.input(main, &job, Input::Send { text, images });
                 }
             }
             ToWorker::Answer(answer) => self.answer(main, answer),
@@ -860,7 +887,13 @@ impl Worker<'_> {
         }
     }
 
+    /// The images that came for `job`'s message `op` (0: its prompt).
+    fn pictures(&mut self, main: Key, job: &JobId, op: u64) -> Vec<agents::Image> {
+        self.conns.get_mut(&main).map(|conn| conn.pictures.take(&(job.clone(), op))).unwrap_or_default()
+    }
+
     fn reject(&mut self, main: Key, job: JobId, reason: Rejection) {
+        self.first.remove(&(main, job.clone()));
         self.send(main, &ToMain::Rejected { job, reason });
     }
 
@@ -1489,6 +1522,7 @@ impl Worker<'_> {
     }
 
     fn again(&mut self, main: Key, job: JobId, state: State) {
+        self.first.remove(&(main, job.clone()));
         self.send(main, &ToMain::Accepted { job: job.clone() });
         if let State::Exited { code, signal } = state {
             self.send(main, &ToMain::Exited { job, code, signal });
@@ -1600,7 +1634,8 @@ impl Worker<'_> {
                 eprintln!("job {} started in {}", job.0, j.spec.alias);
                 self.send(main, &ToMain::Accepted { job: job.clone() });
                 if !resume {
-                    let _ = driver.send(Input::Send { text: j.spec.prompt.clone(), images: Vec::new() });
+                    let images = self.first.remove(&(main, job.clone())).unwrap_or_default();
+                    let _ = driver.send(Input::Send { text: j.spec.prompt.clone(), images });
                 }
                 // A resumed job's events go on from its old numbers. Gone (acked, or a restart):
                 // from above any this job had, its start time ×1000, so the main never takes a
@@ -1626,6 +1661,7 @@ impl Worker<'_> {
     /// A job that ends before it began, and why in its conversation: signed out, say. Numbered above a
     /// resumed job's old events.
     fn not_started(&mut self, main: Key, job: JobId, resume: bool, why: &str) {
+        self.first.remove(&(main, job.clone()));
         self.send(main, &ToMain::Accepted { job: job.clone() });
         let now = home::now();
         let live = self.live.entry((main, job.clone())).or_insert_with(|| Live::new(None, now));

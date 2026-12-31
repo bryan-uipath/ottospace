@@ -2902,8 +2902,9 @@ gone on with after a change has it. Its agent can read them all, so give only wh
 
 A task on any worker takes its `@agent`'s model, effort and instructions with it, and each `$skill` that is a single
 `SKILL.md`, as words: they go to that machine and are kept there with the job. A skill with more files, one that runs a
-command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
-older Taloplex installed gets the model alone: update it first.
+command as it loads, and what is over 24 KB in all stay on this Mac, and the task's chat says which. The images you
+attach go too, to Claude Code and Codex, with the first message and later ones. A worker an older Taloplex installed
+gets the model alone, or no images: update it first.
 
 **Brief another agent.** **Brief another agent…** in a task's menu (a right click on its row, or ⋯ in its
 conversation's header, which has the same items) puts a second agent on it without ending the first, as a handover

@@ -1029,6 +1029,55 @@ fn a_codex_jobs_agent_attaches_a_file() {
     }
 }
 
+/// The user's images reach the job's agent with the prompt and the message they came before, each message once.
+#[test]
+fn a_jobs_agent_sees_the_users_images() {
+    let (w, mut conn) = World::started("images", 3_600_000, false);
+    let job = JobId("im-00001".into());
+    let image = |op, bytes: &[u8], last| ToWorker::Image { job: job.clone(), op, data: STANDARD.encode(bytes), last };
+    conn.send(&image(0, b"\x89PNG first", true));
+    conn.send(&ToWorker::Start {
+        job: job.clone(),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    });
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    for _ in 0..2 {
+        conn.send(&image(5, b"\x89PNG la", false));
+        conn.send(&image(5, b"ter", true));
+        conn.send(&ToWorker::Send { job: job.clone(), op: 5, text: "look".into() });
+        conn.until(|m| matches!(m, ToMain::Seen { op: 5, .. }), 20);
+    }
+    conn.send(&ToWorker::Send { job: job.clone(), op: 6, text: "last".into() });
+    let sent = || std::fs::read_to_string(w.dir.0.join("fake/stdin")).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !sent().contains("last") {
+        assert!(Instant::now() < deadline, "{}", sent());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let images = |text: &str| -> Vec<Vec<String>> {
+        let sent = sent();
+        let lines = sent.lines().filter(|l| l.contains(&format!(r#""text":"{text}""#)));
+        let data = |line: &str| {
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            let content = line["message"]["content"].as_array().unwrap().clone();
+            content.iter().filter_map(|c| c["source"]["data"].as_str().map(str::to_string)).collect()
+        };
+        lines.map(data).collect()
+    };
+    assert_eq!(images("hi"), [[STANDARD.encode(b"\x89PNG first")]]);
+    assert_eq!(images("look"), [[STANDARD.encode(b"\x89PNG later")]], "once, though sent twice");
+    assert_eq!(images("last"), [Vec::<String>::new()]);
+}
+
 /// The user's variables reach a task begun after them, by its environment alone: never a listing or the log.
 #[test]
 fn a_task_gets_the_variables_its_machines_user_set() {

@@ -226,7 +226,7 @@ impl Media {
     }
 }
 
-/// An image the user attached. Codex is sent its path, Claude its bytes.
+/// An image the user attached. Codex is sent its path, or its bytes if it has none (a worker's); Claude its bytes.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Image {
     pub path: PathBuf,

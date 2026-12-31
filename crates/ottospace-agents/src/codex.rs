@@ -333,7 +333,14 @@ impl Codex {
     /// A message: a new turn; while one runs, into it (`turn/steer`, for the turn it names).
     fn turn_start(&mut self, thread: &str, text: String, images: Vec<crate::Image>) -> String {
         let text = (!text.is_empty()).then(|| json!({"type": "text", "text": text, "text_elements": []}));
-        let images = images.into_iter().map(|image| json!({"type": "localImage", "path": image.path}));
+        // A worker's is in no file: its bytes, in the message.
+        let images = images.into_iter().map(|image| match image.path.as_os_str().is_empty() {
+            true => {
+                let url = format!("data:{};base64,{}", image.media.mime(), crate::claude::base64(&image.bytes));
+                json!({"type": "image", "url": url})
+            }
+            false => json!({"type": "localImage", "path": image.path}),
+        });
         let input: Vec<Value> = text.into_iter().chain(images).collect();
         match self.turn.clone() {
             Some(turn) => {
@@ -1483,6 +1490,15 @@ mod tests {
             inside("/work/app", "/work/app") && inside("/work/app", "./x") && !inside("/work/app", "/work/app-2/x")
         );
         assert!(!inside("/work/app", "src/../../etc") && !inside("/work/app", "/work/app/../x"));
+    }
+
+    #[test]
+    fn an_image_in_no_file_goes_as_its_bytes() {
+        let image = |path: &str| crate::Image { path: path.into(), media: crate::Media::Png, bytes: b"foo".to_vec() };
+        let line = codex().turn_start(UUID, String::new(), vec![image("/i.png"), image("")]);
+        let input =
+            json!([{"type": "localImage", "path": "/i.png"}, {"type": "image", "url": "data:image/png;base64,Zm9v"}]);
+        assert_eq!(sent(&line)["params"]["input"], input);
     }
 
     /// `attach`'s tools, given to a new thread and answered by request; one it has not is refused.
