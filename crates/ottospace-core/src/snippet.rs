@@ -52,7 +52,10 @@ pub fn parse(snippet: &str) -> (String, Vec<Stop>) {
                     // A choice: its first.
                     Some('|') if braced => {
                         let (choices, after) = after[1..].split_once("|}").unwrap_or((&after[1..], ""));
-                        text.push_str(choices.split(',').next().unwrap_or_default());
+                        let mut choice = choices.chars();
+                        while let Some(c) = choice.next().filter(|c| *c != ',') {
+                            text.extend(if c == '\\' { choice.next() } else { Some(c) });
+                        }
                         rest = after;
                     }
                     // `${1}`; a transform (`${1/a/b/}`) goes.
@@ -123,7 +126,7 @@ mod tests {
     fn what_is_no_place_is_text_or_goes() {
         let text = |snippet: &str| parse(snippet).0;
         assert_eq!(text(r"`\${a\}` \\ \n $ $."), r"`${a}` \ \n $ $.");
-        assert_eq!(text("${1|one,two|}$TM_FILE${NAME:x}${1/a/b/}}"), "onex}");
+        assert_eq!(text("${1|o\\,ne,two|}$TM_FILE${NAME:x}${1/a/b/}}"), "o,nex}");
         // Within another, or its number again: no stop of its own.
         assert_eq!(parse("${1:a ${2:b} $3}$1"), ("a b ".into(), vec![(1, 0..4), (LAST, 4..4)]));
         // Cut short, a number too large, or deep: no panic.

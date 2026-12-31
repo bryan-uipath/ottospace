@@ -516,11 +516,8 @@ impl Model {
             ("cmd-y", _) => Some(Step::Hover),
             ("f12", _) => Some(Step::Definition),
             // One that came by itself goes as Esc leaves Insert; hidden with nothing to offer, Esc is the editor's.
-            ("escape", Some(hover)) if hover.quiet => {
-                (vim.is_none() && (self.hover_comes(hover) || stops)).then_some(Step::Close)
-            }
-            ("escape", Some(_)) => Some(Step::Close),
-            ("escape", None) if stops && vim.is_none() => Some(Step::Close),
+            ("escape", Some(hover)) if !hover.quiet => Some(Step::Close),
+            ("escape", _) => (vim.is_none() && (stops || self.hover_comes())).then_some(Step::Close),
             ("tab", _) if stops => Some(Step::Stop { back: false }),
             ("shift-tab", _) if stops => Some(Step::Stop { back: true }),
             ("enter", Some(Hover { shows: Shows::Trust { .. }, .. })) => Some(Step::TurnOn),
@@ -528,9 +525,10 @@ impl Model {
         }
     }
 
-    /// `hover` is on show, or may yet be: not one that came by itself, hidden with nothing to offer.
-    fn hover_comes(&self, hover: &Hover) -> bool {
-        !hover.quiet || hover.shows == Shows::Waiting || self.completions().is_some()
+    /// The hover is on show, or may yet be: not one that came by itself, hidden with nothing to offer.
+    fn hover_comes(&self) -> bool {
+        let comes = |hover: &Hover| !hover.quiet || hover.shows == Shows::Waiting || self.completions().is_some();
+        self.language.hover.as_ref().is_some_and(comes)
     }
 
     pub(super) fn language_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -558,7 +556,7 @@ impl Model {
                 self.language.repos.insert(repo.clone());
             }
             Step::Close => {
-                let shows = self.language.hover.as_ref().is_some_and(|hover| self.hover_comes(hover));
+                let shows = self.hover_comes();
                 self.language.stops.take_if(|_| !shows);
                 self.hover_close();
             }
@@ -1021,18 +1019,19 @@ impl Model {
         edits: Vec<Edit>,
         effects: &mut Vec<Effect>,
     ) {
-        let (ask, now) = (hover.ask, self.revision_now(&hover.file));
-        self.adds(hover, from, text);
-        if let Some(revision) = now {
+        let ask = hover.ask;
+        if let Some(revision) = self.adds(hover, from, text) {
             self.addition_made(ask, revision, Ok(edits), effects);
         }
     }
 
-    fn adds(&mut self, hover: Hover, from: usize, text: String) {
+    /// It typed `text`, from byte `from` of the file, whose revision is now this.
+    fn adds(&mut self, hover: Hover, from: usize, text: String) -> Option<Revision> {
         let head = hover.byte();
         let Hover { pane, file, ask, .. } = hover;
-        let Some((_, version)) = self.revision_now(&file) else { return };
-        self.language.adds.push(Adds { ask, pane, file, head, version, end: from + text.len(), text });
+        let revision = self.revision_now(&file)?;
+        self.language.adds.push(Adds { ask, pane, file, head, version: revision.1, end: from + text.len(), text });
+        Some(revision)
     }
 
     /// `file` changed: the words whose additions are asked for move with it; one no longer there, undone say, adds
@@ -1129,10 +1128,11 @@ impl Model {
         }
         self.settle_spot(None, effects);
         let keyboard = self.keyboard_viewer();
-        self.settle_stops(keyboard);
         // Under the sneak labels it stays: two of them are its question's.
         let sneaks = self.mode() == Mode::Sneak;
-        let keys = |pane: PaneId| keyboard == Some(pane) || sneaks && (self.focused == Some(pane) || pane == RAIL);
+        let focused = self.focused;
+        let keys = move |pane: PaneId| keyboard == Some(pane) || sneaks && (focused == Some(pane) || pane == RAIL);
+        self.settle_stops(keys);
         let stays = |hover: &Hover| {
             let now = self.hover_at(hover.pane).filter(|_| keys(hover.pane))?;
             // Typed on, not moved within the word, nor the file read again.
@@ -2606,6 +2606,71 @@ mod tests {
         assert_eq!((m.language_key("tab"), labels(&m).len()), (Some(Step::Stop { back: false }), 0), "the list alone");
         keys(&mut m, "escape");
         assert_eq!(m.language_key("tab"), None);
+    }
+
+    #[test]
+    fn a_word_or_an_import_taken_at_a_stop_leaves_the_others() {
+        let mut m = with(&[APP]);
+        filled(&mut m, "f", "f($1, $2)", Vec::new());
+        typed(&mut m, "h");
+        offered(&mut m, 2, vec![Offer { adds: Some(7), ..offer("harbour", None) }]);
+        keys(&mut m, "tab");
+        let revision = m.revision_now(A).unwrap();
+        added(&mut m, 2, revision);
+        keys(&mut m, "tab");
+        assert_eq!(&text(&m)[..at(&m)], "import h\nf(harbour, ");
+    }
+
+    #[test]
+    fn a_snippets_import_comes_though_its_stop_is_filled_and_is_above_one_at_its_start() {
+        let mut m = with(&[APP]);
+        typing(&mut m);
+        typed(&mut m, "l");
+        let (body, stops) = crate::snippet::parse("load($1)");
+        offered(&mut m, 1, vec![Offer { text: body, stops, adds: Some(7), ..offer("l", None) }]);
+        keys(&mut m, "tab");
+        typed(&mut m, "c");
+        let revision = m.revision_now(A).unwrap();
+        added(&mut m, 1, revision);
+        assert!(text(&m).starts_with("import h\nload(c)"), "{:?}", text(&m));
+        let mut m = with(&[APP]);
+        let top = Spot { file: A.into(), line: 0, column: 0, utf16: true };
+        filled(&mut m, "l", "${1:load}()", vec![Edit { from: top.clone(), to: top, text: "import C\n".into() }]);
+        typed(&mut m, "x");
+        assert!(text(&m).starts_with("import C\nx()"), "{:?}", text(&m));
+    }
+
+    #[test]
+    fn a_file_read_again_has_no_stops() {
+        let mut m = with(&[APP]);
+        filled(&mut m, "f", "f($1, éé$2)", Vec::new());
+        let pane = m.focused.unwrap();
+        let saves = key(&mut m, "cmd-s", Origin::User);
+        let save = saves.iter().find_map(|effect| match effect {
+            Effect::SaveFile { save, .. } => Some(*save),
+            _ => None,
+        });
+        let saved = crate::caret::Saved::Written { stamp: Some([2, 0, 0]) };
+        m.update(Action::ViewerSaved { file: A.into(), save: save.unwrap(), saved }.sent_by(Origin::System));
+        assert_eq!(m.language_stops(pane, 0).len(), 3, "saved, they stay");
+        let (path, text) = (A.to_string(), std::sync::Arc::from("f(é"));
+        let read = Action::ViewerText { pane, path: path.clone(), file: path, text, stamp: Some([3, 0, 0]) };
+        m.update(read.sent_by(Origin::System));
+        assert_eq!((m.language_key("tab"), m.language_stops(pane, 0).len()), (None, 0));
+    }
+
+    #[test]
+    fn stops_stay_under_the_sneak_labels_and_never_split_a_letter() {
+        let mut m = with(&[APP]);
+        filled(&mut m, "f", "f(${1:a}\u{301}b, $2)", Vec::new());
+        typed(&mut m, "x");
+        assert!(text(&m).contains("a\u{301}b"), "{:?}", text(&m));
+        let (source, frame) = (crate::ax::Source::Own { id: "a".into() }, crate::ax::Frame::new(0., 0., 9., 9.));
+        let label = crate::ax::Target { source, frame, clip: None, key: None, beside: false };
+        m.update(Action::SneakEnter { targets: vec![label] }.sent_by(Origin::User));
+        assert_eq!(m.mode(), Mode::Sneak);
+        m.update(Action::LeaveSneak.sent_by(Origin::User));
+        assert_eq!(m.language_key("tab"), Some(Step::Stop { back: false }));
     }
 
     #[test]

@@ -203,9 +203,9 @@ pub fn completions(answer: &Value) -> Vec<Completion> {
         let types = if snippet { plain(&typed.replace(['\r', '\n', '\t'], " ")) } else { plain(&typed) };
         // Known already, e.g. the import of a method's types. After its word they would be where the user is typing.
         let sent = item["additionalTextEdits"].as_array().map_or(0, Vec::len);
-        let edits = if imports { Vec::new() } else { additions(item) };
+        let edits = additions(item);
         let before = |[_, to]: &[Position; 2]| over.is_some_and(|[from, _]| *to <= from);
-        let known = imports || edits.len() == sent && edits.iter().all(|(range, _)| before(range));
+        let known = edits.len() == sent && edits.iter().all(|(range, _)| before(range));
         if !known || !plain(&label) || !types {
             return None;
         }

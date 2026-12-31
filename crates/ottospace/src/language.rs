@@ -116,6 +116,11 @@ fn spot_of(file: &str, at: Position, utf16: bool) -> Spot {
     Spot { file: file.to_string(), line, column, utf16 }
 }
 
+fn edits_of(file: &str, edits: Vec<([Position; 2], String)>, utf16: bool) -> Vec<Edit> {
+    let place = |at| spot_of(file, at, utf16);
+    edits.into_iter().map(|([from, to], text)| Edit { from: place(from), to: place(to), text }).collect()
+}
+
 /// What a completion's answer offers in `file`, asked at `asked`.
 fn offers(answer: &serde_json::Value, file: &str, asked: Position, utf16: bool) -> Vec<Offer> {
     let offer = |c: Completion| {
@@ -123,11 +128,6 @@ fn offers(answer: &serde_json::Value, file: &str, asked: Position, utf16: bool) 
         // What a snippet types after its name, e.g. a method's `(to: string): void {`: more than a word.
         let line = text.lines().next().filter(|_| c.snippet).unwrap_or_default();
         let after = line.split_once(&c.filter).map_or("", |(_, after)| after);
-        let edit = |([from, to], text): ([Position; 2], String)| Edit {
-            from: spot_of(file, from, utf16),
-            to: spot_of(file, to, utf16),
-            text,
-        };
         Offer {
             from: c.over.map(|[from, _]| spot_of(file, from, utf16)),
             adds: c.adds,
@@ -140,7 +140,7 @@ fn offers(answer: &serde_json::Value, file: &str, asked: Position, utf16: bool) 
             filter: c.filter,
             text,
             stops,
-            edits: c.edits.into_iter().map(edit).collect(),
+            edits: edits_of(file, c.edits, utf16),
         }
     };
     completions(answer).into_iter().map(offer).collect()
@@ -313,13 +313,7 @@ impl Workspace {
                                 continue;
                             }
                             About::Item(_) => {
-                                let place = |at| spot_of(&question.file, at, utf16);
-                                let edit = |([from, to], text): ([Position; 2], String)| Edit {
-                                    from: place(from),
-                                    to: place(to),
-                                    text,
-                                };
-                                let said = result.map(|said| additions(&said).into_iter().map(edit).collect());
+                                let said = result.map(|said| edits_of(&question.file, additions(&said), utf16));
                                 steps.extend(revision.map(|revision| Step::Added { ask, revision, said }));
                                 continue;
                             }

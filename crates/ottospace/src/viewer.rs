@@ -2628,16 +2628,14 @@ impl Workspace {
                                 let mut lit = lit_row(b, c, row.clone(), goes_on, visual.as_ref());
                                 let uses = this.model.language_uses(id, at, Some(at as u32));
                                 lit.uses = uses_on(uses, from_line, row.len());
-                                let stops = this.model.language_stops(id, at).into_iter();
-                                let on = |at: std::ops::Range<usize>| {
-                                    // At the end of a row that goes on, it is the next one's.
-                                    let shows =
-                                        at.end >= from_line && at.start <= from_line + row.len() - usize::from(goes_on);
-                                    shows.then(|| {
-                                        at.start.saturating_sub(from_line)..(at.end - from_line).min(row.len())
-                                    })
+                                let stops = this.model.language_stops(id, at);
+                                lit.stops = uses_on(&stops, from_line, row.len());
+                                // An empty one at the end of a row that goes on is the next one's.
+                                let here = |at: &usize| {
+                                    (from_line..from_line + row.len() + usize::from(!goes_on)).contains(at)
                                 };
-                                lit.stops = stops.filter_map(on).collect();
+                                let empty = stops.iter().filter(|at| at.is_empty()).map(|at| at.start).filter(here);
+                                lit.stops.extend(empty.map(|at| at - from_line..at - from_line));
                                 (lit, Rc::<str>::from(line.as_str()))
                             });
                             // The other cursors on it.
@@ -3957,18 +3955,12 @@ fn lit_canvas(
                 m.remeasure.set(true);
             }
         }
-        for (from, to) in lit.uses.iter().filter_map(|at| x(at.start).zip(x(at.end))) {
+        for (from, to) in lit.uses.iter().chain(&lit.stops).filter_map(|at| x(at.start).zip(x(at.end))) {
+            // An empty stop is a bar.
+            let (to, opacity) = if from == to { (from + px(2.), 0.4) } else { (to, 0.14) };
             let used = Bounds::from_corners(point(from, row.top() + px(1.)), point(to, row.bottom() - px(1.)));
-            let colour = gpui::Hsla::from(rgb(theme::TEXT)).opacity(0.14);
+            let colour = gpui::Hsla::from(rgb(theme::TEXT)).opacity(opacity);
             window.paint_quad(gpui::fill(used, colour).corner_radii(px(2.)));
-        }
-        for (from, to) in lit.stops.iter().filter_map(|at| x(at.start).zip(x(at.end))) {
-            let stop = Bounds::from_corners(
-                point(from, row.top() + px(1.)),
-                point(to.max(from + px(2.)), row.bottom() - px(1.)),
-            );
-            let colour = gpui::Hsla::from(rgb(theme::TEXT)).opacity(if from == to { 0.4 } else { 0.2 });
-            window.paint_quad(gpui::fill(stop, colour).corner_radii(px(1.)));
         }
         // Visual mode's selection (`editor.vim`): still while the caret glides.
         if let Some(visual) = &lit.visual {

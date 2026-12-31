@@ -28,12 +28,14 @@ impl Stops {
         to.and_then(|to| self.all.iter().position(|(turn, _)| *turn == to))
     }
 
-    /// As the text changed. False: more than what is in one stop, or beside them, did.
-    fn moved(&mut self, splice: &Splice) -> bool {
+    /// As the text changed. False: more than what is in one stop, or beside them, did. `past`: what was put in right at a
+    /// byte goes before it, as an import does.
+    fn moved(&mut self, splice: &Splice, past: bool) -> bool {
         let (from, to, at) = (splice.at, splice.at + splice.removed, self.at);
         let here = &self.all[at].1;
         // Typed in the caret's: those at its very end go after it.
-        let within = here.start <= from && to <= here.end;
+        let above = past && splice.removed == 0 && from == here.start;
+        let within = here.start <= from && to <= here.end && !above;
         let more = |byte: usize| byte + splice.inserted - splice.removed;
         self.all.iter_mut().enumerate().all(|(n, (_, range))| {
             let beside = to <= range.start || range.end <= from;
@@ -63,8 +65,7 @@ impl Model {
     }
 
     pub(super) fn stop_go(&mut self, back: bool, effects: &mut Vec<Effect>) {
-        let to =
-            self.language.stops.as_ref().filter(|stops| self.stops_in(stops.pane)).and_then(|stops| stops.next(back));
+        let to = self.language.stops.as_ref().and_then(|stops| stops.next(back));
         if let Some(to) = to {
             self.stop_at(to, effects);
         }
@@ -78,7 +79,8 @@ impl Model {
         if stops.next(false).is_none() {
             self.language.stops = None;
         }
-        let now = Caret::span(start, end, None);
+        let Some(buffer) = self.doc(pane).map(|doc| &doc.buffer) else { return };
+        let now = Caret::span(buffer.snap(start), buffer.snap(end), None);
         // There already: what is typed goes on, one undo step and one `.` in vim.
         let same = |caret: &Caret| (caret.anchor, caret.head) == (now.anchor, now.head);
         if !self.viewer(pane).and_then(|view| view.caret.as_ref()).is_some_and(same) {
@@ -91,19 +93,26 @@ impl Model {
         self.language.stops.as_ref().is_some_and(|stops| stops.pane == pane)
     }
 
-    /// `file` changed: its stops move with it, or end.
-    pub(super) fn stops_moved(&mut self, file: &str, splices: &[Splice]) {
-        self.language.stops.take_if(|stops| stops.file == file && !splices.iter().all(|splice| stops.moved(splice)));
+    /// `file` changed: its stops move with it, or end. `past`: as `Stops::moved`'s.
+    pub(super) fn stops_moved(&mut self, file: &str, splices: &[Splice], past: bool) {
+        self.language
+            .stops
+            .take_if(|stops| stops.file == file && !splices.iter().all(|splice| stops.moved(splice, past)));
+    }
+
+    /// `file` was read again: they were of the text before.
+    pub(super) fn stops_reread(&mut self, file: &str) {
+        self.language.stops.take_if(|stops| stops.file == file);
     }
 
     /// After every step: they end once the caret is out of its stop, or no longer types.
-    pub(super) fn settle_stops(&mut self, keyboard: Option<PaneId>) {
+    pub(super) fn settle_stops(&mut self, keys: impl Fn(PaneId) -> bool) {
         let stays = |stops: &Stops| {
             let view = self.viewer(stops.pane).filter(|view| view.file.as_ref() == Some(&stops.file) && !view.diff)?;
             let (caret, at) = (view.caret.as_ref()?, &stops.all[stops.at].1);
             let types = self.viewer_mode(stops.pane).is_none_or(|mode| mode == Mode::Insert) && view.cursors.is_empty();
             let within = |byte: usize| at.start <= byte && byte <= at.end;
-            Some(types && keyboard == Some(stops.pane) && within(caret.head) && within(caret.anchor))
+            Some(types && keys(stops.pane) && within(caret.head) && within(caret.anchor))
         };
         if self.language.stops.as_ref().is_some_and(|stops| stays(stops) != Some(true)) {
             self.language.stops = None;
@@ -117,6 +126,7 @@ impl Model {
         let start = doc.buffer.line_start(line);
         let end = start + doc.buffer.line(line).len();
         let on = stops.all.iter().filter(|(_, at)| at.start <= end && start <= at.end);
-        on.map(|(_, at)| at.start.max(start) - start..at.end.min(end) - start).collect()
+        let cut = on.map(|(_, at)| (at.is_empty(), at.start.max(start) - start..at.end.min(end) - start));
+        cut.filter(|(empty, cut)| *empty || !cut.is_empty()).map(|(_, cut)| cut).collect()
     }
 }

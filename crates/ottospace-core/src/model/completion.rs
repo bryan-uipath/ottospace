@@ -149,7 +149,7 @@ impl Model {
             };
             // All of it typed first, then as it was typed, its case too, then what is in scope.
             let order = (offer.filter != whole, rank, !offer.filter.starts_with(whole), offer.adds.is_some());
-            let done = offer.text == whole || offer.label == typed;
+            let done = offer.text == whole || offer.label == typed || !offer.stops.is_empty() && offer.filter == whole;
             Some((order, Row { offer, index, from, matched, done }))
         });
         let mut found: Vec<_> = found.collect();
@@ -228,22 +228,27 @@ impl Model {
         let rest = buffer.line(line).get(head - buffer.line_start(line)..).unwrap_or("");
         let after = &rest[..rest.floor_char_boundary(units_in(rest, past, utf16))];
         let (to, letters) = (head + after.len(), after.graphemes(true).count());
-        let (text, stops) = match stops.is_empty() {
-            true => (text, stops),
-            false => laid(&text, &stops, &caret::newline(buffer, from), caret::indent(buffer)),
-        };
+        let (text, stops) = laid(&text, &stops, &caret::newline(buffer, from), caret::indent(buffer));
         for _ in 0..letters {
             self.vim_typed(pane, Typed::Key(EditKey::Delete { back: false, by: By::Char }));
         }
         self.vim_typed_over(pane, &(from..head), &text);
         self.change(pane, from..to, &text, Run::Alone, false, effects);
-        self.stops_begin(pane, &hover.file, from, stops);
+        // A plain word at a stop of another snippet leaves that as it is.
+        let fills = !stops.is_empty();
+        // What is typed before the first is still there once the others are filled in.
+        let name = stops.first().map(|(_, at)| at.start).filter(|at| *at > 0).unwrap_or(text.len());
+        if fills {
+            self.stops_begin(pane, &hover.file, from, stops);
+        }
         match adds {
-            Some(item) => self.addition_ask(hover, from, text, item, effects),
+            Some(item) => self.addition_ask(hover, from, text[..name].into(), item, effects),
             None if !edits.is_empty() => self.addition_known(hover, from, text, edits, effects),
             None => {}
         }
-        self.stop_first(effects);
+        if fills {
+            self.stop_first(effects);
+        }
     }
 
     /// Esc: the list, or its question, goes. One that came after a `.` stays away as the word there is typed.
