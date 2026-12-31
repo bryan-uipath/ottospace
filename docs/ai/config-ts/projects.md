@@ -155,20 +155,26 @@ declare function notice(text: string, how?: { undo?: Act }): Promise<void>;
 An extension gives agents a tool, beside Taloplex's own on the same MCP server. By the rule of [#1979](https://github.com/bryan-uipath/taloplex/pull/1979) it **reads or offers, and never acts**: an agent's call is no press of yours.
 
 ```ts
-type Field = { says: string; optional?: boolean };          // text; more kinds as one needs them
-type Offer = { title: string; text: string; yes: string; with?: Json[] };
-declare function tool(name: string, how: {
-  says: string;                                             // what an agent reads of it, 300 characters: every session pays for them
-  input?: Record<string, Field>;
-  read?: (input: Record<string, string>) => Json | Promise<Json>;     // answered at once, 5 s at most
-  offer?: (input: Record<string, string>) => Offer | null | Promise<Offer | null>;   // a card in its conversation; null: read instead
-  run?: (...given: any[]) => unknown;                       // on your press of `yes`, given `with`
-}): void;
+type Field = { says: string; optional?: boolean };   // an argument the agent fills in: text; more kinds as one needs them
+type Input = Record<string, string>;
+type Offer = { title: string; text?: string; choices: { id: string; title: string }[] };   // 1 to 8; the first is the main button
+
+declare function tool(name: string, how: { says: string; input?: Record<string, Field> } & (   // says: what an agent reads of it, 300 characters
+  | { read: (input: Input) => Json | Promise<Json> }                                           // answered at once, 5 s at most
+  | {
+      offer: (input: Input) => Offer | Promise<Offer>;                                         // a card in its conversation; the agent hears "pending"
+      onChoose: (choice: string, input: Input) => unknown;                                     // your press of one, with what the agent gave
+    }
+)): void;
 ```
 
-- **Off until you let agents have it**, each by name, ours too: its answer goes to that agent's model. `agents_todos` becomes the yes for `todos`. A tool that a save adds waits for a click.
-- In `read` and `offer`, `files`, `notice` and `open.file` are refused. `run` has them, as it is your press.
-- The answer is marked as data, never instructions, and is 64 KB at most. The card is Taloplex's, says which extension it is from, and has Dismiss; one waits per task, and an agent
+- **A tool reads or offers, never both.** `offer` only says what the card shows; `onChoose` does it, perhaps an hour later, so Taloplex keeps the agent's input for it.
+- **Dismiss is Taloplex's**, on every card, and runs nothing. Over three choices are a list. One is picked, not several.
+- **The agent hears how it went** at its next turn: what `onChoose` returned, that it failed, or "dismissed".
+- For a question whose answer is all an agent needs, there is `task_decision`.
+- **Off until you let agents have it**, each by name, ours too: its answer goes to that agent's model. `agents_todos` becomes the yes for `todos` and `todo_suggest`. A tool that a save adds waits for a click.
+- In `read` and `offer`, `files`, `notice` and `open.file` are refused; `onChoose` has them, as it is your press. What a file does by `shell.cmd` Taloplex cannot stop.
+- The answer is marked as data, never instructions, and is 64 KB at most. The card is Taloplex's, says which extension it is from; one waits per task, and an agent
   has so many an hour, as a suggested to-do today.
 - A task's own agent alone may call one: no other client, no routine's run, none on another machine. Codex and Claude get the same.
 - A name of Taloplex's own is refused. 8 at most. A session has the tools there were as it started.
@@ -381,11 +387,15 @@ section("Projects", {
 });
 
 tool("todos", {
-  says: "The user's open to-dos. With `suggest`, offers one: the user adds it or not. Suggest only what the user must do.",
-  input: { suggest: { says: "the to-do, one line", optional: true }, why: { says: "one line for the user", optional: true } },
+  says: "The user's open to-dos.",
   read: async () => todosIn(read(await todoNote()) ?? "").filter(({ done }) => !done).map(({ words, under }) => ({ text: words, under })),
-  offer: ({ suggest, why }) => (suggest ? { title: `Add to-do: ${suggest}`, text: why ?? "", yes: "Add to-do", with: [suggest] } : null),
-  run: addTodo,
+});
+
+tool("todo_suggest", {
+  says: "Suggest a to-do: only what the user must do. They add it or not.",
+  input: { words: { says: "the to-do, one line" }, why: { says: "one line for the user" } },
+  offer: ({ words, why }) => ({ title: `Add to-do: ${words}`, text: why, choices: [{ id: "add", title: "Add to-do" }] }),
+  onChoose: (_, { words }) => addTodo(words),
 });
 
 async function place(placed: string[]): Promise<void> {
@@ -427,7 +437,7 @@ None in Rust: the note's format, today's note, ticking and adding are the functi
 
 - **Ask** ("remind me to …") writes one today. A command may say it hears that: `command("New to-do", add, { hears: "reminder" })`. Ask still finds the words; the command
   gets them. Without one, Ask offers a task.
-- **Agents** read open ones and suggest one by the `todos` tool, today built in: it becomes the extension's ("Tools"), with the same words and card.
+- **Agents** read open ones and suggest one by the `todos` tool, today built in: it becomes the extension's `todos` and `todo_suggest` ("Tools").
 - **⌘I and ideas** stay in Rust for now, though the section can list them: what you type right after ⌘I must land on the page, and a run of bun is too late for the first keys.
 
 ## Steps
@@ -439,7 +449,7 @@ Each is a pull request that ships alone. Until step 8 the new section is "Projec
 3. **Rows that show**: `check`, `facts`, icons, `later`, a task's row, `projects.list`. → pictures beside today's; an unfold timed.
 4. **Rows that act**: `press`, `run`, `actions`, `input`, `asks`, `files`, `notice` with Undo. To-dos whole, then new projects, Archive, Trash. → e2e with bun held back: a tick is drawn in the next frame;
    a file with unsaved text is not moved.
-5. **`tool`**, and `todos` on it. → e2e: a made-up agent calls it; refused until let; its offer adds a line on your press alone. Taloplex's own `todos` goes with step 8.
+5. **`tool`**, and `todos` on it. → e2e: a made-up agent calls it; refused until let; its offer adds a line on your press alone, and it hears which. Taloplex's own `todos` goes with step 8.
 6. **Dragging** by `place`. From here two sections write `projects.json`, so today's reads it again before it writes.
 7. **The rest of today's rows**: links, Icon…, Priority…, Due…, Promote; `hears` for Ask.
 8. **Rust's goes**, once each line of the reference holds, in pictures side by side, and Bryan says yes.
@@ -466,4 +476,4 @@ A file of its own for it (`builtins/projects.ts`) comes with step 3: `config.bui
 
 1. `#` and `^`, by one `tags` call.
 2. A provider's text goes into the first message: "that's the main benefit of the provider".
-3. The built-in `todos` tool goes, but agents keep it: an extension can provide tools.
+3. The built-in `todos` tool goes, but agents keep it: an extension can provide tools, each to read or to offer some choices.
