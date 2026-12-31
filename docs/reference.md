@@ -2509,7 +2509,7 @@ starts the next, Esc ends); Next puts one before the others; × drops it. Each s
 
 While the factory is on, what its routines find goes to their queue by itself: a run, by its schedule or your ▶ in Routines, hands over
 a list when it knows, one packet for each cause, however many tests show it. What is there already, or you dropped, is left out, as is
-what is over `open_items`. A packet says which routine found it; its hover, the evidence. The routine's card says what its last run found.
+what is over `open_items`. A packet says which routine found it (amber: that one reads what others wrote, `trust: external`); its hover, the evidence. The routine's card says what its last run found.
 
 **Turn on**, top left, lets the factory's agents work; asked first: it names those that run without permission prompts, and what changed since it was last on. Then ▶ on a
 packet sends it to the agent after its queue, in a new worktree of the repository; its hover says why one can't start (off,

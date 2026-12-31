@@ -929,11 +929,20 @@ impl Workspace {
         let rows = log.queued(factory, &station.id).into_iter().map(|packet| {
             let (n, on) = (packet.id, !packet.urgent);
             let title = self.packet_title(id, factory, packet, cx);
-            // Whose words these are, before it is sent.
-            let from = packet
-                .found
-                .as_ref()
-                .map(|found| div().flex_none().text_color(rgb(theme::MUTED)).child(found.from.clone()));
+            // Whose words these are, before it is sent. Amber: they may be an outsider's.
+            let from = packet.found.as_ref().map(|found| {
+                let (color, said) = match found.external {
+                    true => (theme::WARNING, "It read what others wrote: read this before you send it\n\n"),
+                    false => (theme::MUTED, ""),
+                };
+                let tip = gpui::SharedString::from(format!("{said}{}", found.about));
+                div()
+                    .id(ElementId::Name(format!("factory-from:{id}:{n}").into()))
+                    .flex_none()
+                    .text_color(rgb(color))
+                    .child(found.from.clone())
+                    .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone()))))
+            });
             let urgent = ui::Face::Label(if packet.urgent { "Urgent" } else { "Next" }.into());
             let tip = if packet.urgent { "Back in its turn" } else { "Before the others" };
             let urgent = act(format!("factory-urgent:{id}:{n}"), urgent, tip, Step::Urgent { packet: n, on }, cx);

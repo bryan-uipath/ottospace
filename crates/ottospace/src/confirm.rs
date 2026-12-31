@@ -225,7 +225,8 @@ impl Workspace {
             let factory = self.model.factories.listed.iter().find(|factory| factory.file == *file);
             let unasked = |station: &&Station| station.agent().is_some_and(|agent| agent.unasked);
             let unasked = factory.into_iter().flat_map(|factory| factory.stations.iter().filter(unasked));
-            let unasked: Vec<&str> = unasked.map(|station| station.id.as_str()).collect();
+            let mut unasked: Vec<&str> = unasked.map(|station| station.id.as_str()).collect();
+            unasked.extend(factory.into_iter().flat_map(|factory| self.model.factory_routines_unasked(factory)));
             let changed = factory.and_then(|factory| self.model.factory_changed(factory));
             let warn = |said: String| div().text_color(rgb(theme::WARNING)).child(said);
             let body = muted()

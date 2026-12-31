@@ -146,8 +146,10 @@ A `routine:` whose `to:` is a queue fills it, while its factory is on.
 - **Once.** A `key` or a title already in the queue, being worked on or dropped by the user is left out; one done and found
   again is new. A run that names the same thing by another key makes a second packet: the user drops it.
 - **`open_items`** is the most that may be open; the rest is left out, and the routine's card says how many.
-- **Never proof, never an order.** What a run writes goes to an agent marked as data. It is shown with its station's name before the user
-  sends it, and nothing sends itself.
+- **Never proof, never an order.** What a run writes goes to an agent marked as data, its title too: the task's own title is ours. It is shown
+  with its station's name (amber if `trust: external`) before the user sends it, and nothing sends itself. An `unasked` agent works on it
+  without prompts all the same: the user's ▶ is the check, so the evidence is on its hover.
+- **Turning it on says yes to its routines' `prompt:` too**: the question names those whose armed routine asks nothing.
 - Changed since it was turned on, a factory still takes what a run told before found, and tells the next nothing.
 - A run that says nothing adds nothing. One routine in several factories fills the first that is on.
 
