@@ -1,7 +1,7 @@
 name: macOS
 
 # macOS' tests: what Linux cannot build or run. Called by ci.yml on pushes to main (main's set of
-# e2e tests), by nightly.yml (every one) and by e2e.yml on a labelled pull request (those its diff
+# e2e tests, and those its changes can affect), by nightly.yml (every one) and by e2e.yml on a labelled pull request (those its diff
 # selects). One build a runner:
 # clippy, unit tests, e2e, then the app-window suite. Each
 # suite is its own step that does not stop the next; the last step fails the job if any failed,
@@ -16,7 +16,6 @@ on:
       base:
         description: "`main`: the commit since which changes pick more tests; empty: main's set alone"
         type: string
-        default: ''
       apps:
         description: Also run cargo e2e-apps
         type: boolean
@@ -111,10 +110,6 @@ jobs:
         run: |
           set -o pipefail
           cargo test -p ottospace-worker-core -p ottospace-worker --locked 2>&1 | tee "$RUNNER_TEMP/logs/worker.log"
-      # `cargo e2e` under nextest (`.config/nextest.toml`): each test in its own process, one at a
-      # time, up to three tries. One that passes on a retry is flaky: the summary says so. On a
-      # push to main, main's set; on a pull request, the tests scripts/e2e-for selects from the diff: all
-      # of them if it reaches all.
       # Past runs' results, from ci.yml's `history` job. Without them: every test at its mean, none that failed lately.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ inputs.e2e == 'main' }}
@@ -122,6 +117,10 @@ jobs:
         with:
           name: e2e-history
           path: ${{ runner.temp }}/history
+      # `cargo e2e` under nextest (`.config/nextest.toml`): each test in its own process, one at a
+      # time, up to three tries. One that passes on a retry is flaky: the summary says so. On a
+      # push to main, main's set and what changed; on a pull request, the tests scripts/e2e-for selects from the diff: all
+      # of them if it reaches all.
       - name: E2E
         id: e2e
         continue-on-error: true
@@ -135,8 +134,7 @@ jobs:
         run: |
           set -o pipefail
           if [ "$TESTS" = main ]; then
-            mkdir -p "$RUNNER_TEMP/history"
-            scripts/e2e-for --main ${BASE:+"$BASE"} --history "$RUNNER_TEMP/history" --run
+            scripts/e2e-for --main "$BASE" --history "$RUNNER_TEMP/history" --run
           elif [ "$TESTS" = diff ]; then
             # The full suite itself when the diff reaches every test (a dependency, the harness, a
             # path its table does not know).

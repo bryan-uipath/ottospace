@@ -529,10 +529,11 @@ def main_set(table, opts):
     core, affected, where = sorted(wanted & set(names)), {}, "no diff"
     if opts.base:
         try:
-            paths = [p for p in git("diff", "-z", "--name-only", opts.base).split("\0") if p]
-            picked, unknown, everything = select(paths, git("diff", "-U0", opts.base, "--", E2E), source, table)
+            since = git("merge-base", opts.base, "HEAD").strip()
+            paths = [p for p in git("diff", "-z", "--name-only", since).split("\0") if p]
+            picked, unknown, everything = select(paths, git("diff", "-U0", since, "--", E2E), source, table)
             affected = {n: why for n, why in picked.items() if n not in wanted}
-            where = f"{opts.base[:9]}, {len(paths)} changed paths"
+            where = f"{since[:9]}, {len(paths)} changed paths"
             for path in unknown + everything:
                 print(f"e2e-for: {path} may reach every test: the nightly run has the rest")
         except subprocess.CalledProcessError as err:
@@ -550,8 +551,9 @@ def main_set(table, opts):
     reach = collections.Counter(why.split(" (")[0] for whys in affected.values() for why in whys)
     near = {n: sum(1 / reach[why.split(" (")[0]] for why in whys) for n, whys in affected.items()}
     order = sorted(affected, key=lambda n: ("changed in e2e.rs" not in affected[n], -near[n], n))
-    spent, ran, left = sum(times.get(n, MEAN) for n in core), [], []
-    for name in recent + order:
+    # What failed lately runs whatever the time: left out, main would read as green again.
+    spent, ran, left = sum(times.get(n, MEAN) for n in core + recent), [*recent], []
+    for name in order:
         fits = spent + times.get(name, MEAN) <= MAIN_MOST
         spent += times.get(name, MEAN) if fits else 0
         (ran if fits else left).append(name)
@@ -560,8 +562,7 @@ def main_set(table, opts):
         print(f"  {name}" + (f"\n      {why}" if why else ""))
     for name in left:
         print(f"  left to the nightly run: {name}")
-    again = len([n for n in ran if n in recent])
-    what = f"main's set ({len(core)} tests), {again} of {len(recent)} that failed lately and {len(ran) - again} of {len(order)} affected"
+    what = f"main's set ({len(core)} tests), {len(recent)} that failed lately and {len(ran) - len(recent)} of {len(order)} affected"
     print(f"e2e-for: {what}, of {len(names)}; about {spent / 60:.0f} min")
     code = run_and_sum(core + ran, what, source, where, None, opts) if opts.run else 0
     return code or (1 if gone else 0)
