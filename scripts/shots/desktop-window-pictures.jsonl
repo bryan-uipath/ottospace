@@ -1,6 +1,6 @@
 {"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"desktop_apps,desktop_act"}}
-# What a task read in a desktop window, pictured on its row for the user (`picture_use`). A test run pictures no
-# real window: a made-up one is blank, so its press after it, the same, adds none.
+# What a task read in a desktop window, on its row for the user: the audit's picture (`show_use`), blank for a made-up
+# window. `act_fixture` tells of a press and does none: no picture.
 {"cmd":"displays_set","displays":[{"uid":"a","frame":[0,0,1600,1000],"scale":2}],"main":"a"}
 {"cmd":"task_new","line":"check the release notes"}
 {"section":"tasks"}

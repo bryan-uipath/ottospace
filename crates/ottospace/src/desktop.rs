@@ -11,7 +11,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
-use ottospace_core::agent_mode::{self, AppUse};
+use ottospace_core::agent_mode::{self, AppUse, ReadOf};
 use ottospace_core::ax::{Frame, Node, Pick, Tree};
 use ottospace_core::block::{self, Listed};
 use ottospace_core::model::STALE_PASS;
@@ -415,7 +415,7 @@ impl Workspace {
                 picture.ok()
             });
             if let Ok(Some(png)) = shown {
-                show_use(&this, cx, (task, agent_mode::NO_PANE, at), id, png).await;
+                show_use(&this, cx, (task, agent_mode::NO_PANE, at), ReadOf::Window(id), png).await;
             }
         })
         .detach();
@@ -552,7 +552,7 @@ impl Workspace {
             });
             // What it left there, for the user: the agent does not wait for it.
             if let (Some(at), Some(png)) = (used, after) {
-                show_use(&this, cx, (task, agent_mode::NO_PANE, at), id, png).await;
+                show_use(&this, cx, (task, agent_mode::NO_PANE, at), ReadOf::Window(id), png).await;
             }
         })
         .detach();

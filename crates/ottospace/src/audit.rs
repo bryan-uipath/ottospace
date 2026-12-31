@@ -51,8 +51,8 @@ fn add(dir: &Path, mut step: Step, before: Option<Shot>, picture: Option<Shot>) 
     Ok(step)
 }
 
-/// How long an act's window has to show what came of it before its picture after.
-const SETTLES: std::time::Duration = std::time::Duration::from_millis(400);
+/// How long an act's window, in a pane or none, has to show what came of it before its picture after.
+pub(crate) const SETTLES: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// Why an act the user cannot see (`Model::looks_behind`) is not done: `why` there is no picture for them.
 fn unseen_refusal(why: &str) -> String {

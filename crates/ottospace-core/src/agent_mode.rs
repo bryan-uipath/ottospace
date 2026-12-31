@@ -582,7 +582,7 @@ pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame, first: u64
 }
 
 /// Where a `ref` came from: a pane's `app_read`, or a desktop window's `window_read`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReadOf {
     Pane(PaneId),
     Window(u32),

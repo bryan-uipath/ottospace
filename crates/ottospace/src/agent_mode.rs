@@ -30,8 +30,6 @@ const WIDTH: f32 = 250.;
 const ITEM: f32 = 30.;
 /// The longest side of a look's picture, in pixels.
 const LOOK_MOST: usize = 1600;
-/// How long an app has to answer an act before it is pictured.
-const ANSWERS: std::time::Duration = std::time::Duration::from_millis(400);
 /// What a task does on its web page, at See and act (`web_click`, `web_type`, …).
 pub(crate) enum WebAct {
     /// A click in the middle of a node of the page's tree, by its `ref`.
@@ -204,7 +202,7 @@ pub(crate) struct Looks {
     /// When an app was last used: no two rows share a time (`used_at`), so a picture finds its own.
     used: u64,
     /// The last picture shown of each window to each task's user, hashed.
-    pictured: HashMap<(u32, TaskId), (u64, Pasted)>,
+    pictured: HashMap<(ReadOf, TaskId), (u64, Pasted)>,
 }
 
 /// What a look's folder is of: a pane, or a desktop window in none, of `app`.
@@ -243,9 +241,10 @@ impl Default for Looks {
 }
 
 impl Looks {
-    /// Now, or just after the last use: a row's time, its own.
+    /// Now, or just after the last use: a row's time, its own. The clock set back: now, which nobody waits out.
     pub(crate) fn used_at(&mut self) -> u64 {
-        self.used = now_ms().max(self.used + 1);
+        let now = now_ms();
+        self.used = if self.used > now + 1_000 { now } else { now.max(self.used + 1) };
         self.used
     }
 
@@ -1650,8 +1649,9 @@ impl Workspace {
             let _ = reply.send(answer);
             // After the reply: the agent does not wait for the user's copy.
             let Some(at) = at else { return };
-            let of = this.read_with(cx, |this, _| this.hosted.get(&pane).map(|hosted| hosted.window_id)).ok().flatten();
-            show_look(&this, cx, (task, pane, at), of, png).await;
+            let hosted = this.read_with(cx, |this, _| this.hosted.get(&pane).map(|hosted| hosted.window_id));
+            let of = hosted.ok().flatten().map_or(ReadOf::Pane(pane), ReadOf::Window);
+            show_look(&this, cx, (task, pane, at), (of, true), png).await;
         })
         .detach();
     }
@@ -1732,7 +1732,7 @@ impl Workspace {
                 answer.ok().map(|png| (at, png))
             });
             if let Ok(Some((at, png))) = shown {
-                show_look(&this, cx, (task, agent_mode::NO_PANE, at), Some(id), png).await;
+                show_look(&this, cx, (task, agent_mode::NO_PANE, at), (ReadOf::Window(id), true), png).await;
             }
         })
         .detach();
@@ -1749,12 +1749,12 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if self.model.chat(&ottospace_core::talk::Subject::Task(task)).is_none() {
+        if !self.pictures_for(task) {
             return;
         }
         cx.spawn_in(window, async move |this, cx| {
             if acted {
-                cx.background_executor().timer(ANSWERS).await;
+                cx.background_executor().timer(crate::audit::SETTLES).await;
             }
             let frame = this.read_with(cx, |this, _| this.use_frame(pane, id)).ok().flatten();
             let Some(frame) = frame else { return };
@@ -1762,17 +1762,42 @@ impl Workspace {
             let Some(png) = cx.background_executor().spawn(make).await else { return };
             // Its app turned off, or the user in it, while it was pictured: none.
             if this.read_with(cx, |this, _| this.use_frame(pane, id).is_some()).unwrap_or(false) {
-                show_use(&this, cx, (task, pane, at), id, png).await;
+                show_use(&this, cx, (task, pane, at), ReadOf::Window(id), png).await;
             }
         })
         .detach();
+    }
+
+    /// Whether `task`'s uses are pictured: it has a conversation to show them, and pictures are kept.
+    fn pictures_for(&self, task: TaskId) -> bool {
+        let chat = self.model.chat(&ottospace_core::talk::Subject::Task(task));
+        chat.is_some() && crate::config::live().capture.keep_images
+    }
+
+    /// Whether a picture of a use of `of`, in `pane` or none, may still be shown: its app at See or more.
+    fn use_stays(&self, pane: PaneId, of: ReadOf) -> bool {
+        match of {
+            ReadOf::Window(id) if pane == agent_mode::NO_PANE => {
+                let window = self.model.desktop().windows().iter().find(|w| w.id == id);
+                window.is_some_and(|w| self.model.window_picture_stays(&w.app))
+            }
+            _ => self.still_sees(pane),
+        }
+    }
+
+    /// Whether the picture hashed `hash` is the last of `of` in `task`'s conversation, and still there.
+    fn shows(&self, of: ReadOf, task: TaskId, hash: u64) -> bool {
+        let last = self.looks.pictured.get(&(of, task));
+        last.is_some_and(|(last, image)| *last == hash && self.model.holds_image(image))
     }
 
     /// What window `id` of app pane `pane` shows now; none while it may not be pictured.
     fn use_frame(&self, pane: PaneId, id: u32) -> Option<crate::Frame> {
         // Still the window used, and parked: a live one is the user's, and the frame held is from before.
         let hosted = self.hosted.get(&pane).filter(|hosted| hosted.window_id == id && hosted.paused.is_none())?;
-        let old = hosted.latest.old.load(Ordering::Relaxed);
+        // The stream says nothing while its window is not drawn (another Space): the frame held may be old.
+        let quiet = now_ms().saturating_sub(hosted.latest.seen.load(Ordering::Relaxed)) > crate::collect::STALE_MS;
+        let old = quiet || hosted.latest.old.load(Ordering::Relaxed);
         if old || self.model.live == Some(pane) || !self.still_sees(pane) {
             return None;
         }
@@ -1845,34 +1870,29 @@ fn hashed(png: &[u8]) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(png)
 }
 
-/// As `show_look`, a picture of what a use of window `id` left there: none if it is the same as the last one shown.
+/// As `show_look`, a picture of what a use of `of` left there: none if it is the same as the last one shown.
 pub(crate) async fn show_use(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncWindowContext,
     row: (TaskId, PaneId, u64),
-    id: u32,
+    of: ReadOf,
     png: Vec<u8>,
 ) {
-    if !crate::config::live().capture.keep_images {
-        return;
-    }
     let (hash, png) = cx.background_executor().spawn(async move { (hashed(&png), png) }).await;
-    let shown = |this: &Workspace| {
-        let last = this.looks.pictured.get(&(id, row.0));
-        last.is_some_and(|(last, image)| *last == hash && this.model.holds_image(image))
-    };
-    if !this.read_with(cx, |this, _| shown(this)).unwrap_or(true) {
-        show_look(this, cx, row, Some(id), png).await;
+    let new = this.read_with(cx, |this, _| this.pictures_for(row.0) && !this.shows(of, row.0, hash));
+    if new.unwrap_or(false) {
+        show_look(this, cx, row, (of, false), png).await;
     }
 }
 
 /// The user's copy of a picture of `task`'s use of `pane` at `at`: on that use's row in its conversation. `of`:
-/// the window it is of, whose next picture may be the same (`show_use`).
+/// the window or page it is of, whose next picture may be the same (`Workspace::shows`). `asked`: a
+/// look, always shown; any other use's only if it may still be, and is new.
 async fn show_look(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncWindowContext,
     (task, pane, at): (TaskId, PaneId, u64),
-    of: Option<u32>,
+    (of, asked): (ReadOf, bool),
     png: Vec<u8>,
 ) {
     // A task in Terminal view has no conversation to show it: no copy.
@@ -1884,8 +1904,12 @@ async fn show_look(
     let Some((hash, image)) = cx.background_executor().spawn(kept).await else { return };
     let (id, kind) = (image.id().to_string(), image.kind().to_string());
     let _ = this.update_in(cx, |this, window, cx| {
+        // Pictures turned off, the app too, or the same shown by another use, while the file was written: none.
+        if !asked && (!this.use_stays(pane, of) || !this.pictures_for(task) || this.shows(of, task, hash)) {
+            return;
+        }
         this.dispatch(Action::AppPictured { task, pane, at, id, kind }, Origin::System, window, cx);
-        if let Some(of) = of.filter(|_| this.model.holds_image(&image)) {
+        if this.model.holds_image(&image) {
             this.looks.pictured.insert((of, task), (hash, image.clone()));
         }
     });
@@ -2507,4 +2531,19 @@ async fn focused(
     let active = ask(this, cx, pane, who, "Runtime.evaluate", serde_json::json!({ "expression": ACTIVE })).await?;
     let Some(object) = active["result"]["objectId"].as_str() else { return Ok((None, String::new(), Vec::new())) };
     describe(this, cx, pane, who, serde_json::json!({ "objectId": object })).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each use has a time of its own, and a clock set back an hour is not waited out.
+    #[test]
+    fn a_uses_time_is_its_own_and_follows_a_clock_set_back() {
+        let mut looks = Looks::default();
+        let (first, second) = (looks.used_at(), looks.used_at());
+        assert!(second > first);
+        looks.used = now_ms() + 3_600_000;
+        assert!(looks.used_at() <= now_ms());
+    }
 }
