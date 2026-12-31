@@ -410,7 +410,8 @@ name is taken out and the conversation says so. Not built: removing one once its
 
 ## 12. Evidence from a machine
 
-Not built. A job's agent attaches a file there; it is a piece on the task's shelf here, as `task_evidence`'s are.
+The worker's half is built (Claude alone; `attach.rs`, version 10); no main says it takes evidence yet, so no job
+has the tool. A job's agent attaches a file there; it is a piece on the task's shelf here, as `task_evidence`'s are.
 
 - **The agent's act, a file at a time:** a `task_evidence` tool of the worker's own, over the pipes it holds to
   the CLI (as `lookups.rs`; Codex: a dynamic tool): `path`, `kind`, `summary`, `subject`, `role`. It attaches
@@ -438,8 +439,8 @@ Not built. A job's agent attaches a file there; it is a piece on the task's shel
   nothing. Its scripts run. So it must be self-contained, as `Kind::Html` asks already. By whatever way it is
   opened: the shelf, an agent's `open_file`, a path in a chat. No Chromium: its source.
 
-Slices: the tool and the worker's checks, the link and the shelf, for pictures, video and test logs; then `html`,
-sealed; then a picture named in a reply drawn in the conversation, once attached.
+Slices: ~~the tool, the worker's checks and the link~~; the main and the shelf, for pictures, video and test logs;
+Codex's tool; then `html`, sealed; then a picture named in a reply drawn in the conversation, once attached.
 
 ## Tests
 

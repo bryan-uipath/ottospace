@@ -14,6 +14,7 @@ use ottospace_sessions::claude::{describe, message_id};
 use ottospace_sessions::station;
 use serde_json::{Value, json};
 
+use crate::attach;
 use crate::payload::Payload;
 use crate::{
     Answer, Argv, Event, Input, MAX_DETAIL, MAX_TEXT, Output, Race, Refused, Start, Ticket, TicketKind, Untrusted,
@@ -166,6 +167,8 @@ pub struct Claude {
     wakes: Vec<(String, WakeCall)>,
     /// A thought's `thinking_tokens` was said, and nothing whole has come since.
     thinking: bool,
+    /// It has `attach`'s tool.
+    attaches: bool,
 }
 
 /// A call whose result says when the agent wakes. Seen in 2.1.356: `ScheduleWakeup`'s
@@ -283,6 +286,11 @@ fn mode_of(value: &Value) -> Option<String> {
 impl Claude {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// One started with `attach::allow`.
+    pub(crate) fn attaching() -> Self {
+        Self { attaches: true, ..Self::default() }
     }
 
     fn record(&mut self, record: &Value, out: &mut Output) {
@@ -580,6 +588,13 @@ impl Claude {
     fn control(&mut self, record: &Value, out: &mut Output) {
         let Some(id) = request_id(record) else { return };
         let request = &record["request"];
+        if self.attaches && request["subtype"] == "mcp_message" && request["server_name"] == attach::SERVER {
+            match attach::heard(&record["request_id"], &request["message"]) {
+                attach::Heard::Reply(line) => out.replies.push(line),
+                attach::Heard::Attach(call, file) => out.events.push(Event::Attach { call, file }),
+            }
+            return;
+        }
         if request["subtype"] != "can_use_tool" {
             let error = json!({"type": "control_response",
                 "response": {"subtype": "error", "request_id": id, "error": "not supported by this client"}});
@@ -943,6 +958,7 @@ impl Wire for Claude {
                 let request = json!({"subtype": "set_permission_mode", "mode": mode.id()});
                 json!({"type": "control_request", "request_id": id, "request": request})
             }
+            Input::Attached { call, said } => return Ok(vec![attach::told(&call, &said)]),
             Input::SideQuestion { .. } if !RunnerId::Claude.spec().structured.side_question => {
                 return Err(Refused("no side questions"));
             }

@@ -1,6 +1,7 @@
 //! A runner's `Event` as the link carries it: a `match` with no wildcard, so a new variant fails
 //! to compile until it is carried or dropped here on purpose. Images and session ids stay here.
 
+use ottospace_agents::attach::{Attach, Call};
 use ottospace_agents::{Event, Ticket};
 use ottospace_core::activity::Station;
 use ottospace_core::ask::Question;
@@ -19,6 +20,7 @@ pub(crate) enum Carried {
         questions: Vec<msg::Question>,
     },
     Closed(Ticket),
+    Attach(Call, Attach),
     Exited {
         code: Option<i32>,
         signal: Option<i32>,
@@ -32,7 +34,7 @@ pub(crate) enum Carried {
     Dropped,
 }
 
-fn name<T: serde::Serialize>(value: &T) -> String {
+pub(crate) fn name<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "other".into())
 }
 
@@ -91,6 +93,7 @@ pub(crate) fn carry(event: Event) -> Carried {
                 |w: ottospace_core::limits::Window| msg::Window { mins: w.mins, used: w.used, resets: w.resets };
             return Carried::Limits { windows: windows.into_iter().map(window).collect(), whole };
         }
+        Event::Attach { call, file } => return Carried::Attach(call, file),
         Event::SideStarted { .. }
         | Event::SideAnswer { .. }
         | Event::SideFailed { .. }

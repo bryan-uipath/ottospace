@@ -156,7 +156,7 @@ Design note: `docs/ai/comment-anywhere.md`.
 - A new way to customise is a plain file an agent can write, told of in the guide, with a command that checks
   it (today `config.ts` alone: `ottospace config check`, which runs its top level).
 - More to customise is never more trust: the person's own code that runs as them runs in ottospace only once they
-  turn it on, and is not contained then (`config.builtins.ts`, reviewed here, needs no yes); an app stays in its
+  turn it on (`config.ts`: this version, or each save too, as they choose), and is not contained then (`config.builtins.ts`, reviewed here, needs no yes); an app stays in its
   box. No call ottospace gives either acts where a client is refused.
 
 Design notes: `docs/ai/taloplex-api.md`, `docs/ai/config-ts/plan.md`, `docs/ai/apps/`, `docs/ai/language-support/plan.md` (extensions, not built).

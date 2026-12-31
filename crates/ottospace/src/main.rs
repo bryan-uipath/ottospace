@@ -3431,6 +3431,9 @@ impl Workspace {
                 | Effect::LanguageAdds { .. } => self.language_effect(effect),
                 Effect::ConfigTsOn { .. }
                 | Effect::ConfigTsOff
+                | Effect::ConfigTsTry { .. }
+                | Effect::ConfigTsReloaded { .. }
+                | Effect::ConfigTsUndo
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsKeyTaken { .. }
@@ -5404,6 +5407,14 @@ impl Workspace {
                     });
                     continue;
                 }
+                Request::RoutineNote { routine, text, why } => {
+                    let _ = reply.send(self.serve_routine_note(routine, text, why, pass.as_ref(), window, cx));
+                    continue;
+                }
+                Request::RoutineNoteDone { note, did } => {
+                    let _ = reply.send(self.serve_routine_note_done(note, did, pass.as_ref(), window, cx));
+                    continue;
+                }
                 Request::SessionSend { to, text, why } => {
                     let Caller::Task(from) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("session_send requires a live task pass"));
@@ -6830,6 +6841,8 @@ impl Workspace {
             "page_stops": self.page_stops(),
             // Test runs only: pages asking to load from this Mac or the local network, and panes with an answer kept.
             "local_access": std::env::var_os("OTTOSPACE_E2E").map(|_| self.local_json()),
+            // Test runs only: where the buttons of permission cards are, which no sneak label says.
+            "permission_buttons": std::env::var_os("OTTOSPACE_E2E").map(|_| self.controls.permissions()),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),

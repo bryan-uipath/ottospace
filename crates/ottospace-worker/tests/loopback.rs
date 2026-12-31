@@ -1728,3 +1728,129 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
     assert_eq!(git(&mac, &["diff", "--name-only", &theirs, commit]), "new.txt");
     assert_eq!(git(&made, &["status", "--porcelain"]), "?? new.txt", "it stays there as it was");
 }
+
+/// A job's agent attaches files (plan §12): a part at a time to a main that takes evidence, each call answered once
+/// kept or not, one after another; nothing to a main that never said so, nothing outside its worktree, and a lost
+/// connection fails it at once.
+#[test]
+fn a_jobs_agent_attaches_files_of_its_worktree_as_evidence() {
+    let mut w = World::new("evidence");
+    w.pair();
+    w.grant(60_000);
+    let shot = vec![7u8; msg::PART + 10];
+    git(&w.work, &["init", "-q", "-b", "main"]);
+    std::fs::write(w.work.join("a.png"), &shot).unwrap();
+    std::fs::write(w.work.join("b.txt"), "ok\n").unwrap();
+    git(&w.work, &["add", "a.png", "b.txt"]);
+    git(&w.work, &["commit", "-q", "-m", "base"]);
+    let call = |id: &str, path: &str, kind: &str| {
+        let arguments = format!(r#"{{"path":"{path}","kind":"{kind}","summary":"It works","subject":"menu"}}"#);
+        format!(
+            r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_task","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"task_evidence","arguments":{arguments}}}}}}}}}"#
+        )
+    };
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    let mut calls =
+        vec![call("e1", "a.png", "screenshot"), call("e2", "b.txt", "tests"), call("e3", "../../../b.txt", "tests")];
+    // Enough behind them that a connection is back before one a tick would have emptied the queue.
+    let behind: Vec<String> = (4..12).map(|n| format!("e{n}")).collect();
+    calls.extend(behind.iter().map(|id| call(id, "b.txt", "tests")));
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    let start = |job: &str| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: Some(job.into()),
+    };
+    let fake = w.dir.0.join("fake");
+    // The line that answered call `id`.
+    let answered = |id: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let said = std::fs::read_to_string(fake.join("stdin")).unwrap_or_default();
+            if let Some(line) = said.lines().find(|line| line.contains(&format!(r#""request_id":"{id}""#))) {
+                return line.to_string();
+            }
+            assert!(Instant::now() < deadline, "{id} was never answered: {said}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let clear = || drop(std::fs::remove_file(fake.join("stdin")));
+
+    // A main that never said it takes evidence: no tool, and a call all the same is refused.
+    conn.send(&start("ev-00001"));
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    assert!(answered("e1").contains(r#""subtype":"error""#));
+    assert!(!std::fs::read_to_string(fake.join("argv")).unwrap().contains("--mcp-config"));
+    conn.send(&ToWorker::Stop { job: JobId("ev-00001".into()) });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Evidence { .. })), "{seen:#?}");
+
+    clear();
+    conn.send(&ToWorker::TakesEvidence);
+    conn.send(&start("ev-00002"));
+    let job = JobId("ev-00002".into());
+    let part = |conn: &mut Conn| match conn.until(|m| matches!(m, ToMain::EvidencePart { .. }), 20).pop() {
+        Some(ToMain::EvidencePart { n, part, data, last, .. }) => (n, part, STANDARD.decode(data).unwrap(), last),
+        other => panic!("{other:?}"),
+    };
+    let what = |conn: &mut Conn| match conn.until(|m| matches!(m, ToMain::Evidence { .. }), 20).pop() {
+        Some(ToMain::Evidence { n, what, .. }) => (n, what),
+        other => panic!("{other:?}"),
+    };
+    let (n, said) = what(&mut conn);
+    let want = msg::Evidence {
+        kind: "screenshot".into(),
+        name: "a.png".into(),
+        summary: "It works".into(),
+        subject: Some("menu".into()),
+        role: None,
+        size: shot.len() as u64,
+    };
+    assert_eq!(said, want);
+    let first = part(&mut conn);
+    assert_eq!((first.0, first.1, first.2.len(), first.3), (n, 0, msg::PART, false));
+    assert!(answered("e3").contains("not a file in your worktree"), "refused while another goes");
+    conn.send(&ToWorker::EvidenceGot { job: job.clone(), n, part: 0 });
+    let last = part(&mut conn);
+    assert_eq!((last.1, last.3, [first.2, last.2].concat() == shot), (1, true, true));
+    conn.send(&ToWorker::EvidenceKept { job: job.clone(), n, why: None });
+    assert!(answered("e1").contains(r#""isError":false"#));
+    // The next, its turn come: the connection goes, and it is not sent again.
+    assert_eq!(what(&mut conn).1.name, "b.txt");
+    drop(conn);
+    // Nor those behind it, to a main that has not said it takes any.
+    let mut conn = w.accept();
+    for id in ["e2".to_string()].iter().chain(&behind) {
+        assert!(answered(id).contains("went away"), "{id}");
+    }
+    let nothing = |conn: &mut Conn| {
+        let until = Instant::now() + Duration::from_secs(1);
+        while let Some(msg) = conn.recv(until.saturating_duration_since(Instant::now())) {
+            assert!(!matches!(msg, ToMain::Evidence { .. } | ToMain::EvidencePart { .. }), "{msg:?}");
+        }
+    };
+    nothing(&mut conn);
+    conn.send(&ToWorker::Stop { job });
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+
+    // A job stopped with files waiting sends none of them.
+    clear();
+    conn.send(&ToWorker::TakesEvidence);
+    conn.send(&start("ev-00003"));
+    part(&mut conn);
+    conn.send(&ToWorker::Stop { job: JobId("ev-00003".into()) });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Evidence { .. })), "{seen:#?}");
+    nothing(&mut conn);
+}

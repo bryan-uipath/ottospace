@@ -2380,6 +2380,7 @@ const MAKERS: &[Make] = &[
         Action::MaxRunning { limits: crate::model::room::Limits { working, curtain } }
     },
     |g| Action::WorkPush { work: g.rng.below(6) as u32 },
+    |g| Action::TaskSlow { id: g.task() },
     |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
@@ -3608,6 +3609,13 @@ const MAKERS: &[Make] = &[
         Action::TodoAnswer { revision: waiting.unwrap_or(1), add: g.rng.coin() }
     },
     |g| {
+        let text = g.rng.pick(&["closed on purpose", "a\nb", "", "a\u{202e}b"]).to_string();
+        let routine = format!("routine-{}", g.rng.below(4));
+        Action::RoutineNoteLeave { from: g.task(), routine, text, why: "it helps".into(), at: g.time() }
+    },
+    |g| Action::RoutineNoteAnswer { note: 1 + g.rng.below(4) as u64, keep: g.rng.coin() },
+    |g| Action::RoutineNoteDone { by: g.task(), note: 1 + g.rng.below(4) as u64, did: g.text() },
+    |g| {
         let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
         let from = g.task();
         // A task's agent, or a session: a task's, or one no task has.
@@ -3967,7 +3975,11 @@ const MAKERS: &[Make] = &[
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(9) {
+        Action::ConfigTs(match g.rng.below(13) {
+            9 => Step::ThisVersion,
+            10 => Step::Undo,
+            11 => Step::Tried { hash: hash(g), said: Ok(vec![own(g)]), taken: vec![] },
+            12 => Step::Tried { hash: hash(g), said: Err(g.text()), taken: vec![] },
             8 => {
                 let known = g.m.config_ts_keys();
                 let (title, built_in) = match known.first() {
@@ -3981,7 +3993,10 @@ const MAKERS: &[Make] = &[
             2 => Step::Ran { hash: hash(g), said: Err(g.text()), taken: vec![] },
             3 => Step::Ran { hash: hash(g), said: Ok(vec![own(g)]), taken: vec![("cmd-ctrl-t".into(), g.text())] },
             4 => Step::Called { title: g.text(), said: Err(g.text()) },
-            _ => Step::Read { file: g.rng.coin().then(|| hash(g)), on: g.rng.coin().then(|| hash(g)) },
+            _ => {
+                let (file, on) = (g.rng.coin().then(|| hash(g)), g.rng.coin().then(|| hash(g)));
+                Step::Read { file, on, reloads: g.rng.coin(), saved: g.rng.coin() }
+            }
         })
     },
     |g| {
@@ -4340,7 +4355,11 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineRuns { name: format!("routine-{}", g.rng.below(4)) },
     |g| {
         let name = format!("routine-{}", g.rng.below(4));
-        Action::RoutineView { notes: format!("/m/{name}/notes.md"), name, memory: g.rng.coin() }
+        Action::RoutineView {
+            notes: format!("/m/{name}/notes.md"),
+            name,
+            tab: g.rng.pick(&crate::viewer::RoutineTab::ALL),
+        }
     },
     |g| Action::RoutineDiff { name: format!("routine-{}", g.rng.below(4)) },
     |g| {
@@ -4351,7 +4370,10 @@ const MAKERS: &[Make] = &[
         });
         Action::SetRoutineNotes { notes: notes.collect() }
     },
-    |g| Action::ViewerTab { pane: g.rng.coin().then(|| g.file_pane()), memory: g.rng.coin().then(|| g.rng.coin()) },
+    |g| Action::ViewerTab {
+        pane: g.rng.coin().then(|| g.file_pane()),
+        tab: g.rng.coin().then(|| g.rng.pick(&crate::viewer::RoutineTab::ALL)),
+    },
     |g| Action::RoutineReport { name: format!("routine-{}", g.rng.below(4)) },
     |_| Action::RoutineNew,
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
@@ -4393,7 +4415,10 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::factory_city::Step;
-        let step = match g.rng.below(10) {
+        let step = match g.rng.below(13) {
+            12 => Step::Agent,
+            10 => Step::Told(g.rng.coin()),
+            11 => Step::Text,
             7 => Step::Write(g.name(&["todo", "later"])),
             8 => Step::Urgent { packet: g.rng.below(4) as u64, on: g.rng.coin() },
             9 => Step::Reject { packet: g.rng.below(4) as u64 },
@@ -4441,7 +4466,14 @@ const MAKERS: &[Make] = &[
         };
         let arms = (0..g.rng.below(4)).map(|_| arm(g)).collect();
         Action::SetRoutineArms {
-            kept: crate::routines::Kept { arms, paused: g.rng.one_in(4), resumed: g.time(), seen: Default::default() },
+            kept: crate::routines::Kept {
+                arms,
+                paused: g.rng.one_in(4),
+                resumed: g.time(),
+                seen: Default::default(),
+                board: Vec::new(),
+                board_next: g.rng.below(9) as u64,
+            },
         }
     },
     |g| {
@@ -10817,7 +10849,14 @@ impl Run {
                             | Action::ViewerKey { .. }
                             | Action::SetRoutineNotes { .. }
                     ) && (&kept.arms, kept.paused) == (&routines_before.0, routines_before.1);
-                    ensure!(armed || fired || back || shown, "{origin:?}'s {action:?} wrote the armed routines");
+                    // Or a note left for a routine, answered by the user alone, or handled.
+                    let noted = matches!(action, Action::RoutineNoteLeave { .. } | Action::RoutineNoteDone { .. })
+                        || matches!(action, Action::RoutineNoteAnswer { .. }) && origin == Origin::User;
+                    let noted = noted && (&kept.arms, kept.paused) == (&routines_before.0, routines_before.1);
+                    ensure!(
+                        armed || fired || back || shown || noted,
+                        "{origin:?}'s {action:?} wrote the armed routines"
+                    );
                     ensure!(*kept == m.routines.kept(), "{action:?} wrote routines the model does not hold");
                 }
                 // A verdict is read for a routine run whose turn just ended, needing the user.
@@ -11310,13 +11349,19 @@ impl Run {
                 // A repository is turned on by the user's own word, and asked of only then.
                 Effect::ConfigTsOn { .. } => ensure!(user, "{action:?} turned config.ts on, not the user"),
                 Effect::ConfigTsOff => ensure!(
-                    user || matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Read { file, on }) if file != on),
+                    user || matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Read { file, on, .. }) if file != on),
                     "{action:?} turned config.ts off, neither the user nor a change"
                 ),
                 Effect::ConfigTsRun { hash } => ensure!(
                     m.features.on(Feature::ConfigTs) && m.config_ts.on.as_ref() == Some(hash),
                     "{action:?} runs a config.ts the user did not turn on"
                 ),
+                // What was saved since runs, and is kept, only where the user chose reload on save.
+                Effect::ConfigTsTry { .. } | Effect::ConfigTsReloaded { .. } => ensure!(
+                    m.features.on(Feature::ConfigTs) && m.config_ts.reloads && m.config_ts.on.is_some(),
+                    "{action:?} runs a save of config.ts the user did not choose to"
+                ),
+                Effect::ConfigTsUndo => ensure!(user, "{action:?} took a reload back, not the user"),
                 // The user's own choice alone, of a command of the text they turned on.
                 Effect::ConfigTsCall { hash, title } => ensure!(
                     user && matches!(
@@ -12325,6 +12370,7 @@ fn code(sent: &Envelope) -> String {
         ("level", "Level"),
         ("region", "Region"),
         ("what", "AppUse"),
+        ("tab", "crate::viewer::RoutineTab"),
         ("axis", "Axis"),
         ("phase", "Phase"),
         ("seat", "Seat"),
@@ -13202,6 +13248,21 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A call read back whose members get no worktree is over in the step that finds nothing to answer
+/// it, not at whatever comes next (seed 869).
+#[test]
+fn a_call_nothing_answers_is_over_in_its_own_step() {
+    let tasks = r#"[{"board":{"members":[{"effort":"--x","name":"claude","seat":"working","task":1}],"phase":"filed",
+        "shared":true},"id":51,"loads":true,"state":"needs_you","title":"deploy"}]"#;
+    replay(&[
+        restore_tasks(tasks, 0).sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::QueueEdit { id: 5 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// An idea not written waits in a task: the user's Send there keeps it.
 #[test]
