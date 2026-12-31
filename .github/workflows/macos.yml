@@ -1,7 +1,7 @@
 name: macOS
 
-# macOS' tests: what Linux cannot build or run. Called by ci.yml on pushes to main (main's set of
-# e2e tests, and those its changes can affect), by nightly.yml (every one) and by e2e.yml on a labelled pull request (those its diff
+# macOS' tests: what Linux cannot build or run. Called by ci.yml on pushes to main (the
+# e2e tests of `scripts/e2e-for --main`), by nightly.yml (every one) and by e2e.yml on a labelled pull request (those its diff
 # selects). One build a runner:
 # clippy, unit tests, e2e, then the app-window suite. Each
 # suite is its own step that does not stop the next; the last step fails the job if any failed,
@@ -14,7 +14,7 @@ on:
         type: string
         required: true
       base:
-        description: "`main`: the commit since which changes pick more tests; empty: main's set alone"
+        description: "`main`: the commit since which changes pick more tests; empty: none do"
         type: string
       apps:
         description: Also run cargo e2e-apps
@@ -110,9 +110,16 @@ jobs:
         run: |
           set -o pipefail
           cargo test -p ottospace-worker-core -p ottospace-worker --locked 2>&1 | tee "$RUNNER_TEMP/logs/worker.log"
+      # Past runs' results, from ci.yml's `history` job. Without them: every test at its mean, none that failed lately.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ inputs.e2e == 'main' }}
+        continue-on-error: true
+        with:
+          name: e2e-history
+          path: ${{ runner.temp }}/history
       # `cargo e2e` under nextest (`.config/nextest.toml`): each test in its own process, one at a
       # time, up to three tries. One that passes on a retry is flaky: the summary says so. On a
-      # push to main, main's set and what changed; on a pull request, the tests scripts/e2e-for selects from the diff: all
+      # push to main, those of `scripts/e2e-for --main`; on a pull request, the tests scripts/e2e-for selects from the diff: all
       # of them if it reaches all.
       - name: E2E
         id: e2e
@@ -127,7 +134,7 @@ jobs:
         run: |
           set -o pipefail
           if [ "$TESTS" = main ]; then
-            scripts/e2e-for --main "$BASE" --run
+            scripts/e2e-for --main "$BASE" --history "$RUNNER_TEMP/history" --run
           elif [ "$TESTS" = diff ]; then
             # The full suite itself when the diff reaches every test (a dependency, the harness, a
             # path its table does not know).
@@ -145,6 +152,16 @@ jobs:
           cp target/nextest/e2e/junit.xml "$OUT/" 2>/dev/null || cp "$RUNNER_TEMP/logs/e2e.log" "$OUT/log"
           python3 -I scripts/e2e-report "$OUT" --markdown "$OUT/summary.md" --flaky "$OUT/failed.md" || true
           { echo "## cargo e2e"; cat "$OUT/summary.md" 2>/dev/null; } >> "$GITHUB_STEP_SUMMARY"
+      # What main's next runs pick by (ci.yml's `history`): every nightly's results, and main's own when a test failed.
+      # Gone after 30 days: a test that failed is on main for that long.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (inputs.e2e == 'full' || steps.e2e.outcome == 'failure') }}
+        continue-on-error: true
+        with:
+          name: e2e-results-${{ matrix.part }}
+          path: ${{ runner.temp }}/e2e/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
       # Each failed attempt's folder: state, timeline, trace, stack sample, screenshot.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
