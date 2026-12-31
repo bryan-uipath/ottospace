@@ -5,6 +5,7 @@
 
 mod commits;
 mod here;
+mod in_use;
 pub(crate) use here::{CHANGES_KEY, CODE_KEY};
 pub(crate) mod links;
 mod local;
@@ -56,6 +57,8 @@ enum Press {
     Grid,
     Comment,
     NewTask,
+    /// An app an agent uses, from the foot up.
+    Agent(usize),
     Pin,
 }
 
@@ -128,10 +131,11 @@ const APPS_TOP: f32 = PAD + GRIP + GAP + STEP;
 const NEAR: f32 = 20.;
 const SCROLL: f32 = 4.;
 
-/// How tall the apps' room is, on a rail `height` tall: all of them, or what the buttons leave.
-fn apps_high(height: f32, apps: usize) -> f32 {
+/// How tall the apps' room is, on a rail `height` tall: all of them, or what the buttons and the `used` apps
+/// at its foot leave.
+fn apps_high(height: f32, used: usize, apps: usize) -> f32 {
     // Under it: the grid, the line, Comment, New task, the stretch and the pin.
-    let rest = GAP + STEP + LINE + GAP + 2. * STEP + GAP + CELL + PAD;
+    let rest = GAP + STEP + LINE + GAP + 2. * STEP + GAP + used as f32 * STEP + CELL + PAD;
     (apps as f32 * STEP - GAP).min(height - APPS_TOP - rest).max(CELL)
 }
 
@@ -149,15 +153,16 @@ struct Carry {
 }
 
 impl Press {
-    /// The middle of its cell, down a rail this tall with `apps` pinned apps, `scrolled` so far.
-    fn middle(self, height: f32, apps: usize, scrolled: f32) -> f32 {
-        let under = if apps > 0 { APPS_TOP + apps_high(height, apps) + GAP } else { APPS_TOP };
+    /// The middle of its cell, down a rail this tall with `used` apps at its foot and `apps` pinned, `scrolled` so far.
+    fn middle(self, height: f32, used: usize, apps: usize, scrolled: f32) -> f32 {
+        let under = if apps > 0 { APPS_TOP + apps_high(height, used, apps) + GAP } else { APPS_TOP };
         let top = match self {
             Press::Code => APPS_TOP - STEP,
             Press::App(at) | Press::Menu(at) => APPS_TOP + at as f32 * STEP - scrolled,
             Press::Grid => under,
             Press::Comment => under + STEP + LINE + GAP,
             Press::NewTask => under + 2. * STEP + LINE + GAP,
+            Press::Agent(at) => height - PAD - CELL - (at + 1) as f32 * STEP,
             Press::Pin | Press::Row(_) => height - PAD - CELL,
         };
         top + CELL / 2.
@@ -166,7 +171,7 @@ impl Press {
     fn says(self, pinned: bool, apps: &[Pinned]) -> SharedString {
         let says = match self {
             Press::App(at) | Press::Menu(at) => return apps.get(at).map(Pinned::says).unwrap_or_default(),
-            Press::Row(_) => "",
+            Press::Row(_) | Press::Agent(_) => "",
             Press::Code => "Code: this workspace's city and changes",
             Press::Grid if apps.is_empty() => "Apps",
             Press::Grid => "More apps",
@@ -205,6 +210,16 @@ impl Pinned {
     fn name(&self) -> String {
         let stem = self.path.as_ref().and_then(|path| path.file_stem());
         stem.map_or_else(|| self.app.clone(), |stem| stem.to_string_lossy().into_owned())
+    }
+
+    /// Its icon, else the first letter of `name`.
+    fn tile(&self, name: &str) -> AnyElement {
+        if let Some(icon) = &self.icon {
+            return img(icon.clone()).size(px(APP_ICON)).into_any_element();
+        }
+        let letter = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+        let tile = div().size(px(APP_ICON - 5.)).rounded(px(6.)).bg(rgb(theme::RAISED)).text_color(rgb(theme::MUTED));
+        tile.flex().items_center().justify_center().child(letter).into_any_element()
     }
 
     fn says(&self) -> SharedString {
@@ -336,6 +351,8 @@ pub(crate) struct SideRail {
     pub(crate) apps_bars: Bars,
     apps_scroll: ScrollHandle,
     carry: Option<Carry>,
+    /// The apps agents use outside the panes.
+    in_use: in_use::InUses,
     pin_read: PinRead,
     /// A press on one not read yet: carried out once it is, unless another press came.
     waits: Option<Press>,
@@ -454,6 +471,7 @@ impl Workspace {
             self.box_page_sync(cx);
         }
         self.side_rail_apps_seen(cx);
+        self.rail_in_use_tick(cx);
         self.side_rail_icons(cx);
         self.rail_diff_tick(window, cx);
         self.rail_links_tick(window, cx);
@@ -531,7 +549,7 @@ impl Workspace {
                 let (named, bundle) = (app.app.clone(), app.path.as_deref().and_then(icon::bundle_id));
                 self.read_desktop_now(window, cx);
                 let look = self.look_at(bundle.as_deref(), &named, None);
-                let y = f64::from(press.middle(0., 0, self.side_rail_scrolled()) - CELL / 2.);
+                let y = f64::from(press.middle(0., 0, 0, self.side_rail_scrolled()) - CELL / 2.);
                 self.dispatch(Action::SideRail(Act::Menu { app: named, bundle, y, look }), Origin::User, window, cx);
                 self.side_rail_floats(window, cx);
             }
@@ -588,6 +606,7 @@ impl Workspace {
                     self.side_rail_to_main(window, cx);
                 }
             }
+            Press::Agent(at) => self.rail_in_use_pressed(at, cx),
             Press::Pin => {
                 self.dispatch(Action::SideRail(Act::Pin), Origin::User, window, cx);
             }
@@ -699,6 +718,18 @@ impl Workspace {
         }
     }
 
+    /// Where the strip beside the rail is: a shadow and words, seen through.
+    fn side_rail_strip(&self) -> Option<Frame> {
+        let rail = self.model.side_rail().filter(|rail| rail.out || self.side_rail.moves)?;
+        let (f, w) = (rail.frame, f64::from(BESIDE));
+        Some(Frame { x: if rail.side == Side::Left { f.x + f.w } else { f.x - w }, w, ..f })
+    }
+
+    /// Its panel that is seen through: the strip, or once in, the rail's own but for its sliver.
+    pub(crate) fn side_rail_clear(&self) -> Option<Frame> {
+        self.side_rail_strip().or_else(|| self.model.side_rail().map(|rail| rail.frame))
+    }
+
     fn sync_side_rail(&mut self, cx: &mut Context<Self>) {
         let shown = self.model.side_rail();
         wheel::wake_on(self.model.side_rail_wakes());
@@ -721,10 +752,7 @@ impl Workspace {
             self.side_rail.carry.as_ref().and_then(|carry| self.side_rail_carried(carry)),
             self.side_rail_scrolled(),
         );
-        let beside = shown.filter(|rail| rail.out || self.side_rail.moves).map(|rail| {
-            let (f, w) = (rail.frame, f64::from(BESIDE));
-            Frame { x: if rail.side == Side::Left { f.x + f.w } else { f.x - w }, w, ..f }
-        });
+        let beside = self.side_rail_strip();
         let code = self.model.side_rail_backdrop();
         let redraw = drawn != self.side_rail.drawn;
         self.side_rail.drawn = drawn;
@@ -1466,7 +1494,7 @@ impl Workspace {
 
     /// A layout of `windows` was saved.
     pub(crate) fn side_rail_surge(&mut self, over: Frame, windows: &[Frame], cx: &mut Context<Self>) {
-        self.side_rail.surge = Some(Surge::new(over, windows));
+        self.side_rail.surge = Some(Surge::new(over, windows, crate::dial::colour(theme::PRIMARY)));
         self.side_rail.surges += 1;
         cx.notify();
     }
@@ -1558,10 +1586,10 @@ impl Workspace {
         let stop = |alpha: f32, at: f32| gpui::linear_color_stop(crate::look::veil().opacity(alpha * share), at);
         let shade = gpui::linear_gradient(if left { 90. } else { 270. }, stop(0.7, 0.), stop(0., 1.));
         let shadow = div().absolute().top_0().h_full().w(px(SHADOW)).bg(shade);
-        let apps = &self.side_rail.apps;
-        let middle = |press: Press| press.middle(height, apps.len(), self.side_rail_scrolled());
+        let (apps, used) = (&self.side_rail.apps, self.side_rail.in_use.apps.len());
+        let middle = |press: Press| press.middle(height, used, apps.len(), self.side_rail_scrolled());
         // An app scrolled from under the pointer, or carried, says nothing.
-        let room = APPS_TOP..APPS_TOP + apps_high(height, apps.len());
+        let room = APPS_TOP..APPS_TOP + apps_high(height, used, apps.len());
         let still = |press: &Press| {
             let carried = self.side_rail.carry.as_ref().is_some_and(|carry| carry.moved);
             !carried && (!matches!(press, Press::App(_)) || room.contains(&middle(*press)))
@@ -1570,7 +1598,11 @@ impl Workspace {
         let tip = self.side_rail.hovered.filter(|press| alone && still(press)).map(|press| {
             let row = div().absolute().top(px(middle(press) - CELL / 2.)).h(px(CELL)).flex().items_center();
             let row = if left { row.left(px(6.)) } else { row.right(px(6.)) };
-            row.child(crate::ui::tooltip(press.says(rail.pinned, apps), crate::ui::Tip::Hint))
+            let says = match press {
+                Press::Agent(at) => self.rail_in_use_says(at),
+                _ => press.says(rail.pinned, apps),
+            };
+            row.child(crate::ui::tooltip(says, crate::ui::Tip::Hint))
         });
         let shadow = if left { shadow.left_0() } else { shadow.right_0() };
         Some(div().relative().size_full().child(shadow).children(tip).into_any_element())
@@ -1634,6 +1666,7 @@ impl Workspace {
             .child(self.side_rail_button("comment", "icons/comment.svg", comment, Press::Comment, cx))
             .child(self.side_rail_button("new-task", "icons/plus.svg", rail.boxed, Press::NewTask, cx))
             .child(div().flex_1())
+            .children(self.rail_in_use_view(cx))
             .child(self.side_rail_button("pin", "icons/pin.svg", rail.pinned, Press::Pin, cx));
         let sliver = div().absolute().top_0().h_full().w(px(SLIVER as f32)).bg(rgb(theme::BORDER_STRONG));
         let sliver = if left { sliver.left_0() } else { sliver.right_0() };
@@ -1715,7 +1748,12 @@ impl Workspace {
         // The words beside the rail are in another panel: a scroll moves them too.
         let list = list.on_scroll_wheel(|_, _, _| ottospace_mac::wake::post());
         let list = self.side_rail.apps_bars.tracked("side-rail-apps", list, &handle, theme::BACKGROUND);
-        let room = div().flex_none().w_full().h(px(apps_high(height, count))).flex().flex_col();
+        let room = div()
+            .flex_none()
+            .w_full()
+            .h(px(apps_high(height, self.side_rail.in_use.apps.len(), count)))
+            .flex()
+            .flex_col();
         Some(room.child(list).child(self.side_rail_carries(cx)).into_any_element())
     }
 
@@ -1783,15 +1821,7 @@ impl Workspace {
         carried: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let icon = match &app.icon {
-            Some(icon) => img(icon.clone()).size(px(APP_ICON)).into_any_element(),
-            None => {
-                let letter = app.name().chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-                let tile =
-                    div().size(px(APP_ICON - 5.)).rounded(px(6.)).bg(rgb(theme::RAISED)).text_color(rgb(theme::MUTED));
-                tile.flex().items_center().justify_center().child(letter).into_any_element()
-            }
-        };
+        let icon = app.tile(&app.name());
         let named = app.app.clone();
         self.side_rail_cell(format!("app-{at}").into(), icon, carried, Press::App(at), cx).on_mouse_down(
             MouseButton::Left,
@@ -1921,15 +1951,19 @@ mod tests {
 
     #[test]
     fn apps_take_the_room_the_buttons_leave_and_scroll_under_it() {
-        let middle = Press::middle;
+        let middle = |press: Press, height, apps, scrolled| press.middle(height, 0, apps, scrolled);
         // Room for all: each right under the one before.
         assert_eq!(middle(Press::Grid, 1000., 4, 0.) - middle(Press::App(3), 1000., 4, 0.), STEP);
         assert_eq!(middle(Press::Grid, 1000., 0, 0.) - middle(Press::Code, 1000., 0, 0.), STEP);
         // Too many: the last button stays above the rail's own pin, and the last app is reached by a scroll.
         let (new, pin) = (middle(Press::NewTask, 600., 40, 0.), middle(Press::Pin, 600., 40, 0.));
         assert!(pin - new >= STEP, "{new} {pin}");
-        let most = 40. * STEP - GAP - apps_high(600., 40);
+        let most = 40. * STEP - GAP - apps_high(600., 0, 40);
         assert!(middle(Press::App(39), 600., 40, most) < middle(Press::Grid, 600., 40, most));
+        // The apps agents use are at its foot, over the pin, and the buttons still clear them.
+        let foot = |press: Press| press.middle(600., 2, 40, 0.);
+        assert_eq!(foot(Press::Pin) - foot(Press::Agent(0)), STEP);
+        assert!(foot(Press::Agent(1)) - foot(Press::NewTask) >= STEP);
     }
 
     #[test]

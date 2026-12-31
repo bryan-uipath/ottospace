@@ -81,13 +81,21 @@ fn seen_in(listed: &[(u32, Frame)], id: u32) -> Option<desktop::Seen> {
 }
 
 /// As `seen_in`, on the screen now; none while it is locked. `displays`: their usable areas. `acting`: the Dock, a
-/// menu and a notification are over it too. `main`: a window that covers nothing.
-fn seen_on_screen(id: u32, main: Option<u32>, displays: &[Frame], acting: bool) -> Option<desktop::Seen> {
+/// menu and a notification are over it too. `main`: a window that covers nothing. `clear`: ottospace's own
+/// see-through panel, no cover for what is only seen or drawn; an act never lands under it, words may be there.
+fn seen_on_screen(
+    id: u32,
+    (main, clear): (Option<u32>, Option<Frame>),
+    displays: &[Frame],
+    acting: bool,
+) -> Option<desktop::Seen> {
     if ottospace_mac::auth::system_in_front() {
         return None;
     }
     let own = std::process::id() as i32;
-    let over = |w: &Listed| if acting { block::hides(w, own, displays) } else { block::solid(w, displays) };
+    let strip = |w: &Listed| w.pid == own && w.layer > 0 && clear == Some(w.frame);
+    let over =
+        |w: &Listed| !strip(w) && if acting { block::hides(w, own, displays) } else { block::solid(w, displays) };
     let windows = ottospace_mac::on_screen::windows().into_iter().filter(|w| Some(w.id) != main);
     let over: Vec<_> = windows.filter(|w| w.id == id || over(w)).map(|w| (w.id, w.frame)).collect();
     seen_in(&over, id)
@@ -315,7 +323,8 @@ impl Workspace {
     pub(crate) fn seen(&self, id: u32, acting: bool, past: Option<&Window>) -> Option<desktop::Seen> {
         if movable(self.host_only).is_some() {
             let main = past.and_then(|window| self.past(window));
-            return seen_on_screen(id, main, &self.usable_displays(), acting);
+            let clear = if acting { None } else { self.side_rail_clear() };
+            return seen_on_screen(id, (main, clear), &self.usable_displays(), acting);
         }
         let listed: Vec<_> = self.model.desktop().windows().iter().map(|w| (w.id, w.frame)).collect();
         seen_in(&listed, id)
@@ -495,7 +504,7 @@ impl Workspace {
                     let at = Frame { x: now.x - seen.frame.x, y: now.y - seen.frame.y, ..now };
                     !user_in(seen.frame) && desktop::act_shows(&seen, at, &displays)
                 };
-                seen_on_screen(id, main, &usable, true).is_some_and(shows) && gate.load(Ordering::SeqCst)
+                seen_on_screen(id, (main, None), &usable, true).is_some_and(shows) && gate.load(Ordering::SeqCst)
             };
             // Its size may have changed since the list was read.
             if let (Some((_, step)), Some(now)) = (&mut audit, listed()) {
