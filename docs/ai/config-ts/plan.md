@@ -150,6 +150,8 @@ runner and the trust with the least.
 11. **`windows.place`**: a command positions windows, as you ran it. With a button in a rail (`rail: { icon }`) it takes the place of `layout()`, which
     is dropped: a click is the ask, so nothing rearranges itself.
 12. **`when()`**, and hearing of events (an app in front), only once something needs it that a click cannot do: the file would have to stay running.
+13. **`status(title, { every, item })`**: an item in the status bar, read again on a timer. Proposed: [status.md](status.md).
+14. **A process that stays**, for what is live, and a project's own `config.ts`, turned on in Repos. Proposed: [live.md](live.md).
 
 ## Other ways
 
