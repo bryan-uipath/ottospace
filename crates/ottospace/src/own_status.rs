@@ -21,7 +21,7 @@ fn icon_of(icon: Icon) -> &'static str {
         Icon::Check => "icons/run-done.svg",
         Icon::X => "icons/dismiss.svg",
         Icon::Warning => "icons/run-critical.svg",
-        Icon::Clock => "icons/history.svg",
+        Icon::Clock => "icons/routines.svg",
         Icon::Robot => "icons/robot.svg",
         Icon::Web => "icons/tool-web.svg",
     }

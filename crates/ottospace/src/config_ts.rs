@@ -1084,7 +1084,7 @@ is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().tex
         let top = "import { windows } from \"taloplex\";\nawait windows.list();";
         assert_eq!(
             run(&bun, top, None, None),
-            Err("line 2: windows.list: only in a command or a section's rows, as they run".into())
+            Err("line 2: windows.list: only in a command, a section's rows or a status item, as they run".into())
         );
     }
 }
