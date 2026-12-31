@@ -92,11 +92,12 @@ impl Model {
 
     /// The runner and model alias `name` stands for now, unless a saved agent has the name.
     pub(super) fn alias(&self, name: &str) -> Option<(crate::runner::RunnerId, String)> {
-        if self.is_saved(name) {
-            return None;
-        }
-        let aliases = self.models.aliases().into_iter();
-        aliases.filter(|(alias, ..)| alias.eq_ignore_ascii_case(name)).map(|(_, runner, id)| (runner, id)).next()
+        if self.is_saved(name) { None } else { self.models.alias(name) }
+    }
+
+    /// `tag` as it is filed: an alias as the model it stands for now, so a newer one changes nothing filed.
+    pub(super) fn filed_tag(&self, tag: String) -> String {
+        self.alias(&tag).map_or(tag, |(runner, model)| agents::tag(runner, &model))
     }
 
     /// The Agents section's personas: the worker, the dispatcher, the briefer, then each saved agent by name.
@@ -395,9 +396,7 @@ impl Model {
     /// default if that is one: a resume, or a new default, keeps who it was filed for.
     /// An alias is filed as the model it stands for now: a resume stays on it when a newer one is out.
     pub(super) fn assign(&mut self, id: TaskId, mut assign: crate::tasks::Assign) {
-        if let Some((runner, model)) = assign.agent.as_deref().and_then(|name| self.alias(name)) {
-            assign.agent = Some(agents::tag(runner, &model));
-        }
+        assign.agent = assign.agent.map(|tag| self.filed_tag(tag));
         self.tasks.assign(id, assign);
         // The tag as kept: one too long to keep names no persona either.
         let tag = self.tasks.get(id).map(|task| task.agent.clone());
@@ -474,6 +473,14 @@ mod tests {
 
     /// The owner: "@astra for latest codex astra, @opus for latest claude opus … not baked in", and what
     /// each runs shown. A release moves the alias; a task filed keeps its model; a saved agent keeps its name.
+    /// The new-app box takes an alias of its builder's runner alone.
+    #[test]
+    fn an_alias_builds_an_app_if_its_model_can() {
+        let m = Model::default();
+        assert!(m.builds_apps("opus") && m.builds_apps("fable") && !m.builds_apps("astra"));
+        assert_eq!(m.builder("opus").model, m.alias("opus").map(|(_, id)| id));
+    }
+
     #[test]
     fn an_alias_is_its_familys_newest_listed_model() {
         use crate::agents::Found;

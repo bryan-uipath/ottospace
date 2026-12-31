@@ -113,9 +113,9 @@ impl Models {
     }
 
     /// The runner and model alias `name` stands for now.
-    fn alias(&self, name: &str) -> Option<Agent> {
+    pub(crate) fn alias(&self, name: &str) -> Option<(RunnerId, String)> {
         let (_, runner, id) = self.aliases().into_iter().find(|(alias, ..)| alias.eq_ignore_ascii_case(name))?;
-        Some(Agent { runner: Some(runner), model: Some(id), effort: None })
+        Some((runner, id))
     }
 
     /// The effort levels `runner` on `model` takes: its CLI's list for it, else its spec's (`None`,
@@ -546,7 +546,10 @@ pub fn resolve(name: &str, models: &Models, saved: &[Saved]) -> Agent {
     let agent = read(name, models);
     match (&agent.runner, find(name, saved)) {
         (None, Some(found)) => Agent { runner: found.runner, model: found.model.clone(), effort: found.effort.clone() },
-        (None, None) => models.alias(name).unwrap_or(agent),
+        (None, None) => match models.alias(name) {
+            Some((runner, model)) => Agent { runner: Some(runner), model: Some(model), effort: None },
+            None => agent,
+        },
         _ => agent,
     }
 }

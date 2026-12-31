@@ -250,10 +250,10 @@ impl Model {
             [] => return None,
             [to] if self.handover_own(id, &to.key) => Plan::Own { id, key: to.key.clone() },
             [_] if self.is_ending(subject) => Plan::Refuse(STOPPING),
+            [to] if other(menu_key(to)) => Plan::Refuse(TAKEN),
             [to] if let Some(model) = self.alias_switch(subject, to) => {
                 Plan::Switch { model, text: untagged(text, to) }
             }
-            [to] if other(menu_key(to)) => Plan::Refuse(TAKEN),
             [to] if mark(to) == '%' => {
                 let alone = text.split_whitespace().count() == 1;
                 let text = if alone { String::new() } else { untagged(text, to) };
@@ -282,7 +282,15 @@ impl Model {
                 self.chat_act(action, effects);
             }
             Some(Plan::Switch { model, text }) => {
+                // Not sent: neither the model nor the draft changes.
+                let pending = self.chat(&subject).is_some_and(|chat| chat.commenting > 0);
+                if pending || !self.queue_room(&subject, &text) {
+                    return self.chat_act(action, effects);
+                }
                 self.chat_act(Action::TalkModel { model }, effects);
+                // The switch waits for the turn's end: so do the words, ⌘↵ too, never said to the model before it.
+                let waits = self.chat(&subject).is_some_and(|chat| chat.model_next.is_some());
+                let action = if waits { Action::TalkSend } else { action };
                 if let Some(chat) = self.chat_mut(&subject) {
                     let all = 0..chat.draft.text().len();
                     chat.draft.splice(all, &text);
@@ -466,6 +474,48 @@ mod tests {
         assert!(
             matches!(&effects[sent.unwrap()], Effect::AgentSend { text, .. } if text.contains("check it") && !text.contains("@fable"))
         );
+    }
+
+    /// Bob's Claude task, a turn running.
+    fn mid_turn() -> (Model, Subject) {
+        let (mut m, two) = with_bob();
+        events(&mut m, &two, vec![Event::TurnStarted]);
+        (m, two)
+    }
+
+    fn next_model(m: &Model, subject: &Subject) -> Option<String> {
+        m.chat(subject).and_then(|chat| chat.model_next.clone())
+    }
+
+    #[test]
+    fn an_alias_sent_now_mid_turn_waits_for_its_model() {
+        let (mut m, two) = mid_turn();
+        typed(&mut m, "@fable check it");
+        let effects = m.update(Action::TalkSendNow);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::AgentSend { .. })), "{effects:?}");
+        assert!(next_model(&m, &two).is_some_and(|id| id.contains("fable")));
+        assert_eq!(texts(&m, &two), ["check it"]);
+    }
+
+    #[test]
+    fn an_alias_never_takes_back_a_handover_with_a_message() {
+        let (mut m, two) = mid_turn();
+        typed(&mut m, "@bob fix it");
+        m.update(Action::TalkSend);
+        typed(&mut m, "@fable and test it");
+        assert_eq!(m.update(Action::TalkSend), [Effect::Notice { text: TAKEN.into() }]);
+        assert_eq!(m.handing(two.task().unwrap()).map(|h| h.to.key.as_str()), Some("@bob"));
+        assert_eq!((draft(&m).as_str(), next_model(&m, &two)), ("@fable and test it", None));
+    }
+
+    #[test]
+    fn an_alias_whose_message_the_queue_refuses_changes_nothing() {
+        let (mut m, two) = mid_turn();
+        typed(&mut m, &"x".repeat(crate::model::chat::MAX_QUEUE - 3));
+        m.update(Action::TalkSend);
+        typed(&mut m, "@fable fix it");
+        m.update(Action::TalkSend);
+        assert_eq!((draft(&m).as_str(), next_model(&m, &two)), ("@fable fix it", None));
     }
 
     #[test]

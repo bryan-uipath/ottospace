@@ -69,9 +69,8 @@ fn as_target(w: &Worker) -> Handover {
 impl Model {
     /// The model `subject`'s own agent goes on with for alias `to`: `@fable` in a Claude task.
     pub(super) fn alias_switch(&self, subject: &Subject, to: &Handover) -> Option<String> {
-        let here = self.runner_of(subject)?;
-        let (.., id) =
-            self.models.aliases().into_iter().find(|(name, runner, _)| *name == to.key && *runner == here)?;
+        // `talk_models` lists its own runner's alone.
+        let (_, id) = self.alias(&to.key)?;
         self.talk_models(subject).contains(&id).then_some(id)
     }
 

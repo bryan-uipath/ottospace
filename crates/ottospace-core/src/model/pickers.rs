@@ -459,7 +459,9 @@ impl Model {
             }
             '@' if self.compose_applet => {
                 let names = agents::names(&self.models, Vec::new()).into_iter().filter(|name| self.builds_apps(name));
-                let names = names.map(|name| row("agent", name, String::new()));
+                // The default's row is its alias's already.
+                let names = names.filter(|name| name != crate::applets::BUILDS);
+                let names = names.map(|name| row("agent", name.clone(), self.alias_detail(&name).unwrap_or_default()));
                 std::iter::once(row(NONE, crate::applets::BUILDS.into(), "default".into())).chain(names).collect()
             }
             '@' => {
@@ -514,8 +516,16 @@ impl Model {
 
     /// Whether agent `name` can build an app: a model of `BUILDER`'s (`applets::Make::model`).
     pub(super) fn builds_apps(&self, name: &str) -> bool {
-        let agent = agents::read(name, &self.models);
+        let agent = self.builder(name);
         agent.runner == Some(crate::applets::BUILDER) && agent.model.is_some()
+    }
+
+    /// What `name` runs in the new-app box: an alias's model, never a saved agent's.
+    pub(super) fn builder(&self, name: &str) -> agents::Agent {
+        match self.alias(name) {
+            Some((runner, model)) => agents::Agent { runner: Some(runner), model: Some(model), effort: None },
+            None => agents::read(name, &self.models),
+        }
     }
 
     /// The open picker's list: its rows, the one highlighted (that ↑ ↓ went to, else the line's

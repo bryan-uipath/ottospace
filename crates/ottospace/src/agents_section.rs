@@ -1,7 +1,7 @@
 //! The Agents section: each persona, what it runs, and the tasks it works
 //! (`Model::personas`). A task's row opens its conversation, as in Tasks.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
+use gpui::{AnyElement, AnyView, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use ottospace_core::list::{ListGroup, ListRow};
 use ottospace_core::model::Action;
 use ottospace_core::model::personas::Persona;
@@ -9,7 +9,7 @@ use ottospace_core::row_menu::MenuOf;
 use ottospace_core::theme;
 
 use crate::look::rgb;
-use crate::{Mark, Workspace, cut_text, mark, rect, row_meta, sidebar_row, ui, well, words};
+use crate::{Mark, Tooltip, Workspace, cut_text, mark, rect, row_meta, sidebar_row, ui, well, words};
 
 impl Workspace {
     pub(crate) fn render_agents_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -56,17 +56,19 @@ impl Workspace {
         if !aliases.is_empty() {
             let open = !self.model.is_folded(&ListGroup::Latest);
             let (control, name) = ("agent-group:latest".into(), ("Latest models".into(), aliases.len()));
-            let tip = "Tag one: @ and its name runs the newest model its runner lists";
+            let tip = "Each family's newest, by its @ tag";
             let fold = Action::GroupFold { group: ListGroup::Latest };
             groups.push(self.group_heading(control, (open, at), name, Some(tip.into()), fold, cx).into_any_element());
             let rows = aliases.into_iter().filter(|_| open).enumerate().map(|(place, alias)| {
-                let row = sidebar_row(("agent-alias", place), false)
+                let tip = format!("@{} · {}", alias.name, alias.detail);
+                // It opens nothing: no hover, no key.
+                let row = ui::list_row(("agent-alias", place), ui::Row::Inert, ui::State::focus(false))
                     // Past the chevron's column, its name under the agents' colours.
                     .child(div().flex_none().w(px(10.)))
                     .child(div().flex_none().child(format!("@{}", alias.name)))
                     .child(div().flex_1())
                     .child(row_meta(alias.detail).min_w_0().flex_shrink().truncate())
-                    .child(self.controls.mark(format!("agent-alias:{}", alias.name)));
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
                 row.into_any_element()
             });
             groups.extend(well(rows.collect(), 0.));

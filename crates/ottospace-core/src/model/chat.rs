@@ -791,8 +791,7 @@ impl Model {
 
     /// Task `id` is `tag`'s from its next start.
     pub(super) fn retag(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
-        // An alias as the model it stands for, as `assign` files it.
-        let tag = self.alias(&tag).map_or(tag, |(runner, model)| agents::tag(runner, &model));
+        let tag = self.filed_tag(tag);
         self.tasks.set_persona(id, None);
         self.tasks.set_agent(id, tag.clone());
         // A level picked for the outgoing agent is not the next one's.

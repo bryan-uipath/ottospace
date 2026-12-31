@@ -862,7 +862,7 @@ review the export PR >canvas-app @codex $code-review /src/export
 - **A runner and a model.** `@claude-opus-5-5` is Claude Code with the model `claude-opus-5-5`
   (Claude's ids start with `claude-`, so the tag is the id); `@codex-gpt-6-astra` is Codex with
   `gpt-6-astra`. The dropdown offers each runner's models, 8 rows on show, ↑ ↓ the rest: those its
-  CLI lists, asked at each start in the background (Claude Code's `initialize`, no API call; Codex's
+  CLI lists, asked at each start and every 6 hours in the background (Claude Code's `initialize`, no API call; Codex's
   `model/list`, which may fetch its catalog; after your `account_switch`, so your account's own), else the built-in
   ones (the `agent_models` default); the `agent_models` [setting](#settings) replaces a runner's
   list. Recheck Models (the palette, the Tasks menu) asks again and says what it read; a CLI that
@@ -872,10 +872,11 @@ review the export PR >canvas-app @codex $code-review /src/export
   runner, or `claude-…` or `codex-…`, is not offered: the name means the runner or its model.
   Name saved agents otherwise.
 - **A family's newest model.** `@opus`, `@fable`, `@astra`: the newest version of that family in the lists
-  above, so a model released moves it (the CLIs are asked again every 6 hours too). The dropdown's row and
+  above, so a model released moves it. The dropdown's row and
   the agent picker's chip say the runner and model it stands for, and Agents lists each under Latest
   models. A task is filed with that model and keeps it. `default_agent` may be one: the worker then
-  follows it. In a running task's message, one of its own runner's switches the model in place; another
+  follows it. In a running task's message, one of its own runner's switches the model in place (Claude Code's:
+  Codex changes no model mid-task, so its own families are not offered there); another
   runner's hands the task to it. A saved agent of the same name (`opus.md`) wins.
 - **An effort.** `@claude-opus-5-6@high`, `@codex-gpt-6-astra@high`, `@claude@high`: the agent
   starts at that effort level (Claude Code's `--effort`, Codex's `-c model_reasoning_effort`), and a
