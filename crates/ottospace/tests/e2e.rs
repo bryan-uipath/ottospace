@@ -41438,7 +41438,7 @@ fn list_mode_brings_a_task_heading_back_into_view() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_opens_one() {
+fn the_skills_section_lists_made_up_skills_by_who_loads_them_and_a_click_opens_one() {
     // A made-up home: a skill of any agent's, Claude's own and a link to the shared one, Codex's,
     // a plugin's; and a listed repository with a skill of its own.
     let root = support::temp(&format!("ottospace-e2e-skills-{}", std::process::id()));
@@ -41481,9 +41481,9 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
         let rects = rows.iter().filter(|row| row["kind"] == "row").all(|row| row["row"].is_array());
         (rects && rows.iter().map(line).eq(want.iter().map(|line| line.to_string()))).then_some(rows)
     };
-    // Agents, Claude (the link to the shared one, its own), Codex, the plugin's.
-    let global = ["heading 5", "heading 1", "row", "heading 2", "row", "row", "heading 1", "row", "heading 1", "row"];
-    let rows = otto.wait_for("five skills drawn", |o| drawn(o, &global));
+    // Common (the shared one, once), Claude Code only (its own, the plugin's), Codex only.
+    let global = ["heading 4", "heading 1", "row", "heading 2", "row", "row", "heading 1", "row"];
+    let rows = otto.wait_for("four skills drawn", |o| drawn(o, &global));
     let tops: Vec<f64> = rows.iter().filter(|r| r["kind"] == "row").map(|r| rect(&r["row"])[1]).collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("made-up"), "no name in the state");
