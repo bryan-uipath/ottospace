@@ -631,6 +631,10 @@ impl Model {
     /// words and the workers alone, before a name is looked up here. Else a refusal would tell it which
     /// repositories, agents, skills and tabs this Mac has.
     pub fn line_there(&self, line: &str, machine: Option<&str>) -> Result<(), String> {
+        // Of several lines, which is the title's depends on the names known here: `@name\nfix it >app`.
+        if line.chars().any(char::is_control) {
+            return Err("the line is one line: the rest goes in body".into());
+        }
         let draft = crate::compose::parse_any(line);
         if draft.title.trim().is_empty() {
             return Err("the line needs a title besides its tags".into());
@@ -1787,6 +1791,21 @@ pub(super) mod tests {
             assert!(!why.contains("secret"), "{why}");
         }
         assert!(m.line_there("fix it >app", Some("zeus")).is_err());
+        // A tag alone on the first line: read as the title or not by whether the name is known here.
+        for name in ["secret", "absent"] {
+            for end in ["\n", "\r\n", "\r"] {
+                let said = m.line_there(&format!(">{name}{end}fix it >app @claude"), atlas);
+                assert_eq!(said, Err("the line is one line: the rest goes in body".into()));
+            }
+        }
+        // What it lets by, the filing's own check takes too, whatever other names are known here.
+        for name in ["secret", "absent"] {
+            let line = format!(">{name} fix it >app @claude");
+            assert_eq!(
+                (m.line_there(&line, atlas), m.suggest_check(&line, "atlas", &m.known)),
+                (Ok(()), Ok(WorkerId(9)))
+            );
+        }
     }
 
     /// Unstarted tasks one agent there filed are bounded; one started or done makes room.

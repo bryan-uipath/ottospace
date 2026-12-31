@@ -134,7 +134,7 @@ fn tool(name: &str) -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "line": { "type": "string", "description": "Title and tags, max 500 chars" },
+                    "line": { "type": "string", "description": "Title and tags on one line, max 500 chars" },
                     "body": { "type": "string", "description": "All its agent needs to know" },
                     "machine": { "type": "string", "description": "A `machines` name to suggest, with >repo one of \
                         its folders; the user picks where it runs. None: the user's Mac" },
