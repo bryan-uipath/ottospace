@@ -11,6 +11,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::completion::{Offer, Word, name_start, names};
 use super::problems::{Fault, Problems};
 use super::rail_review::RAIL;
+use super::references::Reference;
 use super::stops::Stops;
 use super::{Action, Effect, Kind, Mode, Model, Origin, PaneId};
 use crate::buffer::{Buffer, Splice};
@@ -39,7 +40,9 @@ pub enum Step {
     Hover,
     /// F12, vim's `gd`, a ⌘-click: the caret to where the word at it is defined.
     Definition,
-    /// ⌃-, vim's ⌃O: back to where the last `Definition` was asked.
+    /// ⇧F12, vim's `gr`: where the word at the caret is used, in its repository (`references`).
+    References,
+    /// ⌃-, vim's ⌃O: back to where the last `Definition` was asked, or a reference gone to.
     Back,
     /// ⌃Space, ⌥Esc: what may finish the word at the caret.
     Complete,
@@ -96,6 +99,11 @@ pub enum Step {
     Found {
         ask: u64,
         said: Result<Option<Spot>, String>,
+    },
+    /// As `Answer`, to a `Want::References`: none, if it names no place.
+    Referred {
+        ask: u64,
+        said: Result<Vec<Reference>, String>,
     },
     /// As `Answer`, to a `Want::Completion`.
     Offered {
@@ -176,6 +184,7 @@ pub struct Use {
 pub enum Want {
     Hover,
     Definition,
+    References,
     Completion,
     /// Where else its file uses it: asked by itself, once the caret rests there.
     Uses,
@@ -232,7 +241,7 @@ impl Step {
     pub(super) fn users(&self) -> bool {
         matches!(self, Step::Hover | Step::Definition | Step::Back | Step::Start | Step::TurnOn | Step::Close)
             || matches!(self, Step::Complete | Step::Move { .. } | Step::Take { .. } | Step::Stop { .. })
-            || matches!(self, Step::Problem { .. })
+            || matches!(self, Step::Problem { .. } | Step::References)
     }
 }
 
@@ -471,7 +480,7 @@ impl Language {
     }
 
     /// `file`'s repository, if the user turned it on.
-    fn on(&self, file: &str) -> Option<&Place> {
+    pub(super) fn on(&self, file: &str) -> Option<&Place> {
         self.place(file).filter(|place| self.repos.contains(&place.repo))
     }
 }
@@ -538,7 +547,7 @@ impl Model {
         }
         // A search typed, or `r` waiting for its character: ↵ and Esc are vim's.
         let vim = self.viewer(pane)?.vim.as_ref();
-        if !matches!(key, "cmd-y" | "f12" | "f8" | "shift-f8")
+        if !matches!(key, "cmd-y" | "f12" | "shift-f12" | "f8" | "shift-f8")
             && vim.is_some_and(|vim| vim.search().is_some() || vim.pending().is_some())
         {
             return None;
@@ -551,6 +560,7 @@ impl Model {
             ("ctrl-space" | "alt-escape", _) if self.completes(pane) => Some(Step::Complete),
             ("cmd-y", _) => Some(Step::Hover),
             ("f12", _) => Some(Step::Definition),
+            ("shift-f12", _) => Some(Step::References),
             ("f8" | "shift-f8", _) => Some(Step::Problem { delta: if key == "f8" { 1 } else { -1 } }),
             // One that came by itself goes as Esc leaves Insert; hidden with nothing to offer, Esc is the editor's.
             ("escape", Some(hover)) if !hover.quiet => Some(Step::Close),
@@ -577,6 +587,8 @@ impl Model {
                 self.hover_ask(Want::Hover, effects);
             }
             Step::Definition => self.hover_ask(Want::Definition, effects),
+            Step::References => self.hover_ask(Want::References, effects),
+            Step::Referred { ask, said } => self.references_found(ask, said, effects),
             Step::Complete => self.hover_ask(Want::Completion, effects),
             Step::Move { delta } => self.completion_move(delta),
             Step::Problem { delta } => self.problem_go(delta, effects),
@@ -644,7 +656,9 @@ impl Model {
                 let Some(hover) = self.language.hover.as_mut().filter(asked) else { return };
                 match said {
                     Ok(Some(spot)) => {
-                        if let Some(hover) = self.language.hover.take() {
+                        // Under the sneak labels, say, nothing moves.
+                        let here = self.keyboard_viewer();
+                        if let Some(hover) = self.language.hover.take().filter(|hover| here == Some(hover.pane)) {
                             self.definition_go(hover, spot, effects);
                         }
                     }
@@ -765,18 +779,19 @@ impl Model {
         })
     }
 
-    /// `action` is where a definition the user asked for in the code view is: the keyboard goes there, as they asked.
+    /// `action` is where a definition the user asked for in the code view is, or the list of its uses: the keyboard
+    /// goes there, as they asked.
     pub(super) fn code_leads(&self, action: &Action) -> bool {
-        let Action::Language(Step::Found { ask, said: Ok(Some(_)) }) = action else { return false };
+        let ask = match action {
+            Action::Language(Step::Found { ask, said: Ok(Some(_)) }) => ask,
+            Action::Language(Step::Referred { ask, said: Ok(found) }) if !found.is_empty() => ask,
+            _ => return false,
+        };
         let asked = |hover: &Hover| hover.pane == RAIL && hover.ask == *ask && hover.shows == Shows::Waiting;
         self.language.hover.as_ref().is_some_and(asked)
     }
 
-    fn definition_go(&mut self, hover: Hover, to: Spot, effects: &mut Vec<Effect>) {
-        // Under the sneak labels, say, nothing moves.
-        if self.keyboard_viewer() != Some(hover.pane) {
-            return;
-        }
+    pub(super) fn definition_go(&mut self, hover: Hover, to: Spot, effects: &mut Vec<Effect>) {
         let Some(buffer) = self.language_buffer(&hover.file) else { return };
         let [line, column] = place(buffer, hover.byte()).map(|n| n as u32);
         let Hover { pane: from, file, diff, .. } = hover;
@@ -1338,6 +1353,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::super::problems::Level;
+    use super::super::references::Row;
     use super::*;
     use crate::layout::Axis;
     use crate::viewer::Read;
@@ -1911,6 +1927,83 @@ mod tests {
         // Open already, it is gone to.
         defined(&mut m, 3, b, [0, 0]);
         assert_eq!(head(&m), (to, 0));
+    }
+
+    fn referred(m: &mut Model, ask: u64, found: &[(&str, u32, &str)]) -> Vec<Effect> {
+        let one = |&(file, line, text): &(&str, u32, &str)| {
+            let column = text.find("tide").unwrap() as u32;
+            let at = Spot { file: file.into(), line, column, utf16: false };
+            Reference { at, ends: column + 4, line: text.into() }
+        };
+        step(m, Step::Referred { ask, said: Ok(found.iter().map(one).collect()) }, Origin::System)
+    }
+
+    fn listed(m: &Model) -> Vec<(String, String)> {
+        let palette = m.palette.as_ref().unwrap();
+        let (rows, _) = palette.references.as_ref().unwrap().matches(palette.query.text());
+        let name = |row: &Row| row.lit.iter().map(|at| row.text.chars().nth(*at).unwrap()).collect::<String>();
+        rows.iter().map(|row| (row.place.clone(), name(row))).collect()
+    }
+
+    #[test]
+    fn a_words_uses_are_listed_and_one_gone_to_and_back_from() {
+        for keys in [&["shift-f12"][..], &["g", "r"]] {
+            let mut m = if keys.len() > 1 { vim(APP) } else { with(&[APP]) };
+            let (pane, _) = open(&mut m, A);
+            read_text(&mut m, pane, A, "tide;\nlet b\ntide;\n", 2);
+            placed(&mut m, A, APP, APP);
+            step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+            keys.iter().for_each(|name| drop(key(&mut m, name, Origin::Socket)));
+            assert!(m.language_hover().is_none(), "a client's");
+            keys.iter().for_each(|name| drop(key(&mut m, name, Origin::User)));
+            let ask = m.language_hover().unwrap().ask;
+            referred(&mut m, ask + 1, &[(A, 0, "tide;")]);
+            assert!(m.palette.is_none(), "another question's");
+            let far = "/code/app/src/b.ts";
+            let long = format!("    {}tide", "é".repeat(200));
+            let found =
+                [(far, 7, &*long), (A, 2, "tide;"), (A, 0, "\ttide;"), (A, 0, "\ttide;"), ("/lib/c.ts", 0, "tide")];
+            referred(&mut m, ask, &found);
+            let at = |place: &str| (place.to_string(), "tide".to_string());
+            let own = A.strip_prefix("/code/app/").unwrap();
+            let all = [at(&format!("{own}:1")), at(&format!("{own}:3")), at("src/b.ts:8"), at("/lib/c.ts:1")];
+            assert_eq!(listed(&m), all, "the file's own first, each once");
+            let palette = m.palette.as_ref().unwrap();
+            assert_eq!((palette.references.as_ref().unwrap().word.as_str(), palette.count()), ("tide", 4));
+            assert!(m.language_hover().is_none());
+            // By its file and its code, in any order; none: it stays open.
+            let ask = |m: &mut Model, text: &str| {
+                m.palette.as_mut().unwrap().query = crate::edit::Field::new(text, 100);
+                listed(m)
+            };
+            assert_eq!(ask(&mut m, "tide B.TS"), [at("src/b.ts:8")]);
+            assert_eq!(ask(&mut m, "nowhere"), []);
+            m.update(Action::PaletteChoose { index: None }.sent_by(Origin::User));
+            assert!(m.palette.is_some());
+            ask(&mut m, "b.ts");
+            m.update(Action::PaletteChoose { index: None }.sent_by(Origin::User));
+            assert!(m.palette.is_none() && m.on_file(m.focused.unwrap(), far));
+            step(&mut m, Step::Back, Origin::User);
+            assert_eq!(m.keyboard_viewer(), Some(pane));
+        }
+    }
+
+    #[test]
+    fn a_word_with_no_use_says_so_and_one_answered_too_late_opens_nothing() {
+        let mut m = with(&[APP]);
+        let (pane, _) = open(&mut m, A);
+        read_text(&mut m, pane, A, "tide;\nlet b\n", 2);
+        placed(&mut m, A, APP, APP);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        key(&mut m, "shift-f12", Origin::User);
+        let ask = m.language_hover().unwrap().ask;
+        referred(&mut m, ask, &[]);
+        assert_eq!((shows(&m), m.palette.is_some()), (Some(&Shows::Nothing), false));
+        key(&mut m, "shift-f12", Origin::User);
+        let ask = m.language_hover().unwrap().ask;
+        key(&mut m, "down", Origin::User);
+        referred(&mut m, ask, &[(A, 0, "tide;")]);
+        assert!(m.palette.is_none());
     }
 
     #[test]

@@ -7811,6 +7811,7 @@ pub mod rail_places;
 pub mod rail_review;
 pub mod rail_rows;
 pub mod rail_uses;
+pub mod references;
 pub mod remote;
 pub mod remote_agents;
 pub mod remote_brief;
@@ -13342,7 +13343,17 @@ impl Model {
                 let built_in = self.config_ts_built_in().map(|own| own.title.clone()).collect();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own, built_in });
+                self.palette = Some(Palette {
+                    query,
+                    selected,
+                    tasks,
+                    features,
+                    themes,
+                    goto: None,
+                    references: None,
+                    own,
+                    built_in,
+                });
             }
             Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
                 self.goto_again(effects);
@@ -13375,6 +13386,10 @@ impl Model {
                 if matches!(palette.view(), View::Places | View::Files) {
                     self.palette = Some(palette);
                     return self.goto_choose(at, effects);
+                }
+                if palette.references.is_some() {
+                    self.palette = Some(palette);
+                    return self.reference_choose(at, effects);
                 }
                 // Listing spaces: the tab on show moves to the end of the chosen one's tabs.
                 if let Some(tasks) = &palette.tasks {
@@ -13434,8 +13449,9 @@ impl Model {
                 }
             }
             Action::ClosePalette => {
-                self.palette = None;
+                let list = self.palette.take().and_then(|palette| palette.references);
                 self.palette_closed(effects);
+                self.references_left(list, effects);
             }
             Action::InspectorOpen { pane, app } => {
                 // An inspector's own pane reads no window.

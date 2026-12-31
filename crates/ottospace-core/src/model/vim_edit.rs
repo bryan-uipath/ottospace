@@ -281,8 +281,12 @@ impl Model {
                 return;
             }
             Command::Crumbs => return self.crumbs_ask(id, effects),
-            Command::Hover | Command::Definition => {
-                let key = if matches!(command, Command::Hover) { "cmd-y" } else { "f12" };
+            Command::Hover | Command::Definition | Command::References => {
+                let key = match command {
+                    Command::Hover => "cmd-y",
+                    Command::Definition => "f12",
+                    _ => "shift-f12",
+                };
                 if let Some(step) = self.language_key(key) {
                     self.language_step(step, effects);
                 }

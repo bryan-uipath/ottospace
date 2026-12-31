@@ -32,6 +32,7 @@ fn reads(command: &Command) -> bool {
         | Command::Comment
         | Command::Hover
         | Command::Definition
+        | Command::References
         | Command::Jump { .. } => true,
         _ => false,
     }
@@ -112,8 +113,8 @@ impl Model {
                 _ => vim.press(key),
             };
             // What takes text away or to the clipboard, a comment under their name, and a server asked, is the user's alone.
-            let users =
-                matches!(command, Command::Operate { .. } | Command::Comment | Command::Hover | Command::Definition);
+            let asks = matches!(command, Command::Hover | Command::Definition | Command::References);
+            let users = asks || matches!(command, Command::Operate { .. } | Command::Comment);
             if reads(&command) && (self.by_user || !users) {
                 self.diff_vim_run(id, command, effects);
             }

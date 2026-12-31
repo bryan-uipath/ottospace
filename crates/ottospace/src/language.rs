@@ -13,13 +13,14 @@ use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
 use ottospace_core::model::language::{Doing, Edit, Hover, Place, Revision, Shows, Spot, Step, Use, Want, Wanted};
 use ottospace_core::model::problems::{Fault, Level};
+use ottospace_core::model::references::Reference;
 use ottospace_core::settings::expand_home;
 use ottospace_core::snippet;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
 use ottospace_lsp::client::{
     Completion, Diagnostic, Event, additions, address, completion_item, completions, definition, diagnostics,
-    highlights, hover_text,
+    highlights, hover_text, references,
 };
 use ottospace_lsp::known::TYPESCRIPT;
 use ottospace_lsp::position::{Encoding, Position, position};
@@ -128,6 +129,26 @@ fn spot_of(file: &str, at: Position, utf16: bool) -> Spot {
     Spot { file: file.to_string(), line, column, utf16 }
 }
 
+/// Each place `found` with its line: in the `open` files' text, else as its file is on disk.
+fn read_references(
+    found: Vec<(PathBuf, [Position; 2])>,
+    mut open: HashMap<String, String>,
+    utf16: bool,
+) -> Vec<Reference> {
+    let mut real: HashMap<PathBuf, String> = HashMap::new();
+    let mut read = |(path, [from, to]): (PathBuf, [Position; 2])| {
+        // As a viewer's: one through a link is of the same file.
+        let file = real
+            .entry(path)
+            .or_insert_with_key(|path| path.canonicalize().as_ref().unwrap_or(path).to_string_lossy().into_owned());
+        let text = open.entry(file.clone()).or_insert_with_key(|file| crate::viewer::text_of(file).unwrap_or_default());
+        let line = text.lines().nth(from.line).unwrap_or_default().to_string();
+        let ends = if to.line == from.line { u32::try_from(to.character).unwrap_or(u32::MAX) } else { u32::MAX };
+        Reference { at: spot_of(file, from, utf16), ends, line }
+    };
+    found.into_iter().map(&mut read).collect()
+}
+
 fn edits_of(file: &str, edits: Vec<([Position; 2], String)>, utf16: bool) -> Vec<Edit> {
     let place = |at| spot_of(file, at, utf16);
     edits.into_iter().map(|([from, to], text)| Edit { from: place(from), to: place(to), text }).collect()
@@ -215,6 +236,12 @@ impl Running {
         let (method, params) = match &question.about {
             About::Word(Want::Hover) => ("textDocument/hover", params),
             About::Word(Want::Definition) => ("textDocument/definition", params),
+            About::Word(Want::References) => {
+                let context = json!({ "includeDeclaration": true });
+                let (document, position) = (&params["textDocument"], &params["position"]);
+                let params = json!({ "textDocument": document, "position": position, "context": context });
+                ("textDocument/references", params)
+            }
             About::Word(Want::Completion) => ("textDocument/completion", params),
             About::Word(Want::Uses) => ("textDocument/documentHighlight", params),
             About::Word(Want::Problems) => {
@@ -336,6 +363,27 @@ impl Workspace {
                         steps.push(match want {
                             Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
                             Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
+                            Want::References => {
+                                let found = match result {
+                                    Ok(said) => references(&said),
+                                    Err(why) => {
+                                        steps.push(Step::Referred { ask, said: Err(why) });
+                                        continue;
+                                    }
+                                };
+                                // An open one's text may be unsaved: the server read that.
+                                let open = running.files.keys();
+                                let open = open.filter_map(|file| {
+                                    Some((file.clone(), self.model.language_text(file)?.to_string()))
+                                });
+                                let (open, tx) = (open.collect(), languages.placed.0.clone());
+                                std::thread::spawn(move || {
+                                    let said = Ok(read_references(found, open, utf16));
+                                    let _ = tx.send(Step::Referred { ask, said });
+                                    ottospace_mac::wake::post();
+                                });
+                                continue;
+                            }
                             Want::Uses => {
                                 let used = |[from, to]: [Position; 2]| Use {
                                     line: from.line,
@@ -488,6 +536,7 @@ impl Workspace {
             Shows::NoRepo => words("This file is in no repository: a server starts only in one you turned on.".into()),
             Shows::Placing | Shows::Waiting => words("Asking TypeScript…".into()),
             Shows::Nothing if hover.want == Want::Definition => words("No definition found.".into()),
+            Shows::Nothing if hover.want == Want::References => words("Nothing uses this.".into()),
             Shows::Nothing if hover.want == Want::Completion => words("Nothing finishes this.".into()),
             Shows::Nothing => words("Nothing is known here.".into()),
             Shows::Offers(_) => self.completion_rows(list.as_ref()?, f32::from(tallest) - 10., cx),
@@ -609,8 +658,13 @@ impl Workspace {
                 self.model.language_uses(id, row, line).iter().map(move |at| [row, at.start, at.end])
             })
             .collect();
+        let list = self.model.palette.as_ref().and_then(|palette| {
+            let (rows, all) = palette.references.as_ref()?.matches(palette.query.text());
+            let rows: Vec<_> = rows.iter().map(|row| json!([row.place, row.text, row.lit])).collect();
+            Some(json!({ "rows": rows, "all": all }))
+        });
         Some(
-            json!({ "uses": uses, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
+            json!({ "references": list, "uses": uses, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
         )
     }
 }

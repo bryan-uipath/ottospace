@@ -200,6 +200,8 @@ pub enum Command {
     Hover,
     /// `gd`: to where the word at the caret is defined (`language`).
     Definition,
+    /// `gr`: where the word at the caret is used.
+    References,
     /// `]d`, `[d`: to the next error or warning, or the one before.
     Problem {
         delta: i32,
@@ -628,6 +630,7 @@ impl Vim {
             "m" if g => return Command::Comment,
             "s" if g => return Command::Crumbs,
             "d" if g => return Command::Definition,
+            "r" if g => return Command::References,
             "h" if g => return Command::Hover,
             "v" if g => return Command::Reselect,
             "i" if g => return Command::Insert { enter: Enter::Last, count },

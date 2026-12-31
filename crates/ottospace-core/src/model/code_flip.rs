@@ -672,4 +672,29 @@ mod tests {
         let said = user(&mut m, Action::ReviewOpen { root: None });
         assert!(matches!(said[..], [Effect::Notice { .. }]), "{said:?}");
     }
+
+    #[test]
+    fn a_names_uses_asked_in_its_diff_are_listed_by_the_panes_and_closed_it_has_the_keyboard_again() {
+        use crate::model::language::Step as Asks;
+        for (second, chosen) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (mut m, found) = asked(second, |_| ());
+            let Action::Language(Asks::Found { ask, said: Ok(Some(at)) }) = found else { panic!() };
+            let effects = {
+                let line = "let b".to_string();
+                let said = Ok(vec![crate::model::references::Reference { at: at.clone(), ends: 5, line }]);
+                m.update(Action::Language(Asks::Referred { ask, said }).sent_by(Origin::System))
+            };
+            assert_eq!((m.mode(), m.code_open()), (Mode::Palette, true));
+            assert_eq!((effects.contains(&Effect::PanesKeys), m.keyboard_viewer()), (second, None));
+            if !chosen {
+                let effects = user(&mut m, Action::ClosePalette);
+                assert_eq!((effects.contains(&Effect::CodeKeys), m.code_open()), (second, true));
+                continue;
+            }
+            user(&mut m, Action::PaletteChoose { index: None });
+            let to = m.focused.unwrap();
+            assert_eq!((m.code_here(), m.keyboard_viewer()), (false, Some(to)));
+            assert_eq!(m.pane(to).unwrap().kind, Kind::File { path: at.file.clone() });
+        }
+    }
 }
