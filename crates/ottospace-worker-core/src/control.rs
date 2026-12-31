@@ -75,6 +75,30 @@ pub struct JobRow {
     pub running: bool,
     /// While running: the lease's time left, in ms.
     pub lease_left: Option<u64>,
+    /// The rest is for the dashboard, on this machine's own screen (an older worker says none of it).
+    #[serde(default)]
+    pub runner: String,
+    /// The first line of what it was asked.
+    #[serde(default)]
+    pub task: String,
+    /// The last thing its agent said.
+    #[serde(default)]
+    pub said: String,
+    /// Where it works: the shared folder, or its own worktree.
+    #[serde(default)]
+    pub cwd: String,
+    /// Its questions the main has not answered yet.
+    #[serde(default)]
+    pub waiting: usize,
+}
+
+/// `text`'s first line with words, at most `most` characters of it: a dashboard's row.
+pub fn first_line(text: &str, most: usize) -> String {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    match line.char_indices().nth(most) {
+        Some((at, _)) => format!("{}…", line[..at].trim_end()),
+        None => line.to_string(),
+    }
 }
 
 impl Reply {
@@ -107,6 +131,19 @@ mod tests {
         assert!(Reply::ended(&[]).ok);
         let r = Reply::ended(&[42]);
         assert!(!r.ok && r.text.starts_with("NOT stopped") && r.text.contains("42"));
+    }
+
+    #[test]
+    fn a_row_shows_the_first_line_with_words() {
+        assert_eq!(first_line("\n  Fix the build \nthen push", 40), "Fix the build");
+        assert_eq!((first_line("héllo wörld", 6), first_line("", 6)), ("héllo…".into(), String::new()));
+    }
+
+    #[test]
+    fn an_older_workers_row_still_reads() {
+        let row = r#"{"id":"1","main":"m","main_key":"k","alias":"a","running":true,"lease_left":null}"#;
+        let row: JobRow = serde_json::from_str(row).unwrap();
+        assert!(row.running && row.cwd.is_empty() && row.waiting == 0);
     }
 
     #[test]

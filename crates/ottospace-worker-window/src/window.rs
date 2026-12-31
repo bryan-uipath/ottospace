@@ -22,11 +22,15 @@ use crate::window::client::Asked;
 use crate::window::look::Kind;
 use crate::window::pairing::Pairing;
 
+mod awake;
+mod city;
 /// The worker's own: its home and socket, never a copy that drifts.
 #[path = "../../ottospace-worker/src/client.rs"]
 mod client;
+mod dash;
 mod look;
 mod pairing;
+mod repos;
 
 /// The worker's home, as it finds it.
 fn home() -> PathBuf {
@@ -814,6 +818,9 @@ impl Render for Panel {
         if let Some((ok, text)) = &self.said {
             root = root.child(look::said(if *ok { look::OK } else { look::ERROR }, text.clone()));
         }
+        root = root.child(row().pt_2().child(
+            look::button("dashboard", Kind::Primary, "Open dashboard", None).on_click(|_, _, cx| dash::open(cx)),
+        ));
         root = root.child(row().pt_2().child(button("pair-another", "Pair with another Mac…").on_click(cx.listener(
             |this, _, _, cx| {
                 // Not the Mac paired already: its address would pair it again.
@@ -919,6 +926,17 @@ pub(crate) fn main() {
         return;
     }
     Application::new().run(|cx: &mut App| {
+        // The last window closed ends it: the dashboard may outlive the window that opened it.
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        // `--dashboard`: this machine's dashboard alone, for a display of its own.
+        if std::env::args().nth(1).as_deref() == Some("--dashboard") {
+            return dash::open(cx);
+        }
         let bounds = Bounds::centered(None, size(px(720.), px(760.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -984,7 +1002,6 @@ pub(crate) fn main() {
             eprintln!("ottospace-worker-window: no window");
             cx.quit();
         }
-        cx.on_window_closed(|cx| cx.quit()).detach();
     });
 }
 

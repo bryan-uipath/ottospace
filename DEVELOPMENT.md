@@ -382,7 +382,7 @@ A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust
 1. Download [`ottospace-worker-windows-x86_64.zip`](https://github.com/bryan-uipath/taloplex/releases/download/worker-windows-latest/ottospace-worker-windows-x86_64.zip)
    (main's latest build; `SHA256SUMS-worker-windows` beside it) and unzip it to a folder of its own,
    e.g. `%LOCALAPPDATA%\Programs\ottospace-worker`. Keep the two `.exe` files together.
-2. Run `ottospace-worker-window.exe`. It is unsigned: SmartScreen asks first (More info, Run
+2. Run `ottospace-worker-window.exe` (`--dashboard`: this machine's dashboard alone, for a display of its own). It is unsigned: SmartScreen asks first (More info, Run
    anyway), and a company's application control may refuse it (plan, open decision 8).
 3. It opens to *Pair with your Mac*. On the Mac (`workers` flag): Machines, Trusted networks, check
    the network the PC shares with it (Wi-Fi, or a tailnet), Copy the address under it, then Pair a
