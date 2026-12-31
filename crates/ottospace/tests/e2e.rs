@@ -8999,10 +8999,24 @@ fn an_agent_tag_names_a_runner_and_a_model() {
     {
         let otto = Otto::launch_paged("agent-models", &[]);
         let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
-        // Each runner, then its models.
-        let claude = ["claude", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+        // Each runner, its aliases, then its models.
+        let claude = [
+            "claude",
+            "fable",
+            "opus",
+            "sonnet",
+            "haiku",
+            "claude-fable-5-2",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+        ];
         let codex = [
             "codex",
+            "astra",
+            "sol",
+            "terra",
+            "luna",
             "codex-gpt-6.3-astra",
             "codex-gpt-6.2-astra",
             "codex-gpt-6.2-sol",
@@ -9014,11 +9028,14 @@ fn an_agent_tag_names_a_runner_and_a_model() {
         ];
         let reply = offered(&otto, "fix @", &[&claude[..], &codex[..]].concat());
         let said = details(&reply);
-        assert_eq!((said[0].as_str(), said[2].as_str(), said[5].as_str()), ("runner", "claude model", "runner"));
-        assert_eq!(said[6], "codex model");
+        assert_eq!((said[0].as_str(), said[5].as_str(), said[9].as_str()), ("runner", "claude model", "runner"));
+        // An alias's row says what it runs now.
+        assert_eq!((said[2].as_str(), said[10].as_str()), ("claude · opus-5.5", "codex · gpt-6.3-astra"));
+        assert_eq!(said[14], "codex model");
         // A word of the name finds it. Tab takes it; ↵ files the task with the tag as it is.
-        assert_eq!(menu(&key("o p u s")), (vec!["claude-opus-5-5".to_string()], Some(0)));
-        assert_eq!(field(&key("tab")).0, "fix @claude-opus-5-5 ");
+        assert_eq!(menu(&key("o p u s")), (vec!["opus".to_string(), "claude-opus-5-5".to_string()], Some(0)));
+        assert_eq!(field(&key("tab")).0, "fix @opus ");
+        // Filed as the model the alias stands for.
         let reply = key("enter");
         let task = &reply["state"]["tasks"]["list"][0];
         assert_eq!((&task["title"], &task["agent"]), (&json!("fix"), &json!("claude-opus-5-5")));
@@ -9081,7 +9098,19 @@ fn the_models_are_the_clis_read_at_start_and_rechecked() {
         otto.user_key("escape escape");
         reply
     };
-    let reply = offered(&["claude", "claude-opus-5-6", "claude-haiku-5-5", "codex", "codex-gpt-7-made-up"]);
+    let reply = offered(&[
+        "claude",
+        "opus",
+        "haiku",
+        "claude-opus-5-6",
+        "claude-haiku-5-5",
+        "codex",
+        "made-up",
+        "codex-gpt-7-made-up",
+    ]);
+    // The Agents section's own list says what each alias runs.
+    let latest = |reply: &Value| reply["agents_bar"]["latest"].clone();
+    assert_eq!(latest(&reply)[0], json!({"name": "opus", "detail": "claude · opus-5.6"}));
     assert!(reply["notice"].is_null(), "the start's read is quiet: {}", reply["notice"]);
     // Opus 5.7 rolls out: the user's recheck finds it, and says so.
     claude(&["claude-opus-5-7"]);
@@ -9091,7 +9120,8 @@ fn the_models_are_the_clis_read_at_start_and_rechecked() {
         notice.as_str().is_some_and(|n| n.starts_with("Models:")).then_some(notice)
     });
     assert_eq!(told, "Models: Claude Code 1 · Codex 1");
-    offered(&["claude", "claude-opus-5-7", "codex", "codex-gpt-7-made-up"]);
+    let reply = offered(&["claude", "opus", "claude-opus-5-7", "codex", "made-up", "codex-gpt-7-made-up"]);
+    assert_eq!(latest(&reply)[0]["detail"], "claude · opus-5.7");
 }
 
 /// The owner: "specify effort in ottospace (for runners + models that support it)". The effort

@@ -51,6 +51,26 @@ impl Workspace {
             }
             groups.extend(well(rows, 0.));
         }
+        // Then each family's tag and the model it runs now; no task or menu of its own.
+        let aliases = self.model.aliases();
+        if !aliases.is_empty() {
+            let open = !self.model.is_folded(&ListGroup::Latest);
+            let (control, name) = ("agent-group:latest".into(), ("Latest models".into(), aliases.len()));
+            let tip = "Tag one: @ and its name runs the newest model its runner lists";
+            let fold = Action::GroupFold { group: ListGroup::Latest };
+            groups.push(self.group_heading(control, (open, at), name, Some(tip.into()), fold, cx).into_any_element());
+            let rows = aliases.into_iter().filter(|_| open).enumerate().map(|(place, alias)| {
+                let row = sidebar_row(("agent-alias", place), false)
+                    // Past the chevron's column, its name under the agents' colours.
+                    .child(div().flex_none().w(px(10.)))
+                    .child(div().flex_none().child(format!("@{}", alias.name)))
+                    .child(div().flex_1())
+                    .child(row_meta(alias.detail).min_w_0().flex_shrink().truncate())
+                    .child(self.controls.mark(format!("agent-alias:{}", alias.name)));
+                row.into_any_element()
+            });
+            groups.extend(well(rows.collect(), 0.));
+        }
         let list = div().id("agents").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(groups);
         self.bars.tracked("agents", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
@@ -137,7 +157,8 @@ impl Workspace {
     }
 
     /// The section as the state gives it: each persona's name, kind, what it runs, whether it
-    /// runs nothing, its tasks, and where its row and its tasks' rows were drawn.
+    /// runs nothing, its tasks, and where its row and its tasks' rows were drawn; `latest`, each
+    /// family's tag and what it runs now.
     pub(crate) fn agents_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let drawn = |at: usize| serde_json::json!(marks.get(&Mark::AgentRow(at)).copied().map(rect));
@@ -154,6 +175,6 @@ impl Workspace {
             row["task_rows"] = (first..first + shown).map(drawn).collect();
             rows.push(row);
         }
-        serde_json::json!({ "rows": rows })
+        serde_json::json!({ "rows": rows, "latest": self.model.aliases() })
     }
 }

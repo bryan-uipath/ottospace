@@ -66,7 +66,39 @@ impl Persona {
     }
 }
 
+/// A model family's tag and what it runs now: `opus`, `claude · opus-5.6 · high`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Alias {
+    pub name: String,
+    pub detail: String,
+}
+
 impl Model {
+    /// The families `@` names the newest model of (`agents::Models::aliases`), for the Agents
+    /// section. One a saved agent has the name of is that agent.
+    pub fn aliases(&self) -> Vec<Alias> {
+        let names = self.models.aliases().into_iter().map(|(name, ..)| name);
+        names.filter_map(|name| Some(Alias { detail: self.alias_detail(&name)?, name })).collect()
+    }
+
+    /// What alias `name` runs now, its effort last. None: it is no alias.
+    pub(super) fn alias_detail(&self, name: &str) -> Option<String> {
+        let (runner, model) = self.alias(name)?;
+        let (default, effort) = (self.default_agent(), self.default_effort.as_deref());
+        let level = agents::effort(name, None, default, effort, &self.models, &self.saved_agents);
+        let level = level.map(|level| format!(" · {level}")).unwrap_or_default();
+        Some(format!("{}{level}", self.model_label(Some(runner), &model)))
+    }
+
+    /// The runner and model alias `name` stands for now, unless a saved agent has the name.
+    pub(super) fn alias(&self, name: &str) -> Option<(crate::runner::RunnerId, String)> {
+        if self.is_saved(name) {
+            return None;
+        }
+        let aliases = self.models.aliases().into_iter();
+        aliases.filter(|(alias, ..)| alias.eq_ignore_ascii_case(name)).map(|(_, runner, id)| (runner, id)).next()
+    }
+
     /// The Agents section's personas: the worker, the dispatcher, the briefer, then each saved agent by name.
     /// A task belongs to the saved agent its `@agent` names, else to the worker.
     pub fn personas(&self) -> Vec<Persona> {
@@ -361,7 +393,11 @@ impl Model {
 
     /// Files `assign` on task `id`, and as its persona the saved agent its `@agent` names, else the
     /// default if that is one: a resume, or a new default, keeps who it was filed for.
-    pub(super) fn assign(&mut self, id: TaskId, assign: crate::tasks::Assign) {
+    /// An alias is filed as the model it stands for now: a resume stays on it when a newer one is out.
+    pub(super) fn assign(&mut self, id: TaskId, mut assign: crate::tasks::Assign) {
+        if let Some((runner, model)) = assign.agent.as_deref().and_then(|name| self.alias(name)) {
+            assign.agent = Some(agents::tag(runner, &model));
+        }
         self.tasks.assign(id, assign);
         // The tag as kept: one too long to keep names no persona either.
         let tag = self.tasks.get(id).map(|task| task.agent.clone());
@@ -434,6 +470,65 @@ mod tests {
         // A done task is no persona's.
         m.update(Action::TaskDone { id: 2 });
         assert!(m.personas().iter().all(|p| !p.tasks.contains(&2)));
+    }
+
+    /// The owner: "@astra for latest codex astra, @opus for latest claude opus … not baked in", and what
+    /// each runs shown. A release moves the alias; a task filed keeps its model; a saved agent keeps its name.
+    #[test]
+    fn an_alias_is_its_familys_newest_listed_model() {
+        use crate::agents::Found;
+        use crate::runner::RunnerId::{Claude, Codex};
+        let mut m = Model::default();
+        let read = |m: &mut Model, claude: &[&str], codex: &[&str]| {
+            let list = |ids: &[&str]| ids.iter().map(|id| Found::from(*id)).collect::<Vec<_>>();
+            m.update(Action::RecheckModels { told: false }.sent_by(Origin::System));
+            let models = vec![(Claude, list(claude)), (Codex, list(codex))];
+            m.update(Action::ModelsRead { asked: m.models_asked, models }.sent_by(Origin::System));
+        };
+        let shown = |m: &Model| m.aliases().into_iter().map(|a| (a.name, a.detail)).collect::<Vec<_>>();
+        let names = crate::compose::Names { agents: agents::names(&m.models, Vec::new()), skills: vec![] };
+        let line = String::new();
+        m.update(Action::SetKnown { line, typing: None, names: Some(names), paths: vec![], entries: vec![] });
+        assert!(m.known.names.agents.contains(&"luna".to_string()), "the built-in list's");
+        // The newest by version, wherever it is listed; no family, or one a tag reads otherwise: no alias.
+        let codex = ["gpt-6-astra", "gpt-6.10-astra", "gpt-6.3-astra", "gpt-6", "gpt-6-codex-mini"];
+        read(&mut m, &["claude-opus-5-6", "claude-opus-5-20251101", "claude-fable-5-2"], &codex);
+        let want =
+            [("opus", "claude · opus-5.6"), ("fable", "claude · fable-5.2"), ("astra", "codex · gpt-6.10-astra")];
+        assert_eq!(shown(&m), want.map(|(name, detail)| (name.to_string(), detail.to_string())));
+        assert!(!m.known.names.agents.contains(&"luna".to_string()), "gone with its list");
+        assert_eq!(m.agent_kind("Astra"), "codex · gpt-6.10-astra");
+        // A client's line, its names as the shell reads them: the built-in lists' alone.
+        let agents = agents::names(&agents::Models::default(), Vec::new());
+        let names = crate::compose::Names { agents, skills: vec![] };
+        let known = crate::compose::Known { names, ..Default::default() };
+        m.update(Action::TaskFromLine { line: "fix it @opus".into(), known, open: false, body: None, by: None });
+        read(&mut m, &["claude-opus-5-7", "claude-opus-5-6"], &codex);
+        assert_eq!(m.agent("opus").model.as_deref(), Some("claude-opus-5-7"));
+        let task = m.tasks.get(1).unwrap();
+        assert_eq!(task.agent.as_deref(), Some("claude-opus-5-6"), "filed as what it stood for");
+        let pill = crate::compose::Part::Tag { mark: '@', word: "@opus".into() };
+        assert!(crate::compose::parts(task.line.as_deref().unwrap(), task).contains(&pill));
+        // The user's own `opus.md` is theirs.
+        let saved = vec![Saved::new("opus".into(), Some("codex"), Some("gpt-6-astra"), "Mine.")];
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
+        assert_eq!(m.agent("opus").runner, Some(Codex));
+        assert!(m.is_saved("opus") && !shown(&m).iter().any(|(name, _)| name == "opus"));
+    }
+
+    /// A window left open asks the CLIs again; never before the start's own ask.
+    #[test]
+    fn the_models_are_asked_again_on_the_clock() {
+        let mut m = Model::default();
+        let mut asks = |action: Action| {
+            let effects = m.update(action.sent_by(Origin::System));
+            effects.iter().any(|e| matches!(e, Effect::ReadModels { .. }))
+        };
+        let day = 24 * 60 * 60_000;
+        assert!(!asks(Action::Tick { now: day }) && !asks(Action::Tick { now: 2 * day }));
+        assert!(asks(Action::RecheckModels { told: false }));
+        assert!(!asks(Action::Tick { now: 3 * day }) && !asks(Action::Tick { now: 3 * day + 60_000 }));
+        assert!(asks(Action::Tick { now: 4 * day }) && !asks(Action::Tick { now: 4 * day + 60_000 }));
     }
 
     /// The owner: the worker's effort beside its model, one place for every untagged task (and
@@ -593,7 +688,7 @@ mod tests {
         m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
         m.known.names.agents = vec!["bob".into()];
         let names: Vec<String> = m.picker_rows('@').into_iter().map(|row| row.name).collect();
-        assert_eq!(names[..3], ["claude", "bob", "claude-fable-5-2"]);
+        assert_eq!(names[..3], ["claude", "bob", "fable"]);
     }
 
     #[test]
@@ -608,7 +703,8 @@ mod tests {
         let rows = m.list_rows();
         let agent = |name: &str| ListRow::Agent(name.into());
         let built_in = ListRow::Group(ListGroup::BuiltIn);
-        assert_eq!(rows, [built_in, agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer")]);
+        let latest = ListRow::Group(ListGroup::Latest);
+        assert_eq!(rows, [built_in, agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer"), latest]);
 
         // A task's dismiss from the section is taken back there.
         m.update(Action::TaskDismiss { id: 1 });
@@ -654,15 +750,19 @@ mod tests {
         m.update(Action::AgentFold { name: "worker".into(), fold: Some(true) });
         let agent = |name: &str| ListRow::Agent(name.into());
         let built_in = ListRow::Group(ListGroup::BuiltIn);
-        assert_eq!(m.list_rows(), [built_in.clone(), agent("worker"), agent("dispatcher"), agent("briefer")]);
+        let latest = ListRow::Group(ListGroup::Latest);
+        assert_eq!(
+            m.list_rows(),
+            [built_in.clone(), agent("worker"), agent("dispatcher"), agent("briefer"), latest.clone()]
+        );
         assert_eq!((m.list, m.personas()[0].tasks.len(), m.agents_folded.clone()), (Some(1), 2, vec!["worker".into()]));
         // ↵ on its heading unfolds; the selection stays there.
         m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
-        assert_eq!((m.list_rows().len(), m.list), (6, Some(1)));
+        assert_eq!((m.list_rows().len(), m.list), (7, Some(1)));
         assert!(m.agents_folded.is_empty());
         // The group's heading folds them all, and is no agent's.
         m.update(Action::GroupFold { group: ListGroup::BuiltIn });
-        assert_eq!((m.list_rows(), m.list, m.selected_agent()), (vec![built_in], Some(0), None));
+        assert_eq!((m.list_rows(), m.list, m.selected_agent()), (vec![built_in, latest], Some(0), None));
         m.update(Action::GroupFold { group: ListGroup::BuiltIn });
         // No such agent: nothing.
         m.update(Action::AgentFold { name: "nobody".into(), fold: Some(true) });
@@ -689,6 +789,7 @@ mod tests {
                 agent("briefer"),
                 ListRow::Group(ListGroup::Saved),
                 agent("@worker"),
+                ListRow::Group(ListGroup::Latest),
             ]
         );
         assert_eq!(m.agents_folded, ["@worker"]);

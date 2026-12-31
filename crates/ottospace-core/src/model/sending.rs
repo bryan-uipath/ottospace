@@ -67,9 +67,23 @@ fn as_target(w: &Worker) -> Handover {
 }
 
 impl Model {
-    /// What a running task's composer may tag: its agents (`@bob`), and the machines (`%atlas`).
+    /// What a running task's composer may tag: its agents (`@bob`), another runner's aliases
+    /// (`@astra`) and models, and the machines (`%atlas`).
     pub(crate) fn talk_targets(&self, subject: &Subject) -> Vec<Handover> {
         let mut all = self.talk_agents(subject);
+        let aliases = self.models.aliases().into_iter().filter(|(name, ..)| self.alias(name).is_some());
+        let aliases: Vec<Handover> = aliases
+            .map(|(name, runner, id)| Handover {
+                key: name,
+                tag: crate::agents::tag(runner, &id),
+                name: self.model_label(Some(runner), &id),
+                colour: None,
+            })
+            // Only one whose model the menu hands it to: its own runner's switch in place.
+            .filter(|alias| all.iter().any(|to| to.key == alias.tag))
+            .collect();
+        let models = all.iter().position(|to| to.colour.is_none()).unwrap_or(all.len());
+        all.splice(models..models, aliases);
         all.extend(subject.task().map(|id| self.movers(id)).unwrap_or_default().into_iter().map(as_target));
         all
     }

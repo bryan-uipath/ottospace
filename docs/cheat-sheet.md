@@ -258,7 +258,7 @@ Key Counts forgets it.
 | Snooze 1 hour / hold / dismiss / undo | ⌘⌃E on Tasks, then `s` / `h` / `x` / `u`. By mouse: Snooze (1 hour, 3 hours or tomorrow 09:00) and Done on a row you hover, Clear on a done one (hold is `h` only); "Undo" then shows at the top for 6 seconds |
 
 The status bar shows how many tasks work and need you. Tasks are kept in `~/.ottospace/tasks`, or the `tasks` setting.
-A tag counts only if its name is known (`>repo` in the Repos list, `@claude` or `@codex`, a runner with a model as `@claude-opus-5-5` or `@codex-gpt-6-astra`, a skill that is installed, a path that exists); any other word stays in the title.
+A tag counts only if its name is known (`>repo` in the Repos list, `@claude` or `@codex`, a model family's newest as `@opus` or `@astra`, a runner with a model as `@claude-opus-5-5` or `@codex-gpt-6-astra`, a skill that is installed, a path that exists); any other word stays in the title.
 
 From a shell or an agent:
 

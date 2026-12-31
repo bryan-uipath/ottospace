@@ -917,6 +917,7 @@ impl Workspace {
                 _ => None,
             },
             ("agent-group", "built-in") => Some(Action::GroupFold { group: ListGroup::BuiltIn }),
+            ("agent-group", "latest") => Some(Action::GroupFold { group: ListGroup::Latest }),
             ("agent-group", _) => Some(Action::GroupFold { group: ListGroup::Saved }),
             ("change-group", _) => {
                 let area = serde_json::from_value(serde_json::json!(name)).ok();

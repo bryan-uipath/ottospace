@@ -416,7 +416,10 @@ pub fn parts(line: &str, task: &crate::tasks::Task) -> Vec<Part> {
         '@' => {
             let called = task.board.iter().flat_map(|call| call.members.iter().map(|member| member.name.as_str()));
             let mut agents = task.agent.as_deref().into_iter().chain(called);
-            agents.any(|agent| same(agent, name) || same(agent, crate::agents::split(name).0))
+            // An alias was filed as the model it stood for: `@opus` took `claude-opus-5-6`.
+            let bare = crate::agents::split(name).0;
+            let alias = |agent: &str| crate::agents::family(crate::agents::typed(agent)?.1);
+            agents.any(|agent| same(agent, name) || same(agent, bare) || alias(agent).is_some_and(|a| same(&a, bare)))
         }
         '$' => task.skills.iter().any(|skill| same(skill, name)),
         '^' => !task.refs.is_empty(),

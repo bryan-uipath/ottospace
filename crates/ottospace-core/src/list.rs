@@ -12,6 +12,8 @@ pub enum ListGroup {
     /// The agents Taloplex has, or the user's own.
     BuiltIn,
     Saved,
+    /// Each model family's newest model (`Model::aliases`): its heading alone is a row.
+    Latest,
     /// The changed files of an area (Changes).
     Changes(crate::changes::Area),
     /// A heading of a section `config.ts` gave, by the section's number and its key.

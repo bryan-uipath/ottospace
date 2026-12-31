@@ -94,6 +94,30 @@ impl Models {
         RunnerId::ALL.map(runner).into()
     }
 
+    /// Each family's newest listed model, as the family tags it: `opus` → (claude, `claude-opus-5-6`).
+    /// Read from the lists, so a model released moves its alias.
+    pub fn aliases(&self) -> Vec<(String, RunnerId, String)> {
+        let mut found: Vec<(String, RunnerId, String)> = Vec::new();
+        for runner in RunnerId::ALL {
+            for id in self.of(runner) {
+                let Some(name) = family(id) else { continue };
+                match found.iter_mut().find(|(seen, ..)| *seen == name) {
+                    None => found.push((name, runner, id.clone())),
+                    // A family two runners list is the first one's.
+                    Some((_, of, best)) if *of == runner && version(id) > version(best) => *best = id.clone(),
+                    Some(_) => {}
+                }
+            }
+        }
+        found
+    }
+
+    /// The runner and model alias `name` stands for now.
+    fn alias(&self, name: &str) -> Option<Agent> {
+        let (_, runner, id) = self.aliases().into_iter().find(|(alias, ..)| alias.eq_ignore_ascii_case(name))?;
+        Some(Agent { runner: Some(runner), model: Some(id), effort: None })
+    }
+
     /// The effort levels `runner` on `model` takes: its CLI's list for it, else its spec's (`None`,
     /// the CLI's own default model, too). Empty: none.
     pub fn levels(&self, runner: RunnerId, model: Option<&str>) -> Vec<String> {
@@ -276,6 +300,21 @@ pub fn default_name(name: &str) -> bool {
 pub fn tag(runner: RunnerId, id: &str) -> String {
     let runner = runner.name();
     if id.strip_prefix(runner).is_some_and(|rest| rest.starts_with('-')) { id.into() } else { format!("{runner}-{id}") }
+}
+
+/// A model id's family, its words after the maker's: `claude-opus-5-6` → `opus`, `gpt-6.3-astra` →
+/// `astra`. None: it has none (`gpt-6`), or a tag reads it as something else (`codex-mini`).
+pub(crate) fn family(id: &str) -> Option<String> {
+    let word = |part: &&str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphabetic());
+    let name = id.split('-').skip(1).filter(word).collect::<Vec<_>>().join("-").to_ascii_lowercase();
+    // With no version (`codex-mini-latest`) there is no newest to name.
+    (!name.is_empty() && !version(id).is_empty() && RunnerId::named(&name).is_none() && typed(&name).is_none())
+        .then_some(name)
+}
+
+/// A model id's version, to compare within its family: `gpt-6.3-astra` → [6, 3]. A release date is no part of it.
+fn version(id: &str) -> Vec<u32> {
+    id.split(['-', '.']).filter(|part| part.len() < 8).filter_map(|part| part.parse().ok()).collect()
 }
 
 /// What a tag names. A saved agent has neither: its runner is in its file.
@@ -500,12 +539,14 @@ fn candidate(model: &str) -> Option<&str> {
     Some(first.split('@').next().unwrap_or(first)).filter(|first| !first.is_empty())
 }
 
-/// As `read`, and else a saved agent by its name: its file's runner and model. A built-in reading
-/// wins: a file named `claude` is never read (`names` leaves it out).
+/// As `read`, else a saved agent by its name: its file's runner and model; else a family's newest
+/// model (`Models::aliases`). A built-in reading wins: a file named `claude` is never read (`names`
+/// leaves it out). A file named `opus` wins over the alias: a release never takes a name of the user's.
 pub fn resolve(name: &str, models: &Models, saved: &[Saved]) -> Agent {
     let agent = read(name, models);
     match (&agent.runner, find(name, saved)) {
         (None, Some(found)) => Agent { runner: found.runner, model: found.model.clone(), effort: found.effort.clone() },
+        (None, None) => models.alias(name).unwrap_or(agent),
         _ => agent,
     }
 }
@@ -534,13 +575,16 @@ pub fn kind(name: &str) -> String {
     }
 }
 
-/// The names `@` offers, in order: each runner and then its models, then the saved agents.
+/// The names `@` offers, in order: each runner, its aliases and its models, then the saved agents.
 /// A saved agent named as a built-in or as a runner's model (`codex-reviewer`) is left out:
 /// that is what the name means.
 pub fn names(models: &Models, saved: Vec<String>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
+    let aliases = models.aliases();
     let built_in = RunnerId::ALL.into_iter().flat_map(|runner| {
-        std::iter::once(runner.name().to_string()).chain(models.of(runner).iter().map(move |id| tag(runner, id)))
+        let aliases = aliases.iter().filter(move |(_, of, _)| *of == runner).map(|(name, ..)| name.clone());
+        let models = models.of(runner).iter().map(move |id| tag(runner, id));
+        std::iter::once(runner.name().to_string()).chain(aliases).chain(models)
     });
     for name in built_in.chain(saved.into_iter().filter(|name| typed(name).is_none())) {
         if !names.iter().any(|seen| seen.eq_ignore_ascii_case(&name)) {
@@ -1412,11 +1456,19 @@ mod tests {
         let saved = list(&["ana", "Claude", "codex-gpt-6-astra", "codex-reviewer", "reviewer"]);
         let want = [
             "claude",
+            "fable",
+            "opus",
+            "sonnet",
+            "haiku",
             "claude-fable-5-2",
             "claude-opus-5-5",
             "claude-sonnet-5-5",
             "claude-haiku-5-5",
             "codex",
+            "astra",
+            "sol",
+            "terra",
+            "luna",
             "codex-gpt-6.3-astra",
             "codex-gpt-6.2-astra",
             "codex-gpt-6.2-sol",
@@ -1430,9 +1482,9 @@ mod tests {
         ];
         // A saved agent named as a built-in is not offered twice, nor one that reads as a model.
         assert_eq!(names(&Models::default(), saved), want);
-        // Every built-in offered is a tag's name, and its row says what `read` reads.
+        // Every built-in offered is a tag's name, and its row says what `resolve` reads.
         for name in &want[..want.len() - 2] {
-            let read = read(name, &Models::default());
+            let read = resolve(name, &Models::default(), &[]);
             assert!(crate::compose::taggable('@', name) && read.runner.is_some(), "{name}");
             assert_eq!(kind(name) == "runner", read.model.is_none(), "{name}");
         }

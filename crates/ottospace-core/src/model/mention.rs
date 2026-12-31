@@ -48,6 +48,11 @@ fn word(to: &Handover) -> &str {
     to.key.strip_prefix(['@', '%']).unwrap_or(&to.key)
 }
 
+/// The key the model menu hands the task to it by: an alias's (`astra`), its model's.
+fn menu_key(to: &Handover) -> &str {
+    if to.colour.is_none() && !to.is_machine() { &to.tag } else { &to.key }
+}
+
 /// The mark it is tagged with: a machine's `%`, else `@`.
 fn mark(to: &Handover) -> char {
     if to.is_machine() { '%' } else { '@' }
@@ -243,13 +248,13 @@ impl Model {
             [] => return None,
             [to] if self.handover_own(id, &to.key) => Plan::Own { id, key: to.key.clone() },
             [_] if self.is_ending(subject) => Plan::Refuse(STOPPING),
-            [to] if other(&to.key) => Plan::Refuse(TAKEN),
+            [to] if other(menu_key(to)) => Plan::Refuse(TAKEN),
             [to] if mark(to) == '%' => {
                 let alone = text.split_whitespace().count() == 1;
                 let text = if alone { String::new() } else { untagged(text, to) };
                 Plan::Move { id, worker: self.mover(&to.key)?, text }
             }
-            [to] => Plan::Hand { id, key: to.key.clone(), text: untagged(text, to) },
+            [to] => Plan::Hand { id, key: menu_key(to).to_string(), text: untagged(text, to) },
             _ => Plan::Several,
         })
     }
@@ -413,6 +418,20 @@ mod tests {
         typed(&mut m, "@bob go");
         m.update(Action::TalkSend.sent_by(Origin::Socket));
         assert!(m.handing(two.task().unwrap()).is_none());
+    }
+
+    /// `@astra` in a Claude task: its row says the model, and ↵ hands the task to that model.
+    #[test]
+    fn an_alias_hands_the_task_to_the_model_it_stands_for() {
+        let (mut m, two) = with_bob();
+        typed(&mut m, "@astra");
+        let row = m.mention_menu().expect("the dropdown").rows[0].clone();
+        assert_eq!((row.name.as_str(), row.detail.as_str()), ("astra", "codex · gpt-6.3-astra"));
+        typed(&mut m, " check it");
+        m.update(Action::TalkSend);
+        let to = m.handing(two.task().unwrap()).map(|h| h.to.key.clone());
+        assert_eq!(to.as_deref(), Some("codex-gpt-6.3-astra"));
+        assert_eq!(texts(&m, &two), ["check it"]);
     }
 
     #[test]

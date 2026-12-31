@@ -696,7 +696,7 @@ impl Model {
         let menu = self.picker_menu().filter(|menu| menu.mark == '@' && !self.compose_applet)?;
         let name = &menu.rows.get(menu.selected?)?.name;
         // A saved agent too, once its file names a runner: a default must start something.
-        let built_in = RunnerId::named(name).is_some() || agents::typed(name).is_some();
+        let built_in = RunnerId::named(name).is_some() || agents::typed(name).is_some() || self.alias(name).is_some();
         if built_in {
             return Some(name.clone());
         }
