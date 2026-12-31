@@ -69,6 +69,7 @@ export type Runners = {
 export type Skill = {
   /** A plugin's as `plugin:name`. */
   name: string;
+  /** One line, cut at 300 characters with `…`: `file` has it whole. */
   description: string;
   /** Whose folder it is in; one linked into two is there twice. */
   folder: "agents" | "claude" | "codex" | "plugins";
@@ -85,7 +86,7 @@ export type Skill = {
 };
 
 export type Skills = {
-  /** Those of the workspace on show, then your own, each by folder and name, read now. */
+  /** Those of the workspace you ran the command in, then your own, each by folder and name, read now; 1,000 at most. */
   list(): Promise<Skill[]>;
 };
 

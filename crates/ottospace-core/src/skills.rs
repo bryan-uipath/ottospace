@@ -90,10 +90,10 @@ pub struct Listed {
     pub error: Option<String>,
 }
 
-/// What was read of `dir` and the home, in the section's order, as `skills.list()` gives it.
-pub fn listed(dir: Option<String>, read: Vec<Skill>) -> Vec<Listed> {
+/// What was read, in the section's order, as `skills.list()` gives it.
+pub fn listed(read: Vec<Skill>) -> Vec<Listed> {
     let mut skills = Skills::default();
-    skills.set(dir, read);
+    skills.set(None, read);
     let one = |skill: Skill| Listed {
         name: skill.name,
         description: skill.description,

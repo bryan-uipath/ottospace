@@ -38,11 +38,10 @@ command("Toggle Dock", async () => {
 It goes with `hide_dock`: a quit still puts the user's own Dock settings back. Rules, later:
 
 ```ts
-import { open, when, windows, type AppWindow } from "taloplex";
+import { open, when, windows } from "taloplex";
 
 const zoom = "us.zoom.xos";
-const zooms = async (is: (w: AppWindow) => boolean) => (await windows.list()).some((w) => w.app === zoom && is(w));
-const meeting = () => zooms((w) => w.identifier === "zm.meeting.window.main");
+const meeting = async () => (await windows.list()).some((w) => w.app === zoom && w.identifier === "zm.meeting.window.main");
 
 // Later: something offered only while it is true.
 when(meeting, { action: { title: "Spin", icon: "dice", run: () => open("https://example.com/wheel") } });

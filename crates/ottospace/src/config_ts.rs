@@ -271,7 +271,7 @@ pub(crate) struct Answers {
     pub(crate) data: PathBuf,
     pub(crate) windows: Box<dyn Fn() -> Vec<Listed> + Send>,
     pub(crate) runners: Vec<agents::Listed>,
-    /// Where skills are looked for, if anywhere, and the folder of the workspace on show.
+    /// Where skills are looked for, if anywhere, and the folder of the workspace the command was run in.
     pub(crate) skills: (Option<Globals>, Option<PathBuf>),
 }
 
@@ -300,8 +300,7 @@ impl Answers {
                     let (globals, dir) = &self.skills;
                     let read =
                         globals.as_ref().map(|globals| ottospace_routines::skills::read(globals, dir.as_deref()));
-                    let dir = dir.as_ref().map(|dir| dir.display().to_string());
-                    Ok(serde_json::json!(skills::listed(dir, read.unwrap_or_default())).to_string())
+                    Ok(serde_json::json!(skills::listed(read.unwrap_or_default())).to_string())
                 }
             });
             let answer = match answer {
