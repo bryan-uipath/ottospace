@@ -553,7 +553,8 @@ class Instance:
             ident, f = path_get(t, "source.id"), t.get("frame") or {}
             if ident:
                 found[ident] = [f["x"], f["y"], f["w"], f["h"]]
-        return found
+        # A permission card's buttons have no label.
+        return {**found, **(reply.get("permission_buttons") or {})}
 
     def control(self, ident, at):
         if isinstance(ident, dict):

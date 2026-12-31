@@ -1517,6 +1517,32 @@ pub enum Action {
         app: Option<crate::applets::App>,
         make: crate::applets::Make,
     },
+    /// An app's page asks for the network (`applets::grants`), as the shell read its files. The shell's alone.
+    AppletUse(crate::applets::grants::Use),
+    /// The user's Allow or Block on the card call `n` made over app pane `pane`; none: ×, not now.
+    AppletAnswer {
+        pane: PaneId,
+        n: u64,
+        allowed: Option<bool>,
+    },
+    /// The user clicked in the app in `pane`, where they had put a card off: it may ask again.
+    AppletClicked {
+        pane: PaneId,
+    },
+    /// Another document is in app pane `pane`: what the one before asked is nobody's.
+    AppletGone {
+        pane: PaneId,
+    },
+    /// The user's Keep changed app `id` of a repository, its files' stamp from `was` to `now`.
+    AppletKept {
+        id: String,
+        was: String,
+        now: String,
+    },
+    /// `apps.json` read at start: what the user let each app do. The shell's alone.
+    SetAppletGrants {
+        kept: crate::applets::grants::Kept,
+    },
     /// The user's move (`design`) on app pane `pane`, in Design.
     Design {
         pane: PaneId,
@@ -4989,6 +5015,12 @@ impl Action {
             | Action::DesignSaid { .. }
             | Action::AppletBring { .. }
             | Action::AppletMade { .. }
+            | Action::AppletUse(_)
+            | Action::AppletAnswer { .. }
+            | Action::AppletClicked { .. }
+            | Action::AppletGone { .. }
+            | Action::AppletKept { .. }
+            | Action::SetAppletGrants { .. }
             | Action::WebAt { .. }
             | Action::LocalAsk { .. }
             | Action::LocalAnswer { .. }
@@ -5919,6 +5951,12 @@ impl Action {
             | Action::WebStep { .. }
             | Action::PageReload { .. }
             | Action::DesignSaid { .. }
+            | Action::AppletUse(_)
+            | Action::AppletAnswer { .. }
+            | Action::AppletClicked { .. }
+            | Action::AppletGone { .. }
+            | Action::AppletKept { .. }
+            | Action::SetAppletGrants { .. }
             | Action::WebAt { .. }
             | Action::LocalAsk { .. }
             | Action::LocalAnswer { .. }
@@ -6966,6 +7004,20 @@ pub enum Effect {
         pane: PaneId,
         url: String,
     },
+    /// Whether call `n` of an app's page may be made (`applets::grants`).
+    AppletMay {
+        n: u64,
+        may: Result<(), crate::applets::Refused>,
+    },
+    /// What app `app` has on its way to `host` stops: the user took that back.
+    AppletStop {
+        app: String,
+        host: String,
+    },
+    /// Write the user's answers to `apps.json`, replacing it.
+    SaveAppletGrants {
+        kept: crate::applets::grants::Kept,
+    },
     /// A folder for a new app; then `AppletMade`.
     AppletMake {
         make: crate::applets::Make,
@@ -7740,6 +7792,7 @@ pub mod stack_watch;
 pub mod stacks;
 pub mod start_picks;
 mod start_there;
+mod stops;
 mod tab_name;
 pub mod talk_panes;
 mod task_name;
@@ -9928,6 +9981,10 @@ impl Model {
             {
                 Some(crate::call_mode::USERS_ALONE)
             }
+            // An app's ⋯ lists what it may do: taken back, it asks again.
+            Action::RowMenuChoose { index } if self.applet_line_picked(*index) => {
+                Some(crate::applets::grants::USERS_ALONE)
+            }
             // A city's layers menu writes the settings, as `CityLayers`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::CityLayers(_), .. } => {
                 Some(crate::city_layers::USERS_ALONE)
@@ -10038,6 +10095,15 @@ impl Model {
             Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
             Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
             Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
+            Action::AppletAnswer { .. } | Action::AppletClicked { .. } => Some(crate::applets::grants::USERS_ALONE),
+            Action::AppletUse(_)
+            | Action::AppletGone { .. }
+            | Action::AppletKept { .. }
+            | Action::SetAppletGrants { .. }
+                if origin != Origin::System =>
+            {
+                Some(crate::applets::grants::SHELLS_ALONE)
+            }
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             // A site let onto this Mac's servers: the user's word alone, never a client's or a timer's.
             Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
@@ -10945,6 +11011,7 @@ impl Model {
             self.rename_over_talk = None;
         }
         self.settle_web_address();
+        self.settle_applet_cards(&mut effects);
         self.settle_packet();
         self.settle_name();
         self.settle_design(&mut effects);
@@ -11749,6 +11816,12 @@ impl Model {
             Action::AppletNew => self.applet_new(effects),
             Action::AppletBring { path } => self.applet_make(crate::applets::Start::File { path }.into(), effects),
             Action::AppletMade { app, make } => self.applet_made(app, make, effects),
+            Action::AppletUse(asks) => self.applet_use(asks, effects),
+            Action::AppletAnswer { pane, n, allowed } => self.applet_answer(pane, n, allowed, effects),
+            Action::AppletClicked { pane } => self.applet_clicked(pane),
+            Action::AppletGone { pane } => self.applet_gone(pane, effects),
+            Action::AppletKept { id, was, now } => self.applet_restamp(&id, &was, now, effects),
+            Action::SetAppletGrants { kept } => self.applets.kept = kept,
             Action::AppletDiscuss { id, dir, page, data } => self.applet_discuss(&id, dir, &page, &data, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
@@ -13417,7 +13490,10 @@ impl Model {
                 match letters.find(|typed| *typed != Typed::Narrowed) {
                     Some(Typed::Chosen(id)) => {
                         self.sneak = None;
-                        effects.push(Effect::Activate { id });
+                        // None has a label (`leaving_room`): nor would one it had answer.
+                        if !crate::sneak::permission(&id) {
+                            effects.push(Effect::Activate { id });
+                        }
                     }
                     Some(Typed::App(target)) => {
                         self.sneak = None;
@@ -14438,6 +14514,7 @@ impl Model {
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.applets.set(on, listed);
+                self.applet_uses_read(effects);
                 self.list_back(kept);
                 if was_empty && self.list.is_some() {
                     self.list = Some(self.first_row());
@@ -20216,6 +20293,30 @@ mod tests {
         assert_eq!(m.update(Action::SneakType { text: "a".into() }), []);
     }
 
+    /// Neither a permission card's label typed by anyone, nor one it should not have, answers it.
+    #[test]
+    fn no_letters_answer_a_permission_card() {
+        let ids =
+            ["applet-allow:1", "applet-block:1", "applet-later:1", "local-allow:1", "local-block:1", "local-later:1"];
+        let drawn = || ids.iter().chain(&["tab:1"]).enumerate().map(|(n, id)| control(id, n as f64 * 30.)).collect();
+        for origin in [Origin::User, Origin::Socket] {
+            for start in [Action::Sneak { targets: drawn() }, Action::SneakEnter { targets: drawn() }] {
+                let mut m = Model::default();
+                m.update(start.sent_by(origin));
+                assert!(ids.iter().all(|id| label_of(&m, id).is_none()), "{origin:?}");
+                let letter = label_of(&m, "tab:1").unwrap();
+                // A label one had all the same.
+                let mut stale = m.sneak.clone().unwrap();
+                stale.targets[0].target = control(ids[0], 0.);
+                let pressed = m.update(Action::SneakType { text: letter.clone() }.sent_by(origin));
+                assert_eq!(pressed, [Effect::Activate { id: "tab:1".into() }]);
+                m.sneak = Some(stale);
+                assert_eq!(m.update(Action::SneakType { text: letter }.sent_by(origin)), []);
+                assert!(m.sneak.is_none());
+            }
+        }
+    }
+
     #[test]
     fn a_letter_of_no_label_leaves_sneak_and_the_letters_after_it_are_dropped() {
         let mut m = Model::default();
@@ -20559,6 +20660,12 @@ mod tests {
         Action::AppletBring { .. },
         Action::AppletDiscuss { .. },
         Action::AppletMade { .. },
+        Action::AppletUse(_),
+        Action::AppletAnswer { .. },
+        Action::AppletClicked { .. },
+        Action::AppletGone { .. },
+        Action::AppletKept { .. },
+        Action::SetAppletGrants { .. },
         Action::WebAt { .. },
         Action::LocalAsk { .. },
         Action::LocalAnswer { .. },
@@ -21349,6 +21456,23 @@ mod tests {
                 data: "/d".into(),
             },
             Action::AppletMade { app: None, make: crate::applets::Start::Words { words: text() }.into() },
+            Action::AppletUse(crate::applets::grants::Use {
+                n: 1,
+                pane: 1,
+                app: "wheel".into(),
+                host: "api.example.com".into(),
+                writes: false,
+                uses: Vec::new(),
+                stamp: "a".into(),
+                draft: false,
+                keeps: false,
+                repo: None,
+            }),
+            Action::AppletAnswer { pane: 1, n: 1, allowed: Some(true) },
+            Action::AppletClicked { pane: 1 },
+            Action::AppletGone { pane: 1 },
+            Action::AppletKept { id: "wheel".into(), was: "a".into(), now: "b".into() },
+            Action::SetAppletGrants { kept: Default::default() },
             Action::WebAt { pane: 1, url: text() },
             Action::LocalAsk {
                 pane: 1,
@@ -23340,6 +23464,17 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                        Some(crate::applets::grants::USERS_ALONE)
+                    }
+                    Action::AppletUse(_)
+                    | Action::AppletGone { .. }
+                    | Action::AppletKept { .. }
+                    | Action::SetAppletGrants { .. }
+                        if origin != Origin::System =>
+                    {
+                        Some(crate::applets::grants::SHELLS_ALONE)
+                    }
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
                     Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
@@ -35098,6 +35233,17 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
+                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                        Some(crate::applets::grants::USERS_ALONE)
+                    }
+                    Action::AppletUse(_)
+                    | Action::AppletGone { .. }
+                    | Action::AppletKept { .. }
+                    | Action::SetAppletGrants { .. }
+                        if origin != Origin::System =>
+                    {
+                        Some(crate::applets::grants::SHELLS_ALONE)
+                    }
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
                     Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }

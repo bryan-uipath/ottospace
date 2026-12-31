@@ -1,6 +1,6 @@
 //! Apps the user makes: a folder each in `<home>/apps`, its page drawn in a pane (`web::Page::App`),
-//! no network in it (`docs/ai/apps/plan.md`). Here: the section's list, what a page may ask
-//! (`ask`) and what it keeps (`Store`). "Applet" in code: "app" is another app's window.
+//! no network in it but what the user allows (`docs/ai/apps/plan.md`). Here: the section's list, what a page may ask
+//! (`ask`) and what it keeps (`Store`); what the user lets it do is in `grants`. "Applet" in code: "app" is another app's window.
 
 use std::collections::BTreeMap;
 
@@ -13,6 +13,9 @@ use crate::model::comment::Outline;
 use serde_json::value::RawValue;
 
 use crate::theme::{self, Theme, Token};
+
+pub mod fetch;
+pub mod grants;
 
 /// The types of what a page may call, for those who write one: the builder, and `config.ts`, which shares them.
 pub const API: &str = include_str!("../assets/api.ts");
@@ -147,6 +150,8 @@ pub struct About {
     pub draft: bool,
     /// The repository whose folder it is in, by name (`IN_REPO`); none: the user's own.
     pub repo: Option<String>,
+    /// What it lists in `uses`, asked of the user at first use (`grants`).
+    pub uses: Vec<grants::Line>,
     /// `app.json`'s `model`: the Claude model that builds it.
     pub model: Option<String>,
 }
@@ -176,7 +181,8 @@ pub(crate) fn discussing(app: &App, page: &str, data: &str) -> String {
          they ask.\n\n\
          - Its one file: {page}\n\
          - What it keeps (it may not be there yet): {data}\n\
-         - It runs in a pane of Taloplex: script and style inline, no network, nothing loaded from outside. It calls \
+         - It runs in a pane of Taloplex: script and style inline, nothing loaded from outside, the network only by \
+         taloplex.fetch, to hosts app.json beside it lists in `uses` and the user allowed. It calls \
          taloplex.ready() once drawn, keeps data with taloplex.store.get and taloplex.store.set, and takes its colours \
          from var(--taloplex-…) (in an older app: otto, --otto-…).{}\n\n\
          The user changes it by Comment in Taloplex's top bar, then a click on the app: a draft they keep or drop. \
@@ -208,6 +214,12 @@ pub struct Apps {
     models: BTreeMap<String, Option<String>>,
     /// Asked of the shell, until it says: a second ↵ makes no second one.
     pub(crate) making: Option<Make>,
+    /// The user's answers to what apps ask to do (`<home>/apps.json`).
+    pub kept: grants::Kept,
+    /// What is asked of them now, oldest first.
+    pub cards: Vec<grants::Card>,
+    /// Lines the user put off (×), by pane: not asked there again until they click in the app, or open it anew.
+    pub(crate) put_off: Vec<(crate::PaneId, grants::Line)>,
 }
 
 impl Apps {
@@ -238,6 +250,16 @@ impl Apps {
         self.listed.iter().any(|app| app.id == id && app.about.repo.is_none())
     }
 
+    /// The user's answers for app `id`, as its row's ⋯ lists them.
+    pub fn answered(&self, id: &str) -> &[grants::Answer] {
+        self.kept.grants.get(id).map_or(&[], |answers| answers.lines())
+    }
+
+    /// Whether the user put a card of `pane`'s off.
+    pub fn put_off(&self, pane: crate::PaneId) -> bool {
+        self.put_off.iter().any(|(of, _)| *of == pane)
+    }
+
     /// The model that builds app `id`.
     pub(crate) fn builder(&self, id: &str) -> String {
         self.models.get(id).cloned().flatten().unwrap_or_else(|| BUILDS.into())
@@ -260,8 +282,13 @@ pub fn is_id(id: &str) -> bool {
 pub enum Refused {
     BadInput,
     TooBig,
-    /// What it keeps could not be read or written.
+    /// What it keeps could not be read or written; or a call not to be made here or now (the user's × too), or that
+    /// did not go through.
     Unavailable,
+    /// It does not list it in `uses`, or the user said no.
+    NotApproved,
+    /// Too many of its requests run.
+    Busy,
 }
 
 impl Refused {
@@ -270,6 +297,8 @@ impl Refused {
             Refused::BadInput => "bad_input",
             Refused::TooBig => "too_big",
             Refused::Unavailable => "unavailable",
+            Refused::NotApproved => "not_approved",
+            Refused::Busy => "busy",
         }
     }
 }
@@ -381,6 +410,8 @@ pub enum Call {
         key: String,
         value: String,
     },
+    /// Of the network, by the user's leave.
+    Fetch(fetch::Request),
 }
 
 /// A page's ask: answered by its document's `token` and its `id`, so an answer to a document
@@ -389,8 +420,8 @@ pub enum Call {
 pub struct Ask {
     pub token: String,
     pub id: u64,
-    /// The load of its document in Design (`__ottoLoad`); none: opened as it is.
-    pub load: Option<u64>,
+    /// The document that says so (`web::Bytes`): only it was given the word.
+    pub doc: String,
     pub call: Result<Call, Refused>,
 }
 
@@ -410,9 +441,13 @@ pub fn ask(line: &str) -> Option<Ask> {
             let parts = line["value"].as_str().and_then(|text| serde_json::from_str::<Vec<Part>>(text).ok());
             parts.filter(|parts| parts.len() <= 64).map(|parts| Call::Parts { parts }).ok_or(Refused::BadInput)
         }
+        Some("fetch") => {
+            line["value"].as_str().ok_or(Refused::BadInput).and_then(fetch::Request::read).map(Call::Fetch)
+        }
         _ => stored(&line),
     };
-    Some(Ask { token, id, load: line["load"].as_u64(), call })
+    let doc = line["doc"].as_str().unwrap_or_default().to_string();
+    Some(Ask { token, id, doc, call })
 }
 
 /// A line as a call of the store, a page's or `config.ts`'s.
@@ -592,8 +627,8 @@ mod tests {
             Ok(Call::Broke { why: "x is not defined".into() })
         );
         assert_eq!(
-            (read(r#""op":"ready""#).unwrap().load, read(r#""op":"ready","load":3"#).unwrap().load),
-            (None, Some(3))
+            (read(r#""op":"ready""#).unwrap().doc, read(r#""op":"ready","doc":"a1""#).unwrap().doc),
+            (String::new(), "a1".into())
         );
         let long = format!(r#""op":"set","key":"a","value":"{}""#, "x".repeat(MAX_VALUE + 1));
         assert_eq!(call(&long), Err(Refused::TooBig));
@@ -604,7 +639,7 @@ mod tests {
 
     #[test]
     fn each_refusal_is_in_the_types() {
-        for refused in [Refused::BadInput, Refused::TooBig, Refused::Unavailable] {
+        for refused in [Refused::BadInput, Refused::TooBig, Refused::Unavailable, Refused::NotApproved, Refused::Busy] {
             assert!(API.contains(&format!("| \"{}\"", refused.code())), "{refused:?}");
         }
     }
