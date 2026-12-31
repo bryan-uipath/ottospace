@@ -59,7 +59,15 @@ impl Place {
     fn own(id: &str) -> Option<Self> {
         let dir = config::applets_dir()?.join(id);
         let data = config::applet_data(id)?;
-        Some(Self { versions: dir.clone(), dir, shared: data.clone(), alone: data.clone(), data, repo: None, errors: None })
+        Some(Self {
+            versions: dir.clone(),
+            dir,
+            shared: data.clone(),
+            alone: data.clone(),
+            data,
+            repo: None,
+            errors: None,
+        })
     }
 
     /// App `id` in `dir`, a folder of a checkout of repository `name`, at `main`.
