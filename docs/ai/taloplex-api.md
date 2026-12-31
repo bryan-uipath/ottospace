@@ -63,7 +63,8 @@ The file's top level has `command`, `section` and `shell.cmd` alone: it also run
 ## Sketched
 
 Not agreed and not built: shapes to start from when something needs one, in `config.ts` first. They come from asking what Marks would need
-([config-ts/marks.md](config-ts/marks.md)). `Row` is `section`'s.
+([config-ts/marks.md](config-ts/marks.md)). `Row` is `section`'s. [config-ts/projects.md](config-ts/projects.md) proposes another shape for `go`, `actions` and
+`input`: what a row does as data, by the call's name.
 
 | Call | What for | Who else may want it |
 |---|---|---|
