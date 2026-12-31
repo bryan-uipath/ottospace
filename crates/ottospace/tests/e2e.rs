@@ -24429,7 +24429,7 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
 }
 
 /// `max_running_tasks`: ↵ to an idle task while as many run waits under Later and is sent by itself once one ends;
-/// ⌘↵ with words sends at once, never Done.
+/// ⌘↵ with words sends at once, and starts a task never started: never Done.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_reply_over_the_most_that_run_waits_for_room_and_command_enter_does_not() {
@@ -24494,6 +24494,12 @@ fn a_reply_over_the_most_that_run_waits_for_room_and_command_enter_does_not() {
     otto.user_key("n o w cmd-enter");
     otto.wait_for("sent as one", |_| stdin().contains(r#""beta\n\nnow""#).then_some(()));
     assert!(chat(&otto, 2)["lined"] == false && !idle(&otto, 1), "the first is still at work");
+    // ⌘↵ in a task never started starts it: it was its Done.
+    otto.call(json!({"cmd": "task_new", "line": "task 3 >app"}));
+    open(&otto, 3);
+    otto.user_key("cmd-enter");
+    otto.wait_for("the third started", |o| idle(o, 3).then_some(()));
+    assert_ne!(otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][2]["state"], "done");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -24918,7 +24924,9 @@ fn done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back() {
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["talk"]["open"], true);
     // ⌘↵ with the keyboard in the conversation: Done again (its agent is stopped: Resume, then ⌘↵).
     otto.user_start();
-    otto.wait_for("its agent again", |o| (finish(o)["done"] == true).then_some(()));
+    // Not Done's while its agent starts: its tip says when.
+    let keyed = |o: &Otto| finish(o)["tip"].as_str().is_some_and(|tip| tip.ends_with("⌘↵"));
+    otto.wait_for("its agent again", |o| keyed(o).then_some(()));
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.user_key("cmd-enter");
     otto.wait_for("done by ⌘↵", |o| (task_state(o) == "done").then_some(()));

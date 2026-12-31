@@ -1133,7 +1133,8 @@ impl Workspace {
             controls.push(control("talk-cancel", "Cancel", None, tip, ControlLook::Plain));
         }
         if let (Some(id), true) = (place.task(), buttons.is_some_and(|b| b.done)) {
-            controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));
+            let key = self.model.key_finishes(id).then_some("⌘↵");
+            controls.push(control("talk-done", "✓ Done", key, self.model.done_tip(id), ControlLook::Done));
         }
         if place.task().is_some() && subject.task().is_some() {
             controls.push(control("talk-more", "⋯", None, crate::finish::MORE_TIP.into(), ControlLook::Plain));
@@ -1246,10 +1247,11 @@ impl Workspace {
         let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
         let (resume, resuming) = (self.model.resume_offered(subject), self.model.resuming(subject));
         let offer = (restart || unset).then_some(chat_page::Offer { restart, unset, resume, resuming });
+        let start_key = task.is_some_and(|id| self.model.key_starts(id));
         // As `start_button`: Stop is the header's.
         let start = match (self.model.composer_button(), self.model.talk_resumes()) {
             (Some(chat::Primary::Resume | chat::Primary::Start), Some(resumes)) if talk => {
-                Some(crate::talk::start_words(resumes).0)
+                Some(crate::talk::start_words(resumes, start_key))
             }
             _ => None,
         };
@@ -1281,7 +1283,9 @@ impl Workspace {
                 .filter(|image| image.is_comment())
                 .map(|image| image.id().to_string())
                 .collect(),
-            start: start.map(str::to_string),
+            start: start.map(|(label, _)| label.to_string()),
+            start_tip: start.map(|(_, tip)| tip.to_string()),
+            start_key,
             offer: offer.filter(|_| chat.drilled().is_none()),
             task: None,
             mention: chat_page::mentions(&self.model).filter(|_| keyed),

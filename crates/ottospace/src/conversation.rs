@@ -2279,6 +2279,8 @@ impl Workspace {
         let card = !chat.transcript.cards.is_empty();
         let ending = self.model.is_ending(subject);
         let editing = self.model.edits(subject);
+        // Nothing written: ⌘↵ is Done's, and sends nothing.
+        let done_key = subject.task().is_some_and(|id| self.model.key_finishes(id));
         // Only what is not how every text box works: the card's buttons show their own keys.
         let (placeholder, hint): (&'static str, &'static str) = match () {
             _ if editing => ("", "⌃G back to the editor"),
@@ -2307,6 +2309,7 @@ impl Workspace {
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
             // As many tasks run as may: its turn comes by priority.
+            _ if self.model.reply_waits(subject) && done_key => ("Message", "↵ waits for room"),
             _ if self.model.reply_waits(subject) => ("Message", "↵ waits for room · ⌘↵ sends now"),
             // Sending resumes the session.
             _ if !chat.transcript.live && self.model.draft_open(&chat.subject) => ("Resume…", ""),
@@ -2327,7 +2330,11 @@ impl Workspace {
         let suggestion = subject.task().and_then(|id| self.model.suggestion(id));
         match suggestion {
             Some(summary::Suggestion::Reply(text)) if self.model.reply_waits(subject) => {
-                (text.to_string().into(), "⇥ takes the suggestion · ↵ waits for room · ⌘↵ sends now", true)
+                let hint = match done_key {
+                    true => "⇥ takes the suggestion · ↵ waits for room",
+                    false => "⇥ takes the suggestion · ↵ waits for room · ⌘↵ sends now",
+                };
+                (text.to_string().into(), hint, true)
             }
             Some(summary::Suggestion::Reply(text)) => (text.to_string().into(), "⇥ takes the suggestion", true),
             Some(summary::Suggestion::Choices(..)) if hint.is_empty() => {

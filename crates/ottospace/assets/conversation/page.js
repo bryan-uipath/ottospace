@@ -1550,7 +1550,12 @@
     const field = el("div", "field");
     if (f.draft) field.appendChild(draft(f));
     else field.appendChild(el("span", "text" + (f.editing ? " editing" : " empty"), f.editing || f.placeholder));
-    if (f.start) { const b = ctl(el("span", "startbtn", f.start), "talk:talk-start"); b.dataset.act = "start"; field.appendChild(b); }
+    if (f.start) {
+      const b = ctl(el("span", "startbtn", f.start), "talk:talk-start");
+      b.dataset.act = "start"; b.title = f.start_tip || "";
+      if (f.start_key) b.appendChild(el("kbd", null, "⌘↵"));
+      field.appendChild(b);
+    }
     if (f.comment) {
       const b = ctl(icon("comment", "mic"), "talk:talk-comment");
       b.dataset.act = "comment";
