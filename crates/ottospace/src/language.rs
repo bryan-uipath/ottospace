@@ -7,18 +7,22 @@ use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use gpui::{AnyElement, Context, Corner, Div, MouseDownEvent, Window, anchored, div, point, prelude::*, px};
+use ottospace_core::changes::short_path;
 use ottospace_core::complete::MAX_ROWS;
 use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
-use ottospace_core::model::language::{Doing, Hover, Place, Revision, Shows, Spot, Step, Use, Want, Wanted};
+use ottospace_core::model::language::{Doing, Edit, Hover, Place, Revision, Shows, Spot, Step, Use, Want, Wanted};
 use ottospace_core::settings::expand_home;
+use ottospace_core::snippet;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
-use ottospace_lsp::client::{Completion, Event, address, completions, definition, highlights, hover_text};
+use ottospace_lsp::client::{
+    Completion, Event, additions, address, completion_item, completions, definition, highlights, hover_text,
+};
 use ottospace_lsp::known::TYPESCRIPT;
 use ottospace_lsp::position::{Encoding, Position, position};
 use ottospace_lsp::server::Server;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::Workspace;
 use crate::commands::lit_text;
@@ -32,6 +36,8 @@ const TALLEST: f32 = 320.;
 /// The completion list's width, and its rows' height.
 const LIST: f32 = 340.;
 const ROW: f32 = 22.;
+/// The most characters of an import's module.
+const MODULE: usize = 26;
 
 struct Running {
     server: Server,
@@ -39,8 +45,8 @@ struct Running {
     folders: Vec<PathBuf>,
     /// What it has open.
     files: BTreeMap<String, Revision>,
-    /// The questions it is on, the user's and the one of a word's uses: its number for each, the model's, and where.
-    asked: Vec<(u64, u64, Want, Position)>,
+    /// The questions it is on: its number for each, where in the file, and the text it was asked of.
+    asked: Vec<(u64, Question, Position, Option<Revision>)>,
     at: Doing,
     /// Why it cannot be spoken to, said once it has ended.
     broken: Option<String>,
@@ -49,20 +55,32 @@ struct Running {
 /// A question held until its server is ready.
 struct Question {
     ask: u64,
-    want: Want,
+    about: About,
     repo: String,
     file: String,
     byte: usize,
 }
 
-/// A later question takes an earlier one's place: a word's uses only their own, never the user's.
-fn apart(one: Want, other: Want) -> bool {
-    (one == Want::Uses) != (other == Want::Uses)
+enum About {
+    Word(Want),
+    /// What else this offer, taken, changes.
+    Item(Value),
+}
+
+/// Question `was` stays beside a new one of `want`: a word's uses take only their own's place, never the user's. An
+/// offer taken is always answered.
+fn apart(was: &Question, want: Want) -> bool {
+    match was.about {
+        About::Word(was) => (was == Want::Uses) != (want == Want::Uses),
+        About::Item(_) => true,
+    }
 }
 
 pub(crate) struct Languages {
     running: HashMap<String, Running>,
     held: Vec<Question>,
+    /// The answer the list on show is of, by its question: an offer taken is asked about as it came.
+    offered: Option<(u64, Value)>,
     /// The hover's text parsed, by its question.
     blocks: Option<(u64, Vec<Block>)>,
     placed: (Sender<Step>, Receiver<Step>),
@@ -70,7 +88,7 @@ pub(crate) struct Languages {
 
 impl Default for Languages {
     fn default() -> Self {
-        Self { running: HashMap::new(), held: Vec::new(), blocks: None, placed: mpsc::channel() }
+        Self { running: HashMap::new(), held: Vec::new(), offered: None, blocks: None, placed: mpsc::channel() }
     }
 }
 
@@ -98,18 +116,32 @@ fn spot_of(file: &str, at: Position, utf16: bool) -> Spot {
     Spot { file: file.to_string(), line, column, utf16 }
 }
 
+fn edits_of(file: &str, edits: Vec<([Position; 2], String)>, utf16: bool) -> Vec<Edit> {
+    let place = |at| spot_of(file, at, utf16);
+    edits.into_iter().map(|([from, to], text)| Edit { from: place(from), to: place(to), text }).collect()
+}
+
 /// What a completion's answer offers in `file`, asked at `asked`.
 fn offers(answer: &serde_json::Value, file: &str, asked: Position, utf16: bool) -> Vec<Offer> {
-    let offer = |c: Completion| Offer {
-        from: c.over.map(|[from, _]| spot_of(file, from, utf16)),
-        past: (c.over.filter(|[_, to]| to.line == asked.line))
-            .and_then(|[_, to]| u32::try_from(to.character.saturating_sub(asked.character)).ok())
-            .unwrap_or(0),
-        label: c.label,
-        kind: c.kind,
-        detail: c.detail,
-        filter: c.filter,
-        text: c.text,
+    let offer = |c: Completion| {
+        let (text, stops) = if c.snippet { snippet::parse(&c.text) } else { (c.text, Vec::new()) };
+        // What a snippet types after its name, e.g. a method's `(to: string): void {`: more than a word.
+        let line = text.lines().next().filter(|_| c.snippet).unwrap_or_default();
+        let after = line.split_once(&c.filter).map_or("", |(_, after)| after);
+        Offer {
+            from: c.over.map(|[from, _]| spot_of(file, from, utf16)),
+            adds: c.adds,
+            past: (c.over.filter(|[_, to]| to.line == asked.line))
+                .and_then(|[_, to]| u32::try_from(to.character.saturating_sub(asked.character)).ok())
+                .unwrap_or(0),
+            label: c.label,
+            kind: c.kind,
+            detail: if c.detail.is_empty() { after.trim().to_string() } else { c.detail },
+            filter: c.filter,
+            text,
+            stops,
+            edits: edits_of(file, c.edits, utf16),
+        }
     };
     completions(answer).into_iter().map(offer).collect()
 }
@@ -124,8 +156,13 @@ impl Running {
         }
         let mut command = Command::new(&program);
         command.args(TYPESCRIPT.args).current_dir(folders.first().map_or(Path::new(&wanted.repo), PathBuf::as_path));
-        let server = Server::start(command, folders.clone(), TYPESCRIPT.options(), ottospace_mac::wake::post)
-            .map_err(|error| format!("{program}: {error}"))?;
+        let server = Server::start(
+            command,
+            folders.clone(),
+            [TYPESCRIPT.options(), TYPESCRIPT.settings()],
+            ottospace_mac::wake::post,
+        )
+        .map_err(|error| format!("{program}: {error}"))?;
         let (program, files) = (wanted.program.clone(), BTreeMap::new());
         Ok(Self { server, program, folders, files, asked: Vec::new(), at: Doing::Starting, broken: None })
     }
@@ -155,24 +192,28 @@ impl Running {
         }
     }
 
-    /// Asks `question`; false while it is not ready.
-    fn ask(&mut self, question: &Question, text: &str) -> bool {
-        let Some(encoding) = self.server.encoding() else { return false };
+    /// Asks `question`; back while it is not ready.
+    fn ask(&mut self, question: Question, text: &str) -> Option<Question> {
+        let Some(encoding) = self.server.encoding() else { return Some(question) };
         let at = position(text, question.byte, encoding);
         let params = json!({
             "textDocument": { "uri": address(Path::new(&question.file)) },
             "position": { "line": at.line, "character": at.character },
         });
-        let method = match question.want {
-            Want::Hover => "textDocument/hover",
-            Want::Definition => "textDocument/definition",
-            Want::Completion => "textDocument/completion",
-            Want::Uses => "textDocument/documentHighlight",
+        let (method, params) = match &question.about {
+            About::Word(Want::Hover) => ("textDocument/hover", params),
+            About::Word(Want::Definition) => ("textDocument/definition", params),
+            About::Word(Want::Completion) => ("textDocument/completion", params),
+            About::Word(Want::Uses) => ("textDocument/documentHighlight", params),
+            About::Item(item) => ("completionItem/resolve", item.clone()),
         };
-        let Some(id) = self.server.ask(method, params) else { return false };
-        self.asked.retain(|(_, _, want, _)| apart(*want, question.want));
-        self.asked.push((id, question.ask, question.want, at));
-        true
+        let Some(id) = self.server.ask(method, params) else { return Some(question) };
+        if let About::Word(want) = question.about {
+            self.asked.retain(|(_, asked, ..)| apart(asked, want));
+        }
+        let revision = self.files.get(&question.file).copied();
+        self.asked.push((id, question, at, revision));
+        None
     }
 }
 
@@ -198,8 +239,15 @@ impl Workspace {
             }
             Effect::LanguageAsk { ask, want, repo, file, byte } => {
                 let (repo, file) = (repo.clone(), file.clone());
-                self.languages.held.retain(|held| apart(held.want, *want));
-                self.languages.held.push(Question { ask: *ask, want: *want, repo, file, byte: *byte });
+                self.languages.held.retain(|held| apart(held, *want));
+                self.languages.held.push(Question { ask: *ask, about: About::Word(*want), repo, file, byte: *byte });
+            }
+            Effect::LanguageAdds { ask, item, repo, file } => {
+                let offered = self.languages.offered.as_ref().filter(|(of, _)| of == ask);
+                if let Some(item) = offered.and_then(|(_, answer)| completion_item(answer, *item)) {
+                    let (about, repo, file) = (About::Item(item.clone()), repo.clone(), file.clone());
+                    self.languages.held.push(Question { ask: *ask, about, repo, file, byte: 0 });
+                }
             }
             _ => {}
         }
@@ -214,6 +262,8 @@ impl Workspace {
         }
         let wanted = self.model.language_wanted();
         let languages = &mut self.languages;
+        // Megabytes, in a large repository.
+        languages.offered.take_if(|(ask, _)| self.model.language_hover().is_none_or(|hover| hover.ask != *ask));
         // Dropped, one is killed with what it started.
         languages
             .running
@@ -239,9 +289,7 @@ impl Workspace {
             let running = languages.running.get_mut(&question.repo);
             // No server or no text: the hover it was for is gone, or its server's end is said.
             let waits = running.zip(self.model.language_text(&question.file));
-            if waits.is_some_and(|(running, text)| !running.ask(&question, text)) {
-                languages.held.push(question);
-            }
+            languages.held.extend(waits.and_then(|(running, text)| running.ask(question, text)));
         }
         let mut ended = Vec::new();
         for (repo, running) in &mut languages.running {
@@ -249,9 +297,27 @@ impl Workspace {
                 match event {
                     Event::Answer { id, result } => {
                         let Some(asked) = running.asked.iter().position(|(asked, ..)| *asked == id) else { continue };
-                        let (_, ask, want, at) = running.asked.swap_remove(asked);
+                        let (_, question, at, revision) = running.asked.swap_remove(asked);
                         let result = result.map_err(|why| why.text().to_string());
+                        let ask = question.ask;
                         let utf16 = running.server.encoding() == Some(Encoding::Utf16);
+                        let want = match question.about {
+                            About::Word(want) => want,
+                            // Of another text by now, or once an import before it is in: asked again.
+                            About::Item(_)
+                                if revision != self.model.revision_now(&question.file)
+                                    || steps.iter().any(|step| matches!(step, Step::Added { .. })) =>
+                            {
+                                let text = self.model.language_text(&question.file);
+                                languages.held.extend(text.and_then(|text| running.ask(question, text)));
+                                continue;
+                            }
+                            About::Item(_) => {
+                                let said = result.map(|said| edits_of(&question.file, additions(&said), utf16));
+                                steps.extend(revision.map(|revision| Step::Added { ask, revision, said }));
+                                continue;
+                            }
+                        };
                         steps.push(match want {
                             Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
                             Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
@@ -264,8 +330,15 @@ impl Workspace {
                                 Step::Used { ask, uses: uses.into_iter().map(used).collect(), utf16 }
                             }
                             Want::Completion => {
-                                let file = self.model.language_hover().map_or("", |hover| &hover.file);
-                                Step::Offered { ask, said: result.map(|said| offers(&said, file, at, utf16)) }
+                                let said = result.map(|said| {
+                                    let offers = offers(&said, &question.file, at, utf16);
+                                    // Not a late one's, of another server.
+                                    if self.model.language_hover().is_some_and(|hover| hover.ask == ask) {
+                                        languages.offered = Some((ask, said));
+                                    }
+                                    offers
+                                });
+                                Step::Offered { ask, said }
                             }
                         });
                     }
@@ -318,7 +391,11 @@ impl Workspace {
                 cx.stop_propagation();
                 cx.notify();
             });
-            let said = [row.offer.kind, &clean(&row.offer.detail)].join(" ");
+            let detail = clean(&row.offer.detail);
+            let said = match row.offer.adds {
+                Some(_) => short_path(&detail, MODULE),
+                None => [row.offer.kind, &detail].join(" ").trim().to_string(),
+            };
             div()
                 .id(("completion", at))
                 .h(px(ROW))
@@ -340,7 +417,7 @@ impl Workspace {
                         .font_family(crate::terminal::font_family())
                         .child(lit_text(&row.offer.label, &row.matched, None).w_full()),
                 )
-                .child(div().flex_none().max_w(px(LIST / 2.)).truncate().text_color(rgb(theme::MUTED)).child(said))
+                .child(crate::cut_text(said).flex_none().max_w(px(LIST / 2.)).text_color(rgb(theme::MUTED)))
         });
         let more = list.rows.len().saturating_sub(most);
         let note = (more > 0).then(|| {
@@ -439,7 +516,7 @@ impl Workspace {
         Some(gpui::deferred(card).with_priority(1).into_any_element())
     }
 
-    /// A test run's: what the hover shows, the uses lit (each its row and the bytes in it), and the repositories
+    /// A test run's: what the hover shows, the uses lit and a snippet's stops (each its row and the bytes in it), and the repositories
     /// whose server runs.
     pub(crate) fn language_json(&self) -> Option<serde_json::Value> {
         std::env::var_os("OTTOSPACE_E2E")?;
@@ -465,8 +542,16 @@ impl Workspace {
                 self.model.language_uses(id, row, line(row)).iter().map(move |at| [row, at.start, at.end])
             })
         };
+        let stops: Vec<[usize; 3]> = (self.model.keyboard_editor().into_iter())
+            .flat_map(|id| {
+                let lines = self.model.viewer_buffer(id).map_or(0, |buffer| buffer.lines());
+                (0..lines).flat_map(move |line| {
+                    self.model.language_stops(id, line).into_iter().map(move |at| [line, at.start, at.end])
+                })
+            })
+            .collect();
         let uses: Vec<[usize; 3]> = self.model.keyboard_viewer().into_iter().flat_map(lit).collect();
-        Some(json!({ "uses": uses, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }))
+        Some(json!({ "uses": uses, "stops": stops, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }))
     }
 }
 

@@ -545,14 +545,83 @@ impl Model {
     /// Viewer `id`'s caret is `now` after its file's text changed: its view on it. Every pane on
     /// the file has its lines counted again; the others' carets shift with the change.
     fn caret_after(&mut self, id: PaneId, now: Caret, effects: &mut Vec<Effect>) {
-        let clear = self.viewer_clear(id);
         let Some(file) = self.viewers.get(&id).and_then(|view| view.file.clone()) else { return };
-        let Some(doc) = self.buffers.get_mut(&file) else { return };
+        self.text_moved(&file, Some((id, now)), effects);
+    }
+
+    /// `edits` made in `file` beside what is typed there, as an import is: each caret stays on its text, and the rows
+    /// on show where they are. `with`: pane `by`'s caret before the last undo step and where that leaves it, to be one
+    /// with it.
+    pub(super) fn text_added(
+        &mut self,
+        file: &str,
+        edits: Vec<(Range<usize>, String)>,
+        by: PaneId,
+        with: Option<(usize, usize)>,
+        effects: &mut Vec<Effect>,
+    ) {
+        // The pane being typed in.
+        let typing = self.file_viewers(file).into_iter().find(|id| self.typed_here(*id));
+        let head = |m: &Self, id| m.viewer(id).and_then(|view| view.caret.as_ref()).map(|c| c.head);
+        let vim = self.viewer(by).is_some_and(|view| view.vim.is_some());
+        let was = head(self, by);
+        let Some(doc) = self.buffers.get_mut(file) else { return };
+        // Vim's Insert is one step until Esc.
+        let goes_on = doc.run == Run::Change && typing.is_some();
+        let last = doc.buffer.top();
+        let breaks = |text: &str| text.matches('\n').count();
+        let lines = |(range, text): &(Range<usize>, String)| {
+            let (line, gone) = (doc.buffer.line_of(range.start), &doc.buffer.text()[range.clone()]);
+            // Put in right before a line, it is above it.
+            let above = range.is_empty() && doc.buffer.line_start(line) == range.start;
+            (line, above, breaks(text) as i64 - breaks(gone) as i64)
+        };
+        let lines: Vec<_> = edits.iter().map(lines).collect();
+        let end = with.map(|(_, end)| {
+            edits
+                .iter()
+                .filter(|(range, _)| range.end <= end)
+                .fold(end, |end, (range, text)| end + text.len() - range.len())
+        });
+        if !goes_on {
+            doc.buffer.seal();
+            doc.run = Run::Alone;
+        }
+        doc.buffer.replace_all(edits);
+        if !goes_on {
+            doc.buffer.seal();
+        }
+        for (id, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_deref() == Some(file)) {
+            let top = view.insets.row(view.top) as usize;
+            let above = lines.iter().filter(|(line, above, _)| *line < top || *line == top && *above && top > 0);
+            let more = above.map(|(.., more)| more).sum::<i64>();
+            if more != 0 {
+                view.top = u32::try_from(i64::from(view.top) + more).unwrap_or(0);
+                effects.push(Effect::ViewerScroll { pane: *id, top: view.top });
+            }
+        }
+        self.text_moved(file, None, effects);
+        let (after, now) = (typing.and_then(|id| head(self, id)), head(self, by));
+        let Some(doc) = self.buffers.get_mut(file) else { return };
+        doc.after = after;
+        // Undone or done again, the caret is where it was typed, not at the import. A step of vim's Insert began
+        // elsewhere: undone, it is where that is.
+        let before = with.map_or(was, |(head, _)| Some(head)).filter(|_| !goes_on && !(vim && with.is_some()));
+        let heads = [before, end.or(now)].map(|head| head.into_iter().collect());
+        doc.buffer.join(if with.is_some() && !goes_on { last.saturating_sub(1) } else { last }, by, heads);
+    }
+
+    /// `file`'s text changed: that viewer's caret is `now`; with none, what came beside each caret is before it.
+    fn text_moved(&mut self, file: &str, now: Option<(PaneId, Caret)>, effects: &mut Vec<Effect>) {
+        let clear = now.as_ref().map(|(id, _)| self.viewer_clear(*id)).unwrap_or_default();
+        let Some(doc) = self.buffers.get_mut(file) else { return };
         let (splices, steps) = (doc.buffer.take_splices(), [doc.step, doc.buffer.top()]);
-        self.comments_moved(&file, &splices);
-        let Some(doc) = self.buffers.get(&file) else { return };
+        self.comments_moved(file, &splices);
+        self.additions_moved(file, &splices);
+        self.stops_moved(file, &splices, now.is_none());
+        let Some(doc) = self.buffers.get(file) else { return };
         let buffer = &doc.buffer;
-        for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_ref() == Some(&file)) {
+        for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_deref() == Some(file)) {
             recounted(view, buffer);
             if !splices.is_empty() {
                 view.wraps.edited();
@@ -562,14 +631,15 @@ impl Model {
             }
             view.dirty = buffer.dirty();
             view.cursors.shifted(&splices, buffer);
-            if *pane != id {
+            let Some((id, now)) = now.as_ref().filter(|(id, _)| pane == id) else {
                 // What was being typed there is not what comes next to it now.
-                if let Some(repeat) = self.repeat.as_mut() {
+                if let Some(repeat) = self.repeat.as_mut().filter(|_| now.is_some()) {
                     repeat.elsewhere(*pane);
                 }
-                view.caret = view.caret.as_ref().map(|c| c.shifted(&splices, buffer));
+                let shift = crate::caret::shift_past(&splices, buffer, now.is_none());
+                view.caret = view.caret.as_ref().map(|c| c.shifted_by(&shift));
                 continue;
-            }
+            };
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
             // The next `x` is the text's, though the caret is still on a thread's byte.
             view.thread = None;
@@ -578,7 +648,7 @@ impl Model {
                 vim.mode = crate::vim_edit::Mode::Normal;
             }
             if let Some(top) = view.follow_caret(buffer, clear) {
-                effects.push(Effect::ViewerScroll { pane: id, top });
+                effects.push(Effect::ViewerScroll { pane: *id, top });
             }
         }
     }
@@ -913,6 +983,9 @@ impl Model {
             view.caret = Some(view.caret.as_ref().map_or_else(Caret::default, |c| c.within(&doc.buffer)));
         }
         self.buffers.insert(file.to_string(), doc);
+        if fresh {
+            self.stops_reread(file);
+        }
     }
 
     /// Each file with unsaved text, for the shell to keep in case this run ends without a quit: its

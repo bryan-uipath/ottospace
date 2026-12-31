@@ -1,6 +1,6 @@
 # `config.ts`: commands and rules of your own, in TypeScript
 
-2026-12-28; reordered 2026-12-29, commands first. Slices 1 and 2 are built, behind `config_ts`. Takes over from [scripting.md](../1-initial-brainstorm/scripting.md) (2026-11-11, not agreed) on how a
+2026-12-28; reordered 2026-12-29, commands first. Slices 1 to 7 are built, behind `config_ts`. Takes over from [scripting.md](../1-initial-brainstorm/scripting.md) (2026-11-11, not agreed) on how a
 script runs and what it may do; the action deck's design stays there.
 
 Bryan: "i'd like to avoid 'baking' zoom in and making the configuration customizable"; "i'm wondering if our settings should actually
@@ -97,15 +97,23 @@ error shows in the editor, not in ottospace.
 
 ## Trust
 
-The file runs as you, with your files and network. Your agents can write to your home folder, so a changed file must not run by itself.
+The file runs as you, with your files and network. Your agents can write to your home folder, so a changed file must not run by itself unless you said so.
 
 As routines do: **a file runs only once you turn it on, and its SHA-256 is recorded**. Changed since, it is let go (its copy is
 removed, so the old text put back does not bring it on), a notice says so once, and Turn config.ts On or Off (the palette) asks again. What runs is a private copy of the text turned on (`~/.ottospace/config-on/config.ts`),
-never the file as it is now. It runs in a folder of its own, so it is one file: `./other` and npm packages are not found;
-bun's and Node's own modules work. An import by full path does work, and a change to that file is not noticed: the hash vouches for
-`config.ts` alone. The diff since it was on is still to do.
+never the file as it is now.
 
-Only the user's ⌘↵, or their click on Turn on, turns it on; no client's key, request or agent's.
+**Or reloaded on save**, the user's choice in the same question (Bryan, 2026-12-30: changing the file must be light, so that the person and
+their agents can iterate on it). Each save is run once by itself and, if it registers without an error, becomes the text on; one that fails
+leaves the version before on. A card names the commands that came or went, with an Undo that puts the file back. The price, said in the question: whoever can
+write the file runs code as the user. An agent with a shell gains little by that; one held to editing files, or in a sandbox, gains a way out.
+So it is a choice, kept as `config-on/reload`, and ends as config.ts is turned off.
+
+It runs in a folder of its own, so it is one file: `./other` and npm packages are not found;
+bun's and Node's own modules work. An import by full path does work, and a change to that file is not noticed: the hash vouches for
+`config.ts` alone.
+
+Only the user's ⌘↵ (reload on save) or ⌘⇧↵ (this version only), or their click, turns it on; no client's key, request or agent's.
 
 This guards against a silent change, not against a program already running as you: that one can edit ottospace's own records.
 
@@ -134,9 +142,12 @@ runner and the trust with the least.
    keeps the user's Dock settings in `hide_dock`'s own record (`dock.rs`), so either puts back what the other hid. Built.
 5. **A command asks**: `windows.list` and `store`, the apps' own calls ([taloplex-api.md](../taloplex-api.md)), by a pipe of bun's own.
    Only while a command the user chose runs: never at the file's top level, which `ottospace config check` runs for a client too. Built.
-6. **Keys** for your commands, and the diff since it was turned on.
-7. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
-8. **`when()`**: tiles and palette rows that come and go, then the action deck.
+6. **Keys**: `command(title, run, { key: "cmd-ctrl-y" })`. ⌘⌃ and a letter alone: no such key types text or is an editor's, and few are Taloplex's.
+   One that is, or is macOS's (⌘⌃D, ⌘⌃Q), stays so, and the command is kept without it, so an update that takes a key breaks no file. A key of the user's
+   wins over a built-in command's. Only while Taloplex has the keyboard: a system-wide key would take it from every app. Built.
+7. **Reload on save**, a second answer in the question (Trust, above). In place of a diff in the question: each save would have asked. Built.
+8. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
+9. **`when()`**: tiles and palette rows that come and go, then the action deck.
 
 Stop before `layout()` if the nearest saved layout, which needs no script, already picks right every time.
 

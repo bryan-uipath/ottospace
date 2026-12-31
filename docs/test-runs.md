@@ -27,7 +27,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   read only under `OTTOSPACE_E2E`; a test run never reads the real power source and holds no power
   assertion: `counts.awake_holds` counts the holds asked for.
 - `OTTOSPACE_CURTAIN_BOARD` draws in the window what the Curtain's other displays show beside a city (a test
-  run covers none): each repository with an agent, read only under `OTTOSPACE_E2E`.
+  run covers none): each repository with an agent, and each machine with the `workers` flag, read only under `OTTOSPACE_E2E`.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
 - `OTTOSPACE_SYSTEM_LOOK` (a file that says `light` or `dark`) is macOS's appearance, for a `theme` that
@@ -339,7 +339,7 @@ By one gate (`control::test_refusal`).
   minute, none under `OTTOSPACE_REDUCE_MOTION`), and its `city` (the repository's `name`, `working`, `waiting`,
   `needs_you`, the letters of its name `typed` and how `dark` its turn has it; null with none, the face instead), and its `board`, the other displays' list
   (the letters of its command `typed`, whether it is still `typing`, how many rows are `in`, whether its `cursor`
-  is lit, and `rows`: `name` (null: in no listed repository), `working`, `waiting`, `needs_you`, `here` for the city's; null with none). Null outside a test run and while it is down.
+  is lit, and `rows`: `name` (null: in no listed repository), `working`, `waiting`, `needs_you`, `here` for the city's, and `machines`: the letters of theirs `typed`, whether it is still `typing`, how many lines are `in`, and `rows`: `name`, `away` (its state while not up), `cpu`, `memory`, `load` (each dot in a word), `agents` (null with the `workers` flag off); null with none). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change), `commit_prs` (the whole stack's headings over them: `number`, null for those of none, `commits`, `shut`),
   `open` (the diff's file), `fate` (what the page says became of it: deleted, renamed; null: neither), `brief` (the pull request's description is, not a file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
@@ -438,7 +438,8 @@ By one gate (`control::test_refusal`).
 - State field `viewers["4294967295"]` (`model::editor::DRAFT`): the editor on a message or the new-task line
   (⌃G), as a viewer's, drawn or not; in `state.viewers`, its `insets` are its wrapped lines' next rows (`id` and
   `after` the line). Absent outside a test run: only `editor` says one is open.
-- State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open),
+- State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open), `told` (its
+  agent's instructions unfolded),
   `moved`, and once its picture is made `stations` and `broken` (how many) and `code` (its repository's city stands in it).
   Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count) and `running` (stations a
   routine or an agent works at). Null otherwise.
@@ -453,7 +454,7 @@ By one gate (`control::test_refusal`).
 - State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
   (`terminal_editor`), drawn. Null outside a test run.
 - `language` (the state): the language server's `hover` (`{text}`, `{trust: repo}`, `{failed}`, or a word such as `waiting`), its `rect`, `uses`,
-  the word's other uses lit in the viewer with the keyboard (each `[row, from, to]`), and `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
+  the word's other uses lit in the viewer with the keyboard (each `[row, from, to]`), `stops`, a snippet's places as `uses`, and `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
   `settings.json`: `scripts/shots/language-hover/bin/tsc`.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's
   line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)

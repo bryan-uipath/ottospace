@@ -39,6 +39,16 @@
 {"until":"language.hover.offers","exists":true}
 {"settle":300}
 {"shot":"as-you-type"}
+# What another file exports, then its import added with it.
+{"cmd":"key","keys":"escape escape u O","as":"user"}
+{"settle":300}
+{"cmd":"key","keys":"n e","as":"user"}
+{"until":"language.hover.offers","exists":true}
+{"settle":300}
+{"shot":"import-offered"}
+{"cmd":"key","keys":"tab","as":"user"}
+{"settle":600}
+{"shot":"import-added"}
 # In a review (`gh`), the code view's diff: of the file as it is now, then on a line that is not in it any more.
 {"cmd":"key","keys":"escape escape u","as":"user"}
 {"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2}],"main":"built-in"}
@@ -65,3 +75,14 @@
 {"until":"code_button.here","is":false}
 {"settle":900}
 {"shot":"diff-definition"}
+# A snippet: a `switch`'s cases, each with a place to fill in (⇥).
+{"cmd":"open_file","path":"{ROOT}/code/harbour/src/flag.ts"}
+{"settle":1200}
+{"cmd":"key","keys":"6 G i space space space space c a","as":"user"}
+{"until":"language.hover.offers","exists":true}
+{"settle":300}
+{"shot":"snippet-offered"}
+{"cmd":"key","keys":"tab","as":"user"}
+{"until":"language.stops.2","exists":true}
+{"settle":900}
+{"shot":"snippet-taken"}

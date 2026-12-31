@@ -38,6 +38,7 @@ pub(crate) mod desktop;
 mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
+pub(crate) mod proof;
 mod work;
 
 use keys::{Book, Paired};
@@ -148,6 +149,8 @@ pub(crate) struct Link {
     /// Tasks' work on its way to them.
     moves: work::Moves,
     backs: back::Backs,
+    /// Evidence on its way from them.
+    pub(crate) proofs: proof::Proofs,
     renewed: Option<Instant>,
     /// The providers' machines set up as workers, and their links' forwards.
     pub(crate) hosts: hosts::Machines,
@@ -184,6 +187,7 @@ impl Default for Link {
             jobs: job::Jobs::default(),
             moves: work::Moves::new(),
             backs: back::Backs::new(),
+            proofs: proof::Proofs::default(),
             renewed: None,
             hosts: hosts::Machines::default(),
             desks: Default::default(),
@@ -468,6 +472,7 @@ impl Workspace {
         let on = self.model.features.on(Feature::Workers);
         self.workers.moves.keep(|task| self.model.work_goes(task));
         self.workers.backs.keep(|task| self.model.work_comes(task));
+        self.workers.proofs.keep(|worker, job| on && self.workers.jobs.task(worker, job).is_some());
         let Some(home) = config::get().home.clone().filter(|_| on) else {
             if !self.workers.listening.is_empty() || !self.workers.conns.is_empty() {
                 let ids: Vec<ConnId> = self.workers.conns.keys().copied().collect();
@@ -731,6 +736,8 @@ impl Workspace {
                             .map(|(id, _)| *id)
                             .collect();
                         older.into_iter().for_each(|id| drop(self.workers.close(id)));
+                        // Nothing begun on that one goes on here.
+                        self.workers.proofs.keep(|of, _| of != worker);
                         self.set_state(conn, State::Up { key, worker, session: Box::new(session) });
                         let (rev, version) = (hello.policy_rev, hello.version);
                         let said = Said::Hello {
@@ -755,6 +762,10 @@ impl Workspace {
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
                         self.workers.jobs.hello(worker, rev, version);
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
+                        // Before its `Start`s: a job started without it has no tool to attach any.
+                        if version >= ottospace_link::msg::ATTACHES {
+                            self.send_to(worker, vec![ToWorker::TakesEvidence]);
+                        }
                         let out = self.workers.jobs.outgoing(worker, true);
                         self.send_to(worker, out);
                     }
@@ -856,11 +867,12 @@ impl Workspace {
         self.work_ended(ended.into_iter().collect(), window, cx);
         let ended = self.workers.backs.lost(worker);
         self.back_ended(ended.into_iter().collect(), window, cx);
+        self.workers.proofs.keep(|of, _| of != worker);
         self.dispatch(Action::WorkerLost { worker, at }, Origin::System, window, cx);
     }
 
     /// Sealed and sent to `worker`, if its link is up.
-    fn send_to(&mut self, worker: WorkerId, msgs: Vec<ToWorker>) {
+    pub(crate) fn send_to(&mut self, worker: WorkerId, msgs: Vec<ToWorker>) {
         let up = self
             .workers
             .conns
@@ -892,6 +904,13 @@ impl Workspace {
             };
             let said = Action::TreesSaid { worker, list: Some(trees.into_iter().map(tree).collect()), why };
             return drop(self.dispatch(said, Origin::System, window, cx));
+        }
+        if matches!(msg, ToMain::Evidence { .. } | ToMain::EvidencePart { .. }) {
+            let (back, sent) = self.workers.proofs.heard(worker, &msg, |job| self.workers.jobs.task(worker, job));
+            if let Some(sent) = sent {
+                self.keep_sent(sent, window, cx);
+            }
+            return self.send_to(worker, back.into_iter().collect());
         }
         if !matches!(msg, ToMain::Vitals(_)) {
             let (next, ended) = self.workers.moves.heard(worker, &msg);

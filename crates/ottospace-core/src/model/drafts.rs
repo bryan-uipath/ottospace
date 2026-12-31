@@ -225,6 +225,7 @@ impl Model {
     pub(crate) fn foot_asks(&self, task: TaskId) -> bool {
         self.setting_asks.of(task).is_some()
             || self.todo_ask(task).is_some()
+            || self.board_asks(task).next().is_some()
             || self.move_ask(task).is_some_and(|(_, _, fits)| fits.is_ok())
             || self.drafts_pending().iter().any(|d| d.from == task && self.draft_asks(d).is_some_and(|a| a.ready))
     }

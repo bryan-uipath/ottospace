@@ -1153,6 +1153,61 @@
       }
     },
     {
+      "name": "routine_note",
+      "description": "Leave a note for a routine's next run, e.g. that you closed its PR on purpose. Only the user lets it through, in this conversation. Don't wait.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "routine": {
+            "type": "string",
+            "description": "its name"
+          },
+          "text": {
+            "type": "string",
+            "description": "facts it needs, max 1000 chars"
+          },
+          "why": {
+            "type": "string",
+            "description": "one line for the user, max 280 chars"
+          }
+        },
+        "required": [
+          "routine",
+          "text",
+          "why"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "routine_note_done",
+      "description": "In a routine's run: you dealt with [note n]. Not marked, the next run gets it again.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "integer",
+            "description": "n of [note n]"
+          },
+          "did": {
+            "type": "string",
+            "description": "what you did, one line"
+          }
+        },
+        "required": [
+          "note",
+          "did"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "task_rename",
       "description": "Rename a task as the user asked. Empty: its title.",
       "inputSchema": {

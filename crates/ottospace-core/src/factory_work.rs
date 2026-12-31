@@ -368,7 +368,8 @@ mod tests {
     fn factory() -> Factory {
         let agent = |rounds| {
             Kind::Agent(Agent {
-                name: "a".into(),
+                name: Some("a".into()),
+                model: None,
                 read: false,
                 worktree: Worktree::New,
                 machine: None,
@@ -382,6 +383,8 @@ mod tests {
             id: id.into(),
             kind,
             to: to.iter().map(|(answer, to)| (*answer, to.to_string())).collect(),
+            prompt: None,
+            output: Vec::new(),
             lines: None,
         };
         let routine = || Kind::Routine { name: "n".into(), external: false };

@@ -23,12 +23,12 @@ impl Model {
             let home = checkout.and_then(|at| self.repos.iter().position(|repo| paths(repo).any(|path| path == at)));
             *to(home.map_or(&mut tally.elsewhere, |at| &mut tally.repos[at])) += 1;
         };
-        for task in &self.tasks.list {
+        for task in self.tasks.list.iter().filter(|task| self.curtain_counts(task)) {
             // Its group first: few run or wait, and its checkout is looked for in them all.
             let to: fn(&mut Count) -> &mut usize = match task.group() {
                 Some(Group::Running) if self.task_activity(task) == Activity::Working => |n| &mut n.working,
                 Some(Group::Running) => |n| &mut n.waiting,
-                Some(Group::NeedsYou) if !self.snoozed(task.id) => |n| &mut n.needs_you,
+                Some(Group::NeedsYou) => |n| &mut n.needs_you,
                 _ => continue,
             };
             add(self.task_checkout(task), to);
@@ -50,6 +50,15 @@ impl Model {
             }
         }
         tally
+    }
+
+    /// `curtain_tally` counts this task.
+    pub(crate) fn curtain_counts(&self, task: &Task) -> bool {
+        match task.group() {
+            Some(Group::Running) => true,
+            Some(Group::NeedsYou) => !self.snoozed(task.id),
+            _ => false,
+        }
     }
 
     /// No task or session counted is this pane's agent, as far as is known.
