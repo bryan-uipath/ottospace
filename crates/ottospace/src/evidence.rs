@@ -11,8 +11,10 @@ use gpui::{Context, Window};
 use ottospace_core::evidence::{self, Kind, Proof, Role};
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin};
+use ottospace_link::msg::ToWorker;
 use serde_json::{Value, json};
 
+use crate::workers::proof::{Piece, Sent};
 use crate::{Workspace, child, collect, config, control, now_ms};
 
 /// A `task_evidence` request's fields.
@@ -155,32 +157,88 @@ impl Workspace {
                 verdict: copied.verdict,
                 text,
             };
-            let file = proof.file.clone();
-            let answer = this.update_in(cx, |this, window, cx| {
-                let error = this.error.clone();
-                // Before it is added: the oldest may go to make room.
-                let old: Vec<Proof> = this.model.evidence.of(task).cloned().collect();
-                let replaced = evidence::replaces(&old, &proof);
-                this.dispatch(Action::EvidenceAdd { proof: Box::new(proof) }, Origin::Socket, window, cx);
-                let kept = this.model.evidence.of(task).find(|p| p.file == file).cloned();
-                let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
-                // Its index not written: kept for now, gone after a restart. Say so.
-                let unsaved = this.error.as_ref().filter(|e| this.error != error && e.starts_with("evidence:"));
-                match (kept, unsaved) {
-                    (Some(_), Some(why)) => control::error(&format!("{why}: kept until Taloplex quits, not saved")),
-                    (Some(p), None) => {
-                        let mut row = placed(&this.model, task, p.n, copied.tree.as_deref()).unwrap_or_default();
-                        (row["replaced"], row["same"]) = (json!(replaced), json!(false));
-                        json!({ "ok": true, "evidence": row }).to_string()
-                    }
-                    // Refused (its task gone meanwhile): its copy goes.
-                    (None, _) => {
-                        let _ = std::fs::remove_file(dir.join(&file));
-                        control::error("the evidence was not kept: its task is gone")
-                    }
+            let answer = this.update_in(cx, |this, window, cx| match this.add_proof(proof, window, cx) {
+                Ok((n, replaced)) => {
+                    let mut row = placed(&this.model, task, n, copied.tree.as_deref()).unwrap_or_default();
+                    (row["replaced"], row["same"]) = (json!(replaced), json!(false));
+                    json!({ "ok": true, "evidence": row }).to_string()
                 }
+                Err(why) => control::error(&why),
             });
             let _ = reply.send(answer.unwrap_or_else(|_| control::error("Taloplex closed")));
+        })
+        .detach();
+    }
+
+    /// `proof`, its copy in its task's folder, added to the record: its number and those it replaces, or why not.
+    fn add_proof(&mut self, proof: Proof, window: &Window, cx: &mut Context<Self>) -> Result<(u32, Vec<u32>), String> {
+        let (task, file, error) = (proof.task, proof.file.clone(), self.error.clone());
+        // Before it is added: the oldest may go to make room.
+        let old: Vec<Proof> = self.model.evidence.of(task).cloned().collect();
+        let replaced = evidence::replaces(&old, &proof);
+        self.dispatch(Action::EvidenceAdd { proof: Box::new(proof) }, Origin::Socket, window, cx);
+        let Some(n) = self.model.evidence.of(task).find(|p| p.file == file).map(|p| p.n) else {
+            // Refused (its task gone meanwhile): its copy goes.
+            let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
+            let _ = std::fs::remove_file(dir.join(&file));
+            return Err("the evidence was not kept: its task is gone".into());
+        };
+        // Its index not written: kept for now, gone after a restart. Say so.
+        match self.error.as_ref().filter(|e| self.error != error && e.starts_with("evidence:")) {
+            Some(why) => Err(format!("{why}: kept until Taloplex quits, not saved")),
+            None => Ok((n, replaced)),
+        }
+    }
+
+    /// A piece a job's agent attached on its worker, all of it here: kept as one attached here is, of no code
+    /// known, and the worker told. The same bytes under the same name again are the piece they were.
+    pub(crate) fn keep_sent(&mut self, sent: Sent, window: &Window, cx: &mut Context<Self>) {
+        let Sent { from: (worker, job, n), task, said, mut file } = sent;
+        let Piece { kind, name, summary, subject, role } = said;
+        let dir = config::evidence_dir().map(|dir| dir.join(task.to_string()));
+        let at = now_ms();
+        let alike: Vec<String> = (self.model.evidence.of(task))
+            .filter(|p| p.kind == kind && p.subject == subject && p.role == role && p.name == name && p.tree.is_none())
+            .map(|p| p.file.clone())
+            .collect();
+        let ext = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+        let kept = format!("{at}-w{n}-{}.{ext}", worker.0);
+        let work = cx.background_executor().spawn(async move {
+            let dir = dir.ok_or("no folder to keep evidence in")?;
+            copy(&mut file, &dir, &kept).map_err(|err| format!("it could not be written: {err}"))?;
+            if alike.iter().any(|file| identical(&dir.join(file), &dir.join(&kept))) {
+                let _ = std::fs::remove_file(dir.join(&kept));
+                return Ok(None);
+            }
+            let verdict = (kind == Kind::Tests).then(|| verdict_of(&dir.join(&kept))).flatten();
+            Ok::<_, String>(Some((kept, verdict)))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let made = work.await;
+            this.update_in(cx, |this, window, cx| {
+                let added = made.and_then(|made| {
+                    let Some((file, verdict)) = made else { return Ok(()) };
+                    let proof = Proof {
+                        task,
+                        n: 0,
+                        kind,
+                        summary,
+                        name,
+                        file,
+                        commit: None,
+                        dirty: false,
+                        tree: None,
+                        at,
+                        created: None,
+                        subject,
+                        role,
+                        verdict,
+                        text: None,
+                    };
+                    this.add_proof(proof, window, cx).map(drop)
+                });
+                this.send_to(worker, vec![ToWorker::EvidenceKept { job, n, why: added.err() }]);
+            })
         })
         .detach();
     }
