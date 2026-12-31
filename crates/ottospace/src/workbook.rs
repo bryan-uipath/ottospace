@@ -5,7 +5,7 @@ use gpui::{Context, Window};
 use ottospace_core::workbook::History;
 use ottospace_core::{Action, PaneId};
 
-use crate::{Workspace, config, marks, now_ms};
+use crate::{Workspace, config, host_window, now_ms};
 
 impl Workspace {
     /// Each terminal's last lines (`workbook_scrollback_lines`) and the command in front, for the

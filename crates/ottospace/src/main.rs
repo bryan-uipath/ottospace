@@ -6706,8 +6706,7 @@ impl Workspace {
         tab_panes.truncate(bar);
         let unfilled: Vec<serde_json::Value> = self
             .model
-            .marks
-            .unfilled()
+            .unfilled
             .iter()
             .map(|empty| {
                 serde_json::json!({
