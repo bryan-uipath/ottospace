@@ -119,9 +119,15 @@ pub struct Floors {
 /// The packets on their way over a pane's city.
 #[derive(Default)]
 struct Riding {
+    /// The factory's file and its hash: another's has other belts.
+    of: (String, String),
     rides: Vec<(Rides, Clock)>,
     /// How far those before rolled each belt: its arrows stay where they came to.
     rolled: Vec<f32>,
+}
+
+fn rides_of(factory: &Factory) -> (String, String) {
+    (factory.file.clone(), factory.hash.clone())
 }
 
 struct Play {
@@ -518,18 +524,18 @@ impl Workspace {
     /// What is so, the packets just moved still on their way.
     fn floor_now(&self, id: PaneId, factory: &Factory, window: &Window) -> Work {
         let mut work = self.model.factory_work(factory);
-        if let Some(Riding { rides, rolled }) = self.floors.rides.borrow_mut().get_mut(&id) {
-            let mut on = Vec::new();
+        let mut all = self.floors.rides.borrow_mut();
+        all.retain(|pane, riding| *pane != id || riding.of == rides_of(factory));
+        if let Some(Riding { rides, rolled, .. }) = all.get_mut(&id) {
+            work.run = rolled.clone();
             rides.retain_mut(|(ride, clock)| {
                 let share = clock.frame(window);
                 match share {
-                    Some(share) => on.push((ride.clone(), share * ride.seconds())),
-                    None => ride.roll(ride.seconds(), rolled),
+                    Some(share) => ride.on(share * ride.seconds(), &mut work),
+                    None => [&mut *rolled, &mut work.run].into_iter().for_each(|run| ride.roll(ride.seconds(), run)),
                 }
                 share.is_some()
             });
-            work.run = rolled.clone();
-            on.into_iter().for_each(|(ride, seconds)| ride.on(seconds, &mut work));
         }
         work
     }
@@ -539,12 +545,19 @@ impl Workspace {
     pub(crate) fn floor_rides(&self, file: &str, entry: &Entry) {
         for id in self.model.drawn_panes() {
             let Some(factory) = self.model.factory_shown(id).filter(|factory| factory.file == file) else { continue };
+            let mut all = self.floors.rides.borrow_mut();
+            let of = rides_of(factory);
+            let riding = all.entry(id).or_default();
+            if riding.of != of {
+                *riding = Riding { of, ..Riding::default() };
+            }
+            riding.rides.iter_mut().for_each(|(ride, _)| ride.leave(entry));
             let Some(ride) = self.model.factory_log(factory).and_then(|log| Rides::of(factory, log, entry)) else {
-                return;
+                continue;
             };
             let mut clock = Clock::new(Anim::FactoryRide, Some(id), Duration::from_secs_f32(ride.seconds()));
             clock.begin(Instant::now());
-            self.floors.rides.borrow_mut().entry(id).or_default().rides.push((ride, clock));
+            riding.rides.push((ride, clock));
         }
     }
 
@@ -828,11 +841,19 @@ impl Workspace {
                 let found = self.model.factory_log(factory).and_then(|log| log.found.get(&station.id));
                 rows.extend(found.map(|found| {
                     let some = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}"));
-                    let new = Some(if found.new == 0 { "nothing new".into() } else { format!("{} new", found.new) });
+                    let new = Some(if found.failed {
+                        "could not look".into()
+                    } else if found.new == 0 {
+                        "nothing new".into()
+                    } else {
+                        format!("{} new", found.new)
+                    });
                     let said = [new, some(found.known, "known"), some(found.over, "left out: the queue is full")];
                     let ago = progress::duration(self.model.now().saturating_sub(found.at));
                     row("Found", format!("{} · {ago} ago", said.into_iter().flatten().collect::<Vec<_>>().join(" · ")))
                 }));
+                let why = found.filter(|found| found.failed).map(|found| found.said.clone());
+                rows.extend(why.map(|why| div().text_color(rgb(theme::WARNING)).child(why)));
                 let off = self.model.factory_power(factory) != Power::On && !factory.own;
                 let queue = station.to.first().map_or("", |(_, to)| to);
                 let said = format!("Its finds go to {queue} once the factory is on");

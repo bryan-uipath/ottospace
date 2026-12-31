@@ -57,7 +57,11 @@ pub struct Found {
     pub known: usize,
     /// Left out: more than `open_items`.
     pub over: usize,
+    /// It could not do its work: `said` is why.
+    pub failed: bool,
     pub said: String,
+    /// The entry that says so.
+    pub n: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +82,8 @@ pub enum Event {
         packets: Vec<Finding>,
         known: usize,
         over: usize,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        failed: bool,
         said: String,
     },
     /// Before the others of its queue, or in its turn again.
@@ -252,9 +258,10 @@ impl State {
         let mut new: Vec<Finding> = found
             .into_iter()
             .filter(|one| {
-                // Both, always: `&&` would leave the second unsaid.
-                let (key, title) = (keys.insert(alike(&one.key)), titles.insert(alike(&one.title)));
-                key && title
+                let (key, title) = (alike(&one.key), alike(&one.title));
+                // One left out takes neither its key nor its title from the next.
+                let new = !keys.contains(&key) && !titles.contains(&title);
+                new && keys.insert(key) && titles.insert(title)
             })
             .collect();
         let known = all - new.len();
@@ -278,15 +285,16 @@ impl State {
                 }
                 self.packets.insert(*packet, Packet::new(*packet, station, title, None));
             }
-            Event::Found { from, to, external, packets, known, over, said } => {
+            Event::Found { from, to, external, packets, known, over, failed, said } => {
                 for one in packets {
                     let (key, about) = (one.key.clone(), one.about.clone());
                     let origin = Origin { from: from.clone(), external: *external, key, about };
                     let id = self.packets.len() as PacketId + 1;
                     self.packets.insert(id, Packet::new(id, to, &one.title, Some(origin)));
                 }
-                let (new, known, over) = (packets.len(), *known, *over);
-                self.found.insert(from.clone(), Found { at: entry.at, new, known, over, said: said.clone() });
+                let (new, known, over, failed) = (packets.len(), *known, *over, *failed);
+                let found = Found { at: entry.at, new, known, over, failed, said: said.clone(), n: entry.n };
+                self.found.insert(from.clone(), found);
             }
             Event::Urgent { packet, on } => self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.urgent = *on,
             Event::Rejected { packet } => {
@@ -322,6 +330,11 @@ impl State {
         }
         self.last = entry.n;
         Ok(())
+    }
+
+    /// The last packet's number: the next has the one after.
+    pub(crate) fn last_packet(&self) -> PacketId {
+        self.packets.len() as PacketId
     }
 
     pub fn packet(&self, id: PacketId) -> Option<&Packet> {

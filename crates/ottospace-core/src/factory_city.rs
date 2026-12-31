@@ -10,7 +10,7 @@ use crate::factory_work::{Moving, Work};
 use crate::space::{Camera, Fit, Solid, View, WIDE};
 
 /// All of these are in cells: a station stands in the middle of one.
-const PAD: f32 = 0.34;
+pub(crate) const PAD: f32 = 0.34;
 const BODY: f32 = 0.27;
 const PAD_HIGH: f32 = 0.05;
 /// Half a belt's width, and how high it lies: under a pad, so it goes into a station.

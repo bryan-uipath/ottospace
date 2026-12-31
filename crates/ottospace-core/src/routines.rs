@@ -192,8 +192,8 @@ pub struct Routines {
     /// The routines the user armed, listed now or not (a file may come back as it was).
     pub arms: Vec<Arm>,
     /// The runs ottospace filed this session (`Model::routine_file`), never kept: only these may
-    /// bypass permissions, so a task file edited to name a routine never does.
-    pub filed: Vec<crate::tasks::TaskId>,
+    /// bypass permissions, so a task file edited to name a routine never does. Each with its body.
+    pub filed: BTreeMap<crate::tasks::TaskId, String>,
     /// Pause all: no routine fires; runs at work go on. Kept in `routines.json`.
     pub paused: bool,
     /// When the user last resumed: a time passed while paused never fires. Kept with the pause.
@@ -2516,11 +2516,11 @@ pub(crate) mod tests {
         // As filed, but not filed by ottospace this session (a task file, a restart): asks.
         exited(&mut m);
         m.tasks.set_body(second, Some(m.routines.listed[0].instructions("the user")));
-        m.routines.filed.retain(|id| *id != second);
+        let filed = m.routines.filed.remove(&second).expect("filed");
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
         // A skill added to it: asks.
         exited(&mut m);
-        m.routines.filed.push(second);
+        m.routines.filed.insert(second, filed);
         m.tasks.list.iter_mut().filter(|t| t.id == second).for_each(|t| t.skills.push("x".into()));
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
         // Its file changed since: asks.

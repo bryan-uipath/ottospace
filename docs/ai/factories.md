@@ -150,8 +150,11 @@ A `routine:` whose `to:` is a queue fills it, while its factory is on.
   with its station's name (amber if `trust: external`) before the user sends it, and nothing sends itself. An `unasked` agent works on it
   without prompts all the same: the user's ▶ is the check, so the evidence is on its hover.
 - **Turning it on says yes to its routines' `prompt:` too**: the question names those whose armed routine asks nothing.
-- Changed since it was turned on, a factory still takes what a run told before found, and tells the next nothing.
-- A run that says nothing adds nothing. One routine in several factories fills the first that is on.
+- **A run's findings go where it was told** (`Task::feeds`): one routine in several factories is told of the first that is on. Changed
+  since, that factory still takes them, and tells the next run nothing; off, it takes none. A run not told hands over none.
+- `routine:` is matched in any case; a repository's own routine comes before the user's of that name.
+- A run that could not look says `done: false` and why: the card shows it, not "nothing new". One that says nothing adds nothing.
+- At the app's start a routine due waits for the factories to be read, at most until 30 seconds before its grace is over.
 
 ## Runs
 

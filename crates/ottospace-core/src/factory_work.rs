@@ -2,7 +2,7 @@
 //! work. A routine's own run lights its station, the rest is what its log says, and `Demo` plays made-up items.
 
 use crate::factories::{Answer, Factory, Kind, Station};
-use crate::factory_city::{Belt, Plan};
+use crate::factory_city::{Belt, PAD, Plan};
 use crate::factory_log::{Entry, Event, How, PacketId, State};
 
 /// What the city shows of its work at one moment.
@@ -90,21 +90,15 @@ fn long(belt: &Belt) -> f32 {
     belt.way.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
 }
 
-/// The stretch of `belt` clear of the pads at its ends, from its start.
-fn open(plan: &Plan, belt: &Belt) -> [f32; 2] {
-    let all = long(belt);
-    let within = |station: Option<usize>, [x, z]: [f32; 2]| {
-        station.and_then(|i| plan.sites.get(i)).is_some_and(|site| {
-            let pad = &site.pad;
-            x > pad.min[0] && x < pad.max[0] && z > pad.min[2] && z < pad.max[2]
-        })
-    };
-    let steps = 100;
-    let at = |step: usize| all * step as f32 / steps as f32;
-    let covered = |station, step: &usize| belt.at(at(*step)).is_some_and(|spot| within(station, spot));
-    let from = (0..=steps).find(|step| !covered(Some(belt.from), step)).unwrap_or(0);
-    let to = (from..=steps).rev().find(|step| !covered(belt.to, step)).unwrap_or(steps);
-    if from < to { [at(from), at(to)] } else { [0., all] }
+/// The packet `entry` takes from where it is.
+fn moves(entry: &Entry) -> Option<PacketId> {
+    match &entry.event {
+        Event::Started { packet, .. }
+        | Event::Ended { packet, .. }
+        | Event::Rejected { packet }
+        | Event::Finished { packet } => Some(*packet),
+        _ => None,
+    }
 }
 
 /// Packets on their way from one station to the next, for what one entry of the log says: they are there already, so
@@ -117,7 +111,8 @@ pub struct Rides {
     /// Plan units a second.
     speed: f32,
     to: usize,
-    count: usize,
+    /// None: gone elsewhere since (`leave`).
+    packets: Vec<Option<PacketId>>,
     /// Seconds between two.
     apart: f32,
     tone: Tone,
@@ -133,39 +128,57 @@ impl Rides {
             factory.stations.iter().position(|s| log.queued(factory, &s.id).iter().any(|packet| packet.id == id))
         };
         let runs = |id: PacketId| at(&log.packet(id)?.run.as_ref()?.station);
-        let (from, to, count, tone) = match &entry.event {
-            Event::Found { from, to, packets, .. } if !packets.is_empty() => {
-                (at(from)?, at(to)?, packets.len(), Tone::Onward)
-            }
-            Event::Started { packet, station, .. } => (waits(*packet)?, at(station)?, 1, Tone::Onward),
-            Event::Ended { packet, how: How::Done, to: Some(to), .. } => (runs(*packet)?, at(to)?, 1, Tone::Onward),
+        let (from, to, tone) = match &entry.event {
+            Event::Found { from, to, packets, .. } if !packets.is_empty() => (at(from)?, at(to)?, Tone::Onward),
+            Event::Started { packet, station, .. } => (waits(*packet)?, at(station)?, Tone::Onward),
+            Event::Ended { packet, how: How::Done, to: Some(to), .. } => (runs(*packet)?, at(to)?, Tone::Onward),
             Event::Ended { packet, how: How::Failed | How::Stopped, .. } => {
-                (runs(*packet)?, at(&log.packet(*packet)?.station)?, 1, Tone::Back)
+                (runs(*packet)?, at(&log.packet(*packet)?.station)?, Tone::Back)
             }
             _ => return None,
+        };
+        let packets: Vec<_> = match (&entry.event, moves(entry)) {
+            (Event::Found { packets, .. }, _) => {
+                (1..=packets.len() as PacketId).map(|n| Some(log.last_packet() + n)).collect()
+            }
+            (_, packet) => vec![packet],
         };
         // Back the way it came: no belt runs that way.
         let ends = if tone == Tone::Back { (to, from) } else { (from, to) };
         let belt = plan.belts.iter().position(|belt| (belt.from, belt.to) == (ends.0, Some(ends.1)))?;
         // Many come closer together: the last sets off within a few seconds.
-        let apart = (BURST / count as f32).min(FINDS.2);
-        let way = open(&plan, &plan.belts[belt]);
-        Some(Rides { belt, way, speed: RIDE * plan.cell, to, count, apart, tone })
+        let apart = (BURST / packets.len() as f32).min(FINDS.2);
+        // Clear of the pads: a belt runs straight from the middle of each.
+        let pad = PAD * plan.cell;
+        let way = [pad, long(&plan.belts[belt]) - pad];
+        Some(Rides { belt, way, speed: RIDE * plan.cell, to, packets, apart, tone })
     }
 
     /// How long until the last is there, in seconds.
     pub fn seconds(&self) -> f32 {
-        self.apart * (self.count - 1) as f32 + self.long() / self.speed
+        self.apart * (self.packets.len() - 1) as f32 + self.long() / self.speed
     }
 
     fn long(&self) -> f32 {
         self.way[1] - self.way[0]
     }
 
+    /// `entry` takes its packet elsewhere: it rides here no more.
+    pub fn leave(&mut self, entry: &Entry) {
+        let gone = moves(entry);
+        self.packets.iter_mut().filter(|packet| gone.is_some() && **packet == gone).for_each(|packet| *packet = None);
+    }
+
     /// `work` as it looks `seconds` in.
     pub fn on(&self, seconds: f32, work: &mut Work) {
         let gone = |n: usize| (seconds - self.apart * n as f32) * self.speed;
-        let coming: Vec<f32> = (0..self.count).map(gone).filter(|gone| *gone < self.long()).collect();
+        let coming: Vec<f32> = self
+            .packets
+            .iter()
+            .enumerate()
+            .filter_map(|(n, packet)| packet.is_some().then(|| gone(n)))
+            .filter(|gone| *gone < self.long())
+            .collect();
         if let Some(held) = work.held.get_mut(self.to) {
             // An agent it is on its way to is not at work on it yet.
             let working = held.working.min(coming.len());

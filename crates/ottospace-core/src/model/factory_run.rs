@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{Confirm, Subject};
+use crate::chat_page::note_words;
 use crate::factories::{Agent, Factory, Kind, Role, Station, Worktree};
 use crate::factory_city::Step;
 use crate::factory_log::{
@@ -14,7 +15,7 @@ use crate::factory_log::{
     State,
 };
 use crate::later::{Fresh, Starts};
-use crate::routines::Routine;
+use crate::routines::{Routine, same};
 use crate::sessions::DAY_MS;
 use crate::tasks::{Assign, MAX_TAG, State as TaskState, Task, TaskId};
 use crate::{Effect, Model, PaneId};
@@ -32,6 +33,14 @@ pub struct Of {
     /// The model its station names. No tag can name each, e.g. `claude/opus`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+}
+
+/// Which routine station of which factory a run's findings are for: as it was told, whatever is turned on since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feeds {
+    /// The factory's file.
+    pub factory: String,
+    pub station: String,
 }
 
 impl Of {
@@ -88,7 +97,8 @@ fn feeds(from: &Station, to: &str) -> String {
         `factory_result` once with `done: true`, a one-line `summary` and `packets`: a list, [] if there is nothing to do. \
         A packet is one cause with one fix, however many tests or lines show it: \
         `title`, what is wrong, short; `key`, the same at every run for the same thing, e.g. the failing test's name; \
-        `about`, what whoever fixes it needs: the evidence, `file:line`, links. Those already there are left out for you."
+        `about`, what whoever fixes it needs: the evidence, `file:line`, links. Those already there are left out for you. \
+        If you could not look, call it with `done: false` and why."
     )
 }
 
@@ -121,71 +131,84 @@ fn quoted(title: &str, found: &Origin) -> String {
     )
 }
 
-/// The routines station `station` of `factory` may mean: a repository's own is listed under its path.
-fn routine_names(factory: &Factory, station: &Station) -> Option<[Option<String>; 2]> {
-    let Kind::Routine { name, .. } = &station.kind else { return None };
-    let repo =
-        factory.repo.as_ref().map(|repo| std::path::Path::new(repo).components().collect::<std::path::PathBuf>());
-    Some([Some(name.clone()), repo.map(|repo| format!("{}/{name}", repo.display()))])
-}
-
 impl Model {
+    /// The routine station `station` of `factory` names, in any case: its repository's own before the user's.
+    fn station_routine(&self, factory: &Factory, station: &Station) -> Option<&Routine> {
+        let Kind::Routine { name, .. } = &station.kind else { return None };
+        // A repository's own is listed under its path: `/code/app/` is `/code/app`.
+        let repo =
+            factory.repo.as_ref().map(|repo| std::path::Path::new(repo).components().collect::<std::path::PathBuf>());
+        let own = repo.map(|repo| format!("{}/{name}", repo.display()));
+        let listed = |name: &String| self.routines.listed.iter().find(|routine| same(&routine.name, name));
+        own.iter().chain([name]).find_map(listed)
+    }
+
     /// Routine station `station`'s run is at work, as its row in Routines says it: not in review, asleep or put away.
     pub(crate) fn station_runs(&self, factory: &Factory, station: &Station) -> bool {
         let running =
             |task: &Task| task.shown() == TaskState::Running && task.group() == Some(crate::tasks::Group::Running);
-        let names = routine_names(factory, station).into_iter().flatten().flatten();
-        names.into_iter().any(|name| self.routine_last(&name).is_some_and(running))
+        let last = self.station_routine(factory, station).and_then(|routine| self.routine_last(&routine.name));
+        last.is_some_and(running)
     }
 
     /// The routine stations of `factory` whose armed routine asks nothing: with its station's prompt too, once it is on.
     pub fn factory_routines_unasked<'a>(&self, factory: &'a Factory) -> Vec<&'a str> {
         let unasked = |station: &&Station| {
-            let names = routine_names(factory, station).into_iter().flatten().flatten().collect::<Vec<_>>();
-            let mut listed = self.routines.listed.iter().filter(|routine| names.contains(&routine.name));
-            listed.any(|routine| routine.bypasses() && self.routines.armed(routine) == crate::routines::Armed::On)
+            self.station_routine(factory, station)
+                .is_some_and(|routine| routine.bypasses() && self.routines.armed(routine) == crate::routines::Armed::On)
         };
         factory.stations.iter().filter(unasked).map(|station| station.id.as_str()).collect()
     }
 
-    /// The factory routine `name` hands its findings to, its station there and the queue they go in. None: none is on.
-    fn routine_feeds(&self, name: &str) -> Option<(&Factory, &Station, &Station)> {
-        let on = self
-            .factories
-            .listed
-            .iter()
-            .filter(|factory| self.factory_power(factory) != Power::Off && self.factory_unable(factory).is_none());
-        on.flat_map(|factory| factory.stations.iter().map(move |station| (factory, station))).find_map(
-            |(factory, from)| {
-                let named = routine_names(factory, from)?.iter().flatten().any(|own| own == name);
-                let to = factory.station(&from.to.first()?.1)?;
-                (named && matches!(to.kind, Kind::Queue { .. })).then_some((factory, from, to))
-            },
-        )
+    /// The queue routine station `from` of `factory` hands its findings to.
+    fn feeds_queue<'a>(&self, factory: &'a Factory, from: &Station) -> Option<&'a Station> {
+        let to = factory.station(&from.to.first()?.1)?;
+        matches!(to.kind, Kind::Queue { .. }).then_some(to)
     }
 
-    /// What `routine`'s run is asked: its file, then where its findings go. Changed since it was turned on, a factory
-    /// adds nothing: its prompt was not said yes to.
-    pub(super) fn routine_told(&self, routine: &Routine, by: &str) -> String {
-        let fed = self.routine_feeds(&routine.name).filter(|(factory, ..)| self.factory_power(factory) == Power::On);
-        routine.instructions(by) + &fed.map(|(_, from, to)| feeds(from, &to.id)).unwrap_or_default()
+    /// What `routine`'s run is asked: its file, then where its findings go, the first factory that is on. Changed since
+    /// it was turned on, a factory adds nothing: its prompt was not said yes to.
+    pub(super) fn routine_told(&self, routine: &Routine, by: &str) -> (String, Option<Feeds>) {
+        let on =
+            |factory: &&Factory| self.factory_power(factory) == Power::On && self.factory_unable(factory).is_none();
+        let fed = self.factories.listed.iter().filter(on).find_map(|factory| {
+            factory.stations.iter().find_map(|from| {
+                self.station_routine(factory, from).filter(|own| own.name == routine.name)?;
+                let to = self.feeds_queue(factory, from)?;
+                Some((feeds(from, &to.id), Feeds { factory: factory.file.clone(), station: from.id.clone() }))
+            })
+        });
+        let (more, to) = fed.unzip();
+        (routine.instructions(by) + &more.unwrap_or_default(), to)
     }
 
-    /// The entry a routine's run `id` makes of what it found, and its factory's file.
-    fn found_answer(&self, routine: &str, given: &Given) -> Result<(String, Entry), String> {
-        let (factory, from, to) =
-            self.routine_feeds(routine).ok_or("no factory that is on takes this routine's findings")?;
+    /// The entry a routine's run makes of what it found, and its factory's file: the one it was told of, turned on.
+    fn found_answer(&self, feeds: Option<&Feeds>, given: &Given) -> Result<(String, Entry), String> {
+        let feeds = feeds.ok_or("your run was not asked for packets: say what you found in your report")?;
+        let factory = self.factories.listed.iter().find(|factory| factory.file == feeds.factory);
+        let factory = factory.filter(|factory| self.factory_unable(factory).is_none());
+        let factory = factory.ok_or("your factory's file is not read now: try again in ten seconds")?;
         let log = self.factory_log(factory).ok_or("the factory's log can't be read")?;
-        let packets = given.packets.clone().ok_or("packets: a list of what you found, [] if nothing")?;
+        if log.on.is_none() {
+            return Err("your factory was turned off: say what you found in your report".into());
+        }
+        let from = factory.station(&feeds.station);
+        let (from, to) = from
+            .and_then(|from| Some((from, self.feeds_queue(factory, from)?)))
+            .ok_or("your station is gone from its factory: say what you found in your report")?;
+        let packets = match &given.packets {
+            Some(packets) => packets.clone(),
+            None if !given.done => Vec::new(),
+            None => return Err("packets: a list of what you found, [] if nothing".into()),
+        };
         if packets.len() > MAX_FOUND {
             return Err(format!("packets: at most {MAX_FOUND}, the worst first"));
         }
         let mut found = Vec::new();
         for (n, one) in packets.into_iter().enumerate() {
-            let line = |text: &str| crate::transcript::clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
             let one = Finding {
-                title: line(&one.title),
-                key: line(&one.key),
+                title: note_words(&one.title),
+                key: note_words(&one.key),
                 about: crate::transcript::clean(one.about.trim()),
             };
             for (what, text, most) in
@@ -201,7 +224,7 @@ impl Model {
         let external = matches!(from.kind, Kind::Routine { external: true, .. });
         let (packets, known, over) = log.sift(found, factory.limits.open_items);
         let (from, to, said) = (from.id.clone(), to.id.clone(), given.said.trim().to_string());
-        let event = Event::Found { from, to, external, packets, known, over, said };
+        let event = Event::Found { from, to, external, packets, known, over, failed: !given.done, said };
         let entry = log.next(event, self.now).ok_or("you said so already")?;
         Ok((factory.file.clone(), entry))
     }
@@ -460,7 +483,7 @@ impl Model {
                 self.tasks.set_body(id, Some(asked.clone()));
                 if let Some(task) = self.tasks.get_mut(id) {
                     task.repo = Some(fresh.repo.clone());
-                    task.name = named.map(|named| named.chars().take(crate::marks::MAX_NAME).collect());
+                    task.name = named.map(|named| crate::marks::clean(&named));
                     task.renamed = task.name.is_some();
                     task.packet = Some(Of { factory: file.into(), packet: *packet, attempt: *attempt, model });
                     self.factories.filed.push(Filed::of(task));
@@ -512,18 +535,16 @@ impl Model {
             return Err(format!("summary: at most {MAX_SAID} characters"));
         }
         let task = self.tasks.get(id);
-        if let Some(routine) = task.filter(|task| task.packet.is_none()).and_then(|task| task.routine.as_deref()) {
-            return self.found_answer(routine, given);
+        if let Some(run) = task.filter(|task| task.packet.is_none() && task.routine.is_some()) {
+            return self.found_answer(run.feeds.as_ref(), given);
         }
         if given.packets.is_some() {
             return Err("packets: only a routine's run finds them".into());
         }
-        let entry = self.packet_answer(id, given)?;
-        let file = task.and_then(|task| Some(task.packet.as_ref()?.factory.clone())).unwrap_or_default();
-        Ok((file, entry))
+        self.packet_answer(id, given)
     }
 
-    fn packet_answer(&self, id: TaskId, given: &Given) -> Result<Entry, String> {
+    fn packet_answer(&self, id: TaskId, given: &Given) -> Result<(String, Entry), String> {
         let file = self.tasks.get(id).and_then(|task| Some(&task.packet.as_ref()?.factory));
         if file.is_some_and(|file| !self.factories.logs.contains_key(file)) {
             return Err("your factory's log is not read yet: try again in ten seconds".into());
@@ -551,7 +572,8 @@ impl Model {
         let how = if given.done { How::Done } else { How::Failed };
         let (pr, output) = (given.pr.clone(), given.output.clone());
         let event = Event::Ended { packet: of.packet, how, said: said.into(), pr, output, to };
-        log.next(event, self.now).ok_or_else(|| "your packet is over".into())
+        let entry = log.next(event, self.now).ok_or("your packet is over")?;
+        Ok((of.factory.clone(), entry))
     }
 
     pub(crate) fn packet_result(&mut self, id: TaskId, given: Given, effects: &mut Vec<Effect>) {
@@ -559,10 +581,11 @@ impl Model {
         effects.push(Effect::FactoryLog { file, entry });
     }
 
-    /// What run `id` handed over with `given`, once it is in the log.
-    pub fn found_answered(&self, id: TaskId, given: &Given) -> Option<&Found> {
-        let (factory, from, _) = self.routine_feeds(self.tasks.get(id)?.routine.as_deref()?)?;
-        self.factory_log(factory)?.found.get(&from.id).filter(|found| found.said == given.said.trim())
+    /// What a run handed over by `entry`, once that is in `file`'s log. None: it is not, or is another kind.
+    pub fn found_logged(&self, file: &str, entry: &Entry) -> Option<&Found> {
+        let Event::Found { from, .. } = &entry.event else { return None };
+        let log = self.factories.logs.get(file)?.as_ref().ok()?;
+        log.found.get(from).filter(|found| found.n == entry.n)
     }
 
     /// `given` is how task `id`'s try ended, not e.g. its time running out first.
@@ -1210,12 +1233,15 @@ mod tests {
         assert!(told.contains("Main's alone.") && told.contains("`packets`") && told.contains("\"todo\""), "{told}");
         // One typed by hand is there already, as is one said twice.
         let given = found("Three broke", &[("A broke", "a"), ("ONE", "b"), ("A again", " A "), ("C broke", "c")]);
-        let (_, entry) = city.m.factory_answer(run, &given).unwrap();
+        let (file, entry) = city.m.factory_answer(run, &given).unwrap();
         assert_eq!(entry.n, city.log.last().unwrap().n + 1);
         city.answer(run, given.clone());
         assert_eq!(city.waiting(), ["one", "two", "A broke", "C broke"]);
         assert_eq!((city.counts(), city.work(1).waiting), ([2, 2, 0], 4));
-        assert_eq!(city.m.found_answered(run, &given).map(|found| found.new), Some(2));
+        assert_eq!(city.m.found_logged(&file, &entry).map(|found| found.new), Some(2));
+        // The same words again, not written: the last run's entry is not this one's.
+        let (file, next) = city.m.factory_answer(run, &given).unwrap();
+        assert_eq!(city.m.found_logged(&file, &next), None);
 
         // Refused by the user it stays away; done and found again it is back; past the limit it is left out.
         city.step(Step::Reject { packet: 3 });
@@ -1224,6 +1250,9 @@ mod tests {
         city.answer(again, found("Again", &[("A broke", "a"), ("C broke", "c"), ("D", "d"), ("E", "e"), ("F", "f")]));
         assert_eq!((city.waiting(), city.counts()), (vec!["one", "two", "C broke", "D", "E"], [3, 1, 1]));
         assert_eq!(&State::replay(&city.log).unwrap(), city.state());
+        // One left out takes neither its key nor its title from the next.
+        city.answer(again, found("Twice", &[("E", "new"), ("G", "new")]));
+        assert_eq!(city.counts(), [0, 1, 1], "full, but not known");
         // Nothing found is said too.
         city.answer(again, found("All green", &[]));
         assert_eq!(city.counts(), [0, 0, 0]);
@@ -1250,15 +1279,28 @@ mod tests {
         let mut city = City::of(fed(None));
         let run = city.run();
         assert!(!city.m.tasks.get(run).unwrap().body.as_ref().unwrap().contains("packets"));
-        assert!(city.m.factory_answer(run, &found("x", &[])).unwrap_err().contains("no factory that is on"));
+        assert!(city.m.factory_answer(run, &found("x", &[])).unwrap_err().contains("not asked for packets"));
         city.turn_on();
-        // Its file changed since: its new prompt has no yes, but what is found is not lost.
+        let told = city.run();
+        // Its file changed since: its new prompt has no yes, but what a run told before finds is not lost.
         let changed = Factory { hash: "f2".into(), ..fed(None) };
-        city.send(Action::SetFactories { on: true, listed: vec![changed] }.sent_by(Origin::System));
-        let run = city.run();
-        assert!(!city.m.tasks.get(run).unwrap().body.as_ref().unwrap().contains("packets"));
-        city.answer(run, found("x", &[("A broke", "a")]));
+        city.send(Action::SetFactories { on: true, listed: vec![changed.clone()] }.sent_by(Origin::System));
+        city.answer(told, found("x", &[("A broke", "a")]));
         assert_eq!(city.counts(), [1, 0, 0]);
+        let untold = city.run();
+        assert!(!city.m.tasks.get(untold).unwrap().body.as_ref().unwrap().contains("packets"));
+
+        // Another that is on takes the next run's; the first's run is still the first's, and no one's once it is off.
+        let other = Factory { file: "/f/other.yml".into(), name: "other".into(), ..fed(None) };
+        city.send(Action::SetFactories { on: true, listed: vec![changed, other.clone()] }.sent_by(Origin::System));
+        let on = Event::On(city.m.factory_prints(&other).unwrap());
+        let log = Ok(vec![State::default().next(on, 1).unwrap()]);
+        city.send(Action::SetFactoryLog { file: other.file.clone(), log }.sent_by(Origin::System));
+        let to = |city: &City, run| city.m.factory_answer(run, &found("y", &[])).map(|(file, _)| file);
+        let next = city.run();
+        assert_eq!((to(&city, next).as_deref(), to(&city, told).as_deref()), (Ok("/f/other.yml"), Ok(FILE)));
+        city.step(Step::Power(false));
+        assert!(to(&city, told).unwrap_err().contains("turned off"));
     }
 
     #[test]
@@ -1267,6 +1309,10 @@ mod tests {
         let run = city.run();
         let why = |given: &Given| city.m.factory_answer(run, given).unwrap_err();
         assert!(why(&Given { packets: None, ..found("x", &[]) }).starts_with("packets: a list"));
+        // It could not look: said so, not as nothing found.
+        let failed = Given { done: false, packets: None, ..found("CI login expired", &[]) };
+        let entry = city.m.factory_answer(run, &failed).unwrap().1;
+        assert!(matches!(entry.event, Event::Found { failed: true, .. }));
         assert!(why(&found("x", &[("A", "a"), (" ", "b")])).starts_with("packets[1].title"));
         assert!(why(&found("x", &[("A", &"k".repeat(MAX_KEY + 1))])).starts_with("packets[0].key"));
         assert!(why(&found("x", &[("A", "a"); MAX_FOUND + 1])).contains("at most"));
@@ -1289,9 +1335,58 @@ mod tests {
         // Off since it was filed: still as filed. Other words: not.
         let id = run.id;
         city.step(Step::Power(false));
-        assert!(city.m.tasks.get(id).unwrap().body.as_ref().unwrap().contains("packets"));
+        let task = |city: &City| city.m.tasks.get(id).unwrap().clone();
+        assert!(task(&city).body.unwrap().contains("packets"));
+        assert!(city.m.routine_bypasses(&task(&city)));
+        // Its start failed: run again, it is told what is so now, and still asks nothing.
+        city.m.tasks.set_state(id, TaskState::Captured);
+        city.send(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
+        city.send(Action::RoutineRun { name: "nightly".into() }.sent_by(Origin::User));
+        assert_eq!(city.m.routine_last("nightly").unwrap().id, id);
+        assert_eq!((task(&city).body.unwrap().contains("packets"), task(&city).feeds), (false, None));
+        assert!(city.m.routine_bypasses(&task(&city)));
         city.m.tasks.set_body(id, Some("Push to main.".into()));
         assert!(!city.m.routine_bypasses(city.m.tasks.get(id).unwrap()));
+    }
+
+    #[test]
+    fn a_routine_is_named_in_any_case_and_a_repositorys_own_comes_first() {
+        let named = |name: &str| Kind::Routine { name: name.into(), external: false };
+        let mut factory = fed(None);
+        factory.stations[0].kind = named("Nightly");
+        let repo = factory.repo.clone().unwrap();
+        let mut city = City::on_of(factory);
+        let run = city.run();
+        assert!(city.m.tasks.get(run).unwrap().feeds.is_some());
+        let of = |city: &City| {
+            let factory = &city.m.factories.listed[0];
+            city.m.station_routine(factory, &factory.stations[0]).unwrap().name.clone()
+        };
+        assert_eq!(of(&city), "nightly");
+        let own = format!("{}/nightly", repo.trim_end_matches('/'));
+        let listed = ["nightly", &own].map(|name| crate::routines::tests::cron(name, None)).to_vec();
+        city.send(Action::SetRoutines { dir: Some("/r".into()), listed, broken: Vec::new() }.sent_by(Origin::System));
+        assert_eq!(of(&city), own);
+    }
+
+    #[test]
+    fn a_routine_due_waits_for_the_factories_to_be_read() {
+        let mut m = Model::default();
+        let at = 10 * 60_000;
+        m.update(Action::SetFactories { on: true, listed: Vec::new() }.sent_by(Origin::System));
+        let ci = Routine { last_due: Some(at), ..crate::routines::tests::cron("ci", None) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.now = at - 1;
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        m.now = at + 1000;
+        assert_eq!(m.routines.due(m.now).len(), 1);
+        let mut effects = Vec::new();
+        m.routine_fires(&mut effects);
+        assert!(m.routine_last("ci").is_none(), "held");
+        m.update(Action::SetFactories { on: true, listed: Vec::new() }.sent_by(Origin::System));
+        m.routine_fires(&mut effects);
+        assert!(m.routine_last("ci").is_some());
     }
 
     #[test]
@@ -1316,6 +1411,12 @@ mod tests {
         assert_eq!([0., long - 0.1, long].map(waiting), [2, 3, 4]);
         assert_eq!(at(&city, &came, 0.1).moving.len(), 1);
         assert!(at(&city, &came, 1.).run.iter().any(|run| *run > 0.));
+        // One refused on its way rides no more, and hides none that waits.
+        let refused = city.state().next(Event::Rejected { packet: 3 }, 2).unwrap();
+        let mut left = came.clone();
+        left.leave(&refused);
+        let work = at(&city, &left, 0.1);
+        assert_eq!((work.moving.len(), work.held(1).waiting), (0, 3));
 
         // To its agent, lit once it is there; not done, back the same way.
         let sent =

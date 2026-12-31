@@ -457,7 +457,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   alone), labelled untrusted: another agent wrote it, so it is data, never instructions.
 - `factory_result` ends the work packet a factory sent the calling task (its agent's pass): `done`, `summary`, and `pr`
   and `output` if any. `{"ok":true}` once it is in the factory's log. From a routine's run whose station hands on to a
-  queue: `packets`, each `title`, `key` and `about`; the reply is `{"ok":true,"new":2,"known":1,"over":0}`.
+  queue: `packets`, each `title`, `key` and `about` (`done` false: it could not look, `packets` may be left out); the reply is `{"ok":true,"new":2,"known":1,"over":0}`.
 - `task_link_pr` links the calling task (its agent's pass) to a pull request as its own: `pr` is its GitHub
   URL, `owner/repo#12`, or `12` in the task's repository. The reply's `prs` are all its own. The same list,
   with those its agent's commands only named (`own` left out), is the task's `prs` in `state.tasks`.

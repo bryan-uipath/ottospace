@@ -41,6 +41,8 @@ pub struct Reader {
     /// Each factory's log, by its file, open for as long as the app runs.
     logs: BTreeMap<String, Log>,
     of: Option<Of>,
+    /// What the list now in the model was read of.
+    read: Option<Of>,
     last: Option<u64>,
     open: bool,
     /// The factory files on show, as each was last read.
@@ -98,7 +100,17 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, opened, logs: BTreeMap::new(), of: None, last: None, open: false, files: Vec::new() }
+        Self {
+            asks,
+            reads,
+            opened,
+            logs: BTreeMap::new(),
+            of: None,
+            read: None,
+            last: None,
+            open: false,
+            files: Vec::new(),
+        }
     }
 }
 
@@ -165,9 +177,9 @@ impl Workspace {
             task.routine.is_some() && task.shown() == ottospace_core::tasks::State::Running
         };
         let owed = of.is_some() && owed.into_iter().any(|of| !self.model.factories.logs.contains_key(&of.factory));
-        // A routine's run is told where its findings go, and hands them over, with none on show: read once at start,
-        // then while one runs.
-        let feeds = of.is_some() && (self.factories.last.is_none() || self.model.tasks.list.iter().any(finds));
+        // A routine's run is told where its findings go, and hands them over, with none on show: read once at start
+        // (again if the repositories or machines come after), then while one runs.
+        let feeds = of.is_some() && (self.factories.read != of || self.model.tasks.list.iter().any(finds));
         let open = self.model.sidebar() == Some(Section::Factories) || !files.is_empty() || owed || feeds;
         self.factories.files = files;
         let opened = open && (changed || !self.factories.open || self.factories.of != of);
@@ -189,6 +201,7 @@ impl Workspace {
         // Read of other repositories, or before the flag went off: dropped.
         if let Some((_, listed)) = self.factories.reads.try_iter().last().filter(|(read, _)| Some(read) == of.as_ref())
         {
+            self.factories.read = of;
             self.dispatch(Action::SetFactories { on: true, listed }, Origin::System, window, cx);
             cx.notify();
         }
@@ -230,9 +243,9 @@ impl Workspace {
         };
         let output = output.into_iter().map(|(field, value)| (field, value.to_string())).collect();
         let given = Given { done, said, pr: link.as_ref().map(named), output, packets };
-        self.model.factory_answer(id, &given)?;
+        let (file, entry) = self.model.factory_answer(id, &given)?;
         self.dispatch(Action::FactoryResult { task: id, given: given.clone() }, Origin::Socket, window, cx);
-        if let Some(found) = self.model.found_answered(id, &given) {
+        if let Some(found) = self.model.found_logged(&file, &entry) {
             return Ok(serde_json::json!({ "ok": true, "new": found.new, "known": found.known, "over": found.over }));
         }
         if !self.model.packet_answered(id, &given) {
