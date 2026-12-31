@@ -14,7 +14,6 @@ use std::{fs, thread};
 
 use ottospace_core::ax::{Frame, Node};
 
-use ottospace_core::marks::MarkOf;
 use ottospace_core::model::Owner;
 use ottospace_core::model::desktop::Region;
 use ottospace_core::tasks::{Caller, Heading, State, TaskId};
@@ -162,7 +161,7 @@ pub enum Request {
     ///
     /// For tests (`test_refusal`), never for an agent:
     /// - `"as":"user"`: the keys are the user's own (`Origin::User`), not a client's. None of
-    ///   what keeps a client out of sneak mode, a mark's wait or the quit question applies.
+    ///   what keeps a client out of sneak mode, a name being typed or the quit question applies.
     /// - `"repeat":true`: each key as one still held down, repeating. A key that types goes to
     ///   the window's own `keyDown:` as a repeat: `enter`, `tab`, `space`, or a character the
     ///   layout types with no modifier on key codes 0 to 50 (`a`, `7`, `/`; not `A`). A `cmd-`
@@ -337,7 +336,8 @@ pub enum Request {
     },
     /// Ends the work packet a factory sent the live task named by the caller's pass: `done`, or not, with why in
     /// `summary`; `output`, each field its station asks for. The reply is `{"ok":true}` once it is in the factory's log,
-    /// else what is wrong with it, to be sent again.
+    /// else what is wrong with it, to be sent again. From a routine's run whose station hands on to a queue: `packets`,
+    /// each thing it found; the reply says how many are `new`, `known` (there already, or refused by the user) and `over` the queue's limit.
     FactoryResult {
         done: bool,
         summary: String,
@@ -345,6 +345,8 @@ pub enum Request {
         pr: Option<String>,
         #[serde(default)]
         output: serde_json::Map<String, serde_json::Value>,
+        #[serde(default)]
+        packets: Option<Vec<ottospace_core::factory_log::Finding>>,
     },
     /// Saves a note to the memory of the agent of the live task named by the caller's pass
     /// (`<agent>.memory.md` in the agents folder): `scope` `general` (the default) or `repo`, the
@@ -1247,48 +1249,6 @@ pub enum Request {
     /// This week's focus, read-only: `{"ok":true,"week":"2026-W48","focus":
     /// {"untrusted":true,"warning":"..","areas":[{"name","projects","repos"}],"set_by":"user"}}`.
     WeekFocus,
-    /// The marks, in the user's order: `{"ok":true,"marks":[{"name":"notes","key":"n",
-    /// "kind":"terminal","open":true,"available":true,..}]}`, not the state.
-    Marks,
-    /// Marks a pane (default: the focused one), or with `tab` (a tab's `id`) a whole tab. `name`:
-    /// default the app, the terminal's directory, or the tab's title. `key`: one letter, `a` to
-    /// `z`; a letter another mark has moves here. A pane or tab that is marked already keeps its
-    /// mark, which takes what is given. The reply is `{"ok":true,"mark":{..}}`.
-    MarkAdd {
-        #[serde(default)]
-        pane: Option<PaneId>,
-        #[serde(default)]
-        tab: Option<u32>,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        key: Option<char>,
-    },
-    /// Goes to a mark, by its `name` or its `key`: to its pane or tab if that is open now, else
-    /// opens it (`axis`: where a new pane goes).
-    MarkGo {
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        key: Option<char>,
-        #[serde(default)]
-        axis: Axis,
-    },
-    /// Removes a mark, by its `name` or its `key`. What it marks stays open.
-    MarkRemove {
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        key: Option<char>,
-    },
-    /// Renames a mark (by its `name` or its `key`) to `to`.
-    MarkRename {
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        key: Option<char>,
-        to: String,
-    },
     /// The app's recent events, oldest first, as JSONL: `{"ok":true,"trace":"{..}\n{..}\n"}`, not
     /// the state. Names, counts, times and ids only. Read-only.
     Trace,
@@ -1488,10 +1448,6 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         Request::PaneFocus { panes } => panes.iter().try_for_each(|pane| model.apart(*pane, caller)),
         Request::SelectTab { index } => model.apart_tab(*index, caller),
         Request::CloseTab { index } => model.apart_tab(index.unwrap_or(model.active), caller),
-        Request::MarkAdd { pane, tab, key, .. } => {
-            model.apart_mark_of(tab.map_or(MarkOf::Pane(*pane), |tab| MarkOf::Tab(Some(tab))), caller)?;
-            key.map_or(Ok(()), |key| model.apart_letter(key, caller))
-        }
         Request::TaskSetState { id, .. }
         | Request::TaskSnooze { id, .. }
         | Request::TaskHold { id }
@@ -1502,12 +1458,8 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         Request::SessionAdopt { runner, id }
         | Request::SessionHide { runner, id }
         | Request::SessionClick { runner, id } => model.apart_session(runner, id, caller),
-        // They find no hidden mark (`mark_ref`), or tell nothing of hidden panes (`withhold`).
-        Request::MarkGo { .. }
-        | Request::MarkRemove { .. }
-        | Request::MarkRename { .. }
-        | Request::Marks
-        | Request::State => Ok(()),
+        // It tells nothing of hidden panes (`withhold`).
+        Request::State => Ok(()),
         // They open a pane of the caller's own, in no other's place (`Model::asker_reaches`). An app another
         // member has in a pane is refused once its window is found (`try_open_app`).
         Request::OpenRepo { .. } | Request::OpenApp { .. } | Request::WebOpen { .. } | Request::TerminalOpen => Ok(()),

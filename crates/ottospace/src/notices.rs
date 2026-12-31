@@ -109,11 +109,10 @@ impl Workspace {
     /// back, what a step did, the settings' line, a problem found at start, a key not registered, the editor's note.
     fn notices(&self, line: Option<Notice>) -> Vec<Notice> {
         let said = |kind: Kind, text: Option<String>| text.map(|text| Notice { kind, text });
-        let unsaved = self.unsaved.clone().or(self.kept_marks.unsaved.clone());
-        let unsaved = unsaved.or(self.kept_layout.unsaved.clone());
+        let unsaved = self.unsaved.clone().or(self.kept_layout.unsaved.clone());
         let told = self.told.as_ref().map(|(text, _)| text.clone());
         // One line of all that was found at start: none hides another.
-        let start = [&self.notice, &self.kept_marks.notice, &self.kept_layout.notice];
+        let start = [&self.notice, &self.kept_layout.notice];
         let start: Vec<String> = start.into_iter().flatten().cloned().collect();
         let start = (!start.is_empty()).then(|| start.join(" · "));
         let meeting = self.model.calendar.banner_line(crate::now_ms()).map(|(_, line, _)| format!("Meeting: {line}"));
@@ -278,7 +277,6 @@ impl Workspace {
             // Said again by the next save that fails.
             Kind::Unsaved => {
                 self.unsaved = None;
-                self.kept_marks.unsaved = None;
                 self.kept_layout.unsaved = None;
             }
             Kind::Keys => self.key_notice = None,

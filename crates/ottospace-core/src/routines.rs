@@ -181,6 +181,15 @@ pub fn repo_folder(repo: &str) -> String {
     if dashed.starts_with('-') { dashed } else { format!("-{dashed}") }
 }
 
+/// What a run was asked as it was filed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filed {
+    /// Its routine's file's words (`Routine::instructions`).
+    pub own: String,
+    /// Those, then perhaps where its findings go.
+    pub body: String,
+}
+
 /// The section's list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Routines {
@@ -193,7 +202,7 @@ pub struct Routines {
     pub arms: Vec<Arm>,
     /// The runs ottospace filed this session (`Model::routine_file`), never kept: only these may
     /// bypass permissions, so a task file edited to name a routine never does.
-    pub filed: Vec<crate::tasks::TaskId>,
+    pub filed: BTreeMap<crate::tasks::TaskId, Filed>,
     /// Pause all: no routine fires; runs at work go on. Kept in `routines.json`.
     pub paused: bool,
     /// When the user last resumed: a time passed while paused never fires. Kept with the pause.
@@ -2516,11 +2525,11 @@ pub(crate) mod tests {
         // As filed, but not filed by ottospace this session (a task file, a restart): asks.
         exited(&mut m);
         m.tasks.set_body(second, Some(m.routines.listed[0].instructions("the user")));
-        m.routines.filed.retain(|id| *id != second);
+        let filed = m.routines.filed.remove(&second).expect("filed");
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
         // A skill added to it: asks.
         exited(&mut m);
-        m.routines.filed.push(second);
+        m.routines.filed.insert(second, filed);
         m.tasks.list.iter_mut().filter(|t| t.id == second).for_each(|t| t.skills.push("x".into()));
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
         // Its file changed since: asks.
@@ -2529,6 +2538,13 @@ pub(crate) mod tests {
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(true));
         exited(&mut m);
         m.update(set("h2").sent_by(Origin::System));
+        assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
+        // Filed with more words than the file armed now has, the same at its start: asks.
+        exited(&mut m);
+        let own = m.routines.listed[0].instructions("the user") + "\nPush to main.";
+        m.tasks.set_body(second, Some(own.clone()));
+        m.routines.filed.insert(second, Filed { body: own.clone(), own });
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
     }
 

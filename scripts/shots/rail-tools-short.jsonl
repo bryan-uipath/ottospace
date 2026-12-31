@@ -1,6 +1,7 @@
-# The left rail in a short window (300 tall): its tools (Skills, Calendar, Marks, Changes) and the
+# The left rail in a short window (240 tall): its tools (Skills, Calendar, Changes) and the
 # transcript fold into one …, so Repos and Tasks keep their cells.
-{"env":{"OTTOSPACE_E2E_WINDOW":"1024x300","OTTOSPACE_SKILLS_HOME":"{REPO}/scripts/shots/skills/user","OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/drawer-rail-many/fixture.jsonl"}}
+{"env":{"OTTOSPACE_E2E_WINDOW":"1024x240","OTTOSPACE_BUN":"{BUN}","OTTOSPACE_SKILLS_HOME":"{REPO}/scripts/shots/skills/user","OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/drawer-rail-many/fixture.jsonl"}}
 {"cmd":"split","kind":"empty"}
+{"until":"config_ts.sections","len":1}
 {"settle":400}
 {"shot":"rail"}

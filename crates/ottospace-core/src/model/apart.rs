@@ -2,17 +2,13 @@
 //! member's, unless the user's line said `+shared`. What a request may do is asked here (`docs/ai/agents-call.md`).
 
 use super::{Action, Effect, Model, PaneId};
-use crate::marks::{Mark, MarkInput, MarkOf, MarkRef};
+use crate::marks::MarkInput;
 use crate::tasks::{Caller, TaskId};
 
 /// Why a member's key, label or act on what is on show is refused: it lands wherever the user is, another
 /// member's pane too.
 const HANDS: &str = "your call's agents work apart: name a pane of yours, or open one with open_file, open_app, \
                          web_open, terminal_open or split; nothing here acts on what is on show";
-/// Why one may not use a mark: it says nothing of whose, nor that its pane is closed.
-const NO_MARK: &str = "that mark is not one of yours or the user's open panes: your call's agents work apart";
-/// Why one may not give a letter another's mark has.
-const LETTER_TAKEN: &str = "that letter is taken";
 
 impl Action {
     /// The task whose agent asked for a pane, or filed a line, by it.
@@ -53,11 +49,6 @@ impl Model {
         self.agent.asker.is_none_or(|task| self.apart(pane, Caller::Task(task)).is_ok())
     }
 
-    /// Whether it may know of `mark`, as `asker_reaches`.
-    pub(super) fn asker_knows(&self, mark: &Mark) -> bool {
-        self.agent.asker.is_none_or(|task| self.apart_mark(mark, Caller::Task(task)).is_ok())
-    }
-
     /// The panes `caller` may not know of (`apart`).
     pub fn apart_panes(&self, caller: Caller) -> Vec<PaneId> {
         self.agent.made.keys().copied().filter(|pane| self.apart(*pane, caller).is_err()).collect()
@@ -84,39 +75,6 @@ impl Model {
         panes.into_iter().try_for_each(|pane| self.apart(pane, caller))
     }
 
-    /// Whether `caller` may know of `mark` and use it: by the pane or tab it stands for.
-    pub fn apart_mark(&self, mark: &Mark, caller: Caller) -> Result<(), String> {
-        if self.sealed(caller).is_none() {
-            return Ok(());
-        }
-        match (self.mark_pane(mark), self.mark_tab(mark)) {
-            (Some(pane), _) => self.apart(pane, caller).is_ok(),
-            (_, Some(tab)) => self.apart_tab(tab, caller).is_ok(),
-            // Not open: whose it was is not known.
-            _ => false,
-        }
-        .then_some(())
-        .ok_or_else(|| NO_MARK.into())
-    }
-
-    /// Whether `caller` may give a mark the letter `key`: it moves from the mark that has it (`Marks::set_key`).
-    pub fn apart_letter(&self, key: char, caller: Caller) -> Result<(), String> {
-        let has = self.marks.find(&MarkRef::Key(key)).and_then(|id| self.marks.get(id));
-        has.map_or(Ok(()), |mark| self.apart_mark(mark, caller).map_err(|_| LETTER_TAKEN.into()))
-    }
-
-    /// Whether `caller` may mark `of`, or change its mark.
-    pub fn apart_mark_of(&self, of: MarkOf, caller: Caller) -> Result<(), String> {
-        match of {
-            MarkOf::Pane(Some(pane)) => self.apart(pane, caller),
-            MarkOf::Tab(Some(id)) => {
-                let index = self.tabs.iter().position(|tab| tab.id == id);
-                index.map_or(Ok(()), |index| self.apart_tab(index, caller))
-            }
-            MarkOf::Pane(None) | MarkOf::Tab(None) => self.apart_hands(caller),
-        }
-    }
-
     /// Whether `caller` may take back the last snooze, hold or dismiss (`TaskUndo`): not of another agent's task.
     pub fn apart_undo(&self, caller: Caller) -> Result<(), String> {
         self.tasks.undoes().map_or(Ok(()), |id| self.apart_task(id, caller))
@@ -132,12 +90,9 @@ impl Model {
         pane.map_or(Ok(()), |pane| self.apart(pane, caller))
     }
 
-    /// Whether what the user types now is about a pane or mark `caller` may not know of.
+    /// Whether what the user types now is about a pane `caller` may not know of.
     pub fn apart_typing(&self, caller: Caller) -> bool {
         match &self.mark_input {
-            Some(MarkInput::Rename { mark, .. } | MarkInput::SetKey { mark }) => {
-                self.marks.get(*mark).is_some_and(|mark| self.apart_mark(mark, caller).is_err())
-            }
             Some(MarkInput::Address { pane, .. } | MarkInput::Comment { pane, .. }) => {
                 self.apart(*pane, caller).is_err()
             }
@@ -347,10 +302,8 @@ mod tests {
         let (mut m, _) = at_work();
         let bobs = socket(&mut m, Action::TerminalOpen { task: 2 });
         m.panes.iter_mut().find(|pane| pane.id == bobs).unwrap().cwd = Some("/w/secret".into());
-        let of = MarkOf::Pane(Some(bobs));
-        m.update(Action::MarkAdd { of, name: Some("hers".into()), key: None, uid: "a".into(), cwds: Vec::new() });
-        for (by, refs) in [(3, 0), (2, 2)] {
-            let (known, line) = (crate::compose::Known::default(), "look ^secret ^hers".to_string());
+        for (by, refs) in [(3, 0), (2, 1)] {
+            let (known, line) = (crate::compose::Known::default(), "look ^secret".to_string());
             m.update(
                 Action::TaskFromLine { line, known, open: false, body: None, by: Some(by) }.sent_by(Origin::Socket),
             );
@@ -453,38 +406,6 @@ mod tests {
         assert!(!skips(&m, 2, "bobs") && !skips(&m, 1, "bobs") && !skips(&m, 3, "users"));
         m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().shared = true;
         assert!(!skips(&m, 3, "bobs"));
-    }
-
-    #[test]
-    fn a_member_knows_no_mark_of_anothers_pane() {
-        let (mut m, users) = at_work();
-        let bobs = socket(&mut m, Action::TerminalOpen { task: 2 });
-        let marked = |m: &mut Model, pane, uid: &str| {
-            let (of, uid) = (MarkOf::Pane(Some(pane)), uid.to_string());
-            m.update(Action::MarkAdd { of, name: None, key: None, uid, cwds: Vec::new() });
-            m.marks.get(m.mark_of(of).unwrap()).unwrap().clone()
-        };
-        let (theirs, own) = (marked(&mut m, bobs, "a"), marked(&mut m, users, "b"));
-        assert!(m.apart_mark(&theirs, ALICE).is_err() && m.apart_mark(&theirs, BOB).is_ok());
-        assert!(m.apart_mark(&own, ALICE).is_ok() && m.apart_mark(&theirs, Caller::Task(1)).is_ok());
-        let of = |pane| MarkOf::Pane(pane);
-        assert!(m.apart_mark_of(of(Some(bobs)), ALICE).is_err() && m.apart_mark_of(of(Some(bobs)), BOB).is_ok());
-        assert!(m.apart_mark_of(of(None), ALICE).is_err() && m.apart_mark_of(MarkOf::Tab(None), ALICE).is_err());
-        let tab = m.tab_of(bobs).unwrap();
-        assert!(m.apart_mark_of(MarkOf::Tab(Some(tab)), ALICE).is_err());
-        // A letter given moves off the mark that has it.
-        let letter = |m: &Model, uid: &str| m.marks.list.iter().find(|mark| mark.uid == uid).unwrap().key;
-        m.marks.set_key(theirs.id, Some('b'));
-        assert_eq!(m.apart_letter('B', ALICE), Err(LETTER_TAKEN.into()));
-        assert!(m.apart_letter('b', BOB).is_ok() && m.apart_letter('c', ALICE).is_ok());
-        m.marks.set_key(own.id, Some('b'));
-        assert_eq!((letter(&m, "a"), letter(&m, "b")), (None, Some('b')));
-        // A name taken is not: the new mark's gets a number.
-        m.marks.rename(own.id, &theirs.name);
-        assert_eq!(m.marks.get(theirs.id).unwrap().name, theirs.name);
-        // Closed, whose it was is not known: no member's.
-        m.update(Action::Close { pane: Some(bobs) });
-        assert!(m.apart_mark(&theirs, ALICE).is_err() && m.apart_mark(&theirs, Caller::Anyone).is_ok());
     }
 
     #[test]

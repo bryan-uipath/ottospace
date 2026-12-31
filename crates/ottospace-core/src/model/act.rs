@@ -135,6 +135,8 @@ impl Model {
         let mut met = std::mem::take(&mut self.windows_met);
         met.retain(|(id, _)| self.desktop.windows.iter().any(|w| w.id == *id));
         self.windows_met = met;
+        let taken = self.window_acts.keys().filter(|id| self.user_in(**id) || self.desktop.taken.contains(id));
+        self.desktop.taken = taken.copied().collect();
     }
 }
 

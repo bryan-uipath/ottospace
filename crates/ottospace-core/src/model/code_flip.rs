@@ -22,7 +22,7 @@ pub const USERS_ALONE: &str = "only the user opens the code view";
 pub struct CodeButton {
     /// The code view is open: here, or on the rail's display.
     pub on: bool,
-    /// The lines of the workspace's change, once read; none for a task on a machine: its change is there.
+    /// The lines of the workspace's change, once read; a machine's task's, as last looked at there.
     pub lines: Option<(u32, u32)>,
 }
 
@@ -62,9 +62,12 @@ impl Model {
         if !self.features.on(Feature::SideRail) {
             return None;
         }
-        // A task on a machine, the `workers` flag on or off: the checkout here is not what its agent changes.
-        let there = self.space().task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.machine.is_some());
-        let change = self.own_folder(At::Rail).filter(|_| !there).and_then(|root| self.changes.get(root));
+        // Its own, whatever is picked in the code view; of a task on a machine never the checkout here.
+        let task = self.space().task().filter(|id| self.tasks.get(*id).is_some_and(|t| t.machine.is_some()));
+        let change = match task {
+            Some(id) => self.looks.get(&id).map(|look| &look.shown),
+            None => self.own_folder(At::Rail).and_then(|root| self.changes.get(root)),
+        };
         let files = change.map_or(&[][..], |change| &change.lit);
         let lines = (files.iter().map(|f| f.added).sum(), files.iter().map(|f| f.removed).sum());
         Some(CodeButton { on: self.code_open(), lines: Some(lines).filter(|lines| *lines != (0, 0)) })

@@ -423,7 +423,7 @@ impl Workspace {
         let rows = labels.into_iter().enumerate().map(|(index, label)| {
             // A rail tool's icon beside its name, as its cell draws it.
             let icon = match items[index] {
-                Item::Tool(section) => crate::SECTIONS.iter().find(|(s, ..)| *s == section).map(|(_, icon, _)| *icon),
+                Item::Tool(section) => Some(self.section_icon(section)),
                 Item::TranscriptShow => Some("icons/waveform.svg"),
                 _ => None,
             };

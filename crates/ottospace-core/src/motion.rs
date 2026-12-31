@@ -63,6 +63,8 @@ pub enum Anim {
     CityGlow,
     /// Made-up work going through a factory's city.
     FactoryDemo,
+    /// Work packets on their way between a factory's stations.
+    FactoryRide,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

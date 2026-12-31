@@ -22,7 +22,6 @@ pub fn app_menus() -> Vec<Menu> {
         item("Agent Mode: See", agent_mode::AgentSee),
         item("Agent Mode: See and Act", agent_mode::AgentAct),
     ];
-    let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
     vec![
         Menu {
             name: "Taloplex".into(),
@@ -94,7 +93,6 @@ pub fn app_menus() -> Vec<Menu> {
                 item("Today in Calendar", commands::CalendarToday),
             ]
             .into_iter()
-            .chain(mark_tab)
             .chain(transcribe)
             .chain([item("Pause or Resume Routines", commands::PauseRoutines)])
             .chain([item("Show Changes", commands::ShowChanges), item("Show Code", commands::ShowCode)])
@@ -134,7 +132,6 @@ pub fn app_menus() -> Vec<Menu> {
                 item("New Web Page Below", crate::commands::NewWebPageBelow),
                 item("Inspect Page", crate::commands::WebTools),
                 item("Inspect Page Below", crate::commands::WebToolsBelow),
-                item("Mark Pane", MarkPane),
             ])
             .chain([
                 MenuItem::separator(),
