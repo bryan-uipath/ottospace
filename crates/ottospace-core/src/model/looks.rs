@@ -56,8 +56,7 @@ impl Model {
 
     /// Its machine's name.
     pub fn code_away_on(&self) -> Option<&str> {
-        let on = self.tasks.get(self.code_away()?)?.machine?;
-        self.workers.iter().find(|w| w.id == on).map(|w| w.name.as_str())
+        self.machine_of(self.tasks.get(self.code_away()?)?)
     }
 
     /// The change place `at` shows, however far it is read. A machine's task has its own in the code view alone:
@@ -69,7 +68,10 @@ impl Model {
             return self.looks.get(&id).map(|look| &look.shown);
         }
         let away = self.city_task(at).and_then(|id| self.tasks.get(id)).is_some_and(|task| task.machine.is_some());
-        self.changes.get(self.empty_folder(at)?).filter(|_| !away)
+        // A checkout the user picked, or opened there, is its own.
+        let tab = self.tab_at(at).and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
+        let picked = tab.is_some_and(|tab| tab.folder.is_some()) || at == At::Rail && self.rail_picked().is_some();
+        self.changes.get(self.empty_folder(at)?).filter(|_| !away || picked)
     }
 
     /// What to look at now; none: nothing of a machine is on show, or it has none yet.
@@ -77,16 +79,19 @@ impl Model {
         let on = self.features.on(Feature::SideRail) && self.features.on(Feature::Workers);
         let task = self.code_away().filter(|_| on)?;
         let job = self.tasks.get(task)?.job.as_ref().filter(|job| job.stage != JobState::Gone)?;
-        let link = self.workers.iter().find(|w| w.id == job.worker)?.link;
-        let moves = self.returning.iter().any(|r| r.worker == job.worker)
-            || self.sending.iter().any(|m| m.worker == job.worker);
+        self.workers.iter().find(|w| w.id == job.worker)?;
         let now = Now {
-            free: link == Link::Up && !moves,
+            free: self.look_free(job.worker),
             busy: self.chat(&Subject::Task(task)).is_some_and(|chat| chat.transcript.busy()),
             open: self.code_open(),
         };
         let (worker, job, dir) = (job.worker, job.id.clone(), self.task_worktree(task)?.to_string());
         Some(Asked { task, worker, job, dir, now })
+    }
+
+    /// `worker` can be looked at: its link is up, and no task moves from or to it.
+    pub fn look_free(&self, worker: WorkerId) -> bool {
+        self.workers.iter().any(|w| w.id == worker && w.link == Link::Up) && !self.worker_moves(worker)
     }
 
     /// The shell looked: the commit its worktree is at now, here, and the one its change is from; or why not.
@@ -119,28 +124,29 @@ impl Model {
         Some((self.task_worktree(id)?, self.looks.get(&id)?.next.as_deref()?))
     }
 
-    /// The look whose change ends at `head`, read from `asked`: listed, it shows.
-    pub(super) fn look_listed(&mut self, asked: &[String], head: Option<&str>, listing: impl FnOnce() -> Listing) {
+    /// The look on show (`look_read`), its change read from `asked` to `head`: listed, it shows.
+    pub(super) fn look_listed(&mut self, asked: &[String], head: Option<&str>, listing: Listing) {
         let of = |look: &&mut Look| look.next.as_ref().is_some_and(|c| c.asked == asked && c.head.as_deref() == head);
-        let Some(look) = self.looks.values_mut().find(of) else { return };
+        let Some(look) = self.code_away().and_then(|id| self.looks.get_mut(&id)).filter(of) else { return };
         let Some(mut change) = look.next.take() else { return };
-        let now = Arc::make_mut(&mut change);
-        now.list(listing());
+        Arc::make_mut(&mut change).list(listing);
         look.shown = change;
     }
 
     /// Why nothing of the machine shows yet, or what shows is old.
     pub fn look_says(&self) -> Option<String> {
         let id = self.code_away()?;
-        let name = self.code_away_on().unwrap_or("its machine");
+        let task = self.tasks.get(id)?;
+        let name = self.machine_of(task).unwrap_or("its machine");
+        let worker = self.workers.iter().find(|w| Some(w.id) == task.machine);
         let look = self.looks.get(&id);
         let old = look.is_some_and(|look| !matches!(look.shown.listing, Listing::Unlisted));
         let asked = self.look_asked();
         let why = match look.and_then(|look| look.why.as_deref()) {
+            _ if self.machine_of(task).is_none() => "remote workers are off".to_string(),
+            _ if worker.is_none() => "it is not paired any more".to_string(),
             _ if asked.is_none() => "its agent has not run there yet".to_string(),
-            _ if !self.workers.iter().any(|w| w.name == name && w.link == Link::Up) => {
-                format!("{name} is not connected")
-            }
+            _ if worker.is_some_and(|w| w.link != Link::Up) => format!("{name} is not connected"),
             Some(why) => why.to_string(),
             None if old => return None,
             None => return Some(format!("Getting its changes from {name}…")),
@@ -238,10 +244,22 @@ mod tests {
         looked(&mut m, id, Ok(('c', 'b')));
         assert_eq!(m.change_asks, asks);
 
+        // A comment on it is on it still, whatever it is at.
+        let base = m.comment_place(super::super::rail_review::RAIL).unwrap().base;
+        looked(&mut m, id, Ok(('d', 'b')));
+        read(&mut m, Some('d'), vec![]);
+        assert_eq!(m.comment_place(super::super::rail_review::RAIL).unwrap().base, base);
+        assert!(!base.unwrap().contains(&"c".repeat(7)));
+        assert_eq!(m.rail_reads().unwrap().base.head, Some("d".repeat(40)), "changed no more: as it is there");
+        looked(&mut m, id, Ok(('e', 'b')));
+        read(&mut m, Some('e'), vec![file("a.rs", 9)]);
+
         // It fails: the last one stays, and says it is old.
         looked(&mut m, id, Err("it did not answer"));
         assert_eq!(files(&m), ["a.rs"]);
         assert_eq!(m.look_says().unwrap(), "As last seen: it did not answer");
+        m.workers.clear();
+        assert_eq!(m.look_says().unwrap(), "As last seen: it is not paired any more");
     }
 
     /// Another checkout picked there is that one; its task here again, so is the checkout.
@@ -253,6 +271,12 @@ mod tests {
         m.update(Action::CityDiff { at: At::Rail, id: "a.rs".into(), hunk: None }.sent_by(Origin::User));
         assert!(m.rail_diff().is_some());
         read(&mut m, None, vec![file("here.rs", 1)]);
+        // Its folder opened in the workspace by hand.
+        let tab = m.active;
+        m.tabs[tab].folder = Some(HERE.into());
+        assert_eq!((m.code_away(), files(&m)), (None, vec!["here.rs"]));
+        m.tabs[tab].folder = None;
+        assert_eq!(files(&m), ["a.rs"]);
         m.tasks.set_machine(id, None);
         m.update(Action::FillEnded);
         assert_eq!((m.code_away(), files(&m), m.looks.len()), (None, vec!["here.rs"], 0));

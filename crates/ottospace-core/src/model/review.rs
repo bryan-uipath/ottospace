@@ -77,7 +77,7 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         let base = base.filter(|base| asked.contains(base));
-        let listing = || match (base, files) {
+        let listing = match (base, files) {
             (None, _) => Listing::NoBase,
             (Some(_), None) => Listing::Unread,
             (Some(base), Some(files)) => {
@@ -90,7 +90,7 @@ impl Model {
         };
         let change = self.changes.get_mut(&root).filter(|change| change.asked == asked && change.head == head);
         let Some(change) = change else { return self.look_listed(&asked, head.as_deref(), listing) };
-        std::sync::Arc::make_mut(change).list(listing());
+        std::sync::Arc::make_mut(change).list(listing);
         self.review_followed(&root, effects);
     }
 

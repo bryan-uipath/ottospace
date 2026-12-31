@@ -454,9 +454,10 @@ version 11).
   agent still runs. It may catch a file half written: the next look has it whole.
 - **There:** only a job with a worktree of its own, as evidence (§12): the shared folder holds the user's own files.
   A move stops a look, and a look waits for a move. The same files give the same commit.
-- **Here:** the snapshot's objects go in this Mac's repository under a hidden ref of ours, one a task: no branch, no
-  worktree, no file of theirs on disk. The code view reads it from the base branch, as another pull request's
-  commit, so what is not committed there shows with what is.
+- **Here:** the snapshot goes in a repository of ours, one a job (`looks/<job>` in our folder), that borrows from
+  this Mac's: nothing is written in the user's, no ref, no object, no file. The last two are kept, and go with the
+  job. The code view reads it from the base branch, as another pull request's commit, so what is not committed there
+  shows with what is.
 - **When:** as the task comes on show, at each turn's end, and while the code view is open. Until the first one is
   here it says so; offline, the last one stays and says it is old.
 - **An older worker** (`Hello.version` under 11): the view says to set the machine up again.

@@ -379,7 +379,8 @@ impl Model {
     }
 
     /// `open` in the rail's viewer; another checkout's there stays to come back to.
-    fn rail_set(&mut self, open: Open, view: Viewer) {
+    fn rail_set(&mut self, open: Open, mut view: Viewer) {
+        view.there = open.away.is_some() && open.commit.is_none();
         let kind = Kind::File { path: joined(&open.root, &open.path) };
         let was = self.viewers.insert(RAIL, view);
         let reading = &mut self.side_rail.reading;
@@ -474,7 +475,11 @@ impl Model {
                 return None;
             }
         }
-        let base = now.or(self.viewer(RAIL)?.base.clone())?;
+        let mut base = now.clone().or(self.viewer(RAIL)?.base.clone())?;
+        // Not changed any more on its machine: as it is there now.
+        if now.is_none() && !pinned && self.viewer(RAIL)?.there {
+            base.head = self.city_change(At::Rail)?.head.clone();
+        }
         Some(Reads { path: joined(&open.root, &open.path), base, seen, spaceless: self.whitespace_ignored() })
     }
 

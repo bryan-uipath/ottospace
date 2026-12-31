@@ -191,7 +191,7 @@ impl Default for Link {
             jobs: job::Jobs::default(),
             moves: work::Moves::new(),
             backs: back::Backs::new(),
-            looks: looks::Looks::new(),
+            looks: looks::Looks::new(config::get().home.clone().unwrap_or_default().join("looks")),
             proofs: proof::Proofs::default(),
             renewed: None,
             hosts: hosts::Machines::default(),
@@ -850,10 +850,11 @@ impl Workspace {
 
     /// The machine's worktree on show looked at again, when it is due.
     fn look_step(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.workers.looks.keep(|task| self.model.tasks.get(task).is_some_and(|task| task.machine.is_some()));
+        let away = self.model.tasks.all().filter(|task| task.machine.is_some());
+        self.workers.looks.keep(away.filter_map(|task| Some((task.id, task.job.as_ref()?.id.clone()))).collect());
         let asked = self.model.look_asked();
         let version = asked.as_ref().map_or(0, |of| self.workers.jobs.version(of.worker));
-        let (out, looked) = self.workers.looks.step(asked, version);
+        let (out, looked) = self.workers.looks.step(asked, version, |worker| self.model.look_free(worker));
         out.into_iter().for_each(|(worker, msg)| self.send_to(worker, vec![msg]));
         self.looked(looked, window, cx);
     }

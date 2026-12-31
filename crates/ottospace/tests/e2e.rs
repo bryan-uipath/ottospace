@@ -44087,7 +44087,7 @@ fn the_code_view_of_a_task_on_a_machine_is_its_worktree_there() {
         let out = Command::new("git").arg("-C").arg(&rig.app).args(args).output().unwrap();
         String::from_utf8(out.stdout).unwrap()
     };
-    let here = || (said(&["branch", "--list"]), said(&["status", "--porcelain"]), said(&["worktree", "list"]));
+    let here = || (said(&["for-each-ref"]), said(&["status", "--porcelain"]), said(&["worktree", "list"]));
     let before = here();
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));

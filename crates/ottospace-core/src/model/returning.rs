@@ -69,7 +69,7 @@ impl Model {
             return Err("its agent is stopping: try again once it has".into());
         }
         // A worker moves one at a time, either way.
-        if self.returning.iter().any(|r| r.worker == w.id) || self.sending.iter().any(|m| m.worker == w.id) {
+        if self.worker_moves(w.id) {
             return Err(format!("another task is moving from or to {}: try again once it has", w.name));
         }
         let repo = self.task_repo(task).ok_or("its repository is not listed in Repos here")?.path.clone();

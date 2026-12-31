@@ -331,7 +331,6 @@ impl Workspace {
             "checks": self.model.empty_folder(At::Rail).and_then(|root| self.model.shown_pr(root)?.checks_word()),
             "last": self.model.rail_is_last(),
             "away": self.model.code_away_on(),
-            "away_says": self.model.look_says(),
             "kept": self.model.rail_pick_kept(),
             "open": path,
             "fate": self.model.rail_shown_file().and_then(|file| file.fate(80)),
@@ -569,8 +568,10 @@ impl Workspace {
             Some(Listing::Read { .. }) => "No changes from the base".into(),
         };
         let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center().gap_2();
-        let old = away.filter(|_| !matches!(listing, None | Some(Listing::Unlisted)));
-        let says = old.map_or(says.clone(), |old| format!("{says} · {old}"));
+        let says = match away {
+            Some(old) if !matches!(listing, None | Some(Listing::Unlisted)) => format!("{says} · {old}"),
+            _ => says,
+        };
         let line = line.text_xs().text_color(rgb(theme::MUTED)).child(cut_text(says).flex_1());
         // The pull request of the branch here is none of a machine's.
         let here = self.model.code_away().is_none();
