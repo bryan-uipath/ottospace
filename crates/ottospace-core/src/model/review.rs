@@ -77,8 +77,6 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         let base = base.filter(|base| asked.contains(base));
-        let change = self.changes.get_mut(&root).filter(|change| change.asked == asked && change.head == head);
-        let Some(change) = change else { return };
         let listing = match (base, files) {
             (None, _) => Listing::NoBase,
             (Some(_), None) => Listing::Unread,
@@ -90,10 +88,9 @@ impl Model {
                 Listing::Read { files, base, cut }
             }
         };
-        let change = std::sync::Arc::make_mut(change);
-        (change.listing, change.listed_of, change.moved) = (listing, Some(change.asking), false);
-        change.commits.take_if(|_| !matches!(change.listing, Listing::Read { .. }));
-        change.relight();
+        let change = self.changes.get_mut(&root).filter(|change| change.asked == asked && change.head == head);
+        let Some(change) = change else { return self.look_listed(&asked, head.as_deref(), listing) };
+        std::sync::Arc::make_mut(change).list(listing);
         self.review_followed(&root, effects);
     }
 
@@ -422,7 +419,7 @@ impl Model {
 
     /// Each change asked, by its checkout: `changes_asked` with the commit each ends at.
     pub fn changes_asks(&self) -> Vec<(&str, &crate::review::Change)> {
-        self.changes.iter().map(|(root, change)| (root.as_str(), &**change)).collect()
+        self.changes.iter().map(|(root, change)| (root.as_str(), &**change)).chain(self.look_read()).collect()
     }
 
     /// The checkouts whose change is wanted: each review list's, with the code city each city's on

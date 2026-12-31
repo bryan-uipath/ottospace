@@ -75,7 +75,7 @@ pub enum Step {
     Key { title: String, built_in: bool },
     /// The command `title` the user ran ended: why it failed.
     Called { title: String, said: Result<(), String> },
-    /// The open section is due (`Model::own_due`): its rows are read.
+    /// A section is due (`Model::own_due`): its rows are read.
     SectionRead,
     /// What the read `ask` said, `now` (ms).
     SectionRows { ask: u64, now: u64, said: Result<Vec<Row>, String> },
@@ -251,10 +251,9 @@ impl Model {
         self.config_ts.on.is_some() && self.config_ts.ran.is_none()
     }
 
-    /// Those that come with Taloplex: on with the flag alone.
+    /// Those that come with Taloplex, as Skills: there with the flag off too, which is of the user's own file.
     pub(super) fn config_ts_sections_built_in(&self) -> &[OwnSection] {
-        let on = self.features.on(crate::features::Feature::ConfigTs);
-        if on { &self.config_ts_built_in.sections } else { &[] }
+        &self.config_ts_built_in.sections
     }
 
     /// The commands that come with Taloplex: on with the flag alone, as they are its own code. Not one whose title is

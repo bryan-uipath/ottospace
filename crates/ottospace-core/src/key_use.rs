@@ -68,8 +68,6 @@ pub enum Binding {
     HideSpace,
     /// ⌃-, ⌃= (also ⌃+, ⌃⇧-): back and forward through the spaces visited.
     GoBack,
-    MarkJump,
-    MarkNumber,
     Copy,
     Paste,
     VisualMode,
@@ -127,8 +125,6 @@ pub const ALL: &[Binding] = &[
     Binding::NextChat,
     Binding::HideSpace,
     Binding::GoBack,
-    Binding::MarkJump,
-    Binding::MarkNumber,
     Binding::Copy,
     Binding::Paste,
     Binding::VisualMode,
@@ -185,7 +181,6 @@ impl Binding {
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
             Binding::GoBack => &[C::GoBack, C::GoForward],
-            Binding::MarkJump => &[C::MarkJump],
             Binding::VisualMode => &[C::VisualMode],
             Binding::ListMode => &[C::ListMode],
             Binding::SneakMode => &[C::SneakMode],
@@ -199,7 +194,6 @@ impl Binding {
             Binding::AgentMenu => &[C::AgentMenu],
             Binding::MoveToTab
             | Binding::TabNumber
-            | Binding::MarkNumber
             | Binding::Copy
             | Binding::Paste
             | Binding::Palette
@@ -244,9 +238,7 @@ impl Binding {
             | B::TabNumber
             | B::NextTab
             | B::CloseTab
-            | B::ZoomOut
-            | B::MarkJump
-            | B::MarkNumber => Group::Tabs,
+            | B::ZoomOut => Group::Tabs,
             B::NewTask
             | B::QuickNote
             | B::JotIdea
@@ -295,8 +287,6 @@ impl Binding {
             B::NextTab => "Next / previous tab",
             B::CloseTab => "Close tab",
             B::ZoomOut => "Every tab at once / back in",
-            B::MarkJump => "Go to mark by letter",
-            B::MarkNumber => "Go to mark",
             B::NewTask => "New task",
             B::QuickNote => "Quick note: filed for later, its context as pills",
             B::JotIdea => "New idea, right / below / in a new workspace",
@@ -337,7 +327,6 @@ impl Binding {
         Some(match self {
             Binding::TabNumber => "⌘1–9",
             Binding::MoveToTab => "⌘⇧⌥1–9",
-            Binding::MarkNumber => "⌘⌥1–9",
             _ => return None,
         })
     }
@@ -394,7 +383,6 @@ impl Group {
                 ("↵ ⇧↵", "Open / open below"),
                 ("Tab ⇧Tab", "Next / previous section"),
                 ("S H X U", "Task: snooze, hold, dismiss, undo"),
-                ("R M ⇧J ⇧K", "Mark: rename, letter, move"),
                 ("A space", "Workspace: add tab, list tabs"),
                 ("← → T", "Calendar: day back, on, today"),
                 ("← → A", "Repos: fold, unfold, new worktree"),

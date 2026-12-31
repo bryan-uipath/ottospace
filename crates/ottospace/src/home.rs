@@ -327,7 +327,7 @@ fn empty_hints(on_home: bool, folder: bool) -> &'static [empty::Hint] {
 
 impl Workspace {
     /// An empty pane: the one empty state, as an empty tab's.
-    /// Its key caps just above the middle, `above` over them (why a mark left it empty), and the
+    /// Its key caps just above the middle, `above` over them (why it was left empty), and the
     /// lattice behind, none in a pane too small for it (`empty::SMALL`). `held`: the modifiers
     /// down now.
     pub(crate) fn render_empty(

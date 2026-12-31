@@ -20,7 +20,6 @@ pub enum Group {
     Panes,
     Tabs,
     Tasks,
-    Marks,
     View,
     Developer,
     App,
@@ -32,7 +31,6 @@ impl Group {
             Group::Panes => "Panes",
             Group::Tabs => "Tabs",
             Group::Tasks => "Tasks",
-            Group::Marks => "Marks",
             Group::View => "View",
             Group::Developer => "Developer",
             Group::App => "App",
@@ -140,9 +138,6 @@ commands! {
     StartFresh: "Start Fresh", App, "Forget the saved layout: the next launch opens empty";
     Features: "Features…", App, "Turn parts that are not finished yet on or off";
     ColorTheme: "Color Theme…", App, "Try the themes and keep one";
-    MarkPane: "Mark Pane", Marks, "Bookmark this pane, or take its mark off";
-    MarkTab: "Mark Tab", Marks, "Bookmark this tab, or take its mark off";
-    MarkJump: "Go to Mark…", Marks, "Press a mark's letter to go to it";
     SidebarToggle: "Open or Collapse the Sidebar", View, "Show or hide the sidebar at the left";
     SidebarPin: "Pin or Float the Sidebar", View, "Dock the sidebar beside the panes, or float it over them";
     ListMode: "Drive the Bar with the Keyboard", View, "Move through the sidebar with j, k and ↵";

@@ -1,7 +1,7 @@
 //! A runner's `Event` as the link carries it: a `match` with no wildcard, so a new variant fails
 //! to compile until it is carried or dropped here on purpose. Images and session ids stay here.
 
-use ottospace_agents::attach::{Attach, Call};
+use ottospace_agents::attach::{self, Attach, Call};
 use ottospace_agents::{Event, Ticket};
 use ottospace_core::activity::Station;
 use ottospace_core::ask::Question;
@@ -21,6 +21,7 @@ pub(crate) enum Carried {
     },
     Closed(Ticket),
     Attach(Call, Attach),
+    Query(Call, msg::Query),
     Exited {
         code: Option<i32>,
         signal: Option<i32>,
@@ -99,6 +100,13 @@ pub(crate) fn carry(event: Event) -> Carried {
             return Carried::Limits { windows: windows.into_iter().map(window).collect(), whole };
         }
         Event::Attach { call, file } => return Carried::Attach(call, file),
+        Event::Query { call, query } => {
+            let query = match query {
+                attach::Query::Machines => msg::Query::Machines,
+                attach::Query::TaskNew { line, body, machine } => msg::Query::TaskNew { line, body, machine },
+            };
+            return Carried::Query(call, query);
+        }
         Event::SideStarted { .. }
         | Event::SideAnswer { .. }
         | Event::SideFailed { .. }

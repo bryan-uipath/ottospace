@@ -1,6 +1,5 @@
 //! List mode: the secondary bar has the keyboard. Keys move a selection over its rows and act on it.
 
-use crate::marks::MarkId;
 use crate::tasks::{Heading, TaskId};
 
 /// A group of a section's rows, under a heading that folds it (`Action::GroupFold`). A repository is by
@@ -12,6 +11,8 @@ pub enum ListGroup {
     /// The agents Taloplex has, or the user's own.
     BuiltIn,
     Saved,
+    /// Each model family's newest model (`Model::aliases`): its heading alone is a row.
+    Latest,
     /// The changed files of an area (Changes).
     Changes(crate::changes::Area),
     /// A heading of a section `config.ts` gave, by the section's number and its key.
@@ -37,7 +38,6 @@ pub enum ListRow {
     ProjectDone(Option<String>),
     /// A session no task has adopted, by runner and id.
     Session(String, String),
-    Mark(MarkId),
     /// A meeting of the Calendar section, by its id. Opening it joins it.
     Meeting(u64),
     /// A project, area or resource of the Projects section, or a folder in one, by its path.
@@ -61,10 +61,6 @@ pub enum ListRow {
     RoutineGroup(Option<String>),
     /// A routine's run under its row in the Routines section, by its task: ↵ opens it.
     RoutineRun(crate::tasks::TaskId),
-    /// A skill of the Skills section, by its folder as listed (`Skill::at`).
-    Skill(String),
-    /// A scope's heading in the Skills section: ↵ folds it.
-    SkillGroup(crate::skills::Scope),
     /// An app of the Apps section, by its id: ↵ opens it.
     Applet(String),
     /// A factory of the Factories section, by its file: ↵ opens it.
@@ -99,11 +95,6 @@ pub enum ListKey {
     Hold,
     Dismiss,
     Undo,
-    /// Move the selected mark down (positive) or up the list.
-    Reorder(i32),
-    /// Type the selected mark's name, or its letter.
-    Rename,
-    Letter,
     /// Add the tab on show to the selected workbook.
     Add,
     /// ← or →: across zones, from a rail (`model::zones`); in the Calendar, a day back or on.
@@ -116,14 +107,11 @@ pub enum ListKey {
 }
 
 /// List-mode keys: arrows or `j`/`k` move, ↵ opens (⇧↵ splits down; space opens too, for a
-/// heading that folds), Tab changes section, `s` `h` `x` `u` act on a task, Esc leaves. On a mark: `x` removes it, `r` renames
-/// it, `m` gives it a letter, ⇧J ⇧K (or ⇧↓ ⇧↑) move it.
+/// heading that folds), Tab changes section, `s` `h` `x` `u` act on a task, Esc leaves.
 /// On a workbook: `a` adds the tab on show to it. In the Calendar: ← and → a day, `t` today. In
 /// Changes: `b` its base menu.
 pub fn list_key(key: &str, shift: bool) -> Option<ListKey> {
     Some(match key {
-        "down" | "j" if shift => ListKey::Reorder(1),
-        "up" | "k" if shift => ListKey::Reorder(-1),
         "down" | "j" => ListKey::Move(1),
         "up" | "k" => ListKey::Move(-1),
         "enter" => ListKey::Open { down: shift },
@@ -133,8 +121,6 @@ pub fn list_key(key: &str, shift: bool) -> Option<ListKey> {
         "h" => ListKey::Hold,
         "x" => ListKey::Dismiss,
         "u" => ListKey::Undo,
-        "r" => ListKey::Rename,
-        "m" => ListKey::Letter,
         "a" => ListKey::Add,
         "t" => ListKey::Today,
         "b" => ListKey::Base,
@@ -181,11 +167,8 @@ mod tests {
             (Some(ListKey::Section(1)), Some(ListKey::Section(-1)))
         );
         assert_eq!(list_key("x", false), Some(ListKey::Dismiss));
-        assert_eq!(
-            (list_key("j", true), list_key("up", true)),
-            (Some(ListKey::Reorder(1)), Some(ListKey::Reorder(-1)))
-        );
-        assert_eq!((list_key("r", false), list_key("m", false)), (Some(ListKey::Rename), Some(ListKey::Letter)));
+        assert_eq!((list_key("j", true), list_key("up", true)), (Some(ListKey::Move(1)), Some(ListKey::Move(-1))));
+        assert_eq!((list_key("r", false), list_key("m", false)), (None, None));
         assert_eq!(list_key("q", false), None);
     }
 }

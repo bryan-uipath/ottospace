@@ -22,6 +22,7 @@ use ottospace_core::model::config_ts::{Ask, Own, Registered, Status, Step, ask, 
 use ottospace_core::model::desktop::Listed;
 use ottospace_core::model::own_layers::Pin;
 use ottospace_core::model::own_sections::Row;
+use ottospace_core::projects::READ_EVERY_MS;
 use ottospace_core::{Action, Effect, Origin, skills};
 use ottospace_routines::hash;
 use ottospace_routines::skills::Globals;
@@ -57,8 +58,9 @@ pub(crate) struct ConfigTs {
     pub(crate) read: Option<Stamps>,
     /// The file's stamp as last read: `read` is forgotten to look again, and that is no save.
     file_read: Option<Option<Stamp>>,
-    /// `BUILT_INS` was given to run: once.
-    built_in: bool,
+    /// When Taloplex's own file is run: once, and again a while after a run that failed. None: it runs, or has.
+    built_in_due: Option<u64>,
+    built_in_failed: bool,
     ran: (Sender<Heard>, Receiver<Heard>),
     /// The runs that go on, to end with ottospace.
     runs: Vec<JoinHandle<()>>,
@@ -95,7 +97,8 @@ impl Default for ConfigTs {
             looked: Default::default(),
             read: None,
             file_read: None,
-            built_in: false,
+            built_in_due: Some(0),
+            built_in_failed: false,
             ran: channel(),
             runs: Vec::new(),
             quits: Default::default(),
@@ -492,20 +495,30 @@ impl Workspace {
     pub(crate) fn sync_config_ts(&mut self, window: &Window, cx: &mut Context<Self>) {
         for (step, saved) in self.config_ts.ran.1.try_iter().collect::<Vec<_>>() {
             self.config_ts.saved = saved;
+            // Skills is one of its sections: a Mac too busy as Taloplex starts must not leave it out until the next start.
+            if let Step::BuiltIn { said } = &step {
+                self.config_ts.built_in_due = said.is_err().then(|| crate::now_ms() + READ_EVERY_MS);
+                // Told once: a card closed stays closed, and one that worked since takes it away.
+                if std::mem::replace(&mut self.config_ts.built_in_failed, said.is_err()) && said.is_err() {
+                    continue;
+                }
+                self.config_ts.failed.retain(|(of, _)| of.as_deref() != Some("config.builtins.ts"));
+            }
             self.dispatch(Action::ConfigTs(step), Origin::System, window, cx);
             cx.notify();
         }
         self.bind_config_ts(cx);
+        let Some(home) = config::settings_dir() else { return };
+        // Not in a test run with the app's bun: one of these sets the Mac's Dock.
+        let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
+        if stands_in && self.config_ts.built_in_due.take_if(|due| crate::now_ms() >= *due).is_some() {
+            self.run_config_ts(home.clone(), For::BuiltIns);
+        }
+        // The flag is of the user's own file.
         if !self.model.features.on(Feature::ConfigTs) {
             return;
         }
         self.config_ts_hosted();
-        let Some(home) = config::settings_dir() else { return };
-        // Not in a test run with the app's bun: one of these sets the Mac's Dock.
-        let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
-        if stands_in && !std::mem::replace(&mut self.config_ts.built_in, true) {
-            self.run_config_ts(home.clone(), For::BuiltIns);
-        }
         let now = (file_stamp(&home), config::stamp(&on_dir(&home).join(FILE)));
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
         let held = std::mem::replace(&mut self.config_ts.looked, now) == now;
@@ -603,9 +616,10 @@ impl Workspace {
     /// Runs a text for `what`, off the main thread, if it still is that of its hash. A failure it said before is over.
     fn run_config_ts(&mut self, home: PathBuf, what: For) {
         let title = if let For::Call(_, title) = &what { Some(title.clone()) } else { None };
-        // A section's failure is said in its list, a layer's in its city, not on a card.
-        let reads = matches!(what, For::Rows(..) | For::Pins(..));
-        self.config_ts.failed.retain(|(of, _)| reads || *of != title);
+        // A section's failure is said in its list, a layer's in its city, not on a card; one of ours is no news of the
+        // user's file.
+        let other = matches!(what, For::Rows(..) | For::Pins(..) | For::BuiltIns);
+        self.config_ts.failed.retain(|(of, _)| other || *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts_hosted();
         // Ours keep apart from the user's.
@@ -695,6 +709,8 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    use ottospace_core::model::own_sections::Tone;
+
     use super::*;
     use crate::scratch::Scratch;
 
@@ -884,13 +900,89 @@ command(\"Codes\", async () => {{
         assert!(why("3").ends_with("rows: they are not a list"));
         assert!(why("[{ title: \"a\", open: \"a.md\" }]").ends_with("row \"a\": its open is not a full path"));
         assert!(
-            why("[{ title: \"a\", rows: [{ title: \"b\", rows: [{ title: \"c\", rows: [] }] }] }]")
-                .contains("a heading of a heading")
+            why("[{ title: \"a\", rows: [{ title: \"b\", rows: [{ title: \"c\", rows: [{ title: \"d\", rows: [] }] }] }] }]")
+                .contains("more than three deep")
         );
         assert!(why("Array.from({ length: 2001 }, () => ({ title: \"a\" }))").contains("more than 2,000"));
         assert!(why("{ await open.file(\"/a.md\"); }").ends_with("open.file: unavailable"), "nobody pressed it");
         let wrong = run(&bun, &file("[]").replace("book", "nope"), None, None).unwrap_err();
         assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
+    }
+
+    /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own: links, copies alike and not, one unread.
+    #[test]
+    fn the_built_in_skills_are_by_scope_then_by_who_loads_them_one_row_a_name() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-skills-{}", std::process::id()));
+        let (user, app) = (dir.join("user"), dir.join("app"));
+        let skill = |folder: PathBuf, text: &str| {
+            std::fs::create_dir_all(&folder).unwrap();
+            let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+            std::fs::write(folder.join("SKILL.md"), format!("---\nname: {name}\ndescription: {text}\n---\n")).unwrap();
+        };
+        skill(app.join(".claude/skills/ship"), "Ships.");
+        // One folder, linked; two copies alike; two that are not; Codex's alone, though in both its folders.
+        skill(user.join(".agents/skills/tidy"), "Tidies.");
+        std::fs::create_dir_all(user.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink(user.join(".agents/skills/tidy"), user.join(".claude/skills/tidy")).unwrap();
+        for (at, text) in [(".agents", "Same."), (".claude", "Same.")] {
+            skill(user.join(at).join("skills/alike"), text);
+        }
+        for (at, text) in [(".codex", "Old."), (".claude", "New.")] {
+            skill(user.join(at).join("skills/voice"), text);
+        }
+        for at in [".agents", ".codex"] {
+            skill(user.join(at).join("skills/tour"), "Tours.");
+        }
+        // One that does not read, and a copy of `half` that does not.
+        skill(user.join(".claude/skills/half"), "Reads.");
+        for name in ["broken", "half"] {
+            let folder = user.join(".codex/skills").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("SKILL.md"), [0xff]).unwrap();
+        }
+        skill(user.join(".codex/skills/Zed"), "Last.");
+        let read = |here: Option<PathBuf>| {
+            let mut answers = Answers::kept_in(dir.join("data"));
+            answers.workspace = here.as_ref().map(|_| "app".into());
+            answers.skills = (Some(Globals::of_home(&user)), here);
+            rows(&bun, BUILT_INS, "Skills", answers, &AtomicBool::new(false)).unwrap()
+        };
+        let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
+        let all = read(Some(app.clone()));
+        assert_eq!((titles(&all), titles(&read(None))), (vec!["app".into(), "Global".into()], vec!["Global".into()]));
+        let under = |row: &Row| row.rows.clone().unwrap_or_default();
+        assert_eq!(
+            (titles(&under(&all[0])), titles(&under(&under(&all[0])[0]))),
+            (vec!["Claude Code only".into()], vec!["ship".into()])
+        );
+        let global = under(&all[1]);
+        assert_eq!(titles(&global), ["Common", "Codex only"], "none for a runner with none of its own");
+        let common = under(&global[0]);
+        assert_eq!(titles(&common), ["alike", "half", "tidy", "voice"]);
+        let hover = |row: &Row| row.hover.clone().unwrap_or_default();
+        assert!(common.iter().all(|row| row.runners.len() == 2), "{common:?}");
+        let (alike, half, tidy, voice) = (&common[0], &common[1], &common[2], &common[3]);
+        assert_eq!((half.tone, half.detail.as_deref()), (Some(Tone::Error), Some("can't read")), "said while folded");
+        assert!(half.rows.is_some() && hover(half).contains("Can't read: "), "{half:?}");
+        assert!(tidy.tone.is_none(), "a link is not dim");
+        assert!(alike.rows.is_none() && hover(alike).matches("SKILL.md").count() == 2, "{alike:?}");
+        assert!(tidy.open.as_ref().is_some_and(|file| file.ends_with(".agents/skills/tidy/SKILL.md")), "{tidy:?}");
+        assert!(
+            hover(tidy).starts_with("Tidies.\n")
+                && hover(tidy).contains("\nLinked into ")
+                && hover(tidy).ends_with("/user/.claude/skills"),
+            "{tidy:?}"
+        );
+        assert_eq!((voice.detail.as_deref(), voice.folded, voice.open.is_none()), (Some("differs"), true, true));
+        let copies = under(voice);
+        let of: Vec<_> = copies.iter().map(|copy| (copy.runners.join(" "), hover(copy).starts_with("New."))).collect();
+        assert_eq!(of, [("claude".to_string(), true), ("codex".into(), false)]);
+        assert!(copies.iter().all(|copy| copy.open.is_some()));
+        let codex = under(&global[1]);
+        assert_eq!(titles(&codex), ["broken", "tour", "Zed"], "case ignored");
+        assert_eq!((codex[0].tone, codex[0].detail.as_deref()), (Some(Tone::Error), Some("can't read")));
+        assert!(hover(&codex[0]).contains("Can't read: "), "{:?}", codex[0]);
     }
 
     /// With the bun of this machine; nothing where there is none.

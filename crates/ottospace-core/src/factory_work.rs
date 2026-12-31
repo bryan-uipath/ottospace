@@ -2,8 +2,8 @@
 //! work. A routine's own run lights its station, the rest is what its log says, and `Demo` plays made-up items.
 
 use crate::factories::{Answer, Factory, Kind, Station};
-use crate::factory_city::Plan;
-use crate::factory_log::{PacketId, State};
+use crate::factory_city::{Belt, PAD, Plan};
+use crate::factory_log::{Entry, Event, How, Packet, PacketId, State};
 
 /// What the city shows of its work at one moment.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -11,6 +11,8 @@ pub struct Work {
     pub moving: Vec<Moving>,
     /// One a station; none: nothing is known of any.
     pub held: Vec<Held>,
+    /// The packets that wait for the user (`Held::yours`).
+    pub asks: Vec<PacketId>,
     /// How far each belt has run, in plan units: its arrows move with it.
     pub run: Vec<f32>,
     pub landed: usize,
@@ -28,7 +30,7 @@ pub struct Moving {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Onward,
-    /// Sent back by a reviewer.
+    /// Sent back by a reviewer, or not done.
     Back,
     Landing,
 }
@@ -38,10 +40,10 @@ pub enum Tone {
 pub struct Held {
     pub working: usize,
     pub waiting: usize,
-    /// What waits, waits for the user.
-    pub yours: bool,
-    /// It is at work: how far up its walls the light is, 0 to 1. 1: all of them, as a real run shows.
-    pub running: Option<f32>,
+    /// Of what waits, what waits for the user.
+    pub yours: usize,
+    /// It is at work: lit.
+    pub running: bool,
 }
 
 impl Held {
@@ -56,32 +58,159 @@ impl Work {
     pub fn now(
         factory: &Factory,
         log: Option<&State>,
-        runs: impl Fn(&str) -> bool,
+        runs: impl Fn(&Station) -> bool,
         at_work: impl Fn(PacketId) -> bool,
     ) -> Work {
+        let mut asks = Vec::new();
         let held = |station: &Station| match &station.kind {
-            Kind::Routine { name, .. } if runs(name) => Held { running: Some(1.), ..Held::default() },
+            Kind::Routine { .. } if runs(station) => Held { running: true, ..Held::default() },
             Kind::Queue { auto } => {
-                let waiting = log.map_or(0, |log| log.queued(factory, &station.id).len());
+                let Some(log) = log else { return Held::default() };
+                let queued = log.queued(factory, &station.id);
                 // Sent to a station that went from the file: the user stops it here.
-                let lost = log.map_or(0, |log| log.sent(factory, &station.id).len());
-                Held { waiting: waiting + lost, yours: !auto && waiting > 0 || lost > 0, ..Held::default() }
+                let lost = log.sent(factory, &station.id).into_iter().map(|(packet, _)| packet);
+                let holds = |packet: &&Packet| !auto || log.holds(factory, station, packet).is_some();
+                let (waiting, before) = (queued.len() + lost.len(), asks.len());
+                asks.extend(queued.into_iter().filter(holds).chain(lost).map(|packet| packet.id));
+                Held { waiting, yours: asks.len() - before, ..Held::default() }
             }
             // Past a queue nothing goes on by itself yet: what waits, waits for the user.
             _ => {
                 let Some(log) = log else { return Held::default() };
                 let sent = log.sent(factory, &station.id).into_iter();
-                let (working, asks): (Vec<_>, Vec<_>) = sent.partition(|(packet, _)| at_work(packet.id));
-                let waiting = asks.len() + log.queued(factory, &station.id).len();
-                let running = (!working.is_empty()).then_some(1.);
-                Held { working: working.len(), waiting, yours: waiting > 0, running }
+                let (working, idle): (Vec<_>, Vec<_>) = sent.partition(|(packet, _)| at_work(packet.id));
+                let queued = log.queued(factory, &station.id);
+                let waiting = idle.len() + queued.len();
+                asks.extend(idle.into_iter().map(|(packet, _)| packet).chain(queued).map(|packet| packet.id));
+                let running = !working.is_empty();
+                Held { working: working.len(), waiting, yours: waiting, running }
             }
         };
-        Work { held: factory.stations.iter().map(held).collect(), ..Work::default() }
+        let held = factory.stations.iter().map(held).collect();
+        Work { held, asks, ..Work::default() }
     }
 
     pub fn held(&self, station: usize) -> Held {
         self.held.get(station).copied().unwrap_or_default()
+    }
+}
+
+/// How long a belt is, in plan units.
+fn long(belt: &Belt) -> f32 {
+    belt.way.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+}
+
+/// The packet `entry` takes from where it is.
+fn moves(entry: &Entry) -> Option<PacketId> {
+    match &entry.event {
+        Event::Started { packet, .. }
+        | Event::Ended { packet, .. }
+        | Event::Rejected { packet }
+        | Event::Finished { packet } => Some(*packet),
+        _ => None,
+    }
+}
+
+/// Packets on their way from one station to the next, for what one entry of the log says: they are there already, so
+/// where they go they are not counted until they arrive.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rides {
+    belt: usize,
+    /// From where to where along it, in plan units: between the two stations, which would hide them.
+    way: [f32; 2],
+    /// Plan units a second.
+    speed: f32,
+    to: usize,
+    /// None: gone elsewhere since (`leave`).
+    packets: Vec<Option<PacketId>>,
+    /// Seconds between two.
+    apart: f32,
+    tone: Tone,
+}
+
+impl Rides {
+    /// What moves as `entry` follows `log`. None: nothing does, or no belt goes there.
+    pub fn of(factory: &Factory, log: &State, entry: &Entry) -> Option<Rides> {
+        let plan = Plan::of(factory)?;
+        let at = |id: &str| factory.stations.iter().position(|station| station.id == id);
+        // Its queue, or the first if its own went from the file.
+        let waits = |id: PacketId| {
+            factory.stations.iter().position(|s| log.queued(factory, &s.id).iter().any(|packet| packet.id == id))
+        };
+        let runs = |id: PacketId| at(&log.packet(id)?.run.as_ref()?.station);
+        let (from, to, tone) = match &entry.event {
+            Event::Found { from, to, packets, .. } if !packets.is_empty() => (at(from)?, at(to)?, Tone::Onward),
+            Event::Started { packet, station, .. } => (waits(*packet)?, at(station)?, Tone::Onward),
+            Event::Ended { packet, how: How::Done, to: Some(to), .. } => (runs(*packet)?, at(to)?, Tone::Onward),
+            Event::Ended { packet, how: How::Failed | How::Stopped, .. } => {
+                (runs(*packet)?, at(&log.packet(*packet)?.station)?, Tone::Back)
+            }
+            _ => return None,
+        };
+        let packets: Vec<_> = match (&entry.event, moves(entry)) {
+            (Event::Found { packets, .. }, _) => {
+                (1..=packets.len() as PacketId).map(|n| Some(log.last_packet() + n)).collect()
+            }
+            (_, packet) => vec![packet],
+        };
+        // Back the way it came: no belt runs that way.
+        let ends = if tone == Tone::Back { (to, from) } else { (from, to) };
+        let belt = plan.belts.iter().position(|belt| (belt.from, belt.to) == (ends.0, Some(ends.1)))?;
+        // Many come closer together: the last sets off within a few seconds.
+        let apart = (BURST / packets.len() as f32).min(FINDS.2);
+        // Clear of the pads: a belt runs straight from the middle of each.
+        let pad = PAD * plan.cell;
+        let way = [pad, long(&plan.belts[belt]) - pad];
+        Some(Rides { belt, way, speed: RIDE * plan.cell, to, packets, apart, tone })
+    }
+
+    /// How long until the last is there, in seconds.
+    pub fn seconds(&self) -> f32 {
+        self.apart * (self.packets.len() - 1) as f32 + self.long() / self.speed
+    }
+
+    fn long(&self) -> f32 {
+        self.way[1] - self.way[0]
+    }
+
+    /// `entry` takes its packet elsewhere: it rides here no more.
+    pub fn leave(&mut self, entry: &Entry) {
+        let gone = moves(entry);
+        self.packets.iter_mut().filter(|packet| gone.is_some() && **packet == gone).for_each(|packet| *packet = None);
+    }
+
+    /// `work` as it looks `seconds` in.
+    pub fn on(&self, seconds: f32, work: &mut Work) {
+        let gone = |n: usize| (seconds - self.apart * n as f32) * self.speed;
+        let coming: Vec<(f32, PacketId)> = self
+            .packets
+            .iter()
+            .enumerate()
+            .filter_map(|(n, packet)| Some((gone(n), (*packet)?)))
+            .filter(|(gone, _)| *gone < self.long())
+            .collect();
+        if let Some(held) = work.held.get_mut(self.to) {
+            // An agent it is on its way to is not at work on it yet.
+            let working = held.working.min(coming.len());
+            held.working -= working;
+            held.waiting = held.waiting.saturating_sub(coming.len() - working);
+            let yours = coming.iter().filter(|(_, packet)| work.asks.contains(packet)).count();
+            held.yours = held.yours.saturating_sub(yours);
+            held.running &= working == 0 || held.working > 0;
+        }
+        let back = self.tone == Tone::Back;
+        let on = coming.into_iter().map(|(gone, _)| gone).filter(|gone| *gone >= 0.);
+        let on = on.map(|gone| if back { self.way[1] - gone } else { self.way[0] + gone });
+        work.moving.extend(on.map(|gone| Moving { belt: self.belt, gone, tone: self.tone }));
+        self.roll(seconds, &mut work.run);
+    }
+
+    /// Its belt runs under them, onward only.
+    pub fn roll(&self, seconds: f32, run: &mut Vec<f32>) {
+        if self.tone != Tone::Back {
+            run.resize(run.len().max(self.belt + 1), 0.);
+            run[self.belt] += seconds * self.speed;
+        }
     }
 }
 
@@ -91,6 +220,10 @@ const TICK: f32 = 1. / 30.;
 const SPEED: f32 = 1.1;
 /// A routine runs, then hands on what it found, one after another; then again. At most so many (`batch`).
 const FINDS: (f32, usize, f32) = (4., 4, 0.8);
+/// Slower than the demo's: one packet's few steps are to be seen.
+const RIDE: f32 = 0.35;
+/// What one run found is all on its way within so many seconds.
+const BURST: f32 = 6.;
 /// The next routine starts so much later.
 const LATER: f32 = 2.5;
 const ROUND: f32 = 10.;
@@ -139,12 +272,11 @@ impl Demo {
     /// None: nothing to draw.
     pub fn of(factory: &Factory) -> Option<Demo> {
         let plan = Plan::of(factory)?;
-        let long = |way: &[[f32; 2]]| way.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
         let routines = factory.stations.iter().filter(|station| matches!(station.kind, Kind::Routine { .. })).count();
         let mut demo = Demo {
             batch: FINDS.1,
             factory: factory.clone(),
-            long: plan.belts.iter().map(|belt| long(&belt.way)).collect(),
+            long: plan.belts.iter().map(|belt| long(belt)).collect(),
             work: Work { run: vec![0.; plan.belts.len()], ..Work::default() },
             plan,
             ticks: 0,
@@ -355,19 +487,18 @@ impl Demo {
         }
         let held = |i: usize| {
             let here = self.items.iter().filter(|item| matches!(item.at, Place::Station(at, _) if at == i)).count();
-            let up = |every: f32| Some(self.time() / every % 1.);
             match &self.factory.stations[i].kind {
                 Kind::Routine { .. } => {
-                    let running = self.round(i).filter(|at| *at < FINDS.0).and_then(|_| up(1.2));
+                    let running = self.round(i).is_some_and(|at| at < FINDS.0);
                     Held { running, ..Held::default() }
                 }
                 Kind::Agent(_) => {
                     let working = here.min(self.room(i));
-                    let running = (working > 0).then(|| up(1.2)).flatten();
-                    Held { working, waiting: here - working, yours: false, running }
+                    let running = working > 0;
+                    Held { working, waiting: here - working, yours: 0, running }
                 }
                 Kind::Queue { auto } | Kind::Gate { auto } => {
-                    Held { waiting: here, yours: here > 0 && !auto, ..Held::default() }
+                    Held { waiting: here, yours: if *auto { 0 } else { here }, ..Held::default() }
                 }
             }
         };
@@ -425,10 +556,10 @@ mod tests {
         let (seconds, fullest) = demo.ends();
         assert!((40. ..LONGEST).contains(&seconds), "{seconds}");
         demo.to(2.);
-        assert!(demo.work().held(0).running.is_some() && demo.work().moving.is_empty(), "it looks first");
+        assert!(demo.work().held(0).running && demo.work().moving.is_empty(), "it looks first");
         demo.to(fullest);
         let backlog = demo.work().held(2);
-        assert!(backlog.waiting >= 6 && backlog.yours, "{backlog:?} at {fullest}");
+        assert!(backlog.waiting >= 6 && backlog.yours == backlog.waiting, "{backlog:?} at {fullest}");
         assert!(demo.work().held(3).working <= 2);
         let (mut back, mut most) = (false, 0);
         while demo.time() + 1. < seconds {
@@ -488,8 +619,8 @@ mod tests {
 
     #[test]
     fn a_routines_own_run_lights_its_station_alone() {
-        let work = Work::now(&factory(), None, |name| name == "n", |_| false);
-        assert_eq!([0, 1, 2].map(|i| work.held(i).running), [Some(1.), Some(1.), None]);
+        let work = Work::now(&factory(), None, |station| matches!(station.kind, Kind::Routine { .. }), |_| false);
+        assert_eq!([0, 1, 2].map(|i| work.held(i).running), [true, true, false]);
         assert_eq!(Work::now(&factory(), None, |_| false, |_| false).held(0), Held::default());
     }
 }

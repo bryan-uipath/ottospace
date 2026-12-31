@@ -246,7 +246,7 @@ impl DiffComment {
     /// base's name, unless that is of another's commit.
     fn reopens(&self) -> Option<Base> {
         self.compared.clone().or_else(|| {
-            let base = self.base.clone().filter(|base| !base.ends_with(NOT_CHECKED_OUT))?;
+            let base = self.base.clone().filter(|base| !elsewhere(base))?;
             Some(Base { root: self.root()?.into(), base, from: None, ..Default::default() })
         })
     }
@@ -256,7 +256,7 @@ impl DiffComment {
     pub(super) fn on_checkout(&self, pr: Option<&super::pr_comments::Of>) -> bool {
         match self.spot.as_ref().filter(|_| !self.on_stack()) {
             Some(spot) => pr.is_some_and(|pr| same_pr(&spot.of, pr)),
-            None => !self.base.as_ref().is_some_and(|base| base.ends_with(NOT_CHECKED_OUT)),
+            None => !self.base.as_deref().is_some_and(elsewhere),
         }
     }
 
@@ -337,11 +337,22 @@ impl DiffComment {
 /// How the base of another pull request's diff ends.
 const NOT_CHECKED_OUT: &str = ", not checked out";
 
+/// The base of a machine's worktree's diff (`Viewer::there`): no commit, which each look moves.
+const THERE: &str = "its base branch, on its machine";
+
+/// A diff of what is not in the checkout here.
+fn elsewhere(base: &str) -> bool {
+    base == THERE || base.ends_with(NOT_CHECKED_OUT)
+}
+
 /// A diff's base as kept and said; another pull request's commit with it (`main at 1a2b3c4, not
 /// checked out`): its rows are that commit's, not the checkout's.
 fn base(view: &Viewer) -> Option<String> {
     use crate::review::{base_name, commit_id};
     let short = |id: &str| id[..id.len().min(7)].to_string();
+    if view.there {
+        return Some(THERE.into());
+    }
     view.base.as_ref().map(|base| match base.head.as_deref() {
         // A commit's own change: `9f8e7d6 at 1a2b3c4`, its parent and it.
         Some(head) if commit_id(&base.base) => format!("{} at {}{NOT_CHECKED_OUT}", short(&base.base), short(head)),
@@ -1064,7 +1075,7 @@ impl Model {
     /// ⌘↵ in a comment's field: kept, and sent alone if it is the agent's.
     pub(super) fn comment_now(&mut self, effects: &mut Vec<Effect>) {
         let Some(typed) = self.comment_field().and_then(|pane| self.typed_comment(pane)) else { return };
-        let said = self.mark_input.as_ref().and_then(|input| input.text()).is_some_and(|t| !t.text().trim().is_empty());
+        let said = self.mark_input.as_ref().is_some_and(|input| !input.text().text().trim().is_empty());
         self.mark_submit(effects);
         // No words: what its thread kept before still waits.
         if said {

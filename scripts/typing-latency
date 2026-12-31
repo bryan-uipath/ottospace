@@ -196,7 +196,7 @@ def measure(inst, name, count, stress, record, native=False):
         if bool(page.get("native_height")) != native or page["foot"]["draft"] == native:
             raise shot.Failed("wrong New Task renderer")
     city = bool((state.get("city") or {}).get("picture"))
-    if stress in ("repos", "changes", "tasks", "agents", "skills") and state["state"].get("sidebar") != stress:
+    if stress in ("repos", "changes", "tasks", "agents", "skills") and state["state"].get("sidebar") != ({"own": 0} if stress == "skills" else stress):
         raise shot.Failed(f"{stress} sidebar closed")
     if stress in ("loaded", "lattice") and not (state["state"].get("sidebar") == "tasks" and city == (stress == "loaded")
                        and state["drawer"]["page"]["rows"]):
@@ -327,7 +327,7 @@ def main():
             flags.append("changes")
         if args.skills:
             env["OTTOSPACE_SKILLS_HOME"] = "{ROOT}/skills-home"
-            flags.append("skills")
+            env["OTTOSPACE_BUN"] = "{BUN}"
         fixture = "chat-page-city" if stress in ("loaded", "lattice") else None
         inst = shot.Instance(os.path.abspath(args.bin), fixture, env, flags)
         try:
@@ -348,10 +348,13 @@ def main():
                             (folder / "SKILL.md").write_text(f"---\nname: {name}\n---\n")
                         else:
                             inst.ok({"cmd": "task_new", "line": f"Investigate typing {n}"})
+                    if args.skills:
+                        inst.wait("Skills", lambda: inst.state()["config_ts"]["sections"])
+                        bar = {"own": 0}
                     if inst.state()["state"].get("sidebar") != bar:
                         inst.ok({"cmd": "section", "section": bar, "as": "user"})
                     if args.skills:
-                        inst.wait("skills", lambda: len(inst.state()["skills_bar"]["rows"]) == rows)
+                        inst.wait("skills", lambda: sum(row["kind"] == "row" for row in inst.state()["config_ts"]["sections"][0]["rows"]) == rows)
                     time.sleep(.4)
                     chat["click"](inst, *inst.control("bar:pin", [.5, .5]))
                     time.sleep(.4)

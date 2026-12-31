@@ -1,6 +1,6 @@
 //! Sections of the left rail that `config.ts`, or `config.builtins.ts`, registers (`section` in `taloplex.ts`). The file
 //! gives rows; Taloplex draws them, so keys, folding and look are every section's. `rows` runs while its section is open
-//! (`Effect::ConfigTsRows`), never at rest. Titles and rows are the user's words: never in the state. Design:
+//! (`Effect::ConfigTsRows`), and once at the start for Taloplex's own, so a first opening has its rows; never else at rest. Titles and rows are the user's words: never in the state. Design:
 //! `docs/ai/config-ts/section.md`.
 
 use std::collections::BTreeMap;
@@ -13,6 +13,7 @@ use crate::ax::truncate;
 use crate::layout::Axis;
 use crate::list::{ListGroup, ListRow};
 use crate::projects::READ_EVERY_MS;
+use crate::runner::RunnerId;
 use crate::spoken::one_line;
 
 /// The most sections and rows kept, and the longest texts: what a run says is input.
@@ -20,7 +21,8 @@ const MOST: usize = 8;
 pub const MOST_ROWS: usize = 2000;
 pub(super) const TITLE: usize = 80;
 pub(super) const TEXT: usize = 300;
-const HOVER: usize = 1000;
+/// Two full paths and a description, as a linked skill's.
+const HOVER: usize = 4000;
 
 /// A section as registered.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -49,13 +51,19 @@ pub enum Icon {
 #[serde(default)]
 pub struct Row {
     pub title: String,
+    /// What it is from one read to the next, where its title does not say: two repositories of one name.
+    pub key: Option<String>,
     pub detail: Option<String>,
     pub hover: Option<String>,
     pub icon: Option<RowIcon>,
     pub tone: Option<Tone>,
     /// The file a click opens, by its full path.
     pub open: Option<String>,
+    /// The agents it is of, by `RunnerSpec::name`: drawn as their icons. One not known is left out.
+    pub runners: Vec<String>,
     pub rows: Option<Vec<Row>>,
+    /// A heading that is closed until the user opens it.
+    pub folded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -71,30 +79,27 @@ pub enum Tone {
     Error,
 }
 
-/// How a line is drawn. The count is of the rows under it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Level {
-    /// Folds what is under it.
-    Heading(usize),
-    /// Under a heading: a name over its rows.
-    Sub(usize),
-    Row,
-}
+/// The deepest a row is: in a heading of a heading of a heading (`docs/ai/ui.md`, "Nested").
+const DEEPEST: usize = 3;
 
 /// A row, flat, its texts cleaned.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
-    /// What it is from one read to the next: the titles down to it.
+    /// What it is from one read to the next: the keys, else titles, down to it.
     pub key: String,
-    pub level: Level,
-    /// The heading it is under, by key.
-    pub under: Option<String>,
+    /// How many headings it is under.
+    pub depth: usize,
+    /// A heading, which folds: how many rows it holds, one with a detail (a row that opens) counted as one.
+    pub count: Option<usize>,
+    /// It starts folded.
+    pub folded: bool,
     pub title: String,
     pub detail: Option<String>,
     pub hover: Option<String>,
     pub icon: Option<RowIcon>,
     pub tone: Option<Tone>,
     pub open: Option<String>,
+    pub runners: Vec<RunnerId>,
 }
 
 /// A section that is there now.
@@ -125,6 +130,10 @@ struct Asked {
 #[derive(Debug, Default)]
 struct Held {
     lines: Vec<Line>,
+    /// The workspace's folder the lines are of.
+    folder: Option<String>,
+    /// Whose code gave them: one of the user's may take the title of Taloplex's own.
+    built_in: bool,
     /// Why the last read failed: the lines are those of the one before.
     failed: Option<String>,
 }
@@ -134,6 +143,8 @@ pub(crate) struct OwnSections {
     /// Each title there was, at its number.
     titles: Vec<String>,
     held: BTreeMap<u16, Held>,
+    /// Each heading the user folded (true) or opened, by its section and key: a later read's `folded` changes none.
+    folds: BTreeMap<(u16, String), bool>,
     asked: Option<Asked>,
     asks: u64,
 }
@@ -177,41 +188,44 @@ pub(super) fn lines_of(text: &str) -> String {
     truncate(&all.join("\n"), HOVER)
 }
 
-/// `rows` flat: headings fold, those in one are names, and a third level is left out (`taloplex.ts` refuses it).
+/// `rows` flat; a heading too deep is left out (`taloplex.ts` refuses it).
 fn flat(rows: Vec<Row>) -> Vec<Line> {
     fn add(rows: Vec<Row>, over: &[&str], lines: &mut Vec<Line>, keys: &mut std::collections::HashMap<String, usize>) {
         for row in rows {
             let title = truncate(&one_line(&row.title), TEXT);
-            let level = match (&row.rows, over.len()) {
-                (Some(_), 0) => Level::Heading(0),
-                (Some(_), 1) => Level::Sub(0),
-                (Some(_), _) => continue,
-                (None, _) => Level::Row,
-            };
+            let depth = over.len();
+            if row.rows.is_some() && depth >= DEEPEST {
+                continue;
+            }
             if lines.len() >= MOST_ROWS {
                 return;
             }
             // Two of one title are two rows.
-            let named = [over, &[title.as_str()]].concat().join("\u{1f}");
+            let own = row.key.as_deref().unwrap_or(&title);
+            let named = [over, &[own]].concat().join("\u{1f}");
             let seen = keys.entry(named.clone()).or_default();
             *seen += 1;
             let key = if *seen == 1 { named } else { format!("{named}\u{1f}\u{1f}{seen}") };
             let at = lines.len();
             lines.push(Line {
                 key: key.clone(),
-                level,
-                under: over.first().map(|key| key.to_string()),
+                depth,
+                count: row.rows.as_ref().map(|_| 0),
+                folded: row.folded,
                 title,
                 detail: row.detail.map(|text| truncate(&one_line(&text), TITLE)),
                 hover: row.hover.map(|text| lines_of(&text)),
                 icon: row.icon,
                 tone: row.tone,
                 open: row.open.filter(|path| crate::viewer::sound(path)),
+                runners: RunnerId::ALL.into_iter().filter(|id| row.runners.iter().any(|of| of == id.name())).collect(),
             });
             if let Some(rows) = row.rows {
                 add(rows, &[over, &[key.as_str()]].concat(), lines, keys);
-                let count = lines[at + 1..].iter().filter(|line| line.level == Level::Row).count();
-                lines[at].level = if over.is_empty() { Level::Heading(count) } else { Level::Sub(count) };
+                // Of those in it: a heading with a detail is one, any other is what it holds.
+                let in_it = lines[at + 1..].iter().filter(|line| line.depth == depth + 1);
+                let count = in_it.map(|line| if line.detail.is_some() { 1 } else { line.count.unwrap_or(1) }).sum();
+                lines[at].count = Some(count);
             }
         }
     }
@@ -246,19 +260,32 @@ impl Model {
 
     /// Its lines as drawn: none under a folded heading.
     pub fn own_lines(&self, id: u16) -> Vec<&Line> {
-        let folded = |key: &String| self.is_folded(&ListGroup::Own(id, key.clone()));
-        // A heading's lines follow it: asked once each.
-        let mut under: (Option<&String>, bool) = (None, false);
+        // The depth of the folded heading the lines are in, if any.
+        let mut within: Option<usize> = None;
         let lines = self.own_held(id).map_or(&[][..], |held| &held.lines);
         lines
             .iter()
             .filter(|line| {
-                if under.0 != line.under.as_ref() {
-                    under = (line.under.as_ref(), line.under.as_ref().is_some_and(folded));
+                if within.is_some_and(|depth| line.depth > depth) {
+                    return false;
                 }
-                !under.1
+                within = (line.count.is_some() && self.own_folded(id, line)).then_some(line.depth);
+                true
             })
             .collect()
+    }
+
+    /// Whether the heading `line` is folded: as the user left it, else as it starts.
+    pub fn own_folded(&self, id: u16, line: &Line) -> bool {
+        self.own.folds.get(&(id, line.key.clone())).copied().unwrap_or(line.folded)
+    }
+
+    /// Turns the heading `key` over from how it is shown.
+    pub(super) fn own_fold(&mut self, id: u16, key: &str) {
+        let line = self.own_held(id).and_then(|held| held.lines.iter().find(|line| line.key == key));
+        if let Some(folded) = line.map(|line| self.own_folded(id, line)) {
+            self.own.folds.insert((id, key.into()), !folded);
+        }
     }
 
     /// Why its last read failed; and whether one was answered at all.
@@ -272,40 +299,50 @@ impl Model {
     }
 
     pub(super) fn own_list_rows(&self, id: u16) -> Vec<ListRow> {
-        let row = |line: &Line| match line.level {
-            Level::Heading(_) => Some(ListRow::Group(ListGroup::Own(id, line.key.clone()))),
-            Level::Sub(_) => None,
-            Level::Row => Some(ListRow::Own(line.key.clone())),
+        let row = |line: &Line| match line.count {
+            Some(_) => ListRow::Group(ListGroup::Own(id, line.key.clone())),
+            None => ListRow::Own(line.key.clone()),
         };
-        self.own_lines(id).into_iter().filter_map(row).collect()
+        self.own_lines(id).into_iter().map(row).collect()
     }
 
     /// A click or ↵ on the row `key`: its file, in a viewer.
     pub fn own_open(&self, key: &str, axis: Axis) -> Option<Action> {
         let Some(Section::Own(id)) = self.sidebar() else { return None };
-        let path = self.own_held(id)?.lines.iter().find(|line| line.key == key)?.open.clone()?;
+        let line = self.own_held(id)?.lines.iter().find(|line| line.key == key)?;
+        let path = line.open.clone().filter(|_| self.own_opens(id, line))?;
         Some(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false })
     }
 
-    /// What a read of the open section would be of.
+    /// Whether a click on `line` opens a file: none of the workspace before, whose rows stay up while this one's are read.
+    pub fn own_opens(&self, id: u16, line: &Line) -> bool {
+        let ours = self.own_held(id).is_some_and(|held| held.folder.as_deref() == self.workspace_folder());
+        ours && line.open.is_some()
+    }
+
+    /// What a read now would be of: the open section, else one of Taloplex's own that was never read.
     fn own_of(&self) -> Option<Of> {
-        let Some(Section::Own(id)) = self.sidebar() else { return None };
-        let hash = match self.own_section(id)?.built_in {
+        let own = match self.sidebar() {
+            Some(Section::Own(id)) => self.own_section(id)?,
+            _ => self.own_sections().into_iter().find(|own| own.built_in && self.own_held(own.id).is_none())?,
+        };
+        let hash = match own.built_in {
             true => None,
             // A text that has not said yet what it registers is not asked for rows.
             false if self.config_ts_pending() => return None,
             false => self.config_ts.on.clone(),
         };
-        Some(Of { id, hash, folder: self.workspace_folder().map(String::from) })
+        Some(Of { id: own.id, hash, folder: self.workspace_folder().map(String::from) })
     }
 
-    /// Whether the open section is read now: as it is `opened`, as its text or the workspace changes, then
-    /// `READ_EVERY_MS` after the last read ended.
+    /// Whether a section is read now: the open one as it is `opened`, as its text or the workspace changes, then
+    /// `READ_EVERY_MS` after the last read ended; one of Taloplex's own once, before it is opened.
     pub fn own_due(&self, opened: bool, now: u64) -> bool {
         self.own_of().is_some_and(|of| match &self.own.asked {
-            // Opened again while a read runs: anew, and what that one says is dropped.
+            // Opened again while a read runs: anew, and what that one says is dropped. But not the first read, which it waits for.
             Some(asked) if asked.of == of => {
-                opened || asked.ended.is_some_and(|at| now.saturating_sub(at) >= READ_EVERY_MS)
+                (opened && self.own_held(of.id).is_some())
+                    || asked.ended.is_some_and(|at| now.saturating_sub(at) >= READ_EVERY_MS)
             }
             _ => true,
         })
@@ -332,8 +369,13 @@ impl Model {
                 };
                 let empty = self.list_rows().is_empty();
                 let held = self.own.held.entry(asked.of.id).or_default();
+                // Rows of another workspace are not this one's old ones.
+                if held.folder != asked.of.folder {
+                    *held = Held { folder: asked.of.folder.clone(), ..Held::default() };
+                }
+                held.built_in = asked.of.hash.is_none();
                 match said {
-                    Ok(rows) => *held = Held { lines: flat(rows), failed: None },
+                    Ok(rows) => (held.lines, held.failed) = (flat(rows), None),
                     Err(why) => held.failed = Some(truncate(&one_line(&why), TEXT)),
                 }
                 self.own.asked = Some(Asked { ended: Some(now), ..asked });
@@ -352,7 +394,8 @@ impl Model {
         let new: Vec<String> = all.map(|own| own.title.clone()).collect();
         number(&mut self.own.titles, new);
         let live: Vec<u16> = self.own_sections().iter().map(|own| own.id).collect();
-        self.own.held.retain(|id, _| live.contains(id));
+        let whose: Vec<(u16, bool)> = self.own_sections().iter().map(|own| (own.id, own.built_in)).collect();
+        self.own.held.retain(|id, held| whose.contains(&(*id, held.built_in)));
         self.own.asked.take_if(|asked| !live.contains(&asked.of.id));
         for id in (0..self.own.titles.len() as u16).filter(|id| !live.contains(id)) {
             self.section_gone(Section::Own(id));
@@ -433,12 +476,13 @@ mod tests {
         assert!(m.own_due(true, 0));
         let read = |ask| [Effect::ConfigTsRows { hash: Some("a".into()), title: "Mine".into(), ask }];
         assert_eq!(step(&mut m, Step::SectionRead), read(1));
-        assert!(!m.own_due(false, 60_000) && m.own_due(true, 60_000), "it still runs; opened again, anew");
+        assert!(!m.own_due(true, 60_000), "its first read is waited for");
         answer(&mut m, 1, 1_000, Ok(SKILLS));
         assert!(!m.own_due(false, 1_000 + READ_EVERY_MS - 1) && m.own_due(false, 1_000 + READ_EVERY_MS));
         assert!(m.own_due(true, 1_001), "opened again");
         // Another text: at once, and what the one before still says is dropped.
         assert_eq!(step(&mut m, Step::SectionRead), read(2));
+        assert!(!m.own_due(false, 60_000) && m.own_due(true, 60_000), "it still runs; opened again, anew");
         step(&mut m, Step::Read { file: Some("b".into()), on: Some("a".into()), reloads: true, saved: true });
         let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")], ..Registered::default() });
         step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });
@@ -459,14 +503,14 @@ mod tests {
         m.list = Some(0);
         step(&mut m, Step::SectionRead);
         answer(&mut m, 1, 0, Ok(SKILLS));
-        let levels: Vec<Level> = m.own_lines(0).iter().map(|line| line.level).collect();
-        assert_eq!(levels, [Level::Heading(2), Level::Sub(2), Level::Row, Level::Row, Level::Heading(0)]);
-        assert_eq!((m.list_rows().len(), m.list), (4, Some(1)), "past the heading, the name no row");
+        let levels: Vec<_> = m.own_lines(0).iter().map(|line| (line.depth, line.count)).collect();
+        assert_eq!(levels, [(0, Some(2)), (1, Some(2)), (2, None), (2, None), (0, Some(0))]);
+        assert_eq!((m.list_rows().len(), m.list), (5, Some(2)), "past both headings");
         // A read that puts a row above it: still on its own.
         let more = SKILLS.replacen(r#"{"title": "tidy""#, r#"{"title": "a"}, {"title": "tidy""#, 1);
         step(&mut m, Step::SectionRead);
         answer(&mut m, 2, 0, Ok(&more));
-        assert_eq!(m.list, Some(2));
+        assert_eq!(m.list, Some(3));
         m.update(Action::ListChoose { axis: Axis::Right }.sent_by(Origin::User));
         assert!(m.panes.iter().any(|pane| pane.kind == Kind::File { path: "/s/tidy/SKILL.md".into() }));
         // The second of one title is its own row, and a path that is not full opens nothing.
@@ -474,6 +518,49 @@ mod tests {
         assert!(keys[3] != keys[4] && m.own_open(&keys[4], Axis::Right).is_none(), "{keys:?}");
         m.update(Action::GroupFold { group: ListGroup::Own(0, keys[0].clone()) }.sent_by(Origin::User));
         assert_eq!(m.own_lines(0).len(), 2);
+        // Another of its title, by a key of its own: not folded too.
+        open(&mut m, 0);
+        let other = SKILLS.replacen(r#"{"title": "flow""#, r#"{"title": "flow", "key": "/b/flow""#, 1);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 3, 0, Ok(&other));
+        assert_eq!(m.own_lines(0).len(), 5);
+    }
+
+    #[test]
+    fn a_heading_in_a_heading_folds_alone_and_one_that_starts_folded_opens() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Mine"]);
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        let copies = r#"{"title": "copies", "detail": "differs", "folded": true, "runners": ["codex", "nobody", "claude"],
+            "rows": [{"title": "one"}, {"title": "two"}]}"#;
+        let deep = r#"{"title": "deep", "rows": [{"title": "deeper", "rows": [{"title": "no", "rows": []}]}]}"#;
+        let all = format!(
+            r#"[{{"title": "Global", "rows": [{{"title": "All", "rows": [{{"title": "a"}}, {copies}]}}, {deep}]}}]"#
+        );
+        answer(&mut m, 1, 0, Ok(&all));
+        let titles = |m: &Model| m.own_lines(0).iter().map(|line| line.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&m), ["Global", "All", "a", "copies", "deep", "deeper"], "a fourth level is left out");
+        let line = |m: &Model, at: usize| m.own_lines(0)[at].clone();
+        assert_eq!((line(&m, 0).count, line(&m, 1).count), (Some(2), Some(2)), "one with a detail is one");
+        assert_eq!(line(&m, 3).runners, [RunnerId::Claude, RunnerId::Codex]);
+        let fold = |m: &mut Model, at: usize| {
+            let group = ListGroup::Own(0, line(m, at).key);
+            m.update(Action::GroupFold { group }.sent_by(Origin::User));
+        };
+        fold(&mut m, 3);
+        assert_eq!(titles(&m), ["Global", "All", "a", "copies", "one", "two", "deep", "deeper"]);
+        // Its own fold is kept under another's.
+        fold(&mut m, 1);
+        assert_eq!(titles(&m), ["Global", "All", "deep", "deeper"]);
+        fold(&mut m, 1);
+        assert_eq!(titles(&m).len(), 8);
+        // Read again with the other default: what the user opened stays open.
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 2, 0, Ok(&all.replace("\"folded\": true", "\"folded\": false")));
+        assert_eq!(titles(&m).len(), 8);
+        fold(&mut m, 3);
+        assert_eq!(titles(&m), ["Global", "All", "a", "copies", "deep", "deeper"]);
     }
 
     #[test]
@@ -498,12 +585,7 @@ mod tests {
     #[test]
     fn a_read_of_a_section_closed_or_gone_since_is_dropped_and_asked_again() {
         let mut m = Model::default();
-        step(
-            &mut m,
-            Step::BuiltIn {
-                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
-            },
-        );
+        on(&mut m, "a", &["Mine"]);
         open(&mut m, 0);
         step(&mut m, Step::SectionRead);
         open(&mut m, 0);
@@ -520,9 +602,80 @@ mod tests {
         };
         features(&mut m, &[]);
         assert_eq!(m.sidebar(), None);
+        // The flag is of the user's own file: Taloplex's section is there, and read, with it off.
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
+            },
+        );
+        assert!(m.own_due(false, 0));
+        let id = m.own_sections()[0].id;
+        assert!(matches!(&step(&mut m, Step::SectionRead)[..], [Effect::ConfigTsRows { hash: None, .. }]));
+        answer(&mut m, 3, 0, Ok(SKILLS));
+        assert_eq!((m.sections().contains(&Section::Own(id)), m.own_lines(id).len()), (true, 5));
         features(&mut m, &[Feature::ConfigTs]);
+        on(&mut m, "a", &["Mine"]);
         open(&mut m, 0);
         assert!(m.own_due(false, 0), "not stuck on the read that was dropped");
+    }
+
+    #[test]
+    fn taloplexs_own_is_read_once_before_it_opens() {
+        let mut m = Model::default();
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
+            },
+        );
+        assert!(m.own_due(false, 0));
+        step(&mut m, Step::SectionRead);
+        open(&mut m, 0);
+        assert!(!m.own_due(true, 0), "opened as its first read runs: waited for");
+        open(&mut m, 0);
+        answer(&mut m, 1, 0, Ok(SKILLS));
+        assert!(!m.own_due(false, 60_000), "closed, it is not read again");
+        open(&mut m, 0);
+        assert!(m.own_lines(0).len() == 5 && m.own_due(true, 1), "there at once, then read anew");
+    }
+
+    #[test]
+    fn one_of_the_users_in_the_place_of_a_built_in_has_none_of_its_rows_nor_the_other_way_round() {
+        let mut m = Model::default();
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
+            },
+        );
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 1, 0, Ok(SKILLS));
+        on(&mut m, "a", &["Skills"]);
+        assert_eq!((m.own_lines(0).len(), m.own_read(0)), (0, (None, false)));
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 2, 0, Ok(SKILLS));
+        assert_eq!(m.own_lines(0).len(), 5);
+        open(&mut m, 0);
+        on(&mut m, "b", &[]);
+        assert!(m.own_lines(0).is_empty() && m.own_due(false, 0), "Taloplex's own again: read");
+    }
+
+    #[test]
+    fn rows_of_another_workspace_open_nothing_and_go_if_this_ones_cannot_be_read() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Mine"]);
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 1, 0, Ok(SKILLS));
+        let tidy = m.own_lines(0)[2].key.clone();
+        assert!(m.own_open(&tidy, Axis::Right).is_some());
+        m.own.held.get_mut(&0).unwrap().folder = Some("/another".into());
+        assert!(m.own_lines(0).len() == 5 && m.own_open(&tidy, Axis::Right).is_none());
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 2, 0, Err("no"));
+        assert_eq!((m.own_lines(0).len(), m.own_read(0)), (0, (Some("no"), true)));
     }
 
     #[test]
