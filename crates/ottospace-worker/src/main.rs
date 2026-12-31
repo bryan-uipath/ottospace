@@ -38,6 +38,7 @@ mod pair;
 mod paths;
 #[cfg(windows)]
 mod pipe;
+mod query;
 mod run;
 #[cfg_attr(windows, path = "screen_windows.rs")]
 #[cfg_attr(target_os = "linux", path = "screen_linux.rs")]

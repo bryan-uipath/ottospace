@@ -232,7 +232,6 @@ impl Model {
                     | Action::SessionOpen { .. }
                     | Action::RepoClick { .. }
                     | Action::OpenRepo { .. }
-                    | Action::MarkGo { .. }
                     | Action::ChangesOpen { .. }
             );
             // The empty pane under it filled: else it covers the new pane's left.
@@ -463,7 +462,7 @@ mod tests {
         m.update(Action::ViewerKey { key: "g".into() });
         assert_eq!(m.viewer_pending().as_deref(), Some("g"));
         let pane = m.keyboard_viewer();
-        m.update(Action::ToggleSection { section: Section::Marks });
+        m.update(Action::ToggleSection { section: Section::Machines });
         assert!(matches!(m.focus_target(), Target::List(_)));
         assert_eq!(pane.and_then(|id| m.viewer(id)).and_then(|v| v.pending.pending()), None);
     }

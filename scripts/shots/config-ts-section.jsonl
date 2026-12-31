@@ -14,6 +14,12 @@
 {"shot":"open"}
 {"cmd":"section","section":{"own":0},"as":"user"}
 {"settle":400}
+{"click":"own-group:9"}
+{"settle":400}
+{"shot":"nested"}
+{"click":"own-group:1"}
+{"settle":400}
+{"shot":"inner-folded"}
 {"click":"own-group:0"}
 {"settle":400}
 {"shot":"folded"}

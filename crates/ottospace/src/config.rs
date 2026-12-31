@@ -716,30 +716,6 @@ pub fn linked_file(file: PathBuf) -> Result<(PathBuf, PathBuf, String), String> 
     }
 }
 
-/// True if marks are kept between runs: not in a test run that named no folder.
-pub fn keeps_marks() -> bool {
-    get().home.is_some()
-}
-
-/// The text of `marks.json` in the user's folder. `None`: no file, or nothing is kept. The
-/// error names a file that could not be read; it must then be left as it is.
-pub fn read_marks() -> Result<Option<String>, String> {
-    let Some(file) = get().home.as_ref().map(|home| home.join("marks.json")) else { return Ok(None) };
-    match fs::metadata(&file) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err.to_string()),
-        // A small regular file only: not a pipe, which would hang the read.
-        Ok(meta) if !meta.is_file() || meta.len() > 1_048_576 => Err("not a file of marks".into()),
-        Ok(_) => fs::read_to_string(&file).map(Some).map_err(|err| err.to_string()),
-    }
-}
-
-/// Writes `marks.json`, as `save_task` writes a task.
-pub fn save_marks(text: &str) -> io::Result<()> {
-    let Some(home) = get().home.as_ref() else { return Ok(()) };
-    write_whole(home, "marks.json", text)
-}
-
 /// `keys.json`: how much each key is used. `None`: no file, nothing is kept, or not a small
 /// plain file of text.
 pub fn read_keys() -> Option<String> {
