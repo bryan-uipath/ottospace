@@ -216,7 +216,8 @@ fn by_gh(asked: Asked, stop: &AtomicBool) -> Result<String, Refused> {
     let stop = || stop.load(SeqCst);
     // Over by the headers too: a few KB.
     let most = fetch::MAX_ANSWER + (64 << 10);
-    let said = crate::child::run_fed(command, asked.body, time, most, &stop, false).map_err(|_| Refused::Unavailable)?;
+    let said =
+        crate::child::run_fed(command, asked.body, time, most, &stop, false).map_err(|_| Refused::Unavailable)?;
     // gh fails on a 404, and on GraphQL's own errors: an answer all the same.
     let (status, body) = gh::answered(&said.out).ok_or(Refused::Unavailable)?;
     if body.len() as u64 > fetch::MAX_ANSWER || said.out.len() as u64 >= most {
