@@ -365,7 +365,11 @@ impl Panel {
         if self.pairing_holds_policy() {
             return;
         }
-        self.act(Req::Policy { policy: Some(Box::new(d.clone())), base: Some(d.rev) }, cx, move |this, _| {
+        self.act(Req::Policy { policy: Some(Box::new(d.clone())), base: Some(d.rev) }, cx, move |this, ok| {
+            // As the worker has it now: a second pick before the next read is made from this one.
+            if let Some(state) = this.state.as_mut().filter(|s| ok && s.policy.rev == d.rev) {
+                state.policy = Policy { rev: d.rev + 1, ..d.clone() };
+            }
             if this.draft.as_ref() == Some(&d) {
                 this.draft = None;
             }
