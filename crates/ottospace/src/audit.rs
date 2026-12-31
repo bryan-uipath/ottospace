@@ -54,27 +54,49 @@ fn add(dir: &Path, mut step: Step, before: Option<Shot>, picture: Option<Shot>) 
 /// How long an act's window has to show what came of it before its picture after.
 const SETTLES: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// Why an act the user cannot see (`Model::looks_behind`) is not done: `why` there is no picture for them.
+fn unseen_refusal(why: &str) -> String {
+    format!(
+        "the user cannot see that window now, and no picture of it was kept for them ({why}): nothing was done. Tell the user, or ask them to bring the window up"
+    )
+}
+
 /// Carries out `act` on a window between two pictures of it (`shot`). Its step is written before it is done, so
-/// a quit in between loses none. How it went, at once, and what is left to run: the second picture, `taken` asked
-/// around it: why there is none (the user is in there).
+/// a quit in between loses none. `unseen`: the user cannot see it now, so no act without the picture before. How it
+/// went, at once, and what is left to run: the second picture, `taken` asked around it: why there is none (the user
+/// is in there).
 pub(crate) fn around(
     audit: Option<(PathBuf, Step)>,
+    unseen: bool,
     shot: impl Fn() -> Shot,
     act: impl FnOnce() -> Result<(), &'static str>,
     taken: impl Fn() -> Option<String>,
-) -> (Result<(), &'static str>, impl FnOnce()) {
+) -> (Result<(), String>, impl FnOnce()) {
     let tell = |why: std::io::Error| eprintln!("audit: a step was not kept: {why}");
     let audit = audit.map(|(dir, step)| {
         let step = add(&dir, step.clone(), Some(shot()), None).map_err(tell).unwrap_or(step);
         (dir, step)
     });
-    let done = act();
+    let pictured = audit.as_ref().is_some_and(|(_, step)| step.before.is_some());
+    let (done, audit) = if unseen && !pictured {
+        let why = audit.as_ref().and_then(|(_, step)| step.no_before.as_deref());
+        let refused = unseen_refusal(why.unwrap_or("its audit could not be written"));
+        if let Some((dir, step)) = audit {
+            // No control: never tried, so let go with the refusals (`kept`).
+            let none = Step { refused: Some(refused.clone()), control: None, typed: None, no_picture: None, ..step };
+            let _ = add(&dir, none, None, None).map_err(tell);
+        }
+        (Err(refused), None)
+    } else {
+        (act().map_err(str::to_string), audit)
+    };
+    let failed = done.as_ref().err().cloned();
     let rest = move || {
         let Some((dir, step)) = audit else { return };
         std::thread::sleep(SETTLES);
         let after = taken().map_or_else(&shot, Err);
         let after = taken().map_or(after, Err);
-        let step = Step { refused: done.err().map(str::to_string), ..step };
+        let step = Step { refused: failed, ..step };
         let _ = add(&dir, step, None, Some(after)).map_err(tell);
     };
     (done, rest)
@@ -260,7 +282,7 @@ mod tests {
     /// Written before it is done, then as it ended: pictured before and after, never once the user took the window.
     #[test]
     fn an_act_is_between_two_pictures() {
-        fn run<R: FnOnce()>((done, rest): (Result<(), &'static str>, R)) -> Result<(), &'static str> {
+        fn run<R: FnOnce()>((done, rest): (Result<(), String>, R)) -> Result<(), String> {
             rest();
             done
         }
@@ -280,18 +302,27 @@ mod tests {
             shows.set(b"on.");
             Ok(())
         };
-        assert_eq!(run(around(act(1), shot, press, || None)), Ok(()));
+        assert_eq!(run(around(act(1), true, shot, press, || None)), Ok(()));
         let step = last();
         assert!(step.before.is_some() && step.picture.is_some() && step.before != step.picture, "{step:?}");
-        assert_eq!(run(around(act(2), shot, || Err("it moved"), || Some("the user took it".into()))), Err("it moved"));
+        let moved = around(act(2), false, shot, || Err("it moved"), || Some("the user took it".into()));
+        assert_eq!(run(moved), Err("it moved".into()));
         let step = last();
         assert_eq!((step.refused.as_deref(), step.before.is_some(), step.picture), (Some("it moved"), true, None));
         assert!(step.no_picture.is_some_and(|why| why.contains("the user took")));
         // Taken while it was pictured: that picture goes.
         let asked = std::cell::Cell::new(0);
         let taken = || (asked.replace(asked.get() + 1) > 0).then(|| "the user took it".to_string());
-        assert_eq!(run(around(act(3), shot, || Ok(()), taken)), Ok(()));
+        assert_eq!(run(around(act(3), false, shot, || Ok(()), taken)), Ok(()));
         assert_eq!((last().picture, asked.get()), (None, 2));
+        // No picture before: done only where the user can see it.
+        let (done, none) = (std::cell::Cell::new(0), || Err("no Screen Recording".to_string()));
+        let press = || Ok(done.set(done.get() + 1));
+        let refused = run(around(act(5), true, none, press, || None)).unwrap_err();
+        assert!(refused.contains("(no Screen Recording)"), "{refused}");
+        assert_eq!((done.get(), last().refused), (0, Some(refused)));
+        assert!(run(around(None, true, shot, press, || None)).is_err());
+        assert_eq!((run(around(act(4), false, none, press, || None)), done.get()), (Ok(()), 1));
         // Both pictures of a step stay with it.
         sweep(&root, &BTreeSet::new(), 9);
         let pictures = std::fs::read_dir(&dir).unwrap().flatten();

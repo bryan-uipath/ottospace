@@ -1682,7 +1682,8 @@ const MAKERS: &[Make] = &[
     |g| Action::Enter { pane: g.pane() },
     |_| Action::Leave,
     |g| {
-        let section = g.rng.pick(&[Section::Tasks, Section::Repos, Section::Machines]);
+        let section =
+            g.rng.pick(&[Section::Tasks, Section::Repos, Section::Machines, Section::Own(0), Section::Own(1)]);
         Action::ToggleSection { section }
     },
     |_| Action::CloseSidebar,
@@ -3891,16 +3892,31 @@ const MAKERS: &[Make] = &[
     },
     |g| g.desktop_windows(),
     |g| {
-        use crate::model::config_ts::{Own, Step};
+        use crate::model::config_ts::{Own, Registered, Step};
+        use crate::model::own_sections::{Icon, OwnSection, Row};
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
         };
+        let registered = |g: &mut Gen| {
+            let title = g.name(&["Mine", "Skills"]).to_string();
+            let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
+            Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] } }
+        };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(13) {
+        Action::ConfigTs(match g.rng.below(17) {
+            13 | 14 => Step::SectionRead,
+            15 => {
+                let row =
+                    |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
+                let under = vec![row(g, None), row(g, None)];
+                let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };
+                Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, said }
+            }
+            16 => Step::Open { title: g.text(), path: "/s/a.md".into() },
             9 => Step::ThisVersion,
             10 => Step::Undo,
-            11 => Step::Tried { hash: hash(g), said: Ok(vec![own(g)]), taken: vec![] },
+            11 => Step::Tried { hash: hash(g), said: Ok(registered(g)), taken: vec![] },
             12 => Step::Tried { hash: hash(g), said: Err(g.text()), taken: vec![] },
             8 => {
                 let known = g.m.config_ts_keys();
@@ -3910,10 +3926,10 @@ const MAKERS: &[Make] = &[
                 };
                 Step::Key { title, built_in }
             }
-            7 => Step::BuiltIn { said: Ok(vec![own(g)]) },
+            7 => Step::BuiltIn { said: Ok(registered(g)) },
             0 | 1 => Step::Toggle,
             2 => Step::Ran { hash: hash(g), said: Err(g.text()), taken: vec![] },
-            3 => Step::Ran { hash: hash(g), said: Ok(vec![own(g)]), taken: vec![("cmd-ctrl-t".into(), g.text())] },
+            3 => Step::Ran { hash: hash(g), said: Ok(registered(g)), taken: vec![("cmd-ctrl-t".into(), g.text())] },
             4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => {
                 let (file, on) = (g.rng.coin().then(|| hash(g)), g.rng.coin().then(|| hash(g)));
@@ -6031,6 +6047,18 @@ fn check(m: &Model) -> Result<(), String> {
         m.sidebar() == Some(Section::Skills) || m.rail_focus == Some(zones::RailFocus::Left(Section::Skills));
     ensure!(!skills_shown || m.skills.on, "the Skills section with no home");
     ensure!(m.skills.rows().len() == m.skills.listed.len(), "skill rows");
+    // A section of `config.ts` is open, or has the rail's keyboard, only while it is registered.
+    let own = |section| matches!(section, Section::Own(_));
+    let on_rail =
+        m.sections().into_iter().map(|section| Some(zones::RailFocus::Left(section))).any(|f| f == m.rail_focus);
+    ensure!(
+        !m.sidebar().is_some_and(own) || m.sections().contains(&m.sidebar().unwrap_or(Section::Tasks)),
+        "a section that is gone is open"
+    );
+    ensure!(
+        !matches!(m.rail_focus, Some(zones::RailFocus::Left(Section::Own(_)))) || on_rail,
+        "the keys on a section that is gone"
+    );
     let order: Vec<_> = m.skills.listed.iter().map(|s| (s.scope, s.runner)).collect();
     ensure!(order.is_sorted(), "skills out of order: {order:?}");
 
@@ -8430,6 +8458,7 @@ impl Run {
         if let Some((sidebar, field)) = beside {
             let asked = match &action {
                 Action::ToggleSection { section: Section::Calendar } if !m.calendar.on => Some(sidebar),
+                Action::ToggleSection { section: Section::Own(id) } if m.own_section(*id).is_none() => Some(sidebar),
                 Action::ToggleSection { section } => Some((sidebar != Some(*section)).then_some(*section)),
                 Action::CloseSidebar => Some(None),
                 _ => None,
@@ -11227,6 +11256,16 @@ impl Run {
                     },
                     "{origin:?}'s {action:?} runs {title:?} of config.ts"
                 ),
+                // The rows of the section that is open alone, of the text turned on or Taloplex's own.
+                Effect::ConfigTsRows { hash, title, .. } => {
+                    let Some(Section::Own(id)) = m.sidebar() else {
+                        return Err(format!("{action:?} reads no section"));
+                    };
+                    let shown = m
+                        .own_section(id)
+                        .is_some_and(|own| own.section.title == *title && own.built_in == hash.is_none());
+                    ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
+                }
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
                 }
@@ -12288,6 +12327,7 @@ fn code(sent: &Envelope) -> String {
         ("os", "Os"),
         ("link", "WorkerLink"),
         ("said", "WorkerSays"),
+        ("icon", "crate::model::own_sections::Icon"),
         ("found", "crate::dispatch"),
         ("sought", "crate::dispatch::Sought"),
         ("looks", "crate::dispatch"),
@@ -12610,6 +12650,10 @@ fn code(sent: &Envelope) -> String {
             _ if out.starts_with("Action::Language") && matches!(token.as_str(), "Error" | "Warning" | "Hint") => {
                 out += &format!("crate::model::problems::Level::{token}")
             }
+            _ if matches!(token.as_str(), "Own" | "Registered") && text.get(end + 1) == Some(&'{') => {
+                out += &format!("crate::model::config_ts::{token}")
+            }
+            _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.

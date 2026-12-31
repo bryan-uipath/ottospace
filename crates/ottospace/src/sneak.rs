@@ -25,7 +25,7 @@ use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
 use ottospace_core::viewer::RoutineTab;
-use ottospace_core::{Action, Axis, Origin, PaneId, theme};
+use ottospace_core::{Action, Axis, Origin, PaneId, Section, theme};
 
 use crate::look::rgb;
 use crate::{SECTIONS, SPLITS, Workspace, control};
@@ -476,8 +476,9 @@ impl Workspace {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::RailTools, true, window, cx);
             }
             ("rail", _) => {
+                let own = name.strip_prefix("own-").and_then(|id| id.parse().ok()).map(Section::Own);
                 let section = SECTIONS.iter().find(|(_, _, label)| crate::rail_id(label) == format!("rail:{name}"));
-                section.map(|(section, ..)| Action::ToggleSection { section: *section })
+                own.or(section.map(|(section, ..)| *section)).map(|section| Action::ToggleSection { section })
             }
             ("language", "on") => Some(Action::Language(ottospace_core::model::language::Step::TurnOn)),
             ("language", "not") => Some(Action::Language(ottospace_core::model::language::Step::Close)),
@@ -902,6 +903,19 @@ impl Workspace {
                 let group = ottospace_core::projects::Group::ALL.into_iter().find(|group| group.name() == name);
                 group.map(|group| Action::ProjectGroupFold { group })
             }
+            ("own-group", _) => match self.model.sidebar() {
+                Some(Section::Own(id)) => number.and_then(|at| {
+                    let key = self.model.own_lines(id).get(at as usize)?.key.clone();
+                    Some(Action::GroupFold { group: ListGroup::Own(id, key) })
+                }),
+                _ => None,
+            },
+            // A row of `config.ts`'s, as its click.
+            ("own", _) => match self.model.sidebar() {
+                Some(Section::Own(id)) => number
+                    .and_then(|at| self.model.own_open(&self.model.own_lines(id).get(at as usize)?.key, Axis::Right)),
+                _ => None,
+            },
             ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
             ("agent-group", "built-in") => Some(Action::GroupFold { group: ListGroup::BuiltIn }),
             ("agent-group", _) => Some(Action::GroupFold { group: ListGroup::Saved }),

@@ -168,6 +168,7 @@ mod new_task;
 mod notices;
 mod outline;
 mod overlays;
+mod own_sections;
 mod pane_record;
 mod pane_slide;
 mod pane_tabs;
@@ -962,6 +963,8 @@ enum Mark {
     Applet(usize),
     /// A row of the Skills section, by its place in the list.
     Skill(usize),
+    /// A line of a section `config.ts` gave, by its place in the list.
+    Own(usize),
     /// A row of the History section, by its place in the list.
     Past(usize),
     /// History's look's token strip: the state's `history_usage.rect`.
@@ -1305,6 +1308,8 @@ struct Workspace {
     languages: language::Languages,
     /// The user's `config.ts` as last read, and its runs (`config_ts`).
     config_ts: config_ts::ConfigTs,
+    /// The section of `config.ts` that was open at the last look.
+    own_open: Option<Section>,
     /// Saves being written (`editing`): the file (real path), its save's id, and what the write did.
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Programs waiting for the user to edit a file, and the last one's ticket (`program_edit`).
@@ -2330,6 +2335,7 @@ impl Workspace {
                         this.tick_factories(window, cx);
                         this.tick_applets(window, cx);
                         this.tick_skills(window, cx);
+                        this.tick_own_section(window, cx);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
@@ -2490,6 +2496,7 @@ impl Workspace {
             viewers: HashMap::new(),
             languages: Default::default(),
             config_ts: Default::default(),
+            own_open: None,
             saves: Vec::new(),
             program_waits: Vec::new(),
             program_tickets: 0,
@@ -3426,6 +3433,7 @@ impl Workspace {
                 | Effect::ConfigTsUndo
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
+                | Effect::ConfigTsRows { .. }
                 | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
@@ -9400,10 +9408,10 @@ impl Workspace {
         let (mut top, mut tools) = (Vec::new(), Vec::new());
         // A short window: the tools fold into one … (`rail_folded`).
         let folded = self.model.rail_folded();
-        for (i, (section, icon, label)) in SECTIONS.iter().filter(|(s, ..)| sections.contains(s)).enumerate() {
+        for (i, section) in sections.into_iter().enumerate() {
             match section.tool() {
-                false => top.push(self.rail_section_cell(i, *section, icon, label, cx)),
-                true if !folded => tools.push(self.rail_section_cell(i, *section, icon, label, cx)),
+                false => top.push(self.rail_section_cell(i, section, cx)),
+                true if !folded => tools.push(self.rail_section_cell(i, section, cx)),
                 true => {}
             }
         }
@@ -9479,25 +9487,21 @@ impl Workspace {
     }
 
     /// A section's cell of the left rail: the open one raised, with an accent bar.
-    fn rail_section_cell(
-        &self,
-        i: usize,
-        section: Section,
-        icon: &'static str,
-        label: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn rail_section_cell(&self, i: usize, section: Section, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (icon, label) =
+            (self.section_icon(section), SharedString::from(self.model.section_title(section).to_string()));
+        let control = if let Section::Own(id) = section { own_sections::rail_id(id) } else { rail_id(&label) };
         let active = self.model.sidebar() == Some(section);
         let accent = active.then_some(theme::PRIMARY);
         let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
         ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
             .child(svg().path(icon).size(px(20.)).text_color(rgb(if active { theme::TEXT } else { theme::MUTED })))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.into()))))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(label.clone()))))
             .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
             .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
             .children((section == Section::Changes).then(|| self.changes_rail_mark()).flatten())
             .children(self.model.section_marked(section).then(|| self.needs_you_dot(section)))
-            .child(self.controls.mark(rail_id(label)))
+            .child(self.controls.mark(control))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
             }))
@@ -9530,7 +9534,7 @@ impl Workspace {
     /// The bar's header, the same for every section: its name, + where the section can add
     /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
     fn bar_header(&self, section: Section, looks: &Looks, cx: &mut Context<Self>) -> Stateful<Div> {
-        let title = SECTIONS.iter().find(|(s, ..)| *s == section).map_or("", |(_, _, label)| label);
+        let title = self.model.section_title(section).to_string();
         // What + adds, and its sneak id. Marks have nothing to add from here.
         let add = match section {
             Section::Tasks => Some(("New task · ⌘N", "bar:add")),
@@ -9541,7 +9545,7 @@ impl Workspace {
             Section::Apps => Some(("New app", "bar:add")),
             _ => None,
         };
-        let header = ui::panel_header(title)
+        let header = ui::panel_header(&title)
             // Beside the tab row, its foot on the row's line, not the pane headers' under it.
             .when(self.space_tabs_shown(), |d| d.h(px(SPACE_TABS)))
             .child(mark(&self.marks, Mark::BarHeader))
@@ -10003,6 +10007,7 @@ impl Workspace {
             Section::Agents => self.render_agents_section(cx).into_any_element(),
             Section::Changes => self.render_changes_section(cx).into_any_element(),
             Section::Machines => self.render_machines_section(cx).into_any_element(),
+            Section::Own(id) => self.render_own_section(id, cx).into_any_element(),
         });
         self.sidebar_build.set((Some(section), start.elapsed().as_micros() as u64));
         let reveal = self.list_reveal();
@@ -13944,6 +13949,7 @@ impl Render for Workspace {
                     | Mark::Applet(_)
                     | Mark::Change(_)
                     | Mark::Skill(_)
+                    | Mark::Own(_)
                     | Mark::Project(_)
                     | Mark::Past(_)
                     | Mark::HistoryUsage

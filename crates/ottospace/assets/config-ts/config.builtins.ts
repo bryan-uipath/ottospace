@@ -1,8 +1,9 @@
-// The commands that come with Taloplex. To change one, copy it to `~/.ottospace/config.ts`: yours is run in place of
+// The commands and sections that come with Taloplex. To change one, copy it to `~/.ottospace/config.ts`: yours is run in place of
 // ours of the same title. Taloplex keeps a copy of this file in `~/.ottospace/node_modules/taloplex` to read; what
 // runs is its own.
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { command, shell } from "taloplex";
+import { homedir } from "node:os";
+import { type Row, type Skill, command, section, shell, skills, workspace } from "taloplex";
 
 // Your Dock settings while it is hidden: the file the `hide_dock` setting keeps them in (`dock.rs`), so the next start
 // of Taloplex puts them back. `started: 0`: put there by this command.
@@ -50,3 +51,42 @@ command("Toggle Dock", async () => {
     await shell.cmd("killall Dock");
   }
 }, { key: "cmd-ctrl-shift-d" });
+
+// `~/…` for a path in your home.
+const short = (path: string) => (path.startsWith(`${homedir()}/`) ? `~${path.slice(homedir().length)}` : path);
+
+const FOLDERS = { agents: "Agents", claude: "Claude", codex: "Codex", plugins: "Claude plugins" };
+
+function row({ name, description, file, source, error }: Skill): Row {
+  const hover = [description, source && `Linked from ${short(source)}`, error && `Can't read: ${error}`, short(file)];
+  return {
+    title: name,
+    hover: hover.filter(Boolean).join("\n"),
+    icon: source ? "link" : undefined,
+    tone: error ? "error" : source ? "dim" : undefined,
+    detail: error ? "can't read" : undefined,
+    open: file,
+  };
+}
+
+// The skills your agents can load: the workspace's under its repository's name, then your own; in each, by whose folder.
+section("Skills (config.ts)", {
+  icon: "book",
+  empty: "No skills yet: each folder with a SKILL.md in ~/.claude/skills, ~/.codex/skills or ~/.agents/skills is one.",
+  rows: async () => {
+    const [all, here] = [await skills.list(), await workspace.current()];
+    // By folder: two repositories of one name fold apart.
+    const scopes = [
+      { scope: "workspace", key: here?.folder, title: here?.name ?? "Workspace", hover: `${short(here?.folder ?? "")}: .claude/skills, .codex/skills, .agents/skills` },
+      { scope: "global", key: "global", title: "Global", hover: "Your home's skills folders and installed plugins" },
+    ];
+    return scopes.flatMap(({ scope, key, title, hover }) => {
+      const those = all.filter((skill) => skill.scope === scope);
+      const folders = Object.entries(FOLDERS).map(([folder, title]) => ({
+        title,
+        rows: those.filter((skill) => skill.folder === folder).map(row),
+      }));
+      return those.length ? [{ title, key, hover, rows: folders.filter(({ rows }) => rows.length) }] : [];
+    });
+  },
+});

@@ -41366,7 +41366,10 @@ fn the_apps_own_bun_reads_config_ts() {
     let said = check("\nnothing();");
     assert!(said.contains("line 2: "), "{said}");
     let said = check(include_str!("../assets/config-ts/config.builtins.ts"));
-    assert!(said.ends_with("1 command\n  Toggle Dock: cmd-ctrl-shift-d\n"), "{said}");
+    assert!(
+        said.ends_with("1 command, 1 section\n  Toggle Dock: cmd-ctrl-shift-d\n  Skills (config.ts) (a section)\n"),
+        "{said}"
+    );
 }
 
 /// What an app's page is given is what its types say (`api.ts`), no more and no less: the app's own bun checks it.
@@ -41560,7 +41563,7 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     save("// three, broken\n");
     card("config_ts");
     let now = otto.call(json!({"cmd": "state"}))["config_ts"].clone();
-    assert_eq!(now, json!({"status": "on", "commands": 3, "reloads": true, "current": false}));
+    assert_eq!(now, json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": []}));
     let offer = otto.wait_for("the cards at rest", |o| {
         let toast = o.drawn()["toast"].clone();
         let card = toast["cards"].as_array()?.iter().find(|card| card["kind"] == "config_ts_reloaded")?.clone();
@@ -41570,6 +41573,80 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     is("on", 2);
     assert_eq!(std::fs::read_to_string(home.join("config.ts")).unwrap(), "// made up\n");
     assert_eq!(std::fs::read_to_string(home.join("config-on/undone.ts")).unwrap(), "// three, broken\n");
+}
+
+/// A section of `config.ts`: its button opens a list its `rows` give, read by bun while it is open. A heading folds, a
+/// click opens the row's file, a failure keeps the rows, and no word of it is in the state. A stand-in for bun.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_gives_a_section_whose_rows_open_files() {
+    let home = user_folder("config-ts-section", r#"{"restore_layout": false}"#);
+    let (bun, note, reads) = (home.join("bun"), home.join("note.md"), home.join("reads"));
+    std::fs::write(&note, "# A made-up note\n").unwrap();
+    let rows = json!({"rows": [{"title": "Madeup", "rows": [
+        {"title": "Under", "rows": [{"title": "Secret note", "open": note, "icon": "link", "tone": "dim"}]},
+    ]}, {"title": "Alone"}]});
+    std::fs::write(home.join("rows.json"), rows.to_string()).unwrap();
+    // `$3`: the title asked for; `$4`: `rows`, a section's.
+    let script = format!(
+        "#!/bin/sh\nhome='{home}'\n[ \"$4\" = rows ] && echo \"$3\" >> \"$home/reads\" && cp \"$home/rows.json\" said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"sections\":[{{\"title\":\"Secret list\",\"icon\":\"book\"}}]}}' > said.json && exit\n\
+         echo '{{\"commands\":[]}}' > said.json\n",
+        home = home.display()
+    );
+    std::fs::write(&bun, script).unwrap();
+    std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // On already, as the user's yes left it.
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), "// made up\n").unwrap();
+    }
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_BUN", bun.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("config-ts-section", &env);
+    let state = || {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state["config_ts"]["sections"][0].clone()
+    };
+    let kinds = |own: &Value| -> Vec<String> {
+        let rows = own["rows"].as_array().cloned().unwrap_or_default();
+        rows.iter().map(|row| row["kind"].as_str().unwrap_or_default().to_string()).collect()
+    };
+    otto.wait_for("the section", |_| state()["own"].is_u64().then_some(()));
+    assert!(!reads.exists(), "read while it is closed");
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    let all = ["heading", "name", "row", "row"];
+    let own = otto
+        .wait_for("its rows", |_| Some(state()).filter(|own| kinds(own) == all && own["rows"][2]["row"].is_array()));
+    assert_eq!((&own["built_in"], &own["failed"], &own["rows"][0]["count"]), (&json!(false), &json!(false), &json!(1)));
+    // Its heading folds and unfolds.
+    otto.user_click(at(otto.control("own-group:0"), 0.5, 0.5));
+    otto.wait_for("the fold", |_| (kinds(&state()) == ["heading", "row"]).then_some(()));
+    otto.user_click(at(otto.control("own-group:0"), 0.5, 0.5));
+    let own = otto.wait_for("the rows again", |_| {
+        Some(state()).filter(|own| kinds(own) == all && own["rows"][2]["row"].is_array())
+    });
+    // A failure is said, and the rows stay.
+    std::fs::write(home.join("rows.json"), json!({"error": "Secret trouble", "line": 1}).to_string()).unwrap();
+    // Closed and opened again, it is read at once.
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    let own_failed = otto.wait_for("a read that fails", |_| Some(state()).filter(|own| own["failed"] == true));
+    assert_eq!(
+        (kinds(&own_failed), std::fs::read_to_string(&reads).unwrap().lines().count() >= 2),
+        (kinds(&own), true)
+    );
+    // Drawn under the line that says why: aimed at anew.
+    let row = rect(&state()["rows"][2]["row"]);
+    otto.user_click(at(row, 0.3, 0.5));
+    otto.wait_for("the note's viewer", |o| {
+        let panes = o.drawn()["state"]["panes"].clone();
+        panes.as_array()?.iter().any(|pane| pane["kind"] == json!({"type": "file", "path": note})).then_some(())
+    });
 }
 
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps

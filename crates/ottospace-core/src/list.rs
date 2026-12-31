@@ -13,6 +13,8 @@ pub enum ListGroup {
     Saved,
     /// The changed files of an area (Changes).
     Changes(crate::changes::Area),
+    /// A heading of a section `config.ts` gave, by the section's number and its key.
+    Own(u16, String),
 }
 
 /// What a row of the secondary bar stands for.
@@ -71,6 +73,8 @@ pub enum ListRow {
     Change(crate::changes::Area, String),
     /// A session of the History section, by runner and id.
     Past(String, String),
+    /// A row of a section `config.ts` gave, by its key: ↵ opens its file.
+    Own(String),
     /// A group's heading in Agents, Apps or Factories: ↵ folds it.
     Group(ListGroup),
     /// A row of a section with nothing in it, by its place: ↵ adds, as a click does (the shell's `empty_act`).

@@ -878,6 +878,8 @@ impl Model {
                 Some(Kind::App { title, .. }) => format!("Swap with “{title}”"),
                 _ => "Swap with the empty slot".into(),
             },
+            // One of `config.ts` by its own title: drawn, never in the state.
+            Item::Tool(section) => self.section_title(section).into(),
             Item::SlotResort => format!("Re-sort {app} windows by size"),
             // Its short name; the one it runs on checked: `✓ opus-5.5`.
             Item::Model(at) => {

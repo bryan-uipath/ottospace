@@ -533,6 +533,7 @@ impl Model {
                     | Section::Changes
                     | Section::History
                     | Section::Machines
+                    | Section::Own(_)
             )
         });
         // Of listed repositories only: one gone from the list takes its fold with it.
