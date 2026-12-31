@@ -166,6 +166,11 @@ check "--smoke: not the area's" sh -c "! printf '%s' \"\$1\" | grep -q '^  the_c
 git -C "$repo" checkout -q case-docs
 run "$for_" main --smoke
 check "--smoke, docs alone: no test" says "no e2e test is affected"
+run "$for_" --main
+check "--main, docs alone: main's set all the same" picks tasks_are_kept_between_runs
+check "--main: smoke" picks splits_are_drawn_where_the_layout_says
+check "--main: broad" picks focus_and_close_follow_the_layout
+check "--main: not the rest" sh -c "! printf '%s' \"\$1\" | grep -q '^  the_calendar_says'" _ "$out"
 git -C "$repo" checkout -q main
 change harness-helper edit "$e2e" 'fn rect(value: &Value) -> [f64; 4] {' $'fn rect(value: &Value) -> [f64; 4] {\n    let _ = 1;'
 run "$for_" main
@@ -279,6 +284,13 @@ check "builds the app before the tests" before "^bundle" "^build"
 check "builds, then runs the picked tests" before "^build" "^start run .*-E test(="
 check "the summary" says "5 tests picked against main"
 check "--wait needs --run" sh -c "cd '$repo' && ! '$for_' main --wait"
+
+echo "# --main --run"
+fresh
+run "$for_" --main --run
+check "exits 0" [ "$status" = 0 ]
+check "runs main's set" sh -c "grep '^start run' '$FAKE_LOG' | grep -q 'test(=tasks_are_kept_between_runs)'"
+check "its summary" says "main's set ("
 
 echo "# --run, every test reached: the full suite, itself"
 git -C "$repo" checkout -q case-unknown

@@ -2,6 +2,7 @@
 """The e2e tests worth running for a change: what it touches, by a small table, not the suite.
 
 usage: scripts/e2e-for [<base>] [--head <rev>] [--smoke] [--run [--wait]] [--ci-size]
+       scripts/e2e-for --main [--run [--wait]] [--ci-size]
        scripts/e2e-for --check
 
   <base>      what the change is against (default origin/main). The diff is from the merge base
@@ -13,6 +14,7 @@ usage: scripts/e2e-for [<base>] [--head <rev>] [--smoke] [--run [--wait]] [--ci-
   --ci-size   run at CI's window, 1024x674 (OTTOSPACE_E2E_WINDOW).
   --smoke     only the smoke set (a pull request's check before merging), never the full suite;
               docs alone still run none.
+  --main      what a push to main runs, whatever changed: the table's main, smoke and broad sets.
   --check     the table against the tests that exist: a name or regex that matches none, or a
               source file no row knows, fails.
 
@@ -60,20 +62,21 @@ def git(*args):
 
 
 def load_table(path):
-    """Smoke names, broad names, and rows of (path regex, what)."""
-    smoke, broad, rows = [], [], []
+    """Smoke names, broad names, rows of (path regex, what), and main's names."""
+    smoke, broad, rows, main_ = [], [], [], []
+    sets = {"smoke:": smoke, "broad:": broad, "main:": main_}
     with open(path) as f:
         for line in f:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
             key, _, rest = line.partition(" ")
-            if key in ("smoke:", "broad:"):
-                (smoke if key == "smoke:" else broad).extend(rest.split())
+            if key in sets:
+                sets[key].extend(rest.split())
             else:
                 path_re, what = line.rsplit(None, 1)
                 rows.append((path_re.strip(), what))
-    return smoke, broad, rows
+    return smoke, broad, rows, main_
 
 
 def items_in(source):
@@ -133,7 +136,7 @@ def e2e_changes(diff, source):
 
 def select(paths, diff, source, table):
     """{test: [reasons]}, the unknown paths, the paths that reach every test."""
-    smoke, broad, rows = table
+    smoke, broad, rows, _ = table
     items, lines = items_in(source), source.splitlines()
     names = test_names(source)
     picked, unknown, everything = {}, [], []
@@ -212,9 +215,9 @@ def select(paths, diff, source, table):
 
 
 def check(table, source, files):
-    smoke, broad, rows = table
+    smoke, broad, rows, main_ = table
     names = test_names(source)
-    bad = [f"no test {n}" for n in smoke + broad if n not in names]
+    bad = [f"no test {n}" for n in smoke + broad + main_ if n not in names]
     for rx, what in rows:
         re.compile(rx)
         if what not in ("-", "ALL", "BROAD") and not any(re.search(what, n) for n in names):
@@ -421,6 +424,7 @@ def main(argv):
     parser.add_argument("--wait", action="store_true")
     parser.add_argument("--ci-size", action="store_true")
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--main", action="store_true")
     parser.add_argument("--check", action="store_true")
     opts = parser.parse_args(argv[1:])
     head, base = opts.head, opts.base
@@ -435,6 +439,19 @@ def main(argv):
     if opts.check:
         with open(E2E) as f:
             return check(table, f.read(), git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0"))
+
+    if opts.main:
+        # No diff: a push cancels the run before it, so the last push's alone would miss the others'.
+        with open(E2E) as f:
+            source = f.read()
+        wanted, names = {*table[0], *table[1], *table[3]}, test_names(source)
+        for name in sorted(wanted - set(names)):
+            print(f"e2e-for: the table names {name}, no such test here (scripts/e2e-for --check)", file=sys.stderr)
+        picked = sorted(wanted & set(names))
+        print("".join(f"  {name}\n" for name in picked) + f"e2e-for: {len(picked)} tests of {len(names)}: main's set")
+        if not opts.run:
+            return 0
+        return run_and_sum(picked, f"main's set ({len(picked)} tests)", source, "no diff", head, opts)
 
     since = git("merge-base", base, head or "HEAD").strip()
     span = [since, head] if head else [since]

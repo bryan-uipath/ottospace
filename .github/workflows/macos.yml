@@ -1,17 +1,18 @@
 name: macOS
 
-# macOS' tests: what Linux cannot build or run. Called by ci.yml on pushes to main (every
-# e2e test) and by e2e.yml on a labelled pull request (the tests its diff selects). One build a runner:
+# macOS' tests: what Linux cannot build or run. Called by ci.yml on pushes to main (main's set of
+# e2e tests), by nightly.yml (every one) and by e2e.yml on a labelled pull request (those its diff
+# selects). One build a runner:
 # clippy, unit tests, e2e, then the app-window suite. Each
 # suite is its own step that does not stop the next; the last step fails the job if any failed,
 # and the summary says which.
 on:
   workflow_call:
     inputs:
-      subset:
-        description: Only the e2e tests the diff selects (scripts/e2e-for)
-        type: boolean
-        default: false
+      e2e:
+        description: "The e2e tests: `full` (two runners), `main` (scripts/e2e-for --main) or `diff` (those the diff selects)"
+        type: string
+        required: true
       apps:
         description: Also run cargo e2e-apps
         type: boolean
@@ -40,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.subset && '[0]' || '[1, 2]') }}
+        part: ${{ fromJSON(inputs.e2e == 'full' && '[1, 2]' || '[0]') }}
     timeout-minutes: 150
     permissions:
       contents: read
@@ -66,7 +67,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: e2e
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1 }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part != 2 }}
           cache-on-failure: true
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
@@ -108,7 +109,8 @@ jobs:
           cargo test -p ottospace-worker-core -p ottospace-worker --locked 2>&1 | tee "$RUNNER_TEMP/logs/worker.log"
       # `cargo e2e` under nextest (`.config/nextest.toml`): each test in its own process, one at a
       # time, up to three tries. One that passes on a retry is flaky: the summary says so. On a
-      # pull request, the tests scripts/e2e-for selects from the diff: all of them if it reaches all.
+      # push to main, main's set; on a pull request, the tests scripts/e2e-for selects from the diff: all
+      # of them if it reaches all.
       - name: E2E
         id: e2e
         continue-on-error: true
@@ -116,11 +118,13 @@ jobs:
         timeout-minutes: 100
         env:
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
-          SUBSET: ${{ inputs.subset }}
+          TESTS: ${{ inputs.e2e }}
           PART: ${{ matrix.part }}
         run: |
           set -o pipefail
-          if [ "$SUBSET" = true ]; then
+          if [ "$TESTS" = main ]; then
+            scripts/e2e-for --main --run
+          elif [ "$TESTS" = diff ]; then
             # The full suite itself when the diff reaches every test (a dependency, the harness, a
             # path its table does not know).
             scripts/e2e-for "$(git rev-parse HEAD^1)" --run --ci-size
