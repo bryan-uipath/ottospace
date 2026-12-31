@@ -784,6 +784,8 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!(r#"{}="approve""#, key("tools.task_handoff.approval_mode")),
                 // A number on its own task: never a prompt.
                 format!(r#"{}="approve""#, key("tools.task_link_pr.approval_mode")),
+                // Its own work packet's end: never a prompt.
+                format!(r#"{}="approve""#, key("tools.factory_result.approval_mode")),
                 // Its own memory, saved as it goes: never a prompt.
                 format!(r#"{}="approve""#, key("tools.agent_memory.approval_mode")),
                 // An answer to the user's own comment, in its thread: never a prompt.
@@ -1072,9 +1074,9 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 
 /// The tools `ottospace mcp` serves, read-only but `settings_propose`, `task_move` and `todos`' `suggest` (cards: the user acts),
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
-/// `task_handoff` (its own task's checkpoint), `task_link_pr` (its own task's pull request), `session_send` (a card, sent by the user alone), `task_evidence` (a file kept for its own task's review)
+/// `task_handoff` (its own task's checkpoint), `task_link_pr` (its own task's pull request), `factory_result` (its own work packet's end), `session_send` (a card, sent by the user alone), `task_evidence` (a file kept for its own task's review)
 /// `comment_reply` (an answer in the user's own comment), `review_tour` (kept until the user starts it) and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 37] = [
+pub const MCP_TOOLS: [&str; 38] = [
     "workspace",
     "windows",
     "window_read",
@@ -1084,6 +1086,7 @@ pub const MCP_TOOLS: [&str; 37] = [
     "task_rename",
     "task_handoff",
     "task_link_pr",
+    "factory_result",
     "agent_memory",
     "comment_reply",
     "review_tour",
@@ -1648,6 +1651,7 @@ mod tests {
                 r#"mcp_servers.ottospace_task.tools.pane_focus.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_handoff.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_link_pr.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.factory_result.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.agent_memory.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.comment_reply.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.review_tour.approval_mode="approve""#,

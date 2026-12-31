@@ -11,6 +11,8 @@ use ottospace_core::factories::{Factory, Known};
 use ottospace_core::factory_log::Entry;
 use ottospace_core::features::Feature;
 use ottospace_core::list::ListGroup;
+use ottospace_core::model::factory_run::Given;
+use ottospace_core::pr_links::Link;
 use ottospace_core::routines::{Routine, Routines};
 use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 
@@ -183,6 +185,36 @@ impl Workspace {
                 self.dispatch(logged, Origin::System, window, cx);
             }
             Err(why) => self.broke(format!("The factory's work did not change: {why}")),
+        }
+    }
+
+    /// What agent `id` says of its work packet: `Ok` once it is in the log.
+    pub(crate) fn factory_result(
+        &mut self,
+        id: ottospace_core::tasks::TaskId,
+        (done, said, pr, output): (bool, String, Option<String>, serde_json::Map<String, serde_json::Value>),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let link = pr.map(|pr| Link::parse(&pr).ok_or("pr: a GitHub pull request's URL, owner/repo#12 or 12"));
+        let link = link.transpose()?.map(|link| Link { own: true, ..link });
+        // As its task has it, with its repository.
+        if let Some(link) = link.clone() {
+            self.model.packet_task_live(id)?;
+            self.dispatch(Action::TaskPrs { id, links: vec![link], read: false }, Origin::Socket, window, cx);
+        }
+        let linked = |link: Link| {
+            let own = self.model.tasks.get(id)?.prs.iter().find(|own| own.number == link.number)?;
+            Some(own.repo.as_ref().map_or(format!("#{}", own.number), |repo| format!("{repo}#{}", own.number)))
+        };
+        let output = output.into_iter().map(|(field, value)| (field, value.to_string())).collect();
+        let given = Given { done, said, pr: link.and_then(linked), output };
+        self.model.packet_answer(id, &given)?;
+        self.dispatch(Action::FactoryResult { task: id, given }, Origin::Socket, window, cx);
+        // Its packet is over once that is on disk.
+        match self.model.packet_task_live(id) {
+            Ok(()) => Err("it could not be written to the factory's log: try again".into()),
+            Err(_) => Ok(()),
         }
     }
 

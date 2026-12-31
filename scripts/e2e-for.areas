@@ -126,7 +126,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(projects|shelve|note_front|todo)(\.rs|/)                                             projects_section|a_project_dragged|archived_with_undo|front_matter|a_to_do_is
 /src/(.*/)?routines(\.rs|/)                                                  routines_section|routines_run
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section|apps_section|factories_section
-/src/(.*/)?(factories|factory_city|factory_log|factory_store|factory_work|factory_floor)(\.rs|/)                       factories_section|a_factorys_file
+/src/(.*/)?(factories|factory_city|factory_log|factory_run|factory_store|factory_work|factory_floor)(\.rs|/)                       factories_section|a_factorys_file
 /src/(.*/)?config_ts\.rs                                                     config_ts
 ^crates/ottospace/assets/config-ts/                                          config_ts|an_apps_page
 /src/(.*/)?applets(\.rs|/)                                                   apps_section

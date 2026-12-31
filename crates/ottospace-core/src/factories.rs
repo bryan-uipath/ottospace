@@ -31,6 +31,8 @@ pub struct Factory {
     pub name: String,
     /// The repository its agents work in.
     pub repo: Option<String>,
+    /// Its text's SHA-256, hex.
+    pub hash: String,
     /// It is a file of that repository's own `IN_REPO`, not the user's.
     pub own: bool,
     pub limits: Limits,
@@ -188,7 +190,7 @@ impl Station {
         self.agent()?.machine.as_deref()
     }
 
-    fn agent(&self) -> Option<&Agent> {
+    pub fn agent(&self) -> Option<&Agent> {
         match &self.kind {
             Kind::Agent(agent) => Some(agent),
             _ => None,
@@ -208,7 +210,7 @@ impl Factory {
         self.problems.iter().filter_map(own).map(|(_, said)| said)
     }
 
-    fn station(&self, id: &str) -> Option<&Station> {
+    pub fn station(&self, id: &str) -> Option<&Station> {
         self.stations.iter().find(|station| station.id == id)
     }
 
@@ -378,6 +380,8 @@ pub struct Factories {
     pub canvases: BTreeMap<PaneId, Canvas>,
     /// What each file's log replays to, or why it cannot be used. None: not read yet.
     pub logs: BTreeMap<String, Result<crate::factory_log::State, String>>,
+    /// The packets' tasks filed this session, as filed.
+    pub filed: Vec<crate::model::factory_run::Filed>,
 }
 
 impl Factories {

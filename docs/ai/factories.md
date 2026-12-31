@@ -4,7 +4,7 @@ A factory is a file that connects routines, agents, queues and gates: a routine 
 is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
 Built (`factories` flag): files are read, checked, listed and drawn as a city; the user adds work to its queues, kept in
-its log. **Nothing runs.** Next: arming and runs, each a pull request of its own.
+its log, and one packet at a time sent by the user to an agent ("Runs"). Next: replaying the log, then reviews.
 
 ## Files
 
@@ -131,6 +131,22 @@ draws it. Two sources:
 
 A pile is a floor for each item, so the tallest station is the bottleneck. Amber only where the user is waited for (a queue or
 gate with `release: ask`): a tall slate tower is a slow station, a tall amber one is the user's to answer.
+
+## Runs
+
+- **On is a print.** Turning a factory on writes its file's hash, and each agent's instructions' hash, runner and model, in
+  the log. Any of them changed: nothing starts until the user turns it on again. Off: no more starts, what runs goes on.
+  A repository's own factory is never on.
+- **The user sends each packet**, from its queue's card, to the agent after it. Within `runs_at_once` (none said: one) and
+  `runs_per_day` (the last 24 hours). Not yet: `release: auto`, a reviewer, another's worktree, another machine;
+  `attempts` and `rounds` limit only what will go by itself.
+- **A try is a task** (`Task::packet`) in a worktree of its own, never shown by itself. It runs without permission prompts only if its
+  station is `unasked`, the factory on and unchanged, the task as it was filed, and its worktree there.
+- **Its agent says how it went**: `factory_result`, tied to its task by its pass. `done` needs each field of `output:`
+  (its names, not yet its types) and moves it to the next station; else it is back in its queue, with why. What is
+  wrong with an answer goes back to the agent. Its words are never proof.
+- A turn that ends with no answer waits for the user, as a task that asks does. Longer than `timeout`, it is stopped.
+- After a restart a try that was under way waits for the user: nothing goes on by itself.
 
 ## Log
 

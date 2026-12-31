@@ -651,6 +651,9 @@ pub struct Task {
     /// The routine it is a run of, by name (`Model::routine_run`). None: no routine's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<String>,
+    /// The try at a factory's work packet it is (`factory_run`). None: no factory's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packet: Option<crate::model::factory_run::Of>,
     /// Filed from the box's routine line (`RoutineNew`): its agent writes a new routine's file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routine_draft: bool,
@@ -1345,6 +1348,7 @@ impl Tasks {
             work: Vec::new(),
             colour: Some(colour_for(&self.list)),
             routine: None,
+            packet: None,
             routine_draft: false,
             agent_draft: None,
             draft_name: None,
@@ -2130,6 +2134,7 @@ mod tests {
             work: Vec::new(),
             colour: None,
             routine: None,
+            packet: None,
             routine_draft: false,
             agent_draft: None,
             draft_name: None,

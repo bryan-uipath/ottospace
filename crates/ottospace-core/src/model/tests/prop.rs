@@ -1309,6 +1309,7 @@ impl Gen<'_> {
             ended_at: self.rng.one_in(4).then(|| self.time()),
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
+            packet: None,
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
@@ -4349,7 +4350,12 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::factory_city::Step;
-        let step = match g.rng.below(13) {
+        let step = match g.rng.below(18) {
+            13 => Step::Power(g.rng.coin()),
+            14 => Step::Start(g.rng.below(4) as u64),
+            15 => Step::Stop(g.rng.below(4) as u64),
+            16 => Step::Finish(g.rng.below(4) as u64),
+            17 => Step::Open(g.rng.below(4) as u64),
             12 => Step::Agent,
             10 => Step::Told(g.rng.coin()),
             11 => Step::Text,
@@ -4369,6 +4375,10 @@ const MAKERS: &[Make] = &[
     |g| {
         let log = if g.rng.coin() { Ok(Vec::new()) } else { Err(g.text()) };
         Action::SetFactoryLog { file: g.name(&["/f/a.yml", "/f/b.yml"]), log }
+    },
+    |g| Action::FactoryResult {
+        task: g.task(),
+        given: crate::model::factory_run::Given { done: g.rng.coin(), said: g.text(), ..Default::default() },
     },
     |g| {
         let entry = crate::factory_log::State::default().add("todo", "a", 1).unwrap();
@@ -10964,7 +10974,9 @@ impl Run {
                 }
                 Effect::FactoryLog { entry, .. } => {
                     let acts = matches!(action, Action::MarkSubmit | Action::FactoryStep { .. });
-                    ensure!(user && acts, "{origin:?}'s {action:?} wrote {entry:?} in a factory's log");
+                    // A try's end alone is also its agent's word, or its time that ran out.
+                    let ended = matches!(entry.event, crate::factory_log::Event::Ended { .. });
+                    ensure!(user && acts || ended, "{origin:?}'s {action:?} wrote {entry:?} in a factory's log");
                 }
                 Effect::SaveProjects { kept } => {
                     // What the model holds, after the user's drop or an open.

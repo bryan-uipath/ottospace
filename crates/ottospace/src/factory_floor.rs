@@ -17,10 +17,13 @@ use ottospace_core::city_colours::{self, FolderColours};
 use ottospace_core::city_layers::Rest;
 use ottospace_core::factories::{Factory, Kind, Role, Station};
 use ottospace_core::factory_city::{Belt, Canvas, FLAT, Plan, Site, Step};
+use ottospace_core::factory_log::{Packet, Run};
 use ottospace_core::factory_work::{Demo, Held, Tone, Work};
 use ottospace_core::marks::MarkInput;
+use ottospace_core::model::factory_run::Power;
 use ottospace_core::motion::Anim;
 use ottospace_core::palette::dim;
+use ottospace_core::progress;
 use ottospace_core::space::{Camera, Solid, View, WIDE};
 use ottospace_core::theme::Token;
 use ottospace_core::{Action, Origin, PaneId, city_kinds, lod, scene, theme};
@@ -632,12 +635,13 @@ impl Workspace {
                     this.dispatch(step(Step::Demo(!picked.demo)), this.input, window, cx);
                 }))
         };
+        let power = self.power_button(id, factory, cx);
         // Never taken for real work: as long as the picture shows any.
         let made_up = shown
             .is_some_and(|(_, key, _)| key.canvas.demo)
             .then(|| div().text_xs().text_color(rgb(theme::MUTED)).child("Made-up work"));
         let tools = div().absolute().top_2().left_2().flex().items_center().gap_2();
-        let tools = tools.child(ways).child(demo).children(reset).children(made_up);
+        let tools = tools.children(power).child(ways).child(demo).children(reset).children(made_up);
         let open = factory.stations.iter().find(|station| picked.picked.as_deref() == Some(&station.id));
         let card = match open {
             Some(station) => Some(self.station_card(id, factory, station, cx)),
@@ -817,6 +821,7 @@ impl Workspace {
             .children(wrong)
             .children(rows)
             .children(matches!(station.kind, Kind::Queue { .. }).then(|| self.queue_rows(id, factory, station, cx)))
+            .children(self.packet_rows(id, factory, station, cx))
             .children(prompt)
             .children(told);
         // No taller than its pane: it scrolls there, its bar in the card's margin, clear of the arrows.
@@ -853,12 +858,8 @@ impl Workspace {
             }
             None => return div().into_any(),
         };
-        let act = |mark: String, face: ui::Face, tip: &'static str, step: Step, cx: &mut Context<Self>| {
-            ui::button(ElementId::Name(mark.clone().into()), ui::Button::Ghost(face), ui::State::Rest)
-                .child(self.controls.mark(mark))
-                .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
-                .on_click(cx.listener(move |this, _, window, cx| this.floor_step(id, step.clone(), window, cx)))
-        };
+        let act =
+            |mark, face, tip: &str, step, cx: &mut Context<Self>| self.packet_act(id, (mark, face), tip, step, cx);
         let rows = log.queued(factory, &station.id).into_iter().map(|packet| {
             let (n, on) = (packet.id, !packet.urgent);
             let title = packet.title.clone();
@@ -872,7 +873,16 @@ impl Workspace {
             let reject = ui::Face::Icon("icons/dismiss.svg");
             let reject = act(format!("factory-reject:{id}:{n}"), reject, "Don't do it", Step::Reject { packet: n }, cx);
             let urgent = urgent.text_color(rgb(if packet.urgent { theme::NEEDS_YOU } else { theme::MUTED }));
-            div().flex().items_center().gap_1().child(title).child(urgent).child(reject)
+            // Why not, on hover: the limits, off, or changed since.
+            let way = self.model.packet_way(factory, n);
+            let tip =
+                way.as_ref().map_or_else(|why| format!("Can't start: {why}"), |to| format!("Send it to {}", to.id));
+            let start = (format!("factory-start:{id}:{n}"), ui::Face::Label("▶".into()));
+            let start = act(start.0, start.1, &tip, Step::Start(n), cx).when(way.is_err(), |start| start.opacity(0.4));
+            let row = div().flex().items_center().gap_1().child(title).child(urgent).child(start).child(reject);
+            // A try that came back says why.
+            let why = packet.last.as_ref().map(|(_, said)| packet_said(("factory-why", n as usize), said));
+            div().flex().flex_col().child(row).children(why)
         });
         let rows: Vec<_> = rows.collect();
         let list = div()
@@ -904,6 +914,118 @@ impl Workspace {
             }
         };
         div().pt_1().flex().flex_col().gap_1().child(list).child(write).into_any_element()
+    }
+
+    /// A small button of a packet's row.
+    fn packet_act(
+        &self,
+        id: PaneId,
+        (mark, face): (String, ui::Face),
+        tip: &str,
+        step: Step,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let tip = gpui::SharedString::from(tip.to_string());
+        ui::button(ElementId::Name(mark.clone().into()), ui::Button::Ghost(face), ui::State::Rest)
+            .child(self.controls.mark(mark))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone()))))
+            .on_click(cx.listener(move |this, _, window, cx| this.floor_step(id, step.clone(), window, cx)))
+    }
+
+    /// The packets at a station past its queue: those its agent works on, then those that came to it.
+    fn packet_rows(&self, id: PaneId, factory: &Factory, station: &Station, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if matches!(station.kind, Kind::Queue { .. }) {
+            return Vec::new();
+        }
+        let Some(log) = self.model.factory_log(factory) else { return Vec::new() };
+        let sent = log.running().filter(|(_, run)| run.station == station.id).map(|(packet, run)| (packet, Some(run)));
+        let here = log.queued(factory, &station.id).into_iter().map(|packet| (packet, None));
+        let row = |(packet, run): (&Packet, Option<&Run>)| {
+            let n = packet.id;
+            let (said, needs) = match run {
+                Some(run) if self.model.packet_at_work(factory, n) => {
+                    (progress::duration(self.model.now().saturating_sub(run.since)), false)
+                }
+                Some(_) => ("Needs you".to_string(), true),
+                None => (packet.pr.clone().unwrap_or_default(), false),
+            };
+            let tip = format!("{}\nOpen its conversation", packet.title);
+            let open = cx.listener(move |this, _, window, cx| this.floor_step(id, Step::Open(n), window, cx));
+            let mark = format!("factory-open:{id}:{n}");
+            let title = div()
+                .id(ElementId::Name(mark.clone().into()))
+                .relative()
+                .flex_1()
+                .min_w(px(0.))
+                .cursor_pointer()
+                .hover(|s| s.text_color(rgb(theme::TEXT)))
+                .child(self.controls.mark(mark))
+                .child(crate::cut_text(packet.title.clone()))
+                .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))))
+                .on_click(open);
+            let said =
+                div().flex_none().text_color(rgb(if needs { theme::NEEDS_YOU } else { theme::MUTED })).child(said);
+            let act = match run {
+                Some(_) => {
+                    let stop = (format!("factory-stop:{id}:{n}"), ui::Face::Label("Stop".into()));
+                    self.packet_act(id, stop, "Stop its agent: back in its queue", Step::Stop(n), cx)
+                }
+                None => {
+                    let done = (format!("factory-finish:{id}:{n}"), ui::Face::Label("Done".into()));
+                    self.packet_act(id, done, "You are done with it", Step::Finish(n), cx)
+                }
+            };
+            let why = packet.last.as_ref().filter(|_| run.is_none());
+            let why = why.map(|(_, said)| packet_said(("factory-said", n as usize), said));
+            let row = div().flex().items_center().gap_1().child(title).child(said).child(act);
+            div().flex().flex_col().child(row).children(why).into_any_element()
+        };
+        let rows: Vec<AnyElement> = sent.chain(here).map(row).collect();
+        if rows.is_empty() {
+            return rows;
+        }
+        let area = format!("factory-packets:{id}:{}", station.id);
+        let list = div().id(ElementId::Name(area.clone().into())).max_h(px(200.)).overflow_y_scroll().children(rows);
+        vec![div().pt_1().child(self.bars.area(&area, list, theme::RAISED)).into_any_element()]
+    }
+
+    /// Turns the factory on or off. None: it can do neither.
+    fn power_button(&self, id: PaneId, factory: &Factory, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let power = self.model.factory_power(factory);
+        if power == Power::Off && self.model.factory_unable(factory).is_some() {
+            return None;
+        }
+        let word = match power {
+            Power::Off => "Turn on",
+            Power::On => "Turn off",
+            Power::Changed => "Turn on again",
+        };
+        let agents = factory.stations.iter().filter(|station| station.agent().is_some_and(|agent| agent.unasked));
+        let unasked: Vec<&str> = agents.map(|station| station.id.as_str()).collect();
+        let tip = match power {
+            Power::On => "No more work starts. What runs goes on".to_string(),
+            _ => {
+                let first = if power == Power::Changed { "Its file or an agent changed. " } else { "" };
+                let asks = if unasked.is_empty() {
+                    String::new()
+                } else {
+                    format!("\nWithout permission prompts: {}", unasked.join(", "))
+                };
+                format!("{first}You start each packet from its queue{asks}")
+            }
+        };
+        let kind = match power {
+            Power::On => ui::Button::Secondary(word.into()),
+            _ => ui::Button::Primary(word.into()),
+        };
+        let mark = format!("factory-power:{id}");
+        let on = power != Power::On;
+        let button = ui::button(ElementId::Name(mark.clone().into()), kind, ui::State::Rest)
+            .child(self.controls.mark(mark))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| this.floor_step(id, Step::Power(on), window, cx)));
+        Some(button.into_any_element())
     }
 
     /// `id`'s city as last drawn: its camera, where it is, its plan and how it was seen.
@@ -1067,11 +1189,23 @@ impl Workspace {
             "broken": key.map(|key| key.broken.len()),
             "code": key.is_some_and(|key| key.code.is_some()),
             "demo": canvas.demo,
+            "power": self.model.factory_shown(id).map(|factory| format!("{:?}", self.model.factory_power(factory))),
             "moving": key.map(|key| key.work.moving.len()),
             "held": key.map(|key| key.work.held.iter().map(Held::count).collect::<Vec<_>>()),
             "running": key.map(|key| key.work.held.iter().filter(|held| held.running.is_some()).count()),
         })
     }
+}
+
+/// What an agent said of a packet, or why it stopped: a line of it, all on hover. A clone's words may be in it.
+fn packet_said(id: impl Into<ElementId>, said: &str) -> AnyElement {
+    let said = ottospace_core::transcript::clean(said);
+    let line = said.lines().next().unwrap_or_default().to_string();
+    crate::cut_text(line)
+        .id(id)
+        .text_color(rgb(theme::MUTED))
+        .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(said.clone().into()))))
+        .into_any_element()
 }
 
 /// A part of a station's card with a text: its title, and → at its right.

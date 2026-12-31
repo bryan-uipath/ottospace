@@ -375,6 +375,23 @@ pub enum Step {
     Reject {
         packet: PacketId,
     },
+    /// The factory turned on, its file and agents as they are now, or off (`factory_run`).
+    Power(bool),
+    /// This packet sent to the agent after its queue.
+    Start(PacketId),
+    Stop(PacketId),
+    /// The user is done with it.
+    Finish(PacketId),
+    /// Its agent's conversation.
+    Open(PacketId),
+}
+
+impl Step {
+    /// It is of the factory's work, not of how its city is seen.
+    pub fn of_work(&self) -> bool {
+        use Step::*;
+        matches!(self, Write(_) | Urgent { .. } | Reject { .. } | Power(_) | Start(_) | Stop(_) | Finish(_) | Open(_))
+    }
 }
 
 impl Canvas {
@@ -393,7 +410,8 @@ impl Canvas {
             Step::Reset => self.view = View::default(),
             Step::Demo(on) => self.demo = on,
             // The log's and the panes', not the view's.
-            Step::Text | Step::Agent | Step::Write(_) | Step::Urgent { .. } | Step::Reject { .. } => {}
+            Step::Text | Step::Agent => {}
+            of_work => debug_assert!(of_work.of_work()),
         }
     }
 }

@@ -3805,6 +3805,11 @@ pub enum Action {
         file: String,
         log: Result<Vec<crate::factory_log::Entry>, String>,
     },
+    /// What agent `task` said of the work packet it was sent (`factory_result`), checked (`Model::packet_answer`).
+    FactoryResult {
+        task: TaskId,
+        given: crate::model::factory_run::Given,
+    },
     /// `Effect::FactoryLog` is on disk: only now is it so. The shell's alone.
     FactoryLogged {
         file: String,
@@ -5268,6 +5273,7 @@ impl Action {
             | Action::SetFactories { .. }
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
+            | Action::FactoryResult { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -6222,6 +6228,7 @@ impl Action {
             | Action::SetFactories { .. }
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
+            | Action::FactoryResult { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -7723,6 +7730,7 @@ pub mod dispatch_rows;
 pub mod editing;
 pub mod editor;
 mod explorer;
+pub mod factory_run;
 pub mod finish;
 pub mod goto;
 pub mod kept_comments;
@@ -10886,6 +10894,9 @@ impl Model {
         }
         self.settle_web_address();
         self.settle_packet();
+        if ticked {
+            self.settle_timeouts(&mut effects);
+        }
         self.settle_name();
         self.settle_design(&mut effects);
         self.settle_opened_behind();
@@ -11750,6 +11761,7 @@ impl Model {
                         // Its time is over: the next start is the person's.
                         self.later.fired.retain(|fired| fired.task != making.task);
                         self.call_refused(making.task, making.why.as_deref().unwrap_or("git refused it"));
+                        self.packet_unmade(making.task, "git could not make its worktree", effects);
                     }
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);
@@ -14184,31 +14196,7 @@ impl Model {
                     }
                 }
             }
-            Action::TaskStop { id } => {
-                self.reply_off(&id);
-                if let Some(task) = id.task() {
-                    self.move_drop(task);
-                    self.back_drop(task, effects);
-                    self.call_stop(task, effects);
-                }
-                // A resume waiting on its read is asked for no more, nor a switch of view.
-                self.awaiting.retain(|subject| *subject != id);
-                self.resume_reads.retain(|task| Subject::Task(*task) != id);
-                self.switching.retain(|subject| *subject != id);
-                self.continuing.retain(|task| Subject::Task(*task) != id);
-                self.runs_here.retain(|task| Subject::Task(*task) != id);
-                self.handing.retain(|handing| Subject::Task(handing.task) != id);
-                if self.agent_runs(&id) {
-                    // Its end is the stop asked for, not an error; and it is not over until it exits.
-                    if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {
-                        chat.transcript.stopping = true;
-                    }
-                    if !self.ending.contains(&id) {
-                        self.ending.push(id.clone());
-                    }
-                    effects.push(Effect::StopAgent { task: id });
-                }
-            }
+            Action::TaskStop { id } => self.task_stop(id, effects),
             Action::TalkFront { task } => {
                 if self.task_space(task) == *self.space() && self.members(self.space()).contains(&task) {
                     self.set_front(task);
@@ -14358,7 +14346,8 @@ impl Model {
                 let log = log.and_then(|entries| crate::factory_log::State::replay(&entries));
                 self.factories.logs.insert(file, log);
             }
-            Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry),
+            Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry, effects),
+            Action::FactoryResult { task, given } => self.packet_result(task, given, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
@@ -14884,7 +14873,7 @@ impl Model {
                         let skills = if authoring.is_some() { Vec::new() } else { skills };
                         // The box's images go with the first message of a new session, never a resumed one.
                         let images = task.images.clone();
-                        let bypass = self.routine_bypasses(task);
+                        let bypass = self.routine_bypasses(task) || self.packet_bypasses(task);
                         // Its persona's instructions, after a model pick rewrote its `@agent`.
                         let persona = task.persona.as_deref();
                         let persona =
@@ -15461,6 +15450,33 @@ impl Model {
             self.awaiting.push(subject.clone());
             let past = self.past_wanted(subject);
             effects.push(Effect::ReadSession { runner, id, past });
+        }
+    }
+
+    /// Its agent's end asked for, with all that waits to start it.
+    pub(crate) fn task_stop(&mut self, id: Subject, effects: &mut Vec<Effect>) {
+        self.reply_off(&id);
+        if let Some(task) = id.task() {
+            self.move_drop(task);
+            self.back_drop(task, effects);
+            self.call_stop(task, effects);
+        }
+        // A resume waiting on its read is asked for no more, nor a switch of view.
+        self.awaiting.retain(|subject| *subject != id);
+        self.resume_reads.retain(|task| Subject::Task(*task) != id);
+        self.switching.retain(|subject| *subject != id);
+        self.continuing.retain(|task| Subject::Task(*task) != id);
+        self.runs_here.retain(|task| Subject::Task(*task) != id);
+        self.handing.retain(|handing| Subject::Task(handing.task) != id);
+        if self.agent_runs(&id) {
+            // Its end is the stop asked for, not an error; and it is not over until it exits.
+            if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {
+                chat.transcript.stopping = true;
+            }
+            if !self.ending.contains(&id) {
+                self.ending.push(id.clone());
+            }
+            effects.push(Effect::StopAgent { task: id });
         }
     }
 
@@ -20811,6 +20827,7 @@ mod tests {
         Action::SetFactories { .. },
         Action::SetFactoryLog { .. },
         Action::FactoryLogged { .. },
+        Action::FactoryResult { .. },
         Action::SetApplets { .. },
         Action::SetSkills { .. },
         Action::SetHistory { .. },
@@ -21679,6 +21696,7 @@ mod tests {
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetFactories { on: true, listed: Vec::new() },
             Action::SetFactoryLog { file: "/f/a.yml".into(), log: Ok(Vec::new()) },
+            Action::FactoryResult { task: 1, given: Default::default() },
             Action::FactoryLogged {
                 file: "/f/a.yml".into(),
                 entry: crate::factory_log::State::default().add("todo", "a", 1).unwrap(),

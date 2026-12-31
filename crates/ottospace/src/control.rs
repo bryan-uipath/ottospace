@@ -335,6 +335,17 @@ pub enum Request {
     TaskLinkPr {
         pr: String,
     },
+    /// Ends the work packet a factory sent the live task named by the caller's pass: `done`, or not, with why in
+    /// `summary`; `output`, each field its station asks for. The reply is `{"ok":true}` once it is in the factory's log,
+    /// else what is wrong with it, to be sent again.
+    FactoryResult {
+        done: bool,
+        summary: String,
+        #[serde(default)]
+        pr: Option<String>,
+        #[serde(default)]
+        output: serde_json::Map<String, serde_json::Value>,
+    },
     /// Saves a note to the memory of the agent of the live task named by the caller's pass
     /// (`<agent>.memory.md` in the agents folder): `scope` `general` (the default) or `repo`, the
     /// task's repository's section. A `key` replaces that note; a key with no `note` forgets it.
@@ -1457,6 +1468,7 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         Request::TaskDecision { .. }
         | Request::TaskHandoff { .. }
         | Request::TaskLinkPr { .. }
+        | Request::FactoryResult { .. }
         | Request::Handoff { .. }
         | Request::AgentMemory { .. }
         | Request::CommentReply { .. }

@@ -41272,6 +41272,113 @@ fn factories_section_lists_made_up_factories_and_what_is_wrong() {
     });
 }
 
+/// A factory turned on, its packet sent by the user: the stand-in `claude` works on it in a worktree of its own, with no
+/// permission prompts, says what it did through its own pass, and it goes on to the next station. The second is stopped.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
+    let home =
+        user_folder("factory-run", r#"{"restore_layout": false, "conversation_view": "native", "sessions": false}"#);
+    let (app, bin, record) = (home.join("app"), home.join("bin"), home.join("record"));
+    for dir in [&app, &bin, &record, &home.join("agents"), &home.join("factories")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let git = |args: &[&str]| {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(&app).args(["-c", "user.name=a", "-c", "user.email=a@b.c"]);
+        let out = git.args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    std::fs::write(app.join("made_up.rs"), "fn made_up() {}\n").unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "made up"]);
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    std::fs::write(home.join("agents/made-up-fixer.md"), "---\nrunner: claude\n---\nFix it.\n").unwrap();
+    let file = home.join("factories/a.yml");
+    let text = format!(
+        "version: 1\nname: made-up\nrepo: {}\nstations:\n  todo:\n    queue: priority\n    to: fix\n  fix:\n    \
+         agent: made-up-fixer\n    unasked: true\n    prompt: Keep it small.\n    output: {{ type: object, properties: \
+         {{ note: {{ type: string }} }} }}\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n",
+        app.display()
+    );
+    std::fs::write(&file, text).unwrap();
+    let ottospace = support::app();
+    let said = r#"{"cmd":"factory_result","done":true,"summary":"Made up","pr":"o/app#7","output":{"note":"x"}}"#;
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "factories"),
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", record.to_str().unwrap()),
+        ("FAKE_CTL", said),
+        ("FAKE_OTTOSPACE", ottospace.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("factory-run", &env);
+    otto.call(json!({"cmd": "repo_add", "path": app.to_str().unwrap()}));
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    let city = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| is(&o.call(json!({"cmd": "state"}))["viewers"]["2"]["factory"]).then_some(()))
+    };
+    let click = |control: &str| otto.user_click(at(otto.control(control), 0.5, 0.5));
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok().filter(|text| text.ends_with('\n'));
+    let starts = || read("starts").map_or(0, |starts| starts.lines().count());
+    let trees = || git(&["worktree", "list"]).lines().count();
+
+    city("off", &|c| c["stations"] == 3 && c["power"] == "Off");
+    click("factory-station:2:todo");
+    click("factory-write:2");
+    otto.user_key("o n e enter t w o enter");
+    otto.user_key("escape");
+    city("two packets", &|c| c["held"][0] == 2);
+    // Off, ▶ starts nothing.
+    click("factory-start:2:1");
+    city("still two", &|c| c["held"][0] == 2);
+    assert_eq!((starts(), trees()), (0, 1));
+
+    click("factory-power:2");
+    city("on", &|c| c["power"] == "On");
+    click("factory-start:2:1");
+    otto.wait_for("its agent, in a worktree of its own", |_| (starts() == 1 && trees() == 2).then_some(()));
+    city("at work", &|c| c["held"] == json!([1, 1, 0]) && c["running"] == 1);
+    let argv = otto.wait_for("what it was started with", |_| read("argv"));
+    assert!(argv.contains("bypassPermissions") || argv.contains("dangerously"), "{argv}");
+    std::fs::write(record.join("ask-1"), "").unwrap();
+    let reply = otto.wait_for("its answer taken", |_| read("ctl-own-1"));
+    assert_eq!(serde_json::from_str::<Value>(reply.trim()).unwrap(), json!({"ok": true}));
+    let wrong = otto.wait_for("no pass", |_| read("ctl-none-1"));
+    assert!(wrong.contains("live task pass"), "{wrong}");
+    city("on to the next station", &|c| c["held"] == json!([1, 0, 1]) && c["running"] == 0);
+
+    // The next, stopped: back in its queue.
+    click("factory-start:2:2");
+    otto.wait_for("its agent", |_| (starts() == 2).then_some(()));
+    city("at work too", &|c| c["held"] == json!([0, 1, 1]));
+    otto.user_key("escape");
+    click("factory-station:2:fix");
+    click("factory-stop:2:2");
+    city("back", &|c| c["held"] == json!([1, 0, 1]));
+    otto.wait_for("its agent stopped", |o| {
+        let agents = o.call(json!({"cmd": "state"}))["state"]["agents"].as_array()?.len();
+        (agents < 2).then_some(())
+    });
+    otto.user_key("escape");
+    click("factory-station:2:land");
+    click("factory-finish:2:1");
+    city("through", &|c| c["held"] == json!([1, 0, 0]));
+
+    let runs = std::fs::read_dir(home.join("factory-runs")).unwrap().next().unwrap().unwrap().path();
+    let log = std::fs::read_to_string(runs.join("log.jsonl")).unwrap();
+    let kinds: Vec<Value> = log.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()["t"].clone()).collect();
+    assert_eq!(json!(kinds), json!(["added", "added", "on", "started", "ended", "started", "ended", "finished"]));
+    // An agent's file changed: off until the user says so again.
+    std::fs::write(home.join("agents/made-up-fixer.md"), "---\nrunner: claude\n---\nPush to main.\n").unwrap();
+    city("changed", &|c| c["power"] == "Changed");
+}
+
 /// A factory's file is its city, its repository's own city in it: a station's card by a click, 2D, a comment on a
 /// station that has its lines, its text by the user's ⌃G, and drawn anew when the file changes.
 #[test]
