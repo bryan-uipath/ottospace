@@ -29,8 +29,8 @@ pub(crate) enum Stage {
         spec: Box<Spec>,
         stopped: bool,
     },
-    /// git takes an ended job's work, asked for as `ask` on connection `link`, past `commits`. `stale`: an agent began in its
-    /// folder meanwhile, or it was asked again past others: what git read does not go.
+    /// git takes a job's work, asked for as `ask` on connection `link`, past `commits`. `stale`: an agent began in its
+    /// folder meanwhile (not of a look), or it was asked again past others: what git read does not go.
     Taking {
         ask: u64,
         link: u64,

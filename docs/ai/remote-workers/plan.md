@@ -453,7 +453,7 @@ The code view of a task on a machine shows its worktree there, never this Mac's 
 - **How:** `Fetch` with `look`: the snapshot *Bring back* takes (§11), with its checks and limits, but while the
   agent still runs. It may catch a file half written: the next look has it whole.
 - **There:** only a job with a worktree of its own, as evidence (§12): the shared folder holds the user's own files.
-  It takes the main's one move: while git takes it another move waits, and a half-sent one gives way.
+  A move stops a look, and a look waits for a move. The same files give the same commit.
 - **Here:** the snapshot's objects go in this Mac's repository under a hidden ref of ours, one a task: no branch, no
   worktree, no file of theirs on disk. The code view reads it from the base branch, as another pull request's
   commit, so what is not committed there shows with what is.

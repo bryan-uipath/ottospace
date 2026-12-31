@@ -403,8 +403,8 @@ pub enum ToMain {
         job: JobId,
         n: u32,
     },
-    /// An ended job's work as it is there (`Fetch`), as `msg::Work`'s: its pack follows. `commits`: how many the
-    /// main lacks; `files`: changed or new since `head`.
+    /// A job's work as it is there (`Fetch`), as `msg::Work`'s: its pack follows. `commits`: how many the
+    /// main lacks; `files`: changed or new since `head`; `base`: of a look, the commit it left the default branch at.
     Work {
         job: JobId,
         ask: u64,
@@ -412,6 +412,8 @@ pub enum ToMain {
         head: String,
         commits: usize,
         files: usize,
+        #[serde(default)]
+        base: Option<String>,
     },
     /// Part `n` (from 0) of that pack, base64: the next once the main `Got` it.
     Part {

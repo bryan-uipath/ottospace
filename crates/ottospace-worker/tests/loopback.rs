@@ -1710,8 +1710,9 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
     // Only to look at: as it is now, while its agent runs, and left so.
     conn.send(&ask(&[&head], true));
     let seen = conn.until(|m| matches!(m, ToMain::Part { n: 0, last: true, .. }), 20);
-    let looked =
-        seen.iter().any(|m| matches!(m, ToMain::Work { ask: 7, head: at, commits: 0, files: 2, .. } if *at == head));
+    let looked = seen.iter().any(
+        |m| matches!(m, ToMain::Work { ask: 7, head: at, commits: 0, files: 2, base: Some(_), .. } if *at == head),
+    );
     assert!(looked, "{seen:?}");
     conn.send(&ToWorker::Got { job: job.clone(), n: 0 });
     assert_eq!(git(&made, &["status", "--porcelain"]), "M a.txt\n?? new.txt");

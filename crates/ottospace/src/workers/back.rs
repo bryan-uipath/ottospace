@@ -305,6 +305,7 @@ mod tests {
                 head: work.head,
                 commits: count,
                 files: work.files,
+                base: None,
             },
             ToMain::Part { job, n: 0, data, last },
         ]
@@ -361,7 +362,7 @@ mod tests {
         let [work, part] = gives(&there, &mut backs);
         let again = |ask| {
             let ToMain::Work { job, commit, head, commits, files, .. } = work.clone() else { unreachable!() };
-            ToMain::Work { job, ask, commit, head, commits, files }
+            ToMain::Work { job, ask, commit, head, commits, files, base: None }
         };
         let job = JobId("j".into());
         let kept = ToMain::Kept { job: job.clone(), ask: 1, why: "no\nroom".into() };

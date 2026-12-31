@@ -634,7 +634,7 @@ pub fn base_name(base: &str) -> &str {
 
 /// The refs a change is read from, in turn, the first git has: the pull request's base (as
 /// fetched, then as a local branch), then the default branch.
-pub(crate) fn bases(pr_base: Option<&str>) -> Vec<String> {
+pub fn bases(pr_base: Option<&str>) -> Vec<String> {
     let pr = pr_base.filter(|name| ref_name(name)).map(|name| [format!("origin/{name}"), name.to_string()]);
     let default = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].map(String::from);
     pr.into_iter().flatten().chain(default).fold(Vec::new(), |mut all, base| {
