@@ -71,8 +71,8 @@ type Item = {
 
 What `item` itself starts (`gh`, `curl`) costs the same either way.
 
-**One piece, in the core**: `Due { of, every, ended }` says when a read is due. `section` has this today (`own_due`); it moves out, and
-`section`, `status` and city layers (#978) use it.
+**In the core** (`Model::item_next`). As built, "due" is one line, `every` after the last read's end, so no type of its own; `section`
+keeps its own (`own_due`).
 
 | Rule | |
 |---|---|
@@ -132,11 +132,12 @@ the question gains a line, for every file, as it is asked before the file has ru
 
 > Status bar items also run by themselves, on a timer or all the time, while the bar is on show.
 
-- **A yes records which question it answered.** One given before this line, of either kind, runs no item until you are asked once more; its
-  commands go on. The hash is not enough: a file written ahead of an update (`taloplex.status?.(…)`) is on already, and would start by itself.
+- **A yes names the items it lets run** (as built: their ids, `config-on/items.json`). One given before items, or an item a later save adds,
+  runs none of them: its title waits dimmed in its place, and your click there asks "Let these run by themselves?". Commands go on. The hash
+  is not enough: a file written ahead of an update (`taloplex.status?.(…)`) is on already, and would start by itself.
 - Only the timer, a change of what it watches, or the user's click runs one; a client's click is refused. A click opens an `https:` page or, in the viewer, a file by its full path: no other scheme.
 - The state has, for each: built in or not, `every`, read, failed, drawn, its rect. Never its title, text, hover or address, nor in a bug report.
-  Nothing of it is kept on disk.
+  On disk: the ids let run, nothing an item said.
 
 ## The load, as an item
 
