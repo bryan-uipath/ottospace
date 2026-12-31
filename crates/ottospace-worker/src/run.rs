@@ -755,8 +755,8 @@ impl Worker<'_> {
                 self.moves.retain(|m, on| *m != main || !matches!(on.stage, Stage::Coming(_)));
                 self.reject(main, job, Rejection::Work { why: "its work did not arrive whole".into() });
             }
-            ToWorker::Fetch { job, ask, commits } => {
-                if let Err(why) = self.fetched(main, &job, ask, commits) {
+            ToWorker::Fetch { job, ask, commits, look } => {
+                if let Err(why) = self.fetched(main, &job, ask, commits, look) {
                     self.send(main, &ToMain::Kept { job, ask, why });
                 }
             }
@@ -1054,7 +1054,15 @@ impl Worker<'_> {
 
     /// Whether `job`'s work may go to its main now, where it is: its agent ended, no other at work in that
     /// folder, which is granted as when it ran.
-    fn givable(&self, main: Key, job: &JobId) -> Result<(String, String), String> {
+    /// One only looked at may be read while they work.
+    fn givable(&self, main: Key, job: &JobId, look: bool) -> Result<(String, String), String> {
+        if look {
+            // As evidence (plan §12): the shared folder holds the user's own files too.
+            return match self.jobs.get(&main, job) {
+                Some(j) if j.dir.is_none() => Err("it has no worktree of its own there".into()),
+                _ => self.granted(main, job),
+            };
+        }
         let Some(j) = self.jobs.get(&main, job) else { return Err("that job is not known there".into()) };
         if j.state == State::Accepted {
             return Err("its agent still runs there".into());
@@ -1086,14 +1094,15 @@ impl Worker<'_> {
         Ok((j.path.clone(), cwd))
     }
 
-    /// An ended job's work is asked for: taken on a thread. It stays here whatever comes of it.
-    fn fetched(&mut self, main: Key, job: &JobId, ask: u64, commits: Vec<String>) -> Result<(), String> {
+    /// A job's work is asked for, once ended or (`look`) as it is now: taken on a thread. It stays here whatever
+    /// comes of it.
+    fn fetched(&mut self, main: Key, job: &JobId, ask: u64, commits: Vec<String>, look: bool) -> Result<(), String> {
         let link = self.conns.get(&main).map_or(0, |c| c.link);
         match self.moves.get_mut(&main).map(|m| (m.job == *job, &mut m.stage)) {
             // Asked again once connected again: the one under way answers it.
-            Some((true, Stage::Taking { ask: last, link: of, commits: past, stale })) => {
+            Some((true, Stage::Taking { ask: last, link: of, commits: past, stale, look: was })) => {
                 (*last, *of) = (ask, link);
-                *stale |= *past != commits;
+                *stale |= *past != commits || *was != look;
                 return Ok(());
             }
             Some((_, stage)) if stage.busy() => return Err("another task is moving there: try again".into()),
@@ -1102,7 +1111,7 @@ impl Worker<'_> {
         if !offerable(&commits) {
             return Err("not a list of commits".into());
         }
-        let (path, cwd) = self.givable(main, job)?;
+        let (path, cwd) = self.givable(main, job, look)?;
         self.moved += 1;
         let (n, tx, at, past) = (self.moved, self.tx.clone(), path.clone(), commits.clone());
         let taking = std::thread::Builder::new().spawn(move || {
@@ -1112,7 +1121,7 @@ impl Worker<'_> {
         taking.map_err(|e| format!("no room to take it: {e}"))?;
         self.moves.insert(
             main,
-            Move { n, job: job.clone(), path, stage: Stage::Taking { ask, link, commits, stale: false } },
+            Move { n, job: job.clone(), path, stage: Stage::Taking { ask, link, commits, stale: false, look } },
         );
         Ok(())
     }
@@ -1123,7 +1132,8 @@ impl Worker<'_> {
         if self.moves.get(&main).is_none_or(|m| m.n != n) {
             return;
         }
-        let Some(Move { job, path, stage: Stage::Taking { ask, link, stale, .. }, .. }) = self.moves.remove(&main)
+        let Some(Move { job, path, stage: Stage::Taking { ask, link, stale, look, .. }, .. }) =
+            self.moves.remove(&main)
         else {
             return;
         };
@@ -1134,12 +1144,13 @@ impl Worker<'_> {
         // Every check again: the policy may have changed meanwhile, or an agent begun there.
         let work = work.and_then(|work| match stale {
             true => Err("it changed there meanwhile: try again".into()),
-            false => self.givable(main, &job).map(|_| work),
+            false => self.givable(main, &job, look).map(|_| work),
         });
         match work {
             Ok((Snapshot { commit, head, files, .. }, pack, commits)) => {
                 let (data, last) = take::part(&pack, 0);
-                self.moves.insert(main, Move { n, job: job.clone(), path, stage: Stage::Giving { ask, pack, n: 0 } });
+                self.moves
+                    .insert(main, Move { n, job: job.clone(), path, stage: Stage::Giving { ask, look, pack, n: 0 } });
                 self.send(main, &ToMain::Work { job: job.clone(), ask, commit, head, commits, files });
                 self.send(main, &ToMain::Part { job, n: 0, data, last });
             }
@@ -1150,7 +1161,12 @@ impl Worker<'_> {
     /// An agent begins in `cwd`: work being taken of it is of two moments, and what is on its way is old.
     fn stale(&mut self, cwd: &str) {
         let there = |main: &Key, on: &Move| self.jobs.get(main, &on.job).is_some_and(|j| j.cwd() == cwd);
-        let of = self.moves.iter().filter(|(main, on)| there(main, on)).map(|(main, _)| *main).collect();
+        let of = self
+            .moves
+            .iter()
+            .filter(|(main, on)| !on.stage.looks() && there(main, on))
+            .map(|(main, _)| *main)
+            .collect();
         self.unmove(of, "an agent began there meanwhile: try again");
     }
 
@@ -2556,7 +2572,7 @@ mod tests {
         let ended = |w: &mut Worker, name: &str| {
             w.jobs.apply(&Record::Exited { main, job: id(name), code: Some(0), signal: None, at: 2 });
         };
-        let said = |w: &Worker, name: &str| w.givable(main, &id(name)).err().unwrap_or_default();
+        let said = |w: &Worker, name: &str| w.givable(main, &id(name), false).err().unwrap_or_default();
         assert!(said(&w, "j").contains("not known"));
         began(&mut w, "j");
         assert!(said(&w, "j").contains("still runs"));
@@ -2565,12 +2581,12 @@ mod tests {
         began(&mut w, "other");
         assert!(said(&w, "j").contains("another agent"));
         ended(&mut w, "other");
-        assert!(w.fetched(main, &id("j"), 1, vec!["--all".into()]).is_err());
+        assert!(w.fetched(main, &id("j"), 1, vec!["--all".into()], false).is_err());
         let commits = vec!["a".repeat(40)];
-        w.fetched(main, &id("j"), 1, commits.clone()).unwrap();
-        w.fetched(main, &id("j"), 1, commits.clone()).unwrap();
+        w.fetched(main, &id("j"), 1, commits.clone(), false).unwrap();
+        w.fetched(main, &id("j"), 1, commits.clone(), false).unwrap();
         assert_eq!(w.moved, 1, "one git");
-        assert!(w.fetched(main, &id("other"), 1, commits).unwrap_err().contains("another task"));
+        assert!(w.fetched(main, &id("other"), 1, commits, false).unwrap_err().contains("another task"));
         w.taken(main, 0, Err("an older one's".into()));
         assert!(w.moves.contains_key(&main));
         w.taken(main, 1, Err("its main left".into()));
@@ -2578,7 +2594,7 @@ mod tests {
         // One is under way; what makes it stale: another list of commits, or an agent begun there.
         let taking = |w: &mut Worker, n: &str| {
             let commits = vec![n.repeat(40)];
-            w.fetched(main, &id("j"), 1, commits).unwrap();
+            w.fetched(main, &id("j"), 1, commits, false).unwrap();
             matches!(w.moves[&main].stage, Stage::Taking { stale: true, .. })
         };
         assert!(!taking(&mut w, "a") && !taking(&mut w, "a"));
@@ -2591,12 +2607,19 @@ mod tests {
         assert!(taking(&mut w, "a"));
         // The rest of a pack stops with its folder's grant, or an agent begun there.
         let giving = |w: &mut Worker| {
-            let stage = Stage::Giving { ask: 1, pack: Vec::new(), n: 0 };
+            let stage = Stage::Giving { ask: 1, look: false, pack: Vec::new(), n: 0 };
             w.moves.insert(main, Move { n: 9, job: id("j"), path: app.clone(), stage });
         };
         giving(&mut w);
         w.stale(&app);
         assert!(w.moves.is_empty());
+        // One only looked at goes on past an agent begun there, not past its grant.
+        let looks = |w: &Worker| w.givable(main, &id("j"), true).err().unwrap_or_default();
+        assert!(looks(&w).contains("no worktree of its own"));
+        let stage = Stage::Giving { ask: 1, look: true, pack: Vec::new(), n: 0 };
+        w.moves.insert(main, Move { n: 9, job: id("j"), path: app.clone(), stage });
+        w.stale(&app);
+        assert!(w.moves.contains_key(&main));
         giving(&mut w);
         let was = w.policy.clone();
         w.policy_changed(&was);

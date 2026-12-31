@@ -113,7 +113,10 @@ impl Backs {
                 (Some(at), Step::Commits(Ok(commits))) if !commits.is_empty() => {
                     let g = &mut self.going[at];
                     (g.stage, g.asked) = (Stage::Asked { base: commits[0].clone() }, Instant::now());
-                    out.push((g.ask.worker, ToWorker::Fetch { job: JobId(g.ask.job.clone()), ask: id, commits }));
+                    out.push((
+                        g.ask.worker,
+                        ToWorker::Fetch { job: JobId(g.ask.job.clone()), ask: id, commits, look: false },
+                    ));
                 }
                 (Some(at), Step::Commits(made)) => {
                     let why = made.err().unwrap_or_else(|| "its repository here has no commit".into());
@@ -289,7 +292,7 @@ mod tests {
     /// The worker's side of it, as its answer to a `Fetch`: the `Work`, and its one part.
     fn gives(there: &Path, backs: &mut Backs) -> [ToMain; 2] {
         let (out, _) = next(backs);
-        let [(ONE, ToWorker::Fetch { job, ask, commits })] = &out[..] else { panic!("{out:?}") };
+        let [(ONE, ToWorker::Fetch { job, ask, commits, .. })] = &out[..] else { panic!("{out:?}") };
         let folder = there.canonicalize().unwrap();
         let (work, pack, count) = take::give(&folder, &folder, commits).unwrap();
         let (data, last) = take::part(&pack, 0);

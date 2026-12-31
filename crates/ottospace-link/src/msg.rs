@@ -69,7 +69,7 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
@@ -88,6 +88,8 @@ pub const LEVELS: u32 = 8;
 pub const TASKS: u32 = 9;
 /// The first version whose jobs' agents attach evidence (`TakesEvidence`).
 pub const ATTACHES: u32 = 10;
+/// The first version that gives a job's work to look at while its agent runs (`Fetch.look`).
+pub const LOOKS: u32 = 11;
 /// The most worktrees a `Trees` lists.
 pub const MAX_TREES: usize = 200;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
@@ -254,10 +256,13 @@ pub enum ToWorker {
     /// Give an ended job's work back (`GIVES` or later). `commits`: what this side has, newest first. Answered
     /// with `Work` and its pack's parts, or `Kept`, each saying its `ask`: another's is an ask given up. A new one
     /// drops a pack half given: a part before the `Work` that answers it is the dropped one's, never `Got`.
+    /// `look` (`LOOKS` or later): only to show it, so its agent may still run.
     Fetch {
         job: JobId,
         ask: u64,
         commits: Vec<String>,
+        #[serde(default)]
+        look: bool,
     },
     /// The worker's `Part` `n` is written: the next may come.
     Got {

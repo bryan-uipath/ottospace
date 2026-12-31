@@ -1695,16 +1695,26 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
     conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
 
     // Back: only once its agent has ended, and only to a main that has some of its commits.
-    let fetch = |commits: &[&String]| ToWorker::Fetch {
+    let ask = |commits: &[&String], look| ToWorker::Fetch {
         job: job.clone(),
         ask: 7,
+        look,
         commits: commits.iter().map(|commit| commit.to_string()).collect(),
     };
+    let fetch = |commits: &[&String]| ask(commits, false);
     let kept = |conn: &mut Conn, said: &str| {
         conn.until(|m| matches!(m, ToMain::Kept { ask: 7, why, .. } if why.contains(said)), 20);
     };
     conn.send(&fetch(&[&head]));
     kept(&mut conn, "still runs");
+    // Only to look at: as it is now, while its agent runs, and left so.
+    conn.send(&ask(&[&head], true));
+    let seen = conn.until(|m| matches!(m, ToMain::Part { n: 0, last: true, .. }), 20);
+    let looked =
+        seen.iter().any(|m| matches!(m, ToMain::Work { ask: 7, head: at, commits: 0, files: 2, .. } if *at == head));
+    assert!(looked, "{seen:?}");
+    conn.send(&ToWorker::Got { job: job.clone(), n: 0 });
+    assert_eq!(git(&made, &["status", "--porcelain"]), "M a.txt\n?? new.txt");
     conn.send(&ToWorker::Stop { job: job.clone() });
     conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
     git(&made, &["commit", "-q", "-a", "-m", "theirs"]);

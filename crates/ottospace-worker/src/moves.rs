@@ -36,16 +36,23 @@ pub(crate) enum Stage {
         link: u64,
         commits: Vec<String>,
         stale: bool,
+        look: bool,
     },
     /// Its pack goes back, part `n` sent last.
     Giving {
         ask: u64,
+        look: bool,
         pack: Vec<u8>,
         n: u32,
     },
 }
 
 impl Stage {
+    /// Only to be shown there: an agent at work in its folder does not stop it.
+    pub(crate) fn looks(&self) -> bool {
+        matches!(self, Stage::Taking { look: true, .. } | Stage::Giving { look: true, .. })
+    }
+
     /// git is at it on a thread: another waits. One only sent or received gives way.
     pub(crate) fn busy(&self) -> bool {
         !matches!(self, Stage::Coming(_) | Stage::Giving { .. })

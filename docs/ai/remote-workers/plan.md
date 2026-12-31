@@ -445,6 +445,22 @@ Built for Claude, for pictures, video, test logs and `html` pages (there `attach
 Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs;
 `html`, sealed~~; Codex's tool; then a picture named in a reply drawn in the conversation, once attached.
 
+## 13. A machine's change in the code view
+
+The code view of a task on a machine shows its worktree there, never this Mac's checkout. The worker's half is built
+(version 11); the main's is not yet.
+
+- **How:** `Fetch` with `look`: the snapshot *Bring back* takes (§11), with its checks and limits, but while the
+  agent still runs. It may catch a file half written: the next look has it whole.
+- **There:** only a job with a worktree of its own, as evidence (§12): the shared folder holds the user's own files.
+  It takes the main's one move: while git takes it another move waits, and a half-sent one gives way.
+- **Here:** the snapshot's objects go in this Mac's repository under a hidden ref of ours, one a task: no branch, no
+  worktree, no file of theirs on disk. The code view reads it from the base branch, as another pull request's
+  commit, so what is not committed there shows with what is.
+- **When:** as the task comes on show, at each turn's end, and while the code view is open. Until the first one is
+  here it says so; offline, the last one stays and says it is old.
+- **An older worker** (`Hello.version` under 11): the view says to set the machine up again.
+
 ## Tests
 
 - **Link:** every pairing path, replay, malformed and oversized frames, `IK` pinned and unknown.
@@ -489,7 +505,7 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 2. ~~A dedicated user?~~ No: the account that starts the worker (2026-12-21).
 3. **Schedules held by the worker.** Recommended: later, on a Mac Mini, by explicit transfer.
 4. ~~A dedicated worker after reboot.~~ Starts at the user's login (2026-12-19).
-5. **Diffs in the review pane.** Recommended: branches and pull requests first.
+5. ~~Diffs in the review pane.~~ The job's worktree as it is, in the code view (§13).
 6. **One link crate for devices too?** Recommended: devices reuse `ottospace-link`'s frames.
 7. ~~State under a second principal.~~ None (2026-12-21).
 8. **IT's application control** (WDAC, AppLocker, EDR) and an unsigned worker. Recommended: ask
