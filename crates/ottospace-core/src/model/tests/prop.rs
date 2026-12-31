@@ -8120,8 +8120,13 @@ impl Run {
             _ => m.shown_chat(),
         };
         let front_before = fronted.and_then(crate::model::chat::Chat::card_shown);
+        let users_before = m.keys_are_users();
         let effects = m.update(sent);
         check(m)?;
+        // A request that waits has the keyboard only where the user put it, never where a client did.
+        ensure!(origin != Origin::Socket || users_before || !m.keys_are_users(), "a client's {action:?} is the user's");
+        let keyed = m.talk.as_ref().is_some_and(|talk| talk.keys) && m.talk_asks() || m.city_card_keys();
+        ensure!(!keyed || m.keys_are_users(), "{origin:?}'s {action:?} keys a request");
         // An answer reaches the agent and the card it names, no other.
         if let Some(card) = action.card() {
             let other = effects.iter().find(|e| match e {
