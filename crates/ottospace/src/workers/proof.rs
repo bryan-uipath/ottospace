@@ -12,6 +12,8 @@ use ottospace_core::workers::WorkerId;
 use ottospace_link::msg::{self, JobId, ToMain, ToWorker};
 use ottospace_moves::land::Incoming;
 
+use crate::web::MAX_PAGE;
+
 /// The most of a file's name kept.
 const MAX_NAME: usize = 255;
 
@@ -120,10 +122,9 @@ impl Proofs {
 /// does not show. Of no code known: its tree is there.
 fn checked(task: TaskId, what: &msg::Evidence) -> Result<Proof, String> {
     let kind = serde_json::from_value(what.kind.as_str().into()).ok();
-    // A page needs a sealed view of its own (§12); a snippet is no file.
-    let kind = kind
-        .filter(|kind| !matches!(kind, Kind::Html | Kind::Snippet))
-        .ok_or("it takes tests, a screenshot or a demo")?;
+    // A snippet is no file.
+    let kind =
+        kind.filter(|kind| *kind != Kind::Snippet).ok_or("it takes tests, a screenshot, a demo or an html page")?;
     let role = match what.role.as_deref() {
         Some(role) => Some(serde_json::from_value(role.into()).map_err(|_| "a role is before or after")?),
         None => None,
@@ -133,6 +134,9 @@ fn checked(task: TaskId, what: &msg::Evidence) -> Result<Proof, String> {
     }
     if what.size == 0 || what.size > MAX_BYTES {
         return Err(format!("it is empty or larger than {} MB", MAX_BYTES >> 20));
+    }
+    if kind == Kind::Html && what.size > MAX_PAGE {
+        return Err(format!("a page is at most {} MB", MAX_PAGE >> 20));
     }
     let fault = |name: &str, summary: &str, subject: Option<&str>| {
         evidence::refusal(kind, name, summary, subject, role).map_or(Ok(()), Err)
@@ -229,7 +233,8 @@ mod tests {
             let why = why(proofs.heard(ONE, &begins(1, what.clone()), task));
             assert!(why.contains(says), "{what:?}: {why}");
         };
-        refused(what("html", "a.html", 5), "it takes");
+        refused(what("html", "a.png", 5), ".html");
+        refused(what("html", "a.html", MAX_PAGE + 1), "16 MB");
         refused(what("snippet", "a.txt", 5), "it takes");
         refused(what("secret", "a.png", 5), "it takes");
         refused(what("screenshot", "a.sh", 5), ".png");

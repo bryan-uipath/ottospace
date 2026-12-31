@@ -11579,6 +11579,18 @@ impl Model {
     ) {
         let target = crate::links::target(&url, None).or_else(|| crate::links::page(&url, None));
         let url = match target {
+            Some(crate::links::Target::Page(path)) if !browser && web::sealed(&path) => {
+                (self.list, self.rail_focus) = (None, None);
+                let page = web::Page::Sealed { path };
+                match self.page_pane(&page) {
+                    Some(id) => self.focus(id, effects),
+                    None => {
+                        let beside = pane.filter(|pane| self.shown_panes().contains(pane));
+                        self.open(Kind::Page { page }, axis, beside, effects);
+                    }
+                }
+                return;
+            }
             Some(crate::links::Target::Web(url)) if browser => return effects.push(Effect::OpenWeb { url }),
             Some(crate::links::Target::Web(url)) => url,
             // As if the user typed its path in a web pane's address.

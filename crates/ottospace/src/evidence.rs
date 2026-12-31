@@ -9,6 +9,7 @@ use std::sync::mpsc::Sender;
 
 use gpui::{Context, Window};
 use ottospace_core::evidence::{self, Kind, Proof, Role};
+use ottospace_core::model::web;
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin};
 use ottospace_link::msg::ToWorker;
@@ -198,8 +199,12 @@ impl Workspace {
         let at = now_ms();
         let old: Vec<Proof> = self.model.evidence.of(proof.task).cloned().collect();
         let newest = evidence::replaces(&old, &proof).into_iter().max();
+        let page = proof.kind == Kind::Html;
         let newest = old.into_iter().find(|p| Some(p.n) == newest && p.name == proof.name && p.tree.is_none());
+        // A page of this Mac's own is not sealed: never taken for a machine's.
+        let newest = newest.filter(|p| !page || web::sealed(&p.file));
         let (kind, kept) = (proof.kind, copy_name(&proof.name, at));
+        let kept = if page { web::seal(&kept) } else { kept };
         let work = cx.background_executor().spawn(async move {
             let dir = dir.ok_or("no folder to keep evidence in")?;
             copy(&mut file, &dir, &kept).map_err(|err| format!("it could not be written: {err}"))?;

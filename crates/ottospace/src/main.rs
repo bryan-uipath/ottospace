@@ -10098,7 +10098,9 @@ impl Workspace {
     /// Page `page`'s file, checked as the report's ▤ checks it, once a page.
     fn page_path(&self, page: &ottospace_core::model::web::Page) -> Option<std::path::PathBuf> {
         // A file's page has its path: checked as `open_file` checks it, nothing kept.
-        if let ottospace_core::model::web::Page::File { path } = page {
+        if let ottospace_core::model::web::Page::File { path } | ottospace_core::model::web::Page::Sealed { path } =
+            page
+        {
             return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
         }
         // Its flag off, an app closes.
@@ -10116,7 +10118,9 @@ impl Workspace {
                 run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html))
             }
             ottospace_core::model::web::Page::App { id } => self.applet_page(id),
-            ottospace_core::model::web::Page::File { .. } | ottospace_core::model::web::Page::Desktop { .. } => None,
+            ottospace_core::model::web::Page::File { .. }
+            | ottospace_core::model::web::Page::Sealed { .. }
+            | ottospace_core::model::web::Page::Desktop { .. } => None,
         };
         // Only a file found is kept: one written later is found then. Kept, it stays its page's while an
         // editor puts a new one in its place.
