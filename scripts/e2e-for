@@ -2,7 +2,7 @@
 """The e2e tests worth running for a change: what it touches, by a small table, not the suite.
 
 usage: scripts/e2e-for [<base>] [--head <rev>] [--smoke] [--run [--wait]] [--ci-size]
-       scripts/e2e-for --main [--run [--wait]] [--ci-size]
+       scripts/e2e-for --main [<base>] [--run [--wait]] [--ci-size]
        scripts/e2e-for --check
 
   <base>      what the change is against (default origin/main). The diff is from the merge base
@@ -14,7 +14,8 @@ usage: scripts/e2e-for [<base>] [--head <rev>] [--smoke] [--run [--wait]] [--ci-
   --ci-size   run at CI's window, 1024x674 (OTTOSPACE_E2E_WINDOW).
   --smoke     only the smoke set (a pull request's check before merging), never the full suite;
               docs alone still run none.
-  --main      what a push to main runs, whatever changed: the table's main, smoke and broad sets.
+  --main      what a push to main runs: the table's main, smoke and broad sets, whatever changed; with a
+              <base> (main's last green commit) also the tests the change since can affect, to about 20 min.
   --check     the table against the tests that exist: a name or regex that matches none, or a
               source file no row knows, fails.
 
@@ -32,6 +33,7 @@ e2e-for (cargo e2e, nextest) is on.
 """
 
 import argparse
+import collections
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -53,6 +55,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # The slot's lock and queue: per machine, not per checkout; not $TMPDIR, which tests must leave
 # empty. E2E_FOR_* are scripts/test-e2e-for.sh's.
 SLOT = os.environ.get("E2E_FOR_LOCK_DIR") or os.path.expanduser("~/.cache/ottospace/e2e-for")
+# Main's run, in tests: about 20 min at the suite's mean of 7 s each on CI's Macs.
+MAIN_MOST = 20 * 60 // 7
 POLL = float(os.environ.get("E2E_FOR_POLL") or 15)
 AGE = float(os.environ.get("E2E_FOR_AGE") or 20 * 60)
 
@@ -418,7 +422,7 @@ def run(names, total, ci_size, wait):
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("base", nargs="?", default="origin/main")
+    parser.add_argument("base", nargs="?")
     parser.add_argument("--head")
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--wait", action="store_true")
@@ -427,7 +431,7 @@ def main(argv):
     parser.add_argument("--main", action="store_true")
     parser.add_argument("--check", action="store_true")
     opts = parser.parse_args(argv[1:])
-    head, base = opts.head, opts.base
+    head, base = opts.head, opts.base or "origin/main"
     if opts.wait and not opts.run:
         parser.error("--wait waits to run: add --run")
     if head and opts.run:
@@ -441,18 +445,7 @@ def main(argv):
             return check(table, f.read(), git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0"))
 
     if opts.main:
-        # No diff: a push cancels the run before it, so the last push's alone would miss the others'.
-        with open(E2E) as f:
-            source = f.read()
-        wanted, names = {*table[0], *table[1], *table[3]}, test_names(source)
-        # A renamed test must not leave the set unseen: the rest run, then this fails.
-        gone = sorted(wanted - set(names))
-        for name in gone:
-            print(f"e2e-for: the table names {name}, no such test here (scripts/e2e-for --check)", file=sys.stderr)
-        picked = sorted(wanted & set(names))
-        print("".join(f"  {name}\n" for name in picked) + f"e2e-for: {len(picked)} tests of {len(names)}: main's set")
-        code = run_and_sum(picked, f"main's set ({len(picked)} tests)", source, "no diff", head, opts) if opts.run else 0
-        return code or (1 if gone else 0)
+        return main_set(table, opts)
 
     since = git("merge-base", base, head or "HEAD").strip()
     span = [since, head] if head else [since]
@@ -496,6 +489,43 @@ def main(argv):
     if not opts.run:
         return 0
     return run_and_sum(sorted(picked), f"{len(picked)} tests picked", source, where, head, opts)
+
+
+def main_set(table, opts):
+    """What a push to main runs: its set, then what the change since `<base>` can affect, to MAIN_MOST."""
+    with open(E2E) as f:
+        source = f.read()
+    wanted, names = {*table[0], *table[1], *table[3]}, test_names(source)
+    # A renamed test must not leave the set unseen: the rest run, then this fails.
+    gone = sorted(wanted - set(names))
+    for name in gone:
+        print(f"e2e-for: the table names {name}, no such test here (scripts/e2e-for --check)", file=sys.stderr)
+    core, affected, where = sorted(wanted & set(names)), {}, "no diff"
+    if opts.base:
+        try:
+            since = git("merge-base", opts.base, "HEAD").strip()
+            paths = [p for p in git("diff", "-z", "--name-only", since).split("\0") if p]
+            picked, unknown, everything = select(paths, git("diff", "-U0", since, "--", E2E), source, table)
+            affected = {n: why for n, why in picked.items() if n not in wanted}
+            where = f"{since[:9]}, {len(paths)} changed paths"
+            for path in unknown + everything:
+                print(f"e2e-for: {path} may reach every test: the nightly run has the rest")
+        except subprocess.CalledProcessError as err:
+            print(f"e2e-for: no diff against {opts.base}: main's set alone ({err.stderr.strip()})", file=sys.stderr)
+    # Tests the change edits first, then those its narrowest paths reach: one that picks 3 tests says more than one that picks 90.
+    reach = collections.Counter(why.split(" (")[0] for whys in affected.values() for why in whys)
+    near = {n: sum(1 / reach[why.split(" (")[0]] for why in whys) for n, whys in affected.items()}
+    order = sorted(affected, key=lambda n: ("changed in e2e.rs" not in affected[n], -near[n], n))
+    room = max(0, MAIN_MOST - len(core))
+    ran, left = order[:room], order[room:]
+    for name in core + ran:
+        print(f"  {name}" + (f"\n      {affected[name][0]}" if name in affected else ""))
+    for name in left:
+        print(f"  left to the nightly run: {name}")
+    what = f"main's set ({len(core)} tests) and {len(ran)} of {len(order)} affected"
+    print(f"e2e-for: {what}, of {len(names)}")
+    code = run_and_sum(core + ran, what, source, where, None, opts) if opts.run else 0
+    return code or (1 if gone else 0)
 
 
 def run_and_sum(names, what, source, where, head, opts):

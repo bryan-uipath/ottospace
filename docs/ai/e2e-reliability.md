@@ -93,7 +93,7 @@ Twice a test passed locally and failed on CI only because CI's screen is 1024 po
 as on CI.
 
 Pull requests merge on the smoke set (`--smoke`). Each push to main runs main's set (`--main`: the table's
-`main:`, smoke and broad tests), and the nightly run (`nightly.yml`) every test.
+`main:`, smoke and broad tests) and the tests affected since main's last green commit, to about 20 min, and the nightly run (`nightly.yml`) every test.
 For more, `scripts/e2e-for --run --ci-size` runs the e2e tests the change can affect,
 at CI's window, one at a time under nextest, and its summary goes in the pull request. The selection is a table, not
 analysis: tests the diff adds or changes in `e2e.rs` (and the tests that name a helper it

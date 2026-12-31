@@ -1,7 +1,7 @@
 name: macOS
 
 # macOS' tests: what Linux cannot build or run. Called by ci.yml on pushes to main (main's set of
-# e2e tests), by nightly.yml (every one) and by e2e.yml on a labelled pull request (those its diff
+# e2e tests, and those its changes can affect), by nightly.yml (every one) and by e2e.yml on a labelled pull request (those its diff
 # selects). One build a runner:
 # clippy, unit tests, e2e, then the app-window suite. Each
 # suite is its own step that does not stop the next; the last step fails the job if any failed,
@@ -13,6 +13,9 @@ on:
         description: "The e2e tests: `full` (two runners), `main` (scripts/e2e-for --main) or `diff` (those the diff selects)"
         type: string
         required: true
+      base:
+        description: "`main`: the commit since which changes pick more tests; empty: main's set alone"
+        type: string
       apps:
         description: Also run cargo e2e-apps
         type: boolean
@@ -54,8 +57,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # A pull request's merge commit and its base: what scripts/e2e-for diffs.
-          fetch-depth: 2
+          # What scripts/e2e-for diffs: a pull request's merge commit and its base; main since its last green commit (all history).
+          fetch-depth: ${{ inputs.e2e != 'main' && 2 || 0 }}
       - name: Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal --component clippy
@@ -109,7 +112,7 @@ jobs:
           cargo test -p ottospace-worker-core -p ottospace-worker --locked 2>&1 | tee "$RUNNER_TEMP/logs/worker.log"
       # `cargo e2e` under nextest (`.config/nextest.toml`): each test in its own process, one at a
       # time, up to three tries. One that passes on a retry is flaky: the summary says so. On a
-      # push to main, main's set; on a pull request, the tests scripts/e2e-for selects from the diff: all
+      # push to main, main's set and what changed; on a pull request, the tests scripts/e2e-for selects from the diff: all
       # of them if it reaches all.
       - name: E2E
         id: e2e
@@ -119,11 +122,12 @@ jobs:
         env:
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
           TESTS: ${{ inputs.e2e }}
+          BASE: ${{ inputs.base }}
           PART: ${{ matrix.part }}
         run: |
           set -o pipefail
           if [ "$TESTS" = main ]; then
-            scripts/e2e-for --main --run
+            scripts/e2e-for --main "$BASE" --run
           elif [ "$TESTS" = diff ]; then
             # The full suite itself when the diff reaches every test (a dependency, the harness, a
             # path its table does not know).

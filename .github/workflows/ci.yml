@@ -1,7 +1,7 @@
 name: CI
 
 # Pull requests and the merge queue: Linux only (`check`), no macOS runner. Pushes to main: also
-# macOS (macos.yml: every suite, `cargo e2e` by main's set; nightly.yml runs it whole), and an issue "main is red" while it fails. A pull
+# macOS (macos.yml: every suite, `cargo e2e` by main's set and what changed; nightly.yml runs it whole), and an issue "main is red" while it fails. A pull
 # request gets a macOS run only by label (e2e.yml).
 on:
   # No path filter on these two: `check` is required on main, and a skipped workflow blocks the merge for good.
@@ -81,15 +81,39 @@ jobs:
       - name: Static worker
         run: cargo build -p ottospace-worker --bin ottospace-worker --locked --target x86_64-unknown-linux-musl
 
-  # Main only: every suite on macOS, `cargo e2e` by main's set. Not after `check`: main's macOS result is wanted even when
+  # Main's last green commit: its e2e run adds the tests the changes since can affect. Not the last push's
+  # alone: a newer push cancels the run before it. Read here, so no token reaches the Mac.
+  last-green:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - id: sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha="$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 \
+            --json headSha --jq '.[0].headSha // empty')" ||
+            { echo "::warning::main's last green commit not read: main's set alone"; sha=; }
+          echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
+
+  # Main only: every suite on macOS, `cargo e2e` by main's set and what changed. Not after `check`: main's macOS result is wanted even when
   # its formatting fails, and the queue for a Mac is the long wait.
   macos:
-    if: ${{ github.event_name == 'push' }}
+    needs: last-green
+    # Without it too: main's set alone.
+    if: ${{ !cancelled() && github.event_name == 'push' }}
     uses: ./.github/workflows/macos.yml
     permissions:
       contents: read
     with:
       e2e: main
+      base: ${{ needs.last-green.outputs.sha }}
 
   # One issue, "main is red": opened or updated while main's `check` or macOS job fails, with the
   # failed tests and the commits since the last green run; closed when both pass again.
