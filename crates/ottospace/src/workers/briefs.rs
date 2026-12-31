@@ -4,12 +4,12 @@ use ottospace_agents::Image;
 use ottospace_core::{agents, capture};
 
 use crate::collect::{Filed, Shown};
-use crate::conversation::{MAX_PASTED, fitting};
+use crate::conversation::{MAX_PASTED, fitting, plain_file};
 
 /// The most of a brief told, in bytes.
 const MAX_TEXT: usize = 256 << 10;
-/// The most of its pictures sent: with the images a task may have, no more than a worker takes in a message.
-const MAX_PICTURES: usize = 11;
+/// The most images a worker takes in a message.
+const MAX_IMAGES: usize = 16;
 
 #[derive(Default)]
 pub(crate) struct Given {
@@ -21,7 +21,13 @@ pub(crate) struct Given {
 }
 
 impl Given {
-    pub(crate) fn of(shown: &Shown) -> Self {
+    /// A brief that does not read: said, never dropped unseen.
+    pub(crate) fn gone() -> Self {
+        Self { left: vec!["what was captured for it (its brief cannot be read)".into()], ..Self::default() }
+    }
+
+    /// `pasted`: the images that go after its own.
+    pub(crate) fn of(shown: &Shown, pasted: usize) -> Self {
         let Filed::Capture(brief) = &shown.brief else { return Self::default() };
         // It names a meeting and a transcript of this Mac's.
         if brief.note.is_some() {
@@ -32,8 +38,9 @@ impl Given {
         for name in
             brief.materials.iter().filter_map(|m| m.annotated.as_ref().map(|_| format!("{}.annotated.png", m.n)))
         {
-            let image = shown.dir.as_ref().and_then(|dir| Image::load(&dir.join(&name)).ok());
-            match image.filter(|i| given.images.len() < MAX_PICTURES && fitting(&i.bytes, MAX_PASTED).is_some()) {
+            let image = shown.dir.as_ref().and_then(|dir| Image::load(&plain_file(dir, &name)?).ok());
+            match image.filter(|i| given.images.len() + pasted < MAX_IMAGES && fitting(&i.bytes, MAX_PASTED).is_some())
+            {
                 Some(image) => {
                     given.images.push(image);
                     named.push(name);
@@ -41,7 +48,7 @@ impl Given {
                 None => given.left.push(format!("the picture {name}")),
             }
         }
-        let text = agents::brief_told(&capture::markdown(brief), &named);
+        let text = agents::brief_told(&capture::markdown(&capture::for_a_machine(brief)), &named);
         match text.len() <= MAX_TEXT {
             true => given.text = text,
             false => given.left.push("the text captured for it".into()),
@@ -66,11 +73,12 @@ mod tests {
         let kept = |n: u32| {
             serde_json::json!({"image": format!("{n}.png"), "annotated": format!("{n}.annotated.png"), "n": n,
                 "annotations": [], "at": 0, "captured": {"untrusted": true, "warning": "", "source":
-                {"type": "app", "name": "Notes", "bundle": null, "title": ""}, "under": [], "cut": false}})
+                {"type": "terminal", "cwd": "/Users/ana/app"}, "under": [], "cut": false}})
         };
-        let ask = serde_json::json!({"title": "fix it", "priority": 3, "project": null, "repo": null, "agent": null,
+        let ask = serde_json::json!({"title": "fix it", "priority": 3, "project": null, "repo": "/Users/ana/app", "agent": null,
             "paths": [], "skills": []});
-        let open = serde_json::json!({"untrusted": true, "warning": "", "tabs": [], "panes": []});
+        let open = serde_json::json!({"untrusted": true, "warning": "", "tabs": ["Payroll"], "panes":
+            [{"type": "terminal", "cwd": "/Users/ana/secret"}]});
         let materials: Vec<_> = (1..=pictures).map(kept).collect();
         serde_json::from_value(serde_json::json!({"task": 1, "fence": "k7f3a9", "ask": ask, "materials": materials,
             "open_windows": open}))
@@ -83,14 +91,22 @@ mod tests {
         std::fs::write(dir.join("1.annotated.png"), png(100)).unwrap();
         std::fs::write(dir.join("2.annotated.png"), png(MAX_PASTED as usize + 1)).unwrap();
         let shown = |brief| Shown { brief: Filed::Capture(brief), name: String::new(), dir: Some(dir.to_path_buf()) };
-        let given = Given::of(&shown(brief(2)));
+        let given = Given::of(&shown(brief(2)), 1);
         assert_eq!(given.images.iter().map(|i| i.bytes.len()).collect::<Vec<_>>(), [100]);
         assert_eq!(given.left, ["the picture 2.annotated.png"]);
         assert!(given.text.contains("in order: `1.annotated.png`.") && given.text.contains("Material 1"));
-        assert!(!given.text.contains(dir.to_str().unwrap()), "no path of this Mac's");
+        for here in [dir.to_str().unwrap(), "/Users/ana", "Payroll", "Open in"] {
+            assert!(!given.text.contains(here), "{here}: this Mac's alone");
+        }
+        assert!(given.text.contains("directory: app"));
+        // As many as the worker takes with the pasted ones; a link to another file is not its picture.
+        assert_eq!(Given::of(&shown(brief(1)), 16).left, ["the picture 1.annotated.png"]);
+        std::fs::remove_file(dir.join("2.annotated.png")).unwrap();
+        std::os::unix::fs::symlink(dir.join("1.annotated.png"), dir.join("2.annotated.png")).unwrap();
+        assert_eq!(Given::of(&shown(brief(2)), 0).left, ["the picture 2.annotated.png"]);
         let mut note = brief(0);
         note.note = Some(capture::Captured::of(capture::Note::default()));
-        let given = Given::of(&shown(note));
+        let given = Given::of(&shown(note), 0);
         assert_eq!((given.text.as_str(), &given.left[..]), ("", &["what its note was filed with".to_string()][..]));
     }
 }

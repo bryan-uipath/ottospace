@@ -37,6 +37,7 @@ use crate::look::rgb;
 use crate::markdown::{self, Align, Block, Callout, Span};
 use crate::scrollbar::Fade;
 use crate::text_runs::Runs;
+use crate::workers::briefs::Given;
 use crate::{Tooltip, Workspace};
 
 /// Whose markdown is drawn, for its links and pictures: a conversation's (inside its task's
@@ -733,8 +734,9 @@ impl Workspace {
     ) -> Result<Option<String>, String> {
         let Start::New(launch) = start else { return Err("a worker's session goes on only while it runs".into()) };
         let task_id = subject.task().ok_or("a worker runs tasks only")?;
-        let given = brief.and_then(|_| self.brief_of(task_id)).map(crate::workers::briefs::Given::of);
-        let given = given.unwrap_or_default();
+        // A moved task's agent has them told already. Still being written: they join its job then (`captures_kept`).
+        let brief = brief.filter(|_| self.model.work_of(task_id).is_none() && !self.workers.jobs.waits(task_id));
+        let given = brief.map(|_| self.given_of(task_id, launch.images.len())).unwrap_or_default();
         let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
@@ -750,7 +752,6 @@ impl Workspace {
                 let pages = skill_pages(launch.runner, &launch.skills, task.repo.as_deref());
                 let told = ottospace_core::workers::tell(launch.instructions.as_deref(), pages);
                 left = told.left;
-                left.extend(given.left);
                 ottospace_core::workers::Job {
                     // A moved task's work is there under its job's id.
                     id: match moved {
@@ -778,6 +779,7 @@ impl Workspace {
         };
         let job = ottospace_link::msg::JobId(record.id.clone());
         let unsent = record.stage == ottospace_core::workers::JobState::Unsent;
+        left.extend(given.left.into_iter().filter(|_| unsent));
         let (name, up) = (w.name.clone(), w.link == ottospace_core::workers::Link::Up);
         // As the brief names them: its own first.
         let images = [given.images, self.images_of(&launch.images)].concat();
@@ -816,6 +818,22 @@ impl Workspace {
         };
         self.drawer.native.insert(subject.clone(), native);
         Ok(None)
+    }
+
+    /// Task `id`'s captures for a machine, beside `pasted` images.
+    fn given_of(&mut self, id: TaskId, pasted: usize) -> Given {
+        self.brief_of(id).map_or_else(Given::gone, |shown| Given::of(shown, pasted))
+    }
+
+    /// Task `id`'s captures are written: a job of its that waited for them has them, and may start.
+    pub(crate) fn captures_kept(&mut self, id: TaskId) {
+        let pasted = self.model.tasks.get(id).map(|task| task.images.clone()).unwrap_or_default();
+        if self.workers.jobs.unsent(id) {
+            let given = self.given_of(id, pasted.len());
+            let images = [given.images, self.images_of(&pasted)].concat();
+            self.workers.jobs.captured(id, &given.text, &images, &given.left);
+        }
+        self.workers.jobs.wait(id, false);
     }
 
     /// True if the conversation is drawn natively: its agent runs so; or no terminal of it does
@@ -2702,7 +2720,7 @@ pub(crate) fn image_file(dir: &Path, image: &ottospace_core::tasks::Pasted) -> O
 }
 
 /// `name` in `dir`: a regular file in a folder, neither a symlink.
-fn plain_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn plain_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
     // The folder itself a folder, not a symlink to one elsewhere.
     if !std::fs::symlink_metadata(dir).ok()?.file_type().is_dir() {
         return None;

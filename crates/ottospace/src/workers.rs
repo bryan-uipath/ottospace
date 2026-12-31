@@ -35,8 +35,8 @@ use ottospace_worker_core::variables;
 use crate::{Workspace, config, now_ms};
 
 pub(crate) mod back;
-pub(crate) mod desktop;
 pub(crate) mod briefs;
+pub(crate) mod desktop;
 mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;

@@ -1132,11 +1132,27 @@ pub fn markdown_in(brief: &Brief, dir: Option<&str>) -> String {
         out.push('\n');
     }
     let open = &brief.open_windows.content;
-    out.push_str("## Open in Taloplex when the task was added\n\n");
-    let mut lines = vec![format!("tabs: {}", open.tabs.join(", "))];
-    lines.extend(open.panes.iter().map(|pane| format!("pane: {}", source_lines(pane).join("; "))));
-    out.push_str(&quoted(&fence, &lines));
+    if *open != Open::default() {
+        out.push_str("## Open in Taloplex when the task was added\n\n");
+        let mut lines = vec![format!("tabs: {}", open.tabs.join(", "))];
+        lines.extend(open.panes.iter().map(|pane| format!("pane: {}", source_lines(pane).join("; "))));
+        out.push_str(&quoted(&fence, &lines));
+    }
     out
+}
+
+/// `brief` for an agent on another machine: what the user captured, without what else was open here, its
+/// repository's path, or a terminal's folder but for its name.
+pub fn for_a_machine(brief: &Brief) -> Brief {
+    let mut brief = brief.clone();
+    brief.ask.repo = None;
+    brief.open_windows = Captured::of(Open::default());
+    for kept in &mut brief.materials {
+        if let Source::Terminal { cwd: Some(cwd), .. } = &mut kept.captured.content.source {
+            *cwd = cwd.trim_end_matches('/').rsplit('/').next().unwrap_or_default().into();
+        }
+    }
+    brief
 }
 
 #[cfg(test)]
