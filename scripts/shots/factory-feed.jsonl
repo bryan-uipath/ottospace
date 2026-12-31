@@ -1,0 +1,68 @@
+# A routine's findings ride into its factory's queue (`factories` flag), one goes to its agent and on, one comes back.
+{"env": {"OTTOSPACE_FEATURES": "factories", "FAKE_CTL": "{\"cmd\": \"factory_result\", \"done\": true, \"summary\": \"Four causes on main\", \"packets\": [{\"title\": \"The menu test reads the old name\", \"key\": \"the_menu_opens\", \"about\": \"tests/menu.rs:41 expects Setings; failed 3 of 3 since Monday\"}, {\"title\": \"Slow start with 40 tasks\", \"key\": \"starts_in_time\", \"about\": \"tests/start.rs:12: 4.1 s, limit 2 s\"}, {\"title\": \"A drag drops the wrong tab\", \"key\": \"a_tab_is_dragged\", \"about\": \"tests/tabs.rs:88: tab 2 moved, not 3\"}, {\"title\": \"The report opens blank\", \"key\": \"a_report_opens\", \"about\": \"tests/report.rs:30: no text after 10 s\"}]}", "FAKE_OTTOSPACE": "{REPO}/target/web/ottospace.app/Contents/MacOS/ottospace"}}
+{"tree": "repos/app", "files": 400}
+{"write": "home/factories/app.yml", "text": "version: 1\nname: app\nrepo: {ROOT}/repos/app\n\nlimits:\n  runs_at_once: 2\n  runs_per_day: 12\n  open_items: 30\n\nstations:\n  e2e:\n    routine: e2e-nightly\n    trust: internal\n    to: backlog\n\n  logs:\n    routine: logs-nightly\n    trust: internal\n    to: backlog\n\n  backlog:\n    queue: priority\n    release: ask\n    to: fix\n\n  fix:\n    agent: fixer\n    worktree: new\n    unasked: true\n    timeout: 90m\n    attempts: 2\n    to: review\n\n  review:\n    agent: reviewer\n    access: read\n    worktree: fix\n    on: { approve: land, changes: fix }\n    rounds: 2\n    model: claude/opus@high\n    prompt: |\n      Check each changed screen against the design system:\n      * spacing and type\n      * words and order\n      * empty, broken and selected states\n      * keys: Enter, Esc and the list's own\n\n      Open the nearest screen we have and compare. Name the file and line of each finding. Leave out what was there before this change.\n    output:\n      type: object\n      required: [findings]\n      properties:\n        findings: { type: array, items: { type: string } }\n        screens: { type: array, items: { type: string } }\n\n  land:\n    gate: ready-to-land\n    release: ask\n"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "close"}
+{"cmd": "open_file", "path": "{ROOT}/home/factories/app.yml"}
+{"until": "viewers.1.factory.stations", "is": 6}
+{"until": "viewers.1.factory.code", "is": true}
+{"until": "viewers.1.factory.power", "is": "Off"}
+{"cmd": "section", "section": "routines"}
+{"settle": 400}
+{"click": "bar:pin"}
+{"until": "state.sidebar_pinned", "is": true}
+{"settle": 800}
+{"click": "factory-power:1"}
+{"until": "state.confirm.factory", "is": true}
+{"settle": 300}
+{"shot": "ask"}
+{"cmd": "key", "keys": "cmd-enter", "as": "user"}
+{"until": "viewers.1.factory.power", "is": "On"}
+{"record": "start"}
+{"sleep_ms": 700}
+{"click": "routine-run:0"}
+{"until": "state.agents", "len": 1}
+{"sleep_ms": 1200}
+{"click": "top:back"}
+{"until": "viewers.1.factory.running", "is": 1}
+{"sleep_ms": 1500}
+{"write": "agent-record/ask-1", "text": ""}
+{"until": "viewers.1.factory.moving", "is": 1}
+{"shot": "riding"}
+{"until": "viewers.1.factory.held.2", "is": 4}
+{"sleep_ms": 900}
+{"click": "factory-station:1:backlog"}
+{"sleep_ms": 900}
+{"shot": "backlog"}
+{"write": "agent-record/say-2", "text": "{\"cmd\": \"factory_result\", \"done\": true, \"summary\": \"The test reads Settings now\", \"pr\": \"o/app#12\"}"}
+{"click": "factory-start:1:1"}
+{"sleep_ms": 600}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"until": "viewers.1.factory.held.3", "is": 1}
+{"sleep_ms": 1500}
+{"shot": "working"}
+{"write": "agent-record/ask-2", "text": ""}
+{"until": "viewers.1.factory.held.4", "is": 1}
+{"sleep_ms": 900}
+{"click": "factory-station:1:backlog"}
+{"sleep_ms": 500}
+{"click": "factory-start:1:2"}
+{"sleep_ms": 500}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"until": "viewers.1.factory.held.3", "is": 1}
+{"sleep_ms": 900}
+{"click": "factory-station:1:fix"}
+{"sleep_ms": 600}
+{"click": "factory-stop:1:2"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"until": "viewers.1.factory.moving", "is": 1}
+{"shot": "back"}
+{"until": "viewers.1.factory.held.2", "is": 3}
+{"sleep_ms": 900}
+{"record": "stop"}
+{"click": "factory-station:1:e2e"}
+{"settle": 600}
+{"shot": "found"}

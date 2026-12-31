@@ -60,7 +60,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
 - `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
 - `OTTOSPACE_BUN` (a program, by its full path) stands for the app's `bun`, which runs `config.ts`. A test run that
-  names none runs the app's own (a bare cargo build has none), never the user's.
+  names none runs the app's own (a bare cargo build has none), never the user's, and has none of Taloplex's own commands and
+  sections, so no Skills: name the app's, with an `OTTOSPACE_HOME` (`launch_skills` in `e2e.rs`), for it.
 - `OTTOSPACE_PRS_WATCH`: a test run asks its stand-in `gh` where the pull requests on show are now, every second (`gh api graphql`,
   `prs_watch.rs`); without it, never.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run

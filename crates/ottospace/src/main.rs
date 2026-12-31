@@ -202,7 +202,6 @@ mod sessions;
 mod shell_setup;
 mod side_rail;
 mod signal_pipe;
-mod skills;
 mod slide;
 mod slot_icon;
 mod slot_panes;
@@ -895,7 +894,7 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 12] = [
+const SECTIONS: [(Section, &str, &str); 11] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
@@ -903,7 +902,6 @@ const SECTIONS: [(Section, &str, &str); 12] = [
     (Section::Routines, "icons/routines.svg", "Routines"),
     (Section::Factories, "icons/factories.svg", "Factories"),
     (Section::Apps, "icons/apps.svg", "Apps"),
-    (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
     (Section::Changes, "icons/changes.svg", "Changes"),
     (Section::History, "icons/history.svg", "History"),
@@ -962,8 +960,6 @@ enum Mark {
     Factory(usize),
     /// A row of the Apps section, by its place in the list.
     Applet(usize),
-    /// A row of the Skills section, by its place in the list.
-    Skill(usize),
     /// A line of a section `config.ts` gave, by its place in the list.
     Own(usize),
     /// A row of the History section, by its place in the list.
@@ -1641,8 +1637,6 @@ struct Workspace {
     floors: factory_floor::Floors,
     /// Reads `<home>/apps` while the Apps section is open, and answers apps' pages.
     applets: applets::Reader,
-    /// Reads the skills folders while the Skills section is open.
-    skills: skills::Reader,
     /// Remote workers' listener and links (`workers` flag).
     workers: workers::Link,
     /// Lists the listed repositories' sessions while the History section is open.
@@ -2335,7 +2329,6 @@ impl Workspace {
                         this.tick_routines(window, cx);
                         this.tick_factories(window, cx);
                         this.tick_applets(window, cx);
-                        this.tick_skills(window, cx);
                         this.tick_own_section(window, cx);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
@@ -2652,7 +2645,6 @@ impl Workspace {
             routines: routines::Reader::new(),
             factories: factories::Reader::new(),
             applets: applets::Reader::new(),
-            skills: skills::Reader::new(),
             workers: workers::Link::default(),
             history: history::Reader::new(),
             changes: changes::Reader::new(),
@@ -5316,13 +5308,13 @@ impl Workspace {
                     let _ = reply.send(serde_json::json!({ "ok": true, "task": id, "prs": own }).to_string());
                     continue;
                 }
-                Request::FactoryResult { done, summary, pr, output } => {
+                Request::FactoryResult { done, summary, pr, output, packets } => {
                     let Caller::Task(id) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("factory_result requires a live task pass"));
                         continue;
                     };
-                    let said = self.factory_result(id, (done, summary, pr, output), window, cx);
-                    let _ = reply.send(said.map_or_else(|why| control::error(&why), |()| r#"{"ok":true}"#.into()));
+                    let said = self.factory_result(id, (done, summary, pr, output, packets), window, cx);
+                    let _ = reply.send(said.map_or_else(|why| control::error(&why), |said| said.to_string()));
                     continue;
                 }
                 Request::AgentMemory { note, key, scope } => {
@@ -6933,9 +6925,6 @@ impl Workspace {
             // The Apps section (`applets`): `on` with the flag, whether each row is `broken`, and the
             // panes whose app said it drew (`ready`). Never a name.
             "apps_bar": self.apps_bar(),
-            // The Skills section (`skills`): `on` while there is a home, `workspace` while the
-            // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
-            "skills_bar": self.skills_bar(),
             "machines": self.machines_state(),
             // The History section (`history`): `on` while sessions are read, and each row's runner,
             // `last_activity`, `titled` and rect. Never a title, model or path.
@@ -10003,7 +9992,6 @@ impl Workspace {
             Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Factories => self.render_factories_section(cx).into_any_element(),
             Section::Apps => self.render_applets_section(cx).into_any_element(),
-            Section::Skills => self.render_skills_section(cx).into_any_element(),
             Section::History => self.render_history_section(cx).into_any_element(),
             Section::Agents => self.render_agents_section(cx).into_any_element(),
             Section::Changes => self.render_changes_section(cx).into_any_element(),
@@ -13949,7 +13937,6 @@ impl Render for Workspace {
                     | Mark::Factory(_)
                     | Mark::Applet(_)
                     | Mark::Change(_)
-                    | Mark::Skill(_)
                     | Mark::Own(_)
                     | Mark::Project(_)
                     | Mark::Past(_)

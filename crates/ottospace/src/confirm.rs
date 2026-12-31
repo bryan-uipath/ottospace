@@ -237,7 +237,8 @@ impl Workspace {
             let factory = self.model.factories.listed.iter().find(|factory| factory.file == *file);
             let unasked = |station: &&Station| station.agent().is_some_and(|agent| agent.unasked);
             let unasked = factory.into_iter().flat_map(|factory| factory.stations.iter().filter(unasked));
-            let unasked: Vec<&str> = unasked.map(|station| station.id.as_str()).collect();
+            let mut unasked: Vec<&str> = unasked.map(|station| station.id.as_str()).collect();
+            unasked.extend(factory.into_iter().flat_map(|factory| self.model.factory_routines_unasked(factory)));
             let changed = factory.and_then(|factory| self.model.factory_changed(factory));
             let warn = |said: String| div().text_color(rgb(theme::WARNING)).child(said);
             let body = muted()
@@ -251,7 +252,7 @@ impl Workspace {
                     (!unasked.is_empty()).then(|| warn(format!("Without permission prompts: {}", unasked.join(", ")))),
                 );
             let name = factory.map_or("this factory", |factory| &factory.name);
-            let says = "You send its agents each packet from a queue. If its file or an agent changes, it is off until you turn it on again.";
+            let says = "What its routines find waits in its queue. You send its agents each packet. If its file or an agent changes, it is off until you turn it on again.";
             (format!("Turn on {name}?"), says, Some(body))
         } else if !confirm.review.is_empty() {
             // "Submit review to PR #7?": each comment's place and first line, those of several pull requests

@@ -110,17 +110,7 @@ impl Model {
 
     /// The work of `factory` as it is now: which of its routines run, and what waits in its queues.
     pub fn factory_work(&self, factory: &crate::factories::Factory) -> crate::factory_work::Work {
-        // A repository's own routine is named under its path, e.g. `/code/app/ci`: a factory says `ci`.
-        let repo =
-            factory.repo.as_ref().map(|repo| std::path::Path::new(repo).components().collect::<std::path::PathBuf>());
-        let runs = |name: &str| {
-            let own = repo.as_ref().map(|repo| format!("{}/{name}", repo.display()));
-            // As its row in Routines says it: not in review, asleep or put away.
-            let running = |task: &crate::tasks::Task| {
-                task.shown() == crate::tasks::State::Running && task.group() == Some(crate::tasks::Group::Running)
-            };
-            [Some(name.to_string()), own].iter().flatten().any(|name| self.routine_last(name).is_some_and(running))
-        };
+        let runs = |station: &crate::factories::Station| self.station_runs(factory, station);
         let at_work = |packet| self.packet_at_work(factory, packet);
         crate::factory_work::Work::now(factory, self.factory_log(factory), runs, at_work)
     }
@@ -2059,7 +2049,7 @@ mod tests {
         let station = Station { id: "ci".into(), kind, to: Vec::new(), prompt: None, output: Vec::new(), lines: None };
         let factory =
             |repo: &str| Factory { repo: Some(repo.into()), stations: vec![station.clone()], ..Factory::default() };
-        let lit = |m: &Model, repo| m.factory_work(&factory(repo)).held(0).running.is_some();
+        let lit = |m: &Model, repo| m.factory_work(&factory(repo)).held(0).running;
         assert!(!lit(&m, web));
         m.update(Action::RoutineRun { name: "/code/web/ci".into() });
         let task = m.routine_last("/code/web/ci").map(|task| task.id).unwrap();

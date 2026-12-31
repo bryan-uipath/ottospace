@@ -40,7 +40,6 @@ use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
 use crate::routines::{Armed, Broken, MAX_ROUTINES, Notes, Report, Routine, Trigger};
 use crate::row_menu::MenuOf;
 use crate::sessions::{Hidden, InPane, Link, PaneAgent, Seen, WaitsFor};
-use crate::skills::{Group, Scope, Skill};
 use crate::sneak_apps;
 use crate::todo::Change;
 use crate::transcript::{Event as Said, Outcome, Text, View};
@@ -1015,7 +1014,8 @@ impl Gen<'_> {
         let hosts = ["a.example.com", "b.example.com"].into_iter().filter(|_| self.rng.coin());
         let hosts: Vec<_> = hosts.collect();
         let access = [Access::Read, Access::Write][self.rng.below(2)];
-        hosts.into_iter().map(|host| Line { host: host.into(), access }).collect()
+        let login = self.rng.coin().then_some(crate::applets::grants::Login::Gh);
+        hosts.into_iter().map(|host| Line { host: host.into(), login, access }).collect()
     }
 
     /// A plain name from `pool`, else hostile text.
@@ -1319,6 +1319,7 @@ impl Gen<'_> {
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
             packet: None,
+            feeds: None,
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
@@ -3717,7 +3718,13 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(32) {
+        Action::SideRail(match g.rng.below(33) {
+            32 => {
+                let base = g.rng.coin().then(|| "b".repeat(40));
+                let head = g.rng.pick(&["a", "c", "not one"]).repeat(40);
+                let look = if g.rng.one_in(4) { Err("gone".into()) } else { Ok((head, base)) };
+                Act::Looked { task: g.m.code_away().unwrap_or_else(|| g.task()), look }
+            }
             30 | 31 => {
                 let panes: Vec<PaneId> = g.m.panes.iter().map(|pane| pane.id).collect();
                 Act::Move { pane: (!g.rng.one_in(3)).then(|| g.one_of(&panes, |_| 99)) }
@@ -4233,21 +4240,6 @@ const MAKERS: &[Make] = &[
         let dir = g.rng.coin().then(|| "/routines".to_string());
         Action::SetRoutines { dir, listed, broken: (0..g.rng.below(3)).map(|_| broken(g)).collect() }
     },
-    |g| {
-        // A few made-up skills, a file sometimes twice, some linked or broken.
-        let skill = |g: &mut Gen| Skill {
-            name: g.text(),
-            description: g.text(),
-            runner: [Group::Agents, Group::Claude, Group::Codex, Group::Plugins][g.rng.below(4)],
-            scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global },
-            at: format!("/listed/{}", g.rng.below(6)),
-            file: format!("/skills/{}/SKILL.md", g.rng.below(6)),
-            source: g.rng.coin().then(|| "/elsewhere".to_string()),
-            why: g.rng.coin().then(|| g.text()),
-        };
-        let listed = (0..g.rng.below(5)).map(|_| skill(g)).collect();
-        Action::SetSkills { on: g.rng.coin(), dir: g.rng.coin().then(|| "/r".to_string()), listed }
-    },
     // A few found sessions, some listed already, or sessions not read at all.
     |g| Action::SetHistory { on: g.rng.coin(), listed: (0..g.rng.below(5)).map(|_| g.found()).collect() },
     |g| {
@@ -4350,7 +4342,6 @@ const MAKERS: &[Make] = &[
         let groups = [ListGroup::Apps(repo.clone()), ListGroup::Factories(repo), ListGroup::BuiltIn, ListGroup::Saved];
         Action::GroupFold { group: g.rng.pick(&groups).clone() }
     },
-    |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(6)] },
     |g| Action::TodoTick { line: g.rng.below(8) as usize },
     |g| Action::TodoFold { head: g.rng.pick(&["Sync", "Backlog"]).into() },
@@ -6042,11 +6033,6 @@ fn check(m: &Model) -> Result<(), String> {
     let armed: Vec<String> = m.routines.arms.iter().map(|a| a.name.to_lowercase()).collect();
     ensure!(unique(&armed) && armed.len() <= MAX_ROUTINES, "routines armed as {armed:?}");
 
-    // Skills is open, or has the rail's keyboard, only while there is a home; a row each skill.
-    let skills_shown =
-        m.sidebar() == Some(Section::Skills) || m.rail_focus == Some(zones::RailFocus::Left(Section::Skills));
-    ensure!(!skills_shown || m.skills.on, "the Skills section with no home");
-    ensure!(m.skills.rows().len() == m.skills.listed.len(), "skill rows");
     // A section of `config.ts` is open, or has the rail's keyboard, only while it is registered.
     let own = |section| matches!(section, Section::Own(_));
     let on_rail =
@@ -6059,9 +6045,6 @@ fn check(m: &Model) -> Result<(), String> {
         !matches!(m.rail_focus, Some(zones::RailFocus::Left(Section::Own(_)))) || on_rail,
         "the keys on a section that is gone"
     );
-    let order: Vec<_> = m.skills.listed.iter().map(|s| (s.scope, s.runner)).collect();
-    ensure!(order.is_sorted(), "skills out of order: {order:?}");
-
     // Machines is open, or has the rail's keyboard, only with the `workers` flag.
     let machines_shown =
         m.sidebar() == Some(Section::Machines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Machines));
@@ -11254,14 +11237,14 @@ impl Run {
                     },
                     "{origin:?}'s {action:?} runs {title:?} of config.ts"
                 ),
-                // The rows of the section that is open alone, of the text turned on or Taloplex's own.
+                // The rows of the section that is open, of the text turned on or Taloplex's own; closed, one of
+                // Taloplex's own that was never read.
                 Effect::ConfigTsRows { hash, title, .. } => {
-                    let Some(Section::Own(id)) = m.sidebar() else {
-                        return Err(format!("{action:?} reads no section"));
-                    };
-                    let shown = m
-                        .own_section(id)
-                        .is_some_and(|own| own.section.title == *title && own.built_in == hash.is_none());
+                    let shown = m.own_sections().into_iter().any(|own| {
+                        let open = m.sidebar() == Some(Section::Own(own.id));
+                        let first = own.built_in && !m.own_read(own.id).1;
+                        own.section.title == *title && own.built_in == hash.is_none() && (open || first)
+                    });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
                 }
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
@@ -12518,7 +12501,12 @@ fn code(sent: &Envelope) -> String {
         if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Seen { .. })
             || matches!(
                 act,
-                Act::Review(_) | Act::Read { .. } | Act::Local { .. } | Act::Commits { .. } | Act::Linked { .. }
+                Act::Review(_)
+                    | Act::Read { .. }
+                    | Act::Local { .. }
+                    | Act::Commits { .. }
+                    | Act::Looked { .. }
+                    | Act::Linked { .. }
             )
         {
             let act = serde_json::to_string(act).unwrap_or_default();
@@ -12621,6 +12609,7 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Stop" && text.get(end + 1) == Some(&'{') => out += "crate::model::tour::Stop",
             _ if token == "Wrap" && text.get(end + 1) == Some(&'{') => out += "crate::wraps::Wrap",
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
+            _ if token == "Gh" => out += "crate::applets::grants::Login::Gh",
             // What an app asks to do, in `AppletUse` and `SetApplets`.
             _ if matches!(token.as_str(), "Use" | "Line") && out.contains("Action::") && out.contains("Applet") => {
                 out += &format!("crate::applets::grants::{token}")

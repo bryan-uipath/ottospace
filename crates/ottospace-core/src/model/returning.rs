@@ -69,7 +69,7 @@ impl Model {
             return Err("its agent is stopping: try again once it has".into());
         }
         // A worker moves one at a time, either way.
-        if self.returning.iter().any(|r| r.worker == w.id) || self.sending.iter().any(|m| m.worker == w.id) {
+        if self.worker_moves(w.id) {
             return Err(format!("another task is moving from or to {}: try again once it has", w.name));
         }
         let repo = self.task_repo(task).ok_or("its repository is not listed in Repos here")?.path.clone();
@@ -266,7 +266,7 @@ impl JobState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::chat::tests::{events, texts, typed};
     use crate::model::sending::tests::{ATLAS, job, live, rows};
@@ -274,7 +274,7 @@ mod tests {
     use crate::transcript::{Event, Outcome};
 
     /// A task whose agent runs on `atlas`, its turn over.
-    fn there() -> (Model, Subject, TaskId) {
+    pub(crate) fn there() -> (Model, Subject, TaskId) {
         let (mut m, two, id) = live();
         m.repo_dirs.worktrees = Some("/trees".into());
         m.tasks.set_machine(id, Some(ATLAS));

@@ -59,10 +59,6 @@ pub enum ListRow {
     RoutineGroup(Option<String>),
     /// A routine's run under its row in the Routines section, by its task: ↵ opens it.
     RoutineRun(crate::tasks::TaskId),
-    /// A skill of the Skills section, by its folder as listed (`Skill::at`).
-    Skill(String),
-    /// A scope's heading in the Skills section: ↵ folds it.
-    SkillGroup(crate::skills::Scope),
     /// An app of the Apps section, by its id: ↵ opens it.
     Applet(String),
     /// A factory of the Factories section, by its file: ↵ opens it.

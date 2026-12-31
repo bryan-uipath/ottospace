@@ -302,6 +302,9 @@ pub struct Viewer {
     /// state: its branch's name.
     #[serde(skip)]
     pub base: Option<crate::review::Base>,
+    /// A diff of a machine's worktree as last looked at (`model::looks`): its commit is another at each look.
+    #[serde(skip)]
+    pub(crate) there: bool,
     /// A diff its review list opened: the file's record there (`review::File::seen`), whose change it
     /// shows. `again`: asked to be read again for another, not read yet.
     #[serde(skip)]
