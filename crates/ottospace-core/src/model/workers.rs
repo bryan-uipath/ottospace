@@ -1770,7 +1770,7 @@ pub(super) mod tests {
             worktrees: vec![],
         };
         m.update(Action::SetRepos { repos: vec![repo("app"), repo("secret")] }.sent_by(Origin::System));
-        assert!(m.repo_listed("secret") && !m.repo_listed("absent"));
+        assert!(m.repo_of("secret").is_some() && m.repo_of("absent").is_none());
         let atlas = Some("atlas");
         assert_eq!(m.line_there("fix it >app @claude p1", atlas), Ok(()));
         assert_eq!(m.line_there("fix it >secret", None), Ok(()), "filed with no word of it");
