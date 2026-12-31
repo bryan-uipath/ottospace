@@ -392,6 +392,10 @@ A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust
 4. Once paired the worker starts, and starts at each login (the window's box). Add folder… grants a
    folder the Mac's tasks may work in.
 
+To move a PC to the latest build later: `powershell -ExecutionPolicy Bypass -File scripts\update-worker.ps1` (the file alone is enough, without the
+repository). It checks the download, replaces the worker wherever it ran from, keeps its pairing, folders and start at login, and puts the
+last one back if the new one does not start. With jobs running it changes nothing, unless `-Force`; `-From <folder>` installs a build of your own.
+
 A branch's build: `gh workflow run windows.yml --ref <branch>`, then its run's
 `ottospace-worker-windows` artifact. The worker alone, built on a Mac or Linux (what the app carries for Connect…): `scripts/worker-windows`.
 
