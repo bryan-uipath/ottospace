@@ -17161,7 +17161,7 @@ impl Model {
         if let Some(task) = self.tasks.get_mut(id) {
             task.feeds = feeds;
         }
-        self.routines.filed.insert(id, told);
+        self.routines.filed.insert(id, crate::routines::Filed { own: routine.instructions(by), body: told });
     }
 
     /// An unstarted run started again: its agent and level as its routine says now (its file may
@@ -17169,10 +17169,10 @@ impl Model {
     fn routine_refile(&mut self, id: TaskId, routine: &crate::routines::Routine) {
         let Some(task) = self.tasks.get(id) else { return };
         let (paths, resolved, skills) = (task.paths.clone(), task.resolved.clone(), task.skills.clone());
-        let filed = self.routines.filed.get(&id).filter(|filed| task.body.as_ref() == Some(filed));
+        let filed = self.routines.filed.get(&id).filter(|filed| task.body.as_ref() == Some(&filed.body));
         let by = crate::routines::FILED_BY
             .into_iter()
-            .find(|by| filed.is_some_and(|filed| filed.starts_with(&routine.instructions(by))));
+            .find(|by| filed.is_some_and(|filed| filed.own == routine.instructions(by)));
         if let Some(by) = by {
             self.routine_tell(id, routine, by);
         }
@@ -17232,10 +17232,10 @@ impl Model {
         let Some(name) = task.routine.as_deref() else { return false };
         let Some(routine) = self.routines.listed.iter().find(|r| r.name == name) else { return false };
         // Its file's words, then perhaps where its findings go: a factory may be turned on or off since.
-        let own = crate::routines::FILED_BY.iter().any(|by| filed.starts_with(&routine.instructions(by)));
+        let own = crate::routines::FILED_BY.iter().any(|by| filed.own == routine.instructions(by));
         let armed = self.routines.armed(routine) == crate::routines::Armed::On;
         let as_filed = task.title == routine.title()
-            && (own && task.body.as_ref() == Some(filed))
+            && (own && task.body.as_ref() == Some(&filed.body))
             && (task.agent.clone(), task.effort.clone()) == self.routine_who(routine)
             && task.folder.is_some()
             && task.folder == self.routines.run_dir(routine)
