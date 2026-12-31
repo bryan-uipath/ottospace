@@ -118,8 +118,12 @@ export type Row = {
   tone?: "dim" | "error";
   /** The file a click or ↵ opens in the viewer, by its full path. */
   open?: string;
-  /** Makes it a heading over these: it folds. One in a heading is a name over its rows; no deeper. */
+  /** The `Runner.name` of each agent it is of: their icons, at the row's end. One Taloplex does not know is left out. None on a top heading. */
+  runners?: string[];
+  /** Makes it a heading over these: a click or ↵ folds it. Three deep at most. In another heading, its `detail`, if any, is said in place of its count. */
   rows?: Row[];
+  /** With `rows`: closed until it is opened. */
+  folded?: boolean;
 };
 
 /** The page's global `taloplex`, in an app. */

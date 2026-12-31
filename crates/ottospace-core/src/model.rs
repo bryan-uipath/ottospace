@@ -13000,9 +13000,10 @@ impl Model {
             }
             Action::GroupFold { group } => {
                 let selected = self.list_row();
-                match self.groups_folded.iter().position(|folded| *folded == group) {
-                    Some(at) => drop(self.groups_folded.remove(at)),
-                    None => self.groups_folded.push(group.clone()),
+                match (&group, self.groups_folded.iter().position(|folded| *folded == group)) {
+                    (ListGroup::Own(id, key), _) => self.own_fold(*id, key),
+                    (_, Some(at)) => drop(self.groups_folded.remove(at)),
+                    (_, None) => self.groups_folded.push(group.clone()),
                 }
                 // On its row still, else on the heading that folded it.
                 if selected.is_some() {

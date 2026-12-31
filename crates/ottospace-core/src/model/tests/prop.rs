@@ -3996,7 +3996,10 @@ const MAKERS: &[Make] = &[
             15 => {
                 let row =
                     |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
-                let under = vec![row(g, None), row(g, None)];
+                let deep = vec![row(g, None)];
+                let mut within = row(g, Some(deep));
+                within.folded = g.rng.coin();
+                let under = vec![within, row(g, None)];
                 let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };
                 Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, said }
             }

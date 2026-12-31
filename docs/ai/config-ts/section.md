@@ -30,7 +30,9 @@ type Row = {
   icon?: "link";             // a closed set, as `section`'s own
   tone?: "dim" | "error";
   open?: string;             // a file, by full path: a click or ↵ opens it in the viewer
-  rows?: Row[];              // a heading over these: the first level folds, the second is a small heading; no third
+  runners?: string[];        // the agents it is of, by `Runner.name`: their icons
+  rows?: Row[];              // a heading over these, which folds; three deep
+  folded?: boolean;          // with `rows`: starts closed
 };
 
 open.file(path): Promise<void>;   // the same viewer, from a command
