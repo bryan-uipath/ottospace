@@ -47,6 +47,32 @@ Bryan, 2026-12-29: "a set of permissions for apps too (network, agent, etc)".
 | `sources`, `run` | `taloplex.source`, ▶ | by command |
 | `windows` | `taloplex.windows` | by app, read only |
 
+**One mechanism for every kind** (Bryan, 2026-12-30: "a general permission mechanism … is it ok that it: fetches, uses gh,
+can read app windows or web panes, can read tasks, etc"). Proposed. Built today for `network` alone (#1888), its login in #1889:
+the list in `app.json`, the card, the answers in `apps.json`, Take back. A kind adds a line to those, never a card or a file
+of its own.
+
+| Kind | Asked for each | Levels | What it gives away |
+|---|---|---|---|
+| `network` | host | `read`, `write`; with your `gh` or without | sends out what the app has |
+| `links` | site | open | an address can carry data out |
+| `windows` | app, by bundle id | `list` (titles), `read` (what is in them) | what is on your screen |
+| `web` | site | `read`: that site's web panes, as you see them | pages you are signed in to |
+| `tasks` | none | `read` (titles, states, repositories), `propose` | what you work on |
+| `reviews` | none | open | nothing: it makes a worktree |
+| `ai` | none | ask | sends the prompt to the model |
+| `sources`, `run` | command | run | whatever the command can reach |
+
+- **Each kind says two things of itself: whether it reads what is yours, and whether it can send it out.** A card warns when
+  the app would then have both, whichever comes second: "PR Dashboard could send what it reads in Zoom to api.github.com".
+- **A higher level is a new question.** `list` allowed is not `read`, nor `read` `write`.
+- **No "allow all"**, and no `*` for a host, a site or an app.
+- **One place shows every answer**: the app's row, its ⋯, and a page in Settings with all apps, each line to take back.
+- **Each use is in the log** as its kind and target, never what was read.
+- **Not offered to an app**: a terminal's text, a conversation's, another app's data, and clicking or typing in a window or page.
+  Each needs its own decision.
+- **For apps alone.** `config.ts` runs as you once turned on ([taloplex-api.md](../taloplex-api.md), "Trust stays apart").
+
 - **Asked at first use**, by the call that needs it, for that line alone: Allow, or Don't allow. The call waits;
   refused, it fails with `not_approved` and does not ask again until you change it. Only you answer, never a client.
 - **Kept in `~/.ottospace/apps.json`**, outside the app's folder: neither its page nor its builder can grant anything.
