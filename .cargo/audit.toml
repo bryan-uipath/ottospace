@@ -1,7 +1,9 @@
 # cargo audit (.github/workflows/deps.yml): advisories ignored, each dated, as deny.toml's.
 [advisories]
 ignore = [
-    # 2026-12-28: zbus 5.19.0, via gpui, on Linux only: the Mac app has none. 5.19.1 fixes it, past the
-    # cooldown on 2027-01-04: then `cargo update -p zbus`, and drop this.
+    # 2026-12-30: zbus 5.19.0 and zvariant 5.15.1, via gpui, on Linux only: the Mac app has neither. 5.19.2 and
+    # 5.15.2 fix them, past the cooldown on 2027-01-05: then `cargo update -p zbus -p zvariant`, and drop these.
     "RUSTSEC-2026-0724",
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
 ]
