@@ -1819,23 +1819,16 @@ impl Transcript {
     /// `image` is the picture of the look at `pane` served at `at`, or of what a read or an act left there: on its row, the oldest past
     /// `MAX_LOOKS` let go. False: not kept (no such look here, its row dropped, or itself the oldest).
     pub(crate) fn pictured(&mut self, pane: crate::model::PaneId, at: u64, image: Pasted) -> bool {
-        use crate::agent_mode::AppUse::{Look, Press, Read, Set};
         let rev = self.revision + 1;
         let mut looks = Vec::new();
         let mut found = false;
         for item in &mut self.items {
-            let Entry::Notice(Notice::AppUsed {
-                what: Look | Read | Press | Set,
-                pane: of,
-                refused: None,
-                at: when,
-                picture,
-                ..
-            }) = &mut item.entry
+            let Entry::Notice(Notice::AppUsed { what, pane: of, refused: None, at: when, picture, .. }) =
+                &mut item.entry
             else {
                 continue;
             };
-            if !found && (*of, *when) == (pane, at) && picture.is_none() {
+            if !found && what.pictured() && (*of, *when) == (pane, at) && picture.is_none() {
                 (*picture, item.rev, found) = (Some(image.clone()), rev, true);
             }
             if picture.is_some() {

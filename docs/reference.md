@@ -493,7 +493,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    `input_image`s): Taloplex keeps a copy, the file is only read. Each is kept privately in
    `~/.ottospace/images` while a message or the box holds it (from the new-task box: until its
    task is done), then removed; copies from session files go at the next start too. A picture an agent took of a pane (`app_look`),
-   and what its read, press or fill left in an app (for you alone; none with `capture.keep_images` off),
+   and what its read, press or fill left in an app, or its read, click or typing in a web page (for you alone; none with `capture.keep_images` off),
    shows small under its row, and is kept there the same way: the newest 20 of a conversation, also after
    the pane is Off. Stop sits in the header, in
    Done's place: it, or Esc, ends the turn and the session goes on. No turn, no Stop. Once the agent
