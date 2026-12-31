@@ -11,7 +11,8 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
-use ottospace_core::agent_mode::AppUse;
+use ottospace_core::agent_mode::{self, AppUse, ReadOf};
+use ottospace_core::audit::Behind;
 use ottospace_core::ax::{Frame, Node, Pick, Tree};
 use ottospace_core::block::{self, Listed};
 use ottospace_core::model::STALE_PASS;
@@ -20,7 +21,7 @@ use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Effect, Origin};
 use ottospace_mac::{ax_press, display};
 
-use crate::agent_mode::{answered, picked};
+use crate::agent_mode::{answered, picked, show_use};
 use crate::pass::Pass;
 use crate::{Workspace, control};
 
@@ -81,13 +82,21 @@ fn seen_in(listed: &[(u32, Frame)], id: u32) -> Option<desktop::Seen> {
 }
 
 /// As `seen_in`, on the screen now; none while it is locked. `displays`: their usable areas. `acting`: the Dock, a
-/// menu and a notification are over it too. `main`: a window that covers nothing.
-fn seen_on_screen(id: u32, main: Option<u32>, displays: &[Frame], acting: bool) -> Option<desktop::Seen> {
+/// menu and a notification are over it too. `main`: a window that covers nothing. `clear`: ottospace's own
+/// see-through panel, no cover for what is only seen or drawn; an act never lands under it, words may be there.
+fn seen_on_screen(
+    id: u32,
+    (main, clear): (Option<u32>, Option<Frame>),
+    displays: &[Frame],
+    acting: bool,
+) -> Option<desktop::Seen> {
     if ottospace_mac::auth::system_in_front() {
         return None;
     }
     let own = std::process::id() as i32;
-    let over = |w: &Listed| if acting { block::hides(w, own, displays) } else { block::solid(w, displays) };
+    let strip = |w: &Listed| w.pid == own && w.layer > 0 && clear == Some(w.frame);
+    let over =
+        |w: &Listed| !strip(w) && if acting { block::hides(w, own, displays) } else { block::solid(w, displays) };
     let windows = ottospace_mac::on_screen::windows().into_iter().filter(|w| Some(w.id) != main);
     let over: Vec<_> = windows.filter(|w| w.id == id || over(w)).map(|w| (w.id, w.frame)).collect();
     seen_in(&over, id)
@@ -311,14 +320,35 @@ impl Workspace {
 
     /// Where window `id` is now and what is over it, front to back; in a test run by its made-up windows, but
     /// the canary's in an app-window run. None: not on screen, or the screen is locked. `acting`: as
-    /// `seen_on_screen`'s. `past`: a read's, whose main window covers nothing under the Curtain or filling its display.
+    /// `seen_on_screen`'s. `past`: a read's or act's, whose main window covers nothing under the Curtain or filling its display.
     pub(crate) fn seen(&self, id: u32, acting: bool, past: Option<&Window>) -> Option<desktop::Seen> {
         if movable(self.host_only).is_some() {
-            let main = past.filter(|_| self.model.looks_behind()).and_then(crate::comment::own_window);
-            return seen_on_screen(id, main, &self.usable_displays(), acting);
+            let main = past.and_then(|window| self.past(window));
+            let clear = if acting { None } else { self.side_rail_clear() };
+            return seen_on_screen(id, (main, clear), &self.usable_displays(), acting);
         }
         let listed: Vec<_> = self.model.desktop().windows().iter().map(|w| (w.id, w.frame)).collect();
         seen_in(&listed, id)
+    }
+
+    /// Taloplex's main window, while a read or act looks past it.
+    fn past(&self, window: &Window) -> Option<u32> {
+        self.model.looks_behind().then(|| crate::comment::own_window(window)).flatten()
+    }
+
+    /// What hides window `id` from the user (its control at `on`, for an act): the Curtain, or Taloplex filling the
+    /// display it is on. Not one over Taloplex, or on another display.
+    pub(crate) fn window_behind(&self, id: u32, on: Option<Frame>, window: &Window) -> Option<Behind> {
+        let displays = self.model.display_areas();
+        let frames: Vec<Frame> = displays.iter().map(|(frame, _)| *frame).collect();
+        let shows = |past| {
+            self.seen(id, on.is_some(), past).is_some_and(|seen| match on {
+                Some(at) => desktop::act_shows(&seen, at, &displays),
+                None => desktop::in_view(&seen, &frames),
+            })
+        };
+        let behind = self.model.hidden_behind()?;
+        (behind == Behind::Curtain || shows(Some(window)) && !shows(None)).then_some(behind)
     }
 
     fn usable_displays(&self) -> Vec<Frame> {
@@ -385,20 +415,25 @@ impl Workspace {
                 let at = this.window_used(task, (id, AppUse::Read), step, window, cx);
                 // Kept before its picture is there: a quit in between loses no step.
                 let served = answer.is_ok().then_some(at);
+                let behind = this.window_behind(id, None, window);
                 if served.is_some() {
-                    this.audit(task, (id, AppUse::Read, at), name.clone(), None, None, cx);
+                    this.audit(task, (id, AppUse::Read, at, behind), name.clone(), None, None, cx);
                 }
                 let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
-                served
+                served.map(|at| (at, behind))
             });
-            let Ok(Some(at)) = ended else { return };
+            let Ok(Some((at, behind))) = ended else { return };
             let picture = picture.await;
-            let _ = this.update(cx, |this, cx| {
+            let shown = this.update(cx, |this, cx| {
                 // The user may have set its app to Off meanwhile.
                 let stays = app.is_some_and(|app| this.model.window_picture_stays(&app));
                 let picture = if stays { picture } else { Err("its app was set to Off".into()) };
-                this.audit(task, (id, AppUse::Read, at), name, None, Some(picture), cx);
+                this.audit(task, (id, AppUse::Read, at, behind), name, None, Some(picture.clone()), cx);
+                picture.ok()
             });
+            if let Ok(Some(png)) = shown {
+                show_use(&this, cx, (task, agent_mode::NO_PANE, at), ReadOf::Window(id), png).await;
+            }
         })
         .detach();
     }
@@ -412,16 +447,18 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> u64 {
-        let at = self.looks.window_at();
+        let at = self.looks.used_at();
+        let told = if let UseStep::Acted { asked, .. } = &step { *asked } else { at };
         // A refusal is in the user's audit from here; what is served, from where its picture is.
         if let UseStep::Refused(why) = &step {
             let name = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| w.name.clone());
-            self.audit(task, (id, what, at), name, Some(why.clone()), None, cx);
+            let behind = self.window_behind(id, None, window);
+            self.audit(task, (id, what, at, behind), name, Some(why.clone()), None, cx);
         }
         let used = Action::WindowUsed { task, window: id, what, step, at };
         self.dispatch(used, Origin::System, window, cx);
         self.ghost_windows(cx);
-        at
+        told
     }
 
     /// `window_press` (`value` none) and `window_set`: a control of the task's last `window_read` of desktop
@@ -445,7 +482,7 @@ impl Workspace {
         let what = if value.is_some() { AppUse::Set } else { AppUse::Press };
         let caller = self.caller(pass.as_ref());
         let may = |this: &Self| {
-            let seen = this.seen(id, true, None);
+            let seen = this.seen(id, true, Some(window));
             let task = this.model.window_may(caller, id, seen.as_ref())?;
             if this.looks.window_acting.contains_key(&id) {
                 return Err(format!("an act on window {id} is still running: try again in a moment"));
@@ -469,11 +506,14 @@ impl Workspace {
             }
         };
         let gate = Arc::new(AtomicBool::new(true));
-        self.looks.window_acting.insert(id, gate.clone());
+        let unseen = self.model.looks_behind();
+        self.looks.window_acting.insert(id, (gate.clone(), unseen));
         let (at, typed) = (target.at, value.clone());
         let (usable, displays) = (self.usable_displays(), self.model.display_areas());
         let (skip, _) = self.desktop_skip_titled();
-        let mut audit = self.audit_act(task, (id, what), &target, value.clone());
+        let main = self.past(window);
+        let mut audit = self.audit_act(task, (id, what), &target, value.clone(), window);
+        let asked = audit.as_ref().map_or_else(|| self.looks.used_at(), |(_, step)| step.at);
         let acted = cx.background_executor().spawn(async move {
             // The screen now, not as last polled.
             let user_in = move |frame: Frame| {
@@ -488,7 +528,7 @@ impl Workspace {
                     let at = Frame { x: now.x - seen.frame.x, y: now.y - seen.frame.y, ..now };
                     !user_in(seen.frame) && desktop::act_shows(&seen, at, &displays)
                 };
-                seen_on_screen(id, None, &usable, true).is_some_and(shows) && gate.load(Ordering::SeqCst)
+                seen_on_screen(id, (main, None), &usable, true).is_some_and(shows) && gate.load(Ordering::SeqCst)
             };
             // Its size may have changed since the list was read.
             if let (Some((_, step)), Some(now)) = (&mut audit, listed()) {
@@ -501,26 +541,28 @@ impl Workspace {
                 let theirs = user_in_after(frame)
                     || !gate_after.load(Ordering::SeqCst)
                     || ottospace_mac::auth::system_in_front();
-                theirs.then(|| "the user is in the window, or its app's level changed".into())
+                theirs.then(|| "the user is in the window, its app's level changed, or the Curtain came or went".into())
             };
             let press = move || {
                 let act = value.as_deref().map_or(ax_press::Act::Press, ax_press::Act::Set);
                 ax_press::act(pid, id, &target.path, (target.role.as_str(), at), act, still)
             };
-            crate::audit::around(audit, shot, press, taken)
+            crate::audit::around(audit, unseen, shot, press, taken)
         });
         cx.spawn_in(window, async move |this, cx| {
             let (done, rest) = acted.await;
-            let failed = done.err().map(str::to_string);
+            let failed = done.err();
             // Its cursor as it acts, as on a pane; the reply after the second picture.
-            let _ = this.update_in(cx, |this, window, cx| {
+            let used = this.update_in(cx, |this, window, cx| {
                 let [x, y, w, h] = [at.x, at.y, at.w, at.h].map(|v| v as f32);
                 let target = Some(ottospace_core::Rect { x, y, w, h });
-                let step = UseStep::Acted { target, typed, status, failed: failed.clone() };
-                this.window_used(task, (id, what), step, window, cx);
+                let step = UseStep::Acted { asked, target, typed, status, failed: failed.clone() };
+                this.window_used(task, (id, what), step, window, cx)
             });
-            cx.background_executor().spawn(async move { rest() }).await;
-            let _ = this.update_in(cx, |this, _, _| {
+            let used = used.ok().filter(|_| failed.is_none());
+            let after = cx.background_executor().spawn(async move { rest() }).await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                this.steps_tell(task, cx);
                 this.looks.window_acting.remove(&id);
                 let done = if what == AppUse::Set { "set" } else { "press" };
                 let answer = match failed {
@@ -529,6 +571,10 @@ impl Workspace {
                 };
                 let _ = reply.send(answer);
             });
+            // What it left there, for the user: the agent does not wait for it.
+            if let (Some(at), Some(png)) = (used, after) {
+                show_use(&this, cx, (task, agent_mode::NO_PANE, at), ReadOf::Window(id), png).await;
+            }
         })
         .detach();
     }

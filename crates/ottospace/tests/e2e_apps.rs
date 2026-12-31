@@ -1180,87 +1180,6 @@ fn a_refused_size_is_named_in_the_pane_header_and_fit_gives_the_window_room() {
 
 #[test]
 #[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
-fn a_mark_hosts_its_canary_window_again_and_of_two_windows_the_one_with_its_title() {
-    let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-marks", "CANARY_SOCKET", &[]);
-    wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
-    let otto = Proc::launch(
-        &support::app().to_string_lossy(),
-        "otto-marks",
-        "OTTOSPACE_SOCKET",
-        &[
-            ("OTTOSPACE_E2E", "1"),
-            ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
-            ("OTTOSPACE_RETURN_KEY", "f19"),
-        ],
-    );
-    let state = || otto.call(json!({"cmd": "state"}));
-    // Each app pane's id and window title, in pane order.
-    let titled = |state: &Value| -> Vec<(u64, String)> {
-        let panes = state["state"]["panes"].as_array().cloned().unwrap_or_default();
-        let app = |p: &Value| Some((p["id"].as_u64()?, p["kind"]["title"].as_str()?.to_string()));
-        panes.iter().filter_map(app).collect()
-    };
-    let mark = |state: &Value, name: &str| -> Value {
-        let marks = state["marks"].as_array().cloned().unwrap_or_default();
-        marks.into_iter().find(|m| m["name"] == name).unwrap_or_else(|| panic!("no mark {name}: {}", state["marks"]))
-    };
-
-    // One window in a pane, marked; the app opens a second, which gets its own pane and mark.
-    let hosted = otto.call(json!({"cmd": "open_app", "name": CANARY}));
-    assert_eq!(titled(&hosted), [(1, "Canary 1".to_string())]);
-    assert_eq!(hosted["state"]["panes"][0]["kind"]["name"], CANARY, "the pane says whose window it is");
-    let one = otto.call(json!({"cmd": "mark_add", "pane": 1, "name": "one", "key": "a"}));
-    assert_eq!(
-        (&one["mark"]["kind"], &one["mark"]["open"], &one["mark"]["pane"]),
-        (&json!("app"), &json!(true), &json!(1))
-    );
-    canary.call(json!({"cmd": "open_window"}));
-    take_offer(&otto, wait_offers(&otto, 1)[0]);
-    wait_for("the second window's pane", || (titled(&state()).len() == 2).then_some(()));
-    assert_eq!(titled(&state())[1], (2, "Canary 2".to_string()));
-    otto.call(json!({"cmd": "mark_add", "pane": 2, "name": "two", "key": "b"}));
-
-    // Both panes close: the windows go back to the app, and the marks stay, not open.
-    otto.call(json!({"cmd": "close", "pane": 1}));
-    let closed = otto.call(json!({"cmd": "close", "pane": 2}));
-    assert_eq!((titled(&closed), closed["hosted"].as_object().map(|h| h.len())), (vec![], Some(0)));
-    for name in ["one", "two"] {
-        let row = mark(&closed, name);
-        assert_eq!((&row["open"], &row["available"]), (&json!(false), &json!(true)), "{row}");
-    }
-
-    // Going to a mark hosts its window again, in a new pane: of the two free windows, the one
-    // with its title, whichever the app calls its main window.
-    let second = otto.call(json!({"cmd": "mark_go", "name": "two"}));
-    assert_eq!(titled(&second), [(3, "Canary 2".to_string())], "{}", second["state"]["panes"]);
-    assert_eq!(
-        (&mark(&second, "two")["pane"], &second["state"]["focused"], &second["mode"]),
-        (&json!(3), &json!(3), &json!("normal"))
-    );
-    let first = otto.call(json!({"cmd": "key", "keys": "cmd-' a"}));
-    assert_eq!(titled(&first), [(3, "Canary 2".to_string()), (4, "Canary 1".to_string())]);
-    assert_eq!((&mark(&first, "one")["pane"], &first["state"]["focused"]), (&json!(4), &json!(4)));
-    assert_eq!(first["hosted"].as_object().map(|h| h.len()), Some(2), "each window is in its own pane");
-    // Open now: going again only focuses, and hosts nothing twice.
-    let again = otto.call(json!({"cmd": "mark_go", "key": "b"}));
-    assert_eq!((titled(&again).len(), &again["state"]["focused"]), (2, &json!(3)));
-
-    // A mark of the tab: closed, it is built again with each window in its own pane, by title.
-    otto.call(json!({"cmd": "mark_add", "tab": 1, "name": "both"}));
-    let emptied = otto.call(json!({"cmd": "close_tab", "index": 0}));
-    assert_eq!((titled(&emptied), mark(&emptied, "both")["open"].clone()), (vec![], json!(false)));
-    otto.call(json!({"cmd": "mark_go", "name": "both"}));
-    let built = wait_for("both windows in the tab's panes", || Some(state()).filter(|s| titled(s).len() == 2));
-    assert_eq!(titled(&built), [(5, "Canary 2".to_string()), (6, "Canary 1".to_string())]);
-    // Home keeps no tab: the built one is a workspace's.
-    assert_eq!(built["tab_panes"], json!([[5, 6]]), "{}", built["state"]["tabs"]);
-    assert_eq!(built["hosted"].as_object().map(|h| h.len()), Some(2));
-    // The pane marks are of the same windows, under their new ids.
-    assert_eq!((&mark(&built, "two")["pane"], &mark(&built, "one")["pane"]), (&json!(5), &json!(6)));
-}
-
-#[test]
-#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
 fn a_hosted_window_is_captured_with_the_part_of_its_tree_under_the_circle() {
     // A folder of the test's own: the captures are kept there, and one rule names a title the
     // canary's window takes later.
@@ -2792,25 +2711,27 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let env = [("CANARY_BUTTON", "1")];
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-agent", "CANARY_SOCKET", &env);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
-    let otto = Proc::launch(
-        &support::app().to_string_lossy(),
-        "otto-agent",
-        "OTTOSPACE_SOCKET",
-        &[
-            ("OTTOSPACE_E2E", "1"),
-            ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
-            ("OTTOSPACE_RETURN_KEY", "f19"),
-            ("OTTOSPACE_HOME", &home_s),
-            ("OTTOSPACE_FEATURES", "desktop_apps,desktop_act"),
-            ("OTTOSPACE_REPOS", &repo_s),
-            ("OTTOSPACE_AGENTS_DIR", &bin_s),
-            ("FAKE_DIR", &record_s),
-            ("FAKE_FIXTURES", &record_s),
-            ("FAKE_SAY_PASS", "1"),
-            // No slide: sneak reads Start agent's frame where it is clicked, not mid-slide.
-            ("OTTOSPACE_REDUCE_MOTION", "1"),
-        ],
-    );
+    let canary_pid = canary.child.id().to_string();
+    let mut env = vec![
+        ("OTTOSPACE_E2E", "1"),
+        ("OTTOSPACE_HOST_ONLY", &canary_pid),
+        ("OTTOSPACE_RETURN_KEY", "f19"),
+        ("OTTOSPACE_HOME", &home_s),
+        ("OTTOSPACE_FEATURES", "desktop_apps,desktop_act,curtain"),
+        ("OTTOSPACE_REPOS", &repo_s),
+        ("OTTOSPACE_AGENTS_DIR", &bin_s),
+        ("FAKE_DIR", &record_s),
+        ("FAKE_FIXTURES", &record_s),
+        ("FAKE_SAY_PASS", "1"),
+        // No slide: sneak reads Start agent's frame where it is clicked, not mid-slide.
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    // The Curtain's real windows on CI alone: here they would cover the user's screens.
+    let on_ci = std::env::var_os("CI").is_some();
+    if on_ci {
+        env.push(("OTTOSPACE_CURTAIN_COVERS", "1"));
+    }
+    let otto = Proc::launch(&support::app().to_string_lossy(), "otto-agent", "OTTOSPACE_SOCKET", &env);
     let state = || otto.call(json!({"cmd": "state"}));
     let user_key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
     // A point of a labelled control (`fx`, `fy` of its frame), from one pass of sneak mode.
@@ -2910,6 +2831,12 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     assert_eq!(canary.call(json!({"cmd": "state"}))["pressed"], false, "{user_in}");
     let finder = finder_pid() as u32;
     bring_forward(finder, "Finder");
+    // Not one still being written (`.tmp`).
+    let pictures = || -> Vec<std::path::PathBuf> {
+        let files = std::fs::read_dir(home.join("images")).into_iter().flatten().flatten().map(|file| file.path());
+        files.filter(|path| path.extension().is_some_and(|kind| kind == "png")).collect()
+    };
+    let before = pictures().len();
     let pressed = press();
     assert_eq!((&pressed["done"], &pressed["id"]), (&json!("press"), &json!(window)), "{pressed}");
     let id = window.to_string();
@@ -2931,11 +2858,63 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
         image::open(audit.join(name)).expect("its picture").to_rgba8()
     };
     assert!(shot("before") != shot("picture"), "{step}");
+    // What the press left there is pictured for the user: its window as it is now, less our panel over it.
+    let shown = wait_for("the press's picture", || {
+        let files = Some(pictures()).filter(|files| files.len() > before)?.into_iter();
+        files.max_by_key(|path| path.metadata().and_then(|m| m.modified()).ok())
+    });
+    let shown = image::open(shown).expect("the picture").to_rgba8();
+    assert!(shown.pixels().any(|px| px != shown.get_pixel(0, 0)), "a blank picture");
     // Its own panel over the window does not count as covering it: pressed again, off.
     let again = press();
     assert_eq!(again["done"], "press", "{again}");
     wait_for("the canary's checkbox off", || (canary.call(json!({"cmd": "state"}))["pressed"] == false).then_some(()));
     assert_eq!(front_app().0, finder, "nothing came forward");
+    // Behind Taloplex filling the display: pressed too, Taloplex still in front.
+    bring_forward(otto.child.id(), "ottospace");
+    user_key("cmd-ctrl-f");
+    wait_for("it fills the display", || (state()["state"]["fill_display"] == true).then_some(()));
+    std::thread::sleep(Duration::from_millis(500));
+    let behind = press();
+    assert_eq!(behind["done"], "press", "{behind}");
+    wait_for("the checkbox on, behind", || canary.call(json!({"cmd": "state"}))["pressed"].as_bool().filter(|on| *on));
+    assert_eq!(front_app().0, otto.child.id(), "nothing came forward");
+    assert_eq!(press()["done"], "press");
+    wait_for("the checkbox off, behind", || (canary.call(json!({"cmd": "state"}))["pressed"] == false).then_some(()));
+    user_key("cmd-ctrl-f");
+    wait_for("its own size again", || (state()["state"]["fill_display"] == false).then_some(()));
+    // Behind the Curtain's real windows: pressed too, its before picture kept, the Curtain still up.
+    if on_ci {
+        let covers = || {
+            let all = ottospace_mac::on_screen::windows();
+            all.into_iter().filter(|w| w.pid as u32 == otto.child.id() && w.layer == 1000).collect::<Vec<_>>()
+        };
+        user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+        assert!(state()["state"]["curtain"].is_object(), "the Curtain is not drawn");
+        let at = rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["frame"]).expect("the canary's frame");
+        wait_for("the Curtain over the canary", || {
+            let over = |c: ottospace_core::ax::Frame| {
+                c.x <= at[0] && c.y <= at[1] && c.x + c.w >= at[0] + at[2] && c.y + c.h >= at[1] + at[3]
+            };
+            covers().iter().any(|w| over(w.frame)).then_some(())
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let curtained = press();
+        assert_eq!(curtained["done"], "press", "{curtained}");
+        let pressed = || canary.call(json!({"cmd": "state"}))["pressed"] == true;
+        wait_for("the checkbox on, behind the Curtain", || pressed().then_some(()));
+        let steps = std::fs::read_to_string(audit.join("steps.jsonl")).expect("its steps");
+        let steps = steps.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        let last = steps.filter(|s| s["what"] == "press").last().expect("the press");
+        assert!(last["before"].is_string(), "{last}");
+        assert_eq!(press()["done"], "press");
+        wait_for("the checkbox off, behind the Curtain", || (!pressed()).then_some(()));
+        assert!(state()["state"]["curtain"].is_object() && !covers().is_empty(), "the Curtain came up");
+        assert_eq!(front_app().0, otto.child.id(), "nothing came forward");
+        user_key("z");
+        otto.call(json!({"cmd": "auth_answer", "ok": true}));
+        wait_for("the Curtain lifted", || (state()["state"]["curtain"].is_null() && covers().is_empty()).then_some(()));
+    }
     std::fs::write(home.join("settings.json"), settings("off").to_string()).expect("write settings");
     bring_forward(otto.child.id(), "ottospace");
     // Its open_app while the user is on Welcome: the window in the task's workspace, the user left

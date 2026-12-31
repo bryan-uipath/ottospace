@@ -19,6 +19,7 @@ each slice here must earn the next.
 | Rail | Code, pinned apps, app grid, Comment, New task; pin at the foot |
 | Code backdrop | City, files, changes of the front workspace, the whole display (behind the menu bar and Dock too), under every app; its button brings it over them. Hold stops following |
 | Apps | Click: open if needed, front, to its place. Right click: choose the place |
+| Agents' apps | At the foot, over the pin: each app a task uses in no pane (`Model::apps_in_use`), ringed in the task's colour, for 60 s after its last use, the last four. Its words: app, task, what it is doing. Click: the task |
 | Layout | Several windows of an app, each with a place. Zoom's is built in |
 
 - **Always on the edge far from ottospace** (Bryan, 2026-12-23: "i alternate moving displays"). No

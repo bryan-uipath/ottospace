@@ -524,6 +524,7 @@ mod tests {
             repo: None,
             place: None,
             elsewhere: false,
+            audited: false,
             win: None,
             away: None,
             now: 2_000,

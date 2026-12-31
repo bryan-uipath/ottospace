@@ -55,8 +55,7 @@ the reply says why (`Model::apart`, `model/apart.rs`):
 
 Nor does a member act on what is on show (`key`, `sneak`, the picker, `new_tab`, `cycle_tab`, `equalize`, a request that
 names no pane) or on the last act of someone else (`layout_undo`; `task_undo` of another's task): they land wherever
-the user or another member is. A mark is its pane's: one of another member's pane, or of a pane not open now, is
-neither listed nor used. It names, holds, snoozes, opens or dismisses no other agent of its call, the mediator
+the user or another member is. It names, holds, snoozes, opens or dismisses no other agent of its call, the mediator
 included. Every request is in one of the groups of `control::apart`, which has no catch-all: a new one does not
 compile until it is put in one. The mediator's access is any task's, and once it starts the members' panes are open to
 all, as their posts are.
@@ -176,7 +175,7 @@ the call began, so another's note does not reach it.
    cross-talk, judged blind. No difference: stop at 3.
 5. The board drawn as itself.
 6. Notes, Finish now, resume after a restart.
-7. A call in a running conversation.
+7. A call in a running conversation: the task's agent recommends, the user chooses ([group-review.md](group-review.md)).
 8. The board beside a wide pane.
 
 Not verified: that both runners report tokens through a turn, and that agents call `board_read` when told to.

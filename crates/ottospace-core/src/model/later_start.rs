@@ -40,7 +40,7 @@ impl Model {
 
     /// `later_file`, for a start the user asked for in words too (`ask_filed`).
     pub(super) fn later_set(&mut self, id: TaskId, later: Later, effects: &mut Vec<Effect>) {
-        let default = self.default_agent().to_string();
+        let default = self.filed_tag(self.default_agent().to_string());
         let Some(task) = self.tasks.get_mut(id) else { return };
         task.later = Some(later);
         // Who runs it is said now: a default changed before its time does not change it.
@@ -1065,6 +1065,20 @@ mod tests {
 
     fn phase(m: &Model) -> crate::call::Phase {
         m.tasks.get(1).and_then(|task| task.board.as_ref()).unwrap().phase
+    }
+
+    /// Aliases are settled when it is filed: a call's members, and the default an untagged task gets.
+    #[test]
+    fn a_timed_start_names_the_model_an_alias_stood_for() {
+        let mut m = rounds::filed();
+        let opus = crate::agents::tag(crate::runner::RunnerId::Claude, &m.alias("opus").unwrap().1);
+        m.call_file(1, vec![("opus".into(), None), (opus.clone(), None), ("astra".into(), None)], false, None).unwrap();
+        let members = &m.tasks.get(1).unwrap().board.as_ref().unwrap().members;
+        assert_eq!((members.len(), &members[0].name), (2, &opus));
+        m.default_agent = Some("opus".into());
+        let id = m.tasks.add("tidy".into(), 3, State::Captured);
+        m.later_set(id, Later::start_at(5_000, None), &mut Vec::new());
+        assert_eq!(m.tasks.get(id).unwrap().agent, Some(opus));
     }
 
     /// A member's file edited while git made its worktree: the call stops, the others with it.

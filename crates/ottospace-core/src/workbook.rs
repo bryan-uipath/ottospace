@@ -628,7 +628,7 @@ impl Model {
 
     /// Whether `action` would bring a closing workspace back or change what it keeps for its Undo:
     /// a tab of it selected or closed; a pane of it focused, entered, closed or moved,
-    /// or one moved into it; a mark in it gone to. Refused from a client (`CLOSING`); any other
+    /// or one moved into it. Refused from a client (`CLOSING`); any other
     /// step not the user's that puts it on the row is undone (`keep_closing`).
     pub(crate) fn touches_closing(&self, action: &Action) -> bool {
         let closing_space = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));
@@ -642,10 +642,6 @@ impl Model {
             Action::Close { pane } => closing(pane.or(self.focused).and_then(of_pane)),
             Action::MovePane { pane, tab } => closing(Some(*tab)) || closing(pane.or(self.focused).and_then(of_pane)),
             Action::DropPane { source, target, .. } => closing(of_pane(*source)) || closing(of_pane(*target)),
-            Action::MarkGo { mark, .. } => {
-                let Some(mark) = self.marks.find(mark).and_then(|id| self.marks.get(id)) else { return false };
-                closing(self.mark_pane(mark).and_then(of_pane).or_else(|| self.mark_tab(mark)))
-            }
             _ => false,
         }
     }
@@ -920,13 +916,7 @@ mod tests {
             m.update(Action::WorkbookEdit { workbook: 1 });
             let before = format!("{m:?}");
             // A client's key in the name being typed, its ↵ and its Esc, are refused as well.
-            let typed = [
-                Action::FieldEdit { edit: Edit::Insert("x".into()) },
-                Action::MarkSubmit,
-                Action::MarkBackspace,
-                Action::MarkCancel,
-                Action::MarkPrefix,
-            ];
+            let typed = [Action::FieldEdit { edit: Edit::Insert("x".into()) }, Action::MarkSubmit, Action::MarkCancel];
             for action in typed {
                 assert_eq!(m.refusal(&action, origin), Some(USERS_ALONE), "{action:?}");
             }

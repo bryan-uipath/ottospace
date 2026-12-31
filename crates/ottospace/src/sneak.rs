@@ -17,11 +17,9 @@ use gpui::{
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::hosts::{Ask, VarsDo};
 use ottospace_core::list::{ListGroup, ListRow};
-use ottospace_core::marks::Field;
 use ottospace_core::model::city::At;
 use ottospace_core::model::city_card::CardStep;
 use ottospace_core::projects::Add;
-use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
@@ -917,8 +915,8 @@ impl Workspace {
                     .and_then(|at| self.model.own_open(&self.model.own_lines(id).get(at as usize)?.key, Axis::Right)),
                 _ => None,
             },
-            ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
             ("agent-group", "built-in") => Some(Action::GroupFold { group: ListGroup::BuiltIn }),
+            ("agent-group", "latest") => Some(Action::GroupFold { group: ListGroup::Latest }),
             ("agent-group", _) => Some(Action::GroupFold { group: ListGroup::Saved }),
             ("change-group", _) => {
                 let area = serde_json::from_value(serde_json::json!(name)).ok();
@@ -930,7 +928,6 @@ impl Workspace {
                 let of = if kind == "applet-group" { ListGroup::Apps } else { ListGroup::Factories };
                 Some(Action::GroupFold { group: of(repo) })
             }
-            ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
                 let heading = serde_json::from_value(serde_json::json!(name)).ok();
                 heading.map(|heading| Action::ToggleGroup { heading })
@@ -980,7 +977,6 @@ impl Workspace {
             }
             // A factory's row, by its place: its file, as its click.
             ("factory", _) => number.and_then(|at| self.factory_open(at as usize)),
-            ("mark-undo", _) => Some(Action::MarkUndo),
             ("row-menu", _) => {
                 self.click_row_menu(name, window, cx);
                 None
@@ -1057,6 +1053,13 @@ impl Workspace {
             ("diff-moved", _) => name
                 .split_once(':')
                 .and_then(|(pane, at)| Some(Action::DiffMoved { pane: pane.parse().ok()?, at: at.parse().ok()? })),
+            // A steps page's, by its pane (`steps:3:next`).
+            ("steps", _) => {
+                if let Some((pane, id)) = name.split_once(':').and_then(|(pane, id)| Some((pane.parse().ok()?, id))) {
+                    self.steps_press(pane, id, window, cx);
+                }
+                None
+            }
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
                 .split_once(':')
@@ -1074,10 +1077,6 @@ impl Workspace {
                     ("title", Some(pane)) => {
                         self.open_row_menu(ottospace_core::row_menu::MenuOf::Title(pane), true, window, cx)
                     }
-                    ("mark", Some(mark)) => self.choose_mark(mark, Axis::Right, window, cx),
-                    ("mark-key", Some(mark)) => self.edit_mark(mark, Field::Key, window, cx),
-                    ("mark-rename", Some(mark)) => self.edit_mark(mark, Field::Name, window, cx),
-                    ("mark-remove", Some(mark)) => self.remove_mark(mark, window, cx),
                     // The click a mouse also replays into the app has no place here.
                     ("pane", Some(pane)) => drop(self.choose_pane(pane, window, cx)),
                     _ => {}

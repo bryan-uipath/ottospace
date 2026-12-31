@@ -593,6 +593,7 @@ mod tests {
             calm: true,
             still: true,
             activity: true,
+            audited: false,
             win: None,
             away: None,
         };

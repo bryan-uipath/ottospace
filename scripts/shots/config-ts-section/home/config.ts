@@ -16,6 +16,13 @@ section("Notes", {
           { title: "Roadmap", icon: "link", tone: "dim", open: `${notes}/roadmap.md` },
           { title: "Retro", detail: "can't read", tone: "error" },
         ] },
+        { title: "Shared", rows: [
+          { title: "How we review", runners: ["claude", "codex"], open: `${notes}/release.md` },
+          { title: "Release voice", detail: "differs", runners: ["claude", "codex"], folded: true, rows: [
+            { title: "~/.claude", runners: ["claude"], open: `${notes}/release.md` },
+            { title: "~/.codex", runners: ["codex"], open: `${notes}/release.md` },
+          ] },
+        ] },
       ],
     },
     { title: "Skills", rows: (await skills.list()).map((s) => ({ title: s.name, hover: s.description, open: s.file })) },
