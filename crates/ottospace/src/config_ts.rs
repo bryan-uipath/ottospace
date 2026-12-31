@@ -87,7 +87,8 @@ enum For {
     Call(Option<String>, String),
     /// The rows of a section, by title, as asked by this number: of a text as `Call`'s.
     Rows(Option<String>, String, u64),
-    /// The pins, or heat, of a city layer, by title, likewise, for the checkout at this folder, its button at this place run before.
+    /// The pins, or heat, of a city layer, by title, likewise, for the checkout at this folder, its button
+    /// at this place run before.
     Pins(Option<String>, String, u64, String, Option<u8>),
 }
 

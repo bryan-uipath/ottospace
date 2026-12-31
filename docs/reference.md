@@ -2760,24 +2760,24 @@ a `value` (the largest is the largest dot, and the five largest are named), a `t
 A layer may give `heat` in place of `pins`: each a `path`, a `value` from 0, and if you like a `line` and a `title`, at most 20,000. Those of one file add up, and its
 building goes from slate through violet to coral as it nears the hottest file's in the city; pointed at, it names its own hottest. Heat takes the place of Commit colours, Hot spots
 and Fixes in that city, until you pick one of them there. For example, where the time went in a CPU profile (`node --cpu-prof`, or a trace saved in Chrome), each
-sample charged to your own function nearest the top of its stack, so a library's time is its caller's. Run Choose a trace from the palette, then pick Trace:
+sample charged to your own function nearest the top of its stack, so a library's time is its caller's. Pick Trace, then press Choose trace… on its line:
 
 ```ts
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { cityLayer, command, shell, store, workspace } from "taloplex";
-
-command("Choose a trace", async () => {
-  const folder = (await workspace.current())?.folder;
-  if (!folder) throw new Error("no workspace with a folder is open");
-  const { out } = await shell.cmd(`osascript -e 'POSIX path of (choose file with prompt "A .cpuprofile, or a Chrome trace")'`, { timeout: 60 });
-  await store.set("traces", { ...(await store.get("traces") as object | null), [folder]: out.trim() });
-});
+import { cityLayer, shell, store } from "taloplex";
 
 cityLayer("Trace", {
+  actions: {
+    "Choose trace…": async ({ folder }) => {
+      // Cancelled, it says nothing: the trace before stays.
+      const { out } = await shell.cmd(`osascript -e 'POSIX path of (choose file with prompt "A .cpuprofile, or a Chrome trace")' || true`, { timeout: 60 });
+      if (out.trim()) await store.set("traces", { ...(await store.get("traces") as object | null), [folder]: out.trim() });
+    },
+  },
   heat: async ({ folder }) => {
     const file = (await store.get("traces") as Record<string, string> | null)?.[folder];
-    if (!file) throw new Error("no trace yet: run Choose a trace");
+    if (!file) throw new Error("no trace yet: press Choose trace…");
     const read = JSON.parse(readFileSync(file, "utf8"));
     // A page and its workers are a profile each, their nodes numbered from 1 in each.
     const profiles = new Map<string, any[]>(read.nodes ? [["", [{ cpuProfile: read, timeDeltas: read.timeDeltas }]]] : []);
@@ -2815,7 +2815,8 @@ cityLayer("Trace", {
 });
 ```
 
-The layer's line, over the layers button, says how many pins, or files with heat, it has; its tooltip, how many are not in this city, the hottest file, and when it was read. Pointed at, it has Refresh and ×.
+The layer's line, over the layers button, says how many pins, or files with heat, it has; its tooltip, how many are not in this city, the hottest file, and when it was read. Pointed at, it has the layer's own buttons, Refresh and ×.
+Its own are its `actions`, by name, 2 at most: one runs as you press it, with the city's checkout, then the layer is read again (two minutes at most for both). If it fails, so does the read.
 `pins`, or `heat`, runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. What was there stays up meanwhile, and if it fails: the line says so, its tooltip why.
 At most 8 layers. The state has counts alone, never a pin's words.
 

@@ -6685,8 +6685,8 @@ pub enum Effect {
         title: String,
         ask: u64,
     },
-    /// Run `pins` of its city layer `title`, its button `action` before if one is named, for the checkout at `folder` (`config_ts::Step::LayerPins`). No `hash`: one of
-    /// `config.builtins.ts`.
+    /// Run `pins` of its city layer `title`, its button `action` before if one is named, for the checkout at `folder`
+    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`.
     ConfigTsPins {
         hash: Option<String>,
         title: String,

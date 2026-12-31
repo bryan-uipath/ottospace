@@ -150,7 +150,7 @@ runner and the trust with the least.
 11. **`windows.place`**: a command positions windows, as you ran it. With a button in a rail (`rail: { icon }`) it takes the place of `layout()`, which
     is dropped: a click is the ask, so nothing rearranges itself.
 12. **`when()`**, and hearing of events (an app in front), only once something needs it that a click cannot do: the file would have to stay running.
-13. **`cityLayer(title, { pins | heat | road })`**: a layer of the code city. `pins` and `heat` are built, the rest proposed, and with it a repository's own
+13. **`cityLayer(title, { pins | heat | road })`**: a layer of the code city. `pins`, `heat` and `actions` are built, the rest proposed, and with it a repository's own
     `.ottospace/config.ts`: [code-city/layers/plan.md](../code-city/layers/plan.md).
 
 ## Other ways

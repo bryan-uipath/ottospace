@@ -285,7 +285,8 @@ impl Model {
         }
     }
 
-    /// Asks for the pins of `layer`, its button `action` run first, in the city of `folder`: those it has stay until it answers.
+    /// Asks for the pins of `layer`, its button `action` run first, in the city of `folder`: those it has stay
+    /// until it answers.
     fn layer_read(&mut self, folder: String, layer: u16, action: Option<u8>, effects: &mut Vec<Effect>) {
         let Some(own) = self.own_layer(layer) else { return };
         // A text that has not said yet what it registers is not asked: `own_layers_settle` is, once it has.
