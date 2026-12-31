@@ -58,6 +58,11 @@ impl Incoming {
         true
     }
 
+    /// The bytes here so far.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
     /// The pack from its start, once whole.
     pub fn pack(mut self) -> Option<File> {
         (self.whole && self.file.rewind().is_ok()).then_some(self.file)

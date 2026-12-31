@@ -55,7 +55,12 @@ pub(crate) fn carry(event: Event) -> Carried {
         Event::TextDelta { text } => E::TextDelta { text: text.text().into() },
         Event::Text { text } => E::Text { text: text.text().into() },
         Event::ToolStart { id, parent, tool, station, label, detail, diff: _, gist: _ } => {
-            E::ToolStart { id, parent, tool, station: station.id().into(), label, detail: detail.text().into() }
+            let mut detail = detail.text().to_string();
+            // The main finds the piece by its file's name, and splits no Windows path.
+            if tool == ottospace_core::evidence::TOOL {
+                detail = detail.replace(std::path::MAIN_SEPARATOR, "/");
+            }
+            E::ToolStart { id, parent, tool, station: station.id().into(), label, detail }
         }
         Event::ToolEnd { id, failed, output } => E::ToolEnd { id, failed, output: output.text().into() },
         Event::Subtask { id, description } => E::Subtask { id, description: description.text().into() },

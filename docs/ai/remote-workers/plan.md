@@ -410,8 +410,8 @@ name is taken out and the conversation says so. Not built: removing one once its
 
 ## 12. Evidence from a machine
 
-The worker's half is built (Claude alone; `attach.rs`, version 10); no main says it takes evidence yet, so no job
-has the tool. A job's agent attaches a file there; it is a piece on the task's shelf here, as `task_evidence`'s are.
+Built for Claude, for pictures, video and test logs (there `attach.rs`, version 10; here `workers/proof.rs`). A
+job's agent attaches a file there; it is a piece on the task's shelf here, as `task_evidence`'s are.
 
 - **The agent's act, a file at a time:** a `task_evidence` tool of the worker's own, over the pipes it holds to
   the CLI (as `lookups.rs`; Codex: a dynamic tool): `path`, `kind`, `summary`, `subject`, `role`. It attaches
@@ -425,8 +425,8 @@ has the tool. A job's agent attaches a file there; it is a piece on the task's s
 - **The call answers once the piece is kept here,** or why not, within a bound. No main connected that takes
   evidence, or the link lost on the way: it fails at once and the agent may attach again. Nothing waits for the
   Mac (a job held open would be killed at `offline_limit`) and nothing is sent again by itself. Attached again
-  though the first was kept, its answer lost: the same piece, by its bytes, name, kind, subject and role, never
-  a second.
+  though the first was kept, its answer lost: the same piece, if it is still the newest of its subject: by its
+  bytes, name, kind, subject and role. An older one's bytes again are a new piece.
 - **Versions:** the main says it takes evidence on each connection, only to a worker whose `Hello.version` knows
   that message; the worker sends a file only to a main that said so. An unknown message ends the session.
 - **Here:** untrusted, so all of it is checked again: `evidence::refusal` on the fields, a size over `MAX_BYTES`
@@ -439,7 +439,7 @@ has the tool. A job's agent attaches a file there; it is a piece on the task's s
   nothing. Its scripts run. So it must be self-contained, as `Kind::Html` asks already. By whatever way it is
   opened: the shelf, an agent's `open_file`, a path in a chat. No Chromium: its source.
 
-Slices: ~~the tool, the worker's checks and the link~~; the main and the shelf, for pictures, video and test logs;
+Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs~~;
 Codex's tool; then `html`, sealed; then a picture named in a reply drawn in the conversation, once attached.
 
 ## Tests
