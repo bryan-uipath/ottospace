@@ -375,7 +375,12 @@ pub(crate) fn nested(row: Stateful<Div>, depth: usize) -> Stateful<Div> {
 
 /// A row's chevron in its column, so names line up.
 pub(crate) fn fold_cell(open: bool) -> Div {
-    div().flex_none().w(px(10.)).child(fold_mark(open).text_color(rgb(theme::MUTED)))
+    fold_gap().child(fold_mark(open).text_color(rgb(theme::MUTED)))
+}
+
+/// The chevron's column, empty: for a row that does not fold beside ones that do.
+pub(crate) fn fold_gap() -> Div {
+    div().flex_none().w(px(10.))
 }
 
 /// A group's heading in a list: a chevron (`open`: ▾), its name and how many it holds (none: not known), a `mark`

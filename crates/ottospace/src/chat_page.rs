@@ -490,7 +490,7 @@ fn row_id(row: &Row) -> u64 {
     match row {
         Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } | Row::Activity { id, .. } => *id,
         Row::Note { id, .. } | Row::Notice { id, .. } | Row::Uses { id, .. } => *id,
-        Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
+        Row::Acted { id, .. } | Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
         Row::Message(message) => message.id,
         Row::Board { id, .. } | Row::Rule { id, .. } => *id,
@@ -1372,6 +1372,8 @@ impl Workspace {
         look.is_some_and(|look| look.opened(BOARD)).hash(&mut hasher);
         // The blocks of what sent it its words.
         self.model.dispatch_rev(subject).hash(&mut hasher);
+        // Its uses' rows open its audit while one is kept.
+        subject.task().is_some_and(|task| self.model.audited(task)).hash(&mut hasher);
         let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
         let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
@@ -1467,6 +1469,7 @@ impl Workspace {
             calm: crate::dial::calm(),
             still,
             activity: runner_activity(),
+            audited: subject.task().is_some_and(|task| self.model.audited(task)),
             win: self.win_of(subject),
             away: away.as_ref().map(|(said, since)| (said.as_str(), *since)),
         };
@@ -2358,6 +2361,7 @@ impl Workspace {
                 }
             }
             Ask::CallFile(id) => self.open_call_file(subject, id, window, cx),
+            Ask::Step(id) => self.steps_show(subject, id, window, cx),
             Ask::Pressed(on) => {
                 if let Some(mut sent) = self.sent_at(host) {
                     sent.pressed = on;

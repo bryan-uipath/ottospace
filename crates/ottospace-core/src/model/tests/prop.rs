@@ -3916,7 +3916,10 @@ const MAKERS: &[Make] = &[
             15 => {
                 let row =
                     |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
-                let under = vec![row(g, None), row(g, None)];
+                let deep = vec![row(g, None)];
+                let mut within = row(g, Some(deep));
+                within.folded = g.rng.coin();
+                let under = vec![within, row(g, None)];
                 let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };
                 Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, said }
             }
@@ -4031,6 +4034,8 @@ const MAKERS: &[Make] = &[
             crate::agent_mode::Level::Act,
         ]),
     },
+    |g| Action::AuditDelete { task: g.rng.below(4) as u32 },
+    |g| Action::AuditsRead { there: (0..g.rng.below(4)).map(|n| format!("{n}-0")).collect() },
     |g| Action::WindowUsed {
         task: g.task(),
         window: g.window_id(),
@@ -4040,12 +4045,14 @@ const MAKERS: &[Make] = &[
             crate::model::desktop::UseStep::Served,
             crate::model::desktop::UseStep::Refused("covered".into()),
             crate::model::desktop::UseStep::Acted {
+                asked: 1,
                 target: Some(Rect { x: 4., y: 8., w: 30., h: 12. }),
                 typed: Some("Lisbon".into()),
                 status: Some("Filling the form".into()),
                 failed: None,
             },
             crate::model::desktop::UseStep::Acted {
+                asked: 1,
                 target: Some(Rect { x: f32::NAN, y: 0., w: 1., h: 1. }),
                 typed: None,
                 status: None,
@@ -4353,8 +4360,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ProjectUnfold { path: g.project_path() },
     |g| Action::PageOpen {
-        page: match g.rng.below(4) {
+        page: match g.rng.below(5) {
             0 => crate::model::web::Page::Report { task: g.task() },
+            3 => crate::model::web::Page::Steps { task: g.task() },
             1 => crate::model::web::Page::Desktop { host: g.host_id() },
             2 => crate::model::web::Page::Sealed { path: "/w/1-0.sealed.html".into() },
             _ => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
@@ -6634,6 +6642,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None if let Some((name, notes)) = &confirm.board => m.routines.board_has(name, notes),
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
+            None if let Some(id) = confirm.audit => m.audited(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
@@ -10763,6 +10772,10 @@ impl Run {
                 // A routine's file to the Trash: only the user's yes to "Delete this routine?".
                 Effect::TrashRoutine { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
+                }
+                // A task's audit: only the user's yes to "Delete this task's record?".
+                Effect::AuditDelete { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} deleted an audit")
                 }
                 // An app's: only the user's yes to "Delete this app?", no pane of it left to write its data.
                 Effect::AppletTrash { id } => {
@@ -18970,6 +18983,21 @@ fn a_named_pane_moved_to_the_second_display_shows_its_tab() {
         }
         .sent_by(Origin::User),
         Action::SideRail(crate::model::side_rail::Act::Move { pane: Some(2) }).sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Deleting a task's record asks its own question, never the quit's, whose rows it has none of (seed 3).
+#[test]
+fn deleting_a_record_is_not_the_quit_question() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AuditsRead { there: ["0-0".to_string()].into() }.sent_by(Origin::System),
+        Action::AuditDelete { task: 0 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

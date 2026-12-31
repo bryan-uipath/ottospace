@@ -432,7 +432,11 @@ come first.
    (`ottospace-core::audit`, the shell's `audit.rs`): 7 days, gone sooner with the task; one picture while the
    window does not change. An act has two, right before and 0.4 s after it; its step is on disk before it is done, and
    its reply waits for the second, so the agent's next act is not in it. Acts go behind the Curtain and
-   the filled display too, only with the first picture kept (owner, 2026-12-30). Next: a view that steps through them.
+   the filled display too, only with the first picture kept (owner, 2026-12-30). **What it did** in the task's
+   menu steps through them (`web::Page::Steps`, `assets/steps/page.html`): a page of ours in a pane, as a report is, since it is
+   text, two pictures and a layout that folds; the words and what counts as an act are the core's (`audit::shown`).
+   A conversation's rows open their step there, by the use's time, its step's; a turn that acted or was refused ends in a
+   line that opens its first (`chat_page::acted`). **Delete record…** asks, then deletes the task's (`Action::AuditDelete`).
 
 2. **Point**: `window_read` (built) and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).

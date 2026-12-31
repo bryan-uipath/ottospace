@@ -14,7 +14,7 @@ use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, p
 use ottospace_core::agent_mode::{self, AppUse, Level, ReadOf, Turn, WebReach, menu_key};
 use ottospace_core::ax::{Frame, Limits, Pick, Tree};
 use ottospace_core::model::desktop::{self, UseStep};
-use ottospace_core::tasks::{Caller, TaskId};
+use ottospace_core::tasks::{Caller, Pasted, TaskId};
 use ottospace_core::web_steps::Button;
 use ottospace_core::{Action, Origin, PaneId, theme};
 
@@ -199,8 +199,10 @@ pub(crate) struct Looks {
     /// The reads and looks that wait their turn, each with its ticket, in the order asked.
     line: Vec<(PaneId, AppUse, u64)>,
     next_ticket: u64,
-    /// What `window_at` last gave: no two rows share a time, so a picture finds its own.
-    window_used: u64,
+    /// When an app was last used: no two rows share a time (`used_at`), so a picture finds its own.
+    used: u64,
+    /// The last picture shown of each window or page to each task's user, hashed.
+    pictured: HashMap<(ReadOf, TaskId), (u64, Pasted)>,
 }
 
 /// What a look's folder is of: a pane, or a desktop window in none, of `app`.
@@ -232,16 +234,18 @@ impl Default for Looks {
             window_acting,
             line,
             next_ticket,
-            window_used: 0,
+            used: 0,
+            pictured: HashMap::new(),
         }
     }
 }
 
 impl Looks {
-    /// The time a use of a desktop window has: now, and no other's.
-    pub(crate) fn window_at(&mut self) -> u64 {
-        self.window_used = now_ms().max(self.window_used + 1);
-        self.window_used
+    /// Now, or just after the last use: a row's time, its own. The clock set back: now, which nobody waits out.
+    pub(crate) fn used_at(&mut self) -> u64 {
+        let now = now_ms();
+        self.used = if self.used > now + 1_000 { now } else { now.max(self.used + 1) };
+        self.used
     }
 
     /// Each control of window `id` (of `pid`) that `task` may act on gets a new `ref`, kept as its last read.
@@ -541,7 +545,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let at = now_ms();
+        let at = self.looks.used_at();
         let caller = self.caller(pass.as_ref());
         let line = self.looks.line.iter().filter(|(of, kind, _)| (*of, *kind) == (pane, what));
         let ahead = line.take_while(|(.., of)| Some(*of) != ticket).count();
@@ -596,9 +600,9 @@ impl Workspace {
         self.page_used(pane, task, window, cx);
         let web = matches!(self.model.pane(pane).map(|pane| &pane.kind), Some(ottospace_core::Kind::Web { .. }));
         match (what, web) {
-            (AppUse::Read, false) => self.serve_read(pane, (task, pass), (limits, pick), reply, cx),
+            (AppUse::Read, false) => self.serve_read(pane, (task, pass), (limits, pick), at, reply, window, cx),
             (AppUse::Look, false) => self.serve_look(pane, (task, pass), at, reply, window, cx),
-            (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), (limits, pick), reply, cx),
+            (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), (limits, pick), at, reply, window, cx),
             (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), at, reply, window, cx),
             // An act comes by `serve_web_act`.
             _ => drop(reply.send(control::error("not a read"))),
@@ -668,7 +672,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let at = now_ms();
+        let at = self.looks.used_at();
         let caller = self.caller(pass.as_ref());
         let reach = self.pane_reach(pane);
         let access =
@@ -699,6 +703,11 @@ impl Workspace {
                 Err(undone) => control::error(&undone.why),
             };
             let _ = reply.send(answer);
+            if ok && tells.what.pictured() {
+                // Beside the ghost cursor, which the page may keep waiting: a later act's result is not this one's.
+                let of = this.clone();
+                cx.spawn(async move |cx| picture_page(&of, cx, (task, pane, at), true).await).detach();
+            }
             // After the reply: a box asked for its ghost cursor delays no act.
             ghost(&this, cx, pane, (task, pass.as_ref()), tells, sent, ok).await;
         })
@@ -719,7 +728,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let at = now_ms();
+        let at = self.looks.used_at();
         let what = if value.is_some() { AppUse::Set } else { AppUse::Press };
         let caller = self.caller(pass.as_ref());
         let host = self.hosted.get(&pane).map(|hosted| (hosted.pid, hosted.window_id));
@@ -777,6 +786,9 @@ impl Workspace {
                 let act = this.ghosts.next_act();
                 this.ghost_act(pane, (task, act), tells, aim, refused.is_none(), window, cx);
                 let done = if what == AppUse::Set { "set" } else { "press" };
+                if refused.is_none() {
+                    this.picture_use((pane, host.1), (task, at), true, window, cx);
+                }
                 let answer = match refused {
                     None => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
                     Some(why) => control::error(&why),
@@ -1360,7 +1372,9 @@ impl Workspace {
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
         (limits, pick): ((Option<usize>, Option<usize>), Pick),
+        at: u64,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let Some(source) = self.ax_source(Some(pane)) else {
@@ -1371,7 +1385,7 @@ impl Workspace {
         };
         let (pick, (depth, nodes)) = picked(pick, limits);
         let read = cx.background_executor().spawn(async move { crate::ax_debug::read_hosted(source, depth, nodes) });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let mut read = read.await;
             let seeing = this
                 .update(cx, |this, _| {
@@ -1387,11 +1401,20 @@ impl Workspace {
                 })
                 .unwrap_or(false);
             let answer = match read {
-                _ if !seeing => control::error("agent mode went off on this pane while it was read"),
-                Err(why) => control::error(&why),
-                Ok(read) => read_answer(pane, Some(task), read, (None, None), pick),
+                _ if !seeing => Err("agent mode went off on this pane while it was read".to_string()),
+                Err(why) => Err(why),
+                Ok(read) => {
+                    let head = serde_json::json!({ "ok": true, "pane": pane });
+                    answered(head, Some(task), read, (None, None), pick)
+                }
             };
-            let _ = reply.send(answer);
+            let served = answer.is_ok();
+            let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
+            if served {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.picture_use((pane, host.1), (task, at), false, window, cx);
+                });
+            }
         })
         .detach();
     }
@@ -1484,7 +1507,9 @@ impl Workspace {
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
         (limits, pick): ((Option<usize>, Option<usize>), Pick),
+        at: u64,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let (pick, (depth, nodes)) = picked(pick, limits);
@@ -1495,19 +1520,26 @@ impl Workspace {
             ..defaults
         };
         // The page's place in ottospace's window, as an app read gives its window's.
-        let window = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
-        let window = Frame::new(window[0].into(), window[1].into(), window[2].into(), window[3].into());
-        cx.spawn(async move |this, cx| {
+        let area = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
+        let area = Frame::new(area[0].into(), area[1].into(), area[2].into(), area[3].into());
+        cx.spawn_in(window, async move |this, cx| {
             let started = std::time::Instant::now();
             let read = web_read(&this, cx, pane, (task, pass.as_ref()), limits, None).await;
             let millis = started.elapsed().as_secs_f64() * 1000.;
             let seeing = this.update(cx, |this, _| this.still_answers(pane, (task, pass.as_ref()))).unwrap_or(false);
             let answer = match read {
-                _ if !seeing => control::error("agent mode went off on this pane while it was read"),
-                Err(why) => control::error(&why),
-                Ok((tree, url)) => read_answer(pane, Some(task), (window, millis, tree), url, pick),
+                _ if !seeing => Err("agent mode went off on this pane while it was read".to_string()),
+                Err(why) => Err(why),
+                Ok((tree, url)) => {
+                    let head = serde_json::json!({ "ok": true, "pane": pane });
+                    answered(head, Some(task), (area, millis, tree), url, pick)
+                }
             };
-            let _ = reply.send(answer);
+            let served = answer.is_ok();
+            let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
+            if served {
+                picture_page(&this, cx, (task, pane, at), false).await;
+            }
         })
         .detach();
     }
@@ -1545,14 +1577,24 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let params = serde_json::json!({ "format": "png" });
         if let Some(why) = self.crashed(pane).or_else(|| self.on_file(pane)) {
             return drop(reply.send(control::error(&why)));
         }
-        let Some(answer) = self.web.devtools(pane, "Page.captureScreenshot", params) else {
+        let Some(make) = self.page_shot(pane) else {
             return drop(reply.send(control::error("no page open in this pane: it opens once on show")));
         };
-        let make = move || {
+        self.keep_look(pane, (task, pass), Some(at), make, reply, window, cx);
+    }
+
+    /// Pane `pane`'s page asked for its picture; what waits for it, off this thread. None: no page open
+    /// there, or a local file still shows.
+    fn page_shot(&mut self, pane: PaneId) -> Option<impl FnOnce() -> Result<Vec<u8>, &'static str> + Send + use<>> {
+        if self.web.on_file(pane) {
+            return None;
+        }
+        let params = serde_json::json!({ "format": "png" });
+        let answer = self.web.devtools(pane, "Page.captureScreenshot", params)?;
+        Some(move || {
             #[derive(serde::Deserialize)]
             struct Shot {
                 data: String,
@@ -1574,8 +1616,7 @@ impl Workspace {
             let mut out = std::io::Cursor::new(Vec::new());
             small.write_to(&mut out, image::ImageFormat::Png).map_err(|_| "the picture could not be made")?;
             Ok(out.into_inner())
-        };
-        self.keep_look(pane, (task, pass), Some(at), make, reply, window, cx);
+        })
     }
 
     /// A look's picture, made by `make` off the UI thread, written 0600 in the look folder of this
@@ -1631,7 +1672,9 @@ impl Workspace {
             let _ = reply.send(answer);
             // After the reply: the agent does not wait for the user's copy.
             let Some(at) = at else { return };
-            show_look(&this, cx, (task, pane, at), png).await;
+            let hosted = this.read_with(cx, |this, _| this.hosted.get(&pane).map(|hosted| hosted.window_id));
+            let of = hosted.ok().flatten().map_or(ReadOf::Pane(pane), ReadOf::Window);
+            show_look(&this, cx, (task, pane, at), (of, true), png).await;
         })
         .detach();
     }
@@ -1697,7 +1740,8 @@ impl Workspace {
                 let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
                 let at = this.window_used(task, of, step, window, cx);
                 if let Ok(png) = &answer {
-                    this.audit(task, (id, AppUse::Look, at), name, None, Some(Ok(png.clone())), cx);
+                    let behind = this.window_behind(id, None, window);
+                    this.audit(task, (id, AppUse::Look, at, behind), name, None, Some(Ok(png.clone())), cx);
                 }
                 let text = match &answer {
                     Ok(_) => {
@@ -1712,10 +1756,76 @@ impl Workspace {
                 answer.ok().map(|png| (at, png))
             });
             if let Ok(Some((at, png))) = shown {
-                show_look(&this, cx, (task, agent_mode::NO_PANE, at), png).await;
+                show_look(&this, cx, (task, agent_mode::NO_PANE, at), (ReadOf::Window(id), true), png).await;
             }
         })
         .detach();
+    }
+
+    /// What a read or an act (`acted`: once its app has had a moment to answer it) of a task left in window `id` of
+    /// app pane `pane`, pictured for the user alone, on its row (`task`, `at`) in the conversation. The agent waits
+    /// for none of it, and is told of none. A desktop window's comes from the user's audit (`show_use`).
+    fn picture_use(
+        &self,
+        (pane, id): (PaneId, u32),
+        (task, at): (TaskId, u64),
+        acted: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.pictures_for(task) {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            if acted {
+                cx.background_executor().timer(crate::audit::SETTLES).await;
+            }
+            let frame = this.read_with(cx, |this, _| this.use_frame(pane, id)).ok().flatten();
+            let Some(frame) = frame else { return };
+            let make = async move { crate::collect::frame_png(&frame, Some(LOOK_MOST)) };
+            let Some(png) = cx.background_executor().spawn(make).await else { return };
+            // Its app turned off, or the user in it, while it was pictured: none.
+            if this.read_with(cx, |this, _| this.use_frame(pane, id).is_some()).unwrap_or(false) {
+                show_use(&this, cx, (task, pane, at), ReadOf::Window(id), png).await;
+            }
+        })
+        .detach();
+    }
+
+    /// Whether `task`'s uses are pictured: it has a conversation to show them, and pictures are kept.
+    fn pictures_for(&self, task: TaskId) -> bool {
+        let chat = self.model.chat(&ottospace_core::talk::Subject::Task(task));
+        chat.is_some() && crate::config::live().capture.keep_images
+    }
+
+    /// Whether a picture of a use of `of`, in `pane` or none, may still be shown: its app at See or more.
+    fn use_stays(&self, pane: PaneId, of: ReadOf) -> bool {
+        match of {
+            ReadOf::Window(id) if pane == agent_mode::NO_PANE => {
+                let window = self.model.desktop().windows().iter().find(|w| w.id == id);
+                window.is_some_and(|w| self.model.window_picture_stays(&w.app))
+            }
+            _ => self.still_sees(pane),
+        }
+    }
+
+    /// Whether the picture hashed `hash` is the last of `of` in `task`'s conversation, and still there.
+    fn shows(&self, of: ReadOf, task: TaskId, hash: u64) -> bool {
+        let last = self.looks.pictured.get(&(of, task));
+        last.is_some_and(|(last, image)| *last == hash && self.model.holds_image(image))
+    }
+
+    /// What window `id` of app pane `pane` shows now; none while it may not be pictured.
+    fn use_frame(&self, pane: PaneId, id: u32) -> Option<crate::Frame> {
+        // Still the window used, and parked: a live one is the user's, and the frame held is from before.
+        let hosted = self.hosted.get(&pane).filter(|hosted| hosted.window_id == id && hosted.paused.is_none())?;
+        // The stream says nothing while its window is not drawn (another Space): the frame held may be old.
+        let quiet = now_ms().saturating_sub(hosted.latest.seen.load(Ordering::Relaxed)) > crate::collect::STALE_MS;
+        let old = quiet || hosted.latest.old.load(Ordering::Relaxed);
+        if old || self.model.live == Some(pane) || !self.still_sees(pane) {
+            return None;
+        }
+        Some(crate::Frame(hosted.frame()?))
     }
 
     /// Whether look folder `folder` is still `key`'s: then at most `LOOKS_KEPT` stay in it (one finished late
@@ -1779,11 +1889,34 @@ pub(crate) fn window_png(id: u32, frame: Frame, real: bool) -> Result<Vec<u8>, S
     ottospace_mac::image::png_from_rgba(w, h, &rgba).ok_or("the picture could not be made".to_string())
 }
 
-/// The user's copy of the picture `task` looked at in `pane` at `at`: on that look's row in its conversation.
+fn hashed(png: &[u8]) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(png)
+}
+
+/// As `show_look`, a picture of what a use of `of` left there: none if it is the same as the last one shown.
+pub(crate) async fn show_use(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncWindowContext,
+    row: (TaskId, PaneId, u64),
+    of: ReadOf,
+    png: Vec<u8>,
+) {
+    let (hash, png) = cx.background_executor().spawn(async move { (hashed(&png), png) }).await;
+    let new = this.read_with(cx, |this, _| this.pictures_for(row.0) && !this.shows(of, row.0, hash));
+    if new.unwrap_or(false) {
+        show_look(this, cx, row, (of, false), png).await;
+    }
+}
+
+/// The user's copy of a picture of `task`'s use of `pane` at `at`: on that use's row in its conversation. `of`:
+/// the window or page it is of, whose next picture may be the same (`Workspace::shows`). `asked`: a
+/// look, always shown; any other use's only if it may still be, and is new.
 async fn show_look(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncWindowContext,
     (task, pane, at): (TaskId, PaneId, u64),
+    (of, asked): (ReadOf, bool),
     png: Vec<u8>,
 ) {
     // A task in Terminal view has no conversation to show it: no copy.
@@ -1791,14 +1924,46 @@ async fn show_look(
     if !this.read_with(cx, |this, _| this.model.chat(&subject).is_some()).unwrap_or(false) {
         return;
     }
-    let kept = cx.background_executor().spawn(async move { crate::conversation::keep_image(&png) }).await;
-    let Some(image) = kept else { return };
+    let kept = async move { crate::conversation::keep_image(&png).map(|image| (hashed(&png), image)) };
+    let Some((hash, image)) = cx.background_executor().spawn(kept).await else { return };
     let (id, kind) = (image.id().to_string(), image.kind().to_string());
     let _ = this.update_in(cx, |this, window, cx| {
+        // Pictures turned off, the app too, or the same shown by another use, while the file was written: none.
+        if !asked && (!this.use_stays(pane, of) || !this.pictures_for(task) || this.shows(of, task, hash)) {
+            return;
+        }
         this.dispatch(Action::AppPictured { task, pane, at, id, kind }, Origin::System, window, cx);
+        if this.model.holds_image(&image) {
+            this.looks.pictured.insert((of, task), (hash, image.clone()));
+        }
     });
     // Not taken (refused, its row gone, the window closed): its file goes.
     let _ = this.update(cx, |this, cx| this.drop_images(&[image], cx));
+}
+
+/// `Workspace::picture_use` of a web pane's page: what a task's read, click, typing or key left there.
+async fn picture_page(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncWindowContext,
+    (task, pane, at): (TaskId, PaneId, u64),
+    acted: bool,
+) {
+    if !this.read_with(cx, |this, _| this.pictures_for(task)).unwrap_or(false) {
+        return;
+    }
+    if acted {
+        cx.background_executor().timer(crate::audit::SETTLES).await;
+    }
+    let make = this.update(cx, |this, _| {
+        let may = this.still_sees(pane) && this.pictures_for(task);
+        may.then(|| this.page_shot(pane)).flatten()
+    });
+    let Some(make) = make.ok().flatten() else { return };
+    let Ok(png) = cx.background_executor().spawn(async move { make() }).await else { return };
+    // Turned off, or gone to a local file, while it was pictured: none.
+    if this.read_with(cx, |this, _| this.still_sees(pane) && !this.web.on_file(pane)).unwrap_or(false) {
+        show_use(this, cx, (task, pane, at), ReadOf::Pane(pane), png).await;
+    }
 }
 
 /// Removes the pictures in `folder` numbered `LOOKS_KEPT` or more before `latest`.
@@ -2415,4 +2580,19 @@ async fn focused(
     let active = ask(this, cx, pane, who, "Runtime.evaluate", serde_json::json!({ "expression": ACTIVE })).await?;
     let Some(object) = active["result"]["objectId"].as_str() else { return Ok((None, String::new(), Vec::new())) };
     describe(this, cx, pane, who, serde_json::json!({ "objectId": object })).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each use has a time of its own, and a clock set back an hour is not waited out.
+    #[test]
+    fn a_uses_time_is_its_own_and_follows_a_clock_set_back() {
+        let mut looks = Looks::default();
+        let (first, second) = (looks.used_at(), looks.used_at());
+        assert!(second > first);
+        looks.used = now_ms() + 3_600_000;
+        assert!(looks.used_at() <= now_ms());
+    }
 }

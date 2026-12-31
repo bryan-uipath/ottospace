@@ -268,6 +268,8 @@ pub struct Confirm {
     /// state as `true`: its id is made from its name.
     #[serde(serialize_with = "named")]
     pub applet: Option<String>,
+    /// Not the quit question: "Delete its record?" for what this task's agent did in the desktop's windows (its audit).
+    pub audit: Option<TaskId>,
     /// Not the quit question: "Turn on config.ts?" for the text of this SHA-256 (`config_ts`). In the state as `true`.
     #[serde(serialize_with = "named")]
     pub config_ts: Option<String>,
@@ -347,6 +349,7 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.board.is_some() => ("Keep them", "Delete notes"),
+            _ if self.audit.is_some() => ("Keep it", "Delete record"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
             _ if self.factory.is_some() => ("Cancel", "Turn on"),
@@ -404,6 +407,9 @@ impl Confirm {
         if self.board.is_some() {
             return "Delete all its notes?".into();
         }
+        if self.audit.is_some() {
+            return "Delete this task's record?".into();
+        }
         if self.note.is_some() {
             return "Delete it from your notes?".into();
         }
@@ -436,6 +442,7 @@ impl Confirm {
             || self.note.is_some()
             || self.applet.is_some()
             || self.board.is_some()
+            || self.audit.is_some()
     }
 
     /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
@@ -3624,6 +3631,14 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
+    /// The shell's: the audits on disk now, by name (`audit::shown`).
+    AuditsRead {
+        there: std::collections::BTreeSet<String>,
+    },
+    /// *Delete record…* on a task's steps: its audit goes from disk, asked first. Only the user's.
+    AuditDelete {
+        task: TaskId,
+    },
     /// The shell's: how far a task's use of desktop window `window` is.
     WindowUsed {
         task: TaskId,
@@ -4326,7 +4341,7 @@ pub enum Action {
         refused: Option<String>,
         at: u64,
     },
-    /// The shell's: the picture of the look it recorded at `at` (`AppUsed`), kept as `<id>.<kind>`
+    /// The shell's: the picture of the use it recorded at `at` (`AppUsed`), kept as `<id>.<kind>`
     /// in the private images folder.
     AppPictured {
         task: TaskId,
@@ -5223,6 +5238,8 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
+            | Action::AuditDelete { .. }
             | Action::LayoutUndo
             | Action::AskBarClose
             | Action::AskBarHover { .. }
@@ -5569,6 +5586,7 @@ impl Action {
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
             Action::PageOpen { page: web::Page::Desktop { .. } } => Some(Feature::Workers),
+            Action::PageOpen { page: web::Page::Steps { .. } } | Action::AuditDelete { .. } => Some(Feature::DesktopApps),
             Action::PageOpen { page: web::Page::App { .. } }
             | Action::Design { .. }
             | Action::AppletNew
@@ -5698,6 +5716,7 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
             | Action::LayoutUndo
             | Action::AskBarOpen
             | Action::AskBarClose
@@ -6801,6 +6820,11 @@ pub enum Effect {
     TrashRoutine {
         file: String,
     },
+    /// Delete `task`'s audit from disk, the folder `name` (the user's Delete record…).
+    AuditDelete {
+        task: TaskId,
+        name: String,
+    },
     /// Move this app of the user's to the Trash, with what it keeps and its draft (their Delete app…).
     AppletTrash {
         id: String,
@@ -7850,6 +7874,9 @@ pub struct Model {
     /// the state yet: titles are the user's.
     #[serde(skip)]
     pub(crate) desktop: desktop::Desktop,
+    /// The audits on disk (`audit_name`): whose task's menu offers what it did. Never in the state: they name folders.
+    #[serde(skip)]
+    pub(crate) audits: std::collections::BTreeSet<String>,
     /// The Ask panel while open. Not in the state yet.
     #[serde(skip)]
     pub(crate) ask_bar: Option<ask_bar::AskBar>,
@@ -8495,7 +8522,7 @@ pub struct Model {
     /// The saved agents as last read: an `@name` of one starts its runner and model. Never in the
     /// state: its instructions are the user's.
     #[serde(skip)]
-    pub(crate) saved_agents: Vec<agents::Saved>,
+    pub saved_agents: Vec<agents::Saved>,
     /// Where the saved agents are read from (`~/.ottospace/agents`): an agent's draft writes there.
     #[serde(skip)]
     pub(crate) agents_dir: Option<String>,
@@ -8886,6 +8913,7 @@ impl Default for Model {
             zen: None,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
+            audits: Default::default(),
             side_rail: side_rail::SideRail::default(),
             language: language::Language::default(),
             config_ts: Default::default(),
@@ -10908,7 +10936,7 @@ impl Model {
         self.settle_packet();
         self.settle_board();
         if ticked {
-            self.settle_timeouts(&mut effects);
+            self.settle_factories(&mut effects);
         }
         self.settle_name();
         self.settle_design(&mut effects);
@@ -11468,6 +11496,7 @@ impl Model {
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
         let config_stands = config.is_some_and(|hash| self.config_ts_asks(hash));
+        let audited = self.confirm.as_ref().and_then(|c| c.audit).is_some_and(|id| self.audited(id));
         let factory = self.confirm.as_ref().and_then(|c| c.factory.as_ref());
         let factory_stands = factory.is_some_and(|of| self.factory_asks(of));
         let panes = &self.panes;
@@ -11492,6 +11521,8 @@ impl Model {
                 None if confirm.routine.is_some() => routine_listed,
                 // "Delete all its notes?" goes once none of them is left.
                 None if let Some((name, notes)) = &confirm.board => self.routines.board_has(name, notes),
+                // "Delete this task's record?" goes once none is kept.
+                None if confirm.audit.is_some() => audited,
                 // "Delete it?" goes once it is not listed.
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
                 // "Delete this app?" too.
@@ -12809,9 +12840,10 @@ impl Model {
             }
             Action::GroupFold { group } => {
                 let selected = self.list_row();
-                match self.groups_folded.iter().position(|folded| *folded == group) {
-                    Some(at) => drop(self.groups_folded.remove(at)),
-                    None => self.groups_folded.push(group.clone()),
+                match (&group, self.groups_folded.iter().position(|folded| *folded == group)) {
+                    (ListGroup::Own(id, key), _) => self.own_fold(*id, key),
+                    (_, Some(at)) => drop(self.groups_folded.remove(at)),
+                    (_, None) => self.groups_folded.push(group.clone()),
                 }
                 // On its row still, else on the heading that folded it.
                 if selected.is_some() {
@@ -13533,6 +13565,17 @@ impl Model {
                 self.confirm = None;
                 self.board_drop(&name, |note| notes.contains(&note.id), effects);
             }
+            // Yes to "Delete this task's record?".
+            Action::QuitConfirm if let Some(task) = self.confirm.as_ref().and_then(|c| c.audit) => {
+                self.confirm = None;
+                let name = self.audit_name(task);
+                if self.audits.remove(&name) {
+                    if let Some(chat) = self.chat_mut(&crate::talk::Subject::Task(task)) {
+                        chat.transcript.uses_forgotten();
+                    }
+                    effects.push(Effect::AuditDelete { task, name });
+                }
+            }
             // Yes to "Delete it?": a file or folder of the notes, to the Trash.
             Action::QuitConfirm if let Some(path) = self.confirm.as_ref().and_then(|c| c.note.clone()) => {
                 self.confirm = None;
@@ -14253,6 +14296,8 @@ impl Model {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
+            | Action::AuditDelete { .. }
             | Action::LayoutUndo => {}
             action @ (Action::AskBarOpen
             | Action::AskBarClose
@@ -17268,6 +17313,7 @@ impl Model {
             || self.call_ends().is_some_and(|at| at <= now)
             || self.ideas_due().is_some_and(|at| at <= now)
             || self.language_ends().is_some_and(|at| at <= now)
+            || self.releases_next().is_some_and(|at| at <= now)
             || !self.spent_spaces().is_empty()
     }
 
@@ -17326,6 +17372,7 @@ impl Model {
             self.call_ends(),
             self.ideas_due(),
             self.language_ends(),
+            self.releases_next(),
         ]
         .into_iter()
         .flatten()
@@ -20837,6 +20884,8 @@ mod tests {
         Action::DesktopGrant { .. },
         Action::WindowPlace { .. },
         Action::WindowUsed { .. },
+        Action::AuditsRead { .. },
+        Action::AuditDelete { .. },
         Action::WindowTile { .. },
         Action::AppOpen { .. },
         Action::LayoutUndo,
@@ -21700,6 +21749,8 @@ mod tests {
             Action::DesktopWindows { windows: Vec::new() },
             Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
             Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
+            Action::AuditsRead { there: Default::default() },
+            Action::AuditDelete { task: 1 },
             Action::WindowUsed {
                 task: 1,
                 window: 1,
@@ -23150,10 +23201,13 @@ mod tests {
                     Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
                     Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
-                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
+                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } | Action::AuditsRead { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(desktop::SHELLS_ALONE)
                     }
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    Action::AuditDelete { .. } => Some(crate::audit::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
@@ -34921,10 +34975,13 @@ mod tests {
                     Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
                     Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
-                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
+                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } | Action::AuditsRead { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some(desktop::SHELLS_ALONE)
                     }
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
+                    Action::AuditDelete { .. } => Some(crate::audit::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
