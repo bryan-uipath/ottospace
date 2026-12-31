@@ -1280,6 +1280,39 @@
       }
     },
     {
+      "name": "factory_result",
+      "description": "Only if told you are a factory's station: end your work packet, once.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "false: you could not"
+          },
+          "summary": {
+            "type": "string",
+            "description": "what you did, or why not"
+          },
+          "pr": {
+            "type": "string",
+            "description": "its pull request"
+          },
+          "output": {
+            "type": "object",
+            "description": "the fields you were asked for"
+          }
+        },
+        "required": [
+          "done",
+          "summary"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "task_handoff",
       "description": "Save a checkpoint for the next runner; replaces the last.",
       "inputSchema": {

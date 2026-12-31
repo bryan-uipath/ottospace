@@ -79,7 +79,7 @@ impl StartRow {
 impl Model {
     /// Task `id`, while what its start uses can still be changed: never started, no routine's run.
     pub(super) fn start_open(&self, id: TaskId) -> Option<&Task> {
-        let task = self.tasks.live(id).filter(|task| task.undone() && task.routine.is_none())?;
+        let task = self.tasks.live(id).filter(|task| task.undone() && !task.unattended())?;
         self.never_started(id).then_some(task)
     }
 

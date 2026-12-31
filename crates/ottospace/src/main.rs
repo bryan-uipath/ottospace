@@ -1015,8 +1015,6 @@ enum Mark {
     ToastDispatch(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
-    /// A Tasks heading's fold mark (0), name (1) and count (2): a test run's `heading_rects`.
-    Heading(Heading, u8),
     /// A draft's row of the quit question, by its place in `Confirm::unsent`.
     QuitRow(usize),
     /// A question's buttons: its way out (0), its yes (1), its × (2).
@@ -2453,6 +2451,9 @@ impl Workspace {
         if let Some(arms) = config::read_later_arms() {
             model.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
         }
+        if let Some(kept) = config::read_applet_grants() {
+            model.update(Action::SetAppletGrants { kept }.sent_by(Origin::System));
+        }
         model.update(Action::SetZone { zone: calendar::zone(now_ms()) }.sent_by(Origin::System));
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
         model.update(Action::RestoreEvidence { kept: config::load_evidence() }.sent_by(Origin::System));
@@ -3594,7 +3595,7 @@ impl Workspace {
                 Effect::OpenPr { .. } => {}
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
-                Effect::PageReload { pane } => self.page_reload(*pane),
+                Effect::PageReload { pane } => self.page_reload(*pane, window, cx),
                 Effect::AppletMake { make } => self.applet_make(make.clone(), window, cx),
                 Effect::Design { id, job } => self.design_job(*id, job, window, cx),
                 Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
@@ -3683,6 +3684,13 @@ impl Workspace {
                 Effect::SaveLaterArms { arms } => {
                     if let Err(err) = config::save_later_arms(arms) {
                         self.error = Some(format!("later.json: {err}"));
+                    }
+                }
+                Effect::AppletMay { n, may } => self.applet_may(*n, *may),
+                Effect::AppletStop { app, host } => self.applet_stop(app, host),
+                Effect::SaveAppletGrants { kept } => {
+                    if let Err(err) = config::save_applet_grants(kept) {
+                        self.error = Some(format!("apps.json: {err}"));
                     }
                 }
                 Effect::SaveRoutineArms { kept } => {
@@ -5314,7 +5322,7 @@ impl Workspace {
                         continue;
                     };
                     let Some(link) = Link::parse(&pr) else {
-                        let _ = reply.send(control::error("pr: a GitHub pull request's URL, owner/repo#12 or 12"));
+                        let _ = reply.send(control::error(crate::factories::BAD_PR));
                         continue;
                     };
                     let links = vec![Link { own: true, ..link }];
@@ -5322,6 +5330,15 @@ impl Workspace {
                     let own = self.model.tasks.get(id).map(|task| task.prs.iter().filter(|link| link.own));
                     let own: Vec<&Link> = own.into_iter().flatten().collect();
                     let _ = reply.send(serde_json::json!({ "ok": true, "task": id, "prs": own }).to_string());
+                    continue;
+                }
+                Request::FactoryResult { done, summary, pr, output } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("factory_result requires a live task pass"));
+                        continue;
+                    };
+                    let said = self.factory_result(id, (done, summary, pr, output), window, cx);
+                    let _ = reply.send(said.map_or_else(|why| control::error(&why), |()| r#"{"ok":true}"#.into()));
                     continue;
                 }
                 Request::AgentMemory { note, key, scope } => {
@@ -6861,6 +6878,8 @@ impl Workspace {
             "page_stops": self.page_stops(),
             // Test runs only: pages asking to load from this Mac or the local network, and panes with an answer kept.
             "local_access": std::env::var_os("OTTOSPACE_E2E").map(|_| self.local_json()),
+            // Test runs only: where the buttons of permission cards are, which no sneak label says.
+            "permission_buttons": std::env::var_os("OTTOSPACE_E2E").map(|_| self.controls.permissions()),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
@@ -7263,18 +7282,6 @@ impl Workspace {
             "ax_mode_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
                 let drawn = |pane: &PaneId| Some((pane.to_string(), rect(self.controls.bounds(&format!("ax-mode:{pane}"))?)));
                 self.model.ax_mode.facts.keys().filter_map(drawn).collect::<BTreeMap<_, _>>()
-            }),
-            // Test runs only: where each Tasks heading's fold mark, name and count were drawn
-            // (`done:fold`, `done:label`, `done:count`). Null outside a test run.
-            "heading_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
-                let parts = ["fold", "label", "count"];
-                let named = |(mark, bounds): (&Mark, &Bounds<Pixels>)| match mark {
-                    Mark::Heading(heading, at) => {
-                        Some((format!("{}:{}", heading_name(*heading), parts[*at as usize]), rect(*bounds)))
-                    }
-                    _ => None,
-                };
-                marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
             }),
             // While the key reference shows, in a test run: its groups' binding ids in order, the
             // known ones and whether they are open, and where `Known · n` is drawn. Else null.
@@ -8580,7 +8587,11 @@ impl Workspace {
             body = body
                 .on_mouse_down(
                     button,
-                    cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        // Not the second press of a double click on ×, which lands on the page under it.
+                        if e.click_count == 1 {
+                            this.applet_pressed(id, window, cx);
+                        }
                         send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
                     }),
                 )
@@ -8798,7 +8809,7 @@ impl Workspace {
             && !key.modifiers.alt
             && self.model.sidebar() == Some(Section::Changes)
             && self.model.rail_focus.is_none()
-            && let Some(row) = self.model.list
+            && let Some(row) = self.model.changes_selected()
         {
             self.dispatch(Action::ChangesDone { row }, self.input, window, cx);
             return cx.notify();
@@ -8903,7 +8914,7 @@ impl Workspace {
     fn task_undo_line(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let notice = self.task_offer()?;
         let line = self.undo_line("task-undo", notice.moved.title());
-        Some(line.on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx))))
+        Some(line.mb_1().on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx))))
     }
 
     /// ⌘J: the next task that needs you.
@@ -10283,12 +10294,6 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A click on a heading of the Tasks section folds or unfolds it.
-    pub(crate) fn click_heading(&mut self, heading: Heading, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::ToggleGroup { heading }, self.input, window, cx);
-        cx.notify();
-    }
-
     /// A click on a button of a task's row, by the button's name: `task-snooze` (its menu), `task-dismiss`
     /// (Done, or Cancel on one never started) or `task-clear` (a done task's, as Done). Each offers to be undone.
     pub(crate) fn click_row_button(&mut self, button: &str, id: TaskId, window: &Window, cx: &mut Context<Self>) {
@@ -10356,42 +10361,19 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A heading of the Tasks section, the Sessions one too: a fold mark, its name and how many
-    /// it holds. A click folds it. `selected`: list mode is on it, and ↵ or space folds it.
+    /// A heading of the Tasks section, the Sessions one too. `listed`: its place among the list's rows.
     fn heading_row(
         &self,
         heading: Heading,
         count: usize,
         collapsed: bool,
-        selected: bool,
+        listed: usize,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let color = match heading {
-            Heading::NeedsYou => theme::task(Group::NeedsYou),
-            _ => theme::MUTED,
-        };
-        // Each part noted where it is drawn, for a test run (`heading_rects`).
-        let part = |at: u8| mark(&self.marks, Mark::Heading(heading, at));
-        let fold = ui::fold_mark(!collapsed).size_full().text_color(rgb(theme::MUTED));
-        div()
-            .id(("task-heading", heading as usize))
-            .px_2()
-            .pt_2()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .text_xs()
-            .text_color(rgb(color))
-            .cursor_pointer()
-            .hover(|s| s.text_color(rgb(theme::TEXT)))
-            .when(selected, |d| d.pb_0p5().rounded_md().bg(rgb(theme::SELECTED)))
-            .children(ui::focus_probe(selected))
-            .child(div().flex_none().size(px(8.)).relative().child(fold).child(part(0)))
-            .child(div().relative().child(heading.title()).child(part(1)))
-            .child(div().relative().text_color(rgb(theme::MUTED)).child(format!("· {count}")).child(part(2)))
-            .relative()
-            .child(self.controls.mark(format!("task-heading:{}", heading_name(heading))))
-            .on_click(cx.listener(move |this, _, window, cx| this.click_heading(heading, window, cx)))
+        let control = format!("task-heading:{}", heading_name(heading));
+        let name = (heading.title().to_string(), count);
+        self.group_heading(control, (!collapsed, listed), name, None, Action::ToggleGroup { heading }, cx)
+            .when(heading == Heading::NeedsYou, |d| d.text_color(rgb(theme::task(Group::NeedsYou))))
     }
 
     /// The Elsewhere group: agent sessions found for the listed repositories that are no
@@ -10402,9 +10384,8 @@ impl Workspace {
         if bar.total == 0 {
             return Vec::new();
         }
-        let selected = self.model.list == Some(listed);
         // Its count is of those in range (7 days unless the settings say otherwise).
-        let heading = self.heading_row(Heading::Sessions, bar.count, bar.collapsed, selected, cx);
+        let heading = self.heading_row(Heading::Sessions, bar.count, bar.collapsed, listed, cx);
         let total = SharedString::from(format!("{} in all", bar.total));
         let heading = heading.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(total.clone()))));
         let mut rows = vec![heading.into_any_element()];
@@ -10414,7 +10395,7 @@ impl Workspace {
             group.push(self.session_row(row, None, self.model.list == Some(listed), cx));
             listed += 1;
         }
-        rows.extend(well(group, 4.));
+        rows.extend(well(group, 0.));
         rows
     }
 
@@ -10425,6 +10406,7 @@ impl Workspace {
         let peek = self.model.hidden_peek;
         let line = div()
             .id("sessions-hidden")
+            .mt_1()
             .px_2()
             .text_xs()
             .text_color(rgb(theme::MUTED))
@@ -10514,15 +10496,14 @@ impl Workspace {
             rows = self.render_projects(self.model.project_groups(now_ms()), &mut listed, cx);
         }
         for section in self.model.task_sections(now_ms()).into_iter().filter(|_| by_state) {
-            let selected = self.model.list == Some(listed);
             rows.push(
-                self.heading_row(section.heading, section.count, section.collapsed, selected, cx).into_any_element(),
+                self.heading_row(section.heading, section.count, section.collapsed, listed, cx).into_any_element(),
             );
             listed += 1;
             let mut group = Vec::new();
             for mut row in section.rows {
                 let fold = row.fold.take();
-                group.push(self.task_row(row, listed, cx));
+                group.push(self.task_row(row, listed, 0, cx));
                 listed += 1;
                 if let Some(fold) = &fold {
                     group.push(self.run_fold_row(fold, self.model.list == Some(listed), cx));
@@ -10534,7 +10515,7 @@ impl Workspace {
                 group.push(self.session_row(&card.row, Some(card), self.model.list == Some(listed), cx));
                 listed += 1;
             }
-            rows.extend(well(group, 4.));
+            rows.extend(well(group, 0.));
         }
         // Nothing listed: say so, with the button that files a task.
         let empty = rows.is_empty().then(|| {
@@ -10553,7 +10534,7 @@ impl Workspace {
         let notice = self.task_undo_line(cx);
         let sessions = self.render_sessions(listed, cx);
         let hidden = self.hidden_line(cx);
-        let list = div().id("tasks").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
+        let list = div().id("tasks").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(notice).children(empty).children(rows);
         let list =
             self.bars.tracked("tasks", list.children(sessions).children(hidden), &self.list_scroll, theme::RAISED);
@@ -10565,7 +10546,7 @@ impl Workspace {
     /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (its priority before it unless P3) and one fact
     /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
-    fn task_row(&self, row: TaskRow, at: usize, cx: &Context<Self>) -> AnyElement {
+    fn task_row(&self, row: TaskRow, at: usize, depth: usize, cx: &Context<Self>) -> AnyElement {
         // Reserve the title and each detail line, including offscreen pending cards.
         let lines = usize::from(row.thinking.is_some() || row.live.is_some())
             + row.pending.len()
@@ -10574,7 +10555,7 @@ impl Workspace {
             + usize::from(row.needs);
         self.virtual_row(Some(at), None, ROW + TASK_LINE * lines as f32, cx, move |this, cx| {
             let task = this.model.tasks.get(row.id).expect("task listed this frame");
-            this.task_row_body(task, &row, this.model.list == Some(at), cx)
+            ui::nested(this.task_row_body(task, &row, this.model.list == Some(at), cx), depth)
         })
     }
 
@@ -11621,6 +11602,10 @@ impl Workspace {
                     Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
                     None => {
                         let body = self.web_body(id, &url, cx);
+                        let body = match self.render_applet_card(id, cx) {
+                            Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
+                            None => body,
+                        };
                         match self.design_bar(id, cx) {
                             Some(bar) => {
                                 let page = div().flex_1().min_h_0().child(body);
@@ -14047,6 +14032,7 @@ impl Render for Workspace {
                     | Mark::Routine(_)
                     | Mark::Factory(_)
                     | Mark::Applet(_)
+                    | Mark::Change(_)
                     | Mark::Skill(_)
                     | Mark::Project(_)
                     | Mark::Past(_)
@@ -14061,7 +14047,6 @@ impl Render for Workspace {
                     | Mark::ToastDispatch(_)
                     | Mark::Space(_)
                     | Mark::KeysKnown
-                    | Mark::Heading(..)
                     | Mark::StatusMode
                     | Mark::StatusResting
                     | Mark::StatusPlace

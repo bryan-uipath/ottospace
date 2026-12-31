@@ -168,6 +168,15 @@ impl Controls {
         here.or_else(|| painted.beside.values().find_map(|drawn| drawn.get(id)).map(|(shown, ..)| *shown))
     }
 
+    /// Each button of a permission card drawn, and where (`sneak::permission`).
+    pub fn permissions(&self) -> BTreeMap<String, serde_json::Value> {
+        let drawn = self.drawn_with("applet-").into_iter().chain(self.drawn_with("local-"));
+        drawn
+            .filter(|(id, _)| ottospace_core::sneak::permission(id))
+            .map(|(id, at)| (id, crate::rect(at).into()))
+            .collect()
+    }
+
     /// Each control drawn whose id starts with `prefix`, and where.
     pub fn drawn_with(&self, prefix: &str) -> BTreeMap<String, Bounds<Pixels>> {
         let painted = self.0.borrow();
@@ -877,8 +886,7 @@ impl Workspace {
             // `project:` with no name is the group of no project.
             ("project" | "project-done", _) => {
                 let project = Some(name.to_string()).filter(|name| !name.is_empty());
-                self.click_project(project, kind == "project-done", window, cx);
-                None
+                Some(Action::ToggleProject { project, done: kind == "project-done" })
             }
             ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
             // A Routines group's heading, by its repository (none: global).
@@ -893,6 +901,10 @@ impl Workspace {
             ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
             ("agent-group", "built-in") => Some(Action::GroupFold { group: ListGroup::BuiltIn }),
             ("agent-group", _) => Some(Action::GroupFold { group: ListGroup::Saved }),
+            ("change-group", _) => {
+                let area = serde_json::from_value(serde_json::json!(name)).ok();
+                area.map(|area| Action::GroupFold { group: ListGroup::Changes(area) })
+            }
             // By its repository (none: global).
             ("applet-group" | "factory-group", _) => {
                 let repo = Some(name.to_string()).filter(|name| !name.is_empty());
@@ -901,10 +913,8 @@ impl Workspace {
             }
             ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
-                if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
-                    self.click_heading(heading, window, cx);
-                }
-                None
+                let heading = serde_json::from_value(serde_json::json!(name)).ok();
+                heading.map(|heading| Action::ToggleGroup { heading })
             }
             ("task-snooze" | "task-hold" | "task-dismiss" | "task-clear", _) => {
                 if let Some(id) = number {
@@ -1040,9 +1050,6 @@ impl Workspace {
                     // A pane's tab: shown, or closed.
                     ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
                     ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
-                    ("local-allow" | "local-block" | "local-later", Some(pane)) => {
-                        self.click_local(kind.trim_start_matches("local-"), pane, window, cx)
-                    }
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
                     // A file pane's title: its menu, the keys on its first item.
                     ("title", Some(pane)) => {

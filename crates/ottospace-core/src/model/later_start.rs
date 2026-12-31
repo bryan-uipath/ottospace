@@ -88,7 +88,7 @@ impl Model {
     }
 
     /// `name`'s agent as `agent_start` would start it, with `persona`'s instructions if it has none of its own.
-    fn later_agent(&self, name: &str, persona: Option<&str>, picked: Option<&str>) -> Starts {
+    pub(super) fn later_agent(&self, name: &str, persona: Option<&str>, picked: Option<&str>) -> Starts {
         let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
         let launch = agents::launch(Some(name), default, models, saved, String::new());
         let instructed = |name| agents::instructed(name, models, saved);

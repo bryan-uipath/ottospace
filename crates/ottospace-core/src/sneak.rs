@@ -44,6 +44,15 @@ pub fn destructive(id: &str) -> bool {
             .any(|of| id.starts_with(of))
 }
 
+/// A button of a card that asks the user for a permission: an app's (`applets::grants`), a site's (`local_access`).
+/// It has no label: its click alone answers, so no letters do, whoever typed them.
+pub fn permission(id: &str) -> bool {
+    ["applet-", "local-"]
+        .iter()
+        .filter_map(|card| id.strip_prefix(card))
+        .any(|button| ["allow:", "block:", "later:"].iter().any(|of| button.starts_with(of)))
+}
+
 /// Why a client's sneak mode does not start over the new-task box: the user's letters are typing
 /// its line, and the next one would press a label (Start) instead.
 pub const BOX_USERS: &str = "only the user starts sneak mode over the new-task box: their keys type its line";
@@ -155,7 +164,7 @@ impl Sneak {
     /// As `new`; with `room`, a label is left free so an app pane's elements get labels later
     /// and these keep theirs.
     pub fn leaving_room(targets: Vec<Target>, room: bool) -> Option<Self> {
-        let own = targets.into_iter().filter(|t| own_id(t).is_some()).collect();
+        let own = targets.into_iter().filter(|t| own_id(t).is_some_and(|id| !permission(id))).collect();
         let mut targets = assign(own, room.into());
         sneak_place::place(&mut targets);
         // Keys alone: nothing to type.
@@ -386,6 +395,22 @@ mod tests {
         assert!(!in_compose("compose:tag:p1") && !in_compose("talk-image:0") && !in_compose("compose-edge"));
         let xs = ["snapshot:0", "compose-image:0", "pill:meeting", "compose-folder-clear"];
         assert!(xs.iter().all(|id| destructive(id)) && !destructive("compose:tag:#"));
+    }
+
+    #[test]
+    fn a_permission_cards_buttons_get_no_label() {
+        let card = |of: &str| ["allow", "block", "later"].map(|button| format!("{of}-{button}:3"));
+        let ids: Vec<String> = [card("applet"), card("local")].concat();
+        let drawn = |ids: &[String]| ids.iter().enumerate().map(|(n, id)| own(id, n as f64 * 30., 0.)).collect();
+        let all = [ids.clone(), vec!["applet-menu:3".into(), "close:3".into()]].concat();
+        let mut sneak = Sneak::new(drawn(&all)).unwrap();
+        let labelled = |sneak: &Sneak| -> Vec<String> {
+            sneak.targets.iter().filter_map(|t| own_id(&t.target).map(String::from)).collect()
+        };
+        assert_eq!(labelled(&sneak), ["applet-menu:3", "close:3"]);
+        sneak.redraw(&drawn(&all));
+        assert_eq!(labelled(&sneak), ["applet-menu:3", "close:3"], "nor in a later frame");
+        assert!(Sneak::new(drawn(&ids)).is_none(), "nothing to type");
     }
 
     #[test]

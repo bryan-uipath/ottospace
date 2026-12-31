@@ -11,12 +11,16 @@ use ottospace_core::factories::{Factory, Known};
 use ottospace_core::factory_log::Entry;
 use ottospace_core::features::Feature;
 use ottospace_core::list::ListGroup;
+use ottospace_core::model::factory_run::{Given, Power};
+use ottospace_core::pr_links::Link;
 use ottospace_core::routines::{Routine, Routines};
 use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 
 use crate::factory_store::Log;
 use crate::look::rgb;
 use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, well};
+
+pub(crate) const BAD_PR: &str = "pr: a GitHub pull request's URL, owner/repo#12 or 12";
 
 /// What is read: the factories folder and the listed repositories' paths.
 #[derive(Clone, PartialEq)]
@@ -99,11 +103,11 @@ impl Reader {
 }
 
 /// A factory's hover: its file, then its stations and where each leads, or what is wrong with it.
-struct Card(Factory, String);
+struct Card(Factory, String, &'static str);
 
 impl Render for Card {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let Self(factory, file) = self;
+        let Self(factory, file, power) = self;
         let (color, state) = match factory.problems.len() {
             0 => (theme::BORDER_STRONG, "Factory".to_string()),
             _ => (theme::ERROR, said(factory)),
@@ -118,6 +122,7 @@ impl Render for Card {
             .children(factory.problems.iter().cloned().map(line))
             .children((factory.more > 0).then(|| line(format!("and {} more", factory.more))))
             .children(stations)
+            .child(line(power.to_string()).text_color(rgb(theme::MUTED)))
     }
 }
 
@@ -148,7 +153,16 @@ impl Workspace {
         // A factory's file on show is its city: read at once when it changes, not at the next look.
         let files = if of.is_some() { self.factory_files() } else { Vec::new() };
         let changed = !files.is_empty() && files != self.factories.files;
-        let open = self.model.sidebar() == Some(Section::Factories) || !files.is_empty();
+        // A try from before a restart: its agent may answer though no factory is on show.
+        let owed = self
+            .model
+            .tasks
+            .list
+            .iter()
+            .filter(|task| !self.model.put_away(task.id))
+            .filter_map(|task| task.packet.as_ref());
+        let owed = of.is_some() && owed.into_iter().any(|of| !self.model.factories.logs.contains_key(&of.factory));
+        let open = self.model.sidebar() == Some(Section::Factories) || !files.is_empty() || owed;
         self.factories.files = files;
         let opened = open && (changed || !self.factories.open || self.factories.of != of);
         self.factories.open = open;
@@ -184,6 +198,36 @@ impl Workspace {
             }
             Err(why) => self.broke(format!("The factory's work did not change: {why}")),
         }
+    }
+
+    /// What agent `id` says of its work packet: `Ok` once it is in the log.
+    pub(crate) fn factory_result(
+        &mut self,
+        id: ottospace_core::tasks::TaskId,
+        (done, said, pr, output): (bool, String, Option<String>, serde_json::Map<String, serde_json::Value>),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let link = pr.map(|pr| Link::parse(&pr).ok_or(BAD_PR)).transpose()?.map(|link| Link { own: true, ..link });
+        // With its repository, if its task knows that.
+        let named = |link: &Link| {
+            let known = self.model.tasks.get(id).and_then(|task| task.prs.iter().find(|had| had.own && had.same(link)));
+            let repo = link.repo.as_ref().or_else(|| known?.repo.as_ref());
+            format!("{}#{}", repo.map_or("", String::as_str), link.number)
+        };
+        let output = output.into_iter().map(|(field, value)| (field, value.to_string())).collect();
+        let given = Given { done, said, pr: link.as_ref().map(named), output };
+        self.model.packet_answer(id, &given)?;
+        self.dispatch(Action::FactoryResult { task: id, given: given.clone() }, Origin::Socket, window, cx);
+        if !self.model.packet_answered(id, &given) {
+            return Err(
+                "it is not in the factory's log: its time ran out, or it could not be written. Try again".into()
+            );
+        }
+        if let Some(link) = link {
+            self.dispatch(Action::TaskPrs { id, links: vec![link], read: false }, Origin::Socket, window, cx);
+        }
+        Ok(())
     }
 
     /// The panes on show whose file is in a `factories` folder.
@@ -223,11 +267,18 @@ impl Workspace {
                 let name = cut_text(factory.name.clone()).flex_1();
                 let broken = !factory.problems.is_empty();
                 let file = crate::routines::short(&factory.file, &home);
+                // ● on, ◐ changed since (starts nothing), ○ off: as a routine's.
+                let (dot, color, power) = match this.model.factory_power(&factory) {
+                    Power::On => ("●", theme::RUNNING, "On"),
+                    Power::Changed => ("◐", theme::WARNING, "Changed since you turned it on: starts nothing"),
+                    Power::Off => ("○", theme::MUTED, "Off"),
+                };
                 sidebar_row(("factory", at), this.model.list == Some(listed))
+                    .child(div().flex_none().text_xs().text_color(rgb(color)).child(dot))
                     .child(if broken { name.text_color(rgb(theme::ERROR)) } else { name })
                     .child(row_meta(said(&factory)))
                     .child(this.controls.mark(format!("factory:{at}")))
-                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Card(factory.clone(), file.clone()))))
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Card(factory.clone(), file.clone(), power))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(open) = this.factory_open(at) {
                             this.dispatch(open, this.input, window, cx);
