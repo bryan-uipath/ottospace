@@ -1255,6 +1255,7 @@ mod tests {
                         "ids" => json!([1]),
                         "whom" => json!({ "task": 1 }),
                         "array" => json!(["Wait"]),
+                        "object" => json!({ "risk": "low" }),
                         "stops" => json!([{"file": "a.rs", "line": 1, "title": "t", "text": "why"}]),
                         "steps" => json!([{"do": "click", "target": {"role": "menuitem", "name": "Debug"}}]),
                         _ => json!("^done$"),
