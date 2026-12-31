@@ -42162,6 +42162,67 @@ fn config_ts_gives_a_section_whose_rows_open_files() {
     });
 }
 
+/// Items of the status bar from `config.ts`: with a yes from before there were any, none runs until the user says so by a
+/// click; then each is read by itself, a failure keeps its text dimmed, its place never moves, a client's click does
+/// nothing, the user's opens its file, and no word of it is in the state. A stand-in for bun.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_puts_items_in_the_status_bar_once_the_user_lets_them_run() {
+    let home = user_folder("config-ts-status", r#"{"restore_layout": false}"#);
+    let (bun, note, reads) = (home.join("bun"), home.join("note.md"), home.join("reads"));
+    std::fs::write(&note, "# A made-up note\n").unwrap();
+    let says = |said: Value| std::fs::write(home.join("item.json"), said.to_string()).unwrap();
+    says(json!({"item": {"text": "Secret red", "icon": "x", "tone": "error", "open": note}}));
+    // `$3`: the id asked for; `$4`: `item`, a status item's.
+    let script = format!(
+        "#!/bin/sh\nhome='{home}'\n[ \"$4\" = item ] && echo \"$3\" >> \"$home/reads\" && cp \"$home/item.json\" said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"statuses\":[{{\"title\":\"Secret CI\",\"id\":\"ci\",\"every\":10000,\"chars\":12,\"workspace\":false}}]}}' > said.json && exit\n\
+         echo '{{\"commands\":[]}}' > said.json\n",
+        home = home.display()
+    );
+    std::fs::write(&bun, script).unwrap();
+    std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // On already, by a yes that did not say items run by themselves.
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), "// made up\n").unwrap();
+    }
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_BUN", bun.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("config-ts-status", &env);
+    let state = || {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state
+    };
+    let item = || state()["config_ts"]["items"][0].clone();
+    let place = otto.wait_for("its place", |_| Some(item()).filter(|own| own["rect"].is_array()))["rect"].clone();
+    assert_eq!((&item()["waits"], reads.exists()), (&json!(true), false), "read with no yes");
+    let click = || at(otto.control("status:item-0"), 0.5, 0.5);
+    otto.click(click(), 1);
+    assert!(state()["state"]["confirm"].is_null(), "a client's click asked");
+    otto.user_click(click());
+    otto.wait_for("the question", |_| (state()["state"]["confirm"]["config_ts_items"] == true).then_some(()));
+    otto.user_key("cmd-enter");
+    let own = otto.wait_for("the first read", |_| Some(item()).filter(|own| own["read"] == true));
+    assert_eq!((&own["waits"], &own["dim"], &own["opens"]), (&json!(false), &json!(false), &json!(true)));
+    let kept = std::fs::read_to_string(home.join("config-on/items.json")).unwrap();
+    assert_eq!(kept, r#"["ci"]"#);
+    otto.user_click(click());
+    otto.wait_for("the file's viewer", |_| {
+        let panes = state()["state"]["panes"].clone();
+        panes.as_array()?.iter().any(|pane| pane["kind"] == json!({"type": "file", "path": note})).then_some(())
+    });
+    // Read again 10 seconds after the last read ended.
+    says(json!({"error": "Secret trouble", "line": 1}));
+    let own = otto.wait_for("a read that fails", |_| Some(item()).filter(|own| own["failed"] == true));
+    assert_eq!((&own["dim"], &own["read"], &own["rect"]), (&json!(true), &json!(true), &place), "its place moved");
+    assert!(state()["toast"].is_null(), "an item says no notice");
+}
+
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
 /// what it sets over a close, and has no way out: no network, no link, no other origin's storage.
 #[test]

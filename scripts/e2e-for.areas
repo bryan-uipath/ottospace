@@ -128,7 +128,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section|apps_section|factories_section
 /src/(.*/)?(factories|factory_city|factory_log|factory_run|factory_store|factory_work|factory_floor)(\.rs|/)                       factories_section|a_factorys_
 /src/(.*/)?config_ts\.rs                                                     config_ts
-/src/(.*/)?own_sections\.rs                                                  config_ts
+/src/(.*/)?own_(sections|status)\.rs                                                config_ts
 ^crates/ottospace/assets/config-ts/                                          config_ts|an_apps_page
 /src/(.*/)?applets(\.rs|/)                                                   apps_section
 ^crates/ottospace-core/src/model/design\.rs$                                  apps_section

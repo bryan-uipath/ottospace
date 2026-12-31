@@ -1,9 +1,14 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
-// `rows`. Says what the file registered, the rows, or what failed, in `said.json`.
+// `rows`, with `item` the status item of that id. Says what the file registered, the rows, the item, or what failed, in
+// `said.json`.
 import { writeFileSync } from "node:fs";
-import { type Command, type Row, type Section, begin, checked, idle, registered, sections } from "taloplex";
+import { type Command, type Item, type Row, type Section, type Status, begin, checked, checkedItem, idle, registered, sections, statuses, workspace } from "taloplex";
 
-type Said = { commands: Command[]; sections: Section[] } | { rows: Row[] } | { error: string; line?: number };
+type Said =
+  | { commands: Command[]; sections: Section[]; statuses: Status[] }
+  | { rows: Row[] }
+  | { item: Item | null }
+  | { error: string; line?: number };
 
 function end(said: Said): never {
   writeFileSync(`${import.meta.dir}/said.json`, JSON.stringify(said));
@@ -22,10 +27,17 @@ function fail(thrown: any): never {
 process.on("unhandledRejection", fail);
 process.on("uncaughtException", fail);
 
-const [title, rows] = process.argv.slice(2);
+const [title, what] = process.argv.slice(2);
 try {
   await import("./config.ts");
-  if (rows === "rows") {
+  if (what === "item") {
+    const chosen = statuses.find((status) => status.id === title);
+    if (!chosen) throw new Error("config.ts did not register it this time");
+    begin();
+    const said = checkedItem(await chosen.item(chosen.workspace ? { workspace: await workspace.current() } : {}));
+    await idle();
+    end({ item: said });
+  } else if (what === "rows") {
     const chosen = sections.find((section) => section.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
     begin();
@@ -43,4 +55,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections });
+end({ commands: registered, sections, statuses });

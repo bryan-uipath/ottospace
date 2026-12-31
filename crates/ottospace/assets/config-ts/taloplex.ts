@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type {
   AppWindow,
   Failure,
+  Item,
   Model,
   Open,
   Row,
@@ -19,7 +20,7 @@ import type {
   Workspaces,
 } from "./api";
 
-export type { AppWindow, Failure, Model, Row, Runner, Skill };
+export type { AppWindow, Failure, Item, Model, Row, Runner, Skill };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -115,6 +116,63 @@ export function checked(all: unknown): Row[] {
     });
   };
   return look(all, 0);
+}
+
+export type StatusOptions = {
+  /** How often it is read, counted from the end of the last read: `30s`, `5m`, `2h`. 10 seconds at least, a day at most. */
+  every: string;
+  /** What it is known by; its title if left out. */
+  id?: string;
+  /** Read as you switch workspace too: `item` is given it. */
+  on?: "workspace"[];
+  /** What it shows now; null: nothing, its place stays empty. 15 seconds at most. */
+  item: (now: { workspace?: Awaited<ReturnType<Workspaces["current"]>> }) => Item | null | Promise<Item | null>;
+  /** Its place's width, in digits: 12 if left out, 4 to 24. It never changes, so nothing beside it moves. */
+  chars?: number;
+};
+
+/** An item as registered; `every` in ms. */
+export type Status = { title: string; id: string; every: number; chars: number; workspace: boolean; item: StatusOptions["item"] };
+
+/** The items registered so far: `host.ts` reads them. */
+export const statuses: Status[] = [];
+
+const UNITS = { s: 1_000, m: 60_000, h: 3_600_000 };
+
+/**
+ * Adds an item to the status bar, read by itself while the bar is on show; it only shows: no notice, no sound.
+ * The first 4 have a place. The file is run again at each read, so keep nothing in a variable between two: use `store`.
+ */
+export function status(title: string, { every, id, on = [], item, chars = 12 }: StatusOptions): void {
+  title = titled("status", title);
+  const wrong = (what: string) => new Error(`status "${title}": ${what}`);
+  const [, count, unit] = /^(\d+)([smh])$/.exec(every) ?? [];
+  const ms = Number(count) * UNITS[unit as keyof typeof UNITS];
+  if (!(ms >= 10_000 && ms <= 86_400_000)) throw wrong("its every is not from 10s to 24h, e.g. 30s, 5m or 2h");
+  if (typeof item !== "function") throw wrong("its item is not a function");
+  if (!Array.isArray(on) || on.some((what) => what !== "workspace")) throw wrong('its on is not ["workspace"]');
+  if (!Number.isInteger(chars) || chars < 4 || chars > 24) throw wrong("its chars is not a whole number from 4 to 24");
+  id = id === undefined ? title : titled("status, by id", id);
+  if (statuses.some((known) => known.id === id)) throw wrong(id === title ? "is there twice" : `its id ${id} is there twice`);
+  statuses.push({ title, id, every: ms, chars, workspace: on.length > 0, item });
+}
+
+const ITEM_ICONS = ["check", "x", "warning", "clock", "robot", "web"];
+const ITEM_TONES = ["dim", "warning", "error"];
+
+/** What an item's `item` gave, if it is right: `host.ts` asks. */
+export function checkedItem(given: any): Item | null {
+  if (given == null) return null;
+  const wrong = (what: string) => new Error(`item: ${what}`);
+  if (typeof given.text !== "string") throw wrong("it has no text");
+  const { text, icon, tone, hover, open } = given;
+  if (icon != null && !ITEM_ICONS.includes(icon)) throw wrong(`its icon is none of ${ITEM_ICONS.join(", ")}`);
+  if (tone != null && !ITEM_TONES.includes(tone)) throw wrong(`its tone is none of ${ITEM_TONES.join(", ")}`);
+  if (hover != null && typeof hover !== "string") throw wrong("its hover is no text");
+  if (open != null && !(typeof open === "string" && /^(https:\/\/|\/)/.test(open))) {
+    throw wrong("its open is neither an https:// address nor a full path");
+  }
+  return { text: text.toWellFormed(), icon, tone, hover: hover?.toWellFormed(), open: open?.toWellFormed() };
 }
 
 /** The calls that go on now. */
@@ -217,7 +275,7 @@ function ask<T>(call: string, line: () => object): Promise<T> {
   };
   const answered = async (): Promise<T> => {
     // The file is only read yet, which any client may ask for: `ottospace config check`.
-    if (!runs) fail("unavailable", "only in a command or a section's rows, as they run");
+    if (!runs) fail("unavailable", "only in a command, a section's rows or a status item, as they run");
     let said: string;
     try {
       said = JSON.stringify(line());

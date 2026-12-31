@@ -172,7 +172,7 @@ commands! {
     TypingTime: "Time Typing in This Terminal", Developer, "Measure the delay from a key to its letter on screen";
     // Before the Developer one: a tie of "Open Settings" goes to the earlier.
     EditSettings: "Open Settings", App, "Edit settings.json in a tab here";
-    ConfigTs: "Turn config.ts On or Off", App, "Your own commands and sections, in TypeScript: ~/.ottospace/config.ts";
+    ConfigTs: "Turn config.ts On or Off", App, "Your commands, sections and status bar items: ~/.ottospace/config.ts";
     OpenSettings: "Open the Settings File", Developer, "Open settings.json in the Mac's text editor";
     OpenFolder: "Open the Taloplex Folder", Developer, "Show Taloplex's own folder in the Finder";
     BringBack: "Bring All Windows Back", Developer, "Move app windows stranded off screen to the main display";

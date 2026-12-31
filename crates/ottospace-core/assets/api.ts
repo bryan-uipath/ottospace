@@ -1,6 +1,6 @@
 // Taloplex's API, as an app's page (`taloplex.store.get("seen")`) and `config.ts` (by import) share it. A new call goes
 // here first; who has which: docs/ai/taloplex-api.md. `App` is an app's
-// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open` and `Row` are `config.ts`'s alone yet.
+// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open`, `Row` and `Item` are `config.ts`'s alone yet.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -120,6 +120,19 @@ export type Row = {
   open?: string;
   /** Makes it a heading over these: it folds. One in a heading is a name over its rows; no deeper. */
   rows?: Row[];
+};
+
+/** What an item of the status bar shows. */
+export type Item = {
+  /** One line, cut to its place's width. */
+  text: string;
+  icon?: "check" | "x" | "warning" | "clock" | "robot" | "web";
+  /** None: the bar's own grey. */
+  tone?: "dim" | "warning" | "error";
+  /** Shown as the pointer rests on it; lines are kept. */
+  hover?: string;
+  /** What a click opens: an `https:` page, or a file by its full path. */
+  open?: string;
 };
 
 /** The page's global `taloplex`, in an app. */

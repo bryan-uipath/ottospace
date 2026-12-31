@@ -271,6 +271,9 @@ pub struct Confirm {
     /// Not the quit question: "Turn on config.ts?" for the text of this SHA-256 (`config_ts`). In the state as `true`.
     #[serde(serialize_with = "named")]
     pub config_ts: Option<String>,
+    /// Not the quit question: "Let these run by themselves?" for the status bar items of these ids. In the state as `true`.
+    #[serde(serialize_with = "named")]
+    pub config_ts_items: Option<Vec<String>>,
     /// Not the quit question: "Turn on this factory?" for this file and its agents as they are (`factory_run`). In the
     /// state as `true`.
     #[serde(serialize_with = "named")]
@@ -349,6 +352,7 @@ impl Confirm {
             _ if self.board.is_some() => ("Keep them", "Delete notes"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
+            _ if self.config_ts_items.is_some() => ("Not now", "Let them run"),
             _ if self.factory.is_some() => ("Cancel", "Turn on"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
@@ -413,6 +417,9 @@ impl Confirm {
         if self.config_ts.is_some() {
             return "Turn on config.ts?".into();
         }
+        if self.config_ts_items.is_some() {
+            return "Let these run by themselves?".into();
+        }
         if self.factory.is_some() {
             return "Turn on this factory?".into();
         }
@@ -440,7 +447,12 @@ impl Confirm {
 
     /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || !self.review.is_empty() || self.config_ts.is_some() || self.factory.is_some()
+        self.destroys() || !self.review.is_empty() || self.runs_config_ts() || self.factory.is_some()
+    }
+
+    /// Its yes lets `config.ts`, or a status bar item of it, run: the user's alone.
+    pub fn runs_config_ts(&self) -> bool {
+        self.config_ts.is_some() || self.config_ts_items.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -5666,7 +5678,8 @@ impl Action {
                 config_ts::Step::Called { .. }
                 | config_ts::Step::BuiltIn { .. }
                 | config_ts::Step::SectionRead
-                | config_ts::Step::SectionRows { .. },
+                | config_ts::Step::SectionRows { .. }
+                | config_ts::Step::ItemSaid { .. },
             ) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
@@ -6783,6 +6796,16 @@ pub enum Effect {
         title: String,
         ask: u64,
     },
+    /// Read its status item `id` (`config_ts::Step::ItemSaid`), of the text kept of `hash`.
+    ConfigTsItem {
+        hash: String,
+        id: String,
+        ask: u64,
+    },
+    /// Keep the ids of the status items that may run by themselves.
+    ConfigTsItems {
+        ids: Vec<String>,
+    },
     /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
     ConfigTsKeyTaken {
         text: String,
@@ -7801,6 +7824,7 @@ pub mod inspector_pane;
 pub mod language;
 mod machine_room;
 pub mod own_sections;
+pub mod own_status;
 pub mod pane_record;
 pub mod problems;
 pub mod rail;
@@ -7969,6 +7993,9 @@ pub struct Model {
     /// The sections of both, as read.
     #[serde(skip)]
     own: own_sections::OwnSections,
+    /// What the status bar's items said.
+    #[serde(skip)]
+    own_statuses: own_status::OwnStatuses,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -9015,6 +9042,7 @@ impl Default for Model {
             config_ts_calls: Vec::new(),
             config_ts_built_in: Default::default(),
             own: Default::default(),
+            own_statuses: Default::default(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -10392,7 +10420,7 @@ impl Model {
                 Some(agents::USERS_ALONE)
             }
             Action::QuitConfirm | Action::QuitCancel
-                if self.confirm.as_ref().is_some_and(|c| c.config_ts.is_some()) =>
+                if self.confirm.as_ref().is_some_and(Confirm::runs_config_ts) =>
             {
                 Some(config_ts::USERS_ALONE)
             }
@@ -11658,6 +11686,8 @@ impl Model {
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
         let config_stands = config.is_some_and(|hash| self.config_ts_asks(hash));
+        let items = self.confirm.as_ref().and_then(|c| c.config_ts_items.as_deref());
+        let items_stand = items.is_some_and(|ids| self.items_ask(ids));
         let factory = self.confirm.as_ref().and_then(|c| c.factory.as_ref());
         let factory_stands = factory.is_some_and(|of| self.factory_asks(of));
         let panes = &self.panes;
@@ -11688,6 +11718,8 @@ impl Model {
                 None if let Some(id) = &confirm.applet => self.applets.owns(id),
                 // "Turn on config.ts?" goes once the file is another.
                 None if confirm.config_ts.is_some() => config_stands,
+                // "Let these run by themselves?" once one no longer waits, or is not there.
+                None if confirm.config_ts_items.is_some() => items_stand,
                 // "Turn on this factory?" once it or an agent of it is.
                 None if confirm.factory.is_some() => factory_stands,
                 None if !confirm.review.is_empty() => review_stands,
@@ -13744,6 +13776,11 @@ impl Model {
                 self.confirm = None;
                 self.config_ts_turn_on(hash, true, effects);
             }
+            // Yes to "Let these run by themselves?".
+            Action::QuitConfirm if let Some(ids) = self.confirm.as_ref().and_then(|c| c.config_ts_items.clone()) => {
+                self.confirm = None;
+                self.items_allow(ids, effects);
+            }
             // Yes to "Turn on this factory?".
             Action::QuitConfirm if let Some(of) = self.confirm.as_ref().and_then(|c| c.factory.clone()) => {
                 self.confirm = None;
@@ -14906,6 +14943,7 @@ impl Model {
             self.config_ts = Default::default();
         }
         self.own_settle();
+        self.items_settle();
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;

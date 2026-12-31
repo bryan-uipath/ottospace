@@ -169,6 +169,7 @@ mod notices;
 mod outline;
 mod overlays;
 mod own_sections;
+mod own_status;
 mod pane_record;
 mod pane_slide;
 mod pane_tabs;
@@ -1004,6 +1005,8 @@ enum Mark {
     StatusMeeting,
     StatusAgents,
     StatusUsage,
+    /// An item of `config.ts`, by its place in the file.
+    StatusItem(usize),
     StatusLimits,
     /// The toast's stack, and each card, its × and what it offers, by place from the top.
     Toast,
@@ -2342,6 +2345,7 @@ impl Workspace {
                         this.tick_factories(window, cx);
                         this.tick_applets(window, cx);
                         this.tick_own_section(window, cx);
+                        this.tick_status_items(window, cx);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
@@ -3443,6 +3447,8 @@ impl Workspace {
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsRows { .. }
+                | Effect::ConfigTsItem { .. }
+                | Effect::ConfigTsItems { .. }
                 | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
@@ -4223,7 +4229,8 @@ impl Workspace {
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
-        let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
+        let walls =
+            [self.config_ts.items_at, model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
         let due = instants.into_iter().chain([self.viewers_due(), self.rail_links_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
         cadence::Load { busy, slow, due }
@@ -6443,7 +6450,7 @@ impl Workspace {
             let why = match () {
                 _ if confirm.destroys() => ottospace_core::repos::DELETE_USERS,
                 _ if !confirm.review.is_empty() => ottospace_core::model::pr_post::USERS_ALONE,
-                _ if confirm.config_ts.is_some() => ottospace_core::model::config_ts::USERS_ALONE,
+                _ if confirm.runs_config_ts() => ottospace_core::model::config_ts::USERS_ALONE,
                 _ => CONFIRM_UP,
             };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
@@ -12902,7 +12909,8 @@ impl Workspace {
                     }))
                     .children(clip.map(|clip| div().flex_none().text_color(rgb(theme::PRIMARY)).child(clip))),
             )
-            // The Mac's load, what's next, and who's working.
+            // The user's own items, the Mac's load, what's next, and who's working.
+            .children(segments.items)
             .children(segments.usage)
             .children(segments.meeting)
             .children(segments.pages)
@@ -14076,6 +14084,7 @@ impl Render for Workspace {
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
                     | Mark::StatusUsage
+                    | Mark::StatusItem(_)
                     | Mark::StatusLimits
                     | Mark::Overlay(_)
                     | Mark::OfferWords(_)

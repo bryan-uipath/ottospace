@@ -386,9 +386,18 @@ mod tests {
 
     /// `config.ts` on, with these sections.
     fn on(m: &mut Model, hash: &str, titles: &[&str]) {
-        step(m, Step::Read { file: Some(hash.into()), on: Some(hash.into()), reloads: false, saved: true });
+        step(
+            m,
+            Step::Read {
+                file: Some(hash.into()),
+                on: Some(hash.into()),
+                reloads: false,
+                saved: true,
+                items: Default::default(),
+            },
+        );
         let sections = titles.iter().map(|title| own(title)).collect();
-        let said = Ok(Registered { commands: vec![], sections });
+        let said = Ok(Registered { commands: vec![], sections, ..Default::default() });
         step(m, Step::Ran { hash: hash.into(), said, taken: vec![] });
     }
 
@@ -411,7 +420,12 @@ mod tests {
     #[test]
     fn a_section_is_there_while_its_file_is_on_and_the_users_takes_a_built_in_ones_place() {
         let mut m = Model::default();
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Default::default() }),
+            },
+        );
         on(&mut m, "a", &["Mine", "Skills"]);
         let all = |m: &Model| m.own_sections().iter().map(|own| (own.section.title.clone(), own.built_in)).collect();
         let now: Vec<(String, bool)> = all(&m);
@@ -421,7 +435,16 @@ mod tests {
         assert_eq!((m.sidebar(), m.section_title(Section::Own(mine))), (Some(Section::Own(mine)), "Mine"));
         // Another text without it: it closes. The built-in one is Taloplex's again.
         on(&mut m, "b", &[]);
-        step(&mut m, Step::Read { file: Some("b".into()), on: Some("b".into()), reloads: false, saved: true });
+        step(
+            &mut m,
+            Step::Read {
+                file: Some("b".into()),
+                on: Some("b".into()),
+                reloads: false,
+                saved: true,
+                items: Default::default(),
+            },
+        );
         let now: Vec<(String, bool)> = all(&m);
         assert_eq!((m.sidebar(), now), (None, vec![("Skills".to_string(), true)]));
         open(&mut m, mine);
@@ -444,8 +467,17 @@ mod tests {
         // Another text: at once, and what the one before still says is dropped.
         assert_eq!(step(&mut m, Step::SectionRead), read(2));
         assert!(!m.own_due(false, 60_000) && m.own_due(true, 60_000), "it still runs; opened again, anew");
-        step(&mut m, Step::Read { file: Some("b".into()), on: Some("a".into()), reloads: true, saved: true });
-        let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")] });
+        step(
+            &mut m,
+            Step::Read {
+                file: Some("b".into()),
+                on: Some("a".into()),
+                reloads: true,
+                saved: true,
+                items: Default::default(),
+            },
+        );
+        let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")], ..Default::default() });
         step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });
         assert!(m.sidebar() == Some(Section::Own(0)) && m.own_due(false, 1_001), "a reload keeps it open");
         step(&mut m, Step::SectionRead);
@@ -495,10 +527,19 @@ mod tests {
         step(&mut m, Step::SectionRead);
         answer(&mut m, 1, 0, Ok(SKILLS));
         // As Undo on the reload card leaves it: another text on, which has not said what it registers.
-        step(&mut m, Step::Read { file: Some("b".into()), on: Some("b".into()), reloads: false, saved: true });
+        step(
+            &mut m,
+            Step::Read {
+                file: Some("b".into()),
+                on: Some("b".into()),
+                reloads: false,
+                saved: true,
+                items: Default::default(),
+            },
+        );
         assert_eq!((m.sidebar(), m.own_lines(0).len()), (Some(Section::Own(0)), 5));
         assert!(!m.own_due(true, 60_000), "nothing to ask yet");
-        let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")] });
+        let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")], ..Default::default() });
         step(&mut m, Step::Ran { hash: "b".into(), said, taken: vec![] });
         assert!(m.own_due(false, 0));
         // One without it closes it.
@@ -527,7 +568,12 @@ mod tests {
         features(&mut m, &[]);
         assert_eq!(m.sidebar(), None);
         // The flag is of the user's own file: Taloplex's section is there, and read, with it off.
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Default::default() }),
+            },
+        );
         assert!(m.own_due(false, 0));
         let id = m.own_sections()[0].id;
         assert!(matches!(&step(&mut m, Step::SectionRead)[..], [Effect::ConfigTsRows { hash: None, .. }]));
@@ -542,7 +588,12 @@ mod tests {
     #[test]
     fn taloplexs_own_is_read_once_before_it_opens() {
         let mut m = Model::default();
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Default::default() }),
+            },
+        );
         assert!(m.own_due(false, 0));
         step(&mut m, Step::SectionRead);
         open(&mut m, 0);
@@ -557,7 +608,12 @@ mod tests {
     #[test]
     fn one_of_the_users_in_the_place_of_a_built_in_has_none_of_its_rows_nor_the_other_way_round() {
         let mut m = Model::default();
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Default::default() }),
+            },
+        );
         step(&mut m, Step::SectionRead);
         answer(&mut m, 1, 0, Ok(SKILLS));
         on(&mut m, "a", &["Skills"]);
@@ -594,7 +650,7 @@ mod tests {
         assert_eq!(step(&mut m, asks("One")), []);
         assert!(m.panes.is_empty());
         let commands = vec![Own { title: "One".into(), key: None }];
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands, sections: vec![] }) });
+        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands, sections: vec![], ..Default::default() }) });
         m.update(Action::ConfigTs(Step::Key { title: "One".into(), built_in: true }).sent_by(Origin::User));
         m.keys = true;
         let told = step(&mut m, asks("One"));
