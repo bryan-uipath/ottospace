@@ -11,7 +11,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
-use ottospace_core::agent_mode::AppUse;
+use ottospace_core::agent_mode::{self, AppUse};
 use ottospace_core::ax::{Frame, Node, Pick, Tree};
 use ottospace_core::block::{self, Listed};
 use ottospace_core::model::STALE_PASS;
@@ -20,7 +20,7 @@ use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Effect, Origin};
 use ottospace_mac::{ax_press, display};
 
-use crate::agent_mode::{answered, picked};
+use crate::agent_mode::{answered, picked, show_use};
 use crate::pass::Pass;
 use crate::{Workspace, control};
 
@@ -407,12 +407,16 @@ impl Workspace {
             });
             let Ok(Some(at)) = ended else { return };
             let picture = picture.await;
-            let _ = this.update(cx, |this, cx| {
+            let shown = this.update(cx, |this, cx| {
                 // The user may have set its app to Off meanwhile.
                 let stays = app.is_some_and(|app| this.model.window_picture_stays(&app));
                 let picture = if stays { picture } else { Err("its app was set to Off".into()) };
-                this.audit(task, (id, AppUse::Read, at), name, None, Some(picture), cx);
+                this.audit(task, (id, AppUse::Read, at), name, None, Some(picture.clone()), cx);
+                picture.ok()
             });
+            if let Ok(Some(png)) = shown {
+                show_use(&this, cx, (task, agent_mode::NO_PANE, at), id, png).await;
+            }
         })
         .detach();
     }
@@ -426,7 +430,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> u64 {
-        let at = self.looks.window_at();
+        let at = self.looks.used_at();
         // A refusal is in the user's audit from here; what is served, from where its picture is.
         if let UseStep::Refused(why) = &step {
             let name = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| w.name.clone());
@@ -529,13 +533,14 @@ impl Workspace {
             let (done, rest) = acted.await;
             let failed = done.err();
             // Its cursor as it acts, as on a pane; the reply after the second picture.
-            let _ = this.update_in(cx, |this, window, cx| {
+            let used = this.update_in(cx, |this, window, cx| {
                 let [x, y, w, h] = [at.x, at.y, at.w, at.h].map(|v| v as f32);
                 let target = Some(ottospace_core::Rect { x, y, w, h });
                 let step = UseStep::Acted { target, typed, status, failed: failed.clone() };
-                this.window_used(task, (id, what), step, window, cx);
+                this.window_used(task, (id, what), step, window, cx)
             });
-            cx.background_executor().spawn(async move { rest() }).await;
+            let used = used.ok().filter(|_| failed.is_none());
+            let after = cx.background_executor().spawn(async move { rest() }).await;
             let _ = this.update_in(cx, |this, _, _| {
                 this.looks.window_acting.remove(&id);
                 let done = if what == AppUse::Set { "set" } else { "press" };
@@ -545,6 +550,10 @@ impl Workspace {
                 };
                 let _ = reply.send(answer);
             });
+            // What it left there, for the user: the agent does not wait for it.
+            if let (Some(at), Some(png)) = (used, after) {
+                show_use(&this, cx, (task, agent_mode::NO_PANE, at), id, png).await;
+            }
         })
         .detach();
     }

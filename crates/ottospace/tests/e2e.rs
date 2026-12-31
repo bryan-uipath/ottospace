@@ -27351,6 +27351,10 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     assert_eq!((&tree["ok"], &tree["id"], &tree["captured"]["count"]), (&json!(true), &json!(1), &json!(1)), "{tree}");
     let soon = ask();
     assert!(soon.contains("less than a second"), "{soon}");
+    // What it read, pictured for the user alone: a file of theirs, none in the reply. Refused, none.
+    let pictures = || std::fs::read_dir(root.join("home/images")).map_or(0, |files| files.count());
+    otto.wait_for("the read's picture", |_| (pictures() == 1).then_some(()));
+    assert!(!tree.to_string().contains(".png"), "{tree}");
     otto.wait_for("a query with no match", |_| {
         let none = read(json!({"cmd": "window_read", "window": 1, "query": "nowhere", "pass": pass}));
         (!none.is_empty() && !none.contains("less than a second")).then_some(())
