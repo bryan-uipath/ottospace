@@ -20,9 +20,11 @@ As VS Code's extension host, built-ins and your own together (Bryan), and one mo
 | Runs while | the window shows and a file has something live | that workspace is on show; it ends as you leave |
 | Costs | about 25 MB of memory | as much again, only for a project that has one |
 
-- **Each file has a thread of its own in its process** (a bun `Worker`), and a `store` of its own. One that hangs, throws, changes a global or calls
-  `process.exit` stops itself alone.
-- A saved or changed file starts its thread again; items keep their last text meanwhile. What it left running goes with the thread.
+- **Each file has a thread of its own in its process** (a bun `Worker`), and a `store` of its own, so one that hangs or throws does not hold up the
+  others. The process is what can be ended for sure, and its keeper is in Rust (below).
+- A live function takes values and says how something looks. What runs a program (`shell.cmd`) is a short run.
+- Each question on the pipe has a number, and the thread that asked is said by the process, not by the file.
+- A saved or changed file starts its thread again; items keep their last text meanwhile.
 - The project is the workspace's, not the focused pane's: moving between panes restarts nothing.
 - **A name both have is yours**: a project's title or key never takes the place of one of yours or of a built-in.
 
@@ -32,22 +34,25 @@ its own note comes first.
 ## When a function freezes
 
 In both processes. A live call has a second; short runs keep the limits they have (a section 5 s, an item on a timer 15 s, a command 60 s). A thread
-that is late is ended and started again: which file froze is never a guess.
+that is late is told to end. **If it has not closed a second later, or the process has grown past 500 MB, Rust ends the process with all it started, and
+starts it again without that file**; the last values are sent again.
 
 Tried on the bundled bun (1.4.5), two threads, one made to freeze:
 
 | It froze in | The other thread | Ending it | What is shown |
 |---|---|---|---|
 | A loop | answers in under 3 ms | not needed: `node:vm`'s `timeout` stops the call | **the call stack** |
-| A loop after an `await` | the same | at once | the function; its last Taloplex call, with its line |
-| `execSync` | the same | at once | the same |
+| A loop after an `await` | the same | in some 40 ms | the function; its last Taloplex call, with its line |
+| `execSync` | the same | **not until the program it runs ends**, which goes on: the process must go | the same |
 | `process.exit` | the same | gone already | the same |
 
-60 freezes in a row, each ended and started again: none failed, memory did not grow. Not tried: hours of it, and what `execSync` leaves running. Before
-it is built on, that is run for some hours, with the profiler on.
+So **the stack is there for a loop before any `await` alone**. For the others the file and function are sure, the place is not.
 
-- So a live function may be `async`. One call at a time each; a newer value waits in place of an older one, and a late answer is dropped by its number.
-- The process itself is the last guard: killed if no thread answers.
+- One call at a time each; a newer value waits in place of an older one, and a late answer is dropped by its number.
+- bun calls ending a Worker experimental: the trial is run again at each new bun.
+
+**To prove before anything rests on it** (go or no go): some hours of freezes, saves, sleep and waking with the profiler on; no program left running; a file
+that eats memory; each kind of blocked call; the others on time throughout. And a try at the stack after an `await`.
 
 **The stack comes from bun's sampling profiler** (`bun:jsc`), read once the call is stopped. For a made-up loop in `smooth`, called by `item`:
 
@@ -65,14 +70,7 @@ item     config.ts:9
 Where it is said: the item's hover (`Froze in smooth, config.ts:9 · click to open`), and `ottospace config check --run <title>` for an agent that
 fixes it. It runs in the caller's own bun, never through the app. Never a notice. The stack quotes no values, but names are the user's: not in the state, nor in a bug report.
 
-## Looked into, and changed
-
-- **What Runs** (the palette): each command, section, item and live function there is, by file: its source line, when it last ran, how long it took, what
-  it failed or froze with. ↵ opens its source.
-- **Customize**, on one that came with Taloplex or a project: its code is copied into your `config.ts`, where the same title takes its place. Saved, it is
-  live, if you chose reload on save.
-- An agent gets the same list by a request of its own, less what is private: kinds, counts, times and lines; never titles, texts or errors. What it was
-  asked to fix it runs itself: `ottospace config check --run <title>`.
+What Runs, Customize and what an agent is told: [foundation.md](foundation.md).
 
 ## Trust, in Repos
 

@@ -44,6 +44,6 @@ document.getElementById('all').innerHTML=[
  part('Main goes red','Its place is as wide as before: nothing moves. No notice, sound or badge. A click opens the run.',bar(ci(1)+call+spend)),
  part('One could not be read','The last text stays, dimmed; the hover says why. No card.',bar(ci(0).replace('"i ','"i dim ')+call+spend,{tip:'Not read since 12:05: `gh run list…` ended with 1<br><span>Tried again every 5 minutes</span>',at:362})),
  part('A narrow window','The load goes first, then items, the last in the file first.',bar(ci(1)+call+spend,{w:860,l:''})+'<div style="height:8px"></div>'+bar(ci(1),{w:640,l:''})),
- part('The load as a live item','<code>live: "mac.load"</code>: called at each change, every 2 s at most, as today. The file picks the figures.',bar(ci(0)+call+spend,{l:`<div class="i">CPU 41% ${d} Mem 61%</div>`}))
+ part('The load as a live item','<code>on: ["mac.load"], live: true</code>: called at each change, every 2 s at most, as today. The file picks the figures.',bar(ci(0)+call+spend,{l:`<div class="i">CPU 41% ${d} Mem 61%</div>`}))
 ].join('');
 </script></body></html>

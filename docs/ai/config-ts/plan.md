@@ -19,7 +19,7 @@ it could be fully customized and fit to a user".
 | A project's `config.ts` | what its team shares | its repository, once you trust it |
 | `~/.ottospace/config.ts` | what is yours; wins over both | you, or an agent you ask, live |
 
-So a call or a process is judged by what can be built on it next, not by its first use alone.
+So a call or a process is judged by what can be built on it next, not by its first use alone. The steps: [foundation.md](foundation.md).
 
 ## The answer
 

@@ -20,7 +20,7 @@ status("CI", {
 });
 ```
 
-- **Two kinds of item.** `every`: read on a timer, one short run of bun each (CI, on call, spend). `live`: called each time
+- **Two kinds of item.** `every`: read on a timer, one short run of bun each (CI, on call, spend). `live`, with `on`: called each time
   something Taloplex watches changes (the Mac's load, each 2 s at most; later the language server), in one process that stays up.
 - **The load can be such an item**, as often as today's. Its figures stay sampled in Rust; what is shown of them is the file's.
 - **No example ships turned on**: an item nobody asked for would run `gh` for everyone and fill the bar. The CI item goes in
@@ -31,8 +31,9 @@ status("CI", {
 ```ts
 status(title: string, options: {
   every?: string;            // "30s", "5m", "2h": 10 seconds at least, a day at most
-  on?: "workspace";          // with `every`: read as you switch workspace too
-  live?: "mac.load";         // or live: `item` is given `{ load }` at each change. Not with `every`
+  id?: string;               // what it is known by; its title if left out
+  on?: ("workspace" | "mac.load")[];   // when one changes too; `item` is given each: `{ workspace, load }`
+  live?: true;               // in the process that stays: needs `on`, and `mac.load` needs it
   item: (now) => Item | null | Promise<Item | null>;   // null: nothing to show
   chars?: number;            // its place's width, in digits as drawn: 12 if left out, 4 to 24; a live one to 90
   run?: (item) => unknown;   // a click, as a command runs, given the item that was on show
@@ -75,7 +76,7 @@ What `item` itself starts (`gh`, `curl`) costs the same either way.
 
 | Rule | |
 |---|---|
-| Next run | `every` after the last one ended, so none overlaps; `on: "workspace"`: as you switch, the old text dimmed until then |
+| Next run | `every` after the last one ended, so none overlaps; `on: ["workspace"]`: as you switch, the old text dimmed until then |
 | At once | one at a time, the longest due first; a section you open does not wait for them |
 | Time limit | 15 s: these ask the network. A section's stays 5 s |
 | Bar not on show (window covered whole, minimised or on another Space; Zen), or screen locked | none; those due run when it shows again |
@@ -92,7 +93,7 @@ The load changes each 2 s: a run per tick is too slow and too dear for it. So li
 that has one starts it.
 
 - Taloplex sends a line as the value changes, the item answers with a line. Measured (bun 1.4.5, 20 updates, one per 2 s): 0.2 ms to
-  answer, 2.8 at most; 1.5 ms of CPU each, 0.07 % of a core; 25 MB resident. A bare item, without `taloplex.ts`: measure again in step 2.
+  answer, 2.8 at most; 1.5 ms of CPU each, 0.07 % of a core; 25 MB resident. A bare item, without `taloplex.ts`: measure again then.
 - Nothing is sent while no value changes: the values given, not today's rounded texts, which would leave an item stale. The last one is sent again as the process starts.
 - Its argument has a name for each source (`{ load }`), so a second one breaks no file.
 - It ends with the bar not on show, the screen locked and quitting, and starts again as the bar shows.
@@ -106,7 +107,7 @@ At the left of the right-hand group, before the load. Only the empty middle is o
 
 - **A place's width is `chars`, from the first frame**: before the first answer, with short text, and with `null`. So its own change never shifts
   anything. (The load and the meeting, on its right, are as wide as their text: they move items, until the load is an item too.) The price is some empty space, which a smaller `chars` takes back.
-- **Four at most**, live or not. A fifth is an error `ottospace config check` says.
+- **Four at most**, live or not. A fifth is left out, and `ottospace config check` says so.
 - **In a narrow window** the order is: ☕'s time left, the load's dots, network, the load, **then items, whole, the last in the file first**,
   then the limits' bars and the rest as today. You asked for an item; the load is there by default.
 - Keys: a sneak label, as every control has.
@@ -140,7 +141,7 @@ the question gains a line, for every file, as it is asked before the file has ru
 ## The load, as an item
 
 ```ts
-status("Mac load", { live: "mac.load", chars: 48, item: ({ load: { cpu, cores, gpu, memory, busiest } }) => ({
+status("Mac load", { on: ["mac.load"], live: true, chars: 48, item: ({ load: { cpu, cores, gpu, memory, busiest } }) => ({
   text: [
     { text: `CPU ${cpu}%`, drop: 1, tone: cpu >= 95 ? "error" : cpu >= 85 ? "warning" : undefined, dots: cores },
     { text: `GPU ${gpu}%`, drop: 1 },
@@ -161,7 +162,7 @@ status("Mac load", { live: "mac.load", chars: 48, item: ({ load: { cpu, cores, g
 
 Two things, read both ways:
 
-1. **What a server is at** (`TypeScript: starting…`, its count of errors). It changes as you type, so it is live: `live: "language.status"`, once
+1. **What a server is at** (`TypeScript: starting…`, its count of errors). It changes as you type, so it is live: `on: ["language.status"]`, once
    the load has proved the way, with calls for what a click does today (start it, the next problem). Until then it stays as it is. An extension's status bar item (24 of the 56 in
    [language-support](../language-support/plan.md) name `createStatusBarItem`) could feed the same item later.
 2. **Adding a server for another language.** This fits `config.ts` well, but is not a status item: the file gives data, and Taloplex starts the
@@ -173,20 +174,10 @@ language("Python", { files: ["*.py"], start: ["basedpyright-langserver", "--stdi
 
 ## Steps
 
-Each ships alone, behind `config_ts`.
-
-1. **`status`** and its timer: `Due` out of `section`, registering, drawing, `open`, a failure, the question's line and its record, the state. →
-   core tests (battery, hidden, Zen, waking, no overlap; an old yes runs no item), `prop.rs` makers, `fit`'s tests, one e2e test with a made-up
-   item; pictures of wide, narrow, failed.
-2. **The live process** ([live.md](live.md)): first its guard run for hours; then `live: "mac.load"`, parts and dots, the load's place taken. → its cost
-   measured; a hang, a crash, hiding and showing, a save.
-3. **The built-in load on it**, beside the Rust one first.
-4. **What Runs**, and **Customize**.
-5. **`run`**, a click.
-6. **What It May Run…** in Repos, with the language servers first; then a project's file, after its own note.
-
-Then `live: "language.status"`.
+In [foundation.md](foundation.md): `status` with `every` is its step 2, the load as a live item its step 3, `run` its step 5. Each has core tests, `prop.rs`
+makers, an e2e test with a made-up item, and pictures of wide, narrow and failed; the first also battery, hidden, Zen, waking, no overlap, and an old yes
+that runs no item.
 
 ## Open
 
-**Language servers by `config.ts`: a note of its own next?** Recommended: yes, after step 1.
+**Language servers by `config.ts`: a note of its own next?** Recommended: yes, but not soon: it is no step towards the goal.
