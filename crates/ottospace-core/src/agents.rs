@@ -382,6 +382,9 @@ pub struct Saved {
     pub file: String,
     pub runner: Option<RunnerId>,
     pub model: Option<String>,
+    /// Its `model:` as written, a list as `a | b`: a routine's run picks one of them by `pick`; any other start is `model`'s.
+    pub models: Option<String>,
+    pub pick: crate::model_pick::Rule,
     /// Its `effort:`, else its `model:`'s `@effort` (`claude/opus@high`).
     pub effort: Option<String>,
     /// Its `icon:`, one character (`🦊`): on its ghost cursor, in place of its runner's.
@@ -409,7 +412,8 @@ impl Saved {
         let file = format!("{name}.md");
         let effort = model_text.and_then(model_effort);
         let instructions = instructions.trim().to_string();
-        Saved { name, file, runner, model, effort, icon: None, instructions, hash: String::new() }
+        let (models, pick, hash) = (model_text.map(String::from), Default::default(), String::new());
+        Saved { name, file, runner, model, models, pick, effort, icon: None, instructions, hash }
     }
 }
 

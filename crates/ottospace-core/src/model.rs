@@ -17062,14 +17062,14 @@ impl Model {
         by: &str,
     ) -> (Option<String>, Option<String>) {
         let (told, feeds) = self.routine_told(routine, by);
-        let (who, why) = self.routine_picked(routine);
+        let usage::Picked { who, persona, why } = self.routine_picked(routine);
         let body = told + why.as_deref().unwrap_or_default();
         self.tasks.set_body(id, Some(body.clone()));
         if let Some(task) = self.tasks.get_mut(id) {
-            task.feeds = feeds;
+            (task.feeds, task.persona) = (feeds, persona.clone());
         }
         let (own, hash) = (routine.instructions(by), routine.hash.clone());
-        let filed = crate::routines::Filed { own, body, who: who.clone(), hash };
+        let filed = crate::routines::Filed { own, body, who: who.clone(), persona, hash };
         self.routines.filed.insert(id, filed);
         who
     }
@@ -17088,8 +17088,11 @@ impl Model {
             // Its words are kept, the user's or from before a restart: the pick and what says it are new.
             None => {
                 let body = task.body.as_deref().unwrap_or_default();
-                let (who, why) = self.routine_picked(routine);
+                let usage::Picked { who, persona, why } = self.routine_picked(routine);
                 self.tasks.set_body(id, Some(usage::repicked(body, why.as_deref())));
+                if let Some(task) = self.tasks.get_mut(id) {
+                    task.persona = persona;
+                }
                 who
             }
         };
@@ -17157,6 +17160,7 @@ impl Model {
         let as_filed = task.title == routine.title()
             && (own && task.body.as_ref() == Some(&filed.body))
             && (task.agent.clone(), task.effort.clone()) == filed.who
+            && task.persona == filed.persona
             && task.folder.is_some()
             && task.folder == self.routines.run_dir(routine)
             && task.skills.is_empty()
@@ -17199,10 +17203,12 @@ impl Model {
     /// Who runs `routine` and at what effort, as its hover says: `agent bob · effort high`, `agent the
     /// worker (claude-opus-5-6)`. None named: the worker as set now.
     pub fn routine_runner(&self, routine: &crate::routines::Routine) -> String {
-        if routine.chooses() {
-            let said = routine.pick.said(routine.model.as_deref().unwrap_or_default(), self.model_cutoff);
+        if let Some((routed, persona)) = self.routing(routine) {
+            let said = routed.pick.said(routed.model.as_deref().unwrap_or_default(), self.model_cutoff);
+            let said = persona
+                .map_or(said.clone(), |name| format!("agent {name}, its {}", said.replacen("agent", "model", 1)));
             // The file's own level, over each model's.
-            return routine.effort.as_ref().map_or(said.clone(), |level| format!("{said} · effort {level}"));
+            return routed.effort.as_ref().map_or(said.clone(), |level| format!("{said} · effort {level}"));
         }
         let (default, (tag, picked)) = (self.default_agent(), self.routine_who(routine));
         let name = tag.as_deref().unwrap_or(default);

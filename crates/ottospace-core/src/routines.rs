@@ -192,6 +192,8 @@ pub struct Filed {
     pub body: String,
     /// The agent and level it was filed with: a model picked by usage would not be picked again.
     pub who: (Option<String>, Option<String>),
+    /// The saved agent whose model was picked (`Task::persona`).
+    pub persona: Option<String>,
     /// Its routine's file then (`Routine::hash`).
     pub hash: String,
 }
@@ -1357,6 +1359,61 @@ pub(crate) mod tests {
         m.update(set.sent_by(Origin::System));
         m.update(Action::RoutineArm { name: "ci".into(), on: true });
         assert!(!m.routine_bypasses(&run), "filed of another version of the file");
+    }
+
+    /// `agent: investigate` picks from that agent's file: the run keeps its instructions and its row in Agents,
+    /// asks nothing as filed, and steps down under the cutoff.
+    #[test]
+    fn a_routine_picks_from_the_models_of_the_saved_agent_it_names() {
+        use crate::agents::{Saved, Start};
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::runner::RunnerId::{Claude, Codex};
+        let mut m = Model::default();
+        let agent = |runner, models: &str, low: Option<&str>| Saved {
+            pick: crate::model_pick::Rule { low: low.map(String::from), ..Default::default() },
+            ..Saved::new("investigate".into(), runner, Some(models), "Look closely.")
+        };
+        let ci = Routine { agent: Some("investigate".into()), permission: Some(BYPASS.into()), ..cron("ci", None) };
+        let run = |m: &mut Model, saved: Saved, claude: u8, codex: u8| {
+            *m = Model::default();
+            m.update(Action::SetSavedAgents { saved: vec![saved], dir: None }.sent_by(Origin::System));
+            let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci.clone()], broken: Vec::new() };
+            m.update(set.sent_by(Origin::System));
+            m.update(Action::RoutineArm { name: "ci".into(), on: true });
+            let ask = m.usage.asking(&[Claude, Codex], m.now);
+            m.usage.answered(ask, vec![(Claude, claude, None), (Codex, codex, None)], m.now);
+            let effects = m.update(Action::RoutineRun { name: "ci".into() });
+            let launch = effects.iter().find_map(|effect| match effect {
+                Effect::StartAgent { start: Start::New(launch), .. } => Some(launch.clone()),
+                _ => None,
+            });
+            let launch = launch.expect("a run started");
+            assert_eq!(launch.instructions.as_deref(), Some("Look closely."));
+            assert!(launch.bypass, "as filed, it asks nothing");
+            assert_eq!(m.routine_last("ci").and_then(|task| task.who()), Some("investigate"));
+            (launch.runner, launch.model.unwrap_or_default(), launch.effort.unwrap_or_default())
+        };
+        let two = "claude/opus@high | codex/gpt-6-astra@low";
+        assert_eq!(run(&mut m, agent(None, two, None), 12, 72), (Codex, "gpt-6-astra".into(), "low".into()));
+        let task = m.routine_last("ci").cloned().expect("a run");
+        let body = task.body.clone().unwrap_or_default();
+        assert!(
+            body.ends_with("codex/gpt-6-astra · effort low: most usage left (claude 12% left, codex 72% left)."),
+            "{body}"
+        );
+        let other = crate::tasks::Task { persona: Some("bob".into()), ..task };
+        assert!(!m.routine_bypasses(&other), "for another agent than it was filed for, it asks");
+        // Its first keeps its alias, as `@investigate` starts it.
+        assert_eq!(run(&mut m, agent(None, two, None), 72, 12), (Claude, "opus".into(), "high".into()));
+        // One model with a `model_low`; `runner:` names a bare id's.
+        let low = agent(Some("claude"), "claude-opus-5-6", Some("claude-haiku-5-5"));
+        assert_eq!(run(&mut m, low, 9, 72).1, "claude-haiku-5-5");
+        let bare = agent(Some("codex"), "gpt-6-astra", Some("gpt-6-luna"));
+        assert_eq!(run(&mut m, bare, 72, 9).1, "gpt-6-luna");
+        assert_eq!(
+            m.routine_runner(&ci),
+            "agent investigate, its model codex/gpt-6-astra; under 15% left, codex/gpt-6-luna"
+        );
     }
 
     /// A run at work passes the time over as it comes, though its reading is still to come.
@@ -2664,7 +2721,9 @@ pub(crate) mod tests {
         exited(&mut m);
         let own = m.routines.listed[0].instructions("the user") + "\nPush to main.";
         m.tasks.set_body(second, Some(own.clone()));
-        m.routines.filed.insert(second, Filed { body: own.clone(), own, who: (None, None), hash: "h1".into() });
+        m.routines
+            .filed
+            .insert(second, Filed { body: own.clone(), own, who: (None, None), persona: None, hash: "h1".into() });
         m.update(Action::RoutineArm { name: "ci".into(), on: true });
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
     }
