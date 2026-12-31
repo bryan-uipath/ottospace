@@ -44343,6 +44343,50 @@ fn rig_result() -> String {
     )
 }
 
+/// An agent on a worker sees the workers and files a task here, a machine suggested: unstarted, a chip the user
+/// picks, its words marked that agent's. One that names no worker is refused with why.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_paired_workers_agent_files_a_task_and_suggests_a_machine() {
+    let ask = |id: &str, name: &str, arguments: Value| {
+        let params = json!({"name": name, "arguments": arguments});
+        let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+        let request = json!({"subtype": "mcp_message", "server_name": "ottospace_task", "message": message});
+        json!({"type": "control_request", "request_id": id, "request": request}).to_string()
+    };
+    let turn = vec![
+        rig_init(),
+        ask("q1", "machines", json!({})),
+        ask("q2", "task_new", json!({"line": "Shoot the menu >app", "body": "made-up body", "machine": "atlas"})),
+        ask("q3", "task_new", json!({"line": "Shoot it >app", "machine": "zeus"})),
+        rig_text("Hello from atlas."),
+        rig_result(),
+    ];
+    let rig = Rig::new("machines-queries", &[("turn1.jsonl", turn)]);
+    rig.file("s a y space h i space % a t l a s space > a p p");
+    let answer = |id: &str| -> Value {
+        let line = rig.otto().wait_for("a call's answer", |_| {
+            rig.stdin().lines().find(|l| l.contains(&format!(r#""request_id":"{id}""#))).map(str::to_string)
+        });
+        serde_json::from_str::<Value>(&line).unwrap()["response"]["response"]["mcp_response"]["result"].clone()
+    };
+    let text = |result: &Value| result["content"][0]["text"].as_str().unwrap().to_string();
+    let listed: Value = serde_json::from_str(&text(&answer("q1"))).unwrap();
+    let machines = listed["machines"].as_array().unwrap();
+    assert_eq!((machines.len(), &machines[0]["name"], &machines[0]["yours"]), (1, &json!("atlas"), &json!(true)));
+    let filed: Value = serde_json::from_str(&text(&answer("q2"))).unwrap();
+    let refused = answer("q3");
+    assert_eq!((&refused["isError"], text(&refused).contains("zeus")), (&json!(true), true), "{refused}");
+    let tasks = rig.tasks();
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    let task = tasks.iter().find(|t| t["id"] == filed["task"]["id"]).unwrap();
+    assert_eq!(
+        (&task["title"], &task["filed_by"], &task["machine"]),
+        (&json!("Shoot the menu"), &json!(1), &Value::Null)
+    );
+    assert!(task["suggested"].is_number() && task["started_at"].is_null(), "{task}");
+}
+
 /// What a job's agent attaches on its worker is on its task's shelf here: the picture whole, more than one part
 /// of the link, a log's verdict; the same file again the piece it was; a page, which opens sealed. Its calls are proof rows.
 #[test]

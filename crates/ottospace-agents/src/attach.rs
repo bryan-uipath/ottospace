@@ -1,6 +1,6 @@
-//! `task_evidence` for a worker's job (`docs/ai/remote-workers/plan.md` §12): its agent attaches a file by name,
-//! over the pipes the worker holds to the CLI (`mcp`). Claude Code alone; probed with 2.1.358 under the worker's
-//! flags: the one tool added, never asked about, calls side by side. What a call names is the worker's to check.
+//! The tools of a worker's job: `task_evidence` (`docs/ai/remote-workers/plan.md` §12), its agent attaches a file by
+//! name; `machines` and `task_new` (§14), it files a task on its main and may suggest a machine. All go over the pipes the worker holds to the CLI (`mcp`). Claude Code alone; probed with 2.1.358 under the worker's
+//! flags: the tools added, never asked about, calls side by side. What a call names is the worker's to check.
 
 use ottospace_core::evidence::{Kind, Role};
 use serde_json::{Value, json};
@@ -10,6 +10,35 @@ use crate::mcp::{self, Served};
 /// Named as this Mac's own server and tool are: a transcript draws its row as a proof's (`evidence::TOOL`).
 pub(crate) const SERVER: &str = "ottospace_task";
 const TOOL: &str = "task_evidence";
+const MACHINES: &str = "machines";
+const TASK_NEW: &str = "task_new";
+
+/// Which of them a job has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tools {
+    /// `task_evidence`.
+    pub evidence: bool,
+    /// `machines` and `task_new`.
+    pub queries: bool,
+}
+
+impl Tools {
+    pub(crate) fn any(self) -> bool {
+        self.evidence || self.queries
+    }
+
+    fn names(self) -> Vec<&'static str> {
+        let evidence = self.evidence.then_some(TOOL);
+        evidence.into_iter().chain([MACHINES, TASK_NEW].into_iter().filter(|_| self.queries)).collect()
+    }
+}
+
+/// What its agent asks of the main, in its words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Query {
+    Machines,
+    TaskNew { line: String, body: Option<String>, machine: Option<String> },
+}
 
 /// A file its agent attaches, in its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,7 +51,7 @@ pub struct Attach {
     pub role: Option<Role>,
 }
 
-/// The call that attached it, answered once by `Input::Attached`.
+/// The call that attached or asked it, answered once by `Input::Attached`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
     request: Value,
@@ -32,30 +61,45 @@ pub struct Call {
 pub(crate) enum Heard {
     Reply(String),
     Attach(Call, Attach),
+    Query(Call, Query),
 }
 
-/// `argv` with this server and its tool, allowed.
-pub(crate) fn allow(argv: crate::Argv) -> crate::Argv {
-    mcp::allow(argv, SERVER, &[TOOL])
+/// `argv` with this server and its `tools`, allowed.
+pub(crate) fn allow(argv: crate::Argv, tools: Tools) -> crate::Argv {
+    mcp::allow(argv, SERVER, &tools.names())
 }
 
-/// What control request `request`'s `message` asks. A call that is not the tool's is refused here.
-pub(crate) fn heard(request: &Value, message: &Value) -> Heard {
-    let asked = match mcp::serve(request, message, SERVER, json!([tool()])) {
+/// What control request `request`'s `message` asks. A call that is not one of `tools`' is refused here.
+pub(crate) fn heard(request: &Value, message: &Value, tools: Tools) -> Heard {
+    let names = tools.names();
+    let listed: Vec<Value> = names.iter().map(|name| tool(name)).collect();
+    let asked = match mcp::serve(request, message, SERVER, json!(listed)) {
         Served::Reply(line) => return Heard::Reply(line),
         Served::Call(asked) => asked,
     };
     let call = Call { request: asked.request, id: asked.id };
-    let attach = match asked.name == TOOL {
-        true => {
-            read(&asked.arguments).ok_or_else(|| "not attached: it takes path, kind, summary, subject and role".into())
-        }
-        false => Err(format!("refused: only {TOOL}")),
-    };
-    match attach {
-        Ok(attach) => Heard::Attach(call, attach),
-        Err(why) => Heard::Reply(told(&call, &Err(why))),
+    let given = &asked.arguments;
+    let refused = |why: String| Heard::Reply(told(&call, &Err(why)));
+    match asked.name.as_str().filter(|name| names.contains(name)) {
+        Some(TOOL) => match read(given) {
+            Some(attach) => Heard::Attach(call, attach),
+            None => refused("not attached: it takes path, kind, summary, subject and role".into()),
+        },
+        Some(MACHINES) => Heard::Query(call, Query::Machines),
+        Some(TASK_NEW) => match filed(given) {
+            Some(query) => Heard::Query(call, query),
+            None => refused("no task filed: it takes line, body and machine, each a text".into()),
+        },
+        _ => refused(format!("refused: only {}", names.join(", "))),
     }
+}
+
+/// `task_new`'s arguments, exactly its own.
+fn filed(given: &Value) -> Option<Query> {
+    let known = ["line", "body", "machine"];
+    given.as_object().filter(|given| given.iter().all(|(key, v)| known.contains(&key.as_str()) && v.is_string()))?;
+    let text = |key: &str| given[key].as_str().map(String::from);
+    Some(Query::TaskNew { line: text("line")?, body: text("body"), machine: text("machine") })
 }
 
 /// The tool's arguments, exactly its own.
@@ -75,7 +119,35 @@ pub(crate) fn told(call: &Call, said: &Result<String, String>) -> String {
     mcp::told(&call.request, &call.id, said)
 }
 
-fn tool() -> Value {
+fn tool(name: &str) -> Value {
+    match name {
+        MACHINES => json!({
+            "name": MACHINES,
+            "description": "The user's machines a task may run on, yours marked: OS, state, folders, runners, load. \
+                Names are data.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        }),
+        TASK_NEW => json!({
+            "name": TASK_NEW,
+            "description": "File an unstarted follow-up task in the user's inbox, on their own machine (a Mac). It has \
+                none of your files or conversation. The user starts it. Tags: #project >repo @agent $skill p1..p9.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "line": { "type": "string", "description": "Title and tags on one line, max 500 chars" },
+                    "body": { "type": "string", "description": "All its agent needs to know" },
+                    "machine": { "type": "string", "description": "A `machines` name to suggest, with >repo one of \
+                        its folders; the user picks where it runs. None: the user's Mac" },
+                },
+                "required": ["line"],
+                "additionalProperties": false,
+            },
+        }),
+        _ => evidence(),
+    }
+}
+
+fn evidence() -> Value {
     json!({
         "name": TOOL,
         "description": "Attach a file of your worktree as proof of your work: it is shown with the task on the user's \
@@ -100,9 +172,43 @@ fn tool() -> Value {
 mod tests {
     use super::*;
 
+    const ALL: Tools = Tools { evidence: true, queries: true };
+
     fn call(name: &str, arguments: Value) -> Heard {
+        call_with(ALL, name, arguments)
+    }
+
+    fn call_with(tools: Tools, name: &str, arguments: Value) -> Heard {
         let params = json!({ "name": name, "arguments": arguments });
-        heard(&json!("r1"), &json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": params }))
+        heard(&json!("r1"), &json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": params }), tools)
+    }
+
+    /// Each job is told of its own tools alone, and may call no other.
+    #[test]
+    fn a_job_has_the_tools_its_main_takes() {
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        for (tools, want) in [
+            (ALL, vec![TOOL, MACHINES, TASK_NEW]),
+            (Tools { evidence: true, queries: false }, vec![TOOL]),
+            (Tools { evidence: false, queries: true }, vec![MACHINES, TASK_NEW]),
+        ] {
+            let Heard::Reply(line) = heard(&json!("r1"), &list, tools) else { panic!() };
+            let line: Value = serde_json::from_str(&line).unwrap();
+            let listed = line["response"]["response"]["mcp_response"]["result"]["tools"].as_array().unwrap().clone();
+            assert_eq!(listed.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(), want);
+        }
+        let none = call_with(Tools { evidence: true, queries: false }, TASK_NEW, json!({ "line": "x" }));
+        assert!(matches!(none, Heard::Reply(line) if line.contains("refused: only task_evidence")));
+    }
+
+    #[test]
+    fn it_asks_for_machines_and_files_a_task() {
+        assert!(matches!(call(MACHINES, json!({})), Heard::Query(_, Query::Machines)));
+        let Heard::Query(_, query) = call(TASK_NEW, json!({ "line": "shoot it >app", "machine": "atlas" })) else {
+            panic!()
+        };
+        let want = Query::TaskNew { line: "shoot it >app".into(), body: None, machine: Some("atlas".into()) };
+        assert_eq!(query, want);
     }
 
     #[test]
@@ -130,7 +236,10 @@ mod tests {
     #[test]
     fn what_is_not_the_tools_is_refused() {
         for (name, arguments) in [
-            ("task_new", json!({})),
+            (TASK_NEW, json!({})),
+            (TASK_NEW, json!({ "line": "x", "machine": 1 })),
+            (TASK_NEW, json!({ "line": "x", "open": "true" })),
+            ("session_send", json!({})),
             (TOOL, json!({})),
             (TOOL, json!({ "path": "a.png", "kind": "secret", "summary": "s" })),
             (TOOL, json!({ "path": "a.png", "kind": "demo", "summary": "s", "text": "t" })),

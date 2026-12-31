@@ -2949,6 +2949,8 @@ The state's `machines` gives `listening`, `networks` (each interface's `name`, `
 each worker's `name`, `state`, `cpu`, `memory`, `disk` (`free`, `total` bytes), `lease_left` (ms), `open`, `tasks` (a count) and `counts` (`1 needs you · 2 running`):
 never the code or the digits.
 `ottospace ctl` `{"cmd":"machines"}` (an agent's `machines` tool) lists them for agents, this Mac first.
+A Claude agent on a worker has `machines` (the workers alone, no task's title) and `task_new` too: it files an
+unstarted task here and may suggest a machine, a chip you pick. Workers set up before version 12: set them up again.
 
 ### Changes
 

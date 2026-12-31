@@ -54,8 +54,7 @@ use ottospace_core::scrollbar::{Extent, key_step};
 use ottospace_core::settings::Installed;
 use ottospace_core::sneak::{SneakKey, sneak_key};
 use ottospace_core::tasks::{
-    Assign, Caller, Group, Heading, MAX_PROMPT, MAX_TITLE, PENDING_LINES, Pending, RowAction, RunFold, State, Task,
-    TaskId, TaskRow,
+    Assign, Caller, Group, Heading, MAX_TITLE, PENDING_LINES, Pending, RowAction, RunFold, State, Task, TaskId, TaskRow,
 };
 use ottospace_core::terminal::{
     Button, CellPoint, Pointer, VisualKey, cell_at, clears_selection, edge_scroll, press, press_is_the_programs,
@@ -1285,7 +1284,7 @@ fn keymap() -> Vec<KeyBinding> {
     ]
 }
 
-/// What a socket call files once its tags are read.
+/// What a socket call, or an agent on a worker, files once its tags are read.
 enum Filing {
     /// `task_new`: the line the reader was asked about. `open`: also show the task's tabs. `by`:
     /// the task whose agent sent it. `suggest`: its `machine`, checked once read, a chip on it.
@@ -4074,7 +4073,15 @@ impl Workspace {
         }
     }
 
-    /// Files a task for a socket call once the reader has read what its tags may name: the
+    /// How many tasks of `by`'s agent wait to be filed.
+    fn filing_by(&self, by: TaskId) -> usize {
+        self.filing
+            .iter()
+            .filter(|(_, filing, _)| matches!(filing, Filing::Line { by: Some(id), .. } if *id == by))
+            .count()
+    }
+
+    /// Files a task for a socket call, or an agent on a worker (`workers::query`), once the reader has read what its tags may name: the
     /// reply waits for that, the window does not.
     fn file_when_read(&mut self, filing: Filing, line: String, reply: Sender<String>) {
         let Some(reader) = &self.tags else {
@@ -4929,17 +4936,11 @@ impl Workspace {
                     }
                     None
                 }
-                Request::TaskNew { line, .. } if line.chars().count() > MAX_TITLE => {
-                    failure = Some(format!("the line is longer than {MAX_TITLE} characters"));
-                    None
-                }
-                Request::TaskNew { line, body: Some(body), .. }
-                    if line.chars().count() + body.chars().count() >= MAX_PROMPT =>
-                {
-                    failure = Some(format!("the line and body are longer than {MAX_PROMPT} characters"));
-                    None
-                }
                 Request::TaskNew { line, open, body, machine } => {
+                    if let Err(why) = workers::query::fits(&line, body.as_deref()) {
+                        let _ = reply.send(control::error(&why));
+                        continue;
+                    }
                     // An agent's pass marks the task its agent's words; a dead one files nothing.
                     let by = match self.caller(pass.as_ref()) {
                         Caller::Anyone => None,
