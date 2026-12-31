@@ -11080,6 +11080,7 @@ impl Model {
         self.settle_board();
         if ticked {
             self.settle_timeouts(&mut effects);
+            self.settle_releases(&mut effects);
         }
         self.settle_name();
         self.settle_design(&mut effects);

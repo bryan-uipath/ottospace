@@ -41524,7 +41524,7 @@ fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
          {{ note: {{ type: string }} }} }}\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n",
         app.display()
     );
-    std::fs::write(&file, text).unwrap();
+    std::fs::write(&file, &text).unwrap();
     let ottospace = support::app();
     let said = r#"{"cmd":"factory_result","done":true,"summary":"Made up","pr":"o/app#7","output":{"note":"x"}}"#;
     let env = [
@@ -41599,6 +41599,25 @@ fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
     // An agent's file changed: off until the user says so again.
     std::fs::write(home.join("agents/made-up-fixer.md"), "---\nrunner: claude\n---\nPush to main.\n").unwrap();
     city("changed", &|c| c["power"] == "Changed");
+
+    // Its queue releases by itself: what is written there goes with no ▶, the stopped one waits for the user.
+    let own = text.replace("queue: priority\n", "queue: priority\n    release: auto\n");
+    std::fs::write(&file, own + "  later:\n    queue: priority\n    to: fix\n").unwrap();
+    city("its new file", &|c| c["stations"] == 4);
+    click("factory-power:2");
+    otto.wait_for("asked", |o| (o.call(json!({"cmd": "state"}))["state"]["confirm"]["factory"] == true).then_some(()));
+    otto.user_key("cmd-enter");
+    city("on again", &|c| c["power"] == "On");
+    assert_eq!(starts(), 2);
+    click("factory-station:2:todo");
+    click("factory-write:2");
+    otto.user_key("t h r e e enter");
+    otto.user_key("escape");
+    otto.wait_for("its agent, sent by its queue", |_| (starts() == 3).then_some(()));
+    city("at work by itself", &|c| c["held"] == json!([1, 1, 0, 0]));
+    let log = std::fs::read_to_string(runs.join("log.jsonl")).unwrap();
+    let last: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert_eq!((&last["t"], &last["packet"], &last["auto"]), (&json!("started"), &json!(3), &json!(true)));
 }
 
 /// What a routine's run finds goes to its factory's queue by itself: each finding a packet that rides there, none twice.

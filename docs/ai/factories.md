@@ -88,7 +88,8 @@ All of a file's problems are said at once, each with its station.
 - A station nothing leads to. A queue is a start: the user can add items by hand.
 - A loop no station of which has `rounds`.
 - A worktree an item can get to before the station that makes it.
-- `trust: external` that can reach an agent that writes without a queue with `release: ask` before it.
+- `trust: external` that can reach an agent that writes without a queue before it: a queue keeps such an item for the user, even with
+  `release: auto`.
 - `access: read` on a Codex agent. Codex's read-only sandbox is passed by the user's own command rules and a trusted
   repository's `.codex`; it waits for a `CODEX_HOME` of its own.
 - `machine:` with a name no paired machine has, or on a station that is no agent: it must never silently mean this Mac.
@@ -133,7 +134,7 @@ draws it. Three sources:
   changes.
 
 A station is one plain block, a queue next to flat; each layer on it is one item, nothing else, so the tallest pile is the bottleneck. Amber only where the user is waited for (a queue or
-gate with `release: ask`): a tall slate tower is a slow station, a tall amber one is the user's to answer.
+gate with `release: ask`, or what an automatic queue keeps for them): a tall slate tower is a slow station, a tall amber one is the user's to answer.
 
 ## Finds
 
@@ -163,8 +164,14 @@ A `routine:` whose `to:` is a queue fills it, while its factory is on.
   settings'. Any of them changed: nothing starts until the user turns it on again, a packet whose worktree git still makes too. Off: no more starts, what runs goes on.
   A repository's own factory is never on.
 - **The user sends each packet**, from its queue's card, to the agent after it. Within `runs_at_once` (none said: one) and
-  `runs_per_day` (the last 24 hours). Not yet: `release: auto`, a reviewer, another's worktree, another machine;
-  `attempts` and `rounds` limit only what will go by itself.
+  `runs_per_day` (the last 24 hours). Not yet: a reviewer, another's worktree, another machine;
+  `rounds` limits only what will come back by itself.
+- **`release: auto`** (`settle_releases`): each tick, a factory that is on sends the next packet of such a queue, within the same limits;
+  one a routine just found ten seconds later, so it is seen to arrive and can be dropped.
+  It keeps for the user (`State::holds`, amber, with why): what an `external` routine found and they never sent; one stopped, by them, its
+  time or a start that failed; one out of `attempts` at that station (none said: one); all, after three tries in a row not done, until
+  they send one or turn it on again. ▶ sends any at once. The question to turn it on says which ways go by themselves and how many a day.
+  An `unasked` agent is in no sandbox yet: its worktree is a folder, not a wall.
 - **A try is a task** (`Task::packet`) in a worktree of its own, never shown by itself. It runs without permission prompts only if its
   station is `unasked`, the factory on and unchanged, the task as it was filed, and its worktree there.
 - **Its agent says how it went**: `factory_result`, tied to its task by its pass. `done` needs each field of `output:`

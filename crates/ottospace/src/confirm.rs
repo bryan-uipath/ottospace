@@ -240,6 +240,10 @@ impl Workspace {
             let mut unasked: Vec<&str> = unasked.map(|station| station.id.as_str()).collect();
             unasked.extend(factory.into_iter().flat_map(|factory| self.model.factory_routines_unasked(factory)));
             let changed = factory.and_then(|factory| self.model.factory_changed(factory));
+            // The queues that send by themselves, and how much a day.
+            let sends = factory.map(|factory| factory.releases()).unwrap_or_default();
+            let most = factory.and_then(|factory| factory.limits.runs_per_day);
+            let most = most.map_or("no daily limit".to_string(), |most| format!("at most {most} a day"));
             let warn = |said: String| div().text_color(rgb(theme::WARNING)).child(said);
             let body = muted()
                 .child(
@@ -248,11 +252,19 @@ impl Workspace {
                         .child(crate::routines::short(file, &crate::config::user_home())),
                 )
                 .children(changed.map(|what| warn(format!("Changed since you turned it on: {what}"))))
+                .children((!sends.is_empty()).then(|| warn(format!("By itself: {}, {most}", sends.join(", ")))))
                 .children(
                     (!unasked.is_empty()).then(|| warn(format!("Without permission prompts: {}", unasked.join(", ")))),
                 );
             let name = factory.map_or("this factory", |factory| &factory.name);
-            let says = "What its routines find waits in its queue. You send its agents each packet. If its file or an agent changes, it is off until you turn it on again.";
+            let says = match sends.is_empty() {
+                true => {
+                    "What its routines find waits in its queue. You send its agents each packet. If its file or an agent changes, it is off until you turn it on again."
+                }
+                false => {
+                    "What its routines find goes to its agents by itself; what others wrote waits for you. If its file or an agent changes, it is off until you turn it on again."
+                }
+            };
             (format!("Turn on {name}?"), says, Some(body))
         } else if !confirm.review.is_empty() {
             // "Submit review to PR #7?": each comment's place and first line, those of several pull requests

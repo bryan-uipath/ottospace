@@ -199,6 +199,12 @@ impl Station {
 }
 
 impl Factory {
+    /// The ways its queues send work by themselves: `backlog → fix`.
+    pub fn releases(&self) -> Vec<String> {
+        let auto = self.stations.iter().filter(|station| matches!(station.kind, Kind::Queue { auto: true }));
+        auto.filter_map(|queue| Some(format!("{} → {}", queue.id, queue.to.first()?.1))).collect()
+    }
+
     /// The repository it is listed under: its own files' alone. None: the user's.
     pub fn group(&self) -> Option<&str> {
         self.repo.as_deref().filter(|_| self.own)
@@ -333,13 +339,14 @@ impl Factory {
             wrong.push(format!("{}: a loop with no rounds never ends", looped.join(", ")));
         }
         for source in self.stations.iter().filter(|n| matches!(n.kind, Kind::Routine { external: true, .. })) {
-            let asks = |station: &Station| matches!(station.kind, Kind::Queue { auto: false });
+            // A queue that releases by itself keeps an outsider's words for the user (`factory_log::State::holds`).
+            let queue = |station: &Station| matches!(station.kind, Kind::Queue { .. });
             let writes = |station: &Station| station.agent().is_some_and(|agent| !agent.read);
             // The first to write on each way: past it the fix is the same queue.
-            let unasked = self.reached(source, |station| !asks(station) && !writes(station));
+            let unasked = self.reached(source, |station| !queue(station) && !writes(station));
             for writes in unasked.iter().filter(|station| writes(station)) {
                 let (from, to) = (&source.id, &writes.id);
-                wrong.push(format!("{to}: items of {from} (external) need a queue with release: ask before it"));
+                wrong.push(format!("{to}: items of {from} (external) need a queue before it"));
             }
         }
     }
@@ -622,12 +629,12 @@ mod tests {
     fn what_comes_from_outside_waits_for_the_user_before_it_can_write() {
         let external = Kind::Routine { name: "nightly".into(), external: true };
         assert_eq!(wrong(|f| f.stations[0].kind = external.clone()), [""; 0], "backlog asks");
-        let said = ["fix: items of e2e (external) need a queue with release: ask before it"];
+        let said = ["fix: items of e2e (external) need a queue before it"];
         let auto = |f: &mut Factory| {
             f.stations[0].kind = external.clone();
             f.stations[1].kind = Kind::Queue { auto: true };
         };
-        assert_eq!(wrong(auto), said);
+        assert_eq!(wrong(auto), [""; 0], "it keeps them for the user");
         let past = |f: &mut Factory| {
             f.stations[0].kind = external.clone();
             f.stations[0].to[0].1 = "fix".into();

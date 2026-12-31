@@ -3,7 +3,7 @@
 
 use crate::factories::{Answer, Factory, Kind, Station};
 use crate::factory_city::{Belt, PAD, Plan};
-use crate::factory_log::{Entry, Event, How, PacketId, State};
+use crate::factory_log::{Entry, Event, How, Packet, PacketId, State};
 
 /// What the city shows of its work at one moment.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -38,8 +38,8 @@ pub enum Tone {
 pub struct Held {
     pub working: usize,
     pub waiting: usize,
-    /// What waits, waits for the user.
-    pub yours: bool,
+    /// Of what waits, what waits for the user.
+    pub yours: usize,
     /// It is at work: lit.
     pub running: bool,
 }
@@ -62,10 +62,13 @@ impl Work {
         let held = |station: &Station| match &station.kind {
             Kind::Routine { .. } if runs(station) => Held { running: true, ..Held::default() },
             Kind::Queue { auto } => {
-                let waiting = log.map_or(0, |log| log.queued(factory, &station.id).len());
+                let queued = log.map(|log| log.queued(factory, &station.id)).unwrap_or_default();
+                let holds =
+                    |packet: &&&Packet| !auto || log.is_some_and(|log| log.holds(factory, station, packet).is_some());
+                let (waiting, yours) = (queued.len(), queued.iter().filter(holds).count());
                 // Sent to a station that went from the file: the user stops it here.
                 let lost = log.map_or(0, |log| log.sent(factory, &station.id).len());
-                Held { waiting: waiting + lost, yours: !auto && waiting > 0 || lost > 0, ..Held::default() }
+                Held { waiting: waiting + lost, yours: yours + lost, ..Held::default() }
             }
             // Past a queue nothing goes on by itself yet: what waits, waits for the user.
             _ => {
@@ -74,7 +77,7 @@ impl Work {
                 let (working, asks): (Vec<_>, Vec<_>) = sent.partition(|(packet, _)| at_work(packet.id));
                 let waiting = asks.len() + log.queued(factory, &station.id).len();
                 let running = !working.is_empty();
-                Held { working: working.len(), waiting, yours: waiting > 0, running }
+                Held { working: working.len(), waiting, yours: waiting, running }
             }
         };
         Work { held: factory.stations.iter().map(held).collect(), ..Work::default() }
@@ -184,7 +187,7 @@ impl Rides {
             let working = held.working.min(coming.len());
             held.working -= working;
             held.waiting = held.waiting.saturating_sub(coming.len() - working);
-            held.yours &= held.waiting > 0;
+            held.yours = held.yours.min(held.waiting);
             held.running &= working == 0 || held.working > 0;
         }
         let back = self.tone == Tone::Back;
@@ -484,10 +487,10 @@ impl Demo {
                 Kind::Agent(_) => {
                     let working = here.min(self.room(i));
                     let running = working > 0;
-                    Held { working, waiting: here - working, yours: false, running }
+                    Held { working, waiting: here - working, yours: 0, running }
                 }
                 Kind::Queue { auto } | Kind::Gate { auto } => {
-                    Held { waiting: here, yours: here > 0 && !auto, ..Held::default() }
+                    Held { waiting: here, yours: if *auto { 0 } else { here }, ..Held::default() }
                 }
             }
         };
@@ -548,7 +551,7 @@ mod tests {
         assert!(demo.work().held(0).running && demo.work().moving.is_empty(), "it looks first");
         demo.to(fullest);
         let backlog = demo.work().held(2);
-        assert!(backlog.waiting >= 6 && backlog.yours, "{backlog:?} at {fullest}");
+        assert!(backlog.waiting >= 6 && backlog.yours == backlog.waiting, "{backlog:?} at {fullest}");
         assert!(demo.work().held(3).working <= 2);
         let (mut back, mut most) = (false, 0);
         while demo.time() + 1. < seconds {
