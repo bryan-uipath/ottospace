@@ -479,7 +479,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    done; Send now over them sends them all as one message (as many as fit 5 images; the rest stay
    queued), and so does ⌘↵, with what the composer holds last (if all fit one message, else that
    goes alone); a question it asks
-   comes first, and after your Stop they wait for your ↵. ⌘↵ sends now, into the turn (in a session no
+   comes first, and after your Stop or a restart they wait for your ↵ on an empty box, which also
+   resumes an agent that has ended. ⌘↵ sends now, into the turn (in a session no
    task owns ↵ does too: it keeps no queue). They are kept
    with the task over a restart. ⌘V with an image on the clipboard (a screenshot copied) attaches
    it to the message being written, here or in the new-task box: a chip with its thumbnail and ×;

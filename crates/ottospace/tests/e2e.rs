@@ -27910,6 +27910,64 @@ fn stray_taken_over(exec: bool) {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Bug: "enter does nothing and no resume": a task's session, its record left by a process that is
+/// gone and whose pid is root's now (launchd's here), is not "another terminal's". ↵ on the empty
+/// box goes on with it, and the message queued before the restart is sent.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_empty_enter_resumes_a_restored_task_and_sends_its_queue() {
+    let root = support::temp(&format!("ottospace-e2e-queue-resume-{}", std::process::id()));
+    let (repos, claude, fake) = (root.join("repos"), root.join("sessions/claude"), root.join("fake"));
+    fake_repo(&repos.join("app"));
+    let repo = repos.join("app").canonicalize().unwrap();
+    let id = "44444444-4444-4444-8444-444444444444";
+    let file = claude.join("projects").join(ottospace_sessions::claude::slug(&repo)).join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": repo, "sessionId": id});
+    std::fs::write(&file, format!("{user}\n")).unwrap();
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    // Written in 2001: before this launchd started.
+    let left = json!({"pid": 1, "sessionId": id, "status": "idle", "updatedAt": 1_000_000_000_000u64});
+    std::fs::write(claude.join("sessions/1.json"), left.to_string()).unwrap();
+    std::fs::create_dir_all(&fake).unwrap();
+    let settings =
+        json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}, "conversation_view": "native"});
+    let home = user_folder("queue-resume", &settings.to_string());
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    let task = json!({"id": 1, "title": "made-up task", "state": "needs_you", "priority": 3, "repo": repo,
+        "created": 1_794_800_000_000u64, "started_at": 1_794_800_001_000u64, "colour": 0,
+        "session": {"runner": "claude", "id": id, "state": "running"},
+        "queued": [{"id": 1, "text": "made-up queued"}]});
+    std::fs::write(home.join("tasks/1.json"), task.to_string()).unwrap();
+    let fakes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes");
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_AGENTS_DIR", fakes.to_str().unwrap()),
+        ("FAKE_DIR", fake.to_str().unwrap()),
+        ("FAKE_FIXTURES", fake.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("queue-resume", &env);
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.wait_for("the task's row", |o| o.controls().iter().any(|(control, _)| control == "task:1").then_some(()));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    // Its sessions listed as its conversation shows: Resume, no read-only line.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.wait_for("Resume", |o| o.controls().iter().any(|(control, _)| control == "talk:talk-start").then_some(()));
+    assert!(!otto.controls().iter().any(|(control, _)| control == "talk:chat-take-over"), "no read-only line");
+    otto.user_click(at(otto.control("talk:field"), 0.5, 0.5));
+    otto.user_key("enter");
+    let said = otto.wait_for("the queued message sent", |_| {
+        std::fs::read_to_string(fake.join("stdin")).ok().filter(|said| said.contains("made-up queued"))
+    });
+    assert_eq!(said.matches("made-up queued").count(), 1, "{said}");
+    let argv = std::fs::read_to_string(fake.join("argv")).unwrap();
+    assert!(argv.contains("--resume") && argv.contains(id), "{argv}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The page over a watched session draws no composer: nothing can be written there (before: an empty
 /// box with the model's chip).
 #[test]

@@ -97,19 +97,23 @@ pub fn alive(pid: i32) -> bool {
     pid > 0 && (unsafe { kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(1)) // EPERM
 }
 
-/// `PROC_PIDTBSDINFO` and the size of its `struct proc_bsdinfo` (`<sys/proc_info.h>`):
-/// `pbi_start_tvsec` and `pbi_start_tvusec`, two `u64`, are its last 16 bytes.
-const BSD_INFO: c_int = 3;
-const BSD_INFO_SIZE: usize = 136;
+/// `CTL_KERN`, `KERN_PROC`, `KERN_PROC_PID` and the size of its `struct kinfo_proc`
+/// (`<sys/sysctl.h>`): the start, a `timeval` (`i64` seconds, `i32` microseconds), is its first field.
+const KERN_PROC_PID: [c_int; 3] = [1, 14, 1];
+const KINFO_PROC_SIZE: usize = 648;
 
-/// When process `pid` started, in milliseconds since 1970. `None`: it is gone, or another user's.
+/// When process `pid` started, in milliseconds since 1970, another user's too (`login`, root's:
+/// `proc_pidinfo` refuses it, and a session's record with its reused pid was believed). `None`: it is gone.
 pub fn started(pid: i32) -> Option<u64> {
-    let mut info = [0u8; BSD_INFO_SIZE];
-    // SAFETY: the buffer is as large as the size passed; the kernel writes no more.
-    let read = unsafe { proc_pidinfo(pid, BSD_INFO, 0, info.as_mut_ptr().cast(), BSD_INFO_SIZE as c_int) };
-    let part = |at: usize| info.get(at..at + 8).and_then(|bytes| bytes.try_into().ok()).map(u64::from_ne_bytes);
-    let (secs, micros) = (part(BSD_INFO_SIZE - 16)?, part(BSD_INFO_SIZE - 8)?);
-    (pid > 0 && read == BSD_INFO_SIZE as c_int).then(|| secs.saturating_mul(1000).saturating_add(micros / 1000))
+    let mut info = [0u8; KINFO_PROC_SIZE];
+    let [kern, proc, by_pid] = KERN_PROC_PID;
+    let (name, mut size) = ([kern, proc, by_pid, pid], info.len());
+    // SAFETY: the name and buffer are as long as the sizes passed; the kernel writes no more.
+    let read = unsafe { sysctl(name.as_ptr(), 4, info.as_mut_ptr().cast(), &mut size, std::ptr::null(), 0) };
+    let secs = info.get(..8).and_then(|bytes| bytes.try_into().ok()).map(u64::from_ne_bytes)?;
+    let micros = info.get(8..12).and_then(|bytes| bytes.try_into().ok()).map(u32::from_ne_bytes)?;
+    (pid > 0 && read == 0 && size == KINFO_PROC_SIZE)
+        .then(|| secs.saturating_mul(1000).saturating_add(u64::from(micros) / 1000))
 }
 
 /// The parent of process `pid`. `None`: it is gone.
@@ -419,6 +423,8 @@ mod tests {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         let (began, ours) = (started(pid).expect("its start"), started(own).expect("our start"));
         assert!(ours <= began && began <= now && now - began < 10_000, "{ours} {began} {now}");
+        // Root's too: launchd, up before us.
+        assert!(started(1).is_some_and(|at| 0 < at && at < ours), "{:?}", started(1));
         assert_eq!(started(i32::MAX), None);
         // An empty first argument (`exec -a ""`): nothing, not the environment.
         // Spawned directly: `spawn` returns after the exec, where `sh -c 'exec -a ""'` raced it.

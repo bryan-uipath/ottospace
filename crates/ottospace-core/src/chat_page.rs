@@ -2075,6 +2075,8 @@ pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Hand
 fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
     match () {
         _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
+        // Another program's session: ↵ cannot send here until Take over.
+        _ if chat.transcript.watched && !chat.transcript.live => Some("after you take over here"),
         _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
         _ if !chat.transcript.live => Some("once the agent runs again"),
         _ => None,

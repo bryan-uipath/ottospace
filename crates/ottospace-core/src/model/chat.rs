@@ -2238,6 +2238,15 @@ impl Model {
                 if text.trim().is_empty() && chat.transcript.preview && chat.queued.is_none() {
                     return self.talk_to(subject, true, effects);
                 }
+                // An empty ↵ with messages waiting: its agent goes on, then gets them.
+                if text.trim().is_empty() && chat.queued.is_none() && !self.queue_of(&subject).is_empty() {
+                    if let Some(chat) = self.chat_mut(&subject) {
+                        chat.held = false;
+                    }
+                    self.end_snooze(&subject);
+                    return self.talk_to(subject, true, effects);
+                }
+                let Some(chat) = self.chat(&subject) else { return };
                 if text.trim().is_empty() || chat.queued.is_some() {
                     return;
                 }
@@ -3579,6 +3588,44 @@ pub(in crate::model) mod tests {
             fresh.update(Action::AgentStarted { task: subject.clone(), session: None, at: 1 }.sent_by(Origin::System));
         assert!(fresh.chat(&subject).is_some_and(|chat| chat.held), "{up:?}");
         assert_eq!(texts(&fresh, &subject), ["now"]);
+    }
+
+    /// Bug: "enter does nothing and no resume": a queue read back at a restart, its agent not
+    /// running. An empty ↵ goes on with the session, and the queue goes once it is up. While another
+    /// program has the session, the queue says so and ↵ starts nothing.
+    #[test]
+    fn an_empty_enter_resumes_an_ended_agent_and_sends_its_queue() {
+        let mut m = Model::default();
+        add(&mut m, "fix login");
+        let one = first(&m);
+        let id = one.task().unwrap_or_default();
+        started(&mut m, Action::TaskTalk { id });
+        let session = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+        let up = Action::AgentStarted { task: one.clone(), session: Some(session.into()), at: 1 };
+        m.update(up.sent_by(Origin::System));
+        events(&mut m, &one, vec![Event::TurnFinished { outcome: Outcome::Completed }]);
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        let queued = m.queued("yes".into(), Vec::new());
+        m.tasks.set_queued(id, vec![queued]);
+        let when = |m: &Model| m.chat(&one).and_then(|chat| crate::chat_page::queue(m, chat)).and_then(|q| q.when);
+        if let Some(chat) = m.chat_mut(&one) {
+            (chat.held, chat.transcript.watched) = (true, true);
+        }
+        assert_eq!(when(&m), Some("after you take over here"));
+        assert_eq!(m.update(Action::TalkSend), []);
+        assert_eq!(texts(&m, &one), ["yes"]);
+        if let Some(chat) = m.chat_mut(&one) {
+            chat.transcript.watched = false;
+        }
+        assert_eq!(when(&m), Some("waiting for you: ↵ on an empty box sends the next"));
+        // Not listed: where it started is read first.
+        let mut up = m.update(Action::TalkSend);
+        let read = Action::SessionRead { runner: "claude".into(), id: session.into(), found: None, past: Vec::new() };
+        up.extend(m.update(read.sent_by(Origin::System)));
+        assert!(up.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{up:?}");
+        let sent = m.update(Action::AgentStarted { task: one.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        assert!(sent.contains(&Effect::AgentSend { task: one.clone(), text: "yes".into() }), "{sent:?}");
+        assert!(texts(&m, &one).is_empty());
     }
 
     /// A row names its message by id: the turn ending between the row's draw and the click sends
