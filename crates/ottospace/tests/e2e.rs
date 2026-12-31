@@ -20620,8 +20620,16 @@ fn a_quit_in_chromium_does_ottospaces_own_work_before_its_shutdown() {
     // app: orphaned, with a stopped process in it.
     unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
     assert!(Command::new("kill").args(["-STOP", &held.0]).status().unwrap().success());
+    let pid = otto.child.id() as i32;
+    let shown = || ottospace_mac::on_screen::windows().iter().any(|w| w.pid == pid);
+    assert!(shown(), "no window on screen before the quit: nothing tested");
     let quit = Instant::now();
     otto.call(json!({"cmd": "quit"}));
+    // Its windows go before the shutdown, not when it ends.
+    while shown() {
+        assert!(quit.elapsed() < Duration::from_secs(5), "a window still on screen while Chromium shuts down");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     exits_within(&mut otto, Duration::from_secs(30));
     assert!(quit.elapsed() > Duration::from_secs(5), "Chromium's shutdown did not wait: nothing tested");
     let log = std::fs::read_to_string(home.join("log")).unwrap();
