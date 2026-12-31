@@ -8618,7 +8618,7 @@ pub struct Model {
     /// The saved agents as last read: an `@name` of one starts its runner and model. Never in the
     /// state: its instructions are the user's.
     #[serde(skip)]
-    pub(crate) saved_agents: Vec<agents::Saved>,
+    pub saved_agents: Vec<agents::Saved>,
     /// Where the saved agents are read from (`~/.ottospace/agents`): an agent's draft writes there.
     #[serde(skip)]
     pub(crate) agents_dir: Option<String>,
@@ -11079,7 +11079,7 @@ impl Model {
         self.settle_packet();
         self.settle_board();
         if ticked {
-            self.settle_timeouts(&mut effects);
+            self.settle_factories(&mut effects);
         }
         self.settle_name();
         self.settle_design(&mut effects);
@@ -17515,6 +17515,7 @@ impl Model {
             || self.call_ends().is_some_and(|at| at <= now)
             || self.ideas_due().is_some_and(|at| at <= now)
             || self.language_ends().is_some_and(|at| at <= now)
+            || self.releases_next().is_some_and(|at| at <= now)
             || !self.spent_spaces().is_empty()
     }
 
@@ -17573,6 +17574,7 @@ impl Model {
             self.call_ends(),
             self.ideas_due(),
             self.language_ends(),
+            self.releases_next(),
         ]
         .into_iter()
         .flatten()
