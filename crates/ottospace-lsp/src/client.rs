@@ -64,6 +64,7 @@ pub struct Read {
 const OPENING: u64 = 0;
 
 pub struct Client {
+    settings: Value,
     folders: Vec<PathBuf>,
     /// Those the opening named.
     opened: Vec<PathBuf>,
@@ -162,6 +163,10 @@ pub struct Completion {
     pub over: Option<[Position; 2]>,
     /// It is imported too: its number in the answer (`completion_item`), to ask how.
     pub adds: Option<usize>,
+    /// `text` is a snippet: its `$1` and the like are places to fill in.
+    pub snippet: bool,
+    /// What it changes elsewhere, before `over`: each range and the text for it.
+    pub edits: Vec<([Position; 2], String)>,
 }
 
 /// The most of a completion's answer that is kept.
@@ -171,8 +176,8 @@ const OFFERS: usize = 10_000;
 const KINDS: &str = "text method function constructor field variable class interface module property unit value enum \
     keyword snippet color file reference folder member constant struct event operator type";
 
-/// A `textDocument/completion` answer's, in the server's order. Left out: a snippet, for its
-/// stops, one that says at once what else it changes, and one of several lines or with a control character.
+/// A `textDocument/completion` answer's, in the server's order. Left out: one with a control
+/// character, or of several lines and no snippet, and one that changes the file at or after its word.
 pub fn completions(answer: &Value) -> Vec<Completion> {
     let items = answer["items"].as_array().or(answer.as_array());
     let mut items: Vec<(usize, &Value)> = items.into_iter().flatten().enumerate().collect();
@@ -186,16 +191,27 @@ pub fn completions(answer: &Value) -> Vec<Completion> {
     let read = |(at, item): (usize, &Value)| {
         // TypeScript says an import only so until it is asked for the rest.
         let imports = !item["data"]["autoImport"].is_null();
-        let edits = item["additionalTextEdits"].as_array().is_some_and(|edits| !edits.is_empty());
         let label = text(item, "label")?;
         let edit = &item["textEdit"];
         let typed = text(edit, "newText").or_else(|| text(item, "insertText")).unwrap_or_else(|| label.clone());
         // Of two, the one that leaves what follows the caret.
         let range = edit.get("insert").unwrap_or(&edit["range"]);
+        let over = place(&range["start"]).zip(place(&range["end"])).map(<[Position; 2]>::from);
+        let snippet = item["insertTextFormat"] == 2;
         let plain = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
-        if edits || item["insertTextFormat"] == 2 || !plain(&label) || !plain(&typed) {
+        // A snippet may be of several lines.
+        let types = if snippet { plain(&typed.replace(['\r', '\n', '\t'], " ")) } else { plain(&typed) };
+        // Known already, e.g. the import of a method's types. After its word they would be where the user is typing.
+        let sent = item["additionalTextEdits"].as_array().map_or(0, Vec::len);
+        let edits = additions(item);
+        let before = |[_, to]: &[Position; 2]| over.is_some_and(|[from, _]| *to <= from);
+        let known = edits.len() == sent && edits.iter().all(|(range, _)| before(range));
+        if !known || !plain(&label) || !types {
             return None;
         }
+        // TypeScript's own for a snippet may be its whole text.
+        let filter = text(item, "filterText").filter(|filter| !snippet || plain(filter) && *filter != typed);
+        let word = || if snippet { label.trim_end_matches('?').to_string() } else { label.clone() };
         let kind = item["kind"]
             .as_u64()
             .and_then(|kind| KINDS.split_whitespace().nth(usize::try_from(kind).ok()?.checked_sub(1)?));
@@ -207,8 +223,10 @@ pub fn completions(answer: &Value) -> Vec<Completion> {
                 .or_else(|| text(item, "detail"))
                 .unwrap_or_default(),
             adds: imports.then_some(at),
-            filter: text(item, "filterText").unwrap_or_else(|| label.clone()),
-            over: place(&range["start"]).zip(place(&range["end"])).map(<[Position; 2]>::from),
+            filter: filter.unwrap_or_else(word),
+            over,
+            snippet,
+            edits,
             text: typed,
             label,
         })
@@ -222,7 +240,7 @@ pub fn completion_item(answer: &Value, at: usize) -> Option<&Value> {
     answer["items"].as_array().or(answer.as_array())?.get(at)
 }
 
-/// What a `completionItem/resolve` answer changes elsewhere in the file: each range, and the text for it.
+/// What a completion's item changes elsewhere in the file: each range, and the text for it.
 pub fn additions(answer: &Value) -> Vec<([Position; 2], String)> {
     let edits = answer["additionalTextEdits"].as_array().into_iter().flatten();
     let read = |edit: &Value| {
@@ -244,8 +262,10 @@ fn folder(path: &Path) -> Value {
 }
 
 impl Client {
-    pub fn new(folders: Vec<PathBuf>) -> Self {
+    /// `settings`: the user's for the server, by section (`Known::settings`).
+    pub fn new(folders: Vec<PathBuf>, settings: Value) -> Self {
         Self {
+            settings,
             opened: folders.clone(),
             folders,
             docs: BTreeMap::new(),
@@ -270,7 +290,7 @@ impl Client {
             "capabilities": {
                 "general": { "positionEncodings": ["utf-8", "utf-16"] },
                 "window": { "workDoneProgress": true },
-                "workspace": { "workspaceFolders": true },
+                "workspace": { "workspaceFolders": true, "configuration": true },
                 "textDocument": {
                     "synchronization": {},
                     // Without it TypeScript's answers in plain text.
@@ -280,6 +300,7 @@ impl Client {
                     // Without it TypeScript names no range for `aria-label`, whose word is `label` to us.
                     "completion": { "completionItem": {
                         "insertReplaceSupport": true,
+                        "snippetSupport": true,
                         "labelDetailsSupport": true,
                         "resolveSupport": { "properties": ["additionalTextEdits"] },
                     } },
@@ -416,10 +437,10 @@ impl Client {
     /// Our answer to its question. It waits on one, so there is always one.
     fn reply(&self, id: &Value, method: &str, params: &Value) -> Value {
         let result = match method {
-            // Nothing set but what the opening said, for each thing asked.
+            // For each thing asked; null: not set.
             "workspace/configuration" => {
-                let count = params["items"].as_array().map_or(0, Vec::len);
-                json!(vec![Value::Null; count])
+                let set = |item: &Value| item["section"].as_str().map_or(&Value::Null, |name| &self.settings[name]);
+                params["items"].as_array().into_iter().flatten().map(set).cloned().collect()
             }
             "workspace/workspaceFolders" => self.folders.iter().map(|path| folder(path)).collect(),
             "client/registerCapability" | "client/unregisterCapability" | "window/workDoneProgress/create" => {
@@ -502,7 +523,7 @@ mod tests {
     use super::*;
 
     fn client() -> Client {
-        Client::new(vec!["/w/a b".into()])
+        Client::new(vec!["/w/a b".into()], json!({ "js/ts": { "on": true } }))
     }
 
     /// Ready, with a server that said `capabilities`; what it was then sent.
@@ -581,7 +602,11 @@ mod tests {
             assert_eq!(read.replies[0]["id"], "q");
             read.replies[0].clone()
         };
-        assert_eq!(reply("workspace/configuration", json!({ "items": [{}, {}] }))["result"], json!([null, null]));
+        assert_eq!(
+            reply("workspace/configuration", json!({ "items": [{}, { "section": "js/ts" }, { "section": "editor" }] }))
+                ["result"],
+            json!([null, { "on": true }, null])
+        );
         assert_eq!(reply("window/workDoneProgress/create", json!({}))["result"], Value::Null);
         assert_eq!(reply("workspace/applyEdit", json!({}))["error"]["code"], -32601);
     }
@@ -635,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn a_snippet_or_what_is_not_plain_is_not_offered_and_an_import_names_its_item() {
+    fn what_is_not_plain_is_not_offered_and_an_import_names_its_item() {
         let place = |line: u32, character: u32| json!({ "line": line, "character": character });
         let edit = json!({ "newText": "?.a", "range": { "start": { "line": 1, "character": 1 }, "end": { "line": 1, "character": 3 } } });
         let (word, whole) = (json!({ "start": place(0, 0), "end": place(0, 1) }), json!({}));
@@ -645,7 +670,6 @@ mod tests {
             { "label": "a", "kind": 5, "sortText": "11", "filterText": ".a", "insertText": "no", "textEdit": edit },
             { "label": "imported", "kind": 6, "sortText": "16", "detail": "const", "labelDetails": { "description": "./b" }, "data": { "autoImport": {} } },
             { "label": "used", "additionalTextEdits": [{}] },
-            { "label": "for", "insertTextFormat": 2, "insertText": "for ($1)" },
             { "label": "two", "insertText": "a\nb" },
             { "label": "\u{1b}[2J" },
             { "kind": 99 },
@@ -673,6 +697,32 @@ mod tests {
         let top = [Position { line: 0, character: 0 }; 2];
         assert_eq!(additions(&json!({ "additionalTextEdits": [edit, {}] })), [(top, "import b\n".to_string())]);
         assert_eq!(additions(&Value::Null), []);
+    }
+
+    #[test]
+    fn a_snippet_is_offered_by_its_name_with_what_it_changes_before_it() {
+        let place = |line: u32, character: u32| json!({ "line": line, "character": character });
+        let range = |line, from, to| json!({ "start": place(line, from), "end": place(line, to) });
+        let snippet = |label: &str, filter: &str, text: &str, edits: Value| {
+            json!({
+                "label": label, "filterText": filter, "insertTextFormat": 2, "additionalTextEdits": edits,
+                "textEdit": { "newText": text, "insert": range(2, 2, 4), "replace": range(2, 2, 4) },
+            })
+        };
+        let import = json!([{ "newText": "Cargo, ", "range": range(0, 9, 9) }]);
+        let items = json!([
+            snippet("load", "load", "load(c: Cargo) {\n\t$0\n}", import),
+            // TypeScript 7.0's filter is its text; 7.1's an object method's.
+            snippet("title?", "title=\"$1\"", "title=\"$1\"", json!([])),
+            snippet("sail", "sail() {\n},", "sail() {\n},", json!([])),
+            snippet("after", "after", "after", json!([{ "newText": "x", "range": range(2, 4, 4) }])),
+            snippet("odd", "odd", "odd", json!([{}])),
+            snippet("bell", "bell", "\u{7}", json!([])),
+        ]);
+        let read: Vec<_> =
+            completions(&items).into_iter().map(|c| (c.label, c.filter, c.snippet, c.edits.len())).collect();
+        let row = |label: &str, filter: &str, edits| (label.to_string(), filter.to_string(), true, edits);
+        assert_eq!(read, [row("load", "load", 1), row("sail", "sail", 0), row("title?", "title", 0)]);
     }
 
     #[test]

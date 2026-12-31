@@ -1003,6 +1003,10 @@ before/after or a diagram.
 
 - **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
   Taloplex's own folder. A task's agent reaches only its own task.
+- **On a machine**: a Claude Code task in a worktree of its own there attaches a file of that worktree (`tests`,
+  `screenshot` or `demo`; not `html` or `snippet` yet). It is sent here and kept as below, its status `unknown`. With
+  this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
+  none: update it first.
 - **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
   shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
   file change nothing. A task keeps its 16 newest.
@@ -1569,7 +1573,10 @@ else the first pane there showing a file or page. An agent's several summaries s
   typed part of what it would finish, says nothing with nothing to offer, and goes with vim's Esc. ⌃Space lists it anywhere
   (⌥Esc too: macOS may keep ⌃Space for its input sources). Typing on narrows it; ↑ ↓ (⌃P ⌃N) move, ↵, ⇥ or a click takes one, Esc closes. In vim's
   Insert only, and with one cursor. One of another file or package says which on its right, and taking it adds
-  the import: one undo with the word, or, if you typed on before the server answered, one of its own.
+  the import: one undo with the word, or, if you typed on before the server answered, one of its own. A snippet types more than
+  the word, in the line's indent: a `switch`'s cases, a JSX attribute's quotes, and from TypeScript 7.1 a class's or an object's
+  method with its body and its types' imports. Its places to fill in are marked: ⇥ goes to the next, ⇧⇥ back, until the last;
+  Esc, or the caret elsewhere, ends that.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
   `crontab -e`, or ⌃G in an agent's CLI, run in one of Taloplex's terminals. A terminal opened with the flag on
   has `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your

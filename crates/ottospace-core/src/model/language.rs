@@ -10,6 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::completion::{Offer, Word, name_start, names};
 use super::rail_review::RAIL;
+use super::stops::Stops;
 use super::{Action, Effect, Kind, Mode, Model, Origin, PaneId};
 use crate::buffer::{Buffer, Splice};
 use crate::caret::Stamp;
@@ -51,6 +52,10 @@ pub enum Step {
     },
     /// The status bar's click, after `Focus`: as `Hover`, which starts the server, but asked anew over a card on show.
     Start,
+    /// ⇥, ⇧⇥: to the next place to fill in of the snippet taken, or the one before.
+    Stop {
+        back: bool,
+    },
     /// Starts the server in the repository the hover asks about, from now on.
     TurnOn,
     Close,
@@ -206,7 +211,7 @@ const WAYS: usize = 100;
 impl Step {
     pub(super) fn users(&self) -> bool {
         matches!(self, Step::Hover | Step::Definition | Step::Back | Step::Start | Step::TurnOn | Step::Close)
-            || matches!(self, Step::Complete | Step::Move { .. } | Step::Take { .. })
+            || matches!(self, Step::Complete | Step::Move { .. } | Step::Take { .. } | Step::Stop { .. })
     }
 }
 
@@ -405,6 +410,8 @@ pub(crate) struct Language {
     pub(super) closed: Option<(PaneId, Word)>,
     uses: Option<Uses>,
     adds: Vec<Adds>,
+    /// Those of the snippet taken last.
+    pub(super) stops: Option<Stops>,
     asks: u64,
     /// The files open in a diff alone.
     afters: BTreeMap<String, After>,
@@ -503,19 +510,25 @@ impl Model {
         if let Some(step) = self.completion_key(key) {
             return Some(step);
         }
+        let stops = self.stops_in(pane);
         match (key, &self.language.hover) {
             ("ctrl-space" | "alt-escape", _) if self.completes(pane) => Some(Step::Complete),
             ("cmd-y", _) => Some(Step::Hover),
             ("f12", _) => Some(Step::Definition),
             // One that came by itself goes as Esc leaves Insert; hidden with nothing to offer, Esc is the editor's.
-            ("escape", Some(hover)) if hover.quiet => {
-                let comes = hover.shows == Shows::Waiting || self.completions().is_some();
-                (vim.is_none() && comes).then_some(Step::Close)
-            }
-            ("escape", Some(_)) => Some(Step::Close),
+            ("escape", Some(hover)) if !hover.quiet => Some(Step::Close),
+            ("escape", _) => (vim.is_none() && (stops || self.hover_comes())).then_some(Step::Close),
+            ("tab", _) if stops => Some(Step::Stop { back: false }),
+            ("shift-tab", _) if stops => Some(Step::Stop { back: true }),
             ("enter", Some(Hover { shows: Shows::Trust { .. }, .. })) => Some(Step::TurnOn),
             _ => None,
         }
+    }
+
+    /// The hover is on show, or may yet be: not one that came by itself, hidden with nothing to offer.
+    fn hover_comes(&self) -> bool {
+        let comes = |hover: &Hover| !hover.quiet || hover.shows == Shows::Waiting || self.completions().is_some();
+        self.language.hover.as_ref().is_some_and(comes)
     }
 
     pub(super) fn language_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -530,6 +543,7 @@ impl Model {
             Step::Complete => self.hover_ask(Want::Completion, effects),
             Step::Move { delta } => self.completion_move(delta),
             Step::Take { row } => self.completion_take(row, effects),
+            Step::Stop { back } => self.stop_go(back, effects),
             Step::Offered { ask, said } => self.completion_offered(ask, said),
             Step::Back => {
                 if let Some(at) = self.way_back(false) {
@@ -541,7 +555,11 @@ impl Model {
                 effects.push(Effect::SaveLanguageRepo { repo: repo.clone() });
                 self.language.repos.insert(repo.clone());
             }
-            Step::Close => self.hover_close(),
+            Step::Close => {
+                let shows = self.hover_comes();
+                self.language.stops.take_if(|_| !shows);
+                self.hover_close();
+            }
             Step::Placed { file, place } => {
                 self.language.places.entry(file).and_modify(|known| *known = Some(place));
             }
@@ -987,11 +1005,33 @@ impl Model {
         item: usize,
         effects: &mut Vec<Effect>,
     ) {
+        let Some(repo) = self.language.on(&hover.file).map(|place| place.repo.clone()) else { return };
+        effects.push(Effect::LanguageAdds { ask: hover.ask, item, repo, file: hover.file.clone() });
+        self.adds(hover, from, text);
+    }
+
+    /// As `addition_ask`, of what its server said already.
+    pub(super) fn addition_known(
+        &mut self,
+        hover: Hover,
+        from: usize,
+        text: String,
+        edits: Vec<Edit>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let ask = hover.ask;
+        if let Some(revision) = self.adds(hover, from, text) {
+            self.addition_made(ask, revision, Ok(edits), effects);
+        }
+    }
+
+    /// It typed `text`, from byte `from` of the file, whose revision is now this.
+    fn adds(&mut self, hover: Hover, from: usize, text: String) -> Option<Revision> {
         let head = hover.byte();
         let Hover { pane, file, ask, .. } = hover;
-        let Some((place, (_, version))) = self.language.on(&file).zip(self.revision_now(&file)) else { return };
-        effects.push(Effect::LanguageAdds { ask, item, repo: place.repo.clone(), file: file.clone() });
-        self.language.adds.push(Adds { ask, pane, file, head, version, end: from + text.len(), text });
+        let revision = self.revision_now(&file)?;
+        self.language.adds.push(Adds { ask, pane, file, head, version: revision.1, end: from + text.len(), text });
+        Some(revision)
     }
 
     /// `file` changed: the words whose additions are asked for move with it; one no longer there, undone say, adds
@@ -1049,6 +1089,7 @@ impl Model {
         match &mut hover.shows {
             // Asked again: the answer would be of the places before.
             Shows::Waiting => hover.shows = Shows::Placing,
+            Shows::Offers(offers) if offers.iter().any(|offer| !offer.edits.is_empty()) => hover.shows = Shows::Placing,
             Shows::Offers(offers) => {
                 offers.iter_mut().filter_map(|offer| offer.from.as_mut()).for_each(|from| from.line += more);
             }
@@ -1080,6 +1121,7 @@ impl Model {
             self.language.ended.clear();
             self.language.hover = None;
             self.language.uses = None;
+            self.language.stops = None;
             self.language.came.clear();
             self.language.landing = None;
             return;
@@ -1088,7 +1130,9 @@ impl Model {
         let keyboard = self.keyboard_viewer();
         // Under the sneak labels it stays: two of them are its question's.
         let sneaks = self.mode() == Mode::Sneak;
-        let keys = |pane: PaneId| keyboard == Some(pane) || sneaks && (self.focused == Some(pane) || pane == RAIL);
+        let focused = self.focused;
+        let keys = move |pane: PaneId| keyboard == Some(pane) || sneaks && (focused == Some(pane) || pane == RAIL);
+        self.settle_stops(keys);
         let stays = |hover: &Hover| {
             let now = self.hover_at(hover.pane).filter(|_| keys(hover.pane))?;
             // Typed on, not moved within the word, nor the file read again.
@@ -1940,7 +1984,18 @@ mod tests {
 
     fn offer(label: &str, from: Option<Spot>) -> Offer {
         let (label, filter, text) = (label.to_string(), label.to_string(), label.to_string());
-        Offer { label, kind: "field", detail: String::new(), filter, text, from, past: 0, adds: None }
+        Offer {
+            label,
+            kind: "field",
+            detail: String::new(),
+            filter,
+            text,
+            from,
+            past: 0,
+            adds: None,
+            stops: Vec::new(),
+            edits: Vec::new(),
+        }
     }
 
     fn typed(m: &mut Model, text: &str) {
@@ -2468,6 +2523,199 @@ mod tests {
         typed(&mut m, "h");
         typed(&mut m, "a");
         m
+    }
+
+    /// `text` typed, then `snippet` taken for the word at its end.
+    fn filled(m: &mut Model, before: &str, snippet: &str, edits: Vec<Edit>) {
+        typing(m);
+        for letter in before.split_inclusive(|_| true) {
+            typed(m, letter);
+        }
+        let (text, stops) = crate::snippet::parse(snippet);
+        let word = &before[name_start(before)..];
+        offered(m, 1, vec![Offer { text, stops, edits, ..offer(word, None) }]);
+        key(m, "tab", Origin::User);
+    }
+
+    #[test]
+    fn a_snippets_stops_are_gone_to_by_tab_and_it_is_one_undo() {
+        let mut m = with(&[APP]);
+        filled(&mut m, "  s", "sail(${1:to}, $2) {\n    $0\n}", Vec::new());
+        let was = text(&m).to_string();
+        assert!(was.starts_with("  sail(to, ) {\n    \n  }"), "in the line's indent, by the file's: {was:?}");
+        let pane = m.focused.unwrap();
+        let selected = |m: &Model| m.viewer(pane).unwrap().caret.as_ref().unwrap().selection();
+        assert_eq!((selected(&m), m.language_stops(pane, 0)), (7..9, vec![7..9, 11..11]));
+        // Over what it held; the others move with it.
+        typed(&mut m, "x");
+        typed(&mut m, "yz");
+        keys(&mut m, "tab");
+        assert_eq!(selected(&m), 12..12);
+        typed(&mut m, "w");
+        keys(&mut m, "shift-tab");
+        assert_eq!(selected(&m), 7..10);
+        assert_eq!(m.language_key("shift-tab"), Some(Step::Stop { back: true }), "none before: it stays");
+        keys(&mut m, "shift-tab");
+        assert_eq!(selected(&m), 7..10);
+        keys(&mut m, "tab tab");
+        assert_eq!(&text(&m)[..selected(&m).start], "  sail(xyz, w) {\n    ");
+        // The last: ⇥ is an indent again.
+        assert_eq!((m.language_key("tab"), m.language_stops(pane, 0)), (None, Vec::new()));
+        keys(&mut m, "cmd-z cmd-z cmd-z");
+        assert!(text(&m).starts_with("  s") && !text(&m).contains("sail"), "{:?}", text(&m));
+    }
+
+    #[test]
+    fn stops_end_at_escape_or_with_the_caret_elsewhere() {
+        for leaves in ["escape", "cmd-right", "cmd-z", "up"] {
+            let mut m = with(&[APP]);
+            filled(&mut m, "\nt", "title=\"$1\"", Vec::new());
+            typed(&mut m, "a");
+            keys(&mut m, "left right");
+            assert_eq!(m.language_key("tab"), Some(Step::Stop { back: false }), "within it");
+            keys(&mut m, leaves);
+            // The letter typed undone, it is still in its stop.
+            if leaves == "cmd-z" {
+                assert!(m.language_key("tab").is_some());
+                keys(&mut m, leaves);
+            }
+            assert_eq!(m.language_key("tab"), None, "{leaves}");
+        }
+        // A client's ⇥ goes to none.
+        let mut m = with(&[APP]);
+        filled(&mut m, "t", "title=\"$1\"", Vec::new());
+        let was = at(&m);
+        key(&mut m, "tab", Origin::Socket);
+        assert_eq!(at(&m), was);
+    }
+
+    #[test]
+    fn a_list_at_a_stop_leaves_tab_the_next_until_it_would_finish_something() {
+        let mut m = suggesting("");
+        let (text, stops) = crate::snippet::parse("t={$1}");
+        typed(&mut m, " ");
+        keys(&mut m, "left");
+        offered(&mut m, 1, vec![Offer { text, stops, ..offer("t", None) }]);
+        keys(&mut m, "enter");
+        typed(&mut m, "a");
+        answered(&mut m, &["a", "ab"]);
+        assert_eq!((labels(&m), m.language_key("tab")), (vec!["a", "ab"], Some(Step::Stop { back: false })));
+        keys(&mut m, "down");
+        assert_eq!(m.language_key("tab"), Some(Step::Take { row: 1 }));
+        keys(&mut m, "escape");
+        assert_eq!((m.language_key("tab"), labels(&m).len()), (Some(Step::Stop { back: false }), 0), "the list alone");
+        keys(&mut m, "escape");
+        assert_eq!(m.language_key("tab"), None);
+    }
+
+    #[test]
+    fn a_word_or_an_import_taken_at_a_stop_leaves_the_others() {
+        let mut m = with(&[APP]);
+        filled(&mut m, "f", "f($1, $2)", Vec::new());
+        typed(&mut m, "h");
+        offered(&mut m, 2, vec![Offer { adds: Some(7), ..offer("harbour", None) }]);
+        keys(&mut m, "tab");
+        let revision = m.revision_now(A).unwrap();
+        added(&mut m, 2, revision);
+        keys(&mut m, "tab");
+        assert_eq!(&text(&m)[..at(&m)], "import h\nf(harbour, ");
+    }
+
+    #[test]
+    fn a_snippets_import_comes_though_its_stop_is_filled_and_is_above_one_at_its_start() {
+        let mut m = with(&[APP]);
+        typing(&mut m);
+        typed(&mut m, "l");
+        let (body, stops) = crate::snippet::parse("load($1)");
+        offered(&mut m, 1, vec![Offer { text: body, stops, adds: Some(7), ..offer("l", None) }]);
+        keys(&mut m, "tab");
+        typed(&mut m, "c");
+        let revision = m.revision_now(A).unwrap();
+        added(&mut m, 1, revision);
+        assert!(text(&m).starts_with("import h\nload(c)"), "{:?}", text(&m));
+        let mut m = with(&[APP]);
+        let top = Spot { file: A.into(), line: 0, column: 0, utf16: true };
+        filled(&mut m, "l", "${1:load}()", vec![Edit { from: top.clone(), to: top, text: "import C\n".into() }]);
+        typed(&mut m, "x");
+        assert!(text(&m).starts_with("import C\nx()"), "{:?}", text(&m));
+    }
+
+    #[test]
+    fn a_file_read_again_has_no_stops() {
+        let mut m = with(&[APP]);
+        filled(&mut m, "f", "f($1, éé$2)", Vec::new());
+        let pane = m.focused.unwrap();
+        let saves = key(&mut m, "cmd-s", Origin::User);
+        let save = saves.iter().find_map(|effect| match effect {
+            Effect::SaveFile { save, .. } => Some(*save),
+            _ => None,
+        });
+        let saved = crate::caret::Saved::Written { stamp: Some([2, 0, 0]) };
+        m.update(Action::ViewerSaved { file: A.into(), save: save.unwrap(), saved }.sent_by(Origin::System));
+        assert_eq!(m.language_stops(pane, 0).len(), 3, "saved, they stay");
+        let (path, text) = (A.to_string(), std::sync::Arc::from("f(é"));
+        let read = Action::ViewerText { pane, path: path.clone(), file: path, text, stamp: Some([3, 0, 0]) };
+        m.update(read.sent_by(Origin::System));
+        assert_eq!((m.language_key("tab"), m.language_stops(pane, 0).len()), (None, 0));
+    }
+
+    #[test]
+    fn stops_stay_under_the_sneak_labels_and_never_split_a_letter() {
+        let mut m = with(&[APP]);
+        filled(&mut m, "f", "f(${1:a}\u{301}b, $2)", Vec::new());
+        typed(&mut m, "x");
+        assert!(text(&m).contains("a\u{301}b"), "{:?}", text(&m));
+        let (source, frame) = (crate::ax::Source::Own { id: "a".into() }, crate::ax::Frame::new(0., 0., 9., 9.));
+        let label = crate::ax::Target { source, frame, clip: None, key: None, beside: false };
+        m.update(Action::SneakEnter { targets: vec![label] }.sent_by(Origin::User));
+        assert_eq!(m.mode(), Mode::Sneak);
+        m.update(Action::LeaveSneak.sent_by(Origin::User));
+        assert_eq!(m.language_key("tab"), Some(Step::Stop { back: false }));
+    }
+
+    #[test]
+    fn a_snippets_import_is_one_undo_with_it_and_its_stops_move() {
+        let mut m = with(&[APP]);
+        let spot = |line, column| Spot { file: A.into(), line, column, utf16: true };
+        let edits = vec![
+            Edit { from: spot(0, 0), to: spot(0, 0), text: "import C\n".into() },
+            Edit { from: spot(1, 0), to: spot(1, 6), text: String::new() },
+        ];
+        filled(&mut m, "\nasync l", "async load($1) {}", edits);
+        assert!(text(&m).starts_with("import C\n\nasync load() {}"), "{:?}", text(&m));
+        assert_eq!(&text(&m)[..at(&m)], "import C\n\nasync load(");
+        typed(&mut m, "c");
+        keys(&mut m, "tab");
+        assert_eq!(&text(&m)[..at(&m)], "import C\n\nasync load(c) {}");
+        keys(&mut m, "cmd-z cmd-z");
+        assert_eq!(&text(&m)[..at(&m)], "\nasync l");
+    }
+
+    #[test]
+    fn vims_insert_fills_a_snippet_in_and_escape_ends_it() {
+        let mut m = vim(APP);
+        open(&mut m, A);
+        placed(&mut m, A, APP, APP);
+        keys(&mut m, "i");
+        typed(&mut m, "t");
+        let (body, stops) = crate::snippet::parse("t(${1:a}) $0;");
+        offered(&mut m, 1, vec![Offer { text: body, stops, ..offer("t", None) }]);
+        keys(&mut m, "tab");
+        typed(&mut m, "b");
+        keys(&mut m, "tab");
+        typed(&mut m, "c");
+        assert!(text(&m).starts_with("t(b) c;"), "{:?}", text(&m));
+        keys(&mut m, "escape u u u");
+        assert!(!text(&m).starts_with("t("), "{:?}", text(&m));
+        // Esc in a stop: Normal, where ⇥ goes to none.
+        keys(&mut m, "i");
+        typed(&mut m, "t");
+        let (body, stops) = crate::snippet::parse("t($1)");
+        offered(&mut m, 2, vec![Offer { text: body, stops, ..offer("t", None) }]);
+        keys(&mut m, "tab");
+        assert_eq!(m.language_key("tab"), Some(Step::Stop { back: false }));
+        keys(&mut m, "escape");
+        assert_eq!(m.language_key("tab"), None);
     }
 
     #[test]

@@ -75,3 +75,14 @@
 {"until":"code_button.here","is":false}
 {"settle":900}
 {"shot":"diff-definition"}
+# A snippet: a `switch`'s cases, each with a place to fill in (⇥).
+{"cmd":"open_file","path":"{ROOT}/code/harbour/src/flag.ts"}
+{"settle":1200}
+{"cmd":"key","keys":"6 G i space space space space c a","as":"user"}
+{"until":"language.hover.offers","exists":true}
+{"settle":300}
+{"shot":"snippet-offered"}
+{"cmd":"key","keys":"tab","as":"user"}
+{"until":"language.stops.2","exists":true}
+{"settle":900}
+{"shot":"snippet-taken"}
