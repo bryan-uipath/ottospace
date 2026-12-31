@@ -42076,7 +42076,10 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     save("// three, broken\n");
     card("config_ts");
     let now = otto.call(json!({"cmd": "state"}))["config_ts"].clone();
-    assert_eq!(now, json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": [], "items": []}));
+    assert_eq!(
+        now,
+        json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": [], "items": []})
+    );
     let offer = otto.wait_for("the cards at rest", |o| {
         let toast = o.drawn()["toast"].clone();
         let card = toast["cards"].as_array()?.iter().find(|card| card["kind"] == "config_ts_reloaded")?.clone();
