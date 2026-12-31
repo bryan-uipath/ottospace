@@ -874,7 +874,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   above, so a model released moves it (the CLIs are asked again every 6 hours too). The dropdown's row and
   the agent picker's chip say the runner and model it stands for, and Agents lists each under Latest
   models. A task is filed with that model and keeps it. `default_agent` may be one: the worker then
-  follows it. A saved agent of the same name (`opus.md`) wins.
+  follows it. In a running task's message, one of its own runner's switches the model in place; another
+  runner's hands the task to it. A saved agent of the same name (`opus.md`) wins.
 - **An effort.** `@claude-opus-5-6@high`, `@codex-gpt-6-astra@high`, `@claude@high`: the agent
   starts at that effort level (Claude Code's `--effort`, Codex's `-c model_reasoning_effort`), and a
   resume keeps it. A typed level is one of `low`, `medium`, `high`, `xhigh`, `max`; another word
