@@ -733,9 +733,14 @@ impl Worker<'_> {
             pending.map(|m| m.pin.state = PinState::Active).is_some()
         };
         if changed {
-            let entry = lock(&self.shared).mains.get(&main).cloned();
-            let pairing = entry.as_ref().map(|m| m.pin.pairing).unwrap_or_default();
-            if let Err(e) = self.home.update_main(&main, &pairing, entry) {
+            let pairing = lock(&self.shared).mains.get(&main).map(|m| m.pin.pairing).unwrap_or_default();
+            // Its state alone, on the entry as on disk: an address added meanwhile stays.
+            let activated = self.home.edit_mains(|mains| {
+                let this = |m: &&mut home::Main| m.pin.peer == main && m.pin.pairing == pairing;
+                mains.iter_mut().filter(this).for_each(|m| m.pin.state = PinState::Active);
+                Ok(())
+            });
+            if let Err(e) = activated {
                 eprintln!("mains.json: {e}");
             }
         }
@@ -2169,7 +2174,7 @@ impl Worker<'_> {
         drop(s);
         self.forgotten.insert(main, pairing);
         journalled?;
-        self.home.update_main(&main, &pairing, None)?;
+        self.home.remove_main(&main, &pairing)?;
         Ok(survivors)
     }
 

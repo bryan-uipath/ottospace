@@ -74,7 +74,7 @@ impl Main {
         Ok(())
     }
 
-    /// Paired again, as `was` before: its addresses kept, the one it was paired at first.
+    /// Paired again, as `was` before: its addresses kept, the one it was paired at first; past the most, the last goes.
     pub(crate) fn keep_addrs(&mut self, was: &Main) {
         let kept = was.addrs().filter(|a| **a != self.addr).take(MOST_ADDRS - 1);
         self.others = kept.cloned().collect();
@@ -122,15 +122,11 @@ impl Home {
         read_json(&self.path("mains.json"))
     }
 
-    /// One pairing's entry in `mains.json` replaced (or, `None`, removed), the rest as on disk: a
-    /// pairing made meanwhile, even with the same main, is kept.
-    pub(crate) fn update_main(&self, key: &[u8; 32], pairing: &[u8; 32], main: Option<Main>) -> Result<(), String> {
+    /// One pairing's entry in `mains.json` removed, the rest as on disk: a pairing made meanwhile, even
+    /// with the same main, is kept.
+    pub(crate) fn remove_main(&self, key: &[u8; 32], pairing: &[u8; 32]) -> Result<(), String> {
         self.edit_mains(|mains| {
-            let before = mains.len();
             mains.retain(|m| m.pin.peer != *key || m.pin.pairing != *pairing);
-            if mains.len() < before {
-                mains.extend(main);
-            }
             Ok(())
         })
     }
@@ -393,7 +389,7 @@ mod tests {
         fs::write(home.path("mains.json"), "").unwrap();
         assert!(home.policy().is_err());
         assert!(home.mains().is_err());
-        assert!(home.update_main(&[1; 32], &[0; 32], None).is_err(), "never written over");
+        assert!(home.remove_main(&[1; 32], &[0; 32]).is_err(), "never written over");
         assert_eq!(fs::read_to_string(home.path("mains.json")).unwrap(), "");
     }
 

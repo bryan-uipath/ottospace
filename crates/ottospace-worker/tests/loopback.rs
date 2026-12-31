@@ -1497,7 +1497,8 @@ fn a_main_is_found_on_its_other_network() {
     let home_at = w.addr();
     let home = std::mem::replace(&mut w.listener, TcpListener::bind("127.0.0.1:0").unwrap());
     drop(conn);
-    // Not the Mac: it ends whatever dials it.
+    // Not the Mac: it ends whatever dials it. Blocking: `accept` left it not so.
+    home.set_nonblocking(false).unwrap();
     std::thread::spawn(move || home.incoming().for_each(drop));
     assert!(address(&w, "add", &w.addr()).status.success());
     drop(w.accept());

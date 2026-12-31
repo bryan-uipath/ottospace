@@ -130,7 +130,7 @@ pub(crate) fn forget(home: &Home, main: &str) -> Result<(), String> {
     }
     let (_, record) = jobs.forget(key, home::now());
     journal.append(&record).map_err(|e| e.to_string())?;
-    home.update_main(&key, &pairing, None)?;
+    home.remove_main(&key, &pairing)?;
     print(Reply::ended(&survivors))
 }
 
