@@ -16,7 +16,7 @@ type Repo = { name: string; folder: string };          // the city's checkout, a
 cityLayer(title: string, how:                          // exactly one of the three
   | { pins: (repo: Repo) => Promise<Pin[]> }
   | { heat: (repo: Repo) => Promise<Heat[]> }
-  | { road: (repo: Repo) => Promise<Stop[]> });
+  | { road: (repo: Repo) => Promise<Spot[]> });   // in order
 
 type Spot = {
   path: string;            // from the checkout's top, or a full path inside it
@@ -26,19 +26,17 @@ type Spot = {
 };
 type Pin = Spot & {
   tone?: "dim" | "error";  // as a row's; none: the accent
-  weight?: number;         // the larger, the bigger its dot, and named first
+  value?: number;          // the larger, the bigger its dot, and named first
   url?: string;            // https alone: a click opens it, not the file
 };
-type Heat = Spot & { value: number };   // of one path: added up
-type Stop = Spot;                       // in order
+type Heat = Spot & { value: number };    // 0 or more; of one path: added up
 ```
 
-| Changed from the task's sketch | Why |
-|---|---|
-| No `beam` or `dot`: a `pin` | The city already picks by the room there is: a dot, and a name on a beam for the largest (`change_pins`). A file cannot know the room |
-| One kind a layer, named as it registers, not a `kind` on each mark | The menu knows before it runs whether it is a ground (one at a time) or an overlay (any number) |
-| `tone`, not `color` | `Row` has it; amber stays "needs you", and themes work |
-| `title`, `hover`, `url`, not `label`, `open` | `Row`'s names. `open` there is a file; a link is another thing |
+- **A `pin`, not `beam` or `dot`**: the city picks by the room there is, a dot for each and a name on a beam for the largest, as for a diff. A
+  file cannot know the room.
+- **One kind a layer, said as it registers**: the menu knows before it runs whether it is a ground (one at a time) or an overlay (any number).
+- **`tone`, not a colour**: `Row` has it, amber stays "needs you", and themes work. `title` and `hover` are `Row`'s too; its `open` is a file, so
+  a link is `url`.
 
 ## The three examples
 
@@ -46,36 +44,46 @@ All can be written with these alone. [examples.ts](examples.ts) ran in the bundl
 
 | | Data | Tested on | Where it goes |
 |---|---|---|---|
-| **Sentry**, `pins` | `sentry api` by `shell.cmd`, with your own `sentry auth login`: the 20 most frequent issues, then each one's latest event for its file and line (the list has neither) | JSON made up in the shape of Sentry's docs, not a real account | The docs: it names your organization |
-| **Trace**, `heat` | A `.cpuprofile` or a Chrome trace, chosen by a command and kept in `store`. Each sample counts for the nearest function of this repository in its stack, so a library's time is its callback's | A real Node profile, and the same one in Chrome's shape: a 400 ms library loop is its caller's | The docs, until a second person wants it |
-| **Tour**, `road` | `review.tour()`: a new read call, the stops of the tour of this checkout's change | A stand-in | `config.builtins.ts`: one line, needs no account |
+| **Sentry**, `pins` | `sentry api` by `shell.cmd`, with your own `sentry auth login`: the 20 most frequent open issues, then each one's latest event for its file and line (the list has neither) | JSON made up in the shape of Sentry's docs, not a real account | The docs: it names your organization |
+| **Trace**, `heat` | A `.cpuprofile` or a Chrome trace, chosen by a command and kept in `store` for that checkout. Each sample counts for the nearest function of this repository in its stack, so a library's time is its callback's | A real Node profile, in a folder with a space in its name; the same in Chrome's shape, beside a second profile with the same node numbers. A 400 ms library loop is its caller's | The docs, until a second person wants it |
+| **Tour**, `road` | `review.tour(folder)`, a new read call: below | A stand-in | `config.builtins.ts`: one line, no account |
+
+`review.tour(folder): Promise<Spot[]>` gives the stops of the tour of that checkout's change in the workspace on show, a stop's `file` as `path` and its
+`text` as `hover`; none: empty. Several reviews of it may each have a tour: the one you last asked for or stepped through.
 
 ## Where a mark lands
 
 - A path is matched exactly. No guess by its end: `src/index.ts` of a library would light yours. Stack and trace paths are cut to the
-  checkout by the file, a line in each example.
+  checkout by the file, in each example. So is which repository it is of: every city offers every layer, and an example that does not ask
+  `name` or `folder` would put one repository's errors on another's.
 - A bundled app needs its source map: bun has `SourceMap` (`node:module`). It is not in the examples.
 - What is not in the city is counted, never drawn elsewhere: "8 pins · 2 not in this city".
-- In a closed folder a mark stands on the folder's box, as an agent does; several on one box are one dot, their weights added.
+- A pin is on the roof over its file's place, a closed folder's roof if it is in one: clear of the diff's dots, at the foot. It stays as you zoom in,
+  where a diff's fades as its building's own light takes over; on an open roof, at its line.
+- Pins closer than a dot merge into one, their values added; its hover lists five, and a click on it opens a menu of them, each with its own link or file.
+- A stop at a deleted file has no building: counted as not in the city, its number skipped on the road.
 - Heat of a function colours its file; the hover names the hottest. Heat on the lines of an open roof can come later.
-- At most 500 pins, 20,000 heats, 50 stops; 8 layers; texts cut as a section's. More is refused with why, as `rows` is.
+- At most 500 pins, 20,000 heats, 50 stops; 8 layers; texts cut as a section's. More is refused with why, as `rows` is, and so is a `value` that is negative or no number.
 
 ## When it is read
 
 - On the pick, and on Refresh. Also when `config.ts` is reloaded while it is on: what it says may differ. No timer.
 - The Tour alone needs more: a layer that asked `review.tour` is read again when that tour changes. In its slice.
 - A pick is for one checkout: Sentry on `web` runs nothing for `api`. It lasts until Taloplex quits, so no start of it asks the network by itself.
-- 30 s at most (`rows` has 5): you asked, and nothing waits for it. The marks before stay until it answers, or if it fails.
-- An answer for a layer since turned off, or a file since reloaded, is dropped.
+- 60 s at most, as a command: you asked, and nothing waits for it. The marks before stay until it answers, or if it fails.
+- Each read of a layer and checkout has a number, as a section's: an answer to an older one, to a layer since turned off or a file since reloaded is dropped.
 
 ## Drawing and speed
 
 | Kind | Drawn by |
 |---|---|
-| `pins` | the change's dots and names (`Tree::change_dots`, `change_pins`, `paint_beam`), beside the diff's own |
-| `road` | the arcs' bow, glow and arrows (`city/arcs.rs`), roof to roof, and the tour's number. It grows once on `motion::Clock`; at once under Reduce Motion |
-| `heat` | the buildings' own colours, as Hot spots (`Atlas::highlight`): slate, violet, coral, by the square root of the share of the hottest |
+| `pins` | the look of the change's dots and names. `lod::changes_at` finds, merges and names places for a change's `Status` alone: that part is taken out of it for both, not copied |
+| `road` | the arcs' `bow`, `beam` and `arrows` (`city/arcs.rs`) in a loop of its own, roof to roof, and the tour's number. It grows once on `motion::Clock`; at once under Reduce Motion |
+| `heat` | the buildings' own colours, where Hot spots puts its two (`Atlas::highlight`), but for files with no commits too. A new ramp, the one `meta-ui.md` has to do: slate, violet, coral, by the square root of the share of the hottest; all slate if that is 0 |
 
+- Heat covers the ground of that checkout's city alone, and is not saved: `city_layer` stays, for the other cities and once heat is off. Picking another ground there
+  turns the heat off.
+- Layers on together place their names in one pass (`city_labels`), a road's stops first, so none covers another. The mockup does not.
 - None asks for a frame at rest. With no layer on, a paint checks one empty list.
 - Boxes are found once a plan, as the pull requests' are (`Pulls::boxes`), not each paint.
 - Heat must recolour without reading the checkout again, which Hot spots still does ([meta-ui.md](../meta-ui.md), "Performance").
@@ -94,7 +102,8 @@ All can be written with these alone. [examples.ts](examples.ts) ran in the bundl
 
 Each works alone.
 
-1. **`pins`**: `api.ts`, `taloplex.ts`, `host.ts`, the core (`model/own_layers.rs`), the menu's rows, the city's line, the click. → core tests, `prop.rs`
+1. **`pins`**: `api.ts`, `taloplex.ts`, `host.ts`, the core (`model/own_layers.rs`; the texts' cutting, a user's in
+   a built-in's place, and late answers are `own_sections.rs`'s, shared), the menu's rows, the city's line, the click. → core tests, `prop.rs`
    makers, one e2e test with a made-up layer: off at first, picked, drawn, a miss counted, a failure keeps the marks, a client refused. Sentry in the docs.
 2. **`heat`**: a ground, so it takes Hot spots' place. → the bench's heat run. Trace in the docs.
 3. **`road`, `review.tour`**, and Tour in `config.builtins.ts`. → `scripts/shot` beside `review-tour-city`.
