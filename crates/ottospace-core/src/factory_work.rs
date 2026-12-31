@@ -63,12 +63,14 @@ impl Work {
             Kind::Routine { name, .. } if runs(name) => Held { running: Some(1.), ..Held::default() },
             Kind::Queue { auto } => {
                 let waiting = log.map_or(0, |log| log.queued(factory, &station.id).len());
-                Held { waiting, yours: !auto && waiting > 0, ..Held::default() }
+                // Sent to a station that went from the file: the user stops it here.
+                let lost = log.map_or(0, |log| log.sent(factory, &station.id).len());
+                Held { waiting: waiting + lost, yours: !auto && waiting > 0 || lost > 0, ..Held::default() }
             }
             // Past a queue nothing goes on by itself yet: what waits, waits for the user.
             _ => {
                 let Some(log) = log else { return Held::default() };
-                let sent = log.running().filter(|(_, run)| run.station == station.id);
+                let sent = log.sent(factory, &station.id).into_iter();
                 let (working, asks): (Vec<_>, Vec<_>) = sent.partition(|(packet, _)| at_work(packet.id));
                 let waiting = asks.len() + log.queued(factory, &station.id).len();
                 let running = (!working.is_empty()).then_some(1.);

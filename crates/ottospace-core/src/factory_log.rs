@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::edit::Field;
 use crate::factories::{Factory, Kind};
 use crate::factory_city::Step;
+use crate::later::Starts;
 use crate::marks::MarkInput;
 use crate::{Effect, Model, PaneId};
 
@@ -83,16 +84,18 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum How {
+    /// Its agent says so, as of the next.
     Done,
     Failed,
+    /// By the user, its time or its factory: in our words, not its agent's.
     Stopped,
 }
 
-/// A factory's file and each of its agents, as they were when the user turned it on.
+/// A factory's file, by its hash, and each agent station's agent as it would start, when the user turned it on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prints {
     pub file: String,
-    pub agents: BTreeMap<String, String>,
+    pub agents: BTreeMap<String, Starts>,
 }
 
 /// A packet's try under way.
@@ -234,15 +237,22 @@ impl State {
     /// The packets that wait at `station` of `factory`: its own, and in the first queue those whose station
     /// went from the file, so none is out of sight. The next to go first: urgent ones, then the oldest.
     pub fn queued(&self, factory: &Factory, station: &str) -> Vec<&Packet> {
-        let there = |id: &str| factory.stations.iter().any(|s| s.id == id);
-        let first = factory.stations.iter().find(|s| matches!(s.kind, Kind::Queue { .. }));
-        let first = first.is_some_and(|s| s.id == station);
-        let here = |packet: &&Packet| packet.station == station || first && !there(&packet.station);
         let open = self.packets.values().filter(|packet| packet.open() && packet.run.is_none());
-        let mut here: Vec<&Packet> = open.filter(here).collect();
+        let mut here: Vec<&Packet> = open.filter(|packet| shows(factory, station, &packet.station)).collect();
         here.sort_by_key(|packet| (!packet.urgent, packet.id));
         here
     }
+
+    /// The packets the agent of `station` was sent, as `queued` places them.
+    pub fn sent(&self, factory: &Factory, station: &str) -> Vec<(&Packet, &Run)> {
+        self.running().filter(|(_, run)| shows(factory, station, &run.station)).collect()
+    }
+}
+
+/// `station` shows what is at `of`: it is that station, or the first queue and `of` went from the file.
+fn shows(factory: &Factory, station: &str, of: &str) -> bool {
+    let first = || factory.stations.iter().find(|s| matches!(s.kind, Kind::Queue { .. }));
+    station == of || factory.station(of).is_none() && first().is_some_and(|s| s.id == station)
 }
 
 impl Model {
@@ -259,12 +269,17 @@ impl Model {
         let Some(factory) = self.factory_shown(pane).filter(|_| self.by_user) else { return true };
         let Some(log) = self.factory_log(factory) else { return true };
         let (file, at) = (factory.file.clone(), self.now);
-        let entry = match step {
-            Step::Power(_) | Step::Start(_) | Step::Stop(_) | Step::Finish(_) | Step::Open(_) => {
-                return self.factory_run_step(pane, step, effects);
+        let event = match step {
+            Step::Urgent { packet, on } => Some(Event::Urgent { packet: *packet, on: *on }),
+            Step::Reject { packet } => Some(Event::Rejected { packet: *packet }),
+            Step::Power(true) => {
+                self.factory_ask_on(pane);
+                None
             }
-            Step::Urgent { packet, on } => log.next(Event::Urgent { packet: *packet, on: *on }, at),
-            Step::Reject { packet } => log.next(Event::Rejected { packet: *packet }, at),
+            Step::Open(packet) => {
+                self.packet_open(&file, *packet, effects);
+                None
+            }
             Step::Write(station) => {
                 let queue = |s: &&crate::factories::Station| s.id == *station && matches!(s.kind, Kind::Queue { .. });
                 if factory.stations.iter().any(|s| queue(&s)) {
@@ -273,8 +288,10 @@ impl Model {
                 }
                 None
             }
-            _ => None,
+            step => self.factory_run_event(factory, log, step),
         };
+        // `Write` and `Open` say nothing, so the log is as it was.
+        let entry = event.and_then(|event| self.factories.logs.get(&file)?.as_ref().ok()?.next(event, at));
         effects.extend(entry.map(|entry| Effect::FactoryLog { file, entry }));
         true
     }

@@ -17,6 +17,10 @@
 {"settle": 400}
 {"shot": "off"}
 {"click": "factory-power:1"}
+{"until": "state.confirm.factory", "is": true}
+{"settle": 300}
+{"shot": "ask"}
+{"cmd": "key", "keys": "cmd-enter", "as": "user"}
 {"until": "viewers.1.factory.power", "is": "On"}
 {"settle": 300}
 {"shot": "on"}
@@ -32,3 +36,19 @@
 {"click": "factory-station:1:review"}
 {"settle": 600}
 {"shot": "handed-on"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"click": "factory-station:1:backlog"}
+{"settle": 400}
+{"click": "factory-start:1:2"}
+{"until": "viewers.1.factory.running", "is": 1}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"click": "factory-station:1:fix"}
+{"settle": 400}
+{"click": "factory-stop:1:2"}
+{"until": "viewers.1.factory.running", "is": 0}
+{"write": "home/agents/fixer.md", "text": "---\nrunner: claude\n---\nFix it, and its test.\n"}
+{"until": "viewers.1.factory.power", "is": "Changed"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"click": "factory-station:1:backlog"}
+{"settle": 600}
+{"shot": "changed"}

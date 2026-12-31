@@ -381,7 +381,9 @@ pub struct Factories {
     /// What each file's log replays to, or why it cannot be used. None: not read yet.
     pub logs: BTreeMap<String, Result<crate::factory_log::State, String>>,
     /// The packets' tasks filed this session, as filed.
-    pub filed: Vec<crate::model::factory_run::Filed>,
+    pub(crate) filed: Vec<crate::model::factory_run::Filed>,
+    /// Since when each packet's agent has been at work with no wait for the user (`settle_timeouts`).
+    pub(crate) at_work: BTreeMap<crate::tasks::TaskId, u64>,
 }
 
 impl Factories {

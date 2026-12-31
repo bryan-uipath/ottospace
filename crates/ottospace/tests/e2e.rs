@@ -41340,6 +41340,8 @@ fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
     assert_eq!((starts(), trees()), (0, 1));
 
     click("factory-power:2");
+    otto.wait_for("asked", |o| (o.call(json!({"cmd": "state"}))["state"]["confirm"]["factory"] == true).then_some(()));
+    otto.user_key("cmd-enter");
     city("on", &|c| c["power"] == "On");
     click("factory-start:2:1");
     otto.wait_for("its agent, in a worktree of its own", |_| (starts() == 1 && trees() == 2).then_some(()));

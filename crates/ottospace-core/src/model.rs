@@ -268,6 +268,10 @@ pub struct Confirm {
     /// Not the quit question: "Turn on config.ts?" for the text of this SHA-256 (`config_ts`). In the state as `true`.
     #[serde(serialize_with = "named")]
     pub config_ts: Option<String>,
+    /// Not the quit question: "Turn on this factory?" for this file and its agents as they are (`factory_run`). In the
+    /// state as `true`.
+    #[serde(serialize_with = "named")]
+    pub factory: Option<(String, crate::factory_log::Prints)>,
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
@@ -340,7 +344,7 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
-            _ if self.config_ts.is_some() => ("Cancel", "Turn on"),
+            _ if self.config_ts.is_some() || self.factory.is_some() => ("Cancel", "Turn on"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
@@ -391,6 +395,9 @@ impl Confirm {
         if self.config_ts.is_some() {
             return "Turn on config.ts?".into();
         }
+        if self.factory.is_some() {
+            return "Turn on this factory?".into();
+        }
         match &self.reviews()[..] {
             [] => {}
             [one] => return format!("Submit review to PR #{}?", one.of.number),
@@ -414,7 +421,7 @@ impl Confirm {
 
     /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || !self.review.is_empty() || self.config_ts.is_some()
+        self.destroys() || !self.review.is_empty() || self.config_ts.is_some() || self.factory.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -11453,6 +11460,8 @@ impl Model {
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
         let config_stands = config.is_some_and(|hash| self.config_ts_asks(hash));
+        let factory = self.confirm.as_ref().and_then(|c| c.factory.as_ref());
+        let factory_stands = factory.is_some_and(|of| self.factory_asks(of));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -11479,6 +11488,8 @@ impl Model {
                 None if let Some(id) = &confirm.applet => self.applets.owns(id),
                 // "Turn on config.ts?" goes once the file is another.
                 None if confirm.config_ts.is_some() => config_stands,
+                // "Turn on this factory?" once it or an agent of it is.
+                None if confirm.factory.is_some() => factory_stands,
                 None if !confirm.review.is_empty() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
@@ -13533,6 +13544,11 @@ impl Model {
                 self.confirm = None;
                 self.config_ts_turn_on(hash, effects);
             }
+            // Yes to "Turn on this factory?".
+            Action::QuitConfirm if let Some(of) = self.confirm.as_ref().and_then(|c| c.factory.clone()) => {
+                self.confirm = None;
+                self.factory_turn_on(of, effects);
+            }
             // Yes to "Submit review?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 let reviews = self.confirm.take().map(|c| c.review).unwrap_or_default();
@@ -14883,6 +14899,8 @@ impl Model {
                             let saved = launch.instructions.clone().or(persona.map(str::to_string));
                             let instructions = joined(authoring, saved);
                             let permission = task.permission;
+                            let model = factory_run::Of::model(task).cloned().or(launch.model);
+                            let launch = agents::Launch { model, ..launch };
                             agents::Launch { skills, body, images, bypass, instructions, effort, permission, ..launch }
                         });
                         // Where it works: the worktree its agent moved into, else its folder.

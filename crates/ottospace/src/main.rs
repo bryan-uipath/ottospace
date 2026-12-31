@@ -5291,7 +5291,7 @@ impl Workspace {
                         continue;
                     };
                     let Some(link) = Link::parse(&pr) else {
-                        let _ = reply.send(control::error("pr: a GitHub pull request's URL, owner/repo#12 or 12"));
+                        let _ = reply.send(control::error(crate::factories::BAD_PR));
                         continue;
                     };
                     let links = vec![Link { own: true, ..link }];
