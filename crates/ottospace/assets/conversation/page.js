@@ -1900,7 +1900,8 @@
       n.appendChild(el("small", l.state === "need" ? "need" : null, l.line));
       t.appendChild(el("span", LED[l.state]));
     }
-    if (box) box.replaceWith(fresh); else headBox.appendChild(fresh);
+    // Over the tab's own strip: no tab moves as another is picked.
+    if (box) box.replaceWith(fresh); else headBox.insertBefore(fresh, headBox.querySelector(":scope > .strip"));
     fitLanes();
   }
   function fitLanes() {

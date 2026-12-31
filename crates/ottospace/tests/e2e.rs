@@ -22485,9 +22485,11 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
     };
     let tasks = head(&otto);
     assert_eq!(tasks[0], "T1", "{tasks:?}");
-    otto.user_click(at(otto.control("talk:lane:2"), 0.5, 0.5));
+    let tab = otto.control("talk:lane:2");
+    otto.user_click(at(tab, 0.5, 0.5));
     otto.wait_for("bob's tab", |o| board(o).is_null().then_some(()));
     assert_eq!(head(&otto), tasks);
+    otto.wait_for("no tab moved", |o| (o.control("talk:lane:2") == tab).then_some(()));
     assert_eq!(state(&otto)["drawer"]["note"], Value::Null);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
