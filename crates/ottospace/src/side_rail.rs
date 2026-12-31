@@ -1422,7 +1422,7 @@ impl Workspace {
         }
         let field = self.rail_field_keys();
         if field == Some(true) {
-            return self.mark_key(event, window, cx);
+            return self.inline_key(event, window, cx);
         }
         let ends = field.is_none() || !self.model.rail_writing() && !self.model.viewer_takes("escape");
         if event.keystroke.key == "escape" && ends {
