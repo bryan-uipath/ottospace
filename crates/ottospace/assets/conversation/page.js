@@ -1448,7 +1448,7 @@
       if (p.badge) b.appendChild(icon(p.badge, "ti"));
       b.appendChild(el("span", "l", p.label));
       if (p.branch) b.appendChild(el("span", "b", "· " + p.branch));
-      b.dataset.more = p.mark; b.title = PICK_TIP[p.mark] + (p.mark === ">" && t.flips ? " · ⌥⌘N this checkout or its own" : "");
+      b.dataset.more = p.mark; b.title = PICK_TIP[p.mark] + (p.mark === ">" && t.flips ? " · ⌥⌘N switches it" : "");
       picks.appendChild(b);
     }
     const over = ctl(el("span", "pick over", "…"), "picker:…");
