@@ -168,7 +168,7 @@ commands! {
     // Before the Developer one: a tie of "Open Settings" goes to the earlier.
     EditSettings: "Open Settings", App, "Edit settings.json in a tab here";
     ConfigTs: "Turn config.ts On or Off", App, "Your commands, sections and status bar items: ~/.ottospace/config.ts";
-    WhatRuns: "What Runs…", App, "What config.ts gives, and Taloplex's own: when, last run, why it failed";
+    WhatRuns: "What Runs…", App, "What config.ts and Taloplex's own file add, and how each last run went";
     OpenSettings: "Open the Settings File", Developer, "Open settings.json in the Mac's text editor";
     OpenFolder: "Open the Taloplex Folder", Developer, "Show Taloplex's own folder in the Finder";
     BringBack: "Bring All Windows Back", Developer, "Move app windows stranded off screen to the main display";
