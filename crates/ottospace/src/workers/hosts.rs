@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use ottospace_core::capture::plain;
 use ottospace_core::clone::{AT, RAN, Remote};
-use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
+use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Stage};
 use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::{Provider, expand_home};
 use ottospace_core::workers::{Access, Os};
@@ -362,22 +362,8 @@ fn unattended(reach: &Reach, host: &HostId, options: &[&str], there: &There) -> 
     Ok(ssh)
 }
 
-/// The argv of a terminal at the sign-in on `host`: its program's folder, its full path, its words.
-pub(crate) fn sign_in(reach: &Reach, host: &HostId, login: Login) -> Result<Vec<String>, String> {
-    match login {
-        Login::Runner(runner) => {
-            terminal(reach, host, &There::Worker(&format!("login {}", runner.spec().terminal.program)))
-        }
-        Login::GitHub => terminal(reach, host, &There::SignInGitHub),
-    }
-}
-
-/// The argv of a terminal at a login shell on `host`, as `sign_in`'s.
-pub(crate) fn shell(reach: &Reach, host: &HostId) -> Result<Vec<String>, String> {
-    terminal(reach, host, &There::Shell)
-}
-
-fn terminal(reach: &Reach, host: &HostId, there: &There) -> Result<Vec<String>, String> {
+/// The argv of a terminal at `there` on `host`: its program's folder, its full path, its words.
+pub(crate) fn terminal(reach: &Reach, host: &HostId, there: &There) -> Result<Vec<String>, String> {
     // A dead link is noticed, and said: never a terminal that only hangs.
     let options = ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
     let mut argv = reach.provider.ssh_argv(&host.id, &options, &there.command(reach.os));

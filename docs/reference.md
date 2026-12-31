@@ -2811,7 +2811,7 @@ at boot. It is then a worker as any other, its link an SSH forward this Mac keep
 runs there. Tasks there run as you, with the sign-ins the machine holds (see below): the machine
 is the boundary, not the worker's policy. Unpair… forgets the worker; the machine itself stays.
 
-On Windows it runs as a scheduled task, `ottospace-worker`, from boot with nobody signed in at its screen; the account SSH
+On Windows it runs as a scheduled task, `ottospace-worker-<account SID>`, from boot with nobody signed in at its screen; the account SSH
 signs in as must be an administrator, to register it. SSH with a key gives Windows no password to seal the worker's own key
 with, so there the key is sealed for the machine, in a folder only that account (and Windows itself) may open. Codex there must be its
 `codex.exe`: npm's is not found. A Mac is paired by its code instead.

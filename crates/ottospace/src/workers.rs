@@ -1211,7 +1211,7 @@ impl Workspace {
         let paired = self.workers.book.iter().flat_map(|b| b.paired.iter().filter(|p| !p.revoked));
         let providers = &self.model.workers_reach.providers;
         let with = |p: &keys::Paired| {
-            let (host, os) = (p.host.clone()?, os_of(&p.os));
+            let (host, os) = (p.host.as_ref()?, os_of(&p.os));
             Some((host.clone(), hosts::Reach { provider: providers.get(&host.provider)?.clone(), os }))
         };
         let wanted: Vec<_> = paired.filter_map(with).collect();
@@ -1401,26 +1401,34 @@ impl Workspace {
         login: Login,
         vars: &[(&str, String)],
     ) -> std::io::Result<crate::Terminal> {
-        self.host_terminal(host, |p| hosts::sign_in(p, host, login), ottospace_core::hosts::NOT_SIGNED_IN, vars)
+        let login_as;
+        let there = match login {
+            Login::Runner(runner) => {
+                login_as = format!("login {}", runner.spec().terminal.program);
+                there::There::Worker(&login_as)
+            }
+            Login::GitHub => there::There::SignInGitHub,
+        };
+        self.host_terminal(host, &there, ottospace_core::hosts::NOT_SIGNED_IN, vars)
     }
 
     /// `Effect::HostShell`: a login shell there.
     pub(crate) fn shell_terminal(&self, host: &HostId, vars: &[(&str, String)]) -> std::io::Result<crate::Terminal> {
-        self.host_terminal(host, |p| hosts::shell(p, host), ottospace_core::hosts::SHELL_ENDED, vars)
+        self.host_terminal(host, &there::There::Shell, ottospace_core::hosts::SHELL_ENDED, vars)
     }
 
-    /// `argv`'s program on `host`; ended by an error, `ended` is said under its words, which stay to be read.
+    /// A terminal at `there` on `host`; ended by an error, `ended` is said under its words, which stay to be read.
     fn host_terminal(
         &self,
         host: &HostId,
-        argv: impl FnOnce(&hosts::Reach) -> Result<Vec<String>, String>,
+        there: &there::There,
         ended: &str,
         vars: &[(&str, String)],
     ) -> std::io::Result<crate::Terminal> {
         // The program's folder first on the login shell's `PATH`; each word a parameter.
         const RUN: &str = r#"export PATH="$1:$PATH"; no="$2"; shift 2; "$@" || { echo; echo "$no"; read -r _; }"#;
         let reach = self.host_reach(host).ok_or_else(|| "its provider is gone".to_string());
-        let argv = reach.as_ref().map_err(String::clone).and_then(argv);
+        let argv = reach.and_then(|reach| hosts::terminal(&reach, host, there));
         let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
         let mut argv = argv.unwrap_or_else(failed);
         argv.insert(1, ended.into());

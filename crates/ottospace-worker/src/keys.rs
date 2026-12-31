@@ -1,5 +1,5 @@
 //! The worker's static key (plan §2, "Keys"): the Keychain, `WhenUnlockedThisDeviceOnly`, in the
-//! data protection keychain; on Windows DPAPI, user scope (`key.dpapi` in the home holds only the
+//! data protection keychain; on Windows DPAPI (`key.dpapi` in the home holds only the
 //! sealed blob); on Linux `systemd-creds --user` (`key.cred`, sealed the same way). A test run keeps it in a file of its own `OTTOSPACE_HOME`. No secure store: the
 //! worker stays offline and says why (no 0600 file in production). The variables tasks here get are kept the same way.
 
@@ -185,8 +185,8 @@ mod creds {
     }
 }
 
-/// DPAPI, user scope (the machine's where only that can be: `set`): the blob opens only for this Windows account (on this machine, or where its
-/// roaming profile goes), never prompting. It hides nothing from another process of this account.
+/// DPAPI, never prompting: the blob opens only for this Windows account (on this machine, or where its
+/// roaming profile goes), or, made over SSH, on this machine (`set`). It hides nothing from another process of this account.
 #[cfg(windows)]
 mod dpapi {
     use std::path::Path;

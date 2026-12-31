@@ -332,7 +332,7 @@ impl Hosts {
 /// Why `host` cannot be set up now; `None`: it can. `worker`: the one it is already.
 pub fn unfit(host: &Host, worker: Option<&Worker>, now: u64) -> Option<&'static str> {
     if host.os == Os::Mac {
-        return Some("a Mac is paired by its code: Pair another…");
+        return Some("a Mac is paired by its code, under Workers");
     }
     if !host.ready {
         return Some("not running");
@@ -409,7 +409,7 @@ mod tests {
         assert_eq!((hosts[0].ready, hosts[0].os, unfit(&hosts[0], None, 0)), (true, Os::Linux, None));
         let is = |os, ready| unfit(&Host { os, ready, ..hosts[1].clone() }, None, 0);
         assert_eq!((is(Os::Windows, true), is(Os::Windows, false)), (None, Some("not running")));
-        assert!(is(Os::Mac, true).is_some_and(|why| why.contains("Pair another…")));
+        assert!(is(Os::Mac, true).is_some_and(|why| why.contains("under Workers")));
         assert_eq!(unfit(&Host { ready: false, ..hosts[0].clone() }, None, 0), Some("not running"));
         assert!(parse("lab", &vms, "Sign in first").is_err());
         assert!(parse("lab", &vms, "{}").is_err_and(|why| why.contains("\"vms\"")));

@@ -77,13 +77,15 @@ if (Test-Path $b) {{ move $b "$d\old.$PID" }}
 move $n $b"#
             ),
             // A task at boot, as this user with no password kept (S4U): start at login would wait for someone
-            // to sign in at its screen, and what SSH starts ends with its session.
-            Self::Start => r#"$t = 'ottospace-worker'
+            // to sign in at its screen, and what SSH starts ends with its session. Named by its account: a task's
+            // name is the whole machine's, and another account's worker keeps its own.
+            Self::Start => r#"$who = [Security.Principal.WindowsIdentity]::GetCurrent()
+$t = "ottospace-worker-$($who.User)"
 if (Get-ScheduledTask $t -ErrorAction SilentlyContinue) {
   Stop-ScheduledTask $t; while ((Get-ScheduledTask $t).State -eq 'Running') { sleep -Milliseconds 200 }
 }
 $run = New-ScheduledTaskAction -Execute "`"$b`"" -Argument run
-$me = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType S4U
+$me = New-ScheduledTaskPrincipal -UserId $who.Name -LogonType S4U
 $how = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -RestartCount 9 -RestartInterval (New-TimeSpan -Minutes 1)
 [void](Register-ScheduledTask $t -Action $run -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal $me -Settings $how -Force)
 Start-ScheduledTask $t; sleep 2
