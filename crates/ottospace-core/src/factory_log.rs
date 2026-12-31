@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::edit::Field;
 use crate::factories::{Factory, Kind};
 use crate::factory_city::Step;
+use crate::later::Starts;
 use crate::marks::MarkInput;
 use crate::{Effect, Model, PaneId};
 
@@ -35,11 +36,73 @@ pub struct Entry {
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Event {
     /// The user put it in a queue.
-    Added { packet: PacketId, station: String, title: String },
+    Added {
+        packet: PacketId,
+        station: String,
+        title: String,
+    },
     /// Before the others of its queue, or in its turn again.
-    Urgent { packet: PacketId, on: bool },
+    Urgent {
+        packet: PacketId,
+        on: bool,
+    },
     /// The user will not have it done.
-    Rejected { packet: PacketId },
+    Rejected {
+        packet: PacketId,
+    },
+    /// The user lets its agents work, as its file and they are now (`factory_run`).
+    On(Prints),
+    Off,
+    /// The user sent it to agent `station`: try number `attempt`, from 1. `who` runs it, told `asked`.
+    Started {
+        packet: PacketId,
+        station: String,
+        attempt: u32,
+        who: String,
+        asked: String,
+    },
+    /// That try is over. `Done`: on to `to`, or through if there is none; else back to its queue.
+    Ended {
+        packet: PacketId,
+        how: How,
+        /// In its agent's words, or why it was stopped.
+        said: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pr: Option<String>,
+        /// What the station's `output:` asks for, each as JSON.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        output: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
+    /// The user is done with it.
+    Finished {
+        packet: PacketId,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum How {
+    /// Its agent says so, as of the next.
+    Done,
+    Failed,
+    /// By the user, its time or its factory: in our words, not its agent's.
+    Stopped,
+}
+
+/// A factory's file, by its hash, and each agent station's agent as it would start, when the user turned it on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prints {
+    pub file: String,
+    pub agents: BTreeMap<String, Starts>,
+}
+
+/// A packet's try under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub station: String,
+    pub since: u64,
 }
 
 /// One thing to do, at one station.
@@ -50,12 +113,29 @@ pub struct Packet {
     pub station: String,
     pub urgent: bool,
     pub rejected: bool,
+    pub finished: bool,
+    pub run: Option<Run>,
+    /// How many times an agent was sent it.
+    pub attempts: u32,
+    /// How the last try ended, and in which words.
+    pub last: Option<(How, String)>,
+    pub pr: Option<String>,
+}
+
+impl Packet {
+    pub fn open(&self) -> bool {
+        !self.rejected && !self.finished
+    }
 }
 
 /// What a log replays to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
     packets: BTreeMap<PacketId, Packet>,
+    /// As it was when turned on. None: off.
+    pub on: Option<Prints>,
+    /// When each try started.
+    pub starts: Vec<u64>,
     /// The last entry's number.
     last: u64,
 }
@@ -73,7 +153,8 @@ impl State {
         let entry = Entry { n: self.last + 1, at, event };
         let mut after = self.clone();
         after.apply(&entry).ok()?;
-        (after.packets != self.packets).then_some(entry)
+        after.last = self.last;
+        (after != *self).then_some(entry)
     }
 
     /// A new packet, last in queue `station`. None: a blank title.
@@ -100,6 +181,11 @@ impl State {
                     station: station.clone(),
                     urgent: false,
                     rejected: false,
+                    finished: false,
+                    run: None,
+                    attempts: 0,
+                    last: None,
+                    pr: None,
                 };
                 self.packets.insert(*packet, new);
             }
@@ -107,23 +193,66 @@ impl State {
             Event::Rejected { packet } => {
                 self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.rejected = true;
             }
+            Event::On(prints) => self.on = Some(prints.clone()),
+            Event::Off => self.on = None,
+            Event::Started { packet, station, attempt, .. } => {
+                let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
+                if it.run.is_some() || !it.open() || *attempt != it.attempts + 1 {
+                    return Err(format!("entry {}: packet {packet} cannot start", entry.n));
+                }
+                (it.run, it.attempts) = (Some(Run { station: station.clone(), since: entry.at }), *attempt);
+                self.starts.push(entry.at);
+            }
+            Event::Ended { packet, how, said, pr, to, .. } => {
+                let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
+                if it.run.take().is_none() {
+                    return Err(format!("entry {}: packet {packet} was not at work", entry.n));
+                }
+                it.last = Some((*how, said.clone()));
+                it.pr = pr.clone().or(it.pr.take());
+                if *how == How::Done {
+                    match to {
+                        Some(to) => it.station = to.clone(),
+                        None => it.finished = true,
+                    }
+                }
+            }
+            Event::Finished { packet } => {
+                self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.finished = true;
+            }
         }
         self.last = entry.n;
         Ok(())
     }
 
-    /// The packets queue `station` of `factory` shows: its own, and in the first queue those whose station
+    pub fn packet(&self, id: PacketId) -> Option<&Packet> {
+        self.packets.get(&id)
+    }
+
+    /// The packets an agent was sent and has not ended, the oldest first.
+    pub fn running(&self) -> impl Iterator<Item = (&Packet, &Run)> {
+        self.packets.values().filter(|packet| packet.open()).filter_map(|packet| Some((packet, packet.run.as_ref()?)))
+    }
+
+    /// The packets that wait at `station` of `factory`: its own, and in the first queue those whose station
     /// went from the file, so none is out of sight. The next to go first: urgent ones, then the oldest.
     pub fn queued(&self, factory: &Factory, station: &str) -> Vec<&Packet> {
-        let queue = |id: &str| factory.stations.iter().any(|s| s.id == id && matches!(s.kind, Kind::Queue { .. }));
-        let first = factory.stations.iter().find(|s| matches!(s.kind, Kind::Queue { .. }));
-        let first = first.is_some_and(|s| s.id == station);
-        let here = |packet: &&Packet| packet.station == station || first && !queue(&packet.station);
-        let open = self.packets.values().filter(|packet| !packet.rejected);
-        let mut here: Vec<&Packet> = open.filter(here).collect();
+        let open = self.packets.values().filter(|packet| packet.open() && packet.run.is_none());
+        let mut here: Vec<&Packet> = open.filter(|packet| shows(factory, station, &packet.station)).collect();
         here.sort_by_key(|packet| (!packet.urgent, packet.id));
         here
     }
+
+    /// The packets the agent of `station` was sent, as `queued` places them.
+    pub fn sent(&self, factory: &Factory, station: &str) -> Vec<(&Packet, &Run)> {
+        self.running().filter(|(_, run)| shows(factory, station, &run.station)).collect()
+    }
+}
+
+/// `station` shows what is at `of`: it is that station, or the first queue and `of` went from the file.
+fn shows(factory: &Factory, station: &str, of: &str) -> bool {
+    let first = || factory.stations.iter().find(|s| matches!(s.kind, Kind::Queue { .. }));
+    station == of || factory.station(of).is_none() && first().is_some_and(|s| s.id == station)
 }
 
 impl Model {
@@ -134,15 +263,23 @@ impl Model {
 
     /// `step`, if it is of a packet: true. Only the user's is done, and only once it is on disk (`factory_logged`).
     pub(crate) fn factory_packet(&mut self, pane: PaneId, step: &Step, effects: &mut Vec<Effect>) -> bool {
-        if !matches!(step, Step::Write(_) | Step::Urgent { .. } | Step::Reject { .. }) {
+        if !step.of_work() {
             return false;
         }
         let Some(factory) = self.factory_shown(pane).filter(|_| self.by_user) else { return true };
         let Some(log) = self.factory_log(factory) else { return true };
         let (file, at) = (factory.file.clone(), self.now);
-        let entry = match step {
-            Step::Urgent { packet, on } => log.next(Event::Urgent { packet: *packet, on: *on }, at),
-            Step::Reject { packet } => log.next(Event::Rejected { packet: *packet }, at),
+        let event = match step {
+            Step::Urgent { packet, on } => Some(Event::Urgent { packet: *packet, on: *on }),
+            Step::Reject { packet } => Some(Event::Rejected { packet: *packet }),
+            Step::Power(true) => {
+                self.factory_ask_on(pane);
+                None
+            }
+            Step::Open(packet) => {
+                self.packet_open(&file, *packet, effects);
+                None
+            }
             Step::Write(station) => {
                 let queue = |s: &&crate::factories::Station| s.id == *station && matches!(s.kind, Kind::Queue { .. });
                 if factory.stations.iter().any(|s| queue(&s)) {
@@ -151,8 +288,10 @@ impl Model {
                 }
                 None
             }
-            _ => None,
+            step => self.factory_run_event(factory, log, step),
         };
+        // `Write` and `Open` say nothing, so the log is as it was.
+        let entry = event.and_then(|event| self.factories.logs.get(&file)?.as_ref().ok()?.next(event, at));
         effects.extend(entry.map(|entry| Effect::FactoryLog { file, entry }));
         true
     }
@@ -172,13 +311,15 @@ impl Model {
         }
     }
 
-    pub(crate) fn factory_logged(&mut self, file: &str, entry: &Entry) {
+    pub(crate) fn factory_logged(&mut self, file: &str, entry: &Entry, effects: &mut Vec<Effect>) {
         let Some(log) = self.factories.logs.get_mut(file) else { return };
         if let Ok(state) = log
             && let Err(why) = state.apply(entry)
         {
             *log = Err(why);
+            return;
         }
+        self.packet_started(file, entry, effects);
         // The one typed is kept: the field waits for the next.
         if let Event::Added { station: to, .. } = &entry.event
             && let Some(MarkInput::Packet { pane, station, .. }) = &self.mark_input

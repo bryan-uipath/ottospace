@@ -9,6 +9,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::completion::{Offer, Word, name_start, names};
+use super::problems::{Fault, Problems};
 use super::rail_review::RAIL;
 use super::stops::Stops;
 use super::{Action, Effect, Kind, Mode, Model, Origin, PaneId};
@@ -29,7 +30,7 @@ const IDLE_MS: u64 = 5 * 60 * 1000;
 /// How long the caret rests on a word before its uses are asked for: not at each word it passes.
 const REST_MS: u64 = 150;
 /// The longest line whose uses are lit, in bytes: as the longest that wraps.
-const LONGEST: usize = 20_000;
+pub(super) const LONGEST: usize = 20_000;
 
 /// One action (`Action::Language`).
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +56,10 @@ pub enum Step {
     /// ⇥, ⇧⇥: to the next place to fill in of the snippet taken, or the one before.
     Stop {
         back: bool,
+    },
+    /// F8, ⇧F8, vim's `]d` and `[d`: to the file's error or warning so many on.
+    Problem {
+        delta: i32,
     },
     /// Starts the server in the repository the hover asks about, from now on.
     TurnOn,
@@ -113,6 +118,16 @@ pub enum Step {
         uses: Vec<Use>,
         utf16: bool,
     },
+    /// As `Used`, to a `Want::Problems`, or why it failed.
+    Faults {
+        ask: u64,
+        faults: Result<Vec<Fault>, String>,
+        utf16: bool,
+    },
+    /// `repo`'s server says what it found wrong may have changed.
+    Again {
+        repo: String,
+    },
 }
 
 /// `text` in the place of what is between two places of its file.
@@ -164,6 +179,8 @@ pub enum Want {
     Completion,
     /// Where else its file uses it: asked by itself, once the caret rests there.
     Uses,
+    /// Of its whole file: what is wrong in it, asked by itself too.
+    Problems,
 }
 
 /// A place in a file (its real path), as a server says it: `column` counts UTF-16 units, or bytes.
@@ -177,10 +194,13 @@ pub struct Spot {
 
 impl Spot {
     pub(super) fn byte(&self, buffer: &Buffer) -> usize {
-        let (line, column) = (self.line as usize, self.column as usize);
-        let text = buffer.line(line);
-        buffer.snap(buffer.line_start(line) + units_in(text, column, self.utf16))
+        byte_in(buffer, [self.line as usize, self.column as usize], self.utf16)
     }
+}
+
+/// The byte of `buffer` at a line and a column, as a server says it.
+pub(super) fn byte_in(buffer: &Buffer, [line, column]: [usize; 2], utf16: bool) -> usize {
+    buffer.snap(buffer.line_start(line) + units_in(buffer.line(line), column, utf16))
 }
 
 /// The bytes of `units` of `text`, as a server counts them.
@@ -212,6 +232,7 @@ impl Step {
     pub(super) fn users(&self) -> bool {
         matches!(self, Step::Hover | Step::Definition | Step::Back | Step::Start | Step::TurnOn | Step::Close)
             || matches!(self, Step::Complete | Step::Move { .. } | Step::Take { .. } | Step::Stop { .. })
+            || matches!(self, Step::Problem { .. })
     }
 }
 
@@ -239,6 +260,8 @@ pub enum Status {
     /// None runs, and why.
     Off(&'static str),
     Runs(Doing),
+    /// It is ready, and the file has so many errors and warnings.
+    Finds([usize; 2]),
     /// It ended by itself, and why.
     Stopped(String),
 }
@@ -251,6 +274,11 @@ impl Status {
             Status::Off(_) => "off",
             Status::Runs(Doing::Starting) => "starting…",
             Status::Runs(Doing::Working(what)) => what,
+            Status::Finds(counts) => {
+                let said = counts.iter().zip(["error", "warning"]).filter(|(n, _)| **n > 0);
+                let said = said.map(|(n, of)| format!("{n} {of}{}", if *n == 1 { "" } else { "s" }));
+                &said.collect::<Vec<_>>().join(", ")
+            }
             Status::Stopped(_) => "stopped",
         };
         format!("TypeScript: {at}")
@@ -294,6 +322,11 @@ pub struct Hover {
 }
 
 impl Hover {
+    /// Its place in its file is known: a diff's, once that is read.
+    pub(super) fn placed(&self) -> bool {
+        !self.diff || self.now.is_some()
+    }
+
     /// Where in its file it is of: the caret, or in a diff its place in the file as it is now.
     pub fn byte(&self) -> usize {
         self.now.unwrap_or(self.at.1)
@@ -397,7 +430,7 @@ pub(crate) struct Language {
     /// `language_repos`: those the user turned on.
     repos: BTreeSet<String>,
     /// The open files placed so far; `None`: asked, not answered.
-    places: BTreeMap<String, Option<Option<Place>>>,
+    pub(super) places: BTreeMap<String, Option<Option<Place>>>,
     /// The one used last first.
     servers: Vec<Server>,
     /// The repositories whose server ended by itself, and why: it starts again at the next question there, never before.
@@ -409,10 +442,11 @@ pub(crate) struct Language {
     /// The word after a `.` whose list, come by itself, was closed.
     pub(super) closed: Option<(PaneId, Word)>,
     uses: Option<Uses>,
+    pub(super) problems: Problems,
     adds: Vec<Adds>,
     /// Those of the snippet taken last.
     pub(super) stops: Option<Stops>,
-    asks: u64,
+    pub(super) asks: u64,
     /// The files open in a diff alone.
     afters: BTreeMap<String, After>,
     came: Vec<Came>,
@@ -504,7 +538,9 @@ impl Model {
         }
         // A search typed, or `r` waiting for its character: ↵ and Esc are vim's.
         let vim = self.viewer(pane)?.vim.as_ref();
-        if !matches!(key, "cmd-y" | "f12") && vim.is_some_and(|vim| vim.search().is_some() || vim.pending().is_some()) {
+        if !matches!(key, "cmd-y" | "f12" | "f8" | "shift-f8")
+            && vim.is_some_and(|vim| vim.search().is_some() || vim.pending().is_some())
+        {
             return None;
         }
         if let Some(step) = self.completion_key(key) {
@@ -515,6 +551,7 @@ impl Model {
             ("ctrl-space" | "alt-escape", _) if self.completes(pane) => Some(Step::Complete),
             ("cmd-y", _) => Some(Step::Hover),
             ("f12", _) => Some(Step::Definition),
+            ("f8" | "shift-f8", _) => Some(Step::Problem { delta: if key == "f8" { 1 } else { -1 } }),
             // One that came by itself goes as Esc leaves Insert; hidden with nothing to offer, Esc is the editor's.
             ("escape", Some(hover)) if !hover.quiet => Some(Step::Close),
             ("escape", _) => (vim.is_none() && (stops || self.hover_comes())).then_some(Step::Close),
@@ -542,6 +579,7 @@ impl Model {
             Step::Definition => self.hover_ask(Want::Definition, effects),
             Step::Complete => self.hover_ask(Want::Completion, effects),
             Step::Move { delta } => self.completion_move(delta),
+            Step::Problem { delta } => self.problem_go(delta, effects),
             Step::Take { row } => self.completion_take(row, effects),
             Step::Stop { back } => self.stop_go(back, effects),
             Step::Offered { ask, said } => self.completion_offered(ask, said),
@@ -594,7 +632,12 @@ impl Model {
                 }
             }
             Step::Added { ask, revision, said } => self.addition_made(ask, revision, said, effects),
-            Step::Rest { now } => self.uses_rest(now, effects),
+            Step::Rest { now } => {
+                self.uses_rest(now, effects);
+                self.problems_rest(now, effects);
+            }
+            Step::Faults { ask, faults, utf16 } => self.problems_found(ask, faults, utf16),
+            Step::Again { repo } => self.problems_again(&repo),
             Step::Used { ask, uses, utf16 } => self.uses_found(ask, &uses, utf16),
             Step::Found { ask, said } => {
                 let asked = |hover: &&mut Hover| hover.ask == ask && hover.shows == Shows::Waiting;
@@ -639,7 +682,11 @@ impl Model {
             return Some(Status::Off("not turned on in this repository"));
         }
         let ended = language.ended.get(&place.repo).map(|why| Status::Stopped(why.clone()));
-        let runs = self.language_at(&place.repo).map(|at| Status::Runs(at.clone()));
+        let counts = self.problems_count(pane.id);
+        let runs = self.language_at(&place.repo).map(|at| match at {
+            Doing::Ready if counts != [0; 2] => Status::Finds(counts),
+            at => Status::Runs(at.clone()),
+        });
         Some(runs.or(ended).unwrap_or(Status::Off("not running")))
     }
 
@@ -860,6 +907,10 @@ impl Model {
             after.read = read;
             if after.buffer.as_ref().map(Buffer::text) != text.as_deref() {
                 (after.buffer, after.version) = (text.as_deref().map(Buffer::new), after.version + 1);
+                // They are of the editor's text, where one has it open.
+                if !self.buffers.contains_key(&file) {
+                    self.language.problems.reread(&file);
+                }
             }
         }
         let now = self.revision_now(&file);
@@ -889,7 +940,7 @@ impl Model {
     }
 
     /// Diff row `row` of `shown` is `line` of `now`, the file as it is now.
-    fn row_is(shown: &Buffer, row: usize, now: &Buffer, line: usize) -> bool {
+    pub(super) fn row_is(shown: &Buffer, row: usize, now: &Buffer, line: usize) -> bool {
         line < now.lines() && now.line(line) == shown.line(row)
     }
 
@@ -985,9 +1036,14 @@ impl Model {
         Some(waits.since.map_or(0, |since| since.saturating_add(REST_MS)))
     }
 
+    /// When `Step::Rest` has: as `uses_due`, or a text just changed.
+    fn rest_due(&self) -> Option<u64> {
+        self.uses_due().into_iter().chain(self.language.problems.due()).min()
+    }
+
     /// True if `Step::Rest` is to say it is `now`: looked at each time the shell wakes, a `Tick` being too seldom.
     pub fn language_rests(&self, now: u64) -> bool {
-        self.uses_due().is_some_and(|at| at <= now)
+        self.rest_due().is_some_and(|at| at <= now)
     }
 
     /// Which text `file` has, as its server is to have it.
@@ -1121,6 +1177,7 @@ impl Model {
             self.language.ended.clear();
             self.language.hover = None;
             self.language.uses = None;
+            self.language.problems = Problems::default();
             self.language.stops = None;
             self.language.came.clear();
             self.language.landing = None;
@@ -1175,6 +1232,7 @@ impl Model {
         // They stay lit under the labels.
         let lit = || self.language.uses.as_ref().map(|uses| uses.of.pane).filter(|_| sneaks);
         self.settle_uses(keyboard.or_else(lit));
+        self.settle_problems(&open);
     }
 
     fn settle_servers(&mut self, open: &BTreeSet<String>, keyboard: Option<PaneId>) {
@@ -1208,7 +1266,7 @@ impl Model {
         let Language { servers, ended, places, repos, hover: on_show, asks, .. } = &mut self.language;
         let Some(hover) = on_show else { return };
         let Some(Some(place)) = places.get(&hover.file) else { return };
-        if hover.diff && hover.now.is_none() {
+        if !hover.placed() {
             return;
         }
         let served = |repo: &String| servers.iter().any(|server| server.repo == *repo);
@@ -1260,10 +1318,10 @@ impl Model {
         wanted.collect()
     }
 
-    /// When the first server with no file open ends, or the caret has rested on its word.
+    /// When the first server with no file open ends, or the caret or a text has rested.
     pub(super) fn language_ends(&self) -> Option<u64> {
         let idle = self.language.servers.iter().filter_map(|server| Some(server.idle?.saturating_add(IDLE_MS)));
-        idle.chain(self.uses_due()).min()
+        idle.chain(self.rest_due()).min()
     }
 
     /// An open file's text, saved or not; one a diff alone shows, as it was read.
@@ -1271,7 +1329,7 @@ impl Model {
         self.language_buffer(file).map(Buffer::text)
     }
 
-    fn language_buffer(&self, file: &str) -> Option<&Buffer> {
+    pub(super) fn language_buffer(&self, file: &str) -> Option<&Buffer> {
         let after = || self.language.afters.get(file)?.buffer.as_ref();
         self.buffers.get(file).map(|doc| &doc.buffer).or_else(after)
     }
@@ -1279,6 +1337,7 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
+    use super::super::problems::Level;
     use super::*;
     use crate::layout::Axis;
     use crate::viewer::Read;
@@ -2266,6 +2325,244 @@ mod tests {
         key(&mut m, "shift-right", Origin::User);
         key(&mut m, "shift-right", Origin::User);
         assert_eq!(m.uses_due(), None);
+    }
+
+    fn problems_asked(effects: &[Effect]) -> Vec<(u64, &str)> {
+        let asked = |effect| match effect {
+            &Effect::LanguageAsk { ask, want: Want::Problems, ref file, .. } => Some((ask, file.as_str())),
+            _ => None,
+        };
+        effects.iter().filter_map(asked).collect()
+    }
+
+    fn fault(from: [usize; 2], to: [usize; 2], level: Level) -> Fault {
+        Fault { from, to, level, text: format!("{level:?} {from:?}") }
+    }
+
+    fn faulty(m: &mut Model, ask: u64, faults: Vec<Fault>) {
+        step(m, Step::Faults { ask, faults: Ok(faults), utf16: true }, Origin::System);
+    }
+
+    /// `A` open with `text`, its server ready and asked what is wrong, at 1000: the pane and the question.
+    fn asked_of(m: &mut Model, text: &str) -> (PaneId, u64) {
+        let (pane, _) = open(m, A);
+        read_text(m, pane, A, text, 2);
+        placed(m, A, APP, APP);
+        step(m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        rest(m, 1000);
+        let asked = rest(m, 1400);
+        (pane, problems_asked(&asked)[0].0)
+    }
+
+    fn wrong(m: &Model, pane: PaneId, row: usize) -> Vec<(Range<usize>, Level)> {
+        m.language_problems(pane, row, Some(row as u32))
+    }
+
+    #[test]
+    fn what_is_wrong_is_asked_once_a_text_rests_and_its_marks_move_with_it() {
+        let mut m = with(&[APP]);
+        let (pane, ask) = asked_of(&mut m, "let é = tide\n\nlet b\n");
+        assert!(problems_asked(&rest(&mut m, 9000)).is_empty(), "asked once");
+        faulty(&mut m, ask + 1, vec![fault([0, 0], [0, 3], Level::Error)]);
+        assert!(wrong(&m, pane, 0).is_empty(), "another question's");
+        // The second is past its line's end, the third on an empty line, then one over two lines and the one between; the last is past the file.
+        let faults = vec![
+            fault([0, 4], [0, 5], Level::Error),
+            fault([0, 4], [0, 5], Level::Hint),
+            fault([0, 12], [0, 12], Level::Warning),
+            fault([1, 0], [1, 0], Level::Error),
+            fault([0, 8], [2, 3], Level::Hint),
+            fault([7, 0], [9, 0], Level::Error),
+        ];
+        faulty(&mut m, ask, faults);
+        assert_eq!(wrong(&m, pane, 0), [(9..13, Level::Hint), (12..13, Level::Warning), (4..6, Level::Error)]);
+        assert_eq!((wrong(&m, pane, 1), wrong(&m, pane, 2)), (vec![(0..0, Level::Error)], vec![(0..3, Level::Hint)]));
+        assert_eq!(m.language_status(), Some(Status::Finds([2, 1])));
+        assert_eq!(m.language_status().unwrap().text(), "TypeScript: 2 errors, 1 warning");
+        // Typed before, they move; a failure to answer leaves them.
+        typed(&mut m, "xy");
+        assert_eq!(wrong(&m, pane, 0)[2], (6..8, Level::Error));
+        assert!(problems_asked(&rest(&mut m, 10_000)).is_empty() && problems_asked(&rest(&mut m, 10_399)).is_empty());
+        let ask = problems_asked(&rest(&mut m, 10_400))[0].0;
+        step(&mut m, Step::Faults { ask, faults: Err("busy".into()), utf16: true }, Origin::System);
+        assert_eq!(wrong(&m, pane, 0)[2], (6..8, Level::Error));
+        // One whose text goes, goes.
+        for name in ["cmd-a", "backspace"] {
+            key(&mut m, name, Origin::User);
+        }
+        assert!(wrong(&m, pane, 0).iter().all(|(at, _)| at.is_empty()), "{:?}", wrong(&m, pane, 0));
+        // What is typed at either end of one is no part of it.
+        let mut m = with(&[APP]);
+        let (pane, ask) = asked_of(&mut m, "bad\n");
+        faulty(&mut m, ask, vec![fault([0, 0], [0, 3], Level::Error)]);
+        typed(&mut m, "x ");
+        assert_eq!(wrong(&m, pane, 0), [(2..5, Level::Error)]);
+        key(&mut m, "cmd-right", Origin::User);
+        typed(&mut m, ";");
+        assert_eq!(wrong(&m, pane, 0), [(2..5, Level::Error)]);
+        // Read again, they were of another text.
+        let mut m = with(&[APP]);
+        let (pane, ask) = asked_of(&mut m, "let b\n");
+        faulty(&mut m, ask, vec![fault([0, 0], [0, 3], Level::Error)]);
+        assert_eq!(wrong(&m, pane, 0).len(), 1);
+        read_text(&mut m, pane, A, "let é = tide\n", 3);
+        assert!(wrong(&m, pane, 0).is_empty());
+    }
+
+    #[test]
+    fn what_is_wrong_is_asked_again_as_another_file_changes_and_goes_with_the_server() {
+        let mut m = with(&[APP]);
+        let (pane, ask) = asked_of(&mut m, "let a\n");
+        faulty(&mut m, ask, vec![fault([0, 0], [0, 3], Level::Error)]);
+        step(&mut m, Step::Again { repo: "/code/other".into() }, Origin::System);
+        assert_eq!(m.rest_due(), None);
+        step(&mut m, Step::Again { repo: APP.into() }, Origin::System);
+        assert_eq!((m.rest_due(), wrong(&m, pane, 0).len()), (Some(0), 1));
+        rest(&mut m, 2000);
+        assert_eq!(problems_asked(&rest(&mut m, 2400)).len(), 1);
+        // Another opened: both, once each. One not on show is not asked about.
+        let (other, _) = open(&mut m, "/code/app/b.ts");
+        placed(&mut m, "/code/app/b.ts", APP, APP);
+        rest(&mut m, 3000);
+        let asked = rest(&mut m, 3400);
+        assert_eq!(problems_asked(&asked).iter().map(|(_, file)| *file).collect::<Vec<_>>(), [A, "/code/app/b.ts"]);
+        m.update(Action::NewTab.sent_by(Origin::User));
+        step(&mut m, Step::Again { repo: APP.into() }, Origin::System);
+        rest(&mut m, 4000);
+        assert_eq!((m.seen(other), problems_asked(&rest(&mut m, 4400)).len()), (false, 1));
+        step(&mut m, Step::Ended { repo: APP.into(), why: "gone".into() }, Origin::System);
+        assert!(wrong(&m, pane, 0).is_empty());
+    }
+
+    #[test]
+    fn typing_in_one_repository_leaves_what_is_asked_of_another() {
+        let mut m = with(&[APP, "/code/lib"]);
+        let (pane, ask) = asked_of(&mut m, "let a\n");
+        let (other, _) = open(&mut m, "/code/lib/b.ts");
+        read_text(&mut m, other, "/code/lib/b.ts", "let b\n", 3);
+        placed(&mut m, "/code/lib/b.ts", "/code/lib", "/code/lib");
+        step(&mut m, Step::At { repo: "/code/lib".into(), at: Doing::Ready }, Origin::System);
+        typed(&mut m, "x");
+        faulty(&mut m, ask, vec![fault([0, 0], [0, 3], Level::Error)]);
+        assert_eq!(wrong(&m, pane, 0).len(), 1);
+    }
+
+    #[test]
+    fn f8_says_why_none_came_and_asks_again() {
+        let mut m = with(&[APP]);
+        let (_, ask) = asked_of(&mut m, "let a\n");
+        step(&mut m, Step::Faults { ask, faults: Err("busy".into()), utf16: true }, Origin::System);
+        assert_eq!(m.rest_due(), None, "not by itself");
+        let why = Effect::Notice { text: "TypeScript's server: busy".into() };
+        assert!(key(&mut m, "f8", Origin::User).contains(&why));
+        rest(&mut m, 2000);
+        assert_eq!(problems_asked(&rest(&mut m, 2400)).len(), 1);
+    }
+
+    #[test]
+    fn one_on_an_empty_line_is_said_there_alone() {
+        let mut m = with(&[APP]);
+        let (_, ask) = asked_of(&mut m, "let a\n\nlet b\n");
+        faulty(&mut m, ask, vec![fault([1, 0], [1, 0], Level::Error)]);
+        let said = |m: &mut Model| {
+            key(m, "cmd-y", Origin::User);
+            m.hover_problems().len()
+        };
+        key(&mut m, "f8", Origin::User);
+        assert_eq!(m.hover_problems().len(), 1);
+        for name in ["escape", "down"] {
+            key(&mut m, name, Origin::User);
+        }
+        assert_eq!((said(&mut m), m.language_hover().is_some()), (0, true));
+    }
+
+    #[test]
+    fn f8_goes_round_the_errors_and_says_each() {
+        let mut m = vim(APP);
+        let (pane, ask) = asked_of(&mut m, "let a = b\nlet c\n");
+        let notice = |effects: &[Effect], text: &str| effects.contains(&Effect::Notice { text: text.into() });
+        assert!(notice(&key(&mut m, "f8", Origin::User), "TypeScript is still reading this file"));
+        faulty(&mut m, ask, Vec::new());
+        assert!(notice(&key(&mut m, "f8", Origin::User), "No errors or warnings here"));
+        step(&mut m, Step::Again { repo: APP.into() }, Origin::System);
+        rest(&mut m, 2000);
+        let ask = problems_asked(&rest(&mut m, 2400))[0].0;
+        // The last is past its line's end: Normal mode's caret is on its last character.
+        let faults = vec![
+            fault([0, 4], [0, 5], Level::Error),
+            fault([0, 4], [0, 9], Level::Warning),
+            fault([0, 8], [0, 9], Level::Hint),
+            fault([1, 5], [1, 5], Level::Error),
+        ];
+        faulty(&mut m, ask, faults);
+        let head = |m: &Model| m.viewer(pane).unwrap().caret.as_ref().unwrap().head;
+        let said = |m: &Model| m.hover_problems().iter().map(|problem| problem.level).collect::<Vec<_>>();
+        let goes = |m: &mut Model, names: &[&str]| {
+            names.iter().for_each(|name| drop(key(m, name, Origin::User)));
+            (head(m), said(m))
+        };
+        assert_eq!(goes(&mut m, &["f8"]), (4, vec![Level::Error, Level::Warning]));
+        assert_eq!((shows(&m), m.language_hover().unwrap().want), (Some(&Shows::Waiting), Want::Hover));
+        assert_eq!(goes(&mut m, &["]", "d"]), (14, vec![Level::Error]));
+        assert_eq!(goes(&mut m, &["f8"]).0, 4, "round the end");
+        assert_eq!(goes(&mut m, &["[", "d"]).0, 14);
+        assert_eq!(goes(&mut m, &["2", "[", "d"]).0, 14);
+        assert_eq!(goes(&mut m, &["shift-f8"]).0, 4);
+        // Never a client's.
+        key(&mut m, "f8", Origin::Socket);
+        assert_eq!(head(&m), 4);
+        // A hint is said where it is.
+        assert_eq!(goes(&mut m, &["escape", "$", "K"]), (8, vec![Level::Warning, Level::Hint]));
+    }
+
+    #[test]
+    fn a_diff_shows_what_is_wrong_on_the_lines_of_the_file_as_it_is_now() {
+        let mut m = with(&[APP]);
+        let pane = diffed(&mut m);
+        placed(&mut m, DIFFED, APP, APP);
+        after(&mut m, "let a\nlet b\n", None);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        rest(&mut m, 1000);
+        let asked = rest(&mut m, 1400);
+        let ask = problems_asked(&asked)[0].0;
+        faulty(&mut m, ask, vec![fault([1, 0], [1, 3], Level::Error)]);
+        let lit = |m: &Model, row: usize, line| m.language_problems(pane, row, line);
+        assert_eq!(lit(&m, 2, Some(1)), [(0..3, Level::Error)]);
+        assert!(lit(&m, 1, None).is_empty() && lit(&m, 1, Some(1)).is_empty(), "a line removed, or another now");
+        assert_eq!(m.language_status(), Some(Status::Runs(Doing::Ready)));
+        for keys in [&["f8"][..], &["]", "d"], &["[", "d"]] {
+            let went: Vec<Effect> = keys.iter().flat_map(|name| key(&mut m, name, Origin::User)).collect();
+            assert!(went.iter().any(|effect| matches!(effect, Effect::Notice { .. })), "{keys:?}: {went:?}");
+        }
+        m.language.asks += 1;
+        after(&mut m, "let a\nlet c\n", None);
+        assert!(lit(&m, 2, Some(1)).is_empty());
+        assert_eq!(m.rest_due(), Some(0));
+        // Its page of the file as it was has none.
+        rest(&mut m, 2000);
+        let ask = problems_asked(&rest(&mut m, 2400))[0].0;
+        faulty(&mut m, ask, vec![fault([0, 0], [0, 3], Level::Error)]);
+        assert_eq!(lit(&m, 0, Some(0)).len(), 1);
+        m.update(Action::DiffSide { pane, before: true }.sent_by(Origin::User));
+        diff_rows(&mut m, pane, "let a\nlet old\nlet b");
+        assert!(m.viewer(pane).unwrap().before && lit(&m, 0, Some(0)).is_empty());
+    }
+
+    #[test]
+    fn a_diffs_read_leaves_the_marks_of_its_file_open_beside_it() {
+        let mut m = with(&[APP]);
+        diffed(&mut m);
+        placed(&mut m, DIFFED, APP, APP);
+        after(&mut m, "let a\nlet b\n", None);
+        let (pane, _) = open(&mut m, DIFFED);
+        read_text(&mut m, pane, DIFFED, "let a\nlet b\n", 2);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        rest(&mut m, 1000);
+        let ask = problems_asked(&rest(&mut m, 1400))[0].0;
+        faulty(&mut m, ask, vec![fault([0, 0], [0, 3], Level::Error)]);
+        m.language.asks += 1;
+        after(&mut m, "let a\nlet c\n", None);
+        assert_eq!(wrong(&m, pane, 0), [(0..3, Level::Error)]);
     }
 
     #[test]

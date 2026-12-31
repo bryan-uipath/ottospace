@@ -356,7 +356,10 @@ impl Workspace {
         let text = lettered(event);
         let action = match key.key.as_str() {
             "escape" => Action::MarkCancel,
-            "enter" if key.modifiers.shift && matches!(self.model.mark_input, Some(MarkInput::Comment { .. })) => {
+            "enter"
+                if key.modifiers.shift
+                    && matches!(self.model.mark_input, Some(MarkInput::Comment { .. } | MarkInput::Board { .. })) =>
+            {
                 Action::FieldEdit { edit: ottospace_core::edit::Edit::Insert("\n".into()) }
             }
             "enter" if !event.is_held => Action::MarkSubmit,

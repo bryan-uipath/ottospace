@@ -20,6 +20,19 @@
 {"cmd":"key","keys":"escape","as":"user"}
 {"settle":900}
 {"shot":"uses"}
+# What is wrong: a mistake typed in, underlined by itself, then said (`]d`).
+{"cmd":"key","keys":"1 0 G o","as":"user"}
+{"cmd":"key","keys":"c o n s t space l i m i t : space s t r i n g space = space 1 2 ;","as":"user"}
+{"cmd":"key","keys":"escape escape 1 G","as":"user"}
+{"until":"language.problems.0","exists":true}
+{"settle":900}
+{"shot":"wrong"}
+{"cmd":"key","keys":"] d","as":"user"}
+{"until":"language.hover.text","exists":true}
+{"settle":300}
+{"shot":"wrong-said"}
+{"cmd":"key","keys":"escape u","as":"user"}
+{"settle":600}
 {"cmd":"key","keys":"9 G 4 w","as":"user"}
 {"settle":300}
 {"cmd":"key","keys":"g d","as":"user"}
@@ -49,8 +62,9 @@
 {"cmd":"key","keys":"tab","as":"user"}
 {"settle":600}
 {"shot":"import-added"}
-# In a review (`gh`), the code view's diff: of the file as it is now, then on a line that is not in it any more.
+# In a review (`gh`), the code view's diff: of the file as it is now, then on a line that is not in it any more. Its last line is wrong.
 {"cmd":"key","keys":"escape escape u","as":"user"}
+{"write": "code/harbour/src/tides.ts", "text": "import { readTable, type Tide } from \"./table\";\n\n/** The first tide after a time, or none in the table. */\nexport function nextTide(tides: Tide[], after: Date): Tide | undefined {\n  return tides.find((tide) => tide.at > after);\n}\n\nexport async function sailBy(harbour: string, now = new Date()): Promise<string> {\n  const table = await readTable(harbour);\n  const high = nextTide(table, now);\n  if (!high) return \"No tide left today\";\n  const minutes = Math.round((high.at.getTime() - now.getTime()) / 60_000);\n  return `High water in ${minutes} min: ${high.height.toFixed(1)} m`;\n}\n\nexport const deepest: string = 40;\n"}
 {"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2}],"main":"built-in"}
 {"cmd":"repo_add","path":"{ROOT}/code/harbour"}
 {"cmd":"open_repo","path":"{ROOT}/code/harbour"}

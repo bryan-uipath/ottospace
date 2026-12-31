@@ -96,6 +96,16 @@ pub fn sc_window(id: u32) -> Result<SCWindow, String> {
     content.windows().into_iter().find(|w| w.window_id() == id).ok_or_else(|| "window not shareable".into())
 }
 
+/// Whether this app has Screen Recording: asked without the system's prompt.
+pub fn allowed() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+    }
+    // SAFETY: it takes nothing and only reads.
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
 /// One picture of window `id`, scaled to `width`×`height` pixels, as RGBA rows: that window
 /// alone, never the screen. Errs without Screen Recording, or for a window that is not shareable.
 pub fn window_rgba(id: u32, width: usize, height: usize) -> Result<Vec<u8>, String> {

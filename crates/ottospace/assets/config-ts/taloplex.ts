@@ -4,9 +4,9 @@ import { type ChildProcess, execFile } from "node:child_process";
 import { read, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
-import type { AppWindow, Failure, Store, Windows } from "./api";
+import type { AppWindow, Failure, Model, Runner, Runners, Skill, Skills, Store, Windows } from "./api";
 
-export type { AppWindow, Failure };
+export type { AppWindow, Failure, Model, Runner, Skill };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -167,3 +167,7 @@ export const store: Store = {
 };
 
 export const windows: Windows = { list: () => ask("windows.list", () => ({ op: "windows" })) };
+
+export const runners: Runners = { list: () => ask("runners.list", () => ({ op: "runners" })) };
+
+export const skills: Skills = { list: () => ask("skills.list", () => ({ op: "skills" })) };

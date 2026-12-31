@@ -16,6 +16,8 @@ pub struct Log {
     file: Option<File>,
     /// Where the last whole entry ends.
     end: u64,
+    /// Its number.
+    last: u64,
 }
 
 impl Log {
@@ -23,7 +25,7 @@ impl Log {
     /// (a crash mid-write) was never so, and is dropped; any other that does not read is an error, the file left alone.
     pub fn open(dir: &Path, of: &str) -> Result<(Log, Vec<Entry>), String> {
         let path = path(dir, of);
-        let mut log = Log { path, file: None, end: 0 };
+        let mut log = Log { path, file: None, end: 0, last: 0 };
         let mut file = match locked(&log.path, false)? {
             Some(file) => file,
             None => return Ok((log, Vec::new())),
@@ -43,11 +45,16 @@ impl Log {
             file.set_len(whole as u64).and_then(|()| file.sync_all()).map_err(said)?;
         }
         (log.file, log.end) = (Some(file), whole as u64);
+        log.last = entries.last().map_or(0, |entry| entry.n);
         Ok((log, entries))
     }
 
     /// On disk when it returns. Failed (a full disk), nothing of it is left.
     pub fn append(&mut self, entry: &Entry) -> Result<(), String> {
+        // Two made at once have one number: the second would break the log for good.
+        if entry.n != self.last + 1 {
+            return Err("something else was written first: try again".into());
+        }
         let mut line = serde_json::to_vec(entry).map_err(|error| error.to_string())?;
         line.push(b'\n');
         if self.file.is_none() {
@@ -74,6 +81,7 @@ impl Log {
             return Err(said(error));
         }
         self.end += line.len() as u64;
+        self.last = entry.n;
         Ok(())
     }
 }
@@ -122,6 +130,20 @@ mod tests {
         let entry = state.add("todo", title, 5).unwrap();
         log.append(&entry).unwrap();
         state.apply(&entry).unwrap();
+    }
+
+    #[test]
+    fn two_entries_of_one_number_are_not_both_written() {
+        let dir = Scratch::path("factory-log-twice");
+        let (mut log, _) = Log::open(dir.as_ref(), "/f/a.yml").unwrap();
+        let mut state = State::default();
+        let twice = [state.add("todo", "a", 5).unwrap(), state.add("todo", "b", 5).unwrap()];
+        log.append(&twice[0]).unwrap();
+        assert!(log.append(&twice[1]).unwrap_err().contains("try again"));
+        state.apply(&twice[0]).unwrap();
+        add(&mut state, &mut log, "b");
+        drop(log);
+        assert_eq!(State::replay(&Log::open(dir.as_ref(), "/f/a.yml").unwrap().1).unwrap(), state);
     }
 
     #[test]

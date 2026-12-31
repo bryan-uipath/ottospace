@@ -577,7 +577,10 @@ mod tests {
     /// A model with the section open on `NOTE`'s items.
     fn model() -> Model {
         let mut m = Model::default();
-        m.update(Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed: vec![], areas: vec![], ideas: None }
+                .sent_by(Origin::System),
+        );
         m.update(Action::SetTodos { note: Some("/n/todo.md".into()), listed: read(NOTE) }.sent_by(Origin::System));
         m.update(Action::ToggleSection { section: crate::Section::Projects });
         m
@@ -624,7 +627,10 @@ mod tests {
         let set = |text: &str| {
             Action::SetTodos { note: Some("/n/todo.md".into()), listed: read(text) }.sent_by(Origin::System)
         };
-        m.update(Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed: vec![], areas: vec![], ideas: None }
+                .sent_by(Origin::System),
+        );
         m.update(set("- [x] a\n- [ ] a\n- [ ] b\n"));
         m.update(Action::ToggleSection { section: crate::Section::Projects });
         m.update(Action::TodoTick { line: 1 });

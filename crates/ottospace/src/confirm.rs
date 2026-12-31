@@ -2,9 +2,11 @@
 //! the other questions the dialog asks (dismiss, unlist, close, delete a worktree).
 
 use gpui::{Context, Keystroke, SharedString, Window, div, prelude::*, px};
+use ottospace_core::factories::Station;
 use ottospace_core::keys::Mods;
 use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::{Confirm, Look, Owner, Running, quit};
+use ottospace_core::routine_board::Stage;
 use ottospace_core::{Action, Effect, Kind, Origin, theme};
 
 use crate::look::rgb;
@@ -186,6 +188,17 @@ impl Workspace {
             let file = routine.map(|r| crate::routines::short(&r.file, &crate::config::user_home()));
             let body = file.map(|file| muted().font_family(crate::terminal::font_family()).child(file));
             (format!("Delete {label}?"), "Its file moves to the Trash: put it back from there to restore it.", body)
+        } else if let Some((name, notes)) = &confirm.board {
+            // "Delete all 3 notes?": the routine they are for, and how many of them no run handled.
+            let board = self.model.routines.board_of(name);
+            let left = board.iter().filter(|note| notes.contains(&note.id));
+            let (all, open) =
+                left.fold((0, 0), |(all, open), note| (all + 1, open + usize::from(note.stage != Stage::Handled)));
+            let routine = self.model.routines.listed.iter().find(|r| r.name == *name);
+            let label = routine.map_or(name.as_str(), |r| r.label());
+            let title = if all == 1 { "Delete this note?".into() } else { format!("Delete all {all} notes?") };
+            let body = muted().child(format!("{label} · {open} not handled yet"));
+            (title, "Gone for good: no run is given those not handled yet.", Some(body))
         } else if let Some(path) = &confirm.note {
             // "Delete <name>?": its place in the notes, and the open tasks that keep its name.
             let name = path.rsplit('/').next().unwrap_or(path);
@@ -219,6 +232,27 @@ impl Workspace {
                 .child("This version only: once the file changes, it is off until you turn it on again.");
             let says = "It runs as you, with your files and network, and can read your windows' titles.";
             (confirm.title(), says, Some(body))
+        } else if let Some((file, _)) = &confirm.factory {
+            // "Turn on <factory>?": which of its agents ask nothing, and what changed since it was on.
+            let factory = self.model.factories.listed.iter().find(|factory| factory.file == *file);
+            let unasked = |station: &&Station| station.agent().is_some_and(|agent| agent.unasked);
+            let unasked = factory.into_iter().flat_map(|factory| factory.stations.iter().filter(unasked));
+            let unasked: Vec<&str> = unasked.map(|station| station.id.as_str()).collect();
+            let changed = factory.and_then(|factory| self.model.factory_changed(factory));
+            let warn = |said: String| div().text_color(rgb(theme::WARNING)).child(said);
+            let body = muted()
+                .child(
+                    div()
+                        .font_family(crate::terminal::font_family())
+                        .child(crate::routines::short(file, &crate::config::user_home())),
+                )
+                .children(changed.map(|what| warn(format!("Changed since you turned it on: {what}"))))
+                .children(
+                    (!unasked.is_empty()).then(|| warn(format!("Without permission prompts: {}", unasked.join(", ")))),
+                );
+            let name = factory.map_or("this factory", |factory| &factory.name);
+            let says = "You send its agents each packet from a queue. If its file or an agent changes, it is off until you turn it on again.";
+            (format!("Turn on {name}?"), says, Some(body))
         } else if !confirm.review.is_empty() {
             // "Submit review to PR #7?": each comment's place and first line, those of several pull requests
             // under each one's number.

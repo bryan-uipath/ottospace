@@ -178,7 +178,7 @@ mod tests {
     fn a_new_projects_name_takes_the_keys_from_the_conversation() {
         use crate::projects::{Add, Project};
         let mut m = super::super::chat::tests::two_live();
-        let set = Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: None };
+        let set = Action::SetProjects { unread: false, on: true, listed: vec![], areas: vec![], ideas: None };
         m.update(set.sent_by(Origin::System));
         m.update(Action::TalkKeys { on: true });
         m.update(Action::ProjectAdd { add: Add::Project });

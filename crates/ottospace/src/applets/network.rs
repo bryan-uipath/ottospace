@@ -234,7 +234,7 @@ fn by_gh(asked: Asked, stop: &AtomicBool) -> Result<Answer, Refused> {
     let gh = crate::prs::found().ok_or(Refused::Unavailable)?;
     let mut command = crate::prs::command(&gh);
     // Its debug log has requests in it; another host or repository the shell names is not for this one.
-    for name in ["GH_DEBUG", "DEBUG", "GH_HOST", "GH_REPO", "GH_FORCE_TTY", "GH_PAGER", "PAGER"] {
+    for name in ["GH_DEBUG", "DEBUG", "GH_HOST", "GH_REPO", "GH_FORCE_TTY", "CLICOLOR_FORCE", "GH_PAGER", "PAGER"] {
         command.env_remove(name);
     }
     command.current_dir("/").args(&asked.args);

@@ -4,7 +4,7 @@ A factory is a file that connects routines, agents, queues and gates: a routine 
 is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
 Built (`factories` flag): files are read, checked, listed and drawn as a city; the user adds work to its queues, kept in
-its log. **Nothing runs.** Next: arming and runs, each a pull request of its own.
+its log, and one packet at a time sent by the user to an agent ("Runs"). Next: replaying the log, then reviews.
 
 ## Files
 
@@ -124,13 +124,31 @@ clicked opens its card, and the file's text at its lines at the right.
 draws it. Two sources:
 
 - **Now** (`Work::now`): a routine that runs lights its station, and a queue holds the packets its log says wait there.
-  Nothing else runs yet, so nothing else is drawn.
+  A packet sent to an agent is at its station until it ends.
 - **Demo** (`Demo`): made-up work through the file's own stations, belts and `runs_at_once`, the same each time, on the
   shared clock (`Anim::FactoryDemo`). Labelled as made up. It ends when its file
   changes.
 
 A pile is a floor for each item, so the tallest station is the bottleneck. Amber only where the user is waited for (a queue or
 gate with `release: ask`): a tall slate tower is a slow station, a tall amber one is the user's to answer.
+
+## Runs
+
+- **On is a print.** Turning a factory on asks first, then writes its file's hash, and each agent station's runner, model,
+  effort and instructions' hash as they would start, in the log (`Starts`, as a later start's). A model no file names is the
+  settings'. Any of them changed: nothing starts until the user turns it on again, a packet whose worktree git still makes too. Off: no more starts, what runs goes on.
+  A repository's own factory is never on.
+- **The user sends each packet**, from its queue's card, to the agent after it. Within `runs_at_once` (none said: one) and
+  `runs_per_day` (the last 24 hours). Not yet: `release: auto`, a reviewer, another's worktree, another machine;
+  `attempts` and `rounds` limit only what will go by itself.
+- **A try is a task** (`Task::packet`) in a worktree of its own, never shown by itself. It runs without permission prompts only if its
+  station is `unasked`, the factory on and unchanged, the task as it was filed, and its worktree there.
+- **Its agent says how it went**: `factory_result`, tied to its task by its pass. `done` needs each field of `output:`
+  (its names, not yet its types) and moves it to the next station; else it is back in its queue, with why. What is
+  wrong with an answer goes back to the agent. Its words are never proof.
+- A turn that ends with no answer waits for the user, as a task that asks does. At work longer than `timeout`, it is
+  stopped; the time it waits for the user does not count, and their answer starts it again.
+- After a restart a try that was under way waits for the user: nothing goes on by itself.
 
 ## Log
 
@@ -143,8 +161,9 @@ A factory's work is its log and nothing else: `<home>/factory-runs/<file's name>
   does not read, or an entry of a kind this version does not know, stops the log: its card says why, and the file is
   left as it is. It is never started over.
 - **One writer.** The file is locked while the app runs: a second Taloplex on the same home shows no work and says why.
-- **Private.** 0600 in a 0700 folder outside every repository. A packet's title is never in the socket's state.
-- **The user's alone**, for now: an agent or a client adds, moves or drops nothing.
-- A packet whose station went from the file shows in the first queue: none is out of sight.
+- **Private.** 0600 in a 0700 folder outside every repository. A waiting packet's title is never in the socket's
+  state; one sent is a task, its title and its factory's file in the state as any task's.
+- **The user's alone**, but that an agent ends the try it was sent (`factory_result`).
+- A packet whose station went from the file shows in the first queue, one an agent works on too, with Stop: none is out of sight.
 
-Not yet: how old or large a log may grow. It holds only what the user types until something runs.
+Not yet: how old or large a log may grow. It holds what the user types, what each agent was told and what it said.

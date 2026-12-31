@@ -152,7 +152,12 @@ mod tests {
         assert_eq!(m.compose_pickers()[..3], [NAME, '>', '@']);
         assert_eq!(shown(&m)[..2], ["name", "Global"]);
         let rows: Vec<_> = m.picker_rows('>').into_iter().map(|row| row.name).collect();
-        assert_eq!(rows, ["Global", "app"], "as a new app's");
+        assert_eq!(rows, ["app", "Global"], "as a new app's, and the sections'");
+        m.update(Action::ComposePicker { mark: Some('>') });
+        let at = m.picker_menu().and_then(|menu| menu.selected);
+        assert_eq!(at, Some(1), "on Global, the one ↵ uses now");
+        m.update(Action::ComposePicker { mark: Some('>') });
+        assert_eq!(m.compose_where(), None, "⌥⌘N has nothing to switch");
 
         name(&mut m, "CI");
         assert_eq!(m.compose_note(), Some("a routine is named ci already: pick another name"));

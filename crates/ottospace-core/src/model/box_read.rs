@@ -485,6 +485,9 @@ impl<'a> BoxRead<'a> {
     }
 
     pub fn compose_tip(&self) -> Option<String> {
+        if matches!(self.mark_input, Some(MarkInput::Name { .. })) {
+            return Some("↵ takes the name · Esc cancels".into());
+        }
         let status = self.compose_status()?;
         let asks = self.capture.as_ref().is_some_and(|draft| draft.asked);
         if asks || self.picker_menu().is_some() || self.dropdown().is_some() {

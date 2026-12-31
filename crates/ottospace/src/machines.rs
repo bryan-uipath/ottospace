@@ -965,7 +965,7 @@ impl Workspace {
         };
         if tasks.is_empty() {
             let row = may.then(|| {
-                self.empty_row(control, "New task", None)
+                self.empty_row(control, "New task", None, false)
                     .on_click(cx.listener(move |this, _, window, cx| new(this, window, cx)))
                     .into_any_element()
             });

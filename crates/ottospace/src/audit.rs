@@ -1,0 +1,300 @@
+//! The audit on disk (`ottospace_core::audit`): `<home>/audit/<task>-<its start>/`, private: `steps.jsonl`, a step a
+//! line, and each picture once, named by its hash. Kept 7 days, or until the user clears the task.
+
+use std::collections::BTreeSet;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use gpui::Context;
+use ottospace_core::agent_mode::{self, AppUse};
+use ottospace_core::audit::{Control, Step, kept};
+use ottospace_core::tasks::TaskId;
+use sha2::Digest;
+
+use crate::{Workspace, now_ms};
+
+const STEPS: &str = "steps.jsonl";
+/// What a served step says until its picture is there: also if the app quits first.
+const NOT_YET: &str = "not taken: Taloplex quit first, or macOS gave none";
+/// One writer at a time: a sweep writes a task's steps again.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// A picture made, or why there is none.
+pub(crate) type Shot = Result<Vec<u8>, String>;
+
+/// Adds `step` to the audit in `dir` (a task's), its pictures (`before` an act; `picture` after it, or a read's)
+/// kept unless one that shows the same is there. The step as written, also if a picture could not be kept.
+fn add(dir: &Path, mut step: Step, before: Option<Shot>, picture: Option<Shot>) -> std::io::Result<Step> {
+    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let keep = |made: Shot| {
+        let png = made?;
+        let hash: String = sha2::Sha256::digest(&png).iter().map(|b| format!("{b:02x}")).collect();
+        let name = format!("{hash}.png");
+        if !dir.join(&name).exists() {
+            crate::config::write_private(dir, &name, &png).map_err(|why| format!("not kept: {why}"))?;
+        }
+        Ok::<_, String>(name)
+    };
+    let told = |kept: Result<String, String>| (kept.as_ref().ok().cloned(), kept.err());
+    if let Some(made) = before {
+        (step.before, step.no_before) = told(keep(made));
+    }
+    if let Some(made) = picture {
+        (step.picture, step.no_picture) = told(keep(made));
+    }
+    let mut file = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(dir.join(STEPS))?;
+    // A line of its own, also after one a full disk cut short.
+    file.write_all(format!("\n{}\n", serde_json::to_string(&step)?).as_bytes())?;
+    Ok(step)
+}
+
+/// How long an act's window has to show what came of it before its picture after.
+const SETTLES: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// Carries out `act` on a window between two pictures of it (`shot`). Its step is written before it is done, so
+/// a quit in between loses none. How it went, at once, and what is left to run: the second picture, `taken` asked
+/// around it: why there is none (the user is in there).
+pub(crate) fn around(
+    audit: Option<(PathBuf, Step)>,
+    shot: impl Fn() -> Shot,
+    act: impl FnOnce() -> Result<(), &'static str>,
+    taken: impl Fn() -> Option<String>,
+) -> (Result<(), &'static str>, impl FnOnce()) {
+    let tell = |why: std::io::Error| eprintln!("audit: a step was not kept: {why}");
+    let audit = audit.map(|(dir, step)| {
+        let step = add(&dir, step.clone(), Some(shot()), None).map_err(tell).unwrap_or(step);
+        (dir, step)
+    });
+    let done = act();
+    let rest = move || {
+        let Some((dir, step)) = audit else { return };
+        std::thread::sleep(SETTLES);
+        let after = taken().map_or_else(&shot, Err);
+        let after = taken().map_or(after, Err);
+        let step = Step { refused: done.err().map(str::to_string), ..step };
+        let _ = add(&dir, step, None, Some(after)).map_err(tell);
+    };
+    (done, rest)
+}
+
+/// Lets go what is over in `root`: the audits named in `over` whole, and each other's old steps and the
+/// pictures no step names.
+fn sweep(root: &Path, over: &BTreeSet<String>, now: u64) {
+    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        // Only an audit's own folder, never through a link.
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let dir = entry.path();
+        if entry.file_name().to_str().is_some_and(|name| over.contains(name)) {
+            let _ = std::fs::remove_dir_all(&dir);
+            continue;
+        }
+        let text = match std::fs::read_to_string(dir.join(STEPS)) {
+            Ok(text) => text,
+            // A picture whose step was never written.
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => String::new(),
+            // Not read: left as it is, never taken for empty.
+            Err(_) => continue,
+        };
+        let lines: Vec<Step> = text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+        let left = kept(lines.clone(), now);
+        if left.is_empty() {
+            let _ = std::fs::remove_dir_all(&dir);
+            continue;
+        }
+        if left != lines {
+            let text: String = left.iter().filter_map(|s| Some(serde_json::to_string(s).ok()? + "\n")).collect();
+            if crate::config::write_private(&dir, STEPS, text.as_bytes()).is_err() {
+                continue;
+            }
+        }
+        let named: BTreeSet<&str> =
+            left.iter().flat_map(|s| [&s.before, &s.picture]).flatten().map(String::as_str).collect();
+        for file in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = file.file_name();
+            if name.to_str().is_some_and(|name| name != STEPS && !named.contains(name)) {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+    }
+}
+
+impl Workspace {
+    /// `task`'s use of a window of `app` as it ended at `at`, for the user to go over: written off this thread. A
+    /// served one is told again, at the same `at`, once its `picture` is made.
+    pub(crate) fn audit(
+        &self,
+        task: TaskId,
+        (window, what, at): (u32, AppUse, u64),
+        app: Option<String>,
+        refused: Option<String>,
+        picture: Option<Shot>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((dir, step)) = self.audit_step(task, (window, what, at), app) else { return };
+        let no_picture = step.no_picture.filter(|_| refused.is_none());
+        let step = Step { refused, no_picture, ..step };
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(why) = add(&dir, step, None, picture) {
+                    eprintln!("audit: a step was not kept: {why}");
+                }
+            })
+            .detach();
+    }
+
+    /// `task`'s use of a window of `app` at `at` as a step not pictured yet, and its audit's folder. None: a
+    /// test run that keeps none.
+    fn audit_step(
+        &self,
+        task: TaskId,
+        (window, what, at): (u32, AppUse, u64),
+        app: Option<String>,
+    ) -> Option<(PathBuf, Step)> {
+        let dir = crate::config::audit_dir()?.join(self.model.audit_name(task));
+        let app = app.filter(|app| !app.is_empty()).unwrap_or_else(|| agent_mode::NO_NAME.into());
+        let what = serde_json::to_value(what).ok().and_then(|v| Some(v.as_str()?.to_string())).unwrap_or_default();
+        Some((dir, Step { at, window, app, what, no_picture: Some(NOT_YET.into()), ..Step::default() }))
+    }
+
+    /// The step of `task`'s act on `target`, a control of window `id`, about to be done (`around`).
+    pub(crate) fn audit_act(
+        &mut self,
+        task: TaskId,
+        (id, what): (u32, AppUse),
+        target: &agent_mode::AppTarget,
+        typed: Option<String>,
+    ) -> Option<(PathBuf, Step)> {
+        let at = self.looks.window_at();
+        let listed = self.model.desktop().windows().iter().find(|w| w.id == id);
+        let of = listed.map_or([0.; 2], |w| [w.frame.w, w.frame.h]);
+        let (dir, step) = self.audit_step(task, (id, what, at), listed.map(|w| w.name.clone()))?;
+        let control = Control { role: target.role.clone(), name: target.name.clone(), at: target.at, of };
+        Some((dir, Step { control: Some(control), typed, ..step }))
+    }
+
+    /// Once a minute: what is over goes. A task's audit once two of these in a row found it cleared: until then
+    /// an Undo has it back whole.
+    pub(crate) fn sweep_audits(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = crate::config::audit_dir() else { return };
+        let over = self.model.audits_over();
+        let goes = over.intersection(&self.audits_over).cloned().collect();
+        self.audits_over = over;
+        cx.background_executor().spawn(async move { sweep(&root, &goes, now_ms()) }).detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ottospace_core::audit::KEEP_MS;
+
+    #[test]
+    fn a_picture_is_kept_once_and_goes_with_its_last_step_or_its_task() {
+        let root = crate::scratch::Scratch::path(&format!("ottospace-audit-{}", std::process::id()));
+        let step = |at| Step {
+            at,
+            window: 1,
+            app: "Notes".into(),
+            what: "read".into(),
+            no_picture: Some(NOT_YET.into()),
+            ..Step::default()
+        };
+        let files = |task: &str| {
+            let dir = std::fs::read_dir(root.join(task)).into_iter().flatten().flatten();
+            dir.filter(|f| f.path().extension().is_some_and(|e| e == "png")).count()
+        };
+        let one = root.join("1-70");
+        add(&one, step(0), None, Some(Ok(b"old".to_vec()))).unwrap();
+        // Written at once, its picture after: one step.
+        add(&one, step(5), None, None).unwrap();
+        add(&one, step(5), None, Some(Ok(b"new".to_vec()))).unwrap();
+        add(&one, step(6), None, Some(Ok(b"new".to_vec()))).unwrap();
+        // Cut short by a full disk: the next is whole.
+        std::fs::OpenOptions::new().append(true).open(one.join(STEPS)).unwrap().write_all(b"{\"at\":6,").unwrap();
+        add(&one, step(7), None, Some(Err("no Screen Recording".into()))).unwrap();
+        add(&root.join("2-70"), step(6), None, Some(Ok(b"new".to_vec()))).unwrap();
+        assert_eq!((files("1-70"), files("2-70")), (2, 1), "the same picture once");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&one), mode(&one.join(STEPS))), (0o700, 0o600));
+        // The first step is 7 days old: its picture goes with it. Task 2 is cleared: all of it; not another 2.
+        add(&root.join("2-90"), step(6), None, None).unwrap();
+        sweep(&root, &BTreeSet::from(["2-70".to_string()]), KEEP_MS + 1);
+        assert_eq!(files("1-70"), 1);
+        assert!(!root.join("2-70").exists() && root.join("2-90").exists());
+        let left = std::fs::read_to_string(one.join(STEPS)).unwrap();
+        let left: Vec<Step> = left.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(
+            left.iter().map(|s| (s.at, s.picture.is_some())).collect::<Vec<_>>(),
+            [(5, true), (6, true), (7, false)]
+        );
+        assert_eq!(left[2].no_picture.as_deref(), Some("no Screen Recording"));
+        // A picture with no step at all goes too.
+        std::fs::remove_file(one.join(STEPS)).unwrap();
+        sweep(&root, &BTreeSet::new(), 10);
+        assert!(!one.exists());
+        sweep(&root, &BTreeSet::new(), KEEP_MS * 2);
+        assert!(!root.join("2-90").exists(), "nothing left: no folder");
+    }
+
+    /// Its picture cannot be kept: the step says so.
+    #[test]
+    fn a_step_is_kept_without_its_picture() {
+        let root = crate::scratch::Scratch::path(&format!("ottospace-audit-full-{}", std::process::id()));
+        let dir = root.join("1-70");
+        // A folder where its draft goes: the write fails.
+        let hash: String = sha2::Sha256::digest(b"x").iter().map(|b| format!("{b:02x}")).collect();
+        std::fs::create_dir_all(dir.join(format!(".{hash}.png.{}.tmp", std::process::id()))).unwrap();
+        let step = Step { at: 1, window: 1, app: "Notes".into(), what: "read".into(), ..Step::default() };
+        add(&dir, step, None, Some(Ok(b"x".to_vec()))).unwrap();
+        let text = std::fs::read_to_string(dir.join(STEPS)).unwrap();
+        assert!(text.contains("not kept"), "{text}");
+    }
+
+    /// Written before it is done, then as it ended: pictured before and after, never once the user took the window.
+    #[test]
+    fn an_act_is_between_two_pictures() {
+        fn run<R: FnOnce()>((done, rest): (Result<(), &'static str>, R)) -> Result<(), &'static str> {
+            rest();
+            done
+        }
+        let root = crate::scratch::Scratch::path(&format!("ottospace-audit-act-{}", std::process::id()));
+        let dir = root.join("1-70");
+        let last = || {
+            let text = std::fs::read_to_string(dir.join(STEPS)).unwrap();
+            let lines = text.lines().filter_map(|line| serde_json::from_str::<Step>(line).ok());
+            kept(lines.collect(), 9).pop().unwrap()
+        };
+        let act = |at| Some((dir.clone(), Step { at, what: "press".into(), ..Step::default() }));
+        let shows = std::cell::Cell::new(b"off");
+        let shot = || Ok(shows.get().to_vec());
+        let press = || {
+            let step = last();
+            assert!(step.before.is_some() && step.picture.is_none(), "written first");
+            shows.set(b"on.");
+            Ok(())
+        };
+        assert_eq!(run(around(act(1), shot, press, || None)), Ok(()));
+        let step = last();
+        assert!(step.before.is_some() && step.picture.is_some() && step.before != step.picture, "{step:?}");
+        assert_eq!(run(around(act(2), shot, || Err("it moved"), || Some("the user took it".into()))), Err("it moved"));
+        let step = last();
+        assert_eq!((step.refused.as_deref(), step.before.is_some(), step.picture), (Some("it moved"), true, None));
+        assert!(step.no_picture.is_some_and(|why| why.contains("the user took")));
+        // Taken while it was pictured: that picture goes.
+        let asked = std::cell::Cell::new(0);
+        let taken = || (asked.replace(asked.get() + 1) > 0).then(|| "the user took it".to_string());
+        assert_eq!(run(around(act(3), shot, || Ok(()), taken)), Ok(()));
+        assert_eq!((last().picture, asked.get()), (None, 2));
+        // Both pictures of a step stay with it.
+        sweep(&root, &BTreeSet::new(), 9);
+        let pictures = std::fs::read_dir(&dir).unwrap().flatten();
+        assert_eq!(pictures.filter(|f| f.path().extension().is_some_and(|e| e == "png")).count(), 2);
+    }
+}

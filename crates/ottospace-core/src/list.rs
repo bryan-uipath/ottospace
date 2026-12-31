@@ -12,6 +12,8 @@ pub enum ListGroup {
     /// The agents Taloplex has, or the user's own.
     BuiltIn,
     Saved,
+    /// The changed files of an area (Changes).
+    Changes(crate::changes::Area),
 }
 
 /// What a row of the secondary bar stands for.
@@ -73,6 +75,8 @@ pub enum ListRow {
     Past(String, String),
     /// A group's heading in Agents, Apps or Factories: ↵ folds it.
     Group(ListGroup),
+    /// A row of a section with nothing in it, by its place: ↵ adds, as a click does (the shell's `empty_act`).
+    Empty(usize),
 }
 
 /// What a key does in list mode.

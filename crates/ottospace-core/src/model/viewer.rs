@@ -121,7 +121,8 @@ impl Model {
             };
             [Some(name.to_string()), own].iter().flatten().any(|name| self.routine_last(name).is_some_and(running))
         };
-        crate::factory_work::Work::now(factory, self.factory_log(factory), runs)
+        let at_work = |packet| self.packet_at_work(factory, packet);
+        crate::factory_work::Work::now(factory, self.factory_log(factory), runs, at_work)
     }
 
     /// The repositories of the factories whose cities are drawn: their own cities stand in them.
@@ -243,7 +244,7 @@ impl Model {
                 || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
                 || (view.is_page() && key == "a" && view.pending.after_g())
                 || (view.is_page() && (matches!(key, "]" | "[") || (matches!(key, "f" | "s" | "k") && view.bracket.is_some())))
-                || (view.diff && matches!(key, "c" | "n") && view.bracket.is_some())
+                || (view.diff && matches!(key, "c" | "n" | "d") && view.bracket.is_some())
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
                 || (view.selectable() && (key == "z" || (view.fold && matches!(key, "a" | "M" | "R"))))
@@ -595,8 +596,13 @@ impl Model {
 
     /// Viewer `id` shows a routine's board: the file under it takes no key.
     fn boards(&self, id: PaneId) -> bool {
-        let tabs = self.viewers.get(&id).and_then(|view| view.routine.as_ref());
-        tabs.is_some_and(|tabs| tabs.tab == RoutineTab::Board)
+        self.board_in(id).is_some()
+    }
+
+    /// The routine whose board viewer `id` shows.
+    pub(crate) fn board_in(&self, id: PaneId) -> Option<&str> {
+        let tabs = self.viewers.get(&id)?.routine.as_ref()?;
+        (tabs.tab == RoutineTab::Board).then_some(&tabs.name)
     }
 
     /// The routine `name`'s board is on show, in the tab on show.
@@ -856,6 +862,9 @@ impl Model {
                     return;
                 }
                 (Some(forward), "c") if view.diff => return self.change_step(id, forward, effects),
+                (Some(_), "d") if view.diff && self.by_user && self.features.on(crate::features::Feature::Language) => {
+                    return self.problem_go(1, effects);
+                }
                 // The next or previous file of the review list that opened it, or of the rail's, from the one on show.
                 (Some(forward), "f") if view.is_page() => {
                     if id == super::rail_review::RAIL {

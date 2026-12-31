@@ -150,7 +150,7 @@ fn read_in(dir: &Path, repo: Option<&str>, known: &Known) -> Vec<Factory> {
     files.truncate(MAX_FACTORIES);
     let factory = |path: PathBuf| {
         let mut factory = match plain(&path) {
-            Ok(text) => parse(&text, repo, known),
+            Ok(text) => Factory { hash: crate::hash(&text), ..parse(&text, repo, known) },
             Err(why) => Factory { problems: vec![why], ..Factory::default() },
         };
         factory.file = path.to_string_lossy().into_owned();

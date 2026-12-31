@@ -535,10 +535,15 @@ impl Model {
         self.works_at(id, path);
         let subject = super::Subject::Task(id);
         // Nor one the user marked done or put away while git made it.
-        let busy = self.talk_live(&subject) || self.starting.iter().any(|(of, _)| *of == subject) || self.put_away(id);
+        let busy = self.talk_live(&subject) || self.starting.iter().any(|(of, _)| *of == subject)
+            || self.put_away(id)
+            // Its packet was stopped meanwhile.
+            || self.packet_over(id);
         if busy {
             // Its time's start is over with it: the next is the person's.
             self.later.fired.retain(|fired| fired.task != id);
+        } else if let Err(why) = self.packet_stands(id) {
+            self.packet_unmade(id, &why, effects);
         } else if self.later_holds(id, effects)
             && let Some(start) = self.agent_start(&subject)
         {

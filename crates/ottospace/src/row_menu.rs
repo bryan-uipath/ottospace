@@ -3,7 +3,9 @@
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
+use ottospace_core::agent_mode::{ACT_APP, Level};
 use ottospace_core::city_layers::{Pick, REST, Rest};
+use ottospace_core::features::Feature;
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
 use ottospace_core::model::city::At;
@@ -91,6 +93,14 @@ impl Workspace {
     fn menu_control(&self, row: &MenuOf) -> Option<String> {
         // A machine's likewise by its place: its name is the user's data.
         match row {
+            // Folded, its button is not drawn: the heading.
+            MenuOf::ChangesBase
+                if self
+                    .model
+                    .is_folded(&ottospace_core::list::ListGroup::Changes(ottospace_core::changes::Area::Branch)) =>
+            {
+                return Some("change-group:branch".into());
+            }
             MenuOf::Machine(id) => {
                 let at = self.model.workers.iter().position(|w| w.id == *id)?;
                 return Some(format!("machine-more:{at}"));
@@ -377,14 +387,16 @@ impl Workspace {
         let labels: Vec<String> =
             items.iter().map(|item| self.model.menu_label(*item).replace(char::is_control, " ")).collect();
         let longest = labels.iter().map(|text| status_bar::width_at(window, text, rems(0.875))).fold(0., f32::max);
-        // An agent's levels: what each means, under it.
+        // An agent's levels: what each means, under it. An app's: what See and act lets a task do there.
+        let acts = self.model.features.on(Feature::DesktopAct);
         let says = |item: Item| match (&menu.row, item) {
+            (MenuOf::DesktopApp(_), Item::Grant(Level::Act)) if acts => Some(ACT_APP),
             (MenuOf::Access(_, runner), Item::Level(to)) => Some(to.says(*runner)),
             _ => None,
         };
         let under = items.iter().filter_map(|item| says(*item));
         let longest = under.map(|text| status_bar::width_at(window, text, rems(0.75))).fold(longest, f32::max);
-        let tall = if matches!(menu.row, MenuOf::Access(..)) { ITEM + SAYS } else { ITEM };
+        let tall = |item: Item| if says(item).is_some() { ITEM + SAYS } else { ITEM };
         // ‹'s list: a dot and its gap before each name.
         let longest = longest + if menu.row == MenuOf::Back { 16. } else { 0. };
         let room = f32::from(view.width) - 8.;
@@ -404,7 +416,7 @@ impl Workspace {
         let (width, cut) = (WIDTH.max(longest + PAD).min(room), longest + PAD > room);
         let left = dots.x.min(f32::from(view.width) - width - 4.).max(4.);
         // Taller than the window: as tall as it, its items scrolling (a long list of agents).
-        let full = items.len() as f32 * tall + 10.;
+        let full = items.iter().map(|item| tall(*item)).sum::<f32>() + 10.;
         let height = full.min(f32::from(view.height) - 8.);
         let under = dots.y + dots.h + 2.;
         let top = if under + height > f32::from(view.height) - FOOT { (dots.y - height - 2.).max(4.) } else { under };
@@ -459,7 +471,7 @@ impl Workspace {
             div()
                 .id(("row-menu", index))
                 .relative()
-                .min_h(px(tall))
+                .min_h(px(tall(items[index])))
                 .px_2()
                 .flex()
                 .flex_col()

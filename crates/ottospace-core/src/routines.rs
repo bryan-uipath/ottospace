@@ -567,7 +567,7 @@ impl Routines {
         let mut entries: Vec<Entry> = self.broken.iter().map(Entry::Broken).collect();
         entries.extend(self.listed.iter().map(Entry::Routine));
         entries.sort_by_key(|entry| {
-            let group = entry.repo().map(|repo| (crate::repos::name_of(repo).to_lowercase(), repo.to_string()));
+            let group = entry.repo().map(crate::repos::by_name);
             match entry {
                 Entry::Broken(b) => (group.is_none(), group, (0, 0), None, b.file.clone()),
                 Entry::Routine(r) => (group.is_none(), group, rank(r), r.next_fire, r.name.to_lowercase()),

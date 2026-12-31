@@ -812,6 +812,11 @@ impl Workspace {
             ("routine-note", _) => name.split_once(':').and_then(|(note, act)| {
                 Some(Action::RoutineNoteAnswer { note: note.parse().ok()?, keep: act == "leave" })
             }),
+            // The field at the top of a routine's board, and what clears it: `board-clear:4:all`, `:handled`.
+            ("board-write", _) => number.map(|pane| Action::RoutineNoteWrite { pane }),
+            ("board-clear", _) => name.split_once(':').and_then(|(pane, what)| {
+                Some(Action::RoutineNotesClear { pane: pane.parse().ok()?, all: what == "all" })
+            }),
             // A routine's run's row, by its task: it opens.
             ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // Its ⋯, by its task: its menu, the keys on Discuss.
@@ -886,8 +891,7 @@ impl Workspace {
             // `project:` with no name is the group of no project.
             ("project" | "project-done", _) => {
                 let project = Some(name.to_string()).filter(|name| !name.is_empty());
-                self.click_project(project, kind == "project-done", window, cx);
-                None
+                Some(Action::ToggleProject { project, done: kind == "project-done" })
             }
             ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
             // A Routines group's heading, by its repository (none: global).
@@ -902,6 +906,10 @@ impl Workspace {
             ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
             ("agent-group", "built-in") => Some(Action::GroupFold { group: ListGroup::BuiltIn }),
             ("agent-group", _) => Some(Action::GroupFold { group: ListGroup::Saved }),
+            ("change-group", _) => {
+                let area = serde_json::from_value(serde_json::json!(name)).ok();
+                area.map(|area| Action::GroupFold { group: ListGroup::Changes(area) })
+            }
             // By its repository (none: global).
             ("applet-group" | "factory-group", _) => {
                 let repo = Some(name.to_string()).filter(|name| !name.is_empty());
@@ -910,10 +918,8 @@ impl Workspace {
             }
             ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
-                if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
-                    self.click_heading(heading, window, cx);
-                }
-                None
+                let heading = serde_json::from_value(serde_json::json!(name)).ok();
+                heading.map(|heading| Action::ToggleGroup { heading })
             }
             ("task-snooze" | "task-hold" | "task-dismiss" | "task-clear", _) => {
                 if let Some(id) = number {
