@@ -113,7 +113,10 @@ impl Model {
     /// The listed repository whose limit holds `task`: its new worktree's, else the one it works in.
     pub(super) fn room_repo<'a>(&'a self, task: &'a Task) -> Option<&'a str> {
         let fresh = || task.new_worktree().map(|fresh| fresh.repo.as_str());
-        let repo = || fresh().or_else(|| self.task_repo(task).map(|repo| repo.path.as_str()));
+        let works = || self.task_repo(task).map(|repo| repo.path.as_str());
+        // A `#project`'s task in no folder of its own works in the project's notes, which may be in one.
+        let notes = || self.notes_dir(task.id).and_then(|dir| self.repo_holding(&dir));
+        let repo = || fresh().or_else(works).or_else(notes);
         task.machine.is_none().then(repo).flatten()
     }
 
@@ -224,7 +227,7 @@ impl Model {
 
     /// `subject`'s queue waits in line from here on.
     pub(super) fn in_line(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
-        let full = subject.task().map(|id| self.full_said(id)).unwrap_or_default();
+        let full = subject.task().map(|id| self.held_said(id)).unwrap_or_default();
         let Some(chat) = self.chat_mut(subject) else { return };
         (chat.lined, chat.held) = (true, false);
         effects.push(Effect::Notice { text: format!("Later · sends when there's room · {full}") });
@@ -288,25 +291,22 @@ impl Model {
     /// Every line, this Mac's first, then its repositories' own.
     pub(super) fn room_lines(&self) -> Vec<Line> {
         let machines = self.workers.iter().map(|w| Some(w.id));
-        std::iter::once(None).chain(machines).flat_map(|on| self.lines_on(on, None)).collect()
+        std::iter::once(None).chain(machines).flat_map(|on| self.lines_on(on)).collect()
     }
 
     /// `room_line` as its lines: those only their repository's limit holds have one of their own, and are passed by
-    /// others. `one`: a task not filed yet, by its priority and repository, in it as `TaskId::MAX`.
-    fn lines_on(&self, on: Option<WorkerId>, one: Option<(u8, Option<String>)>) -> Vec<Line> {
-        let repo = |id: TaskId| self.tasks.get(id).and_then(|task| self.room_repo(task)).map(String::from);
-        let priority = |id: TaskId| self.tasks.get(id).map_or(0, |task| task.priority);
-        let filed = self.room_line(on).into_iter().map(|id| (priority(id), id, repo(id)));
-        let mut waiting: Vec<_> = filed.chain(one.map(|(priority, repo)| (priority, TaskId::MAX, repo))).collect();
-        waiting.sort_by_key(|(priority, id, _)| (*priority, *id));
+    /// others.
+    fn lines_on(&self, on: Option<WorkerId>) -> Vec<Line> {
+        let waiting = self.room_line(on);
         let mut lines = vec![Line { repo: None, tasks: Vec::new() }];
         if waiting.is_empty() {
             return lines;
         }
         // The machine's own limit apart: it holds all alike.
         let mut places = Places { left: None, ..self.places_on(on) };
-        for (_, id, repo) in waiting {
-            let held = repo.filter(|repo| !places.take(Some(repo)));
+        for id in waiting {
+            let repo = self.tasks.get(id).and_then(|task| self.room_repo(task));
+            let held = repo.filter(|repo| !places.take(Some(repo))).map(String::from);
             match lines.iter_mut().find(|line| line.repo == held) {
                 Some(line) => line.tasks.push(id),
                 None => lines.push(Line { repo: held, tasks: vec![id] }),
@@ -321,14 +321,18 @@ impl Model {
         if !self.no_room_on(on, repo) {
             return None;
         }
-        let lines = self.lines_on(on, Some((priority, repo.map(String::from))));
-        let mut lines = lines.iter();
-        let (line, at) = lines.find_map(|l| Some((l, l.tasks.iter().position(|id| *id == TaskId::MAX)?)))?;
-        let full = match &line.repo {
-            Some(repo) => self.running_in(repo),
-            None => format!("{}{}", self.running_on(on), if on.is_none() { " here" } else { "" }),
-        };
-        Some(format!("{full} · this would be {}", Self::nth_in_line(at + 1)))
+        let held = self.held_in(on, repo, None);
+        let ahead = self.room_line(on).into_iter().filter_map(|id| self.tasks.get(id));
+        let ahead = ahead.filter(|task| task.priority <= priority);
+        let ahead = ahead.filter(|task| held.is_none() || self.room_repo(task) == held).count();
+        let here = if held.is_none() && on.is_none() { " here" } else { "" };
+        Some(format!("{}{here} · this would be {}", self.full_said(on, held), Self::nth_in_line(ahead + 1)))
+    }
+
+    /// `repo`, if its own limit holds one more of it; none: the machine's does.
+    fn held_in<'a>(&self, on: Option<WorkerId>, repo: Option<&'a str>, but: Option<TaskId>) -> Option<&'a str> {
+        let places = self.places_after(on, but);
+        repo.filter(|repo| places.repos.get(*repo) == Some(&0))
     }
 
     /// Whether one more of `repo` (a name or a path) would be too many on this Mac.
@@ -345,14 +349,19 @@ impl Model {
     /// Whether one more, of `repo` (by its path), would be too many on a machine (none: this Mac). Tasks already in
     /// line count: a less urgent one does not pass them. `but`: that one itself, in line already.
     pub(super) fn full_for(&self, on: Option<WorkerId>, repo: Option<&str>, but: Option<TaskId>) -> bool {
+        !self.places_after(on, but).has(repo)
+    }
+
+    /// The places left once each in line, but `but`, has taken its own.
+    fn places_after(&self, on: Option<WorkerId>, but: Option<TaskId>) -> Places {
         let mut places = self.places_on(on);
         if places.left.is_none() && places.repos.is_empty() {
-            return false;
+            return places;
         }
         for task in self.room_line(on).into_iter().filter(|id| Some(*id) != but).filter_map(|id| self.tasks.get(id)) {
             places.take(self.room_repo(task));
         }
-        !places.has(repo)
+        places
     }
 
     /// Whether task `id`, started now, would be that one.
@@ -389,33 +398,29 @@ impl Model {
         let repo = match (&fresh, own) {
             (Some(fresh), _) => Some(fresh.repo.as_str()),
             (None, true) => self.tasks.get(id).and_then(|task| self.room_repo(task)),
-            (None, false) => shared.1.or(shared.0).as_deref().and_then(|dir| self.repo_holding(dir)),
+            (None, false) => match shared.1.or(shared.0) {
+                Some(dir) => self.repo_holding(&dir),
+                None => self.tasks.get(id).and_then(|task| self.room_repo(task)),
+            },
         };
         if !self.over_limit_in(id, repo) {
             return false;
         }
         self.keep_place(id, shares, fresh.as_ref());
         self.later_file(id, Later::room(fresh), effects);
-        let full = self.full_said(id);
+        let full = self.held_said(id);
         effects.push(Effect::Notice { text: format!("Later · starts when there's room · {full}") });
         true
     }
 
-    /// What holds task `id`, in line or about to be: `5 running`, or its repository's limit, `3 running in app`.
-    fn full_said(&self, id: TaskId) -> String {
+    /// What holds task `id`: `5 running`, or its repository's limit, `3 running in app`.
+    fn held_said(&self, id: TaskId) -> String {
         let Some(task) = self.tasks.get(id) else { return String::new() };
-        let repo = self.room_repo(task);
-        let one = (!self.room_line(task.machine).contains(&id)).then(|| (task.priority, repo.map(String::from)));
-        let at = if one.is_some() { TaskId::MAX } else { id };
-        let lines = self.lines_on(task.machine, one);
-        match lines.iter().find(|line| line.tasks.contains(&at)).and_then(|line| line.repo.as_deref()) {
-            Some(repo) => self.running_in(repo),
-            None => self.running_on(task.machine),
-        }
+        self.full_said(task.machine, self.held_in(task.machine, self.room_repo(task), Some(id)))
     }
 
-    /// `3 running in app`.
-    fn running_in(&self, repo: &str) -> String {
+    fn full_said(&self, on: Option<WorkerId>, held: Option<&str>) -> String {
+        let Some(repo) = held else { return self.running_on(on) };
         format!("{} running in {}", self.at_work_in(&self.at_work_here(), repo), crate::repos::name_of(repo))
     }
 
@@ -661,6 +666,34 @@ pub(super) mod tests {
         let effects = tick(&mut m, 1_100);
         assert_eq!(began(&mut m, &effects), [next]);
         assert_eq!(m.room_line(None), [app]);
+    }
+
+    /// A `#project`'s task, in no folder said, works in the notes: a repository with a limit counts and holds it.
+    #[test]
+    fn a_projects_task_counts_in_the_repository_of_its_notes() {
+        let mut m = of_repos(0, 1);
+        let (path, title, front) = ("/r/app/projects/plan".into(), "plan".into(), Default::default());
+        let listed = vec![crate::projects::Project { path, title, note: None, modified: 0, front }];
+        let set = Action::SetProjects { unread: false, on: true, listed, areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+        let (first, started) = enter(&mut m, "one #plan");
+        assert_eq!((started, m.repo_running("/r/app")), (vec![first], Some((1, 1))));
+        m.update(Action::OpenCompose { text: "two #plan".into() }.sent_by(Origin::User));
+        assert_eq!(m.box_read().waits().unwrap().line, "1 running in app · this would be next in line");
+        m.update(Action::CloseCompose.sent_by(Origin::User));
+        let (id, started) = enter(&mut m, "two #plan");
+        assert_eq!((started, m.room_line(None)), (vec![], vec![id]));
+    }
+
+    /// A place left that one in line is about to take: the box still names the repository's limit.
+    #[test]
+    fn the_box_names_the_limit_that_holds_its_task() {
+        let mut m = of_repos(0, 1);
+        let (first, _) = enter(&mut m, "one >app");
+        enter(&mut m, "two >app p5");
+        ends(&mut m, first);
+        m.update(Action::OpenCompose { text: "three >app p1".into() }.sent_by(Origin::User));
+        assert_eq!(m.box_read().waits().unwrap().line, "0 running in app · this would be next in line");
     }
 
     /// The user's ↵ to an idle task of a repository at its limit waits, with no limit on this Mac.
