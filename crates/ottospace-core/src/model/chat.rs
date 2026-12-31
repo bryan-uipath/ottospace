@@ -2021,19 +2021,22 @@ impl Model {
     }
 
     /// True if the conversation's dial shows as its marker in the header: as the user left it,
-    /// else open while its agent runs (or is watched) and collapsed once it has ended.
+    /// else open while its agent runs (or is watched; a call's: any of its agents) and collapsed once it has ended.
     pub fn dial_collapsed(&self, subject: &Subject) -> bool {
         let picked = self.dials.iter().find(|(of, _)| of == subject).map(|(_, collapsed)| *collapsed);
         let watched = self.chat(subject).is_some_and(|chat| chat.transcript.watched);
-        picked.unwrap_or(!self.agent_runs(subject) && !watched)
+        let runs = subject.task().map_or_else(|| self.agent_runs(subject), |id| self.call_runs(id));
+        picked.unwrap_or(!runs && !watched)
     }
 
-    /// The shown conversation's dial, the other way: the user's pick, kept for its task.
+    /// The shown conversation's dial, the other way: the user's pick, kept for its task (a call's tabs
+    /// share their task's header).
     pub(super) fn dial_toggle(&mut self) {
-        let Some(subject) = self.talk_lane() else { return };
-        if self.chat(&subject).is_none() || self.talk_view(&subject) != View::Native {
+        let Some(lane) = self.talk_lane() else { return };
+        if self.chat(&lane).is_none() || self.talk_view(&lane) != View::Native {
             return;
         }
+        let subject = self.hosted(&lane);
         let collapsed = !self.dial_collapsed(&subject);
         self.dials.retain(|(of, _)| *of != subject);
         self.dials.push((subject, collapsed));
