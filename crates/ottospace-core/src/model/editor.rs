@@ -699,6 +699,48 @@ mod tests {
         assert!(m.editor_zen.is_none() && !m.fill_display && m.composing());
     }
 
+    /// The new-task editor alone, over the zen of the one terminal.
+    fn over_a_panes_zen() -> Model {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        m.update(Action::ToggleSection { section: crate::model::Section::Repos });
+        m.update(Action::SidebarPin);
+        m.update(Action::Zen);
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.update(Action::EditorOpen);
+        m.update(Action::Zen);
+        assert!(m.zen.is_some() && m.editor_zen.is_some());
+        m
+    }
+
+    #[test]
+    fn the_editor_keeps_the_display_when_the_pane_under_it_closes() {
+        let mut m = over_a_panes_zen();
+        let pane = m.zen.as_ref().map(|zen| zen.pane);
+        m.update(Action::Close { pane }.sent_by(Origin::System));
+        assert!(m.zen.is_none() && m.editor_zen.is_some() && m.fill_display);
+        assert_eq!(m.update(Action::Zen), [Effect::FillDisplay { on: false }]);
+    }
+
+    #[test]
+    fn a_sidebar_asked_for_shows_from_under_both_zens() {
+        let mut m = over_a_panes_zen();
+        m.update(Action::ToggleSection { section: crate::model::Section::Repos });
+        assert!(m.zen.is_none() && m.editor_zen.is_none() && !m.fill_display);
+        assert_eq!(m.sidebar(), Some(crate::model::Section::Repos));
+    }
+
+    /// ⌘B: the new page's address is typed in a field the editor would hide.
+    #[test]
+    fn a_field_under_the_editor_ends_its_zen() {
+        let (mut m, _) = live();
+        m.update(Action::EditorOpen);
+        m.update(Action::Zen);
+        m.update(Action::WebNew { axis: crate::Axis::Right });
+        assert!(m.mark_input.is_some(), "no field: {:?}", m.mode());
+        assert!(m.editor_zen.is_none() && !m.fill_display);
+    }
+
     #[test]
     fn the_editors_zen_ends_at_what_it_would_hide() {
         let section = crate::model::Section::Repos;

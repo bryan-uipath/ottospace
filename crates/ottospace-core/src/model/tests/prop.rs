@@ -8417,7 +8417,9 @@ impl Run {
         );
         if m.editor_zen.is_some() {
             ensure!(m.editor_shown() && m.fill_display, "the editor alone, not on show");
-            ensure!(m.editor_keys() || m.mode() != Mode::Normal, "the editor alone, the keyboard under it");
+            let under =
+                matches!(m.mode(), Mode::Normal | Mode::Mark | Mode::List | Mode::App | Mode::Talk | Mode::Inspect);
+            ensure!(m.editor_keys() || !under, "the editor alone, the keyboard under it");
         }
         // A notice is said to the user: only their dismissal, its time, or (the settings' line they
         // dispatched) an agent that has it takes one off the bar, and only a read of the settings (their

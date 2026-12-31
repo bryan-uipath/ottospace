@@ -108,12 +108,16 @@ impl Model {
 
     pub(super) fn zen_end(&mut self, effects: &mut Vec<Effect>) {
         if self.zen.take().is_some_and(|zen| zen.filled) {
-            self.fill_ended(effects);
+            // The editor over it still fills the display: its end puts the window back.
+            match &mut self.editor_zen {
+                Some(editor) => editor.filled = true,
+                None => self.fill_ended(effects),
+            }
         }
     }
 
     /// The editor is in its conversation's pane on the rail's display, in a window of its own.
-    fn editor_away(&self) -> bool {
+    pub fn editor_away(&self) -> bool {
         let pane = || self.talk.as_ref().and_then(|talk| self.talk_pane(&talk.task));
         !self.edits_compose() && self.stage().is_some() && pane() == self.stage()
     }
@@ -124,33 +128,31 @@ impl Model {
         }
     }
 
+    /// After a step: a pane's zen and the editor's end at what they would hide.
+    pub(super) fn settle_zens(&mut self, before: Option<Before>, origin: Origin, effects: &mut Vec<Effect>) {
+        let user = before.as_ref().filter(|_| origin == Origin::User);
+        let sidebar = user.is_some_and(|b| b.on_left != self.on_left);
+        // ⌘⇧L on a pinned sidebar zen hid: it shows again, not closes unseen.
+        if let Some(was) = user.filter(|_| sidebar && self.on_left.is_none()) {
+            self.on_left = was.on_left;
+        }
+        let moved = user.is_some_and(|b| b.tab != self.tabs[self.active].id || !b.code && self.code_here());
+        self.settle_zen(before, sidebar, origin, effects);
+        self.settle_editor_zen(sidebar || moved, effects);
+    }
+
     /// After a step: the editor is alone no more once it closed, the keyboard went under it, the user
     /// opened what it hides, or the window left the display.
-    pub(super) fn settle_editor_zen(&mut self, before: Option<&Before>, origin: Origin, effects: &mut Vec<Effect>) {
+    fn settle_editor_zen(&mut self, opened: bool, effects: &mut Vec<Effect>) {
         if self.editor_zen.is_none() {
             return;
         }
-        // The palette, a picker or a question shows over it: back in it after.
-        let under = !self.editor_keys()
-            && matches!(
-                self.mode(),
-                Mode::Normal
-                    | Mode::App
-                    | Mode::List
-                    | Mode::Visual
-                    | Mode::Talk
-                    | Mode::Compose
-                    | Mode::Card
-                    | Mode::Code
-            );
-        let user = before.filter(|_| origin == Origin::User);
-        let opened = user.is_some_and(|b| {
-            b.tab != self.tabs[self.active].id || b.on_left != self.on_left || !b.code && self.code_here()
-        });
-        // ⌘⇧L on a pinned sidebar it hid: shown again, not closed unseen.
-        if let Some(was) = user.filter(|_| self.on_left.is_none()) {
-            self.on_left = was.on_left;
-        }
+        // What shows over it has the keyboard for now; anything else that has it is hidden.
+        let over = matches!(
+            self.mode(),
+            Mode::Pick | Mode::Palette | Mode::Clone | Mode::Sneak | Mode::Confirm | Mode::Annotate
+        );
+        let under = !self.editor_keys() && !over;
         if !self.editor_shown() || self.editor_away() || under || opened || !self.fill_display {
             self.editor_zen_end(effects);
         }
@@ -169,7 +171,7 @@ impl Model {
 
     /// After a step: zen follows the user's focus, and ends once it would hide what they opened (a
     /// split, the sidebar, the drawer) or the window left the display. Another's new pane opens behind it.
-    pub(super) fn settle_zen(&mut self, before: Option<Before>, origin: Origin, effects: &mut Vec<Effect>) {
+    fn settle_zen(&mut self, before: Option<Before>, sidebar: bool, origin: Origin, effects: &mut Vec<Effect>) {
         let Some(zen) = self.zen.as_ref().map(|zen| zen.pane) else { return };
         // Another's new pane or tab goes behind it: its focus, and its app's keyboard, stay.
         if origin != Origin::User && self.live.is_none() && self.focused != Some(zen) {
@@ -193,11 +195,6 @@ impl Model {
         let shown = self.shown_panes();
         let user = before.filter(|_| origin == Origin::User);
         let split = user.as_ref().is_some_and(|b| b.tab == self.tabs[self.active].id && shown.len() > b.panes);
-        let sidebar = user.as_ref().is_some_and(|b| b.on_left != self.on_left);
-        // ⌘⇧L on a pinned sidebar zen hid: it shows again, not closes unseen.
-        if let Some(was) = user.filter(|_| sidebar && self.on_left.is_none()) {
-            self.on_left = was.on_left;
-        }
         let drawer = self.drawer_reads() || self.capture.is_some();
         // A name typed on the top row or in the sidebar, which zen hides (Rename Tab).
         let named = self.mark_input.as_ref().is_some_and(|input| {

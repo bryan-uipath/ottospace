@@ -10964,9 +10964,8 @@ impl Model {
         self.settle_goto();
         self.settle_theme(&mut effects);
         self.settle_overlays(overlays, &mut effects);
-        self.settle_editor_zen(zen.as_ref(), origin, &mut effects);
         let zenned = zen.is_some();
-        self.settle_zen(zen, origin, &mut effects);
+        self.settle_zens(zen, origin, &mut effects);
         // Zen took its tab back from another's focus: the place on show is seen now, not at the next step (seed 257).
         if zenned {
             self.settle_place_box(origin, placed, &mut effects);

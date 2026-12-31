@@ -1,12 +1,12 @@
 //! Shell half of ⌃G: the editor on a draft (`model::editor`), a file viewer's with no pane, drawn
 //! in the drawer where the conversation was, or over the new-task box.
 
-use gpui::{AnyElement, AnyView, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, svg};
+use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px};
 use ottospace_core::model::editor::{DRAFT, Target};
-use ottospace_core::{Action, ax::Shortcut, theme};
+use ottospace_core::{Action, theme};
 
 use crate::look::rgb;
-use crate::{FILL_ICONS, TOP_BAR, TRAFFIC_LIGHTS, Tooltip, Workspace, Zen, commands, ui};
+use crate::{FILL_ICONS, TOP_BAR, TRAFFIC_LIGHTS, Workspace, ui};
 
 /// The text's column while the editor is alone on the display: a page's width, not the display's.
 const ZEN_WIDTH: f32 = 800.;
@@ -44,7 +44,11 @@ impl Workspace {
                 this.editor_end(window, cx);
             }));
         let zen = self.model.editor_zen.is_some();
-        let alone = if zen { self.zen_button(cx).into_any_element() } else { self.editor_zen_button(cx) };
+        let alone = match zen {
+            true => Some(self.zen_button(cx).into_any_element()),
+            // On the rail's display the key is its pane's.
+            false => (!self.model.editor_away()).then(|| self.editor_zen_button(cx)),
+        };
         let note = div()
             .flex_none()
             .flex()
@@ -59,7 +63,7 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::MUTED))
             .child(div().flex_1().min_w_0().truncate().child(format!("{what} · not sent")))
-            .child(alone)
+            .children(alone)
             .child(done);
         // A request of the conversation edited: said, answered in the conversation once the editor closes.
         let waits = chat.and_then(|chat| self.model.waiting_agents(&chat.subject)).map(|who| {
@@ -93,22 +97,7 @@ impl Workspace {
 
     /// The editor alone on the display, beside ⌘⇧↵.
     fn editor_zen_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let key = commands::action_key(&cx.key_bindings().borrow(), &Zen).map(Shortcut::Key);
-        div()
-            .id("editor-zen")
-            .relative()
-            .flex_none()
-            .w(px(28.))
-            .h(px(22.))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .child(svg().path(FILL_ICONS[0]).size(px(16.)).text_color(rgb(theme::MUTED)))
-            .child(self.controls.mark_key("talk:editor-zen", key))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Zen: the editor alone · ⌘⇧↵".into()))))
+        self.zen_icon("talk:editor-zen", FILL_ICONS[0], "Zen: the editor alone · ⌘⇧↵", cx)
             .on_click(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
                 this.editor_expand(window, cx);
