@@ -138,6 +138,12 @@ pub enum AppUse {
 }
 
 impl AppUse {
+    /// Its row shows a picture: a look's, or what it left there.
+    pub fn pictured(self) -> bool {
+        use AppUse::{Click, Key, Look, Press, Read, Set, Type};
+        matches!(self, Look | Read | Press | Set | Click | Type | Key)
+    }
+
     pub fn verb(self) -> &'static str {
         match self {
             AppUse::Read => "read",
@@ -195,7 +201,7 @@ pub const NO_NAME: &str = "an app";
 /// The key of an app pane's record in `layout.json` that keeps a level the user picked.
 pub const KEY: &str = "agent_mode";
 
-/// A level the user picked, as `layout.json` and a tab mark keep it. An older record's `task` is ignored.
+/// A level the user picked, as `layout.json` keeps it. An older record's `task` is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
     pub level: Level,
@@ -582,7 +588,7 @@ pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame, first: u64
 }
 
 /// Where a `ref` came from: a pane's `app_read`, or a desktop window's `window_read`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReadOf {
     Pane(PaneId),
     Window(u32),

@@ -208,7 +208,7 @@ pub const COMPOSE: Token = Token::Compose;
 pub const LIST: Token = Token::List;
 /// The quit question is up.
 pub const CONFIRM: Token = Token::Confirm;
-/// A mark has the keyboard.
+/// A name or a comment being typed in place has the keyboard.
 pub const MARK: Token = Token::Mark;
 /// The command palette is open.
 pub const COMMAND: Token = Token::Command;

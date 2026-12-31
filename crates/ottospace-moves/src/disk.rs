@@ -1,6 +1,20 @@
 //! Paths as compared, and a disk's free space, on each system.
 
+use std::fs::File;
 use std::path::Path;
+
+/// Opened to read, waiting for no pipe's other end; `follow`: what a link leads to.
+#[cfg(unix)]
+pub fn open(at: &Path, follow: bool) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let link = if follow { 0 } else { libc::O_NOFOLLOW };
+    std::fs::OpenOptions::new().read(true).custom_flags(link | libc::O_NONBLOCK).open(at)
+}
+
+#[cfg(windows)]
+pub fn open(at: &Path, _follow: bool) -> std::io::Result<File> {
+    File::open(at)
+}
 
 /// `path` with its links resolved, as text: it exists. Windows' `\\?\C:\x` is `C:\x`.
 pub fn real(path: &Path) -> Option<String> {

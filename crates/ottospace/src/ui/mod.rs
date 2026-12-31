@@ -250,10 +250,12 @@ pub(crate) fn chip(text: impl Into<SharedString>, accent: Option<theme::Token>) 
 }
 
 /// A list row's kind. `Normal`: a sidebar section's row, `ROW` tall, its title in full colour.
+/// `Inert`: as it, but a click does nothing, so no hover and no pointer.
 /// `Dim`: a row under a heading (a checkout), muted until the pointer or the keys are on it.
 #[derive(Clone, Copy)]
 pub(crate) enum Row {
     Normal,
+    Inert,
     Dim,
 }
 
@@ -299,11 +301,14 @@ pub(crate) fn list_row(id: impl Into<ElementId>, row: Row, state: State) -> Stat
     let focused = state == State::Focus;
     let d = d.children(focus_probe(focused));
     match row {
-        Row::Normal => {
+        Row::Normal | Row::Inert => {
             let d = d.min_h(px(ROW)).px(px(theme::SPACE_2)).flex().items_center().gap(px(theme::SPACE_2));
             let d = d.text_color(rgb(theme::TEXT));
-            states(d, state, |s| s.bg(rgb(theme::SELECTED)), None)
-                .when(focused, |row| row.bg(rgb(theme::SELECTED)).border_color(rgb(theme::LIST)))
+            let d = match row {
+                Row::Inert => d.cursor_default(),
+                _ => states(d, state, |s| s.bg(rgb(theme::SELECTED)), None),
+            };
+            d.when(focused, |row| row.bg(rgb(theme::SELECTED)).border_color(rgb(theme::LIST)))
         }
         Row::Dim => {
             // Room on the left for the row's icon.
@@ -326,7 +331,7 @@ pub(crate) const TITLE_LINE: f32 = 18.;
 const DESCRIPTION_LINE: f32 = 15.;
 
 /// A row's title over its description, smaller and muted, wrapping to two lines at most (VS Code's
-/// settings list). e.g. "Marks" over "Name a pane or a tab, and go back to it with a letter".
+/// settings list). e.g. "Side questions (btw)" over what it does.
 pub(crate) fn two_lines(title: impl IntoElement, description: impl Into<SharedString>) -> Div {
     let title = div().h(px(TITLE_LINE)).min_w_0().overflow_hidden().flex().items_center().child(title);
     let description = div()
@@ -370,7 +375,12 @@ pub(crate) fn nested(row: Stateful<Div>, depth: usize) -> Stateful<Div> {
 
 /// A row's chevron in its column, so names line up.
 pub(crate) fn fold_cell(open: bool) -> Div {
-    div().flex_none().w(px(10.)).child(fold_mark(open).text_color(rgb(theme::MUTED)))
+    fold_gap().child(fold_mark(open).text_color(rgb(theme::MUTED)))
+}
+
+/// The chevron's column, empty: for a row that does not fold beside ones that do.
+pub(crate) fn fold_gap() -> Div {
+    div().flex_none().w(px(10.))
 }
 
 /// A group's heading in a list: a chevron (`open`: ▾), its name and how many it holds (none: not known), a `mark`

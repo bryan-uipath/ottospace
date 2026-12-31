@@ -15,11 +15,13 @@ use std::time::Duration;
 
 use gpui::{Context, KeyBinding, Keystroke, Window};
 use ottospace_core::agents;
-use ottospace_core::applets::API;
+use ottospace_core::applets::{API, Refused};
 use ottospace_core::commands::ALL;
 use ottospace_core::features::Feature;
-use ottospace_core::model::config_ts::{Ask, Own, Status, Step, ask, counted};
+use ottospace_core::model::config_ts::{Ask, Own, Registered, Status, Step, ask, counted};
 use ottospace_core::model::desktop::Listed;
+use ottospace_core::model::own_sections::Row;
+use ottospace_core::projects::READ_EVERY_MS;
 use ottospace_core::{Action, Effect, Origin, skills};
 use ottospace_routines::hash;
 use ottospace_routines::skills::Globals;
@@ -38,6 +40,8 @@ const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
 pub(crate) const BUILT_INS: &str = include_str!("../assets/config-ts/config.builtins.ts");
 /// The most read of what a run prints.
 const MAX_SAID: u64 = 1 << 20;
+/// The most a run says: 2,000 rows of a section are well under it.
+const MAX_ANSWER: u64 = 4 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// The most a command may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -53,8 +57,9 @@ pub(crate) struct ConfigTs {
     pub(crate) read: Option<Stamps>,
     /// The file's stamp as last read: `read` is forgotten to look again, and that is no save.
     file_read: Option<Option<Stamp>>,
-    /// `BUILT_INS` was given to run: once.
-    built_in: bool,
+    /// When Taloplex's own file is run: once, and again a while after a run that failed. None: it runs, or has.
+    built_in_due: Option<u64>,
+    built_in_failed: bool,
     ran: (Sender<Heard>, Receiver<Heard>),
     /// The runs that go on, to end with ottospace.
     runs: Vec<JoinHandle<()>>,
@@ -79,6 +84,8 @@ enum For {
     BuiltIns,
     /// A command, by title: of the text of this hash, or none, of `BUILT_INS`.
     Call(Option<String>, String),
+    /// The rows of a section, by title, as asked by this number: of a text as `Call`'s.
+    Rows(Option<String>, String, u64),
 }
 
 impl Default for ConfigTs {
@@ -87,7 +94,8 @@ impl Default for ConfigTs {
             looked: Default::default(),
             read: None,
             file_read: None,
-            built_in: false,
+            built_in_due: Some(0),
+            built_in_failed: false,
             ran: channel(),
             runs: Vec::new(),
             quits: Default::default(),
@@ -230,7 +238,8 @@ impl Drop for RunDir {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Said {
-    Commands { commands: Vec<Own> },
+    Registered(Registered),
+    Rows { rows: Vec<Row> },
     Error { error: String, line: Option<u32> },
 }
 
@@ -273,6 +282,10 @@ pub(crate) struct Answers {
     pub(crate) runners: Vec<agents::Listed>,
     /// Where skills are looked for, if anywhere, and the folder of the workspace the command was run in.
     pub(crate) skills: (Option<Globals>, Option<PathBuf>),
+    /// That folder's repository, by name.
+    pub(crate) workspace: Option<String>,
+    /// Opens a file in the viewer; none while a section is read, which nobody pressed.
+    pub(crate) open: Option<Box<dyn Fn(String) + Send>>,
 }
 
 impl Answers {
@@ -280,7 +293,7 @@ impl Answers {
     #[cfg(test)]
     pub(crate) fn kept_in(data: PathBuf) -> Self {
         let runners = agents::Models::default().listed();
-        Self { data, windows: Box::new(Vec::new), runners, skills: (None, None) }
+        Self { data, windows: Box::new(Vec::new), runners, skills: (None, None), workspace: None, open: None }
     }
 
     /// Answers each line of `pipe` until its other end closes. No program but bun has that end, as any has of the
@@ -296,6 +309,18 @@ impl Answers {
                 }
                 Ask::Windows => Ok(serde_json::json!((self.windows)()).to_string()),
                 Ask::Runners => Ok(serde_json::json!(self.runners).to_string()),
+                Ask::Workspace => {
+                    let named = self.workspace.as_ref().zip(self.skills.1.as_ref());
+                    let now = named.map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }));
+                    Ok(serde_json::json!(now).to_string())
+                }
+                Ask::Open(path) => match &self.open {
+                    Some(open) => {
+                        open(path);
+                        Ok("null".into())
+                    }
+                    None => Err(Refused::Unavailable),
+                },
                 Ask::Skills => {
                     let (globals, dir) = &self.skills;
                     let read =
@@ -314,6 +339,13 @@ impl Answers {
     }
 }
 
+/// What is run of a text: a command, or a section's rows.
+#[derive(Clone, Copy, PartialEq)]
+enum Of {
+    Command,
+    Rows,
+}
+
 /// Runs `text`, then its command `call` if one is named, with what it may ask, for the titles it registers. `Err`: why
 /// not, e.g. "line 3: x is not defined". `quits`: the app's, which ends it with all it started; none by hand, where
 /// ⌃C must reach it, and nothing is answered.
@@ -322,7 +354,22 @@ pub(crate) fn run(
     text: &str,
     call: Option<(&str, Answers)>,
     quits: Option<&AtomicBool>,
-) -> Result<Vec<Own>, String> {
+) -> Result<Registered, String> {
+    match said(bun, text, call.map(|(title, answers)| (Of::Command, title, answers)), quits)? {
+        Said::Registered(all) => Ok(all),
+        _ => Err("it gave rows, not what it registers".into()),
+    }
+}
+
+/// Runs `text`, then `rows` of its section `title`.
+fn rows(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicBool) -> Result<Vec<Row>, String> {
+    match said(bun, text, Some((Of::Rows, title, answers)), Some(quits))? {
+        Said::Rows { rows } => Ok(rows),
+        _ => Err("it gave no rows".into()),
+    }
+}
+
+fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option<&AtomicBool>) -> Result<Said, String> {
     let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
     // Its end of the pipe comes as stdin and is moved to 3: what reads stdin still finds none. Not by `pre_exec`, which
     // forks: that can crash with Chromium loaded.
@@ -331,13 +378,14 @@ pub(crate) fn run(
         command.args(["-c", "exec 3<&0 </dev/null && exec \"$@\"", "sh"]).arg(bun);
     }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
-    let title = call.as_ref().map(|(title, _)| *title);
-    command.args(["--no-install", "host.ts"]).args(title).current_dir(&dir.0).env("NO_COLOR", "1");
+    let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
+    let reads = (of == Some(Of::Rows)).then_some("rows");
+    command.args(["--no-install", "host.ts"]).args(title).args(reads).current_dir(&dir.0).env("NO_COLOR", "1");
     // Its full path, whatever the app was given: the run is in another folder.
     command.envs(config::settings_dir().map(|home| ("OTTOSPACE_HOME", home)));
-    let timeout = if title.is_some() { CALL_TIMEOUT } else { TIMEOUT };
+    let timeout = if of == Some(Of::Command) { CALL_TIMEOUT } else { TIMEOUT };
     command.stdin(match call {
-        Some((_, answers)) => {
+        Some((.., answers)) => {
             let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
             std::thread::spawn(move || answers.serve(ours));
             Stdio::from(std::os::fd::OwnedFd::from(theirs))
@@ -350,15 +398,19 @@ pub(crate) fn run(
     };
     // `sh` became bun.
     let said = said.map_err(|why| if title.is_some() { why.replacen("sh ", "bun ", 1) } else { why })?;
-    let answer = std::fs::read_to_string(dir.0.join("said.json")).unwrap_or_default();
+    let answer = dir.0.join("said.json");
+    if std::fs::metadata(&answer).is_ok_and(|answer| answer.len() > MAX_ANSWER) {
+        return Err("what it gave is over 4 MB".into());
+    }
+    let answer = std::fs::read_to_string(answer).unwrap_or_default();
     let Some(answer) = serde_json::from_str(&answer).ok().filter(|_| said.ok) else {
         // It ended by itself (`process.exit`), or bun did not start it.
         let why = said.err.lines().find(|line| !line.trim().is_empty()).unwrap_or("it ended before it was done");
         return Err(why.trim().to_string());
     };
     let (error, line) = match answer {
-        Said::Commands { commands } => return Ok(commands),
         Said::Error { error, line } => (error, line),
+        said => return Ok(said),
     };
     // e.g. "Cannot find module './x' from '/tmp/…/config.ts'": the file the user knows.
     let error = error.replace(&format!("{}/", dir.0.display()), "");
@@ -392,8 +444,8 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
         None => config::settings_dir().ok_or("no Taloplex folder in this run")?.join(FILE),
     };
     let text = std::fs::read_to_string(&file).map_err(|err| format!("{}: {err}", file.display()))?;
-    let commands = run(&bun()?, &text, None, None).map_err(|why| format!("{}: {why}", file.display()))?;
-    let taken = taken(&commands);
+    let all = run(&bun()?, &text, None, None).map_err(|why| format!("{}: {why}", file.display()))?;
+    let taken = taken(&all.commands);
     let row = |Own { title, key }: &Own| {
         let Some(key) = key else { return format!("\n  {title}") };
         match taken.iter().find(|(taken, _)| taken == key) {
@@ -401,8 +453,9 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
             None => format!("\n  {title}: {key}"),
         }
     };
-    let rows: String = commands.iter().map(row).collect();
-    Ok(format!("{}: {}{rows}", file.display(), counted(commands.len())))
+    let rows: String = all.commands.iter().map(row).collect();
+    let sections: String = all.sections.iter().map(|own| format!("\n  {} (a section)", own.title)).collect();
+    Ok(format!("{}: {}{rows}{sections}", file.display(), counted(&all)))
 }
 
 impl Workspace {
@@ -410,20 +463,30 @@ impl Workspace {
     pub(crate) fn sync_config_ts(&mut self, window: &Window, cx: &mut Context<Self>) {
         for (step, saved) in self.config_ts.ran.1.try_iter().collect::<Vec<_>>() {
             self.config_ts.saved = saved;
+            // Skills is one of its sections: a Mac too busy as Taloplex starts must not leave it out until the next start.
+            if let Step::BuiltIn { said } = &step {
+                self.config_ts.built_in_due = said.is_err().then(|| crate::now_ms() + READ_EVERY_MS);
+                // Told once: a card closed stays closed, and one that worked since takes it away.
+                if std::mem::replace(&mut self.config_ts.built_in_failed, said.is_err()) && said.is_err() {
+                    continue;
+                }
+                self.config_ts.failed.retain(|(of, _)| of.as_deref() != Some("config.builtins.ts"));
+            }
             self.dispatch(Action::ConfigTs(step), Origin::System, window, cx);
             cx.notify();
         }
         self.bind_config_ts(cx);
+        let Some(home) = config::settings_dir() else { return };
+        // Not in a test run with the app's bun: one of these sets the Mac's Dock.
+        let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
+        if stands_in && self.config_ts.built_in_due.take_if(|due| crate::now_ms() >= *due).is_some() {
+            self.run_config_ts(home.clone(), For::BuiltIns);
+        }
+        // The flag is of the user's own file.
         if !self.model.features.on(Feature::ConfigTs) {
             return;
         }
         self.config_ts_hosted();
-        let Some(home) = config::settings_dir() else { return };
-        // Not in a test run with the app's bun: one of these sets the Mac's Dock.
-        let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
-        if stands_in && !std::mem::replace(&mut self.config_ts.built_in, true) {
-            self.run_config_ts(home.clone(), For::BuiltIns);
-        }
         let now = (file_stamp(&home), config::stamp(&on_dir(&home).join(FILE)));
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
         let held = std::mem::replace(&mut self.config_ts.looked, now) == now;
@@ -500,6 +563,9 @@ impl Workspace {
             Effect::ConfigTsCall { hash, title } => {
                 return self.run_config_ts(home, For::Call(hash.clone(), title.clone()));
             }
+            Effect::ConfigTsRows { hash, title, ask } => {
+                return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask));
+            }
             Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
             Effect::ConfigTsKeyTaken { text } => return self.key_notice = Some(text.clone()),
             _ => return,
@@ -514,17 +580,31 @@ impl Workspace {
     /// Runs a text for `what`, off the main thread, if it still is that of its hash. A failure it said before is over.
     fn run_config_ts(&mut self, home: PathBuf, what: For) {
         let title = if let For::Call(_, title) = &what { Some(title.clone()) } else { None };
-        self.config_ts.failed.retain(|(of, _)| *of != title);
+        // A section's failure is said in its list, not on a card; one of ours is no news of the user's file.
+        let other = matches!(what, For::Rows(..) | For::BuiltIns);
+        self.config_ts.failed.retain(|(of, _)| other || *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts_hosted();
         // Ours keep apart from the user's.
-        let ours = matches!(what, For::BuiltIns | For::Call(None, _));
+        let ours = matches!(what, For::BuiltIns | For::Call(None, _) | For::Rows(None, ..));
         let data = home.join(if ours { "config-builtins-data" } else { "config-data" });
+        let folder = self.model.workspace_folder();
+        let workspace = folder
+            .map(|dir| self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir)));
+        let open = title.clone().map(|title| {
+            let tx = tx.clone();
+            Box::new(move |path| {
+                let _ = tx.send((Step::Open { title: title.clone(), path }, String::new()));
+                ottospace_mac::wake::post();
+            }) as Box<dyn Fn(String) + Send>
+        });
         let answers = Answers {
             data,
+            open,
+            workspace,
             windows: self.windows_lister(),
             runners: self.model.models().listed(),
-            skills: (config::skills_globals(), self.model.workspace_folder().map(PathBuf::from)),
+            skills: (config::skills_globals(), folder.map(PathBuf::from)),
         };
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
@@ -535,22 +615,30 @@ impl Workspace {
                 return;
             }
             let kept = match &what {
-                For::On(asked) | For::Call(Some(asked), _) => text_of(&on_dir(&home), asked),
+                For::On(asked) | For::Call(Some(asked), _) | For::Rows(Some(asked), ..) => {
+                    text_of(&on_dir(&home), asked)
+                }
                 For::Saved(asked) => text_of(&home, asked),
-                For::BuiltIns | For::Call(None, _) => Some(BUILT_INS.into()),
+                For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) => Some(BUILT_INS.into()),
             };
             let saves = matches!(what, For::Saved(_));
             let gone = if saves { "it is not a text file of 1 MB or less" } else { "its text is gone" };
             let kept = kept.ok_or_else(|| gone.to_string());
             let text = kept.clone().ok().filter(|_| saves).unwrap_or_default();
+            if let For::Rows(_, title, ask) = what {
+                let said = kept.and_then(|text| rows(&bun()?, &text, &title, answers, &quits));
+                let _ = tx.send((Step::SectionRows { ask, now: crate::now_ms(), said }, String::new()));
+                return ottospace_mac::wake::post();
+            }
             let call = title.as_deref().map(|title| (title, answers));
             let said = kept.and_then(|text| run(&bun()?, &text, call, Some(&quits)));
-            let taken = || said.as_deref().map(taken).unwrap_or_default();
+            let taken = || said.as_ref().map(|all| taken(&all.commands)).unwrap_or_default();
             let step = match what {
                 For::Call(_, title) => Step::Called { title, said: said.map(drop) },
                 For::On(hash) => Step::Ran { hash, taken: taken(), said },
                 For::Saved(hash) => Step::Tried { hash, taken: taken(), said },
                 For::BuiltIns => Step::BuiltIn { said },
+                For::Rows(..) => return,
             };
             let _ = tx.send((step, text));
             ottospace_mac::wake::post();
@@ -565,12 +653,15 @@ impl Workspace {
         let stamp = config::settings_dir().and_then(|home| file_stamp(&home));
         let current = current && self.config_ts.file_read == Some(stamp);
         let status = self.model.config_ts_status();
-        serde_json::json!({ "status": status, "commands": commands, "reloads": reloads, "current": current })
+        serde_json::json!({ "status": status, "commands": commands, "reloads": reloads, "current": current,
+            "sections": self.own_sections_json() })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use ottospace_core::model::own_sections::Tone;
+
     use super::*;
     use crate::scratch::Scratch;
 
@@ -624,7 +715,7 @@ mod tests {
             assert!(!key.ends_with(" own"), "{key} has no name");
         }
         let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
-        let built_in = run(&bun, BUILT_INS, None, None).unwrap();
+        let built_in = run(&bun, BUILT_INS, None, None).unwrap().commands;
         assert!(built_in.iter().any(|own| own.key.is_some()) && taken(&built_in).is_empty(), "{built_in:?}");
     }
 
@@ -636,7 +727,7 @@ mod tests {
             let bun = dir.join("bun");
             std::fs::write(&bun, format!("#!/bin/sh\n{script}\n")).unwrap();
             std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-            run(&bun, "", None, Some(&AtomicBool::new(quits)))
+            run(&bun, "", None, Some(&AtomicBool::new(quits))).map(|all| all.commands)
         };
         assert!(says("echo '{}' > said.json", false).is_err());
         assert!(says("echo '{\"commands\":[{\"title\":\"A\"}]}' > said.json; exit 1", false).is_err());
@@ -665,7 +756,7 @@ mod tests {
         let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
         let import = "import { command } from \"taloplex\";\n";
         let own = |title: &str, key: Option<&str>| Own { title: title.into(), key: key.map(Into::into) };
-        let said = |text: &str| run(&bun, text, None, None);
+        let said = |text: &str| run(&bun, text, None, None).map(|all| all.commands);
         let two = "console.log('{}');\ncommand(\"Toggle Dock\", async () => {});\ncommand(\"Two\", () => {});";
         assert_eq!(said(&format!("{import}{two}")), Ok(vec![own("Toggle Dock", None), own("Two", None)]));
         let twice = format!("{import}command(\"A\", () => {{}});\ncommand(\"A\", () => {{}});");
@@ -732,6 +823,119 @@ command(\"Codes\", async () => {{
         assert_eq!(call("Other"), Err("config.ts did not register it this time".into()));
     }
 
+    /// A section's rows as its file gives them, or what is wrong with them. With the bun of this machine.
+    #[test]
+    fn a_section_gives_rows_or_says_what_is_wrong() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-rows-{}", std::process::id()));
+        let file = |rows: &str| {
+            format!(
+                "import {{ open, section, skills, workspace }} from \"taloplex\";\nsection(\"Mine\", {{ icon: \"book\", rows: async () => {rows} }});"
+            )
+        };
+        let read = |text: &str, title: &str| {
+            let mut answers = Answers::kept_in(dir.join("data"));
+            (answers.workspace, answers.skills.1) = (Some("flow".into()), Some("/code/flow".into()));
+            rows(&bun, text, title, answers, &AtomicBool::new(false))
+        };
+        let all = run(&bun, &file("[]"), None, None).unwrap();
+        assert_eq!((all.commands.len(), all.sections.len()), (0, 1), "the check runs no rows");
+        assert_eq!(read(&file("[]"), "Other"), Err("config.ts did not register it this time".into()));
+        let good = "[{ title: (await workspace.current()).name, rows: (await skills.list()).concat({ title: \"a\", open: \"/a.md\", tone: \"dim\" }) }]";
+        let said = read(&file(good), "Mine").unwrap();
+        let under = said[0].rows.clone().unwrap();
+        assert_eq!((said[0].title.as_str(), under[0].open.as_deref()), ("flow", Some("/a.md")));
+        let cut = read(&file("[{ title: \"a🎉\".slice(0, 2), hover: \"🎉\".slice(1) }]"), "Mine").unwrap();
+        assert_eq!(cut[0].title, "a\u{fffd}", "half an emoji fails nothing");
+        let why = |rows: &str| read(&file(rows), "Mine").unwrap_err();
+        assert!(why("3").ends_with("rows: they are not a list"));
+        assert!(why("[{ title: \"a\", open: \"a.md\" }]").ends_with("row \"a\": its open is not a full path"));
+        assert!(
+            why("[{ title: \"a\", rows: [{ title: \"b\", rows: [{ title: \"c\", rows: [{ title: \"d\", rows: [] }] }] }] }]")
+                .contains("more than three deep")
+        );
+        assert!(why("Array.from({ length: 2001 }, () => ({ title: \"a\" }))").contains("more than 2,000"));
+        assert!(why("{ await open.file(\"/a.md\"); }").ends_with("open.file: unavailable"), "nobody pressed it");
+        let wrong = run(&bun, &file("[]").replace("book", "nope"), None, None).unwrap_err();
+        assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
+    }
+
+    /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own: links, copies alike and not, one unread.
+    #[test]
+    fn the_built_in_skills_are_by_scope_then_by_who_loads_them_one_row_a_name() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-skills-{}", std::process::id()));
+        let (user, app) = (dir.join("user"), dir.join("app"));
+        let skill = |folder: PathBuf, text: &str| {
+            std::fs::create_dir_all(&folder).unwrap();
+            let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+            std::fs::write(folder.join("SKILL.md"), format!("---\nname: {name}\ndescription: {text}\n---\n")).unwrap();
+        };
+        skill(app.join(".claude/skills/ship"), "Ships.");
+        // One folder, linked; two copies alike; two that are not; Codex's alone, though in both its folders.
+        skill(user.join(".agents/skills/tidy"), "Tidies.");
+        std::fs::create_dir_all(user.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink(user.join(".agents/skills/tidy"), user.join(".claude/skills/tidy")).unwrap();
+        for (at, text) in [(".agents", "Same."), (".claude", "Same.")] {
+            skill(user.join(at).join("skills/alike"), text);
+        }
+        for (at, text) in [(".codex", "Old."), (".claude", "New.")] {
+            skill(user.join(at).join("skills/voice"), text);
+        }
+        for at in [".agents", ".codex"] {
+            skill(user.join(at).join("skills/tour"), "Tours.");
+        }
+        // One that does not read, and a copy of `half` that does not.
+        skill(user.join(".claude/skills/half"), "Reads.");
+        for name in ["broken", "half"] {
+            let folder = user.join(".codex/skills").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("SKILL.md"), [0xff]).unwrap();
+        }
+        skill(user.join(".codex/skills/Zed"), "Last.");
+        let read = |here: Option<PathBuf>| {
+            let mut answers = Answers::kept_in(dir.join("data"));
+            answers.workspace = here.as_ref().map(|_| "app".into());
+            answers.skills = (Some(Globals::of_home(&user)), here);
+            rows(&bun, BUILT_INS, "Skills", answers, &AtomicBool::new(false)).unwrap()
+        };
+        let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
+        let all = read(Some(app.clone()));
+        assert_eq!((titles(&all), titles(&read(None))), (vec!["app".into(), "Global".into()], vec!["Global".into()]));
+        let under = |row: &Row| row.rows.clone().unwrap_or_default();
+        assert_eq!(
+            (titles(&under(&all[0])), titles(&under(&under(&all[0])[0]))),
+            (vec!["Claude Code only".into()], vec!["ship".into()])
+        );
+        let global = under(&all[1]);
+        assert_eq!(titles(&global), ["Common", "Codex only"], "none for a runner with none of its own");
+        let common = under(&global[0]);
+        assert_eq!(titles(&common), ["alike", "half", "tidy", "voice"]);
+        let hover = |row: &Row| row.hover.clone().unwrap_or_default();
+        assert!(common.iter().all(|row| row.runners.len() == 2), "{common:?}");
+        let (alike, half, tidy, voice) = (&common[0], &common[1], &common[2], &common[3]);
+        assert_eq!((half.tone, half.detail.as_deref()), (Some(Tone::Error), Some("can't read")), "said while folded");
+        assert!(half.rows.is_some() && hover(half).contains("Can't read: "), "{half:?}");
+        assert!(tidy.tone.is_none(), "a link is not dim");
+        assert!(alike.rows.is_none() && hover(alike).matches("SKILL.md").count() == 2, "{alike:?}");
+        assert!(tidy.open.as_ref().is_some_and(|file| file.ends_with(".agents/skills/tidy/SKILL.md")), "{tidy:?}");
+        assert!(
+            hover(tidy).starts_with("Tidies.\n")
+                && hover(tidy).contains("\nLinked into ")
+                && hover(tidy).ends_with("/user/.claude/skills"),
+            "{tidy:?}"
+        );
+        assert_eq!((voice.detail.as_deref(), voice.folded, voice.open.is_none()), (Some("differs"), true, true));
+        let copies = under(voice);
+        let of: Vec<_> = copies.iter().map(|copy| (copy.runners.join(" "), hover(copy).starts_with("New."))).collect();
+        assert_eq!(of, [("claude".to_string(), true), ("codex".into(), false)]);
+        assert!(copies.iter().all(|copy| copy.open.is_some()));
+        let codex = under(&global[1]);
+        assert_eq!(titles(&codex), ["broken", "tour", "Zed"], "case ignored");
+        assert_eq!((codex[0].tone, codex[0].detail.as_deref()), (Some(Tone::Error), Some("can't read")));
+        assert!(hover(&codex[0]).contains("Can't read: "), "{:?}", codex[0]);
+    }
+
     /// With the bun of this machine; nothing where there is none.
     #[test]
     fn a_command_keeps_json_and_sees_the_windows_only_as_it_runs() {
@@ -795,6 +999,9 @@ is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().tex
         let early = "}); let early; try { await windows.list(); } catch (failure) { early = failure.code; }\ncommand(\"B\", () => {\n";
         assert_eq!(call(&format!("is(early, \"unavailable\"); {early}")), Ok(()));
         let top = "import { windows } from \"taloplex\";\nawait windows.list();";
-        assert_eq!(run(&bun, top, None, None), Err("line 2: windows.list: only in a command, as it runs".into()));
+        assert_eq!(
+            run(&bun, top, None, None),
+            Err("line 2: windows.list: only in a command or a section's rows, as they run".into())
+        );
     }
 }

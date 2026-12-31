@@ -1,9 +1,9 @@
-// Runs `config.ts` beside it, then the command whose title it is given, if any. Says what the file registered, or
-// what failed, in `said.json`.
+// Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
+// `rows`. Says what the file registered, the rows, or what failed, in `said.json`.
 import { writeFileSync } from "node:fs";
-import { type Command, begin, idle, registered } from "taloplex";
+import { type Command, type Row, type Section, begin, checked, idle, registered, sections } from "taloplex";
 
-type Said = { commands: Command[] } | { error: string; line?: number };
+type Said = { commands: Command[]; sections: Section[] } | { rows: Row[] } | { error: string; line?: number };
 
 function end(said: Said): never {
   writeFileSync(`${import.meta.dir}/said.json`, JSON.stringify(said));
@@ -22,10 +22,17 @@ function fail(thrown: any): never {
 process.on("unhandledRejection", fail);
 process.on("uncaughtException", fail);
 
-const title = process.argv[2];
+const [title, rows] = process.argv.slice(2);
 try {
   await import("./config.ts");
-  if (title !== undefined) {
+  if (rows === "rows") {
+    const chosen = sections.find((section) => section.title === title);
+    if (!chosen) throw new Error("config.ts did not register it this time");
+    begin();
+    const said = checked(await chosen.rows());
+    await idle();
+    end({ rows: said });
+  } else if (title !== undefined) {
     const chosen = registered.find((command) => command.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
     begin();
@@ -36,4 +43,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered });
+end({ commands: registered, sections });

@@ -1,7 +1,7 @@
 //! The Agents section: each persona, what it runs, and the tasks it works
 //! (`Model::personas`). A task's row opens its conversation, as in Tasks.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
+use gpui::{AnyElement, AnyView, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use ottospace_core::list::{ListGroup, ListRow};
 use ottospace_core::model::Action;
 use ottospace_core::model::personas::Persona;
@@ -9,7 +9,7 @@ use ottospace_core::row_menu::MenuOf;
 use ottospace_core::theme;
 
 use crate::look::rgb;
-use crate::{Mark, Workspace, cut_text, mark, rect, row_meta, sidebar_row, ui, well, words};
+use crate::{Mark, Tooltip, Workspace, cut_text, mark, rect, row_meta, sidebar_row, ui, well, words};
 
 impl Workspace {
     pub(crate) fn render_agents_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -50,6 +50,28 @@ impl Workspace {
                 }
             }
             groups.extend(well(rows, 0.));
+        }
+        // Then each family's tag and the model it runs now; no task or menu of its own.
+        let aliases = self.model.aliases();
+        if !aliases.is_empty() {
+            let open = !self.model.is_folded(&ListGroup::Latest);
+            let (control, name) = ("agent-group:latest".into(), ("Latest models".into(), aliases.len()));
+            let tip = "Each family's newest, by its @ tag";
+            let fold = Action::GroupFold { group: ListGroup::Latest };
+            groups.push(self.group_heading(control, (open, at), name, Some(tip.into()), fold, cx).into_any_element());
+            let rows = aliases.into_iter().filter(|_| open).enumerate().map(|(place, alias)| {
+                let tip = format!("@{} · {}", alias.name, alias.detail);
+                // It opens nothing: no hover, no key.
+                let row = ui::list_row(("agent-alias", place), ui::Row::Inert, ui::State::focus(false))
+                    // Past the chevron's column, its name under the agents' colours.
+                    .child(div().flex_none().w(px(10.)))
+                    .child(div().flex_none().child(format!("@{}", alias.name)))
+                    .child(div().flex_1())
+                    .child(row_meta(alias.detail).min_w_0().flex_shrink().truncate())
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
+                row.into_any_element()
+            });
+            groups.extend(well(rows.collect(), 0.));
         }
         let list = div().id("agents").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(groups);
@@ -137,7 +159,8 @@ impl Workspace {
     }
 
     /// The section as the state gives it: each persona's name, kind, what it runs, whether it
-    /// runs nothing, its tasks, and where its row and its tasks' rows were drawn.
+    /// runs nothing, its tasks, and where its row and its tasks' rows were drawn; `latest`, each
+    /// family's tag and what it runs now.
     pub(crate) fn agents_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let drawn = |at: usize| serde_json::json!(marks.get(&Mark::AgentRow(at)).copied().map(rect));
@@ -154,6 +177,6 @@ impl Workspace {
             row["task_rows"] = (first..first + shown).map(drawn).collect();
             rows.push(row);
         }
-        serde_json::json!({ "rows": rows })
+        serde_json::json!({ "rows": rows, "latest": self.model.aliases() })
     }
 }

@@ -73,7 +73,8 @@ name. Speaking each CLI's protocol is `ottospace-agents`' job, one `Wire` per ru
 - **`config.ts`** (`config_ts` flag): the user's own code, run by the app's `bun` as them, with their files and
   network. Only the text the person turned on runs (by SHA-256, from a private copy); no client or agent turns it on,
   or runs a command of it.
-  The app's own `config.builtins.ts` is its code: on with the flag, its commands run by the person alone too.
+  The app's own `config.builtins.ts` is its code. Its sections (Skills) are there with the flag off too, their rows read once at the start, then while
+  one is open; its commands need the flag, and are run by the person alone too.
 
 ## How it is tested
 

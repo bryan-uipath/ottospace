@@ -10,7 +10,7 @@ use crate::factory_work::{Moving, Work};
 use crate::space::{Camera, Fit, Solid, View, WIDE};
 
 /// All of these are in cells: a station stands in the middle of one.
-const PAD: f32 = 0.34;
+pub(crate) const PAD: f32 = 0.34;
 const BODY: f32 = 0.27;
 const PAD_HIGH: f32 = 0.05;
 /// Half a belt's width, and how high it lies: under a pad, so it goes into a station.
@@ -48,9 +48,7 @@ pub struct Site {
     pub role: Role,
     pub pad: Solid,
     pub body: Solid,
-    /// The storeys its walls show.
-    pub storeys: usize,
-    /// Floors over those, one for each item it holds (`holding`).
+    /// Layers over its own plain block, one for each item it holds (`holding`): nothing else is drawn as one.
     pub floors: usize,
     /// How high those are, all of them.
     pub held_high: f32,
@@ -66,6 +64,21 @@ pub struct Belt {
     pub way: Vec<[f32; 2]>,
     /// A box a stretch.
     pub laid: Vec<Solid>,
+}
+
+impl Belt {
+    /// The spot `gone` along it, on the ground (x, z).
+    pub(crate) fn at(&self, gone: f32) -> Option<[f32; 2]> {
+        let mut left = gone;
+        for w in self.way.windows(2) {
+            let long = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            if left <= long {
+                return Some([0, 1].map(|i| w[0][i] + (w[1][i] - w[0][i]) * left / long.max(1e-6)));
+            }
+            left -= long;
+        }
+        self.way.last().copied()
+    }
 }
 
 /// Each station's column (how many steps from a start) and row (0: the main line, in front).
@@ -198,15 +211,16 @@ impl Plan {
         };
         let sites = factory.stations.iter().zip(&cells).map(|(station, &(column, row))| {
             let (role, x, z) = (station.role(), column as f32, row as f32);
-            let (storeys, high) = match (&station.kind, role) {
-                (Kind::Gate { .. }, _) => (3, 0.3),
-                (_, Role::Produce) => (4, 0.36),
-                (_, Role::Queue) => (2, 0.16),
-                (_, Role::Act | Role::Inspect) => (5, 0.44),
+            // A queue is next to flat: what stands there is what waits.
+            let high = match (&station.kind, role) {
+                (Kind::Gate { .. }, _) => 0.3,
+                (_, Role::Produce) => 0.36,
+                (_, Role::Queue) => 0.04,
+                (_, Role::Act | Role::Inspect) => 0.44,
             };
             let square = |half: f32| [x - half, z - half, x + half, z + half];
             let body = solid(square(BODY), PAD_HIGH, PAD_HIGH + high);
-            Site { role, pad: solid(square(PAD), 0., PAD_HIGH), body, storeys, floors: 0, held_high: 0. }
+            Site { role, pad: solid(square(PAD), 0., PAD_HIGH), body, floors: 0, held_high: 0. }
         });
         let belts = ways.into_iter().enumerate().map(|(n, (from, to, way))| {
             // A hair apart, so where two cross neither flickers.
@@ -227,7 +241,7 @@ impl Plan {
         })
     }
 
-    /// The plan with what its stations hold: a floor higher for each item.
+    /// The plan with what its stations hold: a layer higher for each item.
     pub fn holding(mut self, work: &Work) -> Plan {
         for (i, site) in self.sites.iter_mut().enumerate() {
             site.floors = work.held(i).count().min(MOST);
@@ -240,16 +254,7 @@ impl Plan {
     /// Where an item on a belt is: a block on it.
     pub fn item(&self, moving: &Moving) -> Option<Solid> {
         let belt = self.belts.get(moving.belt)?;
-        let mut left = moving.gone;
-        let mut at = *belt.way.last()?;
-        for w in belt.way.windows(2) {
-            let long = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-            if left <= long {
-                at = [0, 1].map(|i| w[0][i] + (w[1][i] - w[0][i]) * left / long.max(1e-6));
-                break;
-            }
-            left -= long;
-        }
+        let at = belt.at(moving.gone)?;
         let (half, low) = (ITEM * self.cell, belt.laid.first()?.max[1]);
         Some(Solid { min: [at[0] - half, low, at[1] - half], max: [at[0] + half, low + 2. * half, at[1] + half] })
     }

@@ -1695,16 +1695,27 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
     conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
 
     // Back: only once its agent has ended, and only to a main that has some of its commits.
-    let fetch = |commits: &[&String]| ToWorker::Fetch {
+    let ask = |commits: &[&String], look| ToWorker::Fetch {
         job: job.clone(),
         ask: 7,
+        look,
         commits: commits.iter().map(|commit| commit.to_string()).collect(),
     };
+    let fetch = |commits: &[&String]| ask(commits, false);
     let kept = |conn: &mut Conn, said: &str| {
         conn.until(|m| matches!(m, ToMain::Kept { ask: 7, why, .. } if why.contains(said)), 20);
     };
     conn.send(&fetch(&[&head]));
     kept(&mut conn, "still runs");
+    // Only to look at: as it is now, while its agent runs, and left so.
+    conn.send(&ask(&[&head], true));
+    let seen = conn.until(|m| matches!(m, ToMain::Part { n: 0, last: true, .. }), 20);
+    let looked = seen.iter().any(
+        |m| matches!(m, ToMain::Work { ask: 7, head: at, commits: 0, files: 2, base: Some(_), .. } if *at == head),
+    );
+    assert!(looked, "{seen:?}");
+    conn.send(&ToWorker::Got { job: job.clone(), n: 0 });
+    assert_eq!(git(&made, &["status", "--porcelain"]), "M a.txt\n?? new.txt");
     conn.send(&ToWorker::Stop { job: job.clone() });
     conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
     git(&made, &["commit", "-q", "-a", "-m", "theirs"]);
@@ -1853,4 +1864,99 @@ fn a_jobs_agent_attaches_files_of_its_worktree_as_evidence() {
     let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
     assert!(!seen.iter().any(|m| matches!(m, ToMain::Evidence { .. })), "{seen:#?}");
     nothing(&mut conn);
+}
+
+/// A job's agent asks its main for the machines and files a task (plan §14): each call answered once, by the main it
+/// was asked of; none to a main that never said it answers, and a lost connection fails those waiting.
+#[test]
+fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
+    let mut w = World::new("queries");
+    w.pair();
+    w.grant(60_000);
+    let call = |id: &str, name: &str, arguments: &str| {
+        format!(
+            r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_task","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}}}}}"#
+        )
+    };
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    let filed = r#"{"line":"shoot it >app","body":"made up","machine":"atlas"}"#;
+    let calls = [
+        call("q1", "machines", "{}"),
+        call("q2", "task_new", filed),
+        call("q3", "task_new", filed),
+        call("q4", "task_evidence", r#"{"path":"a.png","kind":"screenshot","summary":"s"}"#),
+    ];
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    // In the shared folder itself: it needs no worktree of its own to ask.
+    let start = |job: &str| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    };
+    let fake = w.dir.0.join("fake");
+    let answered = |id: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let said = std::fs::read_to_string(fake.join("stdin")).unwrap_or_default();
+            if let Some(line) = said.lines().find(|line| line.contains(&format!(r#""request_id":"{id}""#))) {
+                return line.to_string();
+            }
+            assert!(Instant::now() < deadline, "{id} was never answered: {said}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // A main that never said it answers: no tool, and nothing is asked of it.
+    conn.send(&start("qu-00001"));
+    assert!(answered("q1").contains(r#""subtype":"error""#));
+    conn.send(&ToWorker::Stop { job: JobId("qu-00001".into()) });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Query { .. })), "{seen:#?}");
+
+    std::fs::remove_file(fake.join("stdin")).unwrap();
+    conn.send(&ToWorker::TakesQueries);
+    let job = JobId("qu-00002".into());
+    conn.send(&start("qu-00002"));
+    let asked = |conn: &mut Conn| match conn.until(|m| matches!(m, ToMain::Query { .. }), 20).pop() {
+        Some(ToMain::Query { n, query, .. }) => (n, query),
+        other => panic!("{other:?}"),
+    };
+    let (machines, task, last) = (asked(&mut conn), asked(&mut conn), asked(&mut conn));
+    assert_eq!(machines.1, msg::Query::Machines);
+    let want = msg::Query::TaskNew {
+        line: "shoot it >app".into(),
+        body: Some("made up".into()),
+        machine: Some("atlas".into()),
+    };
+    assert_eq!((&task.1, &last.1), (&want, &want));
+    let argv = std::fs::read_to_string(fake.join("argv")).unwrap();
+    assert!(argv.contains("mcp__ottospace_task__machines,mcp__ottospace_task__task_new"), "{argv}");
+    assert!(answered("q4").contains("refused: only machines, task_new"), "this main takes no evidence");
+    // Out of order, each its own call's.
+    let queried =
+        |n: u64, said: &str, failed: bool| ToWorker::Queried { job: job.clone(), n, said: said.into(), failed };
+    conn.send(&queried(task.0, "atlas is offline", true));
+    conn.send(&queried(machines.0, "made-up machines", false));
+    let (one, two) = (answered("q1"), answered("q2"));
+    assert!(one.contains("made-up machines") && one.contains(r#""isError":false"#), "{one}");
+    assert!(two.contains("atlas is offline") && two.contains(r#""isError":true"#), "{two}");
+    // The last still waits as the connection goes: it fails, and is not asked again.
+    drop(conn);
+    let mut conn = w.accept();
+    let lost = answered("q3");
+    assert!(lost.contains("went away") && lost.contains("may be filed"), "{lost}");
+    conn.send(&ToWorker::Stop { job });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Query { .. })), "{seen:#?}");
 }
