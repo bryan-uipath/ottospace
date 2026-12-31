@@ -16,12 +16,12 @@ use super::city::{Ask, Renderer};
 use super::client::Asked;
 use super::look::{self, Kind};
 use super::repos::{self, Found, Reader, Repo};
-use super::{ask, awake, home};
+use super::{ask, awake, cover, curtain, home};
 
 /// A picture is at most this many pixels wide or high: it is read back from the GPU.
 const MOST_PX: f32 = 2560.;
 
-struct Dash {
+pub(super) struct Dash {
     state: Option<State>,
     found: Found,
     /// The user's pick; none: it follows the agents.
@@ -41,6 +41,8 @@ struct Dash {
     /// *Keep screen on*, as picked, and whether it is held now (not while locked).
     keep_on: bool,
     held: bool,
+    /// The Curtain's: no folder is named, and *Keep screen on* is not its own.
+    quiet: bool,
     focus: FocusHandle,
 }
 
@@ -62,7 +64,14 @@ pub(super) fn open(cx: &mut App) {
         focus: std::env::var_os("OTTOSPACE_WORKER_WINDOW_UNFOCUSED").is_none(),
         ..Default::default()
     };
-    let opened = cx.open_window(options, |window, cx| cx.new(|cx| Dash::new(window, cx)));
+    let opened = cx.open_window(options, |window, cx| {
+        cx.new(|cx| {
+            let mut dash = Dash::new(cx);
+            (dash.quiet, dash.keep_on) = (false, awake::CAN && keep_on_file().exists());
+            window.focus(&dash.focus);
+            dash
+        })
+    });
     if let Err(e) = opened {
         eprintln!("ottospace-worker-window: no dashboard: {e}");
         if cx.windows().is_empty() {
@@ -72,9 +81,9 @@ pub(super) fn open(cx: &mut App) {
 }
 
 impl Dash {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The Curtain's, until `open` makes it a window's.
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        window.focus(&focus);
         cx.on_release(|dash, _| {
             if dash.held {
                 awake::hold(false);
@@ -149,8 +158,9 @@ impl Dash {
             retired: Vec::new(),
             no_city: None,
             drag: None,
-            keep_on: awake::CAN && keep_on_file().exists(),
+            keep_on: false,
             held: false,
+            quiet: true,
             focus,
         }
     }
@@ -171,6 +181,33 @@ impl Dash {
         // Nobody at work: the one on show stays.
         let shown = picked.or_else(at_work).or_else(|| self.found.shown.as_ref().map(|shown| shown.0.clone()));
         (folders.map(|folder| folder.path.clone()).collect(), shown, agents)
+    }
+
+    /// Its agents at work, and those that wait on the Mac.
+    pub(super) fn counted(&self) -> (usize, usize) {
+        let waiting = self.running().filter(|job| job.waiting > 0).count();
+        (self.running().count() - waiting, waiting)
+    }
+
+    pub(super) fn shown_name(&self) -> Option<String> {
+        self.shown().map(|repo| repo.name.clone())
+    }
+
+    pub(super) fn turn(&mut self, cx: &mut Context<Self>) {
+        self.view = self.view.orbited(2., 0.);
+        self.draw(cx);
+    }
+
+    /// Its city alone, for the Curtain; none until there is a picture of one, or on a machine that draws none.
+    pub(super) fn render_quiet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        self.let_go(window);
+        (self.no_city.is_none() && self.found.shown.is_some()).then(|| self.render_city(cx))
+    }
+
+    fn let_go(&mut self, window: &mut Window) {
+        for picture in self.retired.drain(..) {
+            let _ = window.drop_image(picture);
+        }
     }
 
     /// The repository on show, as listed.
@@ -219,7 +256,7 @@ impl Dash {
         let down = (MOST_PX / w.max(h)).min(1.);
         let size = ((w * down) as u32, (h * down) as u32);
         let (plan, view, scale) = (plan.clone(), self.view, self.scale * down);
-        let want = Ask { plan, lit: self.lit(), view, size, scale };
+        let want = Ask { plan, lit: self.lit(), view, size, scale, named: !self.quiet };
         if self.drawn.as_ref().is_some_and(|drawn| drawn.same(&want)) {
             return;
         }
@@ -418,9 +455,7 @@ fn ago(at: u64, now: u64) -> String {
 
 impl Render for Dash {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for picture in self.retired.drain(..) {
-            let _ = window.drop_image(picture);
-        }
+        self.let_go(window);
         let macs = self.state.iter().flat_map(|state| &state.mains);
         let up: Vec<String> = macs.filter(|m| m.connected).map(|m| m.name.clone()).collect();
         let link = match (&self.state, up.is_empty()) {
@@ -465,6 +500,10 @@ impl Render for Dash {
                         cx.notify();
                     },
                 ))
+            }))
+            .children(cover::CAN.then(|| {
+                look::button("curtain", Kind::Ghost, "Draw the Curtain", None)
+                    .on_click(|_, window, cx| curtain::ask_draw(window, cx))
             }))
             .child(
                 look::button("full", Kind::Ghost, "Full screen", Some("F11"))

@@ -27,6 +27,8 @@ pub(crate) struct Ask {
     /// In pixels, `scale` of them a point.
     pub(crate) size: (u32, u32),
     pub(crate) scale: f32,
+    /// Its big folders' names on their plinths.
+    pub(crate) named: bool,
 }
 
 impl Ask {
@@ -70,7 +72,7 @@ impl Renderer {
         let (detail, _) = laid.tree.select(&camera, ask.size.1 as f32, now, laid.detail.as_ref());
         (scene.shown, scene.glow) = laid.tree.apply(&mut scene.blocks, &detail, now, 0);
         laid.detail = Some(detail);
-        let labels = labels(&self.gpu, &scene, ask);
+        let labels = if ask.named { labels(&self.gpu, &scene, ask) } else { Vec::new() };
         let (w, h) = ask.size;
         let picture = self.gpu.render_boxes(&scene, &laid.boxes, w, h, 1., false, &labels)?;
         let image = image::RgbaImage::from_raw(picture.width, picture.height, picture.bgra);
@@ -114,8 +116,14 @@ mod tests {
     fn a_city_is_drawn() {
         let files = [("src/a.rs".to_string(), 900), ("src/b.rs".to_string(), 200), ("docs/c.md".to_string(), 80)];
         let plan = Arc::new(ottospace_core::atlas::atlas(&ottospace_core::atlas::repo(&files)));
-        let ask =
-            Ask { plan, lit: vec![("src/a.rs".into(), 0xffb900)], view: View::default(), size: (320, 200), scale: 1. };
+        let ask = Ask {
+            plan,
+            lit: vec![("src/a.rs".into(), 0xffb900)],
+            view: View::default(),
+            size: (320, 200),
+            scale: 1.,
+            named: true,
+        };
         let mut renderer = match Renderer::new() {
             Ok(renderer) => renderer,
             Err(why) => return eprintln!("no GPU here: {why}"),

@@ -136,3 +136,15 @@ Where the sections below disagree, **Decided** (at the end) wins, then **Slices*
 12. **The machines under them** (2026-12-30; `workers` flag). `machines --all`, typed once the rows are in: this
    Mac and each paired machine, its cores as the status bar's dots (a block is an agent), CPU, memory, and its agents, which add up to the rows'.
    Nine rows in all: a long list leaves the other its share, the machines left out on one line.
+
+## On a Windows worker (2026-12-31)
+
+The worker's window draws one of its own (`crates/ottospace-worker-window/src/window/{curtain,cover}.rs`), by the rules above:
+the user alone draws it, no padlock, its agents counted and never quoted.
+
+- **Lifted by Windows Hello**, asked at a key or click. Not set up: it is not drawn. Hello failing leaves another way:
+  Ctrl+Alt+Del, Lock, then sign in, which lifts it. Ctrl+Alt+Del and Esc does not: only the session's own lock counts.
+- **Keys kept:** the Windows key, Alt+Tab, Alt+Esc, Alt+F4, Alt+Space, Ctrl+Esc. Left: Ctrl+Alt+Del, Ctrl+Shift+Esc, and Win+L, which locks.
+- **It goes with its process:** a crash uncovers the screen, and never leaves the user stuck behind it.
+- **A lock by the machine's policy still comes.** No input is made up to put it off. Locked, no agent reads or acts in an app.
+- **Not yet:** the eyes, the board on the other displays, a fade, drawing it again after a restart.
