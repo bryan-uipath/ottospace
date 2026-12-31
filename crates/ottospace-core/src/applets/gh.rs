@@ -42,12 +42,14 @@ pub fn asked(request: &Request, url: &str) -> Result<Asked, Refused> {
         (None, true) => return Err(Refused::BadInput),
         (body, false) => (body.clone(), !request.method.reads()),
     };
-    // gh takes what holds `://` for a whole address.
-    let path = if graph { "graphql".into() } else { at.replace("://", "%3A//") };
+    // gh takes what holds `://` for a whole address, and fills in `:owner` as it does `{owner}`.
+    let path = if graph { "graphql".into() } else { at.replace(':', "%3A") };
     // `--include`: its status, which gh says nowhere else.
     let mut args: Vec<String> =
         ["api", "--hostname", "github.com", "--include", "--method", request.method.name()].map(String::from).into();
-    args.extend(request.headers.iter().flat_map(|(name, value)| ["-H".into(), format!("{name}: {value}")]));
+    // A document's type is gh's to say, JSON: read as a form, its strings could hold another document.
+    let sent = request.headers.iter().filter(|(name, _)| !(graph && name.eq_ignore_ascii_case("content-type")));
+    args.extend(sent.flat_map(|(name, value)| ["-H".into(), format!("{name}: {value}")]));
     if body.is_some() {
         args.extend(["--input", "-"].map(String::from));
     }
@@ -112,7 +114,7 @@ mod tests {
     #[test]
     fn a_read_goes_to_gh_as_fixed_arguments_and_its_words_on_standard_input() {
         let read = of(Method::Get, "/search/issues?q=is:pr&u=https://a", None).unwrap();
-        let args = "api --hostname github.com --include --method GET -- /search/issues?q=is:pr&u=https%3A//a";
+        let args = "api --hostname github.com --include --method GET -- /search/issues?q=is%3Apr&u=https%3A//a";
         assert_eq!((read.args.join(" ").as_str(), read.body, read.writes), (args, None, false));
         let read = graph("query A { viewer { login } } # mutation").unwrap();
         assert_eq!(read.args.join(" "), "api --hostname github.com --include --method POST --input - -- graphql");
@@ -161,7 +163,20 @@ mod tests {
     }
 
     #[test]
+    fn a_page_names_no_other_type_for_a_document() {
+        let headers = [("Content-type", "application/x-www-form-urlencoded"), ("Accept", "a")];
+        let headers = headers.map(|(name, value)| (name.to_string(), value.to_string())).to_vec();
+        let url = "https://api.github.com/graphql";
+        let body = Some(r#"{"query":"{ a(b: \"&query=mutation{c}&\") }"}"#.to_string());
+        let asked = asked(&Request { url: url.into(), method: Method::Post, headers, body }, url).unwrap();
+        let args = "api --hostname github.com --include --method POST -H Accept: a --input - -- graphql";
+        assert_eq!((asked.args.join(" ").as_str(), asked.writes), (args, false));
+    }
+
+    #[test]
     fn no_word_of_a_page_is_ghs_own() {
+        let filled = of(Method::Get, "/search/issues?q=repo:owner/a", None).unwrap();
+        assert_eq!(filled.args.last().unwrap(), "/search/issues?q=repo%3Aowner/a");
         for at in ["/repos/{owner}/{repo}", "/a?b={branch}"] {
             assert_eq!(of(Method::Get, at, None), Err(Refused::BadInput), "{at}");
         }

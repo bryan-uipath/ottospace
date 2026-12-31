@@ -2580,7 +2580,7 @@ that host alone. `gh` makes the call (`gh api`, fixed arguments, the words on it
 the page gets no header of the answer. `read` is then `GET`, `HEAD`, and a `POST` to `/graphql` whose document parses and holds
 queries alone: one `mutation` or `subscription` in it, whichever operation it names, needs `write`; so does any other `POST`. What is sent is
 the document as Taloplex read it, comments gone; one with a `"""` string is refused. A page may set `Accept`, `Content-Type`,
-`If-None-Match` and `X-GitHub-Api-Version`. `write` lets it do all your `gh` can: merge, comment, push, delete. `gh` follows GitHub's own
+`If-None-Match` and `X-GitHub-Api-Version`; to `/graphql` it is always JSON. `write` lets it do all your `gh` can: merge, comment, push, delete. `gh` follows GitHub's own
 redirects, and looks its host up itself.
 
 Taloplex makes any other call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the card
