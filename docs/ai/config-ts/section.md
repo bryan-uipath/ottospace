@@ -1,6 +1,6 @@
 # `section`: Skills, rebuilt on `config.ts`
 
-2026-12-30. Slice 9 of [plan.md](plan.md). Steps 1 and 2 are built; the Rust section is still there (step 3).
+2026-12-30. Slice 9 of [plan.md](plan.md). Built: Skills is a section of `config.builtins.ts`, and the Rust one is gone.
 
 Bryan: "maybe we can delegate a new task to replace our skills viewer with a custom app, primarily as an exercise to extend our API and
 pull out 'bespoke' functionality".
@@ -50,13 +50,12 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 (`projects::due`), for any section. Each is one run of bun.
 
 - Measured: a read of `config.builtins.ts` took 61 ms at the median, 162 at most, 205 the first time (bun 1.3.10, 30 runs, the Mac at a load
-  of 85; `plan.md` has 20 ms on a quiet one). At one in 10 s that is under 1 % of one core, and none while closed.
-- The rows before stay up while it runs, and if it fails, with one line over them that says why. A first opening is empty until it
+  of 85; `plan.md` has 20 ms on a quiet one). At one in 10 s that is under 1 % of one core, and none while closed, after the first of Taloplex's own.
+- The rows before stay up while it runs, and if it fails, with one line over them that says why. A first opening of one of the user's is empty until it
   answers, the one place it is slower than Rust: 376 ms at the median against 62 (seven starts of a dev build, from the click to rows in the
   state, a Mac at a load of 35 to 75). Opened again, its rows are there at once.
-- To settle in step 3: that first opening, e.g. by one read of Taloplex's own sections once it has started; and on a change of workspace, the rows
-  of the one before stay until the read ends, where Rust drops them at once; if that read fails they stay
-  for good, and open files of the other checkout.
+- So Taloplex's own sections are read once as it starts, before one is opened: one run of bun. The user's are not: their code runs as they open it.
+- On another workspace the rows of the one before, the global ones too, stay up until the read ends, but open nothing; if it fails, they go.
 - Late rows (of another workspace, a file since reloaded, or a section closed since) are dropped, and asked for again.
 - An Undo of a reload keeps the open section, with its rows, until the text put back says what it registers.
 - Not chosen: running again only when an answer it asked for changed. It cannot see what `shell.cmd` read.
@@ -77,10 +76,10 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 1. **`section`, `open.file`, `workspace.current`**: `api.ts`, `taloplex.ts`, `host.ts`, the core, the rail and sidebar, `config check` naming sections;
    their rows in [taloplex-api.md](../taloplex-api.md), `docs/reference.md`, the guide's line. → core tests, `prop.rs` makers, one e2e test with a
    made-up section: opens, folds, ↵ opens the file, read again, a failure keeps the rows.
-2. **Skills in `config.builtins.ts`**, beside the Rust one, titled "Skills (config.ts)" until step 3. → `scripts/shot` of both on the same made-up
+2. **Skills in `config.builtins.ts`**, beside the Rust one, titled "Skills (config.ts)" until step 3. Built. → `scripts/shot` of both on the same made-up
    home, side by side; the time to first rows of each.
 3. **The Rust section goes**: `Section::Skills`, `SkillGroup`, `render_skills_section`, `skills_bar`. `ottospace-routines::skills`, `Skill` and what
-   `$skill` reads stay. → every line of "As good" below holds.
+   `$skill` reads stay. Built. → every line of "As good" below holds.
 
 ## As good
 
@@ -93,8 +92,8 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 | One that did not read | `tone: "error"`, `detail` |
 | Read on opening, on another workspace, each 10 s | above |
 
-## Decided by Bryan, for step 3
+## Decided by Bryan
 
 `config_ts` is experimental, off by default; Skills is there for everyone. Deleting the Rust section would take Skills from all who have
-not turned the flag on. So **built-in sections run without the flag**, which then guards the user's own file and the built-in commands. It lands
-with the deletion: before it, all would see Skills twice.
+not turned the flag on. So **built-in sections run without the flag**, which then guards the user's own file and the built-in commands. Skills now
+needs the app's bun. A first run of the file that fails, as on a Mac too busy at login, is tried again every 10 s.

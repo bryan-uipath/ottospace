@@ -1,5 +1,5 @@
 # Four sections grouped, one heading: the repository's first, then Global (Agents: Built-in, then Global).
-{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_SKILLS_HOME":"{ROOT}/user","OTTOSPACE_REPOS":"{ROOT}/canvas"}}
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_BUN":"{BUN}","OTTOSPACE_SKILLS_HOME":"{ROOT}/user","OTTOSPACE_REPOS":"{ROOT}/canvas"}}
 {"write":"canvas/.git/HEAD","text":"ref: refs/heads/main\n","first":true}
 {"write":"canvas/.ottospace/apps/bench/app.json","text":"{\"name\": \"Render bench\"}","first":true}
 {"write":"canvas/.ottospace/apps/bench/index.html","text":"<h1>Render bench</h1>","first":true}
@@ -23,6 +23,8 @@
 {"until":"agents_bar.rows","len":4}
 {"settle":500}
 {"shot":"agents"}
-{"section":"skills"}
+{"until":"config_ts.sections","len":1}
+{"section":{"own":0}}
+{"until":"config_ts.sections.0.rows","len":6}
 {"settle":800}
 {"shot":"skills"}

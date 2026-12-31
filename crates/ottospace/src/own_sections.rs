@@ -8,7 +8,6 @@ use ottospace_core::model::own_sections::{Icon, Level, RowIcon, Tone};
 use ottospace_core::{Action, Axis, Origin, Section, theme};
 
 use crate::look::rgb;
-use crate::skills::sub_heading;
 use crate::{Mark, SECTIONS, Tooltip, Workspace, cut_text, now_ms, rect, row_meta, ui, well};
 
 fn icon_of(icon: Icon) -> &'static str {
@@ -94,7 +93,8 @@ impl Workspace {
                 return ui::list_row(("own", at), ui::Row::Inert, state);
             };
             // One that opens nothing does not look as if it did.
-            let kind = if line.open.is_some() { ui::Row::Normal } else { ui::Row::Inert };
+            let opens = this.model.own_opens(id, &line);
+            let kind = if opens { ui::Row::Normal } else { ui::Row::Inert };
             let row = ui::list_row(("own", at), kind, state);
             // The whole title first: the row may cut it.
             let tip = line.hover.map_or(line.title.clone(), |hover| format!("{}\n{hover}", line.title));
@@ -109,7 +109,7 @@ impl Workspace {
                 .children(icon)
                 .children(line.detail.map(row_meta))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-                .when(line.open.is_some(), |row| {
+                .when(opens, |row| {
                     let mark = this.controls.mark(format!("own:{at}"));
                     row.child(mark).on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                         let axis = if e.modifiers().shift { Axis::Down } else { Axis::Right };
@@ -135,7 +135,7 @@ impl Workspace {
                     Level::Row => ("row", None),
                 };
                 let row = marks.get(&Mark::Own(at)).copied().map(rect);
-                serde_json::json!({ "kind": kind, "count": count, "opens": line.open.is_some(), "row": row })
+                serde_json::json!({ "kind": kind, "count": count, "opens": self.model.own_opens(own.id, line), "row": row })
             };
             let rows: Vec<serde_json::Value> =
                 self.model.own_lines(own.id).iter().enumerate().filter(|_| open).map(line).collect();
@@ -144,4 +144,17 @@ impl Workspace {
         };
         self.model.own_sections().into_iter().map(section).collect()
     }
+}
+
+/// A name over rows in a well, and how many, if said: a folder's over its skills in a scope's well.
+pub(crate) fn sub_heading(label: &str, count: Option<usize>) -> impl IntoElement + use<> {
+    let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .pt_1()
+        .child(div().text_xs().text_color(rgb(theme::MUTED)).child(label.to_string()))
+        .children(count.map(|count| muted(format!("· {count}"))))
 }

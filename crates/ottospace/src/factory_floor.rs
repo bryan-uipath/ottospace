@@ -17,8 +17,8 @@ use ottospace_core::city_colours::{self, FolderColours};
 use ottospace_core::city_layers::Rest;
 use ottospace_core::factories::{Factory, Kind, Role, Station};
 use ottospace_core::factory_city::{Belt, Canvas, FLAT, Plan, Site, Step};
-use ottospace_core::factory_log::{How, Packet, PacketId, Run};
-use ottospace_core::factory_work::{Demo, Held, Tone, Work};
+use ottospace_core::factory_log::{Entry, How, Packet, PacketId, Run};
+use ottospace_core::factory_work::{Demo, Held, Rides, Tone, Work};
 use ottospace_core::marks::MarkInput;
 use ottospace_core::model::factory_run::Power;
 use ottospace_core::motion::Anim;
@@ -113,6 +113,21 @@ pub struct Floors {
     /// The made-up work playing, a pane's each, and the panes where it is over.
     demos: RefCell<HashMap<PaneId, Play>>,
     over: RefCell<Vec<PaneId>>,
+    rides: RefCell<HashMap<PaneId, Riding>>,
+}
+
+/// The packets on their way over a pane's city.
+#[derive(Default)]
+struct Riding {
+    /// The factory's file and its hash: another's has other belts.
+    of: (String, String),
+    rides: Vec<(Rides, Clock)>,
+    /// How far those before rolled each belt: its arrows stay where they came to.
+    rolled: Vec<f32>,
+}
+
+fn rides_of(factory: &Factory) -> (String, String) {
+    (factory.file.clone(), factory.hash.clone())
 }
 
 struct Play {
@@ -274,7 +289,7 @@ fn sign(kind: &Kind, role: Role) -> Sign {
     }
 }
 
-/// `site`'s boxes: its pad, its storeys with the light of its work in them, a floor for each item it holds
+/// `site`'s boxes: its pad, its own block, lit while it works, a layer for each item it holds
 /// (those worked on first), and its roof in its colour.
 fn building(site: &Site, held: Held, picked: bool, broken: bool, flat: bool) -> Vec<Instance> {
     let own = if broken { hex(theme::ERROR) } else { colour(site.role) };
@@ -282,28 +297,25 @@ fn building(site: &Site, held: Held, picked: bool, broken: bool, flat: bool) -> 
     let mut out = vec![slab(&site.pad, hex(Token::FactoryPad), edge, 0.9, 0., None)];
     let (low, high) = (site.body.min[1], site.body.max[1]);
     let wall = hex(Token::FactoryWall);
-    let all = site.storeys + site.floors;
-    // A held item's floor is as high as the core made room for; its own storeys share the rest.
-    let own_high = (high - low - site.held_high) / site.storeys as f32;
+    // A held item's layer is as high as the core made room for; its own block has the rest.
+    let own_high = high - low - site.held_high;
+    let roof_high = (site.body.max[0] - site.body.min[0]) * 0.05 * if flat { FLAT } else { 1. };
     let floor_high = site.held_high / site.floors.max(1) as f32;
     let mut y = low;
-    for i in 0..all {
-        let own_storey = i < site.storeys;
-        let tall = if own_storey { own_high } else { floor_high };
+    for i in 0..=site.floors {
+        let tall = if i == 0 { own_high } else { floor_high };
         let mut one = site.body;
         (one.min[1], one.max[1]) = (y, y + tall);
         y += tall;
-        let state = match own_storey {
-            true => {
-                held.running.filter(|at| *at >= 1. || (at * site.storeys as f32) as usize == i).map(|_| theme::RUNNING)
-            }
-            false => Some(held_colour(held, i - site.storeys)),
+        let state = match i.checked_sub(1) {
+            None => held.running.then_some(theme::RUNNING),
+            Some(item) => Some(held_colour(held, item)),
         };
         let (face, line) = match state {
             Some(state) => (dim(wall, hex(state)), hex(state)),
             None => (wall, dim(own, wall)),
         };
-        let roof = (i + 1 == all).then_some((own, own_high * 0.3));
+        let roof = (i == site.floors).then_some((own, roof_high));
         out.push(slab(&one, face, line, 1., 0., roof));
     }
     // From above a tower shows no height: a mark for each floor, along the pad's far edge.
@@ -483,7 +495,7 @@ impl Workspace {
         if demos.get(&id).is_some_and(|play| !demo || !play.demo.plays(factory)) {
             demos.remove(&id);
             self.floors.over.borrow_mut().extend(demo.then_some(id));
-            return self.model.factory_work(factory);
+            return self.floor_now(id, factory, window);
         }
         if demo
             && !demos.contains_key(&id)
@@ -494,7 +506,7 @@ impl Workspace {
             clock.begin(Instant::now());
             demos.insert(id, Play { demo, seconds, fullest, clock });
         }
-        let Some(play) = demos.get_mut(&id) else { return self.model.factory_work(factory) };
+        let Some(play) = demos.get_mut(&id) else { return self.floor_now(id, factory, window) };
         // Under Reduce Motion one still of it, at its fullest.
         if crate::dial::calm() {
             play.demo.to(play.fullest);
@@ -506,6 +518,46 @@ impl Workspace {
         play.demo.work().clone()
     }
 
+    /// What is so, the packets just moved still on their way.
+    fn floor_now(&self, id: PaneId, factory: &Factory, window: &Window) -> Work {
+        let mut work = self.model.factory_work(factory);
+        let mut all = self.floors.rides.borrow_mut();
+        all.retain(|pane, riding| *pane != id || riding.of == rides_of(factory));
+        if let Some(Riding { rides, rolled, .. }) = all.get_mut(&id) {
+            work.run = rolled.clone();
+            rides.retain_mut(|(ride, clock)| {
+                let share = clock.frame(window);
+                match share {
+                    Some(share) => ride.on(share * ride.seconds(), &mut work),
+                    None => [&mut *rolled, &mut work.run].into_iter().for_each(|run| ride.roll(ride.seconds(), run)),
+                }
+                share.is_some()
+            });
+        }
+        work
+    }
+
+    /// `entry`, on disk and not yet applied, moves packets: they ride over each city of `file` on show. One not on
+    /// show has them there when it is next looked at.
+    pub(crate) fn floor_rides(&self, file: &str, entry: &Entry) {
+        for id in self.model.drawn_panes() {
+            let Some(factory) = self.model.factory_shown(id).filter(|factory| factory.file == file) else { continue };
+            let mut all = self.floors.rides.borrow_mut();
+            let of = rides_of(factory);
+            let riding = all.entry(id).or_default();
+            if riding.of != of {
+                *riding = Riding { of, ..Riding::default() };
+            }
+            riding.rides.iter_mut().for_each(|(ride, _)| ride.leave(entry));
+            let Some(ride) = self.model.factory_log(factory).and_then(|log| Rides::of(factory, log, entry)) else {
+                continue;
+            };
+            let mut clock = Clock::new(Anim::FactoryRide, Some(id), Duration::from_secs_f32(ride.seconds()));
+            clock.begin(Instant::now());
+            riding.rides.push((ride, clock));
+        }
+    }
+
     /// Demos played to their end are stopped, and those of panes gone forgotten.
     pub(crate) fn end_demos(&mut self, window: &Window, cx: &mut Context<Self>) {
         for pane in self.floors.over.take() {
@@ -513,6 +565,7 @@ impl Workspace {
             cx.notify();
         }
         self.floors.demos.borrow_mut().retain(|id, _| self.model.factory_shown(*id).is_some());
+        self.floors.rides.borrow_mut().retain(|id, _| self.model.factory_shown(*id).is_some());
     }
 
     /// Takes the pictures made, and forgets the panes gone.
@@ -721,7 +774,7 @@ impl Workspace {
                     Held { yours: true, .. } => Some((theme::NEEDS_YOU, held.count().to_string())),
                     Held { working: 1.., .. } => Some((theme::RUNNING, held.count().to_string())),
                     Held { waiting: 1.., .. } => Some((theme::TEXT, held.count().to_string())),
-                    Held { running: Some(_), .. } => Some((theme::RUNNING, "working".into())),
+                    Held { running: true, .. } => Some((theme::RUNNING, "working".into())),
                     _ => None,
                 }
                 .map(|(own, said)| div().text_color(rgb(own)).child(said)),
@@ -780,7 +833,29 @@ impl Workspace {
                 rows.extend(agent.unasked.then(|| row("Prompts", "none".into()).text_color(rgb(theme::WARNING))));
                 told = own;
             }
-            Kind::Routine { name, .. } => rows.push(row("Routine", name.clone())),
+            Kind::Routine { name, .. } => {
+                rows.push(row("Routine", name.clone()));
+                let found = self.model.factory_log(factory).and_then(|log| log.found.get(&station.id));
+                rows.extend(found.map(|found| {
+                    let some = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}"));
+                    let new = Some(if found.failed {
+                        "could not look".into()
+                    } else if found.new == 0 {
+                        "nothing new".into()
+                    } else {
+                        format!("{} new", found.new)
+                    });
+                    let said = [new, some(found.known, "known"), some(found.over, "left out: the queue is full")];
+                    let ago = progress::duration(self.model.now().saturating_sub(found.at));
+                    row("Found", format!("{} · {ago} ago", said.into_iter().flatten().collect::<Vec<_>>().join(" · ")))
+                }));
+                let why = found.filter(|found| found.failed).map(|found| found.said.clone());
+                rows.extend(why.map(|why| div().text_color(rgb(theme::WARNING)).child(why)));
+                let off = self.model.factory_power(factory) != Power::On && !factory.own;
+                let queue = station.to.first().map_or("", |(_, to)| to);
+                let said = format!("Its finds go to {queue} once the factory is on");
+                rows.extend(off.then(|| div().text_color(rgb(theme::MUTED)).child(said)));
+            }
             _ => {}
         }
         rows.extend((!station.output.is_empty()).then(|| {
@@ -872,6 +947,20 @@ impl Workspace {
         let rows = log.queued(factory, &station.id).into_iter().map(|packet| {
             let (n, on) = (packet.id, !packet.urgent);
             let title = self.packet_title(id, factory, packet, cx);
+            // Whose words these are, before it is sent. Amber: they may be an outsider's.
+            let from = packet.found.as_ref().map(|found| {
+                let (color, said) = match found.external {
+                    true => (theme::WARNING, "It read what others wrote: read this before you send it\n\n"),
+                    false => (theme::MUTED, ""),
+                };
+                let tip = gpui::SharedString::from(format!("{said}{}", found.about));
+                div()
+                    .id(ElementId::Name(format!("factory-from:{id}:{n}").into()))
+                    .flex_none()
+                    .text_color(rgb(color))
+                    .child(found.from.clone())
+                    .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone()))))
+            });
             let urgent = ui::Face::Label(if packet.urgent { "Urgent" } else { "Next" }.into());
             let tip = if packet.urgent { "Back in its turn" } else { "Before the others" };
             let urgent = act(format!("factory-urgent:{id}:{n}"), urgent, tip, Step::Urgent { packet: n, on }, cx);
@@ -884,10 +973,12 @@ impl Workspace {
                 way.as_ref().map_or_else(|why| format!("Can't start: {why}"), |to| format!("Send it to {}", to.id));
             let start = (format!("factory-start:{id}:{n}"), ui::Face::Label("▶".into()), way.is_ok());
             let start = self.packet_act(id, start, &tip, Step::Start(n), cx);
-            let row = div().flex().items_center().gap_1().child(title).child(urgent).child(reject).child(start);
+            // Its title has the whole width.
+            let acts = div().flex().items_center().gap_1().children(from).child(div().flex_1());
+            let acts = acts.child(urgent).child(reject).child(start);
             // A try that came back says why.
             let why = packet.last.as_ref().map(|last| packet_said(("factory-why", n as usize), last));
-            div().flex().flex_col().child(row).children(why)
+            div().flex().flex_col().pb_1().child(div().flex().child(title)).child(acts).children(why)
         });
         let rows: Vec<_> = rows.collect();
         let list = div()
@@ -943,7 +1034,8 @@ impl Workspace {
     fn packet_title(&self, id: PaneId, factory: &Factory, packet: &Packet, cx: &mut Context<Self>) -> AnyElement {
         let n = packet.id;
         let opens = self.model.packet_task(&factory.file, n).is_some();
-        let tip = format!("{}{}", packet.title, if opens { "\nOpen its conversation" } else { "" });
+        let about = packet.found.as_ref().map(|found| format!("\n\n{}", found.about)).unwrap_or_default();
+        let tip = format!("{}{}{about}", packet.title, if opens { "\nOpen its conversation" } else { "" });
         let open = cx.listener(move |this, _, window, cx| this.floor_step(id, Step::Open(n), window, cx));
         let mark = format!("factory-open:{id}:{n}");
         div()
@@ -1231,7 +1323,7 @@ impl Workspace {
             "power": self.model.factory_shown(id).map(|factory| format!("{:?}", self.model.factory_power(factory))),
             "moving": key.map(|key| key.work.moving.len()),
             "held": key.map(|key| key.work.held.iter().map(Held::count).collect::<Vec<_>>()),
-            "running": key.map(|key| key.work.held.iter().filter(|held| held.running.is_some()).count()),
+            "running": key.map(|key| key.work.held.iter().filter(|held| held.running).count()),
         })
     }
 }

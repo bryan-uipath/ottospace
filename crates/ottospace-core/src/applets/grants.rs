@@ -27,21 +27,29 @@ pub enum Access {
     Write,
 }
 
+/// Whose login a request carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Login {
+    /// The user's `gh`, for GitHub's API alone (`gh`).
+    Gh,
+}
+
 /// One line of `uses`: a host, and what may be done there. Another access is another line, asked anew.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     #[serde(rename = "network")]
     pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<Login>,
     pub access: Access,
 }
 
 impl Line {
-    /// e.g. `read api.example.com`.
+    /// e.g. `read api.example.com`, `read api.github.com as you`.
     pub fn words(&self) -> String {
-        match self.access {
-            Access::Read => format!("read {}", self.host),
-            Access::Write => format!("read and write {}", self.host),
-        }
+        let access = if self.access == Access::Read { "read" } else { "read and write" };
+        format!("{access} {}{}", self.host, if self.login.is_some() { " as you" } else { "" })
     }
 }
 
@@ -57,6 +65,7 @@ pub fn uses(text: &str) -> Result<Vec<Line>, String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Host {
+        login: Option<Login>,
         access: Access,
     }
     let manifest: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
@@ -69,7 +78,10 @@ pub fn uses(text: &str) -> Result<Vec<Line>, String> {
         return Err(format!("uses: more than {MAX_LINES} hosts"));
     }
     let line = |(host, of): (String, Host)| match is_host(&host) {
-        true => Ok(Line { host, access: of.access }),
+        true if of.login.is_some() && host != super::gh::HOST => {
+            Err(format!("uses: the gh login is for {} alone", super::gh::HOST))
+        }
+        true => Ok(Line { host, login: of.login, access: of.access }),
         false => Err("uses: network names a host on the internet, whole and in lower case".to_string()),
     };
     listed.network.into_iter().map(line).collect()
@@ -149,21 +161,32 @@ pub struct Card {
 impl Card {
     pub fn title(&self, name: &str) -> String {
         let host = &self.line.host;
+        let login = if self.line.login.is_some() { " as you, with your gh login" } else { "" };
         match self.line.access {
-            Access::Read => format!("{name} wants to read from {host}"),
-            Access::Write => format!("{name} wants to read from {host} and change things there"),
+            Access::Read => format!("{name} wants to read from {host}{login}"),
+            Access::Write => format!("{name} wants to read from {host} and change things there{login}"),
         }
     }
 
     /// What Allow gives, in one sentence; one more for where what it reads could go besides.
     pub fn consequence(&self) -> String {
+        let gh = self.line.login.is_some();
+        let (reads, writes, then) = if gh {
+            (
+                "read there all your gh can, private repositories too",
+                "read, merge, comment, push and delete there as you, all your gh can, private repositories too",
+                ",",
+            )
+        } else {
+            ("read there", "read, post, change and delete there", "")
+        };
         let does = match (self.line.access, self.draft) {
-            (Access::Read, false) => "it read there and send there anything it has",
-            (Access::Read, true) => "the app and its draft read there and send there anything they have",
-            (Access::Write, false) => "it read, post, change and delete there and send there anything it has",
+            (Access::Read, false) => format!("it {reads}{then} and send there anything it has"),
+            (Access::Read, true) => format!("the app and its draft {reads}{then} and send there anything they have"),
+            (Access::Write, false) => format!("it {writes}{then} and send there anything it has"),
             // A draft writes nowhere.
             (Access::Write, true) => {
-                "the app read, post, change and delete there, its draft read there, and both send there anything they have"
+                format!("the app {writes}, its draft {reads}, and both send there anything they have")
             }
         };
         let keeps = match (self.keeps, self.draft) {
@@ -386,7 +409,7 @@ mod tests {
     use crate::row_menu::MenuOf;
 
     fn line(host: &str, access: Access) -> Line {
-        Line { host: host.into(), access }
+        Line { host: host.into(), login: None, access }
     }
 
     fn read(host: &str) -> Vec<Line> {
@@ -437,6 +460,8 @@ mod tests {
         assert_eq!(of(r#"{"network":{"a.example.com":{"access":"read"}}}"#), Ok(read("a.example.com")));
         let write = vec![line("a.example.com", Access::Write)];
         assert_eq!(of(r#"{"network":{"a.example.com":{"access":"write"}}}"#), Ok(write));
+        let gh = of(r#"{"network":{"api.github.com":{"login":"gh","access":"read"}}}"#).unwrap();
+        assert_eq!((gh[0].login, gh[0].words().as_str()), (Some(Login::Gh), "read api.github.com as you"));
         for bad in [
             "[]",
             "null",
@@ -447,6 +472,8 @@ mod tests {
             r#"{"network":{"a.example.com":{}}}"#,
             r#"{"network":{"a.example.com":{"access":"all"}}}"#,
             r#"{"network":{"a.example.com":{"access":"read","login":"aws"}}}"#,
+            r#"{"network":{"a.example.com":{"access":"read","login":"gh"}}}"#,
+            r#"{"network":{"github.com":{"access":"read","login":"gh"}}}"#,
             r#"{"network":{"A.example.com":{"access":"read"}}}"#,
             r#"{"network":{"*.example.com":{"access":"read"}}}"#,
             r#"{"network":{"a.example.com:8080":{"access":"read"}}}"#,
@@ -527,6 +554,26 @@ mod tests {
         // The one before is gone: back at it, it is asked again.
         m.update(Action::AppletGone { pane }.sent_by(Origin::System));
         assert_eq!(ask(&mut m, asks(pane, 6, read("a.example.com"))), []);
+    }
+
+    /// The login is another line: a yes to the host without it is none to it.
+    #[test]
+    fn a_login_is_asked_by_itself_and_says_whose_it_is() {
+        let plain = read("a.example.com");
+        let (mut m, pane) = open(plain.clone());
+        ask(&mut m, asks(pane, 1, plain.clone()));
+        answer(&mut m, pane, 1, true);
+        let gh = |access: Access| vec![Line { login: Some(Login::Gh), ..line("a.example.com", access) }];
+        assert_eq!(ask(&mut m, asks(pane, 2, gh(Access::Read))), []);
+        let card = &m.applets.cards[0];
+        assert_eq!(card.title("Wheel"), "Wheel wants to read from a.example.com as you, with your gh login");
+        assert!(card.consequence().contains("private repositories too"));
+        answer(&mut m, pane, 2, true);
+        assert_eq!(ask(&mut m, Use { writes: true, ..asks(pane, 3, gh(Access::Read)) }), [(3, NO)]);
+        assert_eq!(ask(&mut m, asks(pane, 4, gh(Access::Write))), []);
+        assert!(
+            m.applets.cards[0].consequence().contains("merge, comment, push and delete there as you, all your gh can")
+        );
     }
 
     #[test]

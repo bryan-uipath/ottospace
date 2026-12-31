@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
 use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step, VarsDo};
+use ottospace_core::model::side_rail::Act;
 use ottospace_core::model::trees::Tree;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
@@ -38,6 +39,7 @@ pub(crate) mod desktop;
 mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
+mod looks;
 pub(crate) mod proof;
 mod work;
 
@@ -149,6 +151,8 @@ pub(crate) struct Link {
     /// Tasks' work on its way to them.
     moves: work::Moves,
     backs: back::Backs,
+    /// The machine's worktree the code view shows.
+    looks: looks::Looks,
     /// Evidence on its way from them.
     pub(crate) proofs: proof::Proofs,
     renewed: Option<Instant>,
@@ -187,6 +191,7 @@ impl Default for Link {
             jobs: job::Jobs::default(),
             moves: work::Moves::new(),
             backs: back::Backs::new(),
+            looks: looks::Looks::new(config::get().home.clone().unwrap_or_default().join("looks")),
             proofs: proof::Proofs::default(),
             renewed: None,
             hosts: hosts::Machines::default(),
@@ -536,6 +541,7 @@ impl Workspace {
         let (out, ended) = self.workers.backs.step();
         out.into_iter().for_each(|(worker, msg)| self.send_to(worker, vec![msg]));
         self.back_ended(ended, window, cx);
+        self.look_step(window, cx);
         // What each task keeps of its job: a `Start` written, answered, refused, ended.
         for (task, job) in self.workers.jobs.take_changes() {
             self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
@@ -737,6 +743,7 @@ impl Workspace {
                             .collect();
                         older.into_iter().for_each(|id| drop(self.workers.close(id)));
                         // Nothing begun on that one goes on here.
+                        self.workers.looks.lost(worker);
                         self.workers.proofs.keep(|of, _| of != worker);
                         self.set_state(conn, State::Up { key, worker, session: Box::new(session) });
                         let (rev, version) = (hello.policy_rev, hello.version);
@@ -841,6 +848,24 @@ impl Workspace {
         }
     }
 
+    /// The machine's worktree on show looked at again, when it is due.
+    fn look_step(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let away = self.model.tasks.all().filter(|task| task.machine.is_some());
+        self.workers.looks.keep(away.filter_map(|task| Some((task.id, task.job.as_ref()?.id.clone()))).collect());
+        let asked = self.model.look_asked();
+        let version = asked.as_ref().map_or(0, |of| self.workers.jobs.version(of.worker));
+        let (out, looked) = self.workers.looks.step(asked, version, |worker| self.model.look_free(worker));
+        out.into_iter().for_each(|(worker, msg)| self.send_to(worker, vec![msg]));
+        self.looked(looked, window, cx);
+    }
+
+    fn looked(&mut self, looked: Vec<looks::Looked>, window: &Window, cx: &mut Context<Self>) {
+        for (task, look) in looked {
+            self.dispatch(Action::SideRail(Act::Looked { task, look }), Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
     /// Its worktrees asked for, one removed first (`Effect::TreesRead`): an older worker cannot say.
     pub(crate) fn trees_read(
         &mut self,
@@ -867,6 +892,7 @@ impl Workspace {
         self.work_ended(ended.into_iter().collect(), window, cx);
         let ended = self.workers.backs.lost(worker);
         self.back_ended(ended.into_iter().collect(), window, cx);
+        self.workers.looks.lost(worker);
         self.workers.proofs.keep(|of, _| of != worker);
         self.dispatch(Action::WorkerLost { worker, at }, Origin::System, window, cx);
     }
@@ -919,6 +945,9 @@ impl Workspace {
             let (next, ended) = self.workers.backs.heard(worker, &msg);
             self.send_to(worker, next.into_iter().collect());
             self.back_ended(ended.into_iter().collect(), window, cx);
+            let (next, looked) = self.workers.looks.heard(worker, &msg);
+            self.send_to(worker, next.into_iter().collect());
+            self.looked(looked.into_iter().collect(), window, cx);
             let back = self.workers.jobs.heard(worker, msg);
             let refused = std::mem::take(&mut self.workers.jobs.unmoved);
             self.work_ended(refused.into_iter().map(|(task, why)| (task, Err(why))).collect(), window, cx);

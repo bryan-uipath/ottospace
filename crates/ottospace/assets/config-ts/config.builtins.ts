@@ -61,6 +61,8 @@ function row({ name, description, file, source, error }: Skill): Row {
   const hover = [description, source && `Linked from ${short(source)}`, error && `Can't read: ${error}`, short(file)];
   return {
     title: name,
+    // Two folders may name one skill: the row chosen stays its own as another is added.
+    key: file,
     hover: hover.filter(Boolean).join("\n"),
     icon: source ? "link" : undefined,
     tone: error ? "error" : source ? "dim" : undefined,
@@ -70,7 +72,7 @@ function row({ name, description, file, source, error }: Skill): Row {
 }
 
 // The skills your agents can load: the workspace's under its repository's name, then your own; in each, by whose folder.
-section("Skills (config.ts)", {
+section("Skills", {
   icon: "book",
   empty: "No skills yet: each folder with a SKILL.md in ~/.claude/skills, ~/.codex/skills or ~/.agents/skills is one.",
   rows: async () => {
