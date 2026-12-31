@@ -193,7 +193,7 @@ Design note: `docs/ai/attention/plan.md`.
   changes in `e2e.rs` (and those using a helper it changes), the areas of its paths
   (`scripts/e2e-for.areas`), a smoke set; a change no test reads (docs alone) none, its summary says
   so. A path the table does not know prints the full suite instead. `--run` runs them under nextest
-  (the full suite there), `--smoke` the smoke set alone, `--main` what a push to `main` runs (the table's `main:`, smoke and broad sets), `--ci-size` at CI's window. It builds
+  (the full suite there), `--smoke` the smoke set alone, `--main` what a push to `main` runs (the table's `main:`, smoke and broad sets; with a `<base>`, what the change since can affect too, to about 20 min), `--ci-size` at CI's window. It builds
   first, then takes the machine's one e2e slot (a lock in `~/.cache/ottospace/e2e-for`, every checkout's) for the tests alone. It refuses
   a locked screen, a taken slot, or an e2e run started without it; `--wait` waits instead, in line,
   smallest selection first (over 20 minutes waiting: by arrival). Agents use `--wait`, never a loop
@@ -269,7 +269,8 @@ Design note: `docs/ai/attention/plan.md`.
   suite is a step that does not stop the next; the last step fails the job if any failed, and the
   summary lists each suite's outcome and the failed tests. A full run takes two runners (`part`: 1 has clippy, the unit
   tests and half of `cargo e2e`, 2 the other half and `cargo e2e-apps`), main's set and a pull request's subset one.
-- On `main`, `ci.yml` calls it on every push, `cargo e2e` by main's set (`scripts/e2e-for --main`: about 80 tests, 10 min; what
+- On `main`, `ci.yml` calls it on every push, `cargo e2e` by main's set and the tests affected since main's last green commit
+  (`scripts/e2e-for --main <base>`: about 80 tests, at most 20 min in all; what is left out runs nightly; what
   belongs in it: `scripts/e2e-for.areas`) (a newer push cancels the older run, so a burst of
   merges tests the newest tip). While it or `check` fails, `main-red` keeps one issue of its own (never one a person opened), "main is red":
   the failed tests and `git log <last green>..HEAD`; it closes when both pass again and opens again at the next red (a re-run of an

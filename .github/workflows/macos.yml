@@ -13,6 +13,10 @@ on:
         description: "The e2e tests: `full` (two runners), `main` (scripts/e2e-for --main) or `diff` (those the diff selects)"
         type: string
         required: true
+      base:
+        description: "`main`: the commit since which changes pick more tests; empty: main's set alone"
+        type: string
+        default: ''
       apps:
         description: Also run cargo e2e-apps
         type: boolean
@@ -54,8 +58,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # A pull request's merge commit and its base: what scripts/e2e-for diffs.
-          fetch-depth: 2
+          # What scripts/e2e-for diffs: a pull request's merge commit and its base; main since its last green commit (all history).
+          fetch-depth: ${{ inputs.e2e != 'main' && 2 || 0 }}
       - name: Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal --component clippy
@@ -119,11 +123,12 @@ jobs:
         env:
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
           TESTS: ${{ inputs.e2e }}
+          BASE: ${{ inputs.base }}
           PART: ${{ matrix.part }}
         run: |
           set -o pipefail
           if [ "$TESTS" = main ]; then
-            scripts/e2e-for --main --run
+            scripts/e2e-for --main ${BASE:+"$BASE"} --run
           elif [ "$TESTS" = diff ]; then
             # The full suite itself when the diff reaches every test (a dependency, the harness, a
             # path its table does not know).

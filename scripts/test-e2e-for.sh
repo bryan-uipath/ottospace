@@ -171,6 +171,18 @@ run "$for_" --main
 check "--main, docs alone: main's set all the same" picks tasks_are_kept_between_runs
 check "--main: smoke" picks splits_are_drawn_where_the_layout_says
 check "--main: broad" picks focus_and_close_follow_the_layout
+run "$for_" --main main
+check "--main <base>, docs alone: no more" says "and 0 of 0 affected"
+run "$for_" --main no-such-commit
+check "--main, no such base: its set alone" picks tasks_are_kept_between_runs
+check "--main, no such base: exits 0" [ "$status" = 0 ]
+git -C "$repo" checkout -q case-docs-and-area
+run "$for_" --main main
+check "--main <base>: the area's too" picks the_calendar_says_it_loads_what_failed_and_tries_again
+git -C "$repo" checkout -q case-harness
+run "$for_" --main main
+check "--main <base>, every test reached: never the full suite" sh -c "! printf '%s' \"\$1\" | grep -q 'the full suite'" _ "$out"
+run "$for_" --main
 check "--main: not the rest" sh -c "! printf '%s' \"\$1\" | grep -q '^  the_calendar_says'" _ "$out"
 git -C "$repo" checkout -q main
 change harness-helper edit "$e2e" 'fn rect(value: &Value) -> [f64; 4] {' $'fn rect(value: &Value) -> [f64; 4] {\n    let _ = 1;'
