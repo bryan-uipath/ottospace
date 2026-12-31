@@ -412,7 +412,11 @@ mod tests {
 
     fn built_in(m: &mut Model, sections: &str) {
         use crate::model::config_ts::{Registered, Step};
-        let said = Ok(Registered { commands: vec![], sections: serde_json::from_str(sections).expect("sections") });
+        let said = Ok(Registered {
+            commands: vec![],
+            sections: serde_json::from_str(sections).expect("sections"),
+            ..Registered::default()
+        });
         m.update(Action::ConfigTs(Step::BuiltIn { said }).sent_by(Origin::System));
     }
 

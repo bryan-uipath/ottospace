@@ -7,6 +7,7 @@
 mod arcs;
 mod controls;
 mod motions;
+pub(crate) mod pins;
 pub(crate) mod pulls;
 mod ranges;
 mod roof;
@@ -980,6 +981,8 @@ struct Place {
     hovered_agent: Option<String>,
     /// The pull requests' discs the last paint drew.
     pulls: Vec<pulls::PullIcon>,
+    /// The dots of `config.ts`'s layers the last paint drew.
+    own_pins: Vec<pins::PinDot>,
     /// Its agents' reads and searches playing (`glimmer`).
     glimmer: Glimmer,
     /// A picked function's callers and uses, on the rail's.
@@ -2034,6 +2037,7 @@ impl Drawn {
             "lit": lit, "labels": names.len(), "names": names, "spots": made.map(|made| spots(made, [x, y, w, h])), "failed": failed, "reads": reads,
             "renders": self.renders, "paints": self.paints, "render_us": made.map(|made| made.render_us),
             "prs": place.iter().flat_map(|place| &place.pulls).map(pulls::PullIcon::said).collect::<Vec<_>>(),
+            "own_pins": place.iter().flat_map(|place| &place.own_pins).map(pins::PinDot::said).collect::<Vec<_>>(),
             "hovered": hovered, "lit_tops": tops, "lit_beams": lit_beams, "pictures": self.in_use(),
             "first_ms": place.and_then(|place| place.first_ms),
             "glass": made.map(|made| made.key.glass),
@@ -2421,6 +2425,10 @@ impl Workspace {
             };
             pulls
         };
+        // Not over the side rail's files, where the city is a map.
+        let shows = at != At::Rail || self.city_ranges_fit(at);
+        let layered = if shows { self.city_pins(city.dir) } else { Default::default() };
+        let lines = if behind || !shows { None } else { self.city_pin_lines(at, city.dir, &layered, &plan, cx) };
         let cursor = city.cursor.map(String::from);
         let dots = self.on(ottospace_core::features::Feature::ChangeDots);
         let reviewed = if dots { self.model.city_reviewed(city.dir, city.changes) } else { Reviewed::new() };
@@ -2866,7 +2874,7 @@ impl Workspace {
                         floor,
                         hints,
                         &floating,
-                        &pulls,
+                        (&pulls, &layered),
                         &running,
                         &glimpses,
                         (cursor, &reviewed),
@@ -2925,6 +2933,7 @@ impl Workspace {
             .child(backdrop)
             .children(tour)
             .children(tools)
+            .children(lines)
             .children(self.roof_controls(floor, at, cx))
             .children(self.city_card_body(at, cx))
             .into_any_element()
@@ -3511,7 +3520,9 @@ impl Workspace {
             let made = drawn.picture(place);
             let bar = |p: Option<Point<Pixels>>| p.and_then(|p| ranges::bar_under(made?, p, place.bounds));
             let pull = |p: Option<Point<Pixels>>| p.and_then(|p| pulls::under(&place.pulls, p));
+            let own = |p: Option<Point<Pixels>>| p.and_then(|p| pins::under(&place.own_pins, p));
             let icon_changed = icon(place.pointer) != icon(pointer)
+                || own(place.pointer) != own(pointer)
                 || pull(place.pointer) != pull(pointer)
                 || tile(place.pointer) != tile(pointer)
                 || dot(place.pointer) != dot(pointer)
@@ -3551,6 +3562,15 @@ impl Workspace {
                     window,
                     cx,
                 );
+                return;
+            }
+            // A dot of a layer of `config.ts`: its page or file; of several, a menu of them.
+            if let Some(act) = self.city_pin_click(city, at, e.modifiers.platform) {
+                cx.stop_propagation();
+                match act {
+                    Action::RowMenu { row, .. } => self.open_row_menu_at(row, at, window, cx),
+                    act => drop(self.dispatch(act, self.input, window, cx)),
+                }
             }
             return;
         };
@@ -3648,6 +3668,7 @@ impl Workspace {
             floors.iter().find(painted).or_else(|| floors.iter().find(|(floor, _)| drawn.places.contains_key(floor)));
         let Some((floor, at)) = first else { return serde_json::Value::Null };
         let mut snapshot = drawn.snapshot(*floor, self.city.came);
+        snapshot["layers"] = self.city_layers_json(*at);
         snapshot["read_us"] = self.city.read_us.into();
         // The places too small for a city, drawing their lattice.
         let small = floors.iter().filter(|(floor, _)| drawn.places.get(floor).is_some_and(|place| place.small));
@@ -4217,7 +4238,7 @@ fn paint(
     floor: Floor,
     hints: Bounds<Pixels>,
     floating: &[Floating],
-    pulls: &pulls::Pulls,
+    (pulls, own): (&pulls::Pulls, &pins::Pins),
     running: &[String],
     glimpses: &[Glimpse],
     (cursor, reviewed): (Option<&str>, &Reviewed),
@@ -4242,6 +4263,7 @@ fn paint(
     let asked_view = place.asked.as_ref().map(|key| key.view);
     let was = std::mem::take(&mut place.icons);
     place.pulls.clear();
+    place.own_pins.clear();
     let mut glimmer = std::mem::take(&mut place.glimmer);
     let arcs = place.arcs.clone();
     let (waited, mut fade, first_ms, laid) = (place.waited, place.fade.take(), place.first_ms, place.since);
@@ -4464,6 +4486,11 @@ fn paint(
     // Painted after every beam (the cursor's too): no beam crosses a name.
     let mut pin_labels: Vec<(gpui::ShapedLine, [f32; 4])> = Vec::new();
     // Also while the camera moves, as the dots: a name never blinks out mid-zoom.
+    // The picture's names (plinths, folders' billboards), which these keep clear of.
+    let signs = || {
+        (made.signs.iter().filter(|s| !city_walls::hidden(&made.scene, s)))
+            .map(|s| [s.rect[0] * w, s.rect[1] * h, s.rect[2] * w, s.rect[3] * h])
+    };
     if pinned && !behind {
         // The review list's selected file first, its own name even among others; then the largest.
         let selected = cursor.and_then(|id| cursor_member(made, id));
@@ -4495,13 +4522,10 @@ fn paint(
             let o = [at[0] - f32::from(bounds.origin.x), at[1] - f32::from(bounds.origin.y)];
             [o[0] - r, o[1] - r, 2. * r, 2. * r]
         });
-        // The picture's names too (plinths, folders' billboards).
-        let signs = (made.signs.iter().filter(|s| !city_walls::hidden(&made.scene, s)))
-            .map(|s| [s.rect[0] * w, s.rect[1] * h, s.rect[2] * w, s.rect[3] * h]);
         let taken: Vec<[f32; 4]> = (avoid.iter().copied())
             .chain(names.iter().map(|(.., b)| local(*b)))
             .chain(dot_rects)
-            .chain(signs)
+            .chain(signs())
             .collect();
         let placed: Vec<_> = (wanted.iter().zip(&lines).zip(city_labels::pins(&anchors, [w, h], &taken)))
             .filter_map(|((d, line), r)| Some((d, line, r?)))
@@ -4602,6 +4626,16 @@ fn paint(
         arcs::paint(&mut arcs.borrow_mut(), made, small, bounds, clear, window, cx, &shape);
     }
     let pins = pin_labels.len();
+    let layered = !own.is_empty() && !behind && made.key.rise >= 1000;
+    // What the layers' names keep clear of: every name drawn. With none on, no sign is looked at.
+    let named: Vec<[f32; 4]> = match layered {
+        true => (avoid.iter().copied())
+            .chain(names.iter().map(|(.., b)| local(*b)))
+            .chain(pin_labels.iter().map(|(_, r)| *r))
+            .chain(signs())
+            .collect(),
+        false => Vec::new(),
+    };
     for (line, r) in pin_labels {
         let label = Bounds { origin: bounds.origin + point(px(r[0]), px(r[1])), size: gpui::size(px(r[2]), px(r[3])) };
         window.paint_quad(
@@ -4652,6 +4686,11 @@ fn paint(
     let pointer = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
     // The pull requests, under the agents: none behind panes, nor over a city still rising.
     let open = pointer.filter(|at| !was.iter().any(|icon| icon.hit(*at)));
+    // Under those, the pins of `config.ts`'s layers.
+    let own_pins = match layered {
+        true => pins::paint(drawn.places.get(&floor), made, own, open, &named, bounds, window, cx, &shape),
+        false => Vec::new(),
+    };
     let (pull_icons, pull_name) = match !behind && made.key.rise >= 1000 {
         true => pulls::paint(made, pulls, open, bounds, window, cx, &shape),
         false => Default::default(),
@@ -4668,7 +4707,12 @@ fn paint(
     if let Some((pull, name)) = over_pull.zip(pull_name) {
         name_agent(pull.rect, &name, None, bounds, window, cx, &shape);
     }
-    let over_pull = over_pull.is_some();
+    let over_own = own_pins.iter().find(|dot| dot.hovered()).filter(|_| hovered_agent.is_none() && over_pull.is_none());
+    if let Some(dot) = over_own {
+        pins::name(own, dot, bounds, window, cx, &shape);
+    }
+    // Either wins over what is under it.
+    let over_pull = over_pull.is_some() || over_own.is_some();
     // A dot under the pointer names its files, over the box under it.
     let over_dot = pointer.and_then(|p| dot_under(&change_dots, p)).filter(|_| hovered_agent.is_none() && !over_pull);
     if let Some((dot, at)) = over_dot.and_then(|k| change_dots.get(k)) {
@@ -4729,7 +4773,7 @@ fn paint(
         (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);
         (place.fade, place.first_ms, place.fell_back) = (fade, first_ms, false);
         (place.icons, place.hovered_agent, place.glimmer) = (icons, hovered_agent, glimmer);
-        place.pulls = pull_icons;
+        (place.pulls, place.own_pins) = (pull_icons, own_pins);
     }
 }
 
@@ -4749,7 +4793,11 @@ fn shown_for(made: &Made, mut i: usize) -> Option<usize> {
 /// The box of the atlas place `id`, drawn or not: an effect keeps it, and is drawn on whatever
 /// box stands for it then (`shown_for`).
 fn box_of(made: &Made, id: &str) -> Option<usize> {
-    let at = made.plan.index(id)?;
+    box_at(made, made.plan.index(id)?)
+}
+
+/// `box_of`, of the atlas place at `at`.
+fn box_at(made: &Made, at: usize) -> Option<usize> {
     // The folders' boxes (the ground first), then the buildings, each in the places' order (`scene::layout`).
     let folder = |place: usize| made.plan.places[place].group;
     let blocks = &made.scene.blocks;
@@ -4761,8 +4809,13 @@ fn box_of(made: &Made, id: &str) -> Option<usize> {
 /// The box of the file `file`, never of a folder that stands where it was: one that shares a folder's name has
 /// `/` after its id (`atlas::repo`).
 fn building_of(made: &Made, file: &str) -> Option<usize> {
-    let is_file = |i: &usize| made.scene.blocks[*i].place.is_some_and(|at| !made.plan.places[at].group);
-    [file, &format!("{file}/")].into_iter().find_map(|id| box_of(made, id).filter(is_file))
+    box_at(made, file_at(&made.plan, file)?)
+}
+
+/// `building_of`, its place in the plan.
+fn file_at(plan: &Atlas, file: &str) -> Option<usize> {
+    let ids = [file, &format!("{file}/")].map(|id| plan.index(id));
+    ids.into_iter().flatten().find(|at| !plan.places[*at].group)
 }
 
 /// The agents' reads and searches (`Glimpse`), each played once, on the picture as it is (no

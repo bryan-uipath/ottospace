@@ -1,6 +1,6 @@
 # Code city layers from `config.ts`
 
-2026-12-30. Proposed: nothing here is built. [Mockup](mockup.html), [the three examples](examples.ts).
+2026-12-30. `pins` is built (slice 1); the rest is proposed. [Mockup](mockup.html), [the three examples](examples.ts).
 
 Bryan: "it'd be useful for there to be a contribution model for the code city to add layers … ideally, these wouldn't need to be baked in,
 but could be contributed via config.ts (which could later evolve into a more robust extension model)".

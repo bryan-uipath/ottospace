@@ -500,6 +500,11 @@ impl Gen<'_> {
                 let places = self.m.empty_places();
                 MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
             }
+            7 if self.rng.one_in(3) => {
+                let places = self.m.empty_places();
+                let at = self.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
+                MenuOf::CityPins { at, layer: 0, read: self.rng.below(6) as u64, pins: vec![0, 1], browser: false }
+            }
             7 if self.rng.coin() => MenuOf::DesktopApps,
             7 if self.rng.coin() => MenuOf::Notices,
             7 => MenuOf::Tab(self.tab_id()),
@@ -3911,6 +3916,7 @@ const MAKERS: &[Make] = &[
     |g| g.desktop_windows(),
     |g| {
         use crate::model::config_ts::{Own, Registered, Step};
+        use crate::model::own_layers::{OwnLayer, Pin};
         use crate::model::own_sections::{Icon, OwnSection, Row};
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
@@ -3919,10 +3925,26 @@ const MAKERS: &[Make] = &[
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
             let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
-            Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] } }
+            let layers = if g.rng.coin() { vec![OwnLayer { title: "Sentry".into() }] } else { vec![] };
+            Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] }, layers }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(17) {
+        let (folder, layer) = (g.repo_path(), g.rng.below(2) as u16);
+        Action::ConfigTs(match g.rng.below(22) {
+            17 | 18 => Step::Layer { folder, layer },
+            19 => Step::LayerRefresh { folder, layer },
+            20 => {
+                let url =
+                    g.rng.coin().then(|| g.name(&["https://a.example/1", "http://a.example", "file:///x"]).into());
+                let pin = Pin { path: "src/a.rs".into(), line: Some(4), url, value: Some(3.), ..Pin::default() };
+                let said = if g.rng.coin() { Ok(vec![pin; 2]) } else { Err(g.text()) };
+                Step::LayerPins { ask: g.rng.below(6) as u64, now: g.m.now, said }
+            }
+            21 => {
+                let (read, pin) = (g.rng.below(6) as u64, g.rng.below(3));
+                let beside = g.rng.coin().then(|| g.pane());
+                Step::PinOpen { folder, layer, read, pin, browser: g.rng.coin(), beside }
+            }
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
@@ -6917,7 +6939,7 @@ fn check(m: &Model) -> Result<(), String> {
             }
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
             MenuOf::Awake | MenuOf::CallMode => true,
-            MenuOf::CityLayers(at) => m.empty_places().contains(at),
+            MenuOf::CityLayers(at) | MenuOf::CityPins { at, .. } => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
             // The shown conversation's agent runs natively on a runner that changes models.
@@ -11303,6 +11325,13 @@ impl Run {
                     });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
                 }
+                // Of a layer that is on alone, of the text turned on or Taloplex's own; picked by the user alone.
+                Effect::ConfigTsPins { hash, title, folder, ask: _ } => {
+                    let all = m.city_layers_on(folder);
+                    let on = all.iter().any(|(own, _)| own.layer.title == *title && own.built_in == hash.is_none());
+                    ensure!(on && origin != Origin::Socket, "{origin:?}'s {action:?} reads {title:?}");
+                    ensure!(hash.is_none() || m.config_ts.on == *hash, "{action:?} reads a text not on");
+                }
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
                 }
@@ -12700,6 +12729,8 @@ fn code(sent: &Envelope) -> String {
                 out += &format!("crate::model::config_ts::{token}")
             }
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
+            _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",
+            _ if token == "Pin" => out += "crate::model::own_layers::Pin",
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
