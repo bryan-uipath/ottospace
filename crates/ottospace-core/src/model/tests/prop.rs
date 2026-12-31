@@ -2314,7 +2314,7 @@ const MAKERS: &[Make] = &[
         use Heading::*;
         Action::ToggleGroup { heading: g.rng.pick(&[NeedsYou, Running, Later, Done, Sessions]) }
     },
-    |g| Action::TasksView { view: g.rng.pick(&[TasksView::State, TasksView::Project]) },
+    |g| Action::TasksView { view: g.rng.pick(&[TasksView::State, TasksView::Project, TasksView::Machine]) },
     |g| {
         let layers = (0..g.rng.below(3)).fold(crate::city_layers::Layers::default(), |layers, _| {
             layers.picked(g.rng.pick(&layers.picks().collect::<Vec<_>>()))
@@ -2478,6 +2478,11 @@ const MAKERS: &[Make] = &[
         let project =
             if named.is_empty() || g.rng.one_in(4) { g.rng.coin().then(|| g.name(REPOS)) } else { g.rng.pick(&named) };
         Action::ToggleProject { project, done: g.rng.coin() }
+    },
+    |g| {
+        let mut named: Vec<Option<String>> = g.m.workers.iter().map(|w| Some(w.name.clone())).collect();
+        named.extend([None, Some("a removed machine".into())]);
+        Action::ToggleMachine { machine: g.rng.pick(&named), done: g.rng.coin() }
     },
     |g| Action::SessionWork { work: g.work(), cwd: g.rng.coin().then(|| g.name(CWDS)) },
     |g| Action::SetSessions { found: (0..g.rng.below(5)).map(|_| g.found()).collect(), day: g.time() },
@@ -5142,8 +5147,11 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
         let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Sleeping);
         task.is_some_and(|t| t.undone() && t.snoozed_until().is_none() && group.is_some() && !m.snoozed(id))
     };
-    let head = |row: &ListRow| matches!(row, ListRow::Heading(_) | ListRow::Project(_) | ListRow::ProjectDone(_));
-    for view in [TasksView::State, TasksView::Project] {
+    let head = |row: &ListRow| {
+        use ListRow::{Heading, Machine, MachineDone, Project, ProjectDone};
+        matches!(row, Heading(_) | Project(_) | ProjectDone(_) | Machine(_) | MachineDone(_))
+    };
+    for view in [TasksView::State, TasksView::Project, TasksView::Machine] {
         let (rows, all) = (m.task_list_rows(view, false), m.task_list_rows(view, true));
         // Each group's rows, as drawn (folded: none) and with nothing folded.
         let groups = |rows: &[ListRow]| {
@@ -5178,7 +5186,7 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
                         .iter()
                         .any(|r| matches!(r, ListRow::RunFold(f) if f.to_lowercase() == name.to_lowercase()));
                     ensure!(fold, "{view:?}: run {id} of {name} folded away with no fold row under {heading:?}");
-                    let lands = m.tasks_view == view && m.next_task() == Some(*id);
+                    let lands = m.tasks_shown() == view && m.next_task() == Some(*id);
                     ensure!(!lands || m.asks_user(*id), "⌘J lands on run {id}, folded away");
                 }
             }
@@ -5381,7 +5389,7 @@ fn check_cards(m: &Model) -> Result<(), String> {
         ensure!(!m.tasks.adopted(runner, id) && !m.is_hidden(runner, id), "card {id}: a task's, or hidden");
     }
     let rows = m.sessions_bar().rows;
-    let drawn = m.tasks_view == TasksView::State;
+    let drawn = m.tasks_shown() == TasksView::State;
     let both = rows.iter().any(|r| keys.contains(&(r.runner.as_str(), r.id.as_str())));
     ensure!(!drawn || !both, "a card is an Elsewhere row too");
     // List mode walks what is drawn: each heading, its tasks, then its cards.
@@ -7418,7 +7426,7 @@ fn check_views(m: &Model) -> Result<(), String> {
     let timed = m.tasks.list.iter().filter(|t| t.snoozed_until().is_some() && t.undone() && t.state.group().is_some());
     let mut state: Vec<TaskId> = inbox.iter().copied().chain(timed.map(|t| t.id)).collect();
     state.sort_unstable();
-    for (view, want) in [(TasksView::State, &state), (TasksView::Project, &inbox)] {
+    for (view, want) in [(TasksView::State, &state), (TasksView::Project, &inbox), (TasksView::Machine, &inbox)] {
         // As if nothing were folded: every task shows.
         ensure!(ids(&m.task_list_rows(view, true)) == *want, "the {view:?} view does not list each task once");
     }
@@ -7448,6 +7456,8 @@ fn check_views(m: &Model) -> Result<(), String> {
         groups.iter().position(|g| g.project.is_none()).is_none_or(|at| at + 1 == groups.len()),
         "no project is not last"
     );
+    let machines = m.machine_groups(0);
+    ensure!(machines.iter().skip(1).all(|g| g.project.is_some()), "this Mac is not first, or is two groups");
     for task in &m.tasks.list {
         // Its file's form: its queued words are only there (`file_json`).
         let text = serde_json::to_string(&task.file_json()).map_err(|e| e.to_string())?;
