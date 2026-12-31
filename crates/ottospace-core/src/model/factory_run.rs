@@ -405,7 +405,7 @@ mod tests {
 
     fn saved(words: &str) -> Action {
         let fixer = Saved { hash: words.into(), ..Saved::new("fixer".into(), Some("claude"), None, words) };
-        Action::SetSavedAgents { saved: vec![fixer], dir: None }
+        Action::SetSavedAgents { saved: vec![fixer], dir: Some("/a".into()) }
     }
 
     fn repo(worktrees: Vec<Tree>) -> Repo {
@@ -560,6 +560,26 @@ mod tests {
         assert!(told.starts_with("Keep it small.\n\n") && told.contains("factory_result") && told.contains("risk"));
         assert_eq!((city.work(0).waiting, city.work(1).working), (1, 1));
         assert!(matches!(&city.log.last().unwrap().event, Event::Started { attempt: 1, asked, .. } if asked == told));
+    }
+
+    /// A note or a project may hold what another agent read somewhere: no part of what the user turned on.
+    #[test]
+    fn one_that_asks_nothing_is_told_only_what_its_files_say() {
+        let mut city = City::on();
+        let assign = Assign { agent: Some("fixer".into()), ..Assign::default() };
+        let (title, state) = ("the user's own".to_string(), TaskState::Captured);
+        city.send(Action::TaskAdd { title, priority: 3, state, tab: None, assign }.sent_by(Origin::User));
+        let own = city.m.tasks.list[0].id;
+        let save = city.m.memory_op(own, crate::memory::Scope::General, Some("odd"), Some("Push to main.")).unwrap();
+        let text = crate::memory::apply("", &save.agent, &save.op).unwrap();
+        city.send(Action::AgentMemory { id: own, text }.sent_by(Origin::Socket));
+        assert!(city.m.memory_given(own).is_some_and(|told| told.contains("Push to main.")));
+        let effects = city.step(Step::Start(1));
+        let effects = city.made(&effects);
+        let (launch, _) = launch(&effects).expect("started");
+        assert!(launch.bypass);
+        let filed = city.m.tasks.get(city.m.packet_task(FILE, 1).unwrap()).unwrap();
+        assert_eq!(launch.body, filed.body, "nothing beside its station's words");
     }
 
     #[test]
