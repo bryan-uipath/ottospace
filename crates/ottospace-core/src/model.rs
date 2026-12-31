@@ -15557,7 +15557,13 @@ impl Model {
                 let authoring =
                     task.and_then(|task| self.routine_authoring(task).or_else(|| self.agent_authoring(task))).is_some();
                 let dev_repo = self.bug_repo.as_deref();
-                Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone(), dev_repo) })
+                let reads = subject.task().is_some_and(|id| self.task_reads(id));
+                let mut added =
+                    agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone(), dev_repo) };
+                if reads {
+                    added.tools = &agents::READER_OWN;
+                }
+                Some(added)
             }
             _ => None,
         };

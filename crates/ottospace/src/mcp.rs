@@ -409,6 +409,8 @@ const TOOLS: [Tool; 61] = [
             ("pr", "string", "its pull request", false),
             ("output", "object", "the fields you were asked for", false),
             ("packets", "packets", "", false),
+            ("decision", "string", "a reviewer's: approve|changes|escalate", false),
+            ("findings", "array", "for changes", false),
         ],
     },
     Tool {

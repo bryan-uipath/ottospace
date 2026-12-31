@@ -112,7 +112,9 @@ impl Model {
     pub fn factory_work(&self, factory: &crate::factories::Factory) -> crate::factory_work::Work {
         let runs = |station: &crate::factories::Station| self.station_runs(factory, station);
         let at_work = |packet| self.packet_at_work(factory, packet);
-        crate::factory_work::Work::now(factory, self.factory_log(factory), runs, at_work)
+        crate::factory_work::Work::now(factory, self.factory_log(factory), runs, at_work, |at, packet| {
+            self.packet_holds(factory, at, packet).is_some()
+        })
     }
 
     /// The repositories of the factories whose cities are drawn: their own cities stand in them.

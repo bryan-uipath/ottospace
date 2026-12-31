@@ -528,6 +528,9 @@ fn skill_pages(
     names.iter().map(page).collect()
 }
 
+/// Why a reviewer does not start.
+const NO_READER: &str = "this agent can't be held to reading only";
+
 impl Workspace {
     /// The pasted images' files, read as an agent takes them; one gone or no longer an image is
     /// left out.
@@ -642,14 +645,19 @@ impl Workspace {
             Start::New(launch) => self.images_of(&launch.images),
             Start::Resume { .. } => Vec::new(),
         };
+        // A factory's reviewer changes nothing, gone on with too.
+        let reads = subject.task().is_some_and(|id| self.model.task_reads(id));
         let (runner, begin, session, model, prompt, added) = match start {
             Start::New(launch) => {
                 let id = crate::talk::new_uuid().ok_or("no random bytes for a session id")?;
                 let model = launch.model.clone();
                 let prompt = agents::prompt(&launch.title, launch.body.as_deref(), brief, &launch.skills);
                 let told = launch.instructions.as_deref();
-                let mut added = agents::run_args(launch.runner, server.as_ref(), told);
-                added.extend(launch.mode_args());
+                let mut added = match reads {
+                    true => agents::reader_args(launch.runner, server.as_ref(), told).ok_or(NO_READER)?,
+                    false => agents::run_args(launch.runner, server.as_ref(), told),
+                };
+                added.extend(launch.mode_args().into_iter().filter(|_| !reads));
                 added.extend(start.effort_args());
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
@@ -660,10 +668,12 @@ impl Workspace {
                     self.resumes_in(subject.task(), dir)?;
                 }
                 let told = subject.task().and_then(|id| self.model.task_instructions(id));
-                let mut added =
-                    crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
+                let mut added = match reads {
+                    true => agents::reader_args(*runner, server.as_ref(), told.as_deref()).ok_or(NO_READER)?,
+                    false => crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref()),
+                };
                 added.extend(start.effort_args());
-                added.extend(start.mode_args());
+                added.extend(start.mode_args().into_iter().filter(|_| !reads));
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
