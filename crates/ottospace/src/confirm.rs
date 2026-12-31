@@ -197,7 +197,7 @@ impl Workspace {
             let label = routine.map_or(name.as_str(), |r| r.label());
             let title = if all == 1 { "Delete this note?".into() } else { format!("Delete all {all} notes?") };
             let body = muted().child(format!("{label} · {open} not handled yet"));
-            (title, "Its next run is not given them. They cannot be brought back.", Some(body))
+            (title, "Gone for good: no run is given those not handled yet.", Some(body))
         } else if let Some(path) = &confirm.note {
             // "Delete <name>?": its place in the notes, and the open tasks that keep its name.
             let name = path.rsplit('/').next().unwrap_or(path);

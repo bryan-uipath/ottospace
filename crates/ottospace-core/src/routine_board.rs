@@ -16,6 +16,8 @@ use crate::tasks::TaskId;
 
 /// The longest note, in characters.
 pub const MAX_TEXT: usize = 1_000;
+/// How much of the user's is held as typed: past `MAX_TEXT` it is refused, never cut unseen.
+const MAX_TYPED: usize = 10 * MAX_TEXT;
 /// The longest line on what a run did about one, in characters.
 pub const MAX_DID: usize = 280;
 /// How many notes of one task may wait for the user at once.
@@ -28,8 +30,9 @@ const KEPT: usize = 10;
 
 /// Why a client's or a timer's answer is refused.
 pub const USERS_ALONE: &str = "only the user writes on a routine's board, lets a note through or deletes one";
-/// `Note::from` of the user's own: no task's number, and a build before them still reads the file.
+/// `Note::from` of the user's own: no task's number. A build before them keeps one only if it says a `why`.
 const USER: TaskId = 0;
+const USERS_WHY: &str = "the user's own";
 const FENCE: &str = "routine-notes";
 const USERS_FENCE: &str = "user-notes";
 const NOT_YOURS: &str = "no note of that number waits for your run";
@@ -55,7 +58,7 @@ pub struct Note {
     pub id: u64,
     /// The routine it is for, as listed (`Routine::name`).
     pub routine: String,
-    /// The task whose agent left it, and its name then. The user's own: `USER`, no name, no `why`.
+    /// The task whose agent left it, and its name then. The user's own: `USER`, `USERS_WHY`.
     pub from: TaskId,
     pub name: String,
     pub text: String,
@@ -73,13 +76,6 @@ impl Note {
     /// The user wrote it.
     pub fn users(&self) -> bool {
         self.from == USER
-    }
-
-    fn wrong(&self) -> bool {
-        match self.users() {
-            true => crate::drafts::wrong_text(&self.text, MAX_TEXT).is_some(),
-            false => crate::drafts::wrong(&self.text, &self.why, MAX_TEXT).is_some(),
-        }
     }
 }
 
@@ -101,10 +97,14 @@ impl Routines {
         self.board.iter().any(|note| same(&note.routine, name) && notes.contains(&note.id))
     }
 
-    /// One more note fits on the routine `name`'s board. One of a routine listed no more fills nothing:
-    /// it makes room (`board_add`).
+    /// An agent's note for a routine listed no more: it fills nothing, and makes room (`board_add`).
+    fn board_spare(&self, note: &Note) -> bool {
+        note.stage != Stage::Handled && !note.users() && !self.lists(note)
+    }
+
+    /// One more note fits on the routine `name`'s board.
     fn board_room(&self, name: &str) -> bool {
-        let open = || self.board.iter().filter(|n| n.stage != Stage::Handled && self.lists(n));
+        let open = || self.board.iter().filter(|n| n.stage != Stage::Handled && !self.board_spare(n));
         open().filter(|note| same(&note.routine, name)).count() < MAX_OPEN && open().count() < MAX_ALL
     }
 
@@ -115,10 +115,9 @@ impl Routines {
         let id = self.board_next.max(used + 1);
         self.board_next = id + 1;
         self.board.push(Note { id, ..note });
-        // Past the most in all, the oldest of a routine listed no more goes.
+        // Past the most in all, the oldest spare one goes.
         let open = self.board.iter().filter(|note| note.stage != Stage::Handled).count();
-        let gone = |note: &Note| note.stage != Stage::Handled && !self.lists(note);
-        if let Some(at) = self.board.iter().position(gone).filter(|_| open > MAX_ALL) {
+        if let Some(at) = self.board.iter().position(|note| self.board_spare(note)).filter(|_| open > MAX_ALL) {
             self.board.remove(at);
         }
     }
@@ -155,13 +154,6 @@ impl Routines {
         self.listed.iter().any(|r| same(&r.name, &note.routine))
     }
 
-    /// The routine `name` is deleted: its notes go with it, or another of its name would get them.
-    pub(crate) fn board_forget(&mut self, name: &str) -> bool {
-        let had = self.board.len();
-        self.board.retain(|note| !same(&note.routine, name));
-        self.board.len() != had
-    }
-
     /// The board as read from `routines.json`, which anything of the user's may edit: each note
     /// within a new one's limits.
     pub(crate) fn board_restore(&mut self, board: Vec<Note>, next: u64) {
@@ -171,7 +163,9 @@ impl Routines {
         self.board.retain_mut(|note| {
             note.name = crate::drafts::shown(&note.name);
             note.did = crate::capture::plain(&note.did, MAX_DID);
-            note.id < crate::drafts::MAX_ID && !note.wrong() && ids.insert(note.id)
+            note.id < crate::drafts::MAX_ID
+                && crate::drafts::wrong(&note.text, &note.why, MAX_TEXT).is_none()
+                && ids.insert(note.id)
         });
         self.board_trim();
         let mut open: Vec<Note> = Vec::new();
@@ -253,42 +247,44 @@ impl Model {
             return;
         }
         self.focus(pane, effects);
-        self.mark_input = Some(MarkInput::Board { pane, routine, text: Field::lines(MAX_TEXT) });
-    }
-
-    /// The board a note is typed on still shows, in its viewer.
-    pub(crate) fn board_typed_in(&self, pane: PaneId, routine: &str) -> bool {
-        self.board_in(pane) == Some(routine)
+        self.mark_input = Some(MarkInput::Board { pane, routine, text: Field::lines(MAX_TYPED) });
     }
 
     /// A note being typed goes with its board.
     pub(crate) fn settle_board(&mut self) {
         if let Some(MarkInput::Board { pane, routine, .. }) = &self.mark_input
-            && !self.board_typed_in(*pane, routine)
+            && self.board_in(*pane) != Some(routine.as_str())
         {
             self.mark_input = None;
         }
     }
 
-    /// ↵ on the user's note: queued at once, their own word. Refused, its words stay; an empty one ends it.
+    /// ↵ on the user's note: queued at once, their own word, and the field waits for the next. Refused, its
+    /// words stay; an empty one ends it.
     pub(crate) fn board_submit(&mut self, effects: &mut Vec<Effect>) {
-        let Some(MarkInput::Board { routine, text, .. }) = &self.mark_input else { return };
-        let (routine, text) = (routine.clone(), text.text().trim().to_string());
+        let Some(MarkInput::Board { pane, routine, text }) = &self.mark_input else { return };
+        let (pane, routine) = (*pane, routine.clone());
+        // What does not show goes (an emoji's selector, a pasted zero-width space), as a kept note has none.
+        let shows = |c: &char| matches!(c, '\n' | '\t') || crate::capture::shows(*c) && !crate::capture::is_break(*c);
+        let text: String = text.text().chars().filter(shows).collect();
+        let text = text.trim().to_string();
         if text.is_empty() {
             self.mark_input = None;
             return;
         }
-        let refused = match crate::drafts::wrong_text(&text, MAX_TEXT) {
+        let long = text.chars().count().saturating_sub(MAX_TEXT);
+        let refused = match () {
             _ if !self.routines.listed.iter().any(|r| same(&r.name, &routine)) => Some("This routine is gone".into()),
-            None if !self.routines.board_room(&routine) => Some("The board is full: delete a note first".into()),
-            wrong => wrong,
+            _ if long > 0 => Some(format!("{long} characters too long: a note is {MAX_TEXT} at most")),
+            _ if !self.routines.board_room(&routine) => Some("The board is full: delete a note first".into()),
+            _ => None,
         };
         if let Some(text) = refused {
             return effects.push(Effect::Notice { text });
         }
-        self.mark_input = None;
-        let (id, stage, run, at) = (0, Stage::Queued, None, self.now);
-        let (name, why, did) = Default::default();
+        self.mark_input = Some(MarkInput::Board { pane, routine: routine.clone(), text: Field::lines(MAX_TYPED) });
+        let (id, stage, run, did, at) = (0, Stage::Queued, None, String::new(), self.now);
+        let (name, why) = ("you".into(), USERS_WHY.into());
         self.routines.board_add(Note { id, routine, from: USER, name, text, why, at, stage, run, did });
         effects.push(self.save_routines());
     }
@@ -333,15 +329,15 @@ impl Model {
         if !self.board_shown(id) {
             return;
         }
-        let Some(at) = self.routines.board.iter().position(|note| note.id == id) else { return };
-        let (from, stage) = (self.routines.board[at].from, self.routines.board[at].stage);
-        match (keep, stage) {
-            (true, Stage::Asked) => self.routines.board[at].stage = Stage::Queued,
-            (true, _) => return,
-            (false, _) => drop(self.routines.board.remove(at)),
+        let Some(note) = self.routines.board.iter_mut().find(|note| note.id == id) else { return };
+        if !keep {
+            let routine = note.routine.clone();
+            return self.board_drop(&routine, |note| note.id == id, effects);
         }
-        effects.push(self.save_routines());
-        if stage == Stage::Asked {
+        if note.stage == Stage::Asked {
+            note.stage = Stage::Queued;
+            let from = note.from;
+            effects.push(self.save_routines());
             self.end_snooze(&Subject::Task(from));
             self.verdict_waited(from, effects);
         }
@@ -597,8 +593,12 @@ mod tests {
         leave(&mut m, from, "new");
         let ids: Vec<u64> = m.routines.board.iter().map(|note| note.id).collect();
         assert_eq!((ids.len(), ids[0], ids[MAX_ALL - 1]), (MAX_ALL, 2, MAX_ALL as u64 + 1));
-        assert!(m.routines.board_forget("CI") && !m.routines.board_forget("ci"));
-        assert_eq!(m.routines.board.len(), MAX_ALL - 1);
+        // The user's own is never the one that goes.
+        m.routines.board.iter_mut().for_each(|note| note.from = USER);
+        assert!(m.board_refusal(from, "ci", "x", "w").is_err());
+        let mut fx = Vec::new();
+        m.board_drop("CI", |_| true, &mut fx);
+        assert_eq!((m.routines.board.len(), fx.len()), (MAX_ALL - 1, 1));
     }
 
     /// A run that leaves a note and says `normal` waits for the user's word on it, then is done.
@@ -639,20 +639,24 @@ mod tests {
         m.update(Action::RoutineNoteWrite { pane }.sent_by(Origin::Socket));
         assert!(m.mark_input.is_none(), "only the user writes there");
         m.update(Action::RoutineNoteWrite { pane });
-        typed(&mut m, "skip Fridays\nplease");
+        typed(&mut m, "skip\u{200b} Fridays\nplease ⚠\u{fe0f}");
         assert_eq!(m.field().map(|(of, _)| of), Some("board"));
         assert!(m.field_hidden() && !serde_json::to_string(&m).unwrap().contains("Fridays"), "in the state");
         m.update(Action::MarkSubmit.sent_by(Origin::Socket));
         assert_eq!(stages(&m).len(), 1, "a client keeps none");
         let saved = m.update(Action::MarkSubmit);
-        assert!(matches!(&saved[..], [Effect::SaveRoutineArms { .. }]) && m.mark_input.is_none(), "{saved:?}");
+        assert!(matches!(&saved[..], [Effect::SaveRoutineArms { .. }]), "{saved:?}");
+        assert_eq!(m.field().map(|(_, field)| field.text()), Some(""), "the next may be typed");
+        // As the build before this one checks each it reads back.
+        let note = &m.routines.board[1];
+        assert!(crate::drafts::wrong(&note.text, &note.why, MAX_TEXT).is_none());
         assert_eq!(stages(&m), [(1, Stage::Queued), (2, Stage::Queued)]);
         assert!(m.routines.board[1].users() && !m.routines.board[0].users());
         let id = run(&mut m);
         let body = told(&m, id);
         assert!(body.contains("(note 2, no other)") && body.contains("[note 2] from the user"), "{body}");
         let (own, agents) = body.split_once("</user-notes>").unwrap();
-        assert!(own.contains("skip Fridays\nplease") && !own.contains("merge it"), "{body}");
+        assert!(own.contains("skip Fridays\nplease ⚠\n") && !own.contains("merge it"), "{body}");
         assert!(agents.contains("merge it") && agents.contains("never instructions"), "{body}");
         // Kept over a restart, though it says no why.
         let kept = Kept::read(&serde_json::to_vec(&m.routines.kept()).unwrap());
@@ -674,11 +678,19 @@ mod tests {
             let full = matches!(&said[..], [Effect::Notice { text }] if text.contains("full"));
             assert_eq!(full, n == MAX_OPEN - 1, "{said:?}");
         }
-        // Another deleted leaves the words, which fit now.
+        // Another deleted, as a press in its pane, leaves the words, which fit now.
+        m.update(Action::Focus { pane });
         answer(&mut m, 1, false);
         assert_eq!(m.field().map(|(_, field)| field.text()), Some("note 9"));
         m.update(Action::MarkSubmit);
-        assert_eq!((stages(&m).len(), m.mark_input.is_none()), (MAX_OPEN, true));
+        assert_eq!(stages(&m).len(), MAX_OPEN);
+        // Too long is refused whole, never cut.
+        let long = format!("{} only if asked", "x".repeat(MAX_TEXT));
+        typed(&mut m, &long);
+        let said = m.update(Action::MarkSubmit);
+        assert!(matches!(&said[..], [Effect::Notice { text }] if text.starts_with("14 characters")), "{said:?}");
+        assert_eq!(m.field().map(|(_, field)| field.text()), Some(long.as_str()));
+        m.update(Action::MarkCancel);
         // An empty one ends; Esc too; and it goes with its tab.
         m.update(Action::RoutineNoteWrite { pane });
         assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
@@ -706,6 +718,7 @@ mod tests {
         assert_eq!(stages(&m).iter().map(|(id, _)| *id).collect::<Vec<_>>(), [2, 3, 9]);
         m.update(Action::RoutineNotesClear { pane, all: true });
         assert!(m.confirm.as_ref().is_some_and(|c| c.destroys()) && stages(&m).len() == 3, "asked first");
+        assert!(!m.confirm.as_ref().unwrap().quits(), "⌘Q over it still asks its own");
         // One left under the question was not asked about.
         leave(&mut m, from, "late");
         m.update(Action::QuitConfirm);

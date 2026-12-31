@@ -45592,6 +45592,7 @@ fn a_routines_run_is_given_the_notes_the_user_let_through() {
     };
     otto.click(find("board-write:", ""), 1);
     assert!(otto.drawn()["field"].is_null(), "a client writes none");
+    let clear = find("board-clear:", ":handled");
     otto.user_click(find("board-write:", ""));
     otto.wait_for("its field", |o| (o.drawn()["field"]["of"] == "board").then_some(()));
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));

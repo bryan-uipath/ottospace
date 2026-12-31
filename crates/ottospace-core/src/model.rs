@@ -11171,9 +11171,14 @@ impl Model {
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Packet { .. }))
                 && matches!(action, Action::FactoryStep { .. } | Action::FactoryLogged { .. }));
-        // Another note answered or deleted leaves the one typed.
+        // Another note answered or deleted leaves the one typed, as a press elsewhere in its pane.
+        let typed_in = match &self.mark_input {
+            Some(MarkInput::Board { pane, .. }) => Some(*pane),
+            _ => None,
+        };
         let own_mark = own_mark
-            || (matches!(self.mark_input, Some(MarkInput::Board { .. }))
+            || matches!(&action, Action::Focus { pane } if typed_in == Some(*pane))
+            || (typed_in.is_some()
                 && matches!(
                     action,
                     Action::RoutineNoteWrite { .. }
@@ -11543,8 +11548,6 @@ impl Model {
         let discardable = discard.is_some_and(|id| self.discardable(id));
         let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
-        let board = self.confirm.as_ref().and_then(|c| c.board.as_ref());
-        let board_listed = board.is_some_and(|(name, notes)| self.routines.board_has(name, notes));
         // "Submit review?" goes once it would post anything else than it shows.
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
@@ -11570,7 +11573,7 @@ impl Model {
                 // "Delete this routine?" goes once it is not listed, or another file took its name.
                 None if confirm.routine.is_some() => routine_listed,
                 // "Delete all its notes?" goes once none of them is left.
-                None if confirm.board.is_some() => board_listed,
+                None if let Some((name, notes)) = &confirm.board => self.routines.board_has(name, notes),
                 // "Delete it?" goes once it is not listed.
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
                 // "Delete this app?" too.
@@ -13613,9 +13616,8 @@ impl Model {
                 self.confirm = None;
                 if self.routine_listed(&name, &file) {
                     effects.push(Effect::TrashRoutine { file });
-                    if self.routines.board_forget(&name) {
-                        effects.push(self.save_routines());
-                    }
+                    // Its notes go with it, or another of its name would get them.
+                    self.board_drop(&name, |_| true, effects);
                 }
             }
             // Yes to "Delete all its notes?": those it asked about, not one left since.

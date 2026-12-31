@@ -6685,7 +6685,10 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(m.packet_typed_in(*pane, station), "a packet is typed for {station}, whose card is closed");
         }
         Some(MarkInput::Board { pane, routine, .. }) => {
-            ensure!(m.board_typed_in(*pane, routine), "a note is typed on the board of {routine}, not on show");
+            ensure!(
+                m.board_in(*pane) == Some(routine.as_str()),
+                "a note is typed on the board of {routine}, not on show"
+            );
         }
         Some(MarkInput::Name { text }) => {
             ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
@@ -9406,7 +9409,9 @@ impl Run {
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
-        // Another note of the board answered leaves the one typed.
+        // Another note of the board answered leaves the one typed, as a press in its pane.
+        let pressed = matches!((&mark_input, &action), (Some(MarkInput::Board { pane, .. }), Action::Focus { pane: at }) if pane == at);
+        let mark_own = mark_own || pressed;
         let noting = matches!(&mark_input, Some(MarkInput::Board { .. }));
         let mark_own = mark_own
             || (noting
@@ -9474,7 +9479,7 @@ impl Run {
                 || matches!(&mark_input, Some(MarkInput::Packet { pane, station, .. }) if !m.packet_typed_in(*pane, station));
             // A note for a routine goes with its board (`settle_board`).
             let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Board { pane, routine, .. }) if !m.board_typed_in(*pane, routine));
+                || matches!(&mark_input, Some(MarkInput::Board { pane, routine, .. }) if m.board_in(*pane) != Some(routine.as_str()));
             // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
             let starts = matches!(
                 action,

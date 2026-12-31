@@ -1033,24 +1033,30 @@ impl Workspace {
     /// then what its runs did about the last ones.
     fn board_body(&self, id: ottospace_core::PaneId, name: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let notes = self.model.routines.board_of(name);
-        if notes.is_empty() {
+        let body = if notes.is_empty() {
             let said = "Write one above, or ask a task's agent to leave one.";
             let title = div().text_base().text_color(rgb(theme::TEXT)).child("No notes for its next run");
             let said = div().text_sm().max_w(px(380.)).text_center().child(said);
             let none = div().size_full().flex().flex_col().items_center().justify_center().gap_2().px_6();
-            let none = none.text_color(rgb(theme::MUTED)).child(title).child(said);
-            let body = div().flex_1().min_h_0().child(none);
-            return div().size_full().flex().flex_col().child(self.board_write(id, cx)).child(body).into_any_element();
-        }
-        let clear = self.board_clear(id, &notes, cx);
-        let now = now_ms();
-        // One filled button a pane: the first note's that waits (they come first).
-        let cards: Vec<_> = notes.into_iter().enumerate().map(|(at, n)| self.board_card(n, at == 0, now, cx)).collect();
-        let list = div().id(("routine-board-list", id)).size_full().overflow_y_scroll().p_3();
-        let list = list.when_some(self.board_scroll(id, cx), |list, handle| list.track_scroll(&handle));
-        let list = list.child(div().flex().flex_col().gap_2().child(clear).children(cards));
-        let list = div().flex_1().min_h_0().child(list);
-        div().size_full().flex().flex_col().child(self.board_write(id, cx)).child(list).into_any_element()
+            none.text_color(rgb(theme::MUTED)).child(title).child(said).into_any_element()
+        } else {
+            let clear = self.board_clear(id, &notes, cx);
+            let now = now_ms();
+            // One filled button a pane: the first note's that waits (they come first).
+            let cards = notes.into_iter().enumerate().map(|(at, n)| self.board_card(n, at == 0, now, cx));
+            let cards: Vec<_> = cards.collect();
+            let list = div().id(("routine-board-list", id)).size_full().overflow_y_scroll().p_3();
+            let list = list.when_some(self.board_scroll(id, cx), |list, handle| list.track_scroll(&handle));
+            list.child(div().flex().flex_col().gap_2().child(clear).children(cards)).into_any_element()
+        };
+        let body = div().flex_1().min_h_0().child(body);
+        div().size_full().flex().flex_col().child(self.board_write(id, cx)).child(body).into_any_element()
+    }
+
+    /// A press in the pane whose board a note is typed on: the note stays, e.g. on another's Delete.
+    pub(crate) fn board_press(&self, at: gpui::Point<gpui::Pixels>) -> bool {
+        let Some(MarkInput::Board { pane, .. }) = self.model.mark_input else { return false };
+        self.controls.bounds(&format!("pane:{pane}")).is_some_and(|b| b.contains(&at))
     }
 
     /// The user's own note for the next run, over the others: its field, or where a click starts it.
@@ -1075,24 +1081,27 @@ impl Workspace {
         div().flex_none().px_3().pt_3().child(line).into_any_element()
     }
 
-    /// What clears the board: its handled notes at once, or all of them, asked first: not while a note is
-    /// typed, which the question would end.
+    /// What clears the board: its handled notes at once, or all of them, asked first: not over words
+    /// typed here, which the question would end.
     fn board_clear(&self, id: ottospace_core::PaneId, notes: &[&Note], cx: &mut Context<Self>) -> gpui::Div {
-        let typed = matches!(self.model.mark_input, Some(MarkInput::Board { .. }));
+        let typed = matches!(&self.model.mark_input, Some(MarkInput::Board { pane, text, .. }) if *pane == id && !text.text().is_empty());
         let handled = notes.iter().filter(|note| note.stage == Stage::Handled).count();
-        let clear = |what: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>| {
-            let all = what == "all";
+        let clear = |all: bool, on: bool, tip: &'static str, cx: &mut Context<Self>| {
+            let (what, label) = if all { ("all", "Delete all…") } else { ("handled", "Delete handled") };
             let state = if on { ui::State::Rest } else { ui::State::Disabled };
-            ui::button((what, id), ui::Button::Danger(label.into()), state).when(on, |button| {
-                button.child(self.controls.mark(format!("board-clear:{id}:{what}"))).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.dispatch(Action::RoutineNotesClear { pane: id, all }, this.input, window, cx);
-                    },
-                ))
-            })
+            ui::button((what, id), ui::Button::Danger(label.into()), state)
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+                .when(on, |button| {
+                    button.child(self.controls.mark(format!("board-clear:{id}:{what}"))).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.dispatch(Action::RoutineNotesClear { pane: id, all }, this.input, window, cx);
+                        },
+                    ))
+                })
         };
-        let some = (handled > 0).then(|| clear("handled", "Clear handled", true, cx));
-        let all = (handled < notes.len()).then(|| clear("all", "Clear all…", !typed, cx));
+        let some = (handled > 0).then(|| clear(false, true, "Deletes the notes a run handled, at once", cx));
+        let tip = if typed { "Leave your note, or Esc, first" } else { "Deletes every note, asking first" };
+        let all = (handled < notes.len()).then(|| clear(true, !typed, tip, cx));
         div().flex().justify_end().gap_2().children(some).children(all)
     }
 
