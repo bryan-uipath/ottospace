@@ -24,7 +24,7 @@ pub mod translate;
 
 use std::fmt;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::Receiver;
 
 use ottospace_core::activity::Station;
