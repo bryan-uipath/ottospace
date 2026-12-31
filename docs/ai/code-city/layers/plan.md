@@ -88,6 +88,22 @@ show: its own `actions`, two at most then ⋯ (as a sidebar row's), then Refresh
 An action runs as a command does (your press alone, 60 s, the same calls), then its layer is read again. So Trace's Choose trace… is on its own line, not in the
 palette. A client is refused it, as it is a pick.
 
+## A project's own layers
+
+Bryan, 2026-12-31: "it might make sense for us to have project-specific layers. Like in taloplex we'd have a .talopex/config.ts".
+
+A repository may have `.ottospace/config.ts`, beside its `.ottospace/routines` and `.ottospace/apps` (all three move if that folder is renamed). The same API; its
+layers are in the menu of that repository's cities alone, under the repository's name. So no `PROJECTS` table: a team's Sentry layer is
+committed with its code. Taloplex's own could be heat by `scripts/e2e-for.areas`, or a pin at each test that failed on main.
+
+- **Trust is the hard part**: the file runs as you, and a clone or a pull may have brought it. Each repository's is off until you turn it on, by its
+  SHA-256, as yours is. Changed since, by a pull too, it is let go and asks again, with a diff as a routine has. **Never reload on save**: a pull would run
+  someone else's code.
+- What runs is the file of the repository's own folder, for its worktrees too: an agent's edit in a worktree runs nothing.
+- Its `store` is its own. A title of yours or of Taloplex's is not replaced: each is listed under where it comes from.
+- `cityLayer` alone at first; `command` and `section` there are refused, with why, until wanted.
+- The kinds stay the same closed set: a project gives data, not drawing code. A look they cannot give is a new kind, for all.
+
 ## Drawing and speed
 
 | Kind | Drawn by |
@@ -122,14 +138,16 @@ Each works alone.
    makers, one e2e test with a made-up layer: off at first, picked, drawn, a miss counted, a failure keeps the marks, a client refused. Sentry in the docs.
 2. **`heat`**: a ground, so it takes Hot spots' place. → the bench's heat run. Trace in the docs.
 3. **`actions`**, with Trace's Choose trace….
-4. **`road`, `review.tour`**, read again as the tour changes, and Tour in `config.builtins.ts`. → `scripts/shot` beside `review-tour-city`.
-5. **Streets**, later: the road along the ground, in the GPU picture so that buildings hide it, its route round nested folders. The data stays the same.
+4. **A repository's `.ottospace/config.ts`**, as above: the turning on, the diff, the menu's heading.
+5. **`road`, `review.tour`**, read again as the tour changes, and Tour in `config.builtins.ts`. → `scripts/shot` beside `review-tour-city`.
+6. **Streets**, later: the road along the ground, in the GPU picture so that buildings hide it, its route round nested folders. The data stays the same.
 
 ## Bryan's choices (2026-12-30)
 
 1. Pins: dots, the largest named.
-2. The road: over the roofs, with the arcs there are, for now; streets later (slice 5).
+2. The road: over the roofs, with the arcs there are, for now; streets later (slice 6).
 3. A line in the city, shorter than the first mockup's, and worth its place by what it lets you do.
 4. The Tour follows its tour by itself, and so will others.
 
-Open: Tour ships and Sentry and Trace are examples in the docs (recommended); `actions` as above.
+Open: Tour ships and Sentry and Trace are examples in the docs (recommended); `actions` as above; a project's file never
+reloaded on save.
