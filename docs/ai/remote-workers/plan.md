@@ -425,8 +425,8 @@ job's agent attaches a file there; it is a piece on the task's shelf here, as `t
 - **The call answers once the piece is kept here,** or why not, within a bound. No main connected that takes
   evidence, or the link lost on the way: it fails at once and the agent may attach again. Nothing waits for the
   Mac (a job held open would be killed at `offline_limit`) and nothing is sent again by itself. Attached again
-  though the first was kept, its answer lost: the same piece, by its bytes, name, kind, subject and role, never
-  a second.
+  though the first was kept, its answer lost: the same piece, if it is still the newest of its subject: by its
+  bytes, name, kind, subject and role. An older one's bytes again are a new piece.
 - **Versions:** the main says it takes evidence on each connection, only to a worker whose `Hello.version` knows
   that message; the worker sends a file only to a main that said so. An unknown message ends the session.
 - **Here:** untrusted, so all of it is checked again: `evidence::refusal` on the fields, a size over `MAX_BYTES`

@@ -43204,6 +43204,9 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     turn.extend(attach("e2", "test.log", "tests", false));
     turn.extend(attach("e3", "after.png", "screenshot", false));
     turn.extend(attach("e4", "page.html", "html", true));
+    // Another folder's file of that name, then the first again: the newest shows, a third piece.
+    turn.extend(attach("e5", "red/test.log", "tests", false));
+    turn.extend(attach("e6", "test.log", "tests", false));
     turn.extend([rig_text("Hello from atlas."), rig_result()]);
     let rig = Rig::new("machines-evidence", &[("turn1.jsonl", turn)]);
     let (otto, work) = (rig.otto(), rig.wdir.join("work"));
@@ -43218,6 +43221,8 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     let shot = std::fs::read(work.join("after.png")).unwrap();
     assert!(shot.len() > 1024 * 1024, "{}", shot.len());
     std::fs::write(work.join("test.log"), "test result: ok. 12 passed; 0 failed\n").unwrap();
+    std::fs::create_dir(work.join("red")).unwrap();
+    std::fs::write(work.join("red/test.log"), "test result: FAILED. 11 passed; 1 failed\n").unwrap();
     std::fs::write(work.join("page.html"), "<p>made-up</p>").unwrap();
     git(&work, &["init", "-q"]);
     git(&work, &["add", "."]);
@@ -43228,26 +43233,27 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
             rig.stdin().lines().find(|l| l.contains(&format!(r#""request_id":"{id}""#))).map(str::to_string)
         })
     };
-    for id in ["e1", "e2", "e3"] {
+    for id in ["e1", "e2", "e3", "e5", "e6"] {
         assert!(answer(id).contains(r#""isError":false"#), "{id}: {}", answer(id));
     }
     assert!(answer("e4").contains(r#""isError":true"#), "{}", answer("e4"));
     let listed = otto.call(json!({"cmd": "task_evidence", "id": 1}));
     let rows = listed["evidence"].as_array().unwrap();
-    let said: Vec<_> = rows.iter().map(|r| (r["name"].as_str().unwrap(), r["status"].as_str().unwrap())).collect();
-    assert_eq!(said, [("after.png", "unknown"), ("test.log", "unknown")], "{listed}");
+    let names: Vec<_> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["after.png", "test.log", "test.log", "test.log"], "{listed}");
+    assert!(rows.iter().all(|r| r["status"] == "unknown"), "{listed}");
     assert_eq!(std::fs::read(rows[0]["path"].as_str().unwrap()).unwrap(), shot);
     assert_eq!((&rows[1]["verdict"]["passed"], &rows[1]["commit"]), (&json!(12), &Value::Null));
-    assert_eq!((&listed["shelf"]["see"], &listed["shelf"]["check"]), (&json!([1]), &json!(2)), "{listed}");
+    assert_eq!((&listed["shelf"]["see"], &listed["shelf"]["check"]), (&json!([1]), &json!(4)), "{listed}");
     // The newest call that attached each, a proof row of the piece here.
     let proofs = otto.wait_for("its proof rows", |_| {
         let chat = rig.chat();
         let entries = chat["transcript"]["entries"].as_array()?;
         let proofs: Vec<Value> =
             entries.iter().filter(|e| e["proof"].is_object()).map(|e| e["proof"]["n"].clone()).collect();
-        (proofs.len() == 2).then_some(proofs)
+        (proofs.len() == 4).then_some(proofs)
     });
-    assert_eq!(proofs, [json!(2), json!(1)]);
+    assert_eq!(proofs, [json!(2), json!(1), json!(3), json!(4)]);
 }
 
 /// A task tagged `%atlas` runs on that paired worker (the real `ottospace-worker` over loopback,

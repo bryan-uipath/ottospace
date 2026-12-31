@@ -1,12 +1,12 @@
 //! Evidence jobs' agents attach on their workers (`docs/ai/remote-workers/plan.md` §12), taken here a part at a
 //! time, then kept as a local agent's is (`evidence::Workspace::keep_sent`). What a worker sends is untrusted.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ottospace_agents::Untrusted;
-use ottospace_core::evidence::{self, Kind, MAX_BYTES, MAX_SUBJECT, MAX_SUMMARY, Role};
+use ottospace_core::capture::plain;
+use ottospace_core::evidence::{self, Kind, MAX_BYTES, MAX_SUBJECT, MAX_SUMMARY, Proof};
 use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::WorkerId;
 use ottospace_link::msg::{self, JobId, ToMain, ToWorker};
@@ -18,29 +18,18 @@ const MAX_NAME: usize = 255;
 /// Names each piece's file on its way.
 static LAST: AtomicU64 = AtomicU64::new(0);
 
-/// A piece all here, its bytes in a file of no name.
+/// A piece all here, its bytes in a file of no name. `proof`: what is known of it before it is kept.
 #[derive(Debug)]
 pub(crate) struct Sent {
-    pub(crate) from: (WorkerId, JobId, u64),
-    pub(crate) task: TaskId,
-    pub(crate) said: Piece,
+    pub(crate) from: (WorkerId, JobId),
+    pub(crate) n: u64,
+    pub(crate) proof: Proof,
     pub(crate) file: File,
-}
-
-/// What its agent said of it, checked.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Piece {
-    pub(crate) kind: Kind,
-    pub(crate) name: String,
-    pub(crate) summary: String,
-    pub(crate) subject: Option<String>,
-    pub(crate) role: Option<Role>,
 }
 
 struct Coming {
     n: u64,
-    task: TaskId,
-    said: Piece,
+    proof: Proof,
     size: u64,
     pack: Incoming,
 }
@@ -49,6 +38,9 @@ struct Coming {
 #[derive(Default)]
 pub(crate) struct Proofs {
     coming: HashMap<(WorkerId, JobId), Coming>,
+    /// Those all here, being written (`kept` ends it): their jobs' next is refused, so a worker queues no more
+    /// than one a job, whatever connection it is on.
+    keeping: HashSet<(WorkerId, JobId)>,
 }
 
 impl Proofs {
@@ -68,13 +60,7 @@ impl Proofs {
             ToMain::Evidence { what, .. } => {
                 // The one before was given up.
                 self.coming.remove(&key);
-                let begun = task(job).ok_or("no task here runs that job".to_string()).and_then(|task| {
-                    let said = checked(what)?;
-                    let at = format!("ottospace-proof-{}-{}", std::process::id(), LAST.fetch_add(1, Ordering::Relaxed));
-                    let pack = Incoming::new(&std::env::temp_dir().join(at)).map_err(|e| format!("not kept: {e}"))?;
-                    Ok(Coming { n: *n, task, said, size: what.size, pack })
-                });
-                return match begun {
+                return match self.begun(&key, *n, what, task(job)) {
                     Ok(coming) => {
                         self.coming.insert(key, coming);
                         (None, None)
@@ -85,7 +71,10 @@ impl Proofs {
             _ => return (None, None),
         };
         // A part of one refused or given up: said once already.
-        let Some(mut coming) = self.coming.remove(&key).filter(|c| c.n == *n) else { return (None, None) };
+        if self.coming.get(&key).is_none_or(|c| c.n != *n || task(job) != Some(c.proof.task)) {
+            return (None, None);
+        }
+        let Some(mut coming) = self.coming.remove(&key) else { return (None, None) };
         let fits = coming.pack.part(part, data, last) && coming.pack.size() <= coming.size;
         if !fits || (last && coming.pack.size() != coming.size) {
             return refused("it did not arrive whole".into());
@@ -94,11 +83,31 @@ impl Proofs {
             self.coming.insert(key, coming);
             return (Some(ToWorker::EvidenceGot { job: job.clone(), n: *n, part }), None);
         }
-        let Coming { task, said, pack, .. } = coming;
-        match pack.pack() {
-            Some(file) => (None, Some(Sent { from: (worker, job.clone(), *n), task, said, file })),
-            None => refused("it did not arrive whole".into()),
+        let Some(file) = coming.pack.pack() else { return refused("it did not arrive whole".into()) };
+        self.keeping.insert(key.clone());
+        (None, Some(Sent { from: key, n: *n, proof: coming.proof, file }))
+    }
+
+    fn begun(
+        &self,
+        key: &(WorkerId, JobId),
+        n: u64,
+        what: &msg::Evidence,
+        task: Option<TaskId>,
+    ) -> Result<Coming, String> {
+        let task = task.ok_or("no task here runs that job")?;
+        if self.keeping.contains(key) {
+            return Err("the one before is still being written".into());
         }
+        let proof = checked(task, what)?;
+        let at = format!("ottospace-proof-{}-{}", std::process::id(), LAST.fetch_add(1, Ordering::Relaxed));
+        let pack = Incoming::new(&std::env::temp_dir().join(at)).map_err(|e| format!("not kept: {e}"))?;
+        Ok(Coming { n, proof, size: what.size, pack })
+    }
+
+    /// A `Sent` piece is kept, or not: its job's next may come.
+    pub(crate) fn kept(&mut self, from: &(WorkerId, JobId)) {
+        self.keeping.remove(from);
     }
 
     /// Those whose worker's link dropped, or whose job ended, take no more.
@@ -107,8 +116,9 @@ impl Proofs {
     }
 }
 
-/// `what` as this Mac takes it, or why not: `task_evidence`'s rules again, its text cleaned.
-fn checked(what: &msg::Evidence) -> Result<Piece, String> {
+/// `what` as this Mac takes it for `task`, or why not: `task_evidence`'s rules again, then its text cleaned of what
+/// does not show. Of no code known: its tree is there.
+fn checked(task: TaskId, what: &msg::Evidence) -> Result<Proof, String> {
     let kind = serde_json::from_value(what.kind.as_str().into()).ok();
     // A page needs a sealed view of its own (§12); a snippet is no file.
     let kind = kind
@@ -124,16 +134,31 @@ fn checked(what: &msg::Evidence) -> Result<Piece, String> {
     if what.size == 0 || what.size > MAX_BYTES {
         return Err(format!("it is empty or larger than {} MB", MAX_BYTES >> 20));
     }
-    // Four bytes a character at most: one too long is refused below, not cut to fit.
-    let plain = |text: &str, most: usize| Untrusted::carried(text, most * 4 + 4).text().to_string();
-    let piece = Piece {
-        kind,
-        name: plain(&what.name, MAX_NAME),
-        summary: plain(&what.summary, MAX_SUMMARY),
-        subject: what.subject.as_deref().map(|subject| plain(subject, MAX_SUBJECT)),
-        role,
+    let fault = |name: &str, summary: &str, subject: Option<&str>| {
+        evidence::refusal(kind, name, summary, subject, role).map_or(Ok(()), Err)
     };
-    evidence::refusal(kind, &piece.name, &piece.summary, piece.subject.as_deref(), role).map_or(Ok(piece), Err)
+    fault(&what.name, &what.summary, what.subject.as_deref())?;
+    let (name, summary) = (plain(&what.name, MAX_NAME), plain(&what.summary, MAX_SUMMARY));
+    let subject = what.subject.as_deref().map(|subject| plain(subject, MAX_SUBJECT));
+    // Nothing of it showed.
+    fault(&name, &summary, subject.as_deref())?;
+    Ok(Proof {
+        task,
+        n: 0,
+        kind,
+        summary,
+        name,
+        file: String::new(),
+        commit: None,
+        dirty: false,
+        tree: None,
+        at: 0,
+        created: None,
+        subject,
+        role,
+        verdict: None,
+        text: None,
+    })
 }
 
 #[cfg(test)]
@@ -186,9 +211,15 @@ mod tests {
         let (None, Some(mut sent)) = proofs.heard(ONE, &part(1, 1, b"de", true), task) else { panic!() };
         let mut bytes = Vec::new();
         sent.file.read_to_end(&mut bytes).unwrap();
-        assert_eq!((sent.task, sent.from, &bytes[..]), (7, (ONE, job(), 1), &b"abcde"[..]));
-        assert_eq!((sent.said.kind, sent.said.name.as_str()), (Kind::Screenshot, "a.png"));
-        assert!(proofs.coming.is_empty());
+        assert_eq!((sent.proof.task, &sent.from, sent.n, &bytes[..]), (7, &(ONE, job()), 1, &b"abcde"[..]));
+        assert_eq!((sent.proof.kind, sent.proof.name.as_str()), (Kind::Screenshot, "a.png"));
+        // Its next waits for this one to be written: none queues.
+        let next = begins(2, what("screenshot", "b.png", 5));
+        assert!(why(proofs.heard(ONE, &next, task)).contains("still being written"));
+        proofs.kept(&sent.from);
+        assert!(matches!(proofs.heard(ONE, &next, task), (None, None)));
+        // Its job ended meanwhile.
+        assert!(matches!(proofs.heard(ONE, &part(2, 0, b"abcde", true), |_| None), (None, None)));
     }
 
     #[test]
@@ -208,6 +239,9 @@ mod tests {
         refused(msg::Evidence { summary: "é".repeat(MAX_SUMMARY + 1), ..what("demo", "a.mp4", 5) }, "longer");
         refused(msg::Evidence { summary: "a\nb".into(), ..what("demo", "a.mp4", 5) }, "one line");
         refused(msg::Evidence { role: Some("during".into()), ..what("demo", "a.mp4", 5) }, "before or after");
+        refused(msg::Evidence { summary: "\u{202e}".into(), ..what("demo", "a.mp4", 5) }, "empty");
+        let hidden = msg::Evidence { summary: "a\u{202e}b\u{1b}c".into(), ..what("demo", "a.mp4", 5) };
+        assert_eq!(checked(7, &hidden).unwrap().summary, "abc");
         let other = ToMain::Evidence { job: JobId("k".into()), n: 1, what: what("demo", "a.mp4", 5) };
         assert!(why(proofs.heard(ONE, &other, task)).contains("no task"));
         assert!(proofs.coming.is_empty());
@@ -227,7 +261,11 @@ mod tests {
         proofs.heard(ONE, &begins(1, what("screenshot", "a.png", 5)), task);
         proofs.heard(ONE, &begins(2, what("screenshot", "b.png", 5)), task);
         assert!(matches!(proofs.heard(ONE, &part(1, 0, b"abcde", true), task), (None, None)));
+        assert!(matches!(
+            proofs.heard(ONE, &part(2, 0, b"abc", false), task),
+            (Some(ToWorker::EvidenceGot { .. }), None)
+        ));
         proofs.keep(|_, _| false);
-        assert!(matches!(proofs.heard(ONE, &part(2, 0, b"abcde", true), task), (None, None)));
+        assert!(matches!(proofs.heard(ONE, &part(2, 1, b"de", true), task), (None, None)));
     }
 }

@@ -150,7 +150,7 @@ pub(crate) struct Link {
     moves: work::Moves,
     backs: back::Backs,
     /// Evidence on its way from them.
-    proofs: proof::Proofs,
+    pub(crate) proofs: proof::Proofs,
     renewed: Option<Instant>,
     /// The providers' machines set up as workers, and their links' forwards.
     pub(crate) hosts: hosts::Machines,
@@ -736,6 +736,8 @@ impl Workspace {
                             .map(|(id, _)| *id)
                             .collect();
                         older.into_iter().for_each(|id| drop(self.workers.close(id)));
+                        // Nothing begun on that one goes on here.
+                        self.workers.proofs.keep(|of, _| of != worker);
                         self.set_state(conn, State::Up { key, worker, session: Box::new(session) });
                         let (rev, version) = (hello.policy_rev, hello.version);
                         let said = Said::Hello {
