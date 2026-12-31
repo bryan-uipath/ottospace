@@ -233,7 +233,7 @@ struct Worker<'h> {
     moves: BTreeMap<Key, Move>,
     moved: u64,
     /// Each main's look (`Move::n`) whose git runs, stopped for a move or not: one a main.
-    looking: HashMap<Key, u64>,
+    looking: BTreeMap<Key, u64>,
     /// Files jobs' agents attached, each job's first on its way, and how many there were.
     attached: BTreeMap<(Key, JobId), VecDeque<Sending>>,
     attaches: u64,
@@ -352,7 +352,7 @@ impl<'h> Worker<'h> {
             making: BTreeMap::new(),
             reading: BTreeMap::new(),
             moved: 0,
-            looking: HashMap::new(),
+            looking: BTreeMap::new(),
             lifeline,
             nonce: home::random(),
             screen,
