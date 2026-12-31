@@ -378,7 +378,7 @@ What each job runs, and what is not in CI: [AGENTS.md](AGENTS.md).
 ## The worker on Windows
 
 To let tasks there read an app's windows, and act in them once you approve each act: `ottospace-worker apps` lists those open, `ottospace-worker apps allow
-<app>` lets one, `ottospace-worker apps read <window>` shows what an agent is given.
+<app>` lets one, `ottospace-worker apps read <window>` and `apps look <window> <file.png>` show what an agent is given.
 
 A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust:
 

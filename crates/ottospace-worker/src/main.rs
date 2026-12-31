@@ -37,6 +37,8 @@ mod join;
 mod journal;
 mod keys;
 mod load;
+#[cfg(windows)]
+mod look;
 mod moves;
 mod pair;
 mod paths;
@@ -87,7 +89,7 @@ fn main() {
         ["apps", args @ ..] => home::Home::find().and_then(|home| apps::command(&home, args)),
         ["start-at-login"] => home::Home::find().and_then(|home| autostart::command(&home, None)),
         ["start-at-login", on] => home::Home::find().and_then(|home| autostart::command(&home, Some(on))),
-        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | signed-in <runner> | policy [<file>] | access ask|auto|full [<runner>] | access tasks on|off | apps [read <window> [<query>] | allow <app> | remove <app>] | variables [set | remove <name>...|--all] | start-at-login [on|off]".into()),
+        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | signed-in <runner> | policy [<file>] | access ask|auto|full [<runner>] | access tasks on|off | apps [read <window> [<query>] | look <window> <file> [<query>] | allow <app> | remove <app>] | variables [set | remove <name>...|--all] | start-at-login [on|off]".into()),
     };
     if let Err(why) = result {
         eprintln!("ottospace-worker: {why}");

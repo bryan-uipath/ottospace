@@ -469,6 +469,9 @@ An agent testing a Windows app reads it where it runs. First slice (2026-12-31),
 - **Tools:** `windows` (id, app, title) and `window_read` (a window's controls as an outline, or the part under a
   name), over the CLI's own pipes as evidence (§12): they only read. `window_press` and `window_set` act on one
   control by its own UI Automation pattern: no pointer or key is sent. They wait while the user works in that window.
+- **`window_look`:** a picture of the window as it is drawn, though another covers it (`PrintWindow`), at most 1,568 pixels a
+  side; with a query, the part where that control is. On a read's terms, and it shows all the window does. Not a menu or
+  dialog that is a window of its own. The picture goes to the agent alone: the main shows its size.
 - **Every act is asked on the main**, under `auto` and full access too. The request names the app and the control
   (`Button Run debug`; one with no name, `Group with Manual trigger`), and is done once, only where the control of that
   number is still called so. A password is never filled.
@@ -477,7 +480,7 @@ An agent testing a Windows app reads it where it runs. First slice (2026-12-31),
   app's window is told as none. Never while locked; a read under way as it locks, or as the policy changes, is not given.
 - **A job started with no app allowed has no such tools:** allow it, then start the task.
 - **Seen:** UiPath Studio, its web flow canvas too (nodes, their names, buttons), 200 lines in about 2 s; a node searched for, added and undone there.
-- **Not yet:** pictures (`window_look`), untitled pop-up windows, keys and drags (a wire between two nodes), leave for
+- **Not yet:** untitled pop-up windows, keys and drags (a wire between two nodes), leave for
   a whole test run at once, the apps in the worker's window, Codex.
 
 ## Tests

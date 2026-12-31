@@ -15,11 +15,11 @@ use windows::Win32::UI::Accessibility::{
     CUIAutomation8, ExpandCollapseState_Expanded, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement,
     IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern,
     IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree, UIA_AutomationIdPropertyId,
-    UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId, UIA_ClassNamePropertyId,
-    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_CustomControlTypeId, UIA_DataGridControlTypeId,
-    UIA_DataItemControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
-    UIA_GroupControlTypeId, UIA_HeaderControlTypeId, UIA_HeaderItemControlTypeId, UIA_HyperlinkControlTypeId,
-    UIA_ImageControlTypeId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
+    UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
+    UIA_ClassNamePropertyId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_CustomControlTypeId,
+    UIA_DataGridControlTypeId, UIA_DataItemControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_HeaderControlTypeId, UIA_HeaderItemControlTypeId,
+    UIA_HyperlinkControlTypeId, UIA_ImageControlTypeId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
     UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_IsInvokePatternAvailablePropertyId, UIA_IsOffscreenPropertyId,
     UIA_IsPasswordPropertyId, UIA_IsSelectionItemPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
     UIA_IsValuePatternAvailablePropertyId, UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId,
@@ -90,10 +90,10 @@ fn app(window: HWND) -> Option<String> {
 }
 
 /// COM on this thread, while it lives.
-struct Com;
+pub(crate) struct Com;
 
 impl Com {
-    fn start() -> Result<Self, String> {
+    pub(crate) fn start() -> Result<Self, String> {
         // SAFETY: paired with `CoUninitialize` as this drops, on the same thread (`Com` is made and dropped in `read`).
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().map_err(|e| format!("COM: {e}"))?;
         Ok(Self)
@@ -231,7 +231,7 @@ fn key(element: &IUIAutomationElement) -> Vec<i32> {
     key
 }
 
-fn tree(id: u64) -> windows::core::Result<Control> {
+pub(crate) fn tree(id: u64) -> windows::core::Result<Control> {
     Ok(control(&root(id)?, 0, &mut 0))
 }
 
@@ -252,6 +252,7 @@ fn root(id: u64) -> windows::core::Result<IUIAutomationElement> {
             UIA_IsEnabledPropertyId,
             UIA_IsOffscreenPropertyId,
             UIA_IsPasswordPropertyId,
+            UIA_BoundingRectanglePropertyId,
             UIA_ValueValuePropertyId,
             UIA_ValueIsReadOnlyPropertyId,
             UIA_IsValuePatternAvailablePropertyId,
@@ -313,6 +314,7 @@ fn control(element: &IUIAutomationElement, deep: usize, count: &mut usize) -> Co
             can,
             disabled: element.CachedIsEnabled().is_ok_and(|on| !on.as_bool()),
             offscreen: element.CachedIsOffscreen().is_ok_and(|off| off.as_bool()),
+            at: element.CachedBoundingRectangle().map(|r| [r.left, r.top, r.right, r.bottom]).unwrap_or_default(),
             children,
         }
     }

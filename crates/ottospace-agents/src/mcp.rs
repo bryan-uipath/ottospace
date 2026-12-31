@@ -70,8 +70,12 @@ pub(crate) fn serve(request: &Value, message: &Value, server: &str, tools: Value
 /// The line that gives a call its answer, or why it failed.
 pub(crate) fn told(request: &Value, id: &Value, said: &Result<String, String>) -> String {
     let (Ok(text) | Err(text)) = said;
-    let result = json!({ "content": [{ "type": "text", "text": text }], "isError": said.is_err() });
-    answer(request, id, "result", result)
+    told_in(request, id, vec![json!({ "type": "text", "text": text })], said.is_err())
+}
+
+/// `told`, in content blocks.
+pub(crate) fn told_in(request: &Value, id: &Value, content: Vec<Value>, failed: bool) -> String {
+    answer(request, id, "result", json!({ "content": content, "isError": failed }))
 }
 
 /// A JSON-RPC answer (`part`: `result` or `error`) in the control line that carries it. A notification

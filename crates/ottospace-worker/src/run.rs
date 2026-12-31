@@ -110,7 +110,7 @@ pub(crate) enum In {
         job: JobId,
         call: agents::apps::Call,
         rev: u64,
-        said: Result<(String, Option<crate::apps::Marks>), String>,
+        said: Result<(agents::apps::Said, Option<crate::apps::Marks>), String>,
         /// It acted: its answer is given whatever changed since, as it may be done.
         acted: bool,
     },

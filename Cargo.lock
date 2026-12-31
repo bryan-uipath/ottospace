@@ -4722,6 +4722,7 @@ dependencies = [
 name = "ottospace-agents"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "libc",
  "ottospace-core",
  "ottospace-sessions",
@@ -4825,6 +4826,7 @@ dependencies = [
  "ottospace-link",
  "ottospace-moves",
  "ottospace-worker-core",
+ "png 0.18.1",
  "security-framework",
  "serde",
  "serde_json",

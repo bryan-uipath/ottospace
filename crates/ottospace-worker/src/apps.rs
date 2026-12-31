@@ -2,7 +2,7 @@
 //! read is `Policy::apps`: a program's file name on Windows (`uipath.studio.exe`), a bundle id on macOS.
 //! Windows alone as yet (`uia.rs`).
 
-use ottospace_agents::apps::{Act, Ask};
+use ottospace_agents::apps::{Act, Ask, Said};
 use ottospace_worker_core::policy::Policy;
 
 use crate::control;
@@ -31,6 +31,8 @@ pub(crate) struct Control {
     pub(crate) can: Vec<&'static str>,
     pub(crate) disabled: bool,
     pub(crate) offscreen: bool,
+    /// Left, top, right, bottom, on the screen.
+    pub(crate) at: [i32; 4],
     pub(crate) children: Vec<Control>,
 }
 
@@ -52,6 +54,8 @@ const MOST_LINES: usize = 1_500;
 pub(crate) const CAN: bool = cfg!(windows);
 
 #[cfg(windows)]
+pub(crate) use crate::look::look;
+#[cfg(windows)]
 pub(crate) use crate::uia::{act, read, windows};
 
 #[cfg(not(windows))]
@@ -69,13 +73,18 @@ pub(crate) fn act(_: u64, _: &Mark, _: Option<&str>) -> Result<(), String> {
     Err("acting in apps is Windows only for now".into())
 }
 
+#[cfg(not(windows))]
+pub(crate) fn look(_: u64, _: Option<&str>) -> Result<Said, String> {
+    Err("looking at apps is Windows only for now".into())
+}
+
 /// `ask`'s answer, of the windows whose app `may` lets, and what a read numbered. `marks`: the last read's of the
 /// window an act is in. Blocking: an app may be slow to say.
 pub(crate) fn answer(
     ask: &Ask,
     marks: &[Mark],
     may: &dyn Fn(&str) -> Result<(), String>,
-) -> Result<(String, Option<Marks>), String> {
+) -> Result<(Said, Option<Marks>), String> {
     let open = windows()?;
     match ask {
         Ask::Act(asked) => {
@@ -83,22 +92,25 @@ pub(crate) fn answer(
             let found = open.into_iter().find(|w| w.id == asked.window && w.app.eq_ignore_ascii_case(&asked.app));
             may(&found.ok_or_else(none)?.app).map_err(|_| none())?;
             act(asked.window, meant(asked, marks)?, asked.value.as_deref())?;
-            Ok((format!("done: {:?}. Read the window again before the next", asked.control), None))
+            Ok((format!("done: {:?}. Read the window again before the next", asked.control).into(), None))
         }
         Ask::Windows => {
             let lines: Vec<String> = open.iter().filter(|w| may(&w.app).is_ok()).map(line).collect();
             match lines.is_empty() {
-                true => Ok(("no window of an app you may read is open".into(), None)),
-                false => Ok((lines.join("\n"), None)),
+                true => Ok(("no window of an app you may read is open".to_string().into(), None)),
+                false => Ok((lines.join("\n").into(), None)),
             }
         }
-        Ask::Read { window, query } => {
+        Ask::Read { window, query } | Ask::Look { window, query } => {
             let none = || format!("no window {window} you may read: windows lists them");
             let found = open.into_iter().find(|w| w.id == *window).ok_or_else(none)?;
             // An app not allowed is not told from none.
             may(&found.app).map_err(|_| none())?;
+            if matches!(ask, Ask::Look { .. }) {
+                return Ok((look(*window, query.as_deref())?, None));
+            }
             let (said, marks) = outline(&read(*window)?, query.as_deref())?;
-            Ok((said, Some((*window, marks))))
+            Ok((said.into(), Some((*window, marks))))
         }
     }
 }
@@ -142,7 +154,7 @@ fn cut(text: &str) -> String {
 }
 
 /// The first of `root`'s controls, in reading order, whose name has `query` in it, in any case.
-fn find<'a>(root: &'a Control, query: &str) -> Option<&'a Control> {
+pub(crate) fn find<'a>(root: &'a Control, query: &str) -> Option<&'a Control> {
     if root.name.to_lowercase().contains(query) {
         return Some(root);
     }
@@ -219,7 +231,15 @@ pub(crate) fn command(home: &Home, args: &[&str]) -> Result<(), String> {
         ["read", window, query @ ..] if query.len() < 2 => {
             let window = window.parse().map_err(|_| "a window's id is a number: `apps` lists them")?;
             let query = query.first().map(|query| query.to_string());
-            println!("{}", answer(&Ask::Read { window, query }, &[], &|_| Ok(()))?.0);
+            println!("{}", answer(&Ask::Read { window, query }, &[], &|_| Ok(()))?.0.text);
+            Ok(())
+        }
+        // What an agent's look is given, in a file.
+        ["look", window, file, query @ ..] if query.len() < 2 => {
+            let window = window.parse().map_err(|_| "a window's id is a number: `apps` lists them")?;
+            let said = look(window, query.first().copied())?;
+            std::fs::write(file, said.png.unwrap_or_default()).map_err(|e| format!("{file}: {e}"))?;
+            println!("{}", said.text);
             Ok(())
         }
         [change @ ("allow" | "remove"), app] => {
@@ -232,7 +252,7 @@ pub(crate) fn command(home: &Home, args: &[&str]) -> Result<(), String> {
             println!("{}", control::replace(home, Policy { apps, ..was }, base)?);
             Ok(())
         }
-        _ => Err("usage: ottospace-worker apps [read <window> [<query>] | allow <app> | remove <app>]".into()),
+        _ => Err("usage: ottospace-worker apps [read <window> [<query>] | look <window> <file> [<query>] | allow <app> | remove <app>]".into()),
     }
 }
 

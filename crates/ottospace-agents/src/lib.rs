@@ -304,7 +304,7 @@ pub enum Input {
     /// The answer to `Event::Apps`, or why there is none.
     AppsTold {
         call: apps::Call,
-        said: Result<String, String>,
+        said: Result<apps::Said, String>,
     },
     /// A side question ("btw", `RunnerSpec::structured.side_question`): answered from the
     /// session's context with no tools, never written to it. `history`: the earlier questions

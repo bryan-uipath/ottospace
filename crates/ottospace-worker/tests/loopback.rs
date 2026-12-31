@@ -1898,6 +1898,7 @@ fn a_jobs_agent_reads_only_the_apps_allowed_here() {
     let calls = [
         call("a1", "windows", "{}"),
         call("a2", "window_read", r#"{"window":65552}"#),
+        call("a4", "window_look", r#"{"window":65552}"#),
         call("a3", "window_press", &press("ow-not-open.exe")),
         asks("p1", "notepad.exe"),
         asks("p2", "ow-not-open.exe"),
@@ -1941,9 +1942,14 @@ fn a_jobs_agent_reads_only_the_apps_allowed_here() {
     assert!(windows.contains("no window of an app you may read is open") || windows.contains("locked"), "{windows}");
     // Read once it answered: it is written as the fake starts.
     let argv = std::fs::read_to_string(fake.join("argv")).unwrap();
-    assert!(argv.contains("mcp__ottospace_apps__windows,mcp__ottospace_apps__window_read"), "{argv}");
+    assert!(
+        argv.contains("mcp__ottospace_apps__windows,mcp__ottospace_apps__window_read,mcp__ottospace_apps__window_look"),
+        "{argv}"
+    );
     let read = answered("a2");
     assert!(read.contains(r#""isError":true"#), "{read}");
+    let look = answered("a4");
+    assert!(look.contains(r#""isError":true"#) && !look.contains("image/png"), "{look}");
     // One in the app allowed is the main's to answer, the app and the control in its words. Locked: denied here.
     if !windows.contains("locked") {
         let seen = conn.until(|m| matches!(m, ToMain::Pending { pending, .. } if !pending.is_empty()), 20);
