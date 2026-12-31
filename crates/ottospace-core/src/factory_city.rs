@@ -48,9 +48,7 @@ pub struct Site {
     pub role: Role,
     pub pad: Solid,
     pub body: Solid,
-    /// The storeys its walls show.
-    pub storeys: usize,
-    /// Floors over those, one for each item it holds (`holding`).
+    /// Layers over its own plain block, one for each item it holds (`holding`): nothing else is drawn as one.
     pub floors: usize,
     /// How high those are, all of them.
     pub held_high: f32,
@@ -213,15 +211,16 @@ impl Plan {
         };
         let sites = factory.stations.iter().zip(&cells).map(|(station, &(column, row))| {
             let (role, x, z) = (station.role(), column as f32, row as f32);
-            let (storeys, high) = match (&station.kind, role) {
-                (Kind::Gate { .. }, _) => (3, 0.3),
-                (_, Role::Produce) => (4, 0.36),
-                (_, Role::Queue) => (2, 0.16),
-                (_, Role::Act | Role::Inspect) => (5, 0.44),
+            // A queue is next to flat: what stands there is what waits.
+            let high = match (&station.kind, role) {
+                (Kind::Gate { .. }, _) => 0.3,
+                (_, Role::Produce) => 0.36,
+                (_, Role::Queue) => 0.04,
+                (_, Role::Act | Role::Inspect) => 0.44,
             };
             let square = |half: f32| [x - half, z - half, x + half, z + half];
             let body = solid(square(BODY), PAD_HIGH, PAD_HIGH + high);
-            Site { role, pad: solid(square(PAD), 0., PAD_HIGH), body, storeys, floors: 0, held_high: 0. }
+            Site { role, pad: solid(square(PAD), 0., PAD_HIGH), body, floors: 0, held_high: 0. }
         });
         let belts = ways.into_iter().enumerate().map(|(n, (from, to, way))| {
             // A hair apart, so where two cross neither flickers.
@@ -242,7 +241,7 @@ impl Plan {
         })
     }
 
-    /// The plan with what its stations hold: a floor higher for each item.
+    /// The plan with what its stations hold: a layer higher for each item.
     pub fn holding(mut self, work: &Work) -> Plan {
         for (i, site) in self.sites.iter_mut().enumerate() {
             site.floors = work.held(i).count().min(MOST);

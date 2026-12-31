@@ -132,7 +132,7 @@ draws it. Three sources:
   shared clock (`Anim::FactoryDemo`). Labelled as made up. It ends when its file
   changes.
 
-A pile is a floor for each item, so the tallest station is the bottleneck. Amber only where the user is waited for (a queue or
+A station is one plain block, a queue next to flat; each layer on it is one item, nothing else, so the tallest pile is the bottleneck. Amber only where the user is waited for (a queue or
 gate with `release: ask`): a tall slate tower is a slow station, a tall amber one is the user's to answer.
 
 ## Finds

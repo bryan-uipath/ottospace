@@ -29,7 +29,7 @@
 {"until": "viewers.1.factory.running", "is": 1}
 {"sleep_ms": 1500}
 {"write": "agent-record/ask-1", "text": ""}
-{"until": "viewers.1.factory.moving", "is": 2}
+{"until": "viewers.1.factory.moving", "is": 1}
 {"shot": "riding"}
 {"until": "viewers.1.factory.held.2", "is": 4}
 {"sleep_ms": 900}

@@ -40,8 +40,8 @@ pub struct Held {
     pub waiting: usize,
     /// What waits, waits for the user.
     pub yours: bool,
-    /// It is at work: how far up its walls the light is, 0 to 1. 1: all of them, as a real run shows.
-    pub running: Option<f32>,
+    /// It is at work: lit.
+    pub running: bool,
 }
 
 impl Held {
@@ -60,7 +60,7 @@ impl Work {
         at_work: impl Fn(PacketId) -> bool,
     ) -> Work {
         let held = |station: &Station| match &station.kind {
-            Kind::Routine { .. } if runs(station) => Held { running: Some(1.), ..Held::default() },
+            Kind::Routine { .. } if runs(station) => Held { running: true, ..Held::default() },
             Kind::Queue { auto } => {
                 let waiting = log.map_or(0, |log| log.queued(factory, &station.id).len());
                 // Sent to a station that went from the file: the user stops it here.
@@ -73,7 +73,7 @@ impl Work {
                 let sent = log.sent(factory, &station.id).into_iter();
                 let (working, asks): (Vec<_>, Vec<_>) = sent.partition(|(packet, _)| at_work(packet.id));
                 let waiting = asks.len() + log.queued(factory, &station.id).len();
-                let running = (!working.is_empty()).then_some(1.);
+                let running = !working.is_empty();
                 Held { working: working.len(), waiting, yours: waiting > 0, running }
             }
         };
@@ -185,7 +185,7 @@ impl Rides {
             held.working -= working;
             held.waiting = held.waiting.saturating_sub(coming.len() - working);
             held.yours &= held.waiting > 0;
-            held.running = held.running.filter(|_| working == 0 || held.working > 0);
+            held.running &= working == 0 || held.working > 0;
         }
         let back = self.tone == Tone::Back;
         let on = coming.into_iter().filter(|gone| *gone >= 0.);
@@ -476,15 +476,14 @@ impl Demo {
         }
         let held = |i: usize| {
             let here = self.items.iter().filter(|item| matches!(item.at, Place::Station(at, _) if at == i)).count();
-            let up = |every: f32| Some(self.time() / every % 1.);
             match &self.factory.stations[i].kind {
                 Kind::Routine { .. } => {
-                    let running = self.round(i).filter(|at| *at < FINDS.0).and_then(|_| up(1.2));
+                    let running = self.round(i).is_some_and(|at| at < FINDS.0);
                     Held { running, ..Held::default() }
                 }
                 Kind::Agent(_) => {
                     let working = here.min(self.room(i));
-                    let running = (working > 0).then(|| up(1.2)).flatten();
+                    let running = working > 0;
                     Held { working, waiting: here - working, yours: false, running }
                 }
                 Kind::Queue { auto } | Kind::Gate { auto } => {
@@ -546,7 +545,7 @@ mod tests {
         let (seconds, fullest) = demo.ends();
         assert!((40. ..LONGEST).contains(&seconds), "{seconds}");
         demo.to(2.);
-        assert!(demo.work().held(0).running.is_some() && demo.work().moving.is_empty(), "it looks first");
+        assert!(demo.work().held(0).running && demo.work().moving.is_empty(), "it looks first");
         demo.to(fullest);
         let backlog = demo.work().held(2);
         assert!(backlog.waiting >= 6 && backlog.yours, "{backlog:?} at {fullest}");
@@ -610,7 +609,7 @@ mod tests {
     #[test]
     fn a_routines_own_run_lights_its_station_alone() {
         let work = Work::now(&factory(), None, |station| matches!(station.kind, Kind::Routine { .. }), |_| false);
-        assert_eq!([0, 1, 2].map(|i| work.held(i).running), [Some(1.), Some(1.), None]);
+        assert_eq!([0, 1, 2].map(|i| work.held(i).running), [true, true, false]);
         assert_eq!(Work::now(&factory(), None, |_| false, |_| false).held(0), Held::default());
     }
 }

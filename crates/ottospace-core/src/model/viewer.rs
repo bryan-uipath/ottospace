@@ -2054,7 +2054,7 @@ mod tests {
         let station = Station { id: "ci".into(), kind, to: Vec::new(), prompt: None, output: Vec::new(), lines: None };
         let factory =
             |repo: &str| Factory { repo: Some(repo.into()), stations: vec![station.clone()], ..Factory::default() };
-        let lit = |m: &Model, repo| m.factory_work(&factory(repo)).held(0).running.is_some();
+        let lit = |m: &Model, repo| m.factory_work(&factory(repo)).held(0).running;
         assert!(!lit(&m, web));
         m.update(Action::RoutineRun { name: "/code/web/ci".into() });
         let task = m.routine_last("/code/web/ci").map(|task| task.id).unwrap();

@@ -41585,7 +41585,6 @@ fn a_factorys_routine_fills_its_queue() {
     otto.call(json!({"cmd": "repo_add", "path": app.to_str().unwrap()}));
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
-    otto.call(json!({"cmd": "section", "section": "routines", "as": "user"}));
     let city = |what: &str, is: &dyn Fn(&Value) -> bool| {
         otto.wait_for(what, |o| is(&o.call(json!({"cmd": "state"}))["viewers"]["2"]["factory"]).then_some(()))
     };
@@ -41601,6 +41600,9 @@ fn a_factorys_routine_fills_its_queue() {
     otto.wait_for("asked", |o| (o.call(json!({"cmd": "state"}))["state"]["confirm"]["factory"] == true).then_some(()));
     otto.user_key("cmd-enter");
     city("on", &|c| c["power"] == "On");
+    // Opened now: a click on the city closes it.
+    otto.call(json!({"cmd": "section", "section": "routines", "as": "user"}));
+    otto.wait_for("its row", |o| o.control_opt("routine-run:0"));
     click("routine-run:0");
     otto.wait_for("its run", |_| read("starts"));
     // ▶ shows the run: back to the city.

@@ -2538,7 +2538,7 @@ it back in its queue. Done, it goes on to the next station with what its agent s
 takes it out. A packet the agent could not do is back in its queue, with why. **Turn off** starts no more; what runs goes on.
 Change the file or one of its agents, and nothing starts until you turn it on again. Reviewers and landing do not run yet.
 
-Where work waits, a station grows a floor for each item (twelve at most; its name has the count): amber waits for you, cyan is
+Where work waits, a station grows a layer for each item, and has none without (twelve at most; its name has the count): amber waits for you, cyan is
 being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. A
 packet that moves rides its belt: white onward, red back to its queue, not done or stopped; it counts where it goes once it is there.
 Under Reduce Motion it is there at once. **Play demo** plays about a minute of made-up work, green landing too: it never

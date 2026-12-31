@@ -1423,7 +1423,7 @@ mod tests {
             Event::Started { packet: 1, station: "fix".into(), attempt: 1, who: String::new(), asked: String::new() };
         let sent = ride(&city, &city.state().next(sent, 2).unwrap()).unwrap();
         city.step(Step::Start(1));
-        let lit = |seconds| at(&city, &sent, seconds).held(2).running.is_some();
+        let lit = |seconds| at(&city, &sent, seconds).held(2).running;
         assert_eq!([0., sent.seconds()].map(lit), [false, true]);
         let failed = city.state().next(over(1, "no"), 3).unwrap();
         let back = ride(&city, &failed).unwrap();

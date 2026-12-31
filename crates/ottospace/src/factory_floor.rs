@@ -289,7 +289,7 @@ fn sign(kind: &Kind, role: Role) -> Sign {
     }
 }
 
-/// `site`'s boxes: its pad, its storeys with the light of its work in them, a floor for each item it holds
+/// `site`'s boxes: its pad, its own block, lit while it works, a layer for each item it holds
 /// (those worked on first), and its roof in its colour.
 fn building(site: &Site, held: Held, picked: bool, broken: bool, flat: bool) -> Vec<Instance> {
     let own = if broken { hex(theme::ERROR) } else { colour(site.role) };
@@ -297,28 +297,25 @@ fn building(site: &Site, held: Held, picked: bool, broken: bool, flat: bool) -> 
     let mut out = vec![slab(&site.pad, hex(Token::FactoryPad), edge, 0.9, 0., None)];
     let (low, high) = (site.body.min[1], site.body.max[1]);
     let wall = hex(Token::FactoryWall);
-    let all = site.storeys + site.floors;
-    // A held item's floor is as high as the core made room for; its own storeys share the rest.
-    let own_high = (high - low - site.held_high) / site.storeys as f32;
+    // A held item's layer is as high as the core made room for; its own block has the rest.
+    let own_high = high - low - site.held_high;
+    let roof_high = (site.body.max[0] - site.body.min[0]) * 0.05 * if flat { FLAT } else { 1. };
     let floor_high = site.held_high / site.floors.max(1) as f32;
     let mut y = low;
-    for i in 0..all {
-        let own_storey = i < site.storeys;
-        let tall = if own_storey { own_high } else { floor_high };
+    for i in 0..=site.floors {
+        let tall = if i == 0 { own_high } else { floor_high };
         let mut one = site.body;
         (one.min[1], one.max[1]) = (y, y + tall);
         y += tall;
-        let state = match own_storey {
-            true => {
-                held.running.filter(|at| *at >= 1. || (at * site.storeys as f32) as usize == i).map(|_| theme::RUNNING)
-            }
-            false => Some(held_colour(held, i - site.storeys)),
+        let state = match i.checked_sub(1) {
+            None => held.running.then_some(theme::RUNNING),
+            Some(item) => Some(held_colour(held, item)),
         };
         let (face, line) = match state {
             Some(state) => (dim(wall, hex(state)), hex(state)),
             None => (wall, dim(own, wall)),
         };
-        let roof = (i + 1 == all).then_some((own, own_high * 0.3));
+        let roof = (i == site.floors).then_some((own, roof_high));
         out.push(slab(&one, face, line, 1., 0., roof));
     }
     // From above a tower shows no height: a mark for each floor, along the pad's far edge.
@@ -777,7 +774,7 @@ impl Workspace {
                     Held { yours: true, .. } => Some((theme::NEEDS_YOU, held.count().to_string())),
                     Held { working: 1.., .. } => Some((theme::RUNNING, held.count().to_string())),
                     Held { waiting: 1.., .. } => Some((theme::TEXT, held.count().to_string())),
-                    Held { running: Some(_), .. } => Some((theme::RUNNING, "working".into())),
+                    Held { running: true, .. } => Some((theme::RUNNING, "working".into())),
                     _ => None,
                 }
                 .map(|(own, said)| div().text_color(rgb(own)).child(said)),
@@ -1326,7 +1323,7 @@ impl Workspace {
             "power": self.model.factory_shown(id).map(|factory| format!("{:?}", self.model.factory_power(factory))),
             "moving": key.map(|key| key.work.moving.len()),
             "held": key.map(|key| key.work.held.iter().map(Held::count).collect::<Vec<_>>()),
-            "running": key.map(|key| key.work.held.iter().filter(|held| held.running.is_some()).count()),
+            "running": key.map(|key| key.work.held.iter().filter(|held| held.running).count()),
         })
     }
 }
