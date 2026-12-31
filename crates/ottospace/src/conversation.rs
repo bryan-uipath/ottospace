@@ -740,7 +740,7 @@ impl Workspace {
         let resumed = kept.is_some_and(|j| j.resumes() && j.worker == worker && j.work.is_some());
         let moved = resumed || self.model.work_of(task_id).is_some();
         let brief = brief.filter(|_| !moved && !self.workers.jobs.waits(task_id));
-        let given = brief.map(|_| self.given_of(task_id, launch.images.len())).unwrap_or_default();
+        let mut given = brief.map(|_| self.given_of(task_id, launch.images.len())).unwrap_or_default();
         let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
@@ -749,6 +749,15 @@ impl Workspace {
         let fresh = kept.is_none();
         let mut left = Vec::new();
         let record = match kept {
+            // Kept with no brief (a quit while its captures were written, or an older build): told now if its worker
+            // cannot have it, else its pictures would go unnamed.
+            Some(mut record) if !record.prompt.contains(agents::BRIEF_BELOW) => {
+                match record.stage {
+                    ottospace_core::workers::JobState::Unsent => record.prompt += &given.text,
+                    _ => given.images.clear(),
+                }
+                record
+            }
             Some(record) => record,
             None => {
                 // The worker grants a folder by its repository's name: the alias its routing checked.

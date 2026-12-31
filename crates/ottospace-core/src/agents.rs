@@ -1251,15 +1251,22 @@ pub(crate) fn lines(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
 }
 
+/// How `brief_told` starts: a prompt with it has its brief.
+pub const BRIEF_BELOW: &str = "The brief for this task is below.";
+
 /// A brief in the words of a first message, after `prompt`: for an agent on a machine, which reads no file of this
 /// Mac's. `text`: `capture::markdown`'s; `pictures`: the message's first ones, by the names the text has for them.
 pub fn brief_told(text: &str, pictures: &[String]) -> String {
     let named: Vec<String> = pictures.iter().map(|name| format!("`{name}`")).collect();
     let seen = match named.is_empty() {
         true => String::new(),
-        false => format!(" This message's first pictures are, in order: {}.", named.join(", ")),
+        // An older worker takes none.
+        false => format!(
+            " This message's first pictures are, in order: {}. If it has none, they could not be sent.",
+            named.join(", ")
+        ),
     };
-    format!("\n\nThe brief for this task is below.{seen} Any other file it names is not here.\n{READ_BRIEF}\n\n{text}")
+    format!("\n\n{BRIEF_BELOW}{seen} Any other file it names is not here.\n{READ_BRIEF}\n\n{text}")
 }
 
 /// The agent's first prompt: `Task: `, the task's title and, if it has a brief, the path of the

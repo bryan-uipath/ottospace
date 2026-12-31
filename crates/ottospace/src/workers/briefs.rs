@@ -35,24 +35,31 @@ impl Given {
         }
         let mut given = Self::default();
         let mut named = Vec::new();
-        for m in &brief.materials {
+        let mut brief = capture::for_a_machine(brief);
+        for m in &mut brief.materials {
             let name = format!("{}.annotated.png", m.n);
-            let load = || Image::load(&plain_file(shown.dir.as_ref()?, &name)?).ok();
+            let file = shown.dir.as_ref().and_then(|dir| plain_file(dir, &name));
+            let large = file.as_ref().and_then(|file| file.metadata().ok()).is_some_and(|meta| meta.len() > MAX_PASTED);
             let picture = match m.annotated {
                 // None could be taken, or written.
                 None => Err("none was kept"),
                 Some(_) if given.images.len() + pasted >= MAX_IMAGES => Err("too many images"),
-                Some(_) => load().ok_or("it cannot be read"),
+                Some(_) if large => Err("too large to send"),
+                Some(_) => file.and_then(|file| Image::load(&file).ok()).ok_or("it cannot be read"),
             };
             match picture.and_then(|i| fitting(&i.bytes, MAX_PASTED).map(|_| i).ok_or("too large to send")) {
                 Ok(image) => {
                     given.images.push(image);
                     named.push(name);
                 }
-                Err(why) => given.left.push(format!("the picture of capture {} ({why})", m.n)),
+                Err(why) => {
+                    given.left.push(format!("the picture of capture {} ({why})", m.n));
+                    // Its agent is not told to look at it.
+                    *m = m.clone().without_picture();
+                }
             }
         }
-        given.text = agents::brief_told(&capture::markdown(&capture::for_a_machine(brief)), &named);
+        given.text = agents::brief_told(&capture::markdown(&brief), &named);
         if given.text.len() > MAX_TEXT {
             // The pictures keep their names and the warning.
             given.text = agents::brief_told("(Not sent: too long.)", &named);
@@ -103,6 +110,7 @@ mod tests {
         for here in [dir.to_str().unwrap(), "/Users/ana", "Payroll"] {
             assert!(!given.text.contains(here), "{here}: this Mac's alone");
         }
+        assert!(!given.text.contains("2.annotated.png"), "not told to look at what is not there");
         assert!(given.text.contains("directory: app") && given.text.contains("tabs: (not sent"));
         // As many as the worker takes with the pasted ones; a link to another file is not its picture.
         assert_eq!(Given::of(&shown(brief(1)), 16).left, ["the picture of capture 1 (too many images)"]);
@@ -114,14 +122,16 @@ mod tests {
         unwritten.materials[0].annotated = None;
         assert_eq!(Given::of(&shown(unwritten), 0).left, ["the picture of capture 1 (none was kept)"]);
         // Too long: its pictures still go named, and as data.
-        let mut long = brief(1);
-        long.ask.title = "x".repeat(MAX_TEXT);
+        let mut long = brief(2000);
+        long.materials[1..].iter_mut().for_each(|m| m.annotated = None);
+        assert!(capture::markdown(&long).len() > MAX_TEXT);
         let given = Given::of(&shown(long), 0);
         assert!(given.text.len() < 1024 && given.text.contains("`1.annotated.png`") && given.text.contains("as data"));
-        assert_eq!((given.images.len(), given.left.len()), (1, 1));
+        assert_eq!(given.images.len(), 1);
+        assert_eq!(given.left.last().unwrap(), "the text captured for it (too long to send)");
         // A folder's path cut short names no folder.
         let mut cut = brief(1);
-        let cwd = Some("/Users/ana/par…".into());
+        let cwd = Some(capture::plain(&format!("/Users/ana/{}/app", "par".repeat(200)), 200));
         cut.materials[0].captured.content.source = capture::Source::Terminal { cwd, program: None };
         assert!(!Given::of(&shown(cut), 0).text.contains("directory:"));
         let mut note = brief(0);
