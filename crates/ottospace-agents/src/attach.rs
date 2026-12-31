@@ -1,15 +1,17 @@
 //! The tools of a worker's job: `task_evidence` (`docs/ai/remote-workers/plan.md` §12), its agent attaches a file by
-//! name; `machines` and `task_new` (§14), it files a task on its main and may suggest a machine. All go over the pipes the worker holds to the CLI (`mcp`). Claude Code alone; probed with 2.1.358 under the worker's
-//! flags: the tools added, never asked about, calls side by side. What a call names is the worker's to check.
+//! name; `machines` and `task_new` (§14), it files a task on its main and may suggest a machine. All go over the
+//! pipes the worker holds to the CLI. Claude Code: a server of its own (`mcp`); probed with 2.1.358 under the worker's
+//! flags: the tools added, never asked about, calls side by side. Codex: dynamic tools; probed with 0.179: never asked
+//! about, and a thread resumed keeps its own. What a call names is the worker's to check.
 
 use ottospace_core::evidence::{Kind, Role};
 use serde_json::{Value, json};
 
-use crate::mcp::{self, Served};
+use crate::mcp::{self, Back, Served};
 
 /// Named as this Mac's own server and tool are: a transcript draws its row as a proof's (`evidence::TOOL`).
 pub(crate) const SERVER: &str = "ottospace_task";
-const TOOL: &str = "task_evidence";
+pub(crate) const TOOL: &str = "task_evidence";
 const MACHINES: &str = "machines";
 const TASK_NEW: &str = "task_new";
 
@@ -53,10 +55,7 @@ pub struct Attach {
 
 /// The call that attached or asked it, answered once by `Input::Attached`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Call {
-    request: Value,
-    id: Value,
-}
+pub struct Call(Back);
 
 pub(crate) enum Heard {
     Reply(String),
@@ -71,26 +70,35 @@ pub(crate) fn allow(argv: crate::Argv, tools: Tools) -> crate::Argv {
 
 /// What control request `request`'s `message` asks. A call that is not one of `tools`' is refused here.
 pub(crate) fn heard(request: &Value, message: &Value, tools: Tools) -> Heard {
-    let names = tools.names();
-    let listed: Vec<Value> = names.iter().map(|name| tool(name)).collect();
+    let listed: Vec<Value> = tools.names().into_iter().map(tool).collect();
     let asked = match mcp::serve(request, message, SERVER, json!(listed)) {
         Served::Reply(line) => return Heard::Reply(line),
         Served::Call(asked) => asked,
     };
-    let call = Call { request: asked.request, id: asked.id };
-    let given = &asked.arguments;
-    let refused = |why: String| Heard::Reply(told(&call, &Err(why)));
-    match asked.name.as_str().filter(|name| names.contains(name)) {
+    let call = Call(Back::Control { request: asked.request, id: asked.id });
+    called(call, &asked.name, &asked.arguments, tools)
+}
+
+/// `heard`, by Codex: its `item/tool/call` of request `id`.
+pub(crate) fn heard_dynamic(id: Value, params: &Value, tools: Tools) -> Heard {
+    called(Call(Back::Rpc { id }), &params["tool"], &params["arguments"], tools)
+}
+
+/// What `call` of tool `name` with `given` asks, or its refusal.
+fn called(call: Call, name: &Value, given: &Value, tools: Tools) -> Heard {
+    let refused = |call: &Call, why: String| Heard::Reply(told(call, &Err(why)));
+    let names = tools.names();
+    match name.as_str().filter(|name| names.contains(name)) {
         Some(TOOL) => match read(given) {
             Some(attach) => Heard::Attach(call, attach),
-            None => refused("not attached: it takes path, kind, summary, subject and role".into()),
+            None => refused(&call, "not attached: it takes path, kind, summary, subject and role".into()),
         },
         Some(MACHINES) => Heard::Query(call, Query::Machines),
         Some(TASK_NEW) => match filed(given) {
             Some(query) => Heard::Query(call, query),
-            None => refused("no task filed: it takes line, body and machine, each a text".into()),
+            None => refused(&call, "no task filed: it takes line, body and machine, each a text".into()),
         },
-        _ => refused(format!("refused: only {}", names.join(", "))),
+        _ => refused(&call, format!("refused: only {}", names.join(", "))),
     }
 }
 
@@ -116,7 +124,23 @@ fn read(given: &Value) -> Option<Attach> {
 
 /// The line that gives `call` its answer.
 pub(crate) fn told(call: &Call, said: &Result<String, String>) -> String {
-    mcp::told(&call.request, &call.id, said)
+    mcp::told(&call.0, said)
+}
+
+/// Whether Codex's `dynamicToolCall` `item` is of a tool of these: a thread begun elsewhere may have others.
+pub(crate) fn ours(item: &Value) -> bool {
+    let named = item["tool"].as_str().is_some_and(|tool| [TOOL, MACHINES, TASK_NEW].contains(&tool));
+    named && item["namespace"].is_null()
+}
+
+/// `thread/start`'s `dynamicTools`: `tools`.
+pub(crate) fn dynamic(tools: Tools) -> Value {
+    let function = |name| {
+        let mut tool = tool(name);
+        tool["type"] = json!("function");
+        tool
+    };
+    tools.names().into_iter().map(function).collect()
 }
 
 fn tool(name: &str) -> Value {

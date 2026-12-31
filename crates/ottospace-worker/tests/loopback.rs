@@ -974,6 +974,61 @@ fn codex_runs_held_to_its_level_and_goes_on_with_its_own_session() {
     assert!(resumed.contains(SESSION) && resumed.contains("\"approvalPolicy\":\"untrusted\""), "{resumed}");
 }
 
+/// Codex's agent attaches as Claude's does (`a_jobs_agent_attaches_files_of_its_worktree_as_evidence`): its call is
+/// answered once the file is kept.
+#[cfg(unix)]
+#[test]
+fn a_codex_jobs_agent_attaches_a_file() {
+    let (w, mut conn) = World::started("codex-evidence", 3_600_000, false);
+    git(&w.work, &["init", "-q", "-b", "main"]);
+    std::fs::write(w.work.join("b.txt"), "ok\n").unwrap();
+    git(&w.work, &["add", "b.txt"]);
+    git(&w.work, &["commit", "-q", "-m", "base"]);
+    let own = w.home().join("worker/runners/codex");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("auth.json"), "{}").unwrap();
+    let fx = w.dir.0.join("fixtures/codex");
+    std::fs::create_dir_all(&fx).unwrap();
+    let call = serde_json::json!({"id": 70, "method": "item/tool/call", "params": {"threadId": SESSION, "turnId": "t",
+        "callId": "c", "tool": "task_evidence", "arguments": {"path": "b.txt", "kind": "tests", "summary": "It works"}}});
+    let turn = serde_json::json!({"id": 2, "result": {"turn": {"id": "t"}}});
+    std::fs::write(fx.join("turn1.jsonl"), format!("{turn}\n{call}\n")).unwrap();
+    // Opened in the job's worktree, wherever that is: `CWD`, by the fake.
+    let opened = serde_json::json!({"id": 1, "result": {"thread": {"id": SESSION}, "model": "m",
+        "approvalPolicy": "untrusted", "cwd": "CWD", "runtimeWorkspaceRoots": ["CWD"], "approvalsReviewer": "user",
+        "sandbox": {"type": "workspaceWrite", "writableRoots": [], "networkAccess": false,
+            "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}}});
+    std::fs::write(fx.join("thread.jsonl"), format!("{opened}\n")).unwrap();
+    conn.send(&ToWorker::TakesEvidence);
+    let job = JobId("ev-codex1".into());
+    conn.send(&ToWorker::Start {
+        job: job.clone(),
+        runner: "codex".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: Some("ev-codex1".into()),
+    });
+    let seen = conn.until(|m| matches!(m, ToMain::EvidencePart { .. }), 20);
+    let [.., ToMain::Evidence { n, what, .. }, ToMain::EvidencePart { data, last: true, .. }] = &seen[..] else {
+        panic!("{seen:?}")
+    };
+    assert_eq!((what.name.as_str(), STANDARD.decode(data).unwrap()), ("b.txt", b"ok\n".to_vec()));
+    let said = || std::fs::read_to_string(w.dir.0.join("fake/stdin")).unwrap();
+    assert!(said().contains("dynamicTools") && !said().contains("contentItems"), "{}", said());
+    conn.send(&ToWorker::EvidenceKept { job, n: *n, why: None });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !said().lines().any(|line| line.contains(r#""id":70"#) && line.contains(r#""success":true"#)) {
+        assert!(Instant::now() < deadline, "{}", said());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The user's variables reach a task begun after them, by its environment alone: never a listing or the log.
 #[test]
 fn a_task_gets_the_variables_its_machines_user_set() {
