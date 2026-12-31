@@ -1834,8 +1834,10 @@ pub struct TaskBox {
     pub lines: Vec<String>,
     /// Its dropdowns, in order (`Model::compose_shown`); those with no room go in the page's "…".
     pub picks: Vec<BoxPick>,
-    /// ⌥⌘N changes where it goes (`Model::compose_flips`): where's hover says so.
+    /// ⌥⌘N changes where it goes (`Model::compose_where`): where's hover says so.
     pub flips: bool,
+    /// Its name is being typed: the hint, its keys, stays in a narrow box.
+    pub naming: bool,
     /// What it points at, each with × (the native ×'s id): the folder, pills, snapshots.
     pub chips: Vec<BoxChip>,
     /// The tags a line may hold, mark and word, while "?" shows them: a click types the mark.

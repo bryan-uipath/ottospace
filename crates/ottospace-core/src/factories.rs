@@ -404,8 +404,7 @@ impl Factories {
             factory.problems.iter_mut().for_each(|problem| *problem = clean(problem));
         }
         listed.sort_by_key(|f| {
-            // By the repository's name, as Routines.
-            let group = f.group().map(|repo| (crate::repos::name_of(repo).to_lowercase(), repo.to_string()));
+            let group = f.group().map(crate::repos::by_name);
             (group.is_none(), group, f.name.to_lowercase(), f.file.clone())
         });
         (self.on, self.listed) = (on, listed);

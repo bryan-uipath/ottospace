@@ -1455,7 +1455,7 @@
     over.dataset.over = "1"; over.title = "The rest"; over.hidden = true;
     picks.appendChild(over);
     picks.appendChild(el("span", "sp"));
-    if (f.hint) picks.appendChild(el("span", "hint", f.hint));
+    if (f.hint) picks.appendChild(el("span", "hint" + (t.naming ? " keep" : ""), f.hint));
     const tags = ctl(el("span", "ib", "?"), "compose-sheet");
     tags.dataset.act = "sheet"; tags.title = "Tags you can type · ⌘/";
     picks.appendChild(tags);
@@ -1476,7 +1476,7 @@
   }
 
   // The box's row in its width: short of room the hint goes, then its dropdowns into "…", the
-  // defaults before what the user chose; where and who stay longest.
+  // defaults before what the user chose; where and who stay longest. While the name is typed, its keys and it stay.
   function fitBox() {
     const row = foot.querySelector("body.box .picks");
     if (!row) return;
@@ -1487,10 +1487,11 @@
     if (hint) hint.hidden = false;
     over.hidden = true; over.classList.remove("set");
     const tight = () => row.scrollWidth > row.clientWidth + 1;
-    if (tight() && hint) hint.hidden = true;
+    const naming = hint?.classList.contains("keep");
+    if (tight() && hint && !naming) hint.hidden = true;
     const order = ["#", "%", "~", "?", "!", "@"];
     const rank = (p) => order.indexOf(p.dataset.more) + (p.classList.contains("set") ? order.length : 0);
-    for (const p of all.filter((p) => p.dataset.more !== ">").sort((a, b) => rank(a) - rank(b))) {
+    for (const p of all.filter((p) => p.dataset.more !== ">" && !(naming && p.dataset.more === "=")).sort((a, b) => rank(a) - rank(b))) {
       if (!tight()) break;
       over.hidden = false; p.hidden = true;
       if (p.classList.contains("set")) over.classList.add("set");

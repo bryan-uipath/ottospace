@@ -2398,7 +2398,7 @@ last five others' and its notes are; it is no run of the routine. Only you start
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
 new-task box as a routine's line (its placeholder asking when and what): `weekdays
 9am: check CI on main $gh-triage`. Its first pickers are a new app's: `name` (its file's: `CI check` is `ci-check`, not one of its
-group's; none, its agent picks one) and where, Global or a repository. ↵ files a task whose agent writes the file: it runs in the
+group's; none, its agent picks one) and where, a repository or Global, the default. ↵ files a task whose agent writes the file: it runs in the
 routines folder (a `>repo` or folder in the line: there, and a listed repository's routine is
 written in its folder in `~/.ottospace/routines`), and its instructions say how (the
 frontmatter, a cron, its body for an unattended run, a name not taken, the `$skill`s named as the

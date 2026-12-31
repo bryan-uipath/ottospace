@@ -4237,6 +4237,7 @@ const MAKERS: &[Make] = &[
         };
         let some = |g: &mut Gen| (0..g.rng.below(5)).map(|_| project(g)).collect();
         Action::SetProjects {
+            unread: false,
             on: g.rng.coin(),
             listed: some(g),
             areas: some(g),
@@ -13312,8 +13313,13 @@ fn a_call_nothing_answers_is_over_in_its_own_step() {
 /// An idea not written waits in a task: the user's Send there keeps it.
 #[test]
 fn an_idea_not_kept_is_sent_again_from_its_task() {
-    let projects =
-        Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: Some(("/raw/ideas".into(), vec![])) };
+    let projects = Action::SetProjects {
+        unread: false,
+        on: true,
+        listed: vec![],
+        areas: vec![],
+        ideas: Some(("/raw/ideas".into(), vec![])),
+    };
     replay(&[
         Action::AskIdeaFiled { ask: 0, text: "a made-up idea".into(), filed: Err("no room".into()) }
             .sent_by(Origin::System),
@@ -13668,7 +13674,8 @@ fn a_client_files_the_users_line_without_its_untold_project() {
     let project =
         Project { path: path.into(), title: "".into(), note: None, modified: 6000, front: Default::default() };
     replay(&[
-        Action::SetProjects { on: false, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
+        Action::SetProjects { unread: false, on: false, listed: vec![project], areas: vec![], ideas: None }
+            .sent_by(Origin::User),
         Action::ProjectNewTask { path: path.into() }.sent_by(Origin::User),
         Action::ComposeTag { mark: '^' }.sent_by(Origin::System),
         Action::ComposeSubmit { open: true }.sent_by(Origin::System),
@@ -13884,7 +13891,8 @@ fn a_projects_link_shows_the_tab_that_has_its_page() {
     let front = Front { links, ..Default::default() };
     let project = Project { path: "/projects/0".into(), title: "x".into(), note: None, modified: 1, front };
     replay(&[
-        Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
+        Action::SetProjects { unread: false, on: true, listed: vec![project], areas: vec![], ideas: None }
+            .sent_by(Origin::User),
         Action::LinkOpen { url: url(), pane: Some(0), browser: false }.sent_by(Origin::User),
         Action::SpaceHistory { steps: -1 }.sent_by(Origin::System),
         Action::ProjectLink { path: "/projects/0".into(), at: 0, axis: Axis::Right }.sent_by(Origin::User),

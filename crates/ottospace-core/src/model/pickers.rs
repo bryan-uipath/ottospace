@@ -552,7 +552,9 @@ impl Model {
         let mine = if current.is_empty() { none } else { exact(&current).or_else(|| alike(&current)) };
         let moved =
             moved.as_deref().map(|name| if name.is_empty() { none } else { place(name).or_else(|| exact(name)) });
-        let selected = moved.flatten().or(mine).or((!rows.is_empty()).then_some(0));
+        // An app's repository no longer listed: Global, as before it was picked.
+        let gone = none.filter(|_| self.compose_applet && *mark == '>');
+        let selected = moved.flatten().or(mine).or(gone).or((!rows.is_empty()).then_some(0));
         Some(Dropdown { mark: *mark, typed: String::new(), start: 0, rows, selected, note: None, stale: false })
     }
 
@@ -686,11 +688,6 @@ impl Model {
     /// The short line at the box's right: a list's keys while one is open, else the one other thing ↵ can do.
     pub fn compose_tip(&self) -> Option<String> {
         self.box_read().compose_tip()
-    }
-
-    /// Whether ⌥⌘N changes where the box's task goes: where's hover says so.
-    pub fn compose_flips(&self) -> bool {
-        self.compose_where().is_some()
     }
 
     /// Whether ⌥↵ would make the agent highlighted in the open list the default: a runner, or a

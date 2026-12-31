@@ -1001,6 +1001,12 @@ mod tests {
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((m.compose_applet, m.compose_name.as_str()), (true, "Tea"));
         let rows = m.picker_rows('>');
+        // One no longer listed: Where opens on Global, never on another repository.
+        m.compose_picked.repo = Some("/gone".into());
+        m.update(Action::ComposePicker { mark: Some('>') });
+        assert_eq!(m.picker_menu().and_then(|menu| menu.selected), Some(rows.len() - 1));
+        m.update(Action::ComposePicker { mark: Some('>') });
+        m.compose_picked.repo = None;
         m.update(Action::ComposePick { mark: '>', name: Some(rows[1].name.clone()) });
         m.update(Action::ComposePick { mark: '@', name: Some("claude-opus-5-5".into()) });
         m.update(Action::FieldEdit { edit: Edit::Insert("a timer".into()) });

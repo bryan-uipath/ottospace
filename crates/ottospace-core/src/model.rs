@@ -3830,6 +3830,8 @@ pub enum Action {
     /// read). The shell's alone.
     SetProjects {
         on: bool,
+        /// The notes could not be read: the section says why, with no row to start one.
+        unread: bool,
         listed: Vec<crate::projects::Project>,
         areas: Vec<crate::projects::Project>,
         ideas: Option<crate::projects::Ideas>,
@@ -14523,15 +14525,15 @@ impl Model {
                 self.list_back(selected);
             }
             Action::SetTodos { note, listed } => self.todos_read(note, listed),
-            Action::SetProjects { on, listed, areas, ideas } => {
+            Action::SetProjects { on, unread, listed, areas, ideas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
                 let was_empty = self.sidebar() == Some(Section::Projects) && self.nothing_listed();
                 // A read reorders rows: list mode stays on its own, as SetHistory's.
                 let kept = self.list_row();
-                self.projects.on = on;
+                (self.projects.on, self.projects.unread) = (on, unread);
                 self.projects.set(listed, areas, ideas);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -14543,7 +14545,7 @@ impl Model {
                 let was_empty = self.sidebar() == Some(Section::Routines) && self.nothing_listed();
                 self.routines.dir = dir;
                 self.routines.set(listed, broken);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !self.routines.on() {
@@ -14559,7 +14561,7 @@ impl Model {
                 self.factories.set(on, listed);
                 self.factories_read(first);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -14580,7 +14582,7 @@ impl Model {
                 self.applets.set(on, listed);
                 self.applet_uses_read(effects);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -22016,7 +22018,7 @@ mod tests {
             },
             Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
-            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
+            Action::SetProjects { unread: false, on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
             Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },

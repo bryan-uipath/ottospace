@@ -2411,6 +2411,7 @@ impl Workspace {
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
         let projects = Action::SetProjects {
+            unread: false,
             on: config::notes_dir().is_some(),
             listed: Vec::new(),
             areas: Vec::new(),
@@ -9716,10 +9717,7 @@ impl Workspace {
     fn empty_act(&mut self, at: usize, window: &Window, cx: &mut Context<Self>) {
         let act = match self.model.sidebar() {
             Some(Section::Repos) => [Action::RepoPickFolder, Action::CloneOpen].into_iter().nth(at),
-            // Drawn only with no trouble reading the notes.
-            Some(Section::Projects) if !self.projects.troubled() => {
-                crate::projects::EMPTY.get(at).map(|(.., add)| Action::ProjectAdd { add: *add })
-            }
+            Some(Section::Projects) => crate::projects::EMPTY.get(at).map(|(.., add)| Action::ProjectAdd { add: *add }),
             Some(section @ (Section::Routines | Section::Apps)) => return self.bar_add(section, window, cx),
             _ => None,
         };

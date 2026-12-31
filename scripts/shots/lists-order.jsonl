@@ -1,5 +1,5 @@
-# Lists in one order: Routines, Factories and an app's Where list the repositories by name (`api`, `web`: their
-# paths say otherwise), then Global. A repository's heading in Apps hovers its whole path; the box says its keys.
+# Lists in one order: Routines and Factories list the repositories by name (`api`, `web`: their paths say
+# otherwise), then Global; an app's Where in Repos' order, then Global. A repository's heading in Apps hovers its whole path; the box says its keys.
 {"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_FEATURES": "apps,factories", "OTTOSPACE_REPOS": "{ROOT}/a/web:{ROOT}/z/api"}}
 {"write": "home/settings.json", "text": "{\"restore_layout\": false, \"sessions\": false}", "first": true}
 {"write": "a/web/.git/HEAD", "text": "ref: refs/heads/main\n", "first": true}

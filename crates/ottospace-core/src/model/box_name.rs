@@ -157,7 +157,7 @@ mod tests {
         let at = m.picker_menu().and_then(|menu| menu.selected);
         assert_eq!(at, Some(1), "on Global, the one ↵ uses now");
         m.update(Action::ComposePicker { mark: Some('>') });
-        assert!(!m.compose_flips(), "⌥⌘N has nothing to switch");
+        assert_eq!(m.compose_where(), None, "⌥⌘N has nothing to switch");
 
         name(&mut m, "CI");
         assert_eq!(m.compose_note(), Some("a routine is named ci already: pick another name"));

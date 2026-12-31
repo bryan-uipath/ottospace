@@ -83,11 +83,6 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// The notes could not be read: said in the empty rows' place.
-    pub fn troubled(&self) -> bool {
-        self.trouble.is_some()
-    }
-
     pub fn new() -> Self {
         let (asks, inbox) = channel::<Ask>();
         let (done, reads) = channel();
@@ -153,7 +148,13 @@ impl Workspace {
         let dir = notes.as_ref().map(|(dir, _)| dir.clone());
         let changed = dir != self.projects.dir || dir.is_some() != self.model.projects.on;
         if changed {
-            let set = Action::SetProjects { on: dir.is_some(), listed: Vec::new(), areas: Vec::new(), ideas: None };
+            let set = Action::SetProjects {
+                unread: false,
+                on: dir.is_some(),
+                listed: Vec::new(),
+                areas: Vec::new(),
+                ideas: None,
+            };
             self.dispatch(set, Origin::System, window, cx);
             let none = Action::SetNotesFiles { resources: Vec::new(), files: BTreeMap::new() };
             self.dispatch(none, Origin::System, window, cx);
@@ -195,7 +196,12 @@ impl Workspace {
                 Err(why) => (None, Some(why)),
             };
             self.projects.trouble = trouble.or(wrong);
-            self.dispatch(Action::SetProjects { on: true, listed, areas, ideas }, Origin::System, window, cx);
+            self.dispatch(
+                Action::SetProjects { on: true, unread: self.projects.trouble.is_some(), listed, areas, ideas },
+                Origin::System,
+                window,
+                cx,
+            );
             self.dispatch(Action::SetNotesFiles { resources, files }, Origin::System, window, cx);
             let (note, listed) = todos.unzip();
             let set = Action::SetTodos { note, listed: listed.unwrap_or_default() };
@@ -632,8 +638,7 @@ impl Workspace {
             Some(why) => {
                 Some(div().px_2().text_xs().text_color(rgb(theme::ERROR)).child(why.clone()).into_any_element())
             }
-            None => (headings.is_empty() && typed.is_none() && self.model.projects.todos.groups().is_empty())
-                .then(|| self.projects_empty(cx)),
+            None => self.model.projects_empty().then(|| self.projects_empty(cx)),
         };
         let carried = self.model.reorder().filter(|_| cx.has_active_drag()).and_then(|reorder| match &reorder.item {
             ReorderItem::Project { path } => Some((path.clone(), reorder.to)),
