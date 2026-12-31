@@ -232,7 +232,7 @@ impl Model {
             (Opened::File { path, .. }, Kind::File { path: of }) => {
                 of == path && !self.viewers.get(&pane.id).is_some_and(|view| view.diff)
             }
-            (Opened::File { path, .. }, Kind::Web { url, .. }) => web::file_path(url).as_deref() == Some(path),
+            (Opened::File { path, .. }, kind @ (Kind::Web { .. } | Kind::Page { .. })) => web::on_file(kind, path),
             (Opened::Web { url, profile }, Kind::Web { url: now, profile: of }) => {
                 // Where its first load landed is still its page: a redirect, not the user gone elsewhere.
                 let landed = self.agent.landed.get(&pane.id);
@@ -255,8 +255,8 @@ impl Model {
                 Some(url) => Kind::Web { url, profile },
                 None => return,
             },
-            Opened::File { path, page } => match web::address(&path).filter(|_| page) {
-                Some(url) => Kind::Web { url, profile: None },
+            Opened::File { path, page } => match web::file_kind(&path).filter(|_| page) {
+                Some(kind) => kind,
                 None => return self.open_file(path, Axis::Right, None, false, None, false, effects),
             },
         };

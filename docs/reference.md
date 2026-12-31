@@ -559,7 +559,7 @@ tab titled Settings; see [Settings](#settings).
 
 Turn config.ts On or Off (App, also in the Taloplex menu; the `config_ts` flag) asks, then turns on
 `~/.ottospace/config.ts` as it is now: a TypeScript file that registers commands
-(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), run by the bun in the app. It runs as you, so only your
+(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`) and sections of the left rail, run by the bun in the app. It runs as you, so only your
 key or click answers:
 
 - **Reload on save** (⌘↵): each save is run about a second later and is on if it registers without an error. A card says which commands came or
@@ -995,6 +995,7 @@ With the `desktop_apps` flag, Taloplex keeps what a task's agent did in the desk
 over: each `window_read`, `window_look`, `window_press` and `window_set`, when, in which app, why if refused, and a
 picture of the window as it was (none of a refused one, or without Screen Recording). A press or a field filled has
 one right before it (`before`) and one right after (`picture`), the control and where it was, and the text put there.
+Under the Curtain, or with Taloplex filling the display, nothing is pressed or filled unless the one before is kept.
 
 - **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture, and an act's outcome, may come in a second line of the
   same `at`), and the pictures, readable by your
@@ -1022,8 +1023,9 @@ before/after or a diagram.
 - **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
   Taloplex's own folder. A task's agent reaches only its own task.
 - **On a machine**: a Claude Code task in a worktree of its own there attaches a file of that worktree (`tests`,
-  `screenshot` or `demo`; not `html` or `snippet` yet). It is sent here and kept as below, its status `unknown`. With
-  this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
+  `screenshot`, `demo` or `html`, at most 16 MB; no `snippet`). It is sent here and kept as below, its status
+  `unknown`. An `html` page opens sealed: its scripts run, but it reaches no network and no other file, and its links
+  open nothing, so it must be self-contained. With this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
   none: update it first.
 - **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
   shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
@@ -2028,7 +2030,7 @@ A task whose agent's builds and tests use a tenth of the Mac or more is heavy wo
 
 At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, with ↵ in the new-task box or from Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends (`waiting on a background task` too, unless that is a sub-agent), when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. A message to a task whose agent idles or ended waits in the same line: `↵ waits for room · ⌘↵ sends now` under its box says so, its task moves from Needs you to Later, and it is sent by itself in its turn (quit before that, it waits for your ↵). **Start now** in its menu, Start in its conversation, or ⌘↵ in the new-task box or a quick note, starts it over the limit; **Start on atlas** starts it on that machine instead, which takes no place here. The new-task box says so before you press ↵ (`5 running here · this would be 2nd in line`, its button `Wait in line`), has **Start now** (⌘↵) to start it at once all the same, and offers the paired machine that can start it now, the one with the most room: the lowest load (CPU or memory, whichever is higher), and of those within 10 points the fewest tasks at work. **Start on atlas**, or ⌃↵. A machine at 70% or more, at its own limit (`workers.max_running_tasks`), or with a task already in its checkout of the repository is not offered; you can still pick it yourself. A task you send to a machine at its own limit waits in that machine's line (`2 running on atlas · this would be next in line`) and starts there once one ends its turn or asks you, whatever this Mac runs. It offers none for a line with a picture, a path, a `^reference`, several agents, a permission mode or an existing checkout chosen, nor a machine that is offline or lacks the repository. Never held: a message to an agent at work, an answer to its question, a call's, a routine's run, a start from a phone, a task handed to a machine while it runs. A lower limit stops nothing that runs.
 
-A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off, See, and See and act. See shows agents its windows' titles in `windows`; Off hides them; See and act grants no more than See until agents have a tool that acts on the desktop. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
+A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off, See, and See and act. See shows agents its windows' titles in `windows`; Off hides them; See and act lets them press and fill its controls too, with the `desktop_act` flag. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
 
 `1 page behind`, beside a robot in amber, says an agent is using a web page that is not on show: the page stays live there (it takes the agent's clicks and keys, loads and runs) while the agent's turn runs, at most 5 minutes after its last use of it; for an agent whose turns Taloplex does not see, 1 minute. Then it is hidden, as any page not on show. The hover names the workspaces; a click goes to the page used last, where its header's robot at Off ends it.
 
@@ -2200,7 +2202,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `change_dots` | Preview | on | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `pr_threads` | Preview | on | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Preview | on | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account (a whole stack: one per pull request). `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
-| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from Taloplex: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or Taloplex, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md) |
+| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from Taloplex: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task, the apps agents use in no pane (`desktop_apps`; click one for its task) and a pin. Drag it, or Taloplex, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md) |
 | `calls` | Preview | on | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
 | `apps` | Preview | on | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network but the hosts you allow it. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md) |
 | `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in Taloplex's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
@@ -2209,8 +2211,8 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click), what may finish it (⌃Space), its other uses in the file and what is wrong in it (F8), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
 | `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
-| `desktop_act` | Experimental | off | Agents act on your apps' windows: With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window. Only what shows uncovered, never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
-| `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
+| `desktop_act` | Experimental | off | Agents act on your apps' windows: With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window while you see it, and a frame in the task's colour round it until a minute after its last use. Only what shows uncovered (the Curtain does not count, nor Taloplex's window while it fills the display: there only once a picture from before the act is kept for you), never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
+| `config_ts` | Experimental | off | Your own commands and sections (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands and sections, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone. Skills, a section that comes with Taloplex, needs no flag (design: docs/ai/config-ts/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the
@@ -2667,6 +2669,35 @@ changes only at Keep, which refuses if you changed it elsewhere meanwhile. The c
 **A draft uses the app's real data:** Undo and Discard take back its page, not what it stored. The state's
 `apps_bar.design` gives counts and yes or no alone, never your words.
 
+### A section of your own
+
+With `config_ts` on, `~/.ottospace/config.ts` can add a button to the rail's foot, under [Skills](#skills), that opens a list:
+
+```ts
+import { section, shell } from "taloplex";
+
+const dir = `${process.env.HOME}/notes`;
+
+section("Notes", {
+  icon: "book",
+  empty: "No notes yet",
+  rows: async () => {
+    const files = (await shell.cmd(`cd "${dir}" && ls -t | grep '\\.md$' | head -50`, { ok: [0, 1] })).out.split("\n").filter(Boolean);
+    return [{ title: "Latest", rows: files.map((file) => ({ title: file, open: `${dir}/${file}` })) }];
+  },
+});
+```
+
+`icon` is `book`, `clock`, `folder`, `list`, `robot` or `web`. The file gives rows and Taloplex draws them: a row has a `title`, and if you like a
+`detail` at its end, a `hover`, `icon: "link"`, a `tone` (`dim` or `error`) and `open`, the full path of a file that a click or ↵ opens in the viewer (⇧: below).
+`key` tells apart two rows of one title from one read to the next, as two repositories' headings. One with `rows` is a heading over them, which folds; one in a heading is a name over its rows, and no deeper. At most 8 sections, 2,000 rows.
+
+`rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
+most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why; another workspace's open
+nothing, and go if it fails. It may ask what a command may
+(`skills.list()`, `workspace.current()`: the workspace's `{ name, folder }`, or null), but not open a file: `await open.file(path)` is a
+command's, and opens nothing while a box, the palette or the key reference is up. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
+
 ### Skills
 
 Skills, at the rail's foot under the divider, lists the skills your agents can load: each
@@ -2674,13 +2705,15 @@ folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex
 Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
 workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for
 you or for that folder (`~/.claude/plugins/installed_plugins.json`), named `plugin:skill`. A heading
-per runner (Agents, Claude, Codex, Claude plugins); in each, the workspace's first (`workspace` on
-the row), then the global ones, by name. A skill listed through a link (`~/.codex/skills/x` →
+over the workspace's, by its repository's name, then one over the global ones, each folding (a click or ↵); in each, by
+folder (Agents, Claude, Codex, Claude plugins), then by name. A skill listed through a link (`~/.codex/skills/x` →
 `~/.claude/skills/x`) is dimmed, with a link icon; its hover says where it really is. Hover gives
-the description and file. A click or ↵ opens its `SKILL.md` in a viewer. Read only while the section
-is open (on opening, when the workspace changes, then every 10 s); nothing is written. At most 600
-skills. The state's `skills_bar` gives `on`, `workspace` (the workspace has a folder) and each row's
-`runner`, `scope`, `linked`, `broken` and rect, never a name, description or path. In a test run
+the description and file. A click or ↵ opens its `SKILL.md` in a viewer (⇧: below). Read once as Taloplex starts, then only while the section
+is open (on opening, when the workspace changes, then every 10 s); nothing is written. At most 1,000 skills.
+
+It is [a section as yours can be](#a-section-of-your-own), of `config.builtins.ts`, the file that comes with Taloplex, run by the
+bun in the app, with the `config_ts` flag off too. With it on, a `section("Skills", …)` of your own takes its place: copy ours from
+`~/.ottospace/node_modules/taloplex/config.builtins.ts`. In a test run
 `OTTOSPACE_SKILLS_HOME` stands for your home; none named, none is read.
 
 ### History

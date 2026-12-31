@@ -597,7 +597,7 @@ impl Model {
             running: self.running_tasks(),
             snoozed: self.timed_snoozes().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
         };
-        // Not the Calendar, Agents, Projects, Routines, Factories, Apps, Skills, Changes or History: a build without it could not read the file back.
+        // Not the Calendar, Agents, Projects, Routines, Factories, Apps, Changes or History: a build without it could not read the file back.
         let section = self.sidebar().filter(|s| {
             !matches!(
                 s,
@@ -607,10 +607,10 @@ impl Model {
                     | Section::Routines
                     | Section::Factories
                     | Section::Apps
-                    | Section::Skills
                     | Section::Changes
                     | Section::History
                     | Section::Machines
+                    | Section::Own(_)
             )
         });
         // Of listed repositories only: one gone from the list takes its fold with it.

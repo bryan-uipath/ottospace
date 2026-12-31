@@ -21,12 +21,11 @@ use ottospace_core::marks::Field;
 use ottospace_core::model::city::At;
 use ottospace_core::model::city_card::CardStep;
 use ottospace_core::projects::Add;
-use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
 use ottospace_core::viewer::RoutineTab;
-use ottospace_core::{Action, Axis, Origin, PaneId, theme};
+use ottospace_core::{Action, Axis, Origin, PaneId, Section, theme};
 
 use crate::look::rgb;
 use crate::{SECTIONS, SPLITS, Workspace, control};
@@ -477,8 +476,9 @@ impl Workspace {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::RailTools, true, window, cx);
             }
             ("rail", _) => {
+                let own = name.strip_prefix("own-").and_then(|id| id.parse().ok()).map(Section::Own);
                 let section = SECTIONS.iter().find(|(_, _, label)| crate::rail_id(label) == format!("rail:{name}"));
-                section.map(|(section, ..)| Action::ToggleSection { section: *section })
+                own.or(section.map(|(section, ..)| *section)).map(|section| Action::ToggleSection { section })
             }
             ("language", "on") => Some(Action::Language(ottospace_core::model::language::Step::TurnOn)),
             ("language", "not") => Some(Action::Language(ottospace_core::model::language::Step::Close)),
@@ -903,7 +903,19 @@ impl Workspace {
                 let group = ottospace_core::projects::Group::ALL.into_iter().find(|group| group.name() == name);
                 group.map(|group| Action::ProjectGroupFold { group })
             }
-            ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
+            ("own-group", _) => match self.model.sidebar() {
+                Some(Section::Own(id)) => number.and_then(|at| {
+                    let key = self.model.own_lines(id).get(at as usize)?.key.clone();
+                    Some(Action::GroupFold { group: ListGroup::Own(id, key) })
+                }),
+                _ => None,
+            },
+            // A row of `config.ts`'s, as its click.
+            ("own", _) => match self.model.sidebar() {
+                Some(Section::Own(id)) => number
+                    .and_then(|at| self.model.own_open(&self.model.own_lines(id).get(at as usize)?.key, Axis::Right)),
+                _ => None,
+            },
             ("agent-group", "built-in") => Some(Action::GroupFold { group: ListGroup::BuiltIn }),
             ("agent-group", _) => Some(Action::GroupFold { group: ListGroup::Saved }),
             ("change-group", _) => {
@@ -916,7 +928,6 @@ impl Workspace {
                 let of = if kind == "applet-group" { ListGroup::Apps } else { ListGroup::Factories };
                 Some(Action::GroupFold { group: of(repo) })
             }
-            ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
                 let heading = serde_json::from_value(serde_json::json!(name)).ok();
                 heading.map(|heading| Action::ToggleGroup { heading })

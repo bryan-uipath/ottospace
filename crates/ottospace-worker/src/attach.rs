@@ -33,8 +33,8 @@ pub(crate) struct Sending {
 impl Sending {
     pub(crate) fn new(cwd: &str, attach: Attach, call: Call, (link, n): (u64, u64)) -> Result<Self, String> {
         let Attach { path, kind, summary, subject, role } = attach;
-        if matches!(kind, Kind::Html | Kind::Snippet) {
-            return Err("only tests, a screenshot or a demo goes from here".into());
+        if kind == Kind::Snippet {
+            return Err("only tests, a screenshot, a demo or an html page goes from here".into());
         }
         let name = Path::new(&path).file_name().and_then(|name| name.to_str()).unwrap_or_default().to_string();
         if let Some(why) = evidence::refusal(kind, &name, &summary, subject.as_deref(), role) {
@@ -72,7 +72,7 @@ fn open(cwd: &str, path: &str) -> Result<(File, u64), String> {
     let within = || paths::canonical(cwd, path).filter(|at| inside(cwd, at));
     let outside = || format!("{path}: not a file in your worktree");
     let at = within().ok_or_else(outside)?;
-    let opened = |at: &str| plain(at).map_err(|_| outside());
+    let opened = |at: &str| ottospace_moves::disk::open(Path::new(at), false).map_err(|_| outside());
     let file = opened(&at)?;
     let meta = file.metadata().map_err(|_| outside())?;
     let (id, names) = identity(&file).ok_or_else(outside)?;
@@ -86,18 +86,6 @@ fn open(cwd: &str, path: &str) -> Result<(File, u64), String> {
         len if len > MAX_BYTES => Err(format!("{path}: larger than {} MB", MAX_BYTES >> 20)),
         len => Ok((file, len)),
     }
-}
-
-/// Opened to read, waiting for no pipe's other end.
-#[cfg(unix)]
-fn plain(at: &str) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(at)
-}
-
-#[cfg(windows)]
-fn plain(at: &str) -> std::io::Result<File> {
-    File::open(at)
 }
 
 /// Which file it is, and how many names it has.

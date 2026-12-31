@@ -410,8 +410,9 @@ name is taken out and the conversation says so. Not built: removing one once its
 
 ## 12. Evidence from a machine
 
-Built for Claude, for pictures, video and test logs (there `attach.rs`, version 10; here `workers/proof.rs`). A
-job's agent attaches a file there; it is a piece on the task's shelf here, as `task_evidence`'s are.
+Built for Claude, for pictures, video, test logs and `html` pages (there `attach.rs`, version 10; here
+`workers/proof.rs`). A job's agent attaches a file there; it is a piece on the task's shelf here, as
+`task_evidence`'s are.
 
 - **The agent's act, a file at a time:** a `task_evidence` tool of the worker's own, over the pipes it holds to
   the CLI (as `lookups.rs`; Codex: a dynamic tool): `path`, `kind`, `summary`, `subject`, `role`. It attaches
@@ -432,15 +433,33 @@ job's agent attaches a file there; it is a piece on the task's shelf here, as `t
 - **Here:** untrusted, so all of it is checked again: `evidence::refusal` on the fields, a size over `MAX_BYTES`
   refused before a byte is written, no more bytes than it said, its name never a path. Written whole into the
   task's evidence folder or not at all, only for the task whose job that is. No tree: its status is unknown.
-- **An `html` page is opened sealed:** its `Proof` says it came from a machine, and such a page is never
-  `file://`, nor in the browser. It is a page of ours (`ottospace://local/…`, as a routine's report) but in a
-  mode of its own, stricter than a report's, which loads public images and opens a clicked link in the browser:
-  `web::local_allows` alone (itself and `data:`), no network, no other file, no logins, and a link opens
-  nothing. Its scripts run. So it must be self-contained, as `Kind::Html` asks already. By whatever way it is
-  opened: the shelf, an agent's `open_file`, a path in a chat. No Chromium: its source.
+- **An `html` page is opened sealed** (`web::Page::Sealed`): its kept copy's name says so (`….sealed.html`,
+  `web::sealed`), though its task or its record is gone, and such a page is never `file://`, nor in the browser. It
+  is a page of ours, at `ottospace://sealed/…`, in a context of its own whose network is shut whole. Stricter than a
+  routine's report, which loads public images and opens a clicked link in the browser: `web::local_allows` alone
+  (itself and `data:`), an app's `APP_POLICY`, no other file, no logins, and a link opens nothing. Its scripts run.
+  So it must be self-contained, as `Kind::Html` asks already. By whatever way it is opened: the shelf, an agent's
+  `open_file`, a path in a chat; typed as an address, or linked to or framed by a page here, it is refused. No
+  Chromium: its source.
 
-Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs~~;
-Codex's tool; then `html`, sealed; then a picture named in a reply drawn in the conversation, once attached.
+Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs;
+`html`, sealed~~; Codex's tool; then a picture named in a reply drawn in the conversation, once attached.
+
+## 13. A machine's change in the code view
+
+The code view of a task on a machine shows its worktree there, never this Mac's checkout. The worker's half is built
+(version 11); the main's is not yet.
+
+- **How:** `Fetch` with `look`: the snapshot *Bring back* takes (§11), with its checks and limits, but while the
+  agent still runs. It may catch a file half written: the next look has it whole.
+- **There:** only a job with a worktree of its own, as evidence (§12): the shared folder holds the user's own files.
+  A move stops a look, and a look waits for a move. The same files give the same commit.
+- **Here:** the snapshot's objects go in this Mac's repository under a hidden ref of ours, one a task: no branch, no
+  worktree, no file of theirs on disk. The code view reads it from the base branch, as another pull request's
+  commit, so what is not committed there shows with what is.
+- **When:** as the task comes on show, at each turn's end, and while the code view is open. Until the first one is
+  here it says so; offline, the last one stays and says it is old.
+- **An older worker** (`Hello.version` under 11): the view says to set the machine up again.
 
 ## Tests
 
@@ -486,7 +505,7 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 2. ~~A dedicated user?~~ No: the account that starts the worker (2026-12-21).
 3. **Schedules held by the worker.** Recommended: later, on a Mac Mini, by explicit transfer.
 4. ~~A dedicated worker after reboot.~~ Starts at the user's login (2026-12-19).
-5. **Diffs in the review pane.** Recommended: branches and pull requests first.
+5. ~~Diffs in the review pane.~~ The job's worktree as it is, in the code view (§13).
 6. **One link crate for devices too?** Recommended: devices reuse `ottospace-link`'s frames.
 7. ~~State under a second principal.~~ None (2026-12-21).
 8. **IT's application control** (WDAC, AppLocker, EDR) and an unsigned worker. Recommended: ask

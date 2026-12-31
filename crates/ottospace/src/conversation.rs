@@ -1316,6 +1316,23 @@ impl Workspace {
                     Links::File { pane, .. } => Some(*pane),
                     Links::Chat(_) => None,
                 };
+                // A machine's page without Chromium: its source.
+                if let Target::Page(path) = target
+                    && ottospace_core::model::web::sealed(path)
+                    && !self.web.running()
+                {
+                    let open = Action::OpenFile {
+                        path: path.clone(),
+                        axis: ottospace_core::Axis::Right,
+                        beside: pane,
+                        reuse: false,
+                        at: None,
+                        owner: None,
+                        tab: false,
+                    };
+                    drop(self.dispatch(open, Origin::User, window, cx));
+                    return;
+                }
                 let (url, browser) = match target {
                     Target::Web(url) => (url.clone(), cmd),
                     Target::Page(path) | Target::File(path) => (path.clone(), false),

@@ -4,9 +4,22 @@ import { type ChildProcess, execFile } from "node:child_process";
 import { read, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
-import type { AppWindow, Failure, Model, Runner, Runners, Skill, Skills, Store, Windows } from "./api";
+import type {
+  AppWindow,
+  Failure,
+  Model,
+  Open,
+  Row,
+  Runner,
+  Runners,
+  Skill,
+  Skills,
+  Store,
+  Windows,
+  Workspaces,
+} from "./api";
 
-export type { AppWindow, Failure, Model, Runner, Skill };
+export type { AppWindow, Failure, Model, Row, Runner, Skill };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -21,14 +34,21 @@ export type CommandOptions = {
 /** The commands registered so far: `host.ts` reads them. */
 export const registered: Command[] = [];
 
+/** A title on one line, if it is one of `what`. */
+function titled(what: string, given: unknown): string {
+  if (typeof given !== "string" || !given.replace(/[\s\p{Cc}]/gu, "")) throw new Error(`${what}: its title is empty`);
+  // Half an emoji, cut by the file, is no JSON to Taloplex.
+  const title = given.replace(/[\s\p{Cc}]+/gu, " ").trim().toWellFormed();
+  if ([...title].length > 80) throw new Error(`${what}: its title is longer than 80 characters`);
+  return title;
+}
+
 /**
  * Adds a command: a row of the palette (⌘⇧P), run as you choose it or press its key.
  * The file is run again at each press, so keep nothing in a variable between two.
  */
 export function command(title: string, run: () => unknown, { key }: CommandOptions = {}): void {
-  if (typeof title !== "string" || !title.replace(/[\s\p{Cc}]/gu, "")) throw new Error("command: its title is empty");
-  title = title.replace(/[\s\p{Cc}]+/gu, " ").trim();
-  if ([...title].length > 80) throw new Error("command: its title is longer than 80 characters");
+  title = titled("command", title);
   if (typeof run !== "function") throw new Error(`command "${title}": its second argument is not a function`);
   if (registered.some((known) => known.title === title)) throw new Error(`command "${title}" is there twice`);
   if (key !== undefined) {
@@ -42,6 +62,59 @@ export function command(title: string, run: () => unknown, { key }: CommandOptio
     if (other) throw new Error(`command "${title}": ${key} is the key of "${other.title}"`);
   }
   registered.push({ title, run, key });
+}
+
+const ICONS = ["book", "clock", "folder", "list", "robot", "web"] as const;
+
+export type SectionOptions = {
+  /** Its button's, in the left rail. */
+  icon: (typeof ICONS)[number];
+  /** Its rows: run as the section opens, as the workspace changes, and every 10 seconds while it is open. 5 seconds at most. */
+  rows: () => Row[] | Promise<Row[]>;
+  /** What it says while there is no row. */
+  empty?: string;
+};
+
+export type Section = { title: string } & SectionOptions;
+
+/** The sections registered so far: `host.ts` reads them. */
+export const sections: Section[] = [];
+
+/** Adds a section: a button in the left rail that opens a list. 8 at most. Its rows are looked at here, before Taloplex draws them. */
+export function section(title: string, { icon, rows, empty }: SectionOptions): void {
+  title = titled("section", title);
+  if (!ICONS.includes(icon)) throw new Error(`section "${title}": its icon is none of ${ICONS.join(", ")}`);
+  if (typeof rows !== "function") throw new Error(`section "${title}": its rows are not a function`);
+  if (empty !== undefined && typeof empty !== "string") throw new Error(`section "${title}": its empty is no text`);
+  if (sections.some((known) => known.title === title)) throw new Error(`section "${title}" is there twice`);
+  if (sections.length === 8) throw new Error(`section "${title}": there are 8 already`);
+  sections.push({ title, icon, rows, empty: empty?.toWellFormed() });
+}
+
+/** What a section's `rows` gave, if it is right: `host.ts` asks. */
+export function checked(all: unknown): Row[] {
+  let count = 0;
+  const texts = ["key", "detail", "hover", "open"] as const;
+  const look = (rows: unknown, depth: number): Row[] => {
+    if (!Array.isArray(rows)) throw new Error("rows: they are not a list");
+    if (depth > 2) throw new Error("rows: a heading is in a heading of a heading");
+    return rows.map((row) => {
+      if (++count > 2000) throw new Error("rows: more than 2,000");
+      if (typeof row?.title !== "string") throw new Error("rows: one has no title");
+      const wrong = (what: string) => new Error(`row "${row.title.slice(0, 60)}": ${what}`);
+      for (const text of texts) {
+        if (row[text] != null && typeof row[text] !== "string") throw wrong(`its ${text} is no text`);
+      }
+      if (row.open != null && !row.open.startsWith("/")) throw wrong("its open is not a full path");
+      if (row.icon != null && row.icon !== "link") throw wrong("its icon is not link");
+      if (row.tone != null && row.tone !== "dim" && row.tone !== "error") throw wrong("its tone is neither dim nor error");
+      const { title, key, detail, hover, icon, tone, open } = row;
+      // Half an emoji, cut by the file, would fail the whole list.
+      const whole = (text?: string | null) => text?.toWellFormed();
+      return { title: title.toWellFormed(), key: whole(key), detail: whole(detail), hover: whole(hover), icon, tone, open: whole(open), rows: row.rows == null ? undefined : look(row.rows, depth + 1) };
+    });
+  };
+  return look(all, 0);
 }
 
 /** The calls that go on now. */
@@ -144,7 +217,7 @@ function ask<T>(call: string, line: () => object): Promise<T> {
   };
   const answered = async (): Promise<T> => {
     // The file is only read yet, which any client may ask for: `ottospace config check`.
-    if (!runs) fail("unavailable", "only in a command, as it runs");
+    if (!runs) fail("unavailable", "only in a command or a section's rows, as they run");
     let said: string;
     try {
       said = JSON.stringify(line());
@@ -171,3 +244,7 @@ export const windows: Windows = { list: () => ask("windows.list", () => ({ op: "
 export const runners: Runners = { list: () => ask("runners.list", () => ({ op: "runners" })) };
 
 export const skills: Skills = { list: () => ask("skills.list", () => ({ op: "skills" })) };
+
+export const workspace: Workspaces = { current: () => ask("workspace.current", () => ({ op: "workspace" })) };
+
+export const open: Open = { file: (path) => ask("open.file", () => ({ op: "open", path })) };
