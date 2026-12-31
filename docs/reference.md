@@ -2119,6 +2119,8 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `agent_models` | The models the `@agent` dropdown offers after each runner, in place of the list its CLI gives (else the built-in one): ids as the runner's CLI takes them. `claude` and `codex` are each a list; a runner left out keeps its own, an empty list offers the runner alone. An id that does not start with the runner's name gets it in the tag: `gpt-6-astra` is `@codex-gpt-6-astra`, `opus` is `@claude-opus`. An entry that is not a name (letters and digits, with `.`, `-` or `_` between them one at a time; at most 64) is left out and named in the status bar | `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`; `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` |
 | `agent_commands` | What your login shell runs in place of a runner's program, its arguments after it: `{"claude": "ja claude"}`. Shell text, so an alias or a `VAR=value` before the program works; in the terminal view and the native one, for a new session and one gone on with. One line each; `claude` and `codex` only. Never in the socket's state, but put no secret in it (a shell error may name it): let a command fetch one, as `ja` does. Only this file sets it: no socket request does | each runner's program |
 | `account_switch` | What picks the account a runner's agent starts on, if you have more than one: shell text put before its command (`agent_commands`' or the program) at every start, `{"claude": "ja"}` runs `ja claude`. With it, a turn your account's usage limit refused offers Try another account: the same chat in a new process, the switch run again. One line each; `claude` and `codex` only. Withheld from clients as `agent_commands` is. Only this file sets it | none: one account |
+| `usage_commands` | What says how much usage a runner's account has left, for a routine that picks its model: shell text that prints `{"left": 72}` (percent), `{"claude": "ja-usage --json"}`. Needed where the CLI cannot say, e.g. an account by token, or where `account_switch` picks one of several. One line each; `claude` and `codex` only. Withheld from clients as `agent_commands` is. Only this file sets it | none: the runner's CLI is asked, with no turn |
+| `model_cutoff` | Percent of usage left under which a routine that picks its model passes one over, for its `model_low`; its own `model_cutoff:` wins | `15` |
 | `default_agent` | The agent a task with no `@agent` starts: a runner (`claude`, `codex`), a runner and a model (`claude-opus-5-5`, `codex-gpt-6-astra`), or a saved agent (`bob`: its file's runner, model and instructions; with no such file, or one that names no runner, nothing starts and the conversation says why). Shown on the new-task box's agent picker from the start; ⌥↵ in that picker's list sets it (a saved agent once its file names a runner). A bare runner (`@claude`) takes its model when it is that runner's | `claude` |
 | `default_effort` | The worker's effort level (`low`, `medium`, `high`, `xhigh`, `max`; small letters): a task on the `default_agent`'s runner with no `@agent@level`, picked level or saved agent's `effort:` starts at it. Shown beside the worker's model in Agents. Passed only where its model takes it; none: the CLI's own | none |
 | `agent_colors` | Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged): `{"worker": "teal", "@bob": "pink"}`. A colour is `red`, `indigo`, `orange`, `pink`, `lime`, `purple`, `tan` or `teal`. Written when you pick one in its row's ⋯. At most 256 | each agent the first colour no other has |
@@ -2447,11 +2449,30 @@ open one; a client's + opens nothing.
 Its ▶ runs it now: a task named for the routine, in the routines folder, its agent asked what
 Taloplex says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
 Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` tag), else
-`model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
+its `model` where an `@agent` tag can name it, one picked of several (below) (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
 runs Claude's default model, and an ottobot alias (`investigate`) the default agent. With neither,
 the worker: `default_agent` as it is at the run, one place to change them all. A saved
 agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (`claude/opus`: `--model opus`).
+
+
+A routine may name several models and have one picked at each run:
+
+```yaml
+model: [claude/claude-opus-5-6@high, codex/gpt-6.3-astra@high]
+model_pick: most_left                 # the default; or random, first
+model_low: claude/claude-sonnet-5-6   # when each of them is under the cutoff
+model_cutoff: 20                      # percent left; default: the setting's, 15
+```
+
+`most_left` takes the one whose account has the most left in its fullest window (5 hours or week), the
+first of equals; `random` any with room, `first` the first with room. Under the cutoff on all of them:
+`model_low` (one, or a list: its most left), else the most left all the same. One `model` with a
+`model_low` steps down alone. Usage not known counts as room, behind any known. It is read before a
+scheduled run (which waits for it up to 40 seconds), again after 10 minutes or as a window starts again, and while the section is open, where ▶ goes by the last reading. Picked once a run, never mid-run; the run's first message says which and why
+(`codex/gpt-6.3-astra · effort high: most usage left (claude 12% left, codex 72% left)`), and the row's hover the rule (`agent picked at each run: most usage left; under 20% left, claude/claude-sonnet-5-6`). An `agent:` wins over all of it. Name models by
+their full ids: `claude/opus` runs Claude's default model.
+
 Its effort is the first its model takes of its `effort:` (`high`), its agent's `@high` (`agent:
 claude-opus-5-6@high`) and its model's (`claude/opus@high`; any level its CLI lists, `ultra`), else its
 saved agent's, else `default_effort`. Its row's hover says who runs it and at what (`agent the worker
@@ -3398,7 +3419,7 @@ changed since), and your click opens one beside the conversation.
 
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
 `app_read`, `app_look`, `capture`, `pane_snapshot`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `machines` (with `workers`: this Mac, then each paired worker: its name, OS and arch, state, folders, runners, the tasks running there, CPU, cores, memory (percent, and bytes used of all), free disk, the lease left while disconnected; never an address, a key or its policy), `calendar` (your meetings: times, titles, places, busy/free; never a link, description, attendees or the feed), `settings` (your `settings.json`, without
-`calendar_ics`, `calendar_email`, `agent_commands`, `account_switch`, `web_profiles`, `workers` and `window_layouts`, which it only names) and `guide` (also
+`calendar_ics`, `calendar_email`, `agent_commands`, `account_switch`, `usage_commands`, `web_profiles`, `workers` and `window_layouts`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, asked at the foot of its conversation; Set it writes it, Keep as it is keeps the file;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
 `agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), `task_move` (its task to a paired machine, asked there too), and `task_new` (a follow-up task

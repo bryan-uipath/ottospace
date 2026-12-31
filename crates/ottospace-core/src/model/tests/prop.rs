@@ -3390,6 +3390,10 @@ const MAKERS: &[Make] = &[
         asked: if g.rng.one_in(4) { 0 } else { g.m.models_asked },
         models: vec![(RunnerId::Claude, g.listed_models()), (RunnerId::Codex, Vec::new())],
     },
+    |g| Action::UsageRead {
+        asked: if g.rng.one_in(4) { 0 } else { g.m.usage.ask },
+        left: vec![(RunnerId::Claude, g.rng.below(101) as u8, g.rng.coin().then(|| g.time()))],
+    },
     |g| {
         // Mostly the conversation on show, so its cards and turns come and go.
         let keep = !g.rng.one_in(4);
@@ -4223,6 +4227,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |g| {
+        use crate::model_pick::By;
         // A few made-up routines, a name sometimes twice, and files that did not read.
         let routine = |g: &mut Gen| Routine {
             // Sometimes with a space that cleaning drops: still one name.
@@ -4237,7 +4242,16 @@ const MAKERS: &[Make] = &[
             },
             last_due: g.rng.coin().then(|| g.time()),
             next_fire: g.rng.coin().then(|| g.time()),
-            model: g.rng.coin().then(|| g.text()),
+            // Half the time two to pick from.
+            model: g.rng.coin().then(|| match g.rng.coin() {
+                true => "claude/claude-opus-5-6@high | codex/gpt-6-astra".to_string(),
+                false => g.text(),
+            }),
+            pick: crate::model_pick::Rule {
+                take: g.rng.pick(&[By::MostLeft, By::Random, By::First]),
+                low: g.rng.coin().then(|| "claude/claude-sonnet-5-6".to_string()),
+                cutoff: g.rng.coin().then(|| g.rng.below(101) as u8),
+            },
             agent: g.rng.coin().then(|| g.text()),
             effort: g.effort(),
             permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
@@ -6924,11 +6938,13 @@ fn check(m: &Model) -> Result<(), String> {
             }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
-            // A pane's ⋯: on show, an app pane, a slot or a web pane.
+            // A pane's ⋯: on show, an app pane, a slot or a web pane; a terminal or conversation while
+            // there is a second display for it to move to.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
                 match m.pane(*id).map(|pane| &pane.kind) {
                     Some(Kind::App { .. } | Kind::Slot { .. } | Kind::Web { .. }) => shown,
+                    Some(Kind::Terminal | Kind::Conversation { .. }) => shown && !items.is_empty(),
                     _ => false,
                 }
             }
@@ -10526,6 +10542,14 @@ impl Run {
                         && *asked == m.models_asked,
                     "{origin:?}'s {action:?} read the models of {runners:?}"
                 ),
+                // Asked by ottospace's own clock alone, for a routine that picks its model.
+                Effect::ReadUsage { asked, runners } => ensure!(
+                    matches!(action, Action::Tick { .. })
+                        && origin == Origin::System
+                        && !runners.is_empty()
+                        && *asked == m.usage.ask,
+                    "{origin:?}'s {action:?} read the usage of {runners:?}"
+                ),
                 Effect::StopAgent { task } => {
                     // Or a run's verdict, read by ottospace: it is done (`normal`, or an earlier run's
                     // alert speaks for it); or its `normal` clears an earlier run on its key.
@@ -12232,6 +12256,9 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("change", "crate::todo::Change"),
+        ("left", "RunnerId"),
+        ("pick", "crate::model_pick"),
+        ("take", "crate::model_pick::By"),
         ("event", "crate::factory_log::Event"),
         ("undo", "crate::todo::Change"),
         ("engine", "crate::speech::Engine"),
@@ -18310,6 +18337,24 @@ fn a_slots_words_are_its_windows_title_whole() {
         slot_dialog_open(2, &look.to_string()).sent_by(Origin::User),
         Action::SlotDialogSet { choice: crate::model::slots::Choice::By(crate::model::slots::By::Title) }
             .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A terminal's ⋯ with a second display to move it to is a menu of its own (seed 658, after `UsageRead`).
+#[test]
+fn a_terminals_menu_is_listed_with_a_second_display() {
+    let display = |uid: &str, x| Display {
+        uid: uid.into(),
+        frame: Frame { x, y: 0.0, w: 1728.0, h: 1117.0 },
+        scale: 2.0,
+        visible: None,
+    };
+    let displays = vec![display("d1", 0.0), display("d2", 1728.0)];
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::SetDisplays { displays, main: Some("d2".into()) }.sent_by(Origin::User),
+        Action::RowMenu { row: MenuOf::Pane(1), dots: None, keys: false }.sent_by(Origin::User),
     ])
     .unwrap();
 }

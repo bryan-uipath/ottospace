@@ -187,6 +187,7 @@ main: the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
 /src/(.*/)?model/mention\.rs                                                  agent_tagged_in_the_composer|agent_picked_in_the_model_menu|composer
 /src/(.*/)?(front|model/agent_front)\.rs                                     the_bar_over_an_agents_file
 /src/(.*/)?models_read\.rs                                                     the_models_are_the_clis|agent_tag_names
+/src/(.*/)?(usage_read|model_pick|model/usage)\.rs                                 a_routine_under_its_cutoff|a_routine_runs_the_worker|an_armed_routine_fires
 /src/(.*/)?changes(\.rs|/)                                                   changes_section
 /src/(.*/)?history(\.rs|/)                                                   history_section
 /src/(.*/)?double_cmd(\.rs|/)                                                double_tap_of_cmd

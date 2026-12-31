@@ -3092,6 +3092,12 @@ pub enum Action {
         asked: u64,
         models: Vec<(RunnerId, Vec<agents::Found>)>,
     },
+    /// Percent of its usage each runner's account has left, and when a window starts again
+    /// (`Effect::ReadUsage`); none for one not read. Only the shell's.
+    UsageRead {
+        asked: u64,
+        left: Vec<(RunnerId, u8, Option<u64>)>,
+    },
     /// What a conversation's native agent said, in order, read at `at` (ms since 1970). Only
     /// the shell's runner sends it (`Origin::System`).
     AgentEvents {
@@ -5207,6 +5213,7 @@ impl Action {
             | Action::SetAgents { .. }
             | Action::RecheckModels { .. }
             | Action::ModelsRead { .. }
+            | Action::UsageRead { .. }
             | Action::ComposeEnter
             | Action::AgentStarted { .. }
             | Action::AgentSessions { .. }
@@ -6177,6 +6184,7 @@ impl Action {
             | Action::SetAgents { .. }
             | Action::RecheckModels { .. }
             | Action::ModelsRead { .. }
+            | Action::UsageRead { .. }
             | Action::AgentEvents { .. }
             | Action::DispatcherJob { .. }
             | Action::AgentSendFailed { .. }
@@ -7576,6 +7584,13 @@ pub enum Effect {
         asked: u64,
         runners: Vec<(RunnerId, Option<String>)>,
     },
+    /// Read how much usage each runner's account has left, before a routine picks its model: by the user's
+    /// `usage_commands` (the second), else by its CLI, run as the first says. Answered by `UsageRead`. Off
+    /// the main thread.
+    ReadUsage {
+        asked: u64,
+        runners: Vec<(RunnerId, Option<String>, Option<String>)>,
+    },
     /// End `task`'s agent, and answer `AgentExited`.
     StopAgent {
         task: Subject,
@@ -7836,6 +7851,7 @@ pub mod themes;
 pub mod threads;
 pub mod tour;
 mod transcribe;
+mod usage;
 mod viewer;
 mod vim_edit;
 mod vim_repeat;
@@ -8574,6 +8590,14 @@ pub struct Model {
     account_switch: std::collections::BTreeMap<RunnerId, String>,
     #[serde(skip)]
     default_agent: Option<String>,
+    /// What says a runner's usage left (`usage_commands`), and the cutoff (`model_cutoff`).
+    #[serde(skip)]
+    usage_commands: std::collections::BTreeMap<RunnerId, String>,
+    #[serde(skip)]
+    model_cutoff: u8,
+    /// Each account's usage left, as last read for a routine's pick.
+    #[serde(skip)]
+    pub(crate) usage: crate::model_pick::Usage,
     /// The default agent's effort level (`default_effort`).
     #[serde(skip)]
     default_effort: Option<String>,
@@ -9172,6 +9196,9 @@ impl Default for Model {
             agents_dir: None,
             agent_commands: Default::default(),
             account_switch: Default::default(),
+            usage_commands: Default::default(),
+            model_cutoff: crate::model_pick::CUTOFF,
+            usage: Default::default(),
             default_agent: None,
             default_effort: None,
             chats: Vec::new(),
@@ -9539,6 +9566,7 @@ impl Model {
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             // What a CLI offers only the shell reads: no client lists a model.
             Action::ModelsRead { .. } if origin == Origin::Socket => Some(MODELS_SHELLS),
+            Action::UsageRead { .. } if origin == Origin::Socket => Some(crate::model_pick::SHELLS),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
             // What was heard, and that the mic closed, only the shell says.
             Action::DictateHeard { .. }
@@ -11450,6 +11478,7 @@ impl Model {
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
         if tick && origin == Origin::System {
+            self.usage_ask(&mut effects);
             self.routine_fires(&mut effects);
             self.later_fires(&mut effects);
             self.resume_tick(self.now, &mut effects);
@@ -13952,6 +13981,7 @@ impl Model {
             }
             Action::ModelsRead { asked, models } if asked == self.models_asked => self.models_read(models, effects),
             Action::ModelsRead { .. } => {}
+            Action::UsageRead { asked, left } => self.usage.answered(asked, left, self.now),
             action @ (Action::TaskDecision { .. }
             | Action::AgentEvents { .. }
             | Action::AgentSendFailed { .. }
@@ -17000,20 +17030,30 @@ impl Model {
         let id = self.file(routine.title(), 3, State::Captured);
         self.tasks.set_routine(id, &routine.name);
         self.tasks.set_folder(id, Some(dir));
-        self.routine_tell(id, routine, by);
-        let (agent, effort) = self.routine_who(routine);
+        let (agent, effort) = self.routine_tell(id, routine, by);
         self.assign(id, Assign { agent, effort, ..Assign::default() });
         id
     }
 
-    /// Run `id` is asked what `routine`'s file says, and where its findings go as its factory is now.
-    fn routine_tell(&mut self, id: TaskId, routine: &crate::routines::Routine, by: &str) {
+    /// Run `id` is asked what `routine`'s file says, where its findings go as its factory is now, and
+    /// why it runs on the model picked for it. Its agent and level, picked now.
+    fn routine_tell(
+        &mut self,
+        id: TaskId,
+        routine: &crate::routines::Routine,
+        by: &str,
+    ) -> (Option<String>, Option<String>) {
         let (told, feeds) = self.routine_told(routine, by);
-        self.tasks.set_body(id, Some(told.clone()));
+        let (who, why) = self.routine_picked(routine);
+        let body = told + why.as_deref().unwrap_or_default();
+        self.tasks.set_body(id, Some(body.clone()));
         if let Some(task) = self.tasks.get_mut(id) {
             task.feeds = feeds;
         }
-        self.routines.filed.insert(id, crate::routines::Filed { own: routine.instructions(by), body: told });
+        let (own, hash) = (routine.instructions(by), routine.hash.clone());
+        let filed = crate::routines::Filed { own, body, who: who.clone(), hash };
+        self.routines.filed.insert(id, filed);
+        who
     }
 
     /// An unstarted run started again: its agent and level as its routine says now (its file may
@@ -17025,10 +17065,16 @@ impl Model {
         let by = crate::routines::FILED_BY
             .into_iter()
             .find(|by| filed.is_some_and(|filed| filed.own == routine.instructions(by)));
-        if let Some(by) = by {
-            self.routine_tell(id, routine, by);
-        }
-        let (agent, effort) = self.routine_who(routine);
+        let (agent, effort) = match by {
+            Some(by) => self.routine_tell(id, routine, by),
+            // Its words are kept, the user's or from before a restart: the pick and what says it are new.
+            None => {
+                let body = task.body.as_deref().unwrap_or_default();
+                let (who, why) = self.routine_picked(routine);
+                self.tasks.set_body(id, Some(usage::repicked(body, why.as_deref())));
+                who
+            }
+        };
         self.assign(id, Assign { agent, effort, paths, resolved, skills });
     }
 
@@ -17045,6 +17091,8 @@ impl Model {
         if self.factories.on && !self.factories.read {
             due.retain(|(_, at, _)| self.now - at >= crate::routines::GRACE_MS - 30_000);
         }
+        // One that picks its model by a reading waits for it, never past its grace.
+        due.retain(|(name, at, _)| !self.usage_waits(name, *at));
         for (name, at, missed) in &due {
             self.routines.fired(name, *at, *missed);
         }
@@ -17085,10 +17133,12 @@ impl Model {
         let Some(routine) = self.routines.listed.iter().find(|r| r.name == name) else { return false };
         // Its file's words, then perhaps where its findings go: a factory may be turned on or off since.
         let own = crate::routines::FILED_BY.iter().any(|by| filed.own == routine.instructions(by));
+        // Of this very file: one that names another model since was armed for that one.
+        let own = own && filed.hash == routine.hash;
         let armed = self.routines.armed(routine) == crate::routines::Armed::On;
         let as_filed = task.title == routine.title()
             && (own && task.body.as_ref() == Some(&filed.body))
-            && (task.agent.clone(), task.effort.clone()) == self.routine_who(routine)
+            && (task.agent.clone(), task.effort.clone()) == filed.who
             && task.folder.is_some()
             && task.folder == self.routines.run_dir(routine)
             && task.skills.is_empty()
@@ -17131,6 +17181,11 @@ impl Model {
     /// Who runs `routine` and at what effort, as its hover says: `agent bob · effort high`, `agent the
     /// worker (claude-opus-5-6)`. None named: the worker as set now.
     pub fn routine_runner(&self, routine: &crate::routines::Routine) -> String {
+        if routine.chooses() {
+            let said = routine.pick.said(routine.model.as_deref().unwrap_or_default(), self.model_cutoff);
+            // The file's own level, over each model's.
+            return routine.effort.as_ref().map_or(said.clone(), |level| format!("{said} · effort {level}"));
+        }
         let (default, (tag, picked)) = (self.default_agent(), self.routine_who(routine));
         let name = tag.as_deref().unwrap_or(default);
         let (models, saved, worker) = (&self.models, &self.saved_agents, self.default_effort.as_deref());
@@ -17370,7 +17425,8 @@ impl Model {
             || self.calendar.due(now)
             || self.new_window.as_ref().is_some_and(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS) <= now)
             || self.hold_ends().any(|at| at <= now)
-            || !self.routines.due(now).is_empty()
+            || self.routine_next().is_some_and(|at| at <= now)
+            || self.usage_due().is_some_and(|at| at <= now)
             || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
@@ -17407,7 +17463,7 @@ impl Model {
         let done = self.finish.offer.as_ref().map(|offer| offer.until);
         let window = self.new_window.as_ref().map(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS));
         let hold = self.hold_ends().min();
-        let routine = self.routines.next_due();
+        let routine = self.routine_next().into_iter().chain(self.usage_due()).min();
         let later = self.later_next();
         let awake = self.awake_ends();
         let curtain = self.curtain_ends();
@@ -19407,6 +19463,8 @@ impl Model {
         // elsewhere must not start the plain program (another account, for `ja claude`).
         if let Some(started) = self.settings_file.started().filter(|_| first && settings.is_none()) {
             (self.agent_commands, self.account_switch) = agent_commands(started);
+            self.usage_commands = by_runner(&started.usage_commands);
+            self.model_cutoff = started.cutoff();
             self.brief_hosts = brief_hosts(started);
             self.briefing = crate::settings::Briefing::of(text);
             self.legacy_models = legacy_models(started);
@@ -19483,7 +19541,14 @@ impl Model {
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
         let (default, effort) = (settings.default_agent.clone(), settings.default_effort.clone());
         self.act(Action::SetAgents { claude, codex, default, effort, shows }, effects);
-        (self.agent_commands, self.account_switch) = agent_commands(&settings);
+        let (commands, switches) = agent_commands(&settings);
+        let usage = by_runner(&settings.usage_commands);
+        // Another account, or another way to read it: what was read is not its.
+        if (&commands, &switches, &usage) != (&self.agent_commands, &self.account_switch, &self.usage_commands) {
+            self.usage.forget();
+        }
+        (self.agent_commands, self.account_switch, self.usage_commands) = (commands, switches, usage);
+        self.model_cutoff = settings.cutoff();
         let (notify, links_only) = (settings.calendar_notify.unwrap_or(true), settings.calendar_notify_for);
         let links_only = links_only == Some(crate::settings::NotifyFor::Links);
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
@@ -20158,10 +20223,11 @@ fn brief_hosts(settings: &crate::settings::Settings) -> Vec<String> {
     settings.summarize.as_ref().map(|s| s.hosts.clone()).unwrap_or_default()
 }
 
+fn by_runner(map: &Option<std::collections::BTreeMap<String, String>>) -> Commands {
+    map.iter().flatten().filter_map(|(name, text)| Some((RunnerId::named(name)?, text.clone()))).collect()
+}
+
 fn agent_commands(settings: &crate::settings::Settings) -> (Commands, Commands) {
-    let by_runner = |map: &Option<std::collections::BTreeMap<String, String>>| -> Commands {
-        map.iter().flatten().filter_map(|(name, text)| Some((RunnerId::named(name)?, text.clone()))).collect()
-    };
     (by_runner(&settings.agent_commands), by_runner(&settings.account_switch))
 }
 
@@ -20890,6 +20956,7 @@ mod tests {
         Action::SetAgents { .. },
         Action::RecheckModels { .. },
         Action::ModelsRead { .. },
+        Action::UsageRead { .. },
         Action::TaskTalk { .. },
         Action::TaskCard { .. },
         Action::ComposeEnter,
@@ -21754,6 +21821,7 @@ mod tests {
             },
             Action::RecheckModels { told: false },
             Action::ModelsRead { asked: 0, models: vec![(RunnerId::Claude, vec!["claude-opus-5-6".into()])] },
+            Action::UsageRead { asked: 0, left: vec![(RunnerId::Claude, 12, Some(9))] },
             Action::TaskTalk { id: 1 },
             Action::TaskCard { id: 1, ticket: Some(1) },
             Action::ComposeEnter,
@@ -23308,6 +23376,7 @@ mod tests {
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
                     Action::ModelsRead { .. } if origin == Origin::Socket => Some(MODELS_SHELLS),
+                    Action::UsageRead { .. } if origin == Origin::Socket => Some(crate::model_pick::SHELLS),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
                     | Action::SayToggle { .. }
@@ -35082,6 +35151,7 @@ mod tests {
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
                     Action::ModelsRead { .. } if origin == Origin::Socket => Some(MODELS_SHELLS),
+                    Action::UsageRead { .. } if origin == Origin::Socket => Some(crate::model_pick::SHELLS),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
                     | Action::SayToggle { .. }

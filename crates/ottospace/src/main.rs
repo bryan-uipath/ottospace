@@ -230,6 +230,7 @@ mod typing;
 mod typing_log;
 mod ui;
 mod unsaved;
+mod usage_read;
 mod uses;
 mod viewer;
 mod viewer_picture;
@@ -3271,6 +3272,7 @@ impl Workspace {
                 }
                 Effect::ReadSession { runner, id, past } => agents.extend(self.read_session(runner, id, *past)),
                 Effect::ReadModels { asked, runners } => self.read_models(*asked, runners, window, cx),
+                Effect::ReadUsage { asked, runners } => self.read_usage(*asked, runners, window, cx),
                 Effect::HostSlot { pane, pid, window: id } => self.host_slot(*pane, *pid, *id, window, cx),
                 Effect::WatchSlots { apps } => {
                     self.slot_watch = apps.clone();
