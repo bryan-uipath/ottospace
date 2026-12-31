@@ -9,6 +9,7 @@ import type {
   Failure,
   Model,
   Open,
+  Heat,
   Pin,
   Repo,
   Row,
@@ -22,7 +23,7 @@ import type {
   Workspaces,
 } from "./api";
 
-export type { AppWindow, Failure, Model, Pin, Repo, Row, Runner, Skill, Spot };
+export type { AppWindow, Failure, Heat, Model, Pin, Repo, Row, Runner, Skill, Spot };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -120,10 +121,10 @@ export function checked(all: unknown): Row[] {
   return look(all, 0);
 }
 
-export type CityLayerOptions = {
-  /** Its dots, for the checkout the city is of: run as you pick the layer there, on Refresh, and once this file is another. 60 seconds at most. */
-  pins: (repo: Repo) => Pin[] | Promise<Pin[]>;
-};
+/** What it gives, for the checkout the city is of: run as you pick the layer there, on Refresh, and once this file is another. 60 seconds at most. */
+export type CityLayerOptions =
+  | { /** Its dots. */ pins: (repo: Repo) => Pin[] | Promise<Pin[]>; heat?: never }
+  | { /** Its buildings' colours, from slate to coral, in place of Taloplex's own. */ heat: (repo: Repo) => Heat[] | Promise<Heat[]>; pins?: never };
 
 export type CityLayer = { title: string } & CityLayerOptions;
 
@@ -131,22 +132,27 @@ export type CityLayer = { title: string } & CityLayerOptions;
 export const layers: CityLayer[] = [];
 
 /** Adds a layer to the code city: a row of its layers menu, off until you pick it. 8 at most. */
-export function cityLayer(title: string, { pins }: CityLayerOptions): void {
+export function cityLayer(title: string, options: CityLayerOptions): void {
   title = titled("cityLayer", title);
-  if (typeof pins !== "function") throw new Error(`cityLayer "${title}": its pins are not a function`);
+  const given = (["pins", "heat"] as const).filter((kind) => options?.[kind] !== undefined);
+  if (given.length !== 1) throw new Error(`cityLayer "${title}": it gives pins or heat, one of them`);
+  if (typeof options[given[0]] !== "function") throw new Error(`cityLayer "${title}": its ${given[0]} is not a function`);
   if (layers.some((known) => known.title === title)) throw new Error(`cityLayer "${title}" is there twice`);
   if (layers.length === 8) throw new Error(`cityLayer "${title}": there are 8 already`);
-  layers.push({ title, pins });
+  layers.push({ ...options, title });
 }
 
-/** What a layer's `pins` gave, if it is right: `host.ts` asks. */
-export function pinned(all: unknown): Pin[] {
-  if (!Array.isArray(all)) throw new Error("pins: they are not a list");
-  if (all.length > 500) throw new Error(`pins: ${all.length}, over the 500 a layer may have`);
+/** What a layer's `pins`, or its `heat`, gave, if it is right: `host.ts` asks. */
+export function pinned(all: unknown, heat = false): Pin[] {
+  const [kind, most] = heat ? ["heat", 20_000] : ["pins", 500];
+  if (!Array.isArray(all)) throw new Error(`${kind}: not a list`);
+  if (all.length > most) throw new Error(`${kind}: ${all.length}, over the ${most} a layer may have`);
   return all.map((pin) => {
-    if (typeof pin?.path !== "string" || !pin.path) throw new Error("pins: one has no path");
-    const { path, line, title, hover, tone, value, url } = pin;
-    const wrong = (what: string) => new Error(`pin "${path.slice(-60)}": ${what}`);
+    if (typeof pin?.path !== "string" || !pin.path) throw new Error(`${kind}: one has no path`);
+    const { path, line, title } = pin;
+    const { hover, tone, url } = heat ? ({} as Pin) : (pin as Pin);
+    const value = heat ? (pin.value ?? NaN) : pin.value;
+    const wrong = (what: string) => new Error(`${heat ? "heat" : "pin"} "${path.slice(-60)}": ${what}`);
     for (const [name, text] of Object.entries({ title, hover, url })) {
       if (text != null && typeof text !== "string") throw wrong(`its ${name} is no text`);
     }
@@ -260,7 +266,7 @@ function ask<T>(call: string, line: () => object): Promise<T> {
   };
   const answered = async (): Promise<T> => {
     // The file is only read yet, which any client may ask for: `ottospace config check`.
-    if (!runs) fail("unavailable", "only in a command, a section's rows or a city layer's pins, as they run");
+    if (!runs) fail("unavailable", "only in a command, a section's rows or a city layer's pins or heat, as they run");
     let said: string;
     try {
       said = JSON.stringify(line());

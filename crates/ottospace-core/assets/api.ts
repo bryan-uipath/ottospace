@@ -144,6 +144,12 @@ export type Pin = Spot & {
   url?: string;
 };
 
+/** How hot a file, or a function of it, is: its building's colour. Those of one file add up; it is named by its hottest. */
+export type Heat = Omit<Spot, "hover"> & {
+  /** From 0, beside the hottest file's. */
+  value: number;
+};
+
 /** The page's global `taloplex`, in an app. */
 export type App = {
   /** Call it once the page has drawn. */

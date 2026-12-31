@@ -1,9 +1,9 @@
 //! Layers of the code city that `config.ts`, or `config.builtins.ts`, registers (`cityLayer` in `taloplex.ts`). The file
-//! gives pins; Taloplex draws them. Off until the user picks one, for one checkout, until Taloplex quits. `pins` runs as it
+//! gives pins, or heat; Taloplex draws them. Off until the user picks one, for one checkout, until Taloplex quits. It is read as it
 //! is picked, on Refresh and once `config.ts` is another. Titles, pins and links are never in the state. Design:
 //! `docs/ai/code-city/layers/plan.md`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -21,14 +21,18 @@ use crate::viewer::Lines;
 /// The most layers and pins kept: what a run says is input.
 const MOST: usize = 8;
 const MOST_PINS: usize = 500;
+const MOST_HEATS: usize = 20_000;
 
 /// A layer as registered.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct OwnLayer {
     pub title: String,
+    /// It gives heat, not pins: a ground, one at most in a city.
+    #[serde(default)]
+    pub heat: bool,
 }
 
-/// A pin as `pins` gives it, then cleaned: its `path` from the checkout's top.
+/// A pin as `pins` gives it, or a heat (`value` its own, no `tone` or `url`), then cleaned: its `path` from the checkout's top.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Pin {
@@ -41,6 +45,22 @@ pub struct Pin {
     pub value: Option<f64>,
     /// The `https` page a click opens in place of the file.
     pub url: Option<String>,
+}
+
+/// A read's heat by file, as a city colours its buildings.
+#[derive(Debug, Default, PartialEq)]
+pub struct Heat {
+    pub files: HashMap<String, Warm>,
+    /// The hottest file; none if nothing is over 0.
+    pub hottest: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Warm {
+    /// Its heats' sum, a share of the hottest file's.
+    pub share: f32,
+    /// Its layer and its hottest, as a hover says them: `Trace: parse 120 ms (line 40) +2`.
+    pub said: String,
 }
 
 /// A layer that is there now.
@@ -64,6 +84,8 @@ pub struct On {
     pub pins: Arc<Vec<Pin>>,
     pub read: u64,
     pub read_at: Option<u64>,
+    /// `pins` as heat, of a layer that gave it.
+    pub heat: Option<Arc<Heat>>,
     /// Why the last read failed.
     pub failed: Option<String>,
 }
@@ -78,13 +100,17 @@ pub(crate) struct OwnLayers {
 
 /// `all` as kept: the first `MOST`, cut and on one line.
 pub(super) fn registered(all: Vec<OwnLayer>) -> Vec<OwnLayer> {
-    all.into_iter().take(MOST).map(|own| OwnLayer { title: truncate(&one_line(&own.title), TITLE) }).collect()
+    all.into_iter().take(MOST).map(|own| OwnLayer { title: truncate(&one_line(&own.title), TITLE), ..own }).collect()
 }
 
 /// `pins` cleaned, for the checkout at `folder`: a full path is cut to it, one outside it stays, and is in no city.
 /// None of them if a link is one no click may open.
-fn cleaned(pins: Vec<Pin>, folder: &str) -> Result<Vec<Pin>, String> {
+fn cleaned(pins: Vec<Pin>, folder: &str, heat: bool) -> Result<Vec<Pin>, String> {
+    let sound = |pin: &Pin| pin.value.is_some_and(|value| value.is_finite() && value >= 0.);
     let clean = |pin: Pin| {
+        if heat && !sound(&pin) {
+            return Err(format!("the heat of {}: its value is not a number from 0", pin.path));
+        }
         let url = match pin.url.as_deref() {
             Some(url) => Some(secure(url).ok_or_else(|| format!("a pin of {}: its url cannot be opened", pin.path))?),
             None => None,
@@ -99,7 +125,34 @@ fn cleaned(pins: Vec<Pin>, folder: &str) -> Result<Vec<Pin>, String> {
             url,
         })
     };
-    pins.into_iter().take(MOST_PINS).map(clean).collect()
+    pins.into_iter().take(if heat { MOST_HEATS } else { MOST_PINS }).map(clean).collect()
+}
+
+/// `all`, cleaned, by file.
+fn heat_of(all: &[Pin], layer: &str) -> Heat {
+    // As shares of the largest: a sum of any stays finite.
+    let value = |pin: &Pin| pin.value.unwrap_or_default();
+    let largest = all.iter().map(value).fold(0., f64::max).max(f64::MIN_POSITIVE);
+    let mut files: HashMap<&str, (f64, &Pin, usize)> = HashMap::new();
+    for pin in all {
+        let (sum, hottest, more) = files.entry(&pin.path).or_insert((0., pin, 0));
+        *sum += value(pin) / largest;
+        *more += 1;
+        if value(pin) > value(hottest) {
+            *hottest = pin;
+        }
+    }
+    // The first by path of two as hot: the same each read.
+    let top = files.iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0).then(b.0.cmp(a.0)));
+    let (most, hottest) = top.map_or((0., None), |(path, file)| (file.0, Some(path.to_string())));
+    let warm = |(path, (sum, pin, count)): (&str, (f64, &Pin, usize))| {
+        let name = pin.title.clone().unwrap_or_else(|| truncate(&value(pin).to_string(), 12));
+        let line = pin.line.map(|line| format!(" (line {line})")).unwrap_or_default();
+        let more = if count > 1 { format!(" +{}", count - 1) } else { String::new() };
+        let share = if most > 0. { (sum / most) as f32 } else { 0. };
+        (path.to_string(), Warm { share, said: format!("{layer}: {name}{line}{more}") })
+    };
+    Heat { files: files.into_iter().map(warm).collect(), hottest: hottest.filter(|_| most > 0.) }
 }
 
 /// `url` as a click opens it, if it is an `https` page.
@@ -135,10 +188,29 @@ impl Model {
         self.own_layers.on.get(&(folder.to_string(), id))
     }
 
+    /// The heat that colours the city of `folder`, once read, in place of the ground picked for every city.
+    pub fn city_heat(&self, folder: &str) -> Option<&Arc<Heat>> {
+        self.city_layers_on(folder).into_iter().find_map(|(_, on)| on.heat.as_ref())
+    }
+
+    /// A layer that gives heat is on there, read or not.
+    pub(crate) fn city_heated(&self, folder: &str) -> bool {
+        self.city_layers_on(folder).iter().any(|(own, _)| own.layer.heat)
+    }
+
+    /// Turns off the heat in the city of `folder`: another ground is picked there.
+    pub(crate) fn city_heat_off(&mut self, folder: &str) {
+        let heats: Vec<u16> = self.own_layers().iter().filter(|own| own.layer.heat).map(|own| own.id).collect();
+        self.own_layers.on.retain(|(at, id), _| at != folder || !heats.contains(id));
+    }
+
     pub(super) fn own_layer_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
         match step {
             Step::Layer { folder, layer } => {
                 if self.own_layers.on.remove(&(folder.clone(), layer)).is_none() {
+                    if self.own_layer(layer).is_some_and(|own| own.layer.heat) {
+                        self.city_heat_off(&folder);
+                    }
                     self.layer_read(folder, layer, effects);
                 }
             }
@@ -149,12 +221,17 @@ impl Model {
                 // Off since, asked again or of a text no longer on: another answer is on its way, or none is wanted.
                 let now_on = &self.config_ts.on;
                 let waits = |on: &On| on.reading && on.ask == ask && (on.hash.is_none() || on.hash == *now_on);
+                let Some(id) = self.own_layers.on.iter().find(|(_, on)| waits(on)).map(|((_, id), _)| *id) else {
+                    return;
+                };
+                let heat = self.own_layer(id).filter(|own| own.layer.heat).map(|own| own.layer.title.clone());
                 let Some(((folder, _), on)) = self.own_layers.on.iter_mut().find(|(_, on)| waits(on)) else {
                     return;
                 };
                 on.reading = false;
-                match said.and_then(|pins| cleaned(pins, folder)) {
+                match said.and_then(|pins| cleaned(pins, folder, heat.is_some())) {
                     Ok(pins) => {
+                        on.heat = heat.map(|title| Arc::new(heat_of(&pins, &title)));
                         on.pins = Arc::new(pins);
                         (on.read, on.read_at, on.failed) = (ask, Some(now), None);
                     }
@@ -202,6 +279,13 @@ impl Model {
         own_sections::number(&mut self.own_layers.titles, new);
         let live: BTreeMap<u16, bool> = self.own_layers().iter().map(|own| (own.id, own.built_in)).collect();
         self.own_layers.on.retain(|(_, id), _| live.contains_key(id));
+        // Two that gave pins may give heat now: the first stays.
+        let heats: Vec<u16> = self.own_layers().iter().filter(|own| own.layer.heat).map(|own| own.id).collect();
+        let on: Vec<(String, u16)> = self.own_layers.on.keys().cloned().collect();
+        self.own_layers.on.retain(|(folder, id), _| {
+            let first = heats.iter().find(|heat| on.contains(&(folder.clone(), **heat)));
+            !heats.contains(id) || first == Some(id)
+        });
         let now = self.config_ts.on.clone();
         let other = |(at, on): (&(String, u16), &On)| {
             let built_in = live.get(&at.1) == Some(&true);
@@ -291,7 +375,10 @@ mod tests {
     /// `config.ts` on, with these layers.
     fn on(m: &mut Model, hash: &str, titles: &[&str]) -> Vec<Effect> {
         step(m, Step::Read { file: Some(hash.into()), on: Some(hash.into()), reloads: false, saved: true });
-        let layers = titles.iter().map(|title| OwnLayer { title: title.to_string() }).collect();
+        let layers = titles
+            .iter()
+            .map(|title| OwnLayer { title: title.to_string(), heat: title.starts_with("Trace") })
+            .collect();
         let said = Ok(Registered { layers, ..Registered::default() });
         step(m, Step::Ran { hash: hash.into(), said, taken: vec![] })
     }
@@ -380,7 +467,7 @@ mod tests {
         pick(&mut m);
         answer(&mut m, 1, Ok(r#"[{"path": "a.rs"}]"#));
         step(&mut m, Step::Read { file: Some("b".into()), on: Some("a".into()), reloads: true, saved: true });
-        let layers = vec![OwnLayer { title: "Sentry".into() }];
+        let layers = vec![OwnLayer { title: "Sentry".into(), heat: false }];
         let said = Ok(Registered { layers, ..Registered::default() });
         let effects = step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });
         assert!(effects.contains(&read("b", 2)[0]), "{effects:?}");
@@ -394,6 +481,64 @@ mod tests {
         assert_eq!(on(&mut m, "a", &["Sentry"]).last(), Some(&read("a", 3)[0]));
         on(&mut m, "c", &[]);
         assert!(m.city_layers_on(DIR).is_empty() && m.own_layers().is_empty());
+    }
+
+    #[test]
+    fn heat_adds_up_by_file_and_names_its_hottest() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Trace"]);
+        pick(&mut m);
+        assert!(m.city_heated(DIR) && m.city_heat(DIR).is_none(), "none until it is read");
+        answer(
+            &mut m,
+            1,
+            Ok(r#"[{"path": "a.rs", "value": 1}, {"path": "/code/app/a.rs", "value": 3, "title": "parse", "line": 4},
+                {"path": "b.rs", "value": 2}, {"path": "c.rs", "value": 0}]"#),
+        );
+        let heat = m.city_heat(DIR).unwrap().clone();
+        let warm = |path: &str| (heat.files[path].share, heat.files[path].said.as_str());
+        assert_eq!(warm("a.rs"), (1., "Trace: parse (line 4) +1"));
+        assert_eq!((warm("b.rs"), warm("c.rs")), ((0.5, "Trace: 2"), (0., "Trace: 0")));
+        assert_eq!(heat.hottest.as_deref(), Some("a.rs"));
+        // A heat with no value, or one below 0, fails the read: those before stay.
+        for (ask, bad) in [(2, r#"{"path": "b.rs"}"#), (3, r#"{"path": "b.rs", "value": -1}"#)] {
+            user(&mut m, Step::LayerRefresh { folder: DIR.into(), layer: 0 });
+            answer(&mut m, ask, Ok(&format!("[{bad}]")));
+            assert_eq!(held(&m).failed.as_deref(), Some("the heat of b.rs: its value is not a number from 0"));
+            assert_eq!(m.city_heat(DIR), Some(&heat));
+        }
+        // Nothing hot, and values whose sum is no number.
+        for (ask, value, share) in [(4, "0", 0.), (5, "1e308", 1.)] {
+            user(&mut m, Step::LayerRefresh { folder: DIR.into(), layer: 0 });
+            let one = format!(r#"{{"path": "a.rs", "value": {value}}}"#);
+            answer(&mut m, ask, Ok(&format!("[{one}, {one}, {one}]")));
+            let heat = m.city_heat(DIR).unwrap();
+            assert_eq!((heat.files["a.rs"].share, heat.hottest.is_some()), (share, share > 0.));
+        }
+    }
+
+    #[test]
+    fn heat_is_the_ground_of_one_city_alone() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Trace", "Trace 2", "Sentry"]);
+        let at = At::Rail;
+        for layer in [2, 0, 1] {
+            user(&mut m, Step::Layer { folder: DIR.into(), layer });
+        }
+        user(&mut m, Step::Layer { folder: "/code/other".into(), layer: 0 });
+        let ids = |m: &Model, folder| m.city_layers_on(folder).iter().map(|(own, _)| own.id).collect::<Vec<_>>();
+        assert_eq!((ids(&m, DIR), ids(&m, "/code/other")), (vec![1, 2], vec![0]), "one heat, beside the pins");
+        m.city_heat_off(DIR);
+        assert_eq!((ids(&m, DIR), ids(&m, "/code/other")), (vec![2], vec![0]));
+        // Its menu's own grounds are the settings' again once it is off.
+        assert!(!m.menu_items(&MenuOf::CityLayers(at)).is_empty());
+        // Another text has the pins give heat too: the first alone stays.
+        user(&mut m, Step::Layer { folder: DIR.into(), layer: 0 });
+        step(&mut m, Step::Read { file: Some("b".into()), on: Some("b".into()), reloads: false, saved: true });
+        let layers = ["Trace", "Trace 2", "Sentry"].map(|title| OwnLayer { title: title.into(), heat: true }).to_vec();
+        let said = Ok(Registered { layers, ..Registered::default() });
+        step(&mut m, Step::Ran { hash: "b".into(), said, taken: vec![] });
+        assert_eq!(ids(&m, DIR), [0]);
     }
 
     #[test]

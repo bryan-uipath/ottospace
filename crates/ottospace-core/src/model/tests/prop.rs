@@ -3987,7 +3987,8 @@ const MAKERS: &[Make] = &[
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
             let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
-            let layers = if g.rng.coin() { vec![OwnLayer { title: "Sentry".into() }] } else { vec![] };
+            let layers =
+                if g.rng.coin() { vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin() }] } else { vec![] };
             Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] }, layers }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();

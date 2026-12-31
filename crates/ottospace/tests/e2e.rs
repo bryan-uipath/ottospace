@@ -42143,6 +42143,80 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
     });
 }
 
+/// A city layer of `config.ts` that gives heat: the buildings' ground in that city, until another is picked there or it is
+/// turned off; the user's own ground is as it was. A stand-in for bun.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_gives_a_city_heat_in_place_of_its_ground() {
+    let root = support::temp(&format!("ottospace-e2e-config-ts-heat-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(app.join(format!("src/{name}.rs")), "fn made_up() {}\n".repeat(40)).unwrap();
+    }
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "."]);
+    let app = app.canonicalize().unwrap();
+    let settings = json!({"repos": [app], "restore_layout": false, "city_layer": {"hotspots": 10}});
+    let home = user_folder("config-ts-heat", &settings.to_string());
+    let bun = home.join("bun");
+    let heat = json!({"pins": [
+        {"path": "src/a.rs", "line": 3, "title": "Secret parse", "value": 9},
+        {"path": "src/a.rs", "value": 2}, {"path": "src/b.rs", "value": 1}, {"path": "gone.rs", "value": 1},
+    ]});
+    let script = format!(
+        "#!/bin/sh\n[ \"$4\" = pins ] && echo '{heat}' > said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\",\"heat\":true}}]}}' > said.json && exit\n\
+         echo '{{\"commands\":[]}}' > said.json\n"
+    );
+    std::fs::write(&bun, script).unwrap();
+    std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), "// made up\n").unwrap();
+    }
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_BUN", bun.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let otto = Otto::launch_with("config-ts-heat", &env);
+    let state = || {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state
+    };
+    otto.wait_for("the layer", |_| (state()["config_ts"]["layers"].as_array()?.len() == 1).then_some(()));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    otto.wait_for("the city", |_| state()["city"]["picture"].is_array().then_some(()));
+    assert!(state()["city"]["heat"].is_null());
+    let pick = |label: &str| {
+        otto.user_click(at(otto.control("city:layers:tab"), 0.5, 0.5));
+        let row = otto.wait_for("its row", |_| {
+            let items = state()["row_menu"]["items"].as_array()?.clone();
+            items.iter().position(|item| item["label"] == label)
+        });
+        otto.user_click(at(otto.control(&format!("row-menu:{row}")), 0.5, 0.5));
+    };
+    let heated =
+        || otto.wait_for("a picture in its heat", |_| Some(state()["city"].clone()).filter(|city| city["heat"] == 3));
+    pick("Layer of config.ts");
+    let city = heated();
+    let on = &city["layers"][0];
+    assert_eq!((&on["heat"], &on["missing"], &city["own_pins"]), (&json!(3), &json!(1), &json!([])));
+    // Another ground picked there, the one the settings had too, takes its place.
+    let cool = || otto.wait_for("a picture without", |_| state()["city"]["heat"].is_null().then_some(()));
+    pick("Layer");
+    cool();
+    assert_eq!(state()["city"]["layers"], json!([]));
+    pick("Layer of config.ts");
+    heated();
+    pick("Layer of config.ts");
+    cool();
+}
+
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
 /// what it sets over a close, and has no way out: no network, no link, no other origin's storage.
 #[test]

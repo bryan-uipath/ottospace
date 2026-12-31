@@ -85,7 +85,7 @@ enum For {
     Call(Option<String>, String),
     /// The rows of a section, by title, as asked by this number: of a text as `Call`'s.
     Rows(Option<String>, String, u64),
-    /// The pins of a city layer, by title, likewise, for the checkout at this folder.
+    /// The pins, or heat, of a city layer, by title, likewise, for the checkout at this folder.
     Pins(Option<String>, String, u64, String),
 }
 
@@ -371,7 +371,7 @@ fn rows(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicBoo
     }
 }
 
-/// Runs `text`, then `pins` of its city layer `title` for `repo` (its folder and name).
+/// Runs `text`, then `pins`, or `heat`, of its city layer `title` for `repo` (its folder and name).
 fn pins(
     bun: &Path,
     text: &str,
@@ -949,7 +949,10 @@ is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().tex
         let top = "import { windows } from \"taloplex\";\nawait windows.list();";
         assert_eq!(
             run(&bun, top, None, None),
-            Err("line 2: windows.list: only in a command, a section's rows or a city layer's pins, as they run".into())
+            Err(
+                "line 2: windows.list: only in a command, a section's rows or a city layer's pins or heat, as they run"
+                    .into()
+            )
         );
     }
 }

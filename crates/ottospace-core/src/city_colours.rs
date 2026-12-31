@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::atlas::Atlas;
+use crate::model::own_layers::Heat;
 use crate::scene::{Block, Kind};
 
 /// The colours a folder may be given by name, as hues (degrees) and saturations.
@@ -147,6 +148,17 @@ pub fn tints(atlas: &Atlas, blocks: &[Block], rule: &FolderColours) -> Vec<Optio
         .collect()
 }
 
+/// As `tints`, each building by its heat, one with none too: in place of its folder's colour and its commits'.
+pub fn heated(atlas: &Atlas, blocks: &[Block], heat: &Heat) -> Vec<Option<(u32, u32)>> {
+    let colour = |b: &Block| {
+        let place = atlas.places.get(b.place.filter(|_| b.kind == Kind::Building)?)?;
+        let warm = heat.files.get(place.id.trim_end_matches('/'));
+        let top = crate::strata::heat(warm.map_or(0., |warm| warm.share));
+        Some((top, crate::palette::dim(top, 0xffffff)))
+    };
+    blocks.iter().map(colour).collect()
+}
+
 fn hsl(hue: f32, s: f32, l: f32) -> u32 {
     let c = (1. - (2. * l - 1.).abs()) * s;
     let h = hue.rem_euclid(360.) / 60.;
@@ -177,6 +189,21 @@ mod tests {
 
     fn tone(name: &str) -> Tone {
         named(name).unwrap()
+    }
+
+    #[test]
+    fn heat_colours_each_building_by_its_share_one_with_none_slate() {
+        let plan = atlas(&repo(&[("a/hot.rs".into(), 10), ("a/warm.rs".into(), 10), ("b.rs".into(), 10)]));
+        let warm = |share| crate::model::own_layers::Warm { share, ..Default::default() };
+        let files = [("a/hot.rs".to_string(), warm(1.)), ("a/warm.rs".to_string(), warm(0.25))].into();
+        let blocks = scene(&plan, &[], 1., &View::default()).blocks;
+        let tints = heated(&plan, &blocks, &Heat { files, hottest: None });
+        let of = |id: &str| {
+            let at = blocks.iter().position(|b| b.place == plan.index(id)).unwrap();
+            tints[at].map(|(top, _)| top)
+        };
+        assert_eq!(["a/hot.rs", "a/warm.rs", "b.rs"].map(of), [Some(0xfb7185), Some(0x8b5cf6), Some(0x344357)]);
+        assert!(blocks.iter().zip(&tints).all(|(b, tint)| tint.is_some() == (b.kind == Kind::Building)));
     }
 
     /// The nearest named folder wins (`crates/a/tests` is tests'), else the top-level folder's own;

@@ -765,8 +765,14 @@ impl Model {
                 return crate::call_mode::PICKS.into_iter().map(Item::CallMode).chain(works).collect();
             }
             MenuOf::CityLayers(_) => {
+                // Under heat the files a change leaves alone are solid: it is their colour.
+                let heated = self.menu_heated(of);
+                let picks = self
+                    .city_layers
+                    .picks()
+                    .filter(|pick| !heated || !matches!(pick, crate::city_layers::Pick::Rest(_)));
                 let own = self.own_layers().into_iter().map(|own| Item::OwnLayer(own.id));
-                return self.city_layers.picks().map(Item::CityLayer).chain(own).collect();
+                return picks.map(Item::CityLayer).chain(own).collect();
             }
             MenuOf::CityPins { pins, .. } => return pins.iter().map(|pin| Item::CityPin(*pin as u16)).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
@@ -974,6 +980,8 @@ impl Model {
             Item::RunSlower if Self::menu_task(&menu.row).is_some_and(|id| self.slower(id)) => {
                 format!("✓ {}", item.label())
             }
+            // A layer's heat is that city's ground: none of these is.
+            Item::CityLayer(pick) if pick.ground() && self.menu_heated(&menu.row) => pick.name().into(),
             Item::CityLayer(pick) => self.city_layers.label(pick),
             // Under no heading here: whose it is, said.
             Item::OwnLayer(id) => {
@@ -1542,6 +1550,11 @@ impl Model {
         })
     }
 
+    /// `row` is the layers menu of a city a layer's heat colours.
+    fn menu_heated(&self, row: &MenuOf) -> bool {
+        matches!(row, MenuOf::CityLayers(at) if self.empty_folder(*at).is_some_and(|dir| self.city_heated(dir)))
+    }
+
     /// Takes an item: the menu closes, and the row is renamed (its name typed in place) or
     /// deleted. ↵ with the keys on no item: nothing, the menu stays.
     pub(crate) fn row_menu_choose(&mut self, index: Option<usize>, effects: &mut Vec<crate::model::Effect>) {
@@ -1568,6 +1581,13 @@ impl Model {
                 self.title_act(*pane, *item, effects);
             }
             return;
+        }
+        if let Some(RowMenu { row: MenuOf::CityLayers(at), selected, items, .. }) = &menu
+            && let Some(Item::CityLayer(pick)) = index.or(*selected).and_then(|at| items.get(at))
+            && pick.ground()
+            && let Some(folder) = self.empty_folder(*at).map(String::from)
+        {
+            self.city_heat_off(&folder);
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Routine(name)), selected, items, .. }) = &menu
             && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
