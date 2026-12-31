@@ -80,6 +80,9 @@ jobs:
       # Static, for a Linux with no usual loader or glibc (NixOS): that it links.
       - name: Static worker
         run: cargo build -p ottospace-worker --bin ottospace-worker --locked --target x86_64-unknown-linux-musl
+      # As the app carries it, linked with no Windows: `scripts/web-bundle --release` needs it.
+      - name: Windows worker
+        run: scripts/worker-windows
 
   # Main's last green commit: its e2e run adds the tests the changes since can affect. Not the last push's
   # alone: a newer push cancels the run before it. And past runs' results: what failed lately, and times.

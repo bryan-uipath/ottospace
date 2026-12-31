@@ -12,6 +12,9 @@ use crate::talk::Subject;
 /// What the composer says once after a message that tagged two agents or more.
 pub const SEVERAL: &str = "a call of several agents comes later: sent as typed";
 
+/// ↵ on another model's alias while messages wait for the one picked.
+const NEXT_TAKEN: &str = "Messages wait for the model picked before: send this once they have gone";
+
 /// Why a tag's message waits: another agent takes the task at a message held already.
 const TAKEN: &str = "another agent takes this task at a message already held: send this after";
 
@@ -35,6 +38,8 @@ enum Plan {
     Hand { id: crate::tasks::TaskId, key: String, text: String },
     /// The task's own agent: a pick of another waiting is taken back.
     Own { id: crate::tasks::TaskId, key: String },
+    /// Its own runner's alias (`@fable` in a Claude task): it goes on with that model, the draft as `text`.
+    Switch { model: String, text: String },
     /// A machine: it moves there, the words left (`text`, maybe none) its first message there.
     Move { id: crate::tasks::TaskId, worker: crate::workers::WorkerId, text: String },
     /// Two or more: sent as typed, said once.
@@ -46,6 +51,11 @@ enum Plan {
 /// The word an agent is tagged by: `bob`, `worker`, `codex-gpt-6-astra`.
 fn word(to: &Handover) -> &str {
     to.key.strip_prefix(['@', '%']).unwrap_or(&to.key)
+}
+
+/// The key the model menu hands the task to it by: an alias's (`astra`), its model's.
+fn menu_key(to: &Handover) -> &str {
+    if to.colour.is_none() && !to.is_machine() { &to.tag } else { &to.key }
 }
 
 /// The mark it is tagged with: a machine's `%`, else `@`.
@@ -243,13 +253,23 @@ impl Model {
             [] => return None,
             [to] if self.handover_own(id, &to.key) => Plan::Own { id, key: to.key.clone() },
             [_] if self.is_ending(subject) => Plan::Refuse(STOPPING),
-            [to] if other(&to.key) => Plan::Refuse(TAKEN),
+            [to] if other(menu_key(to)) => Plan::Refuse(TAKEN),
+            // One model waits for the turn's end, with messages for it: a second would take them.
+            [to] if let Some(model) = self.alias_switch(subject, to)
+                && chat.model_next.as_ref().is_some_and(|next| *next != model)
+                && !self.queue_of(subject).is_empty() =>
+            {
+                Plan::Refuse(NEXT_TAKEN)
+            }
+            [to] if let Some(model) = self.alias_switch(subject, to) => {
+                Plan::Switch { model, text: untagged(text, to) }
+            }
             [to] if mark(to) == '%' => {
                 let alone = text.split_whitespace().count() == 1;
                 let text = if alone { String::new() } else { untagged(text, to) };
                 Plan::Move { id, worker: self.mover(&to.key)?, text }
             }
-            [to] => Plan::Hand { id, key: to.key.clone(), text: untagged(text, to) },
+            [to] => Plan::Hand { id, key: menu_key(to).to_string(), text: untagged(text, to) },
             _ => Plan::Several,
         })
     }
@@ -268,6 +288,22 @@ impl Model {
             Some(Plan::Own { id, key }) => {
                 if self.handing(id).is_some() {
                     self.handoff_continue(id, Some(key), effects);
+                }
+                self.chat_act(action, effects);
+            }
+            Some(Plan::Switch { model, text }) => {
+                // Not sent: neither the model nor the draft changes.
+                let pending = self.chat(&subject).is_some_and(|chat| chat.commenting > 0);
+                if pending || !self.queue_room(&subject, &text) {
+                    return self.chat_act(action, effects);
+                }
+                self.chat_act(Action::TalkModel { model }, effects);
+                // The switch waits for the turn's end: so do the words, ⌘↵ too, never said to the model before it.
+                let waits = self.chat(&subject).is_some_and(|chat| chat.model_next.is_some());
+                let action = if waits { Action::TalkSend } else { action };
+                if let Some(chat) = self.chat_mut(&subject) {
+                    let all = 0..chat.draft.text().len();
+                    chat.draft.splice(all, &text);
                 }
                 self.chat_act(action, effects);
             }
@@ -413,6 +449,97 @@ mod tests {
         typed(&mut m, "@bob go");
         m.update(Action::TalkSend.sent_by(Origin::Socket));
         assert!(m.handing(two.task().unwrap()).is_none());
+    }
+
+    /// `@astra` in a Claude task: its row says the model, and ↵ hands the task to that model.
+    #[test]
+    fn an_alias_hands_the_task_to_the_model_it_stands_for() {
+        let (mut m, two) = with_bob();
+        typed(&mut m, "@astra");
+        let row = m.mention_menu().expect("the dropdown").rows[0].clone();
+        assert_eq!((row.name.as_str(), row.detail.as_str()), ("astra", "codex · gpt-6.3-astra"));
+        typed(&mut m, " check it");
+        m.update(Action::TalkSend);
+        let to = m.handing(two.task().unwrap()).map(|h| h.to.key.clone());
+        assert_eq!(to.as_deref(), Some("codex-gpt-6.3-astra"));
+        assert_eq!(texts(&m, &two), ["check it"]);
+    }
+
+    /// `@fable` in a Claude task: offered as any alias, and ↵ switches the model, then sends.
+    #[test]
+    fn an_alias_of_its_own_runner_switches_the_model_in_place() {
+        let (mut m, two) = with_bob();
+        typed(&mut m, "@fab");
+        let row = m.mention_menu().expect("the dropdown").rows[0].clone();
+        assert_eq!(row.name, "fable");
+        m.update(Action::TalkMention { act: Mention::Take { index: 0 } });
+        assert_eq!(draft(&m), "@fable ");
+        typed(&mut m, "check it");
+        let effects = m.update(Action::TalkSend);
+        let model = m.models.aliases().into_iter().find(|(name, ..)| name == "fable").expect("listed").2;
+        let set = effects.iter().position(|e| matches!(e, Effect::AgentSetModel { model: to, .. } if *to == model));
+        let sent = effects.iter().position(|e| matches!(e, Effect::AgentSend { .. }));
+        assert!(set.is_some() && set < sent, "{effects:?}");
+        assert!(m.handing(two.task().unwrap()).is_none());
+        assert!(
+            matches!(&effects[sent.unwrap()], Effect::AgentSend { text, .. } if text.contains("check it") && !text.contains("@fable"))
+        );
+    }
+
+    /// Bob's Claude task, a turn running.
+    fn mid_turn() -> (Model, Subject) {
+        let (mut m, two) = with_bob();
+        events(&mut m, &two, vec![Event::TurnStarted]);
+        (m, two)
+    }
+
+    fn next_model(m: &Model, subject: &Subject) -> Option<String> {
+        m.chat(subject).and_then(|chat| chat.model_next.clone())
+    }
+
+    #[test]
+    fn an_alias_sent_now_mid_turn_waits_for_its_model() {
+        let (mut m, two) = mid_turn();
+        typed(&mut m, "@fable check it");
+        let effects = m.update(Action::TalkSendNow);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::AgentSend { .. })), "{effects:?}");
+        assert!(next_model(&m, &two).is_some_and(|id| id.contains("fable")));
+        assert_eq!(texts(&m, &two), ["check it"]);
+    }
+
+    #[test]
+    fn a_second_alias_never_takes_the_messages_of_the_first() {
+        let (mut m, two) = mid_turn();
+        typed(&mut m, "@fable review it");
+        m.update(Action::TalkSend);
+        let fable = next_model(&m, &two);
+        typed(&mut m, "@fable and the docs");
+        m.update(Action::TalkSend);
+        typed(&mut m, "@opus test it");
+        assert_eq!(m.update(Action::TalkSend), [Effect::Notice { text: NEXT_TAKEN.into() }]);
+        assert_eq!((draft(&m).as_str(), next_model(&m, &two)), ("@opus test it", fable));
+        assert_eq!(texts(&m, &two), ["review it", "and the docs"]);
+    }
+
+    #[test]
+    fn an_alias_never_takes_back_a_handover_with_a_message() {
+        let (mut m, two) = mid_turn();
+        typed(&mut m, "@bob fix it");
+        m.update(Action::TalkSend);
+        typed(&mut m, "@fable and test it");
+        assert_eq!(m.update(Action::TalkSend), [Effect::Notice { text: TAKEN.into() }]);
+        assert_eq!(m.handing(two.task().unwrap()).map(|h| h.to.key.as_str()), Some("@bob"));
+        assert_eq!((draft(&m).as_str(), next_model(&m, &two)), ("@fable and test it", None));
+    }
+
+    #[test]
+    fn an_alias_whose_message_the_queue_refuses_changes_nothing() {
+        let (mut m, two) = mid_turn();
+        typed(&mut m, &"x".repeat(crate::model::chat::MAX_QUEUE - 3));
+        m.update(Action::TalkSend);
+        typed(&mut m, "@fable fix it");
+        m.update(Action::TalkSend);
+        assert_eq!((draft(&m).as_str(), next_model(&m, &two)), ("@fable fix it", None));
     }
 
     #[test]

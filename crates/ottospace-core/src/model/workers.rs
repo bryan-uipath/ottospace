@@ -3194,7 +3194,7 @@ pub(super) mod tests {
     }
 
     /// Open terminal: the user's, from its menu, beside what is there, its link up or not; kept over no
-    /// restart, in no mark, and no client's unless the user says so.
+    /// restart, and no client's unless the user says so.
     #[test]
     fn a_machines_terminal_opens_for_the_user_alone() {
         let mut m = Model::default();
@@ -3219,12 +3219,11 @@ pub(super) mod tests {
         let leaves = m.layout.as_ref().unwrap().leaves();
         assert!(before.len() > 1 && before.iter().all(|id| leaves.contains(id)), "the split stays: {leaves:?}");
         assert_eq!(m.shell_title(pane).as_deref(), Some("atlas"));
-        // A shell here is not it: neither the file nor a mark starts one in its place.
+        // A shell here is not it: the file starts none in its place.
         let cwds = [(pane, "/Users/me/s3cret".to_string())];
         let history = crate::workbook::History { lines: vec!["s3cret".into()], ..Default::default() };
         let file = format!("{:?}", m.layout_file(&cwds, &[(pane, history)], 100));
         assert!(!file.contains("s3cret") && !file.contains("atlas"), "{file}");
-        assert!(m.mark_refusal(crate::marks::MarkOf::Pane(Some(pane))).is_some());
         let refs = m.named_refs(&[]);
         let named = refs.iter().find(|(r, _)| r.id == Some(pane) && r.kind == crate::tasks::RefKind::Pane);
         assert!(named.is_some_and(|(r, _)| r.name == "atlas" && r.cwd.is_none()), "{refs:?}");

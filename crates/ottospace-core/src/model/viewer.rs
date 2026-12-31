@@ -419,8 +419,6 @@ impl Model {
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                     pane.kind = Kind::File { path: path.clone() };
                 }
-                // A mark of the file it showed stands for it no more.
-                self.marks.forget_pane(id);
                 self.settings_pane = self.settings_pane.filter(|settings| *settings != id);
                 let opener = if named == Some(id) { self.viewers.get(&id).and_then(|view| view.opener) } else { from };
                 self.viewers.insert(id, Viewer::at(&path, at, opener));
@@ -576,7 +574,6 @@ impl Model {
             if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                 pane.kind = Kind::File { path };
             }
-            self.marks.forget_pane(id);
             effects.push(Effect::ViewFile { pane: id });
         }
         if memory {
@@ -662,9 +659,6 @@ impl Model {
         let kind = Kind::File { path: path.to_string() };
         match from.and_then(|from| self.reusable(from)) {
             Some(id) => {
-                if self.pane(id).is_some_and(|pane| pane.kind != kind) {
-                    self.marks.forget_pane(id);
-                }
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                     pane.kind = kind;
                 }
@@ -698,7 +692,6 @@ impl Model {
             && (pane.kind != kind || !same)
         {
             pane.kind = kind;
-            self.marks.forget_pane(id);
             self.viewers.insert(id, Viewer::diff(&path, opener, Some(base)));
             effects.push(Effect::ViewFile { pane: id });
         }
@@ -1430,7 +1423,6 @@ impl Model {
                 // The other file's own rename, never this one's.
                 let base = view.base.clone().map(|base| crate::review::Base { from, ..base });
                 *view = Viewer::diff(&path, view.opener, base);
-                self.marks.forget_pane(pane);
                 if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
                     open.kind = Kind::File { path };
                 }

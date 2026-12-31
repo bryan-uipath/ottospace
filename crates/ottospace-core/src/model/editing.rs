@@ -815,7 +815,6 @@ impl Model {
                 && path == from
             {
                 *path = to.to_string();
-                self.marks.forget_pane(pane.id);
                 effects.push(Effect::ViewFile { pane: pane.id });
             }
         }

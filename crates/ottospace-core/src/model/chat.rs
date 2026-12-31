@@ -791,6 +791,7 @@ impl Model {
 
     /// Task `id` is `tag`'s from its next start.
     pub(super) fn retag(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
+        let tag = self.filed_tag(tag);
         self.tasks.set_persona(id, None);
         self.tasks.set_agent(id, tag.clone());
         // A level picked for the outgoing agent is not the next one's.
@@ -5003,7 +5004,7 @@ pub(in crate::model) mod tests {
         assert_eq!(read(&mut m, 1, &["claude-opus-5-6", "claude-fable-5-2"]), []);
         assert_eq!(m.row_menu(), None);
         assert_eq!(labels(&mut m), ["claude · opus-5.6", "claude · fable-5.2"]);
-        assert_eq!(m.known.names.agents[..4], ["claude", "claude-opus-5-6", "claude-fable-5-2", "codex"]);
+        assert_eq!(m.known.names.agents[..4], ["claude", "opus", "fable", "claude-opus-5-6"]);
         assert_eq!(m.known.names.agents.last().map(String::as_str), Some("ana"));
         // The user's recheck is told; a list not read keeps the last; the older ask's answer is dropped.
         m.update(Action::RecheckModels { told: false });
