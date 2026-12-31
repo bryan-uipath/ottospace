@@ -4,7 +4,8 @@
 
 use serde::Serialize;
 
-use super::{Confirm, Effect, Model, Origin};
+use super::own_sections::{self, OwnSection, Row};
+use super::{Action, Confirm, Effect, Model, Origin};
 use crate::applets::{Call, Refused, stored};
 use crate::ax::truncate;
 use crate::notice::{Kind, Notice};
@@ -23,6 +24,21 @@ pub struct Own {
     pub title: String,
     /// The key that runs it, e.g. `cmd-ctrl-y`.
     pub key: Option<String>,
+}
+
+/// What a text registers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct Registered {
+    pub commands: Vec<Own>,
+    #[serde(default)]
+    pub sections: Vec<OwnSection>,
+}
+
+#[cfg(test)]
+impl From<Vec<Own>> for Registered {
+    fn from(commands: Vec<Own>) -> Self {
+        Self { commands, sections: Vec::new() }
+    }
 }
 
 /// A key a command may have, as `taloplex.ts` writes it: ⌘⌃ and a letter, ⇧ too or not. None types text, and few are
@@ -44,17 +60,23 @@ pub enum Step {
     Read { file: Option<String>, on: Option<String>, reloads: bool, saved: bool },
     /// What the text of `hash` registered, or why it failed. `taken`: the keys of these that are Taloplex's own or
     /// macOS's, each with why, e.g. "⌘⌃T is Taloplex's Transcribe".
-    Ran { hash: String, said: Result<Vec<Own>, String>, taken: Vec<(String, String)> },
+    Ran { hash: String, said: Result<Registered, String>, taken: Vec<(String, String)> },
     /// As `Ran`, of the file saved since (`Effect::ConfigTsTry`): kept if it did not fail.
-    Tried { hash: String, said: Result<Vec<Own>, String>, taken: Vec<(String, String)> },
+    Tried { hash: String, said: Result<Registered, String>, taken: Vec<(String, String)> },
     /// The user takes back what the card says was reloaded.
     Undo,
     /// What `config.builtins.ts`, the app's own, registered: read once a run.
-    BuiltIn { said: Result<Vec<Own>, String> },
+    BuiltIn { said: Result<Registered, String> },
     /// The user pressed the key of the command `title`, theirs or one `built_in`.
     Key { title: String, built_in: bool },
     /// The command `title` the user ran ended: why it failed.
     Called { title: String, said: Result<(), String> },
+    /// The open section is due (`Model::own_due`): its rows are read.
+    SectionRead,
+    /// What the read `ask` said, `now` (ms).
+    SectionRows { ask: u64, now: u64, said: Result<Vec<Row>, String> },
+    /// The command `title`, which runs, opens a file in the viewer.
+    Open { title: String, path: String },
 }
 
 /// What a command that runs asks, by its pipe: as an app's page, but for no yes of its own, as the user turned the file on.
@@ -67,6 +89,10 @@ pub enum Ask {
     Runners,
     /// The skills they can load (`skills::Listed`).
     Skills,
+    /// The workspace it was run in: its repository's name and its folder.
+    Workspace,
+    /// A file in the viewer.
+    Open(String),
 }
 
 /// A line of its pipe.
@@ -76,6 +102,11 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
         Some("windows") => Ok(Ask::Windows),
         Some("runners") => Ok(Ask::Runners),
         Some("skills") => Ok(Ask::Skills),
+        Some("workspace") => Ok(Ask::Workspace),
+        Some("open") => {
+            let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
+            path.map(|path| Ask::Open(path.into())).ok_or(Refused::BadInput)
+        }
         _ => stored(&line).map(Ask::Store),
     }
 }
@@ -100,7 +131,9 @@ pub(crate) struct ConfigTs {
     /// The text on was given to run: once.
     runs: bool,
     /// What the text turned on said, once it ran.
-    ran: Option<Result<Vec<Own>, String>>,
+    ran: Option<Result<Registered, String>>,
+    /// The sections of the text on before, until this one has said its own: an Undo closes none.
+    sections_before: Vec<OwnSection>,
     /// The user has just turned it on: what it says is told.
     told: bool,
     /// They chose reload on save.
@@ -117,7 +150,7 @@ pub(crate) struct ConfigTs {
 #[derive(Debug)]
 pub(super) struct Before {
     pub(super) hash: String,
-    commands: Vec<Own>,
+    registered: Registered,
 }
 
 impl Model {
@@ -126,9 +159,14 @@ impl Model {
             Step::Toggle | Step::ThisVersion | Step::Undo | Step::Key { .. } => {
                 (origin != Origin::User).then_some(USERS_ALONE)
             }
-            Step::Read { .. } | Step::Ran { .. } | Step::Tried { .. } | Step::BuiltIn { .. } | Step::Called { .. } => {
-                (origin != Origin::System).then_some(SHELLS_ALONE)
-            }
+            Step::Read { .. }
+            | Step::Ran { .. }
+            | Step::Tried { .. }
+            | Step::BuiltIn { .. }
+            | Step::Called { .. }
+            | Step::SectionRead
+            | Step::SectionRows { .. }
+            | Step::Open { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
         }
     }
 
@@ -152,16 +190,38 @@ impl Model {
     /// "config.ts reloaded: added Open Today's Note", and which saying of it this is.
     pub fn config_ts_reloaded(&self) -> Option<(Notice, u64)> {
         let before = self.config_ts.before.as_ref()?;
-        let text = format!("config.ts reloaded: {}", changes(&before.commands, self.config_ts_commands()));
+        let text = format!("config.ts reloaded: {}", changes(&before.registered, self.config_ts_registered()?));
         Some((Notice { kind: Kind::ConfigTsReloaded, text }, self.config_ts.reloaded))
     }
 
-    /// The commands registered; none unless it is on.
-    pub fn config_ts_commands(&self) -> &[Own] {
+    /// What it registered; none unless it is on.
+    fn config_ts_registered(&self) -> Option<&Registered> {
         match &self.config_ts.ran {
-            Some(Ok(commands)) if self.config_ts_status() == Status::On => commands,
-            _ => &[],
+            Some(Ok(all)) if self.config_ts_status() == Status::On => Some(all),
+            _ => None,
         }
+    }
+
+    pub fn config_ts_commands(&self) -> &[Own] {
+        self.config_ts_registered().map_or(&[], |all| &all.commands)
+    }
+
+    pub(super) fn config_ts_sections(&self) -> &[OwnSection] {
+        if self.config_ts_pending() {
+            return &self.config_ts.sections_before;
+        }
+        self.config_ts_registered().map_or(&[], |all| &all.sections)
+    }
+
+    /// A text is on that has not said yet what it registers.
+    pub(super) fn config_ts_pending(&self) -> bool {
+        self.config_ts.on.is_some() && self.config_ts.ran.is_none()
+    }
+
+    /// Those that come with Taloplex: on with the flag alone.
+    pub(super) fn config_ts_sections_built_in(&self) -> &[OwnSection] {
+        let on = self.features.on(crate::features::Feature::ConfigTs);
+        if on { &self.config_ts_built_in.sections } else { &[] }
     }
 
     /// The commands that come with Taloplex: on with the flag alone, as they are its own code. Not one whose title is
@@ -169,7 +229,7 @@ impl Model {
     pub fn config_ts_built_in(&self) -> impl Iterator<Item = &Own> {
         let on = self.features.on(crate::features::Feature::ConfigTs);
         let theirs = self.config_ts_commands();
-        let all = if on { &self.config_ts_built_in[..] } else { &[] };
+        let all = if on { &self.config_ts_built_in.commands[..] } else { &[] };
         all.iter().filter(|ours| !theirs.iter().any(|own| own.title == ours.title))
     }
 
@@ -186,6 +246,11 @@ impl Model {
     }
 
     pub(super) fn config_ts_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
+        self.config_ts_stepped(step, effects);
+        self.own_settle();
+    }
+
+    fn config_ts_stepped(&mut self, step: Step, effects: &mut Vec<Effect>) {
         let was = self.config_ts_status();
         match step {
             Step::Toggle if matches!(was, Status::On | Status::Failed) => {
@@ -221,7 +286,10 @@ impl Model {
                 if config.on != on {
                     // A reload that could not be kept is not tried again.
                     config.tried = config.on.take().filter(|_| on.is_some());
-                    (config.ran, config.runs, config.before) = (None, false, None);
+                    if let Some(Ok(all)) = config.ran.take() {
+                        config.sections_before = all.sections;
+                    }
+                    (config.runs, config.before) = (false, None);
                 }
                 config.tried.take_if(|_| saved);
                 (config.file, config.on, config.reloads) = (file, on, reloads);
@@ -241,9 +309,9 @@ impl Model {
                         let text = format!("config.ts failed: {why}");
                         effects.push(Effect::ConfigTsFailed { title: None, text })
                     }
-                    Ok(commands) if told => {
+                    Ok(all) if told => {
                         let how = if self.config_ts.reloads { ", reloads on save" } else { "" };
-                        let text = format!("config.ts is on{how}: {}", counted(commands.len()));
+                        let text = format!("config.ts is on{how}: {}", counted(all));
                         effects.push(Effect::Told { text });
                     }
                     Ok(_) => {}
@@ -260,18 +328,19 @@ impl Model {
                     let text = format!("config.ts not reloaded{still}: {why}");
                     effects.push(Effect::ConfigTsFailed { title: None, text });
                 }
-                Ok(commands) => {
+                Ok(all) => {
                     let config = &mut self.config_ts;
                     config.tried = None;
                     let was_on = config.on.replace(hash.clone());
-                    let ran = config.ran.replace(Ok(commands.clone()));
+                    let ran = config.ran.replace(Ok(all.clone()));
                     // Saves in a row are one card, and one Undo.
-                    let before = config.before.take().or_else(|| Some(Before { hash: was_on?, commands: ran?.ok()? }));
+                    let before =
+                        config.before.take().or_else(|| Some(Before { hash: was_on?, registered: ran?.ok()? }));
                     config.reloaded += 1;
                     let kept = before.as_ref().map(|before| before.hash.clone());
                     if before.is_none() {
                         // The version before failed: there is nothing to go back to.
-                        let text = format!("config.ts is on: {}", counted(commands.len()));
+                        let text = format!("config.ts is on: {}", counted(&all));
                         effects.push(Effect::Told { text });
                     }
                     config.before = before.filter(|before| before.hash != hash);
@@ -286,7 +355,30 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
-            Step::BuiltIn { said: Ok(commands) } => self.config_ts_built_in = commands,
+            Step::BuiltIn { said: Ok(Registered { commands, sections }) } => {
+                self.config_ts_built_in = Registered { commands, sections: own_sections::registered(sections) }
+            }
+            Step::SectionRead | Step::SectionRows { .. } => self.own_step(step, effects),
+            // One that ended opens nothing over what the user does by then.
+            Step::Open { title, path } if self.config_ts_calls.contains(&title) => {
+                let axis = crate::layout::Axis::Right;
+                let open = Action::OpenFile {
+                    path: path.clone(),
+                    axis,
+                    beside: None,
+                    reuse: false,
+                    at: None,
+                    owner: None,
+                    tab: false,
+                };
+                // Nor under what has the keyboard by now, as a client's.
+                let sneaks = self.sneak.is_some().then_some("sneak mode is on");
+                match self.waits_for(&open, Origin::System).or(sneaks) {
+                    Some(why) => effects.push(Effect::Notice { text: format!("No file opened: {why}") }),
+                    None => self.open_file(path, axis, None, false, None, false, effects),
+                }
+            }
+            Step::Open { .. } => {}
             Step::BuiltIn { said: Err(why) } => {
                 let text = format!("config.builtins.ts failed: {}", truncate(&one_line(&why), ERROR));
                 effects.push(Effect::ConfigTsFailed { title: Some("config.builtins.ts".into()), text });
@@ -353,10 +445,10 @@ impl Model {
 
 /// What a run said, as kept; each key that is `taken` said, and not kept.
 fn registered(
-    said: Result<Vec<Own>, String>,
+    said: Result<Registered, String>,
     taken: &[(String, String)],
     effects: &mut Vec<Effect>,
-) -> Result<Vec<Own>, String> {
+) -> Result<Registered, String> {
     let own = |Own { title, key }: Own| {
         let title = truncate(&one_line(&title), TITLE);
         let key = key.filter(|key| own_key(key));
@@ -368,17 +460,27 @@ fn registered(
         }
         Own { title, key }
     };
-    said.map(|commands| commands.into_iter().take(MOST).map(own).collect())
-        .map_err(|why| truncate(&one_line(&why), ERROR))
+    said.map(|all| Registered {
+        commands: all.commands.into_iter().take(MOST).map(own).collect(),
+        sections: own_sections::registered(all.sections),
+    })
+    .map_err(|why| truncate(&one_line(&why), ERROR))
 }
 
 /// What differs in `now`, e.g. "added “A”, “B” and 2 more; removed “C”; key changed for “D”": quoted, as an agent may have
 /// written them.
-fn changes(before: &[Own], now: &[Own]) -> String {
-    let lacks = |all: &[Own], own: &Own| !all.iter().any(|other| other.title == own.title);
-    let moved = |own: &&Own| before.iter().any(|was| was.title == own.title && was.key != own.key);
-    let said = |what: &str, all: Vec<&Own>| {
-        let titles: Vec<String> = all.iter().take(3).map(|own| format!("“{}”", own.title)).collect();
+fn changes(before: &Registered, now: &Registered) -> String {
+    // A command and a section may have one title: each with which it is.
+    let all = |of: &Registered| -> Vec<(bool, Own)> {
+        let section = |own: &OwnSection| (true, Own { title: own.title.clone(), key: None });
+        of.commands.iter().map(|own| (false, own.clone())).chain(of.sections.iter().map(section)).collect()
+    };
+    let (before, now) = (&all(before)[..], &all(now)[..]);
+    let same = |a: &(bool, Own), b: &(bool, Own)| a.0 == b.0 && a.1.title == b.1.title;
+    let lacks = |all: &[(bool, Own)], own: &(bool, Own)| !all.iter().any(|other| same(other, own));
+    let moved = |own: &&(bool, Own)| before.iter().any(|was| same(was, own) && was.1.key != own.1.key);
+    let said = |what: &str, all: Vec<&(bool, Own)>| {
+        let titles: Vec<String> = all.iter().take(3).map(|(_, own)| format!("“{}”", own.title)).collect();
         let more = if all.len() > 3 { format!(" and {} more", all.len() - 3) } else { String::new() };
         (!all.is_empty()).then(|| format!("{what} {}{more}", titles.join(", ")))
     };
@@ -388,19 +490,23 @@ fn changes(before: &[Own], now: &[Own]) -> String {
         said("key changed for", now.iter().filter(moved).collect()),
     ];
     let all: Vec<String> = all.into_iter().flatten().collect();
-    if all.is_empty() { "the same commands, changed inside".into() } else { all.join("; ") }
+    if all.is_empty() { "nothing added or removed, changed inside".into() } else { all.join("; ") }
 }
 
-/// e.g. "1 command".
-pub fn counted(commands: usize) -> String {
-    if commands == 1 { "1 command".into() } else { format!("{commands} commands") }
+/// e.g. "1 command", or "2 commands, 1 section".
+pub fn counted(all: &Registered) -> String {
+    let some = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    let commands = some(all.commands.len(), "command");
+    match all.sections.len() {
+        0 => commands,
+        n => format!("{commands}, {}", some(n, "section")),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::commands::Row;
-    use crate::model::Action;
 
     fn notices(effects: &[Effect]) -> Vec<&str> {
         let mut said = Vec::new();
@@ -432,7 +538,8 @@ mod tests {
     }
 
     fn tried(m: &mut Model, hash: &str, said: Result<&[&str], &str>) -> Vec<Effect> {
-        let said = said.map(|all| all.iter().map(|one| own(one, None)).collect()).map_err(String::from);
+        let said =
+            said.map(|all| all.iter().map(|one| own(one, None)).collect::<Vec<_>>().into()).map_err(String::from);
         step(m, Step::Tried { hash: hash.into(), said, taken: vec![] })
     }
 
@@ -440,12 +547,22 @@ mod tests {
         Effect::ConfigTsTry { hash: hash.into() }
     }
 
+    #[test]
+    fn a_section_and_a_command_of_one_title_are_two() {
+        let section = OwnSection { title: "A".into(), icon: own_sections::Icon::Book, empty: String::new() };
+        let commands = vec![Own { title: "A".into(), key: Some("cmd-ctrl-y".into()) }];
+        let both = Registered { commands: commands.clone(), sections: vec![section] };
+        assert_eq!(changes(&both, &both), "nothing added or removed, changed inside");
+        assert_eq!(changes(&both, &commands.into()), "removed “A”");
+    }
+
     fn card(m: &Model) -> Option<String> {
         m.config_ts_reloaded().map(|(card, _)| card.text)
     }
 
     fn ran(m: &mut Model, hash: &str, said: Result<&[&str], &str>) -> Vec<Effect> {
-        let said = said.map(|all| all.iter().map(|one| own(one, None)).collect()).map_err(String::from);
+        let said =
+            said.map(|all| all.iter().map(|one| own(one, None)).collect::<Vec<_>>().into()).map_err(String::from);
         step(m, Step::Ran { hash: hash.into(), said, taken: vec![] })
     }
 
@@ -509,7 +626,7 @@ mod tests {
         assert_eq!(saved(&mut m, Some("c"), "b"), [tries("c")]);
         let kept = Effect::ConfigTsReloaded { before: Some("a".into()) };
         assert_eq!(tried(&mut m, "c", Ok(&["One", "Two"])), [kept]);
-        assert_eq!(card(&m).as_deref(), Some("config.ts reloaded: the same commands, changed inside"));
+        assert_eq!(card(&m).as_deref(), Some("config.ts reloaded: nothing added or removed, changed inside"));
         assert_eq!(m.update(Action::ConfigTs(Step::Undo).sent_by(Origin::Socket)), [], "a client's");
         // Said and done only once the file is back: one that cannot be written keeps its Undo.
         assert_eq!(saved(&mut m, Some("d"), "c"), [tries("d")]);
@@ -586,8 +703,11 @@ mod tests {
     #[test]
     fn what_changed_is_named_briefly() {
         let all: Vec<Own> = ["A", "B", "C", "D", "E"].map(|title| own(title, None)).into();
-        assert_eq!(changes(&[], &all), "added “A”, “B”, “C” and 2 more");
-        assert_eq!(changes(&all[..1], &[own("A", Some("cmd-ctrl-y"))]), "key changed for “A”");
+        assert_eq!(changes(&Registered::default(), &all.clone().into()), "added “A”, “B”, “C” and 2 more");
+        assert_eq!(
+            changes(&all[..1].to_vec().into(), &vec![own("A", Some("cmd-ctrl-y"))].into()),
+            "key changed for “A”"
+        );
     }
 
     #[test]
@@ -682,7 +802,7 @@ mod tests {
     #[test]
     fn a_command_that_comes_with_taloplex_needs_no_yes_and_the_users_of_its_title_wins() {
         let mut m = Model::default();
-        let built_in = Step::BuiltIn { said: Ok(vec![own("Toggle Dock", None)]) };
+        let built_in = Step::BuiltIn { said: Ok(vec![own("Toggle Dock", None)].into()) };
         assert!(m.update(Action::ConfigTs(built_in.clone()).sent_by(Origin::Socket)).is_empty());
         assert_eq!(m.config_ts_built_in().count(), 0, "a client's");
         step(&mut m, built_in);
@@ -736,7 +856,9 @@ mod tests {
         let mut m = Model::default();
         step(
             &mut m,
-            Step::BuiltIn { said: Ok(vec![own("Toggle Dock", Some("cmd-ctrl-d")), own("Ours", Some("cmd-ctrl-y"))]) },
+            Step::BuiltIn {
+                said: Ok(vec![own("Toggle Dock", Some("cmd-ctrl-d")), own("Ours", Some("cmd-ctrl-y"))].into()),
+            },
         );
         let bound = |m: &Model| -> Vec<String> {
             m.config_ts_keys().iter().map(|(key, title, built_in)| format!("{key} {title} {built_in}")).collect()
@@ -758,7 +880,8 @@ mod tests {
             own("Mine", Some("cmd-ctrl-y")),
             own("Lost", Some("cmd-ctrl-t")),
             own("Bad", Some("nope")),
-        ]);
+        ]
+        .into());
         let taken = vec![("cmd-ctrl-t".into(), "⌘⌃T is Taloplex's Transcribe".into())];
         let told = step(&mut m, Step::Ran { hash: "a".into(), said, taken });
         assert_eq!(notices(&told), ["A command has no key: ⌘⌃T is Taloplex's Transcribe"]);
