@@ -14,13 +14,15 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use gpui::{Context, KeyBinding, Keystroke, Window};
+use ottospace_core::agents;
 use ottospace_core::applets::API;
 use ottospace_core::commands::ALL;
 use ottospace_core::features::Feature;
 use ottospace_core::model::config_ts::{Ask, Own, Status, Step, ask, counted};
 use ottospace_core::model::desktop::Listed;
-use ottospace_core::{Action, Effect, Origin};
+use ottospace_core::{Action, Effect, Origin, skills};
 use ottospace_routines::hash;
+use ottospace_routines::skills::Globals;
 use serde::Deserialize;
 
 use crate::config::Stamp;
@@ -263,14 +265,24 @@ fn taken(commands: &[Own]) -> Vec<(String, String)> {
     commands.iter().filter_map(why).collect()
 }
 
-/// What a command that runs may ask of Taloplex (`store`, `windows` in `taloplex.ts`), and where from.
+/// What a command that runs may ask of Taloplex (`store`, `windows`, `runners`, `skills` in `taloplex.ts`), and where from.
 pub(crate) struct Answers {
     /// The folder of what it keeps.
     pub(crate) data: PathBuf,
     pub(crate) windows: Box<dyn Fn() -> Vec<Listed> + Send>,
+    pub(crate) runners: Vec<agents::Listed>,
+    /// Where skills are looked for, if anywhere, and the folder of the workspace the command was run in.
+    pub(crate) skills: (Option<Globals>, Option<PathBuf>),
 }
 
 impl Answers {
+    /// A test's: no window and no skill.
+    #[cfg(test)]
+    pub(crate) fn kept_in(data: PathBuf) -> Self {
+        let runners = agents::Models::default().listed();
+        Self { data, windows: Box::new(Vec::new), runners, skills: (None, None) }
+    }
+
     /// Answers each line of `pipe` until its other end closes. No program but bun has that end, as any has of the
     /// control socket: bun gives what it starts its own stdio alone.
     fn serve(&self, pipe: UnixStream) {
@@ -283,6 +295,13 @@ impl Answers {
                     applets::answered(&self.data, call)
                 }
                 Ask::Windows => Ok(serde_json::json!((self.windows)()).to_string()),
+                Ask::Runners => Ok(serde_json::json!(self.runners).to_string()),
+                Ask::Skills => {
+                    let (globals, dir) = &self.skills;
+                    let read =
+                        globals.as_ref().map(|globals| ottospace_routines::skills::read(globals, dir.as_deref()));
+                    Ok(serde_json::json!(skills::listed(read.unwrap_or_default())).to_string())
+                }
             });
             let answer = match answer {
                 Ok(value) => serde_json::json!({ "value": value }),
@@ -501,7 +520,12 @@ impl Workspace {
         // Ours keep apart from the user's.
         let ours = matches!(what, For::BuiltIns | For::Call(None, _));
         let data = home.join(if ours { "config-builtins-data" } else { "config-data" });
-        let answers = Answers { data, windows: self.windows_lister() };
+        let answers = Answers {
+            data,
+            windows: self.windows_lister(),
+            runners: self.model.models().listed(),
+            skills: (config::skills_globals(), self.model.workspace_folder().map(PathBuf::from)),
+        };
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
             // Saved over before it was read: the next look runs that one.
@@ -692,7 +716,7 @@ command(\"Codes\", async () => {{
 }});"
         );
         let call = |title: &str| {
-            let answers = Answers { data: dir.join("data"), windows: Box::new(Vec::new) };
+            let answers = Answers::kept_in(dir.join("data"));
             run(&bun, &calls, Some((title, answers)), Some(&AtomicBool::new(false))).map(drop)
         };
         assert_eq!((said(&calls).map(|all| all.len()), std::fs::exists(&file).unwrap()), (Ok(7), false));
@@ -722,9 +746,11 @@ command(\"Codes\", async () => {{
                 frame: ottospace_core::ax::Frame::new(0., 25., 800., 600.),
                 front: true,
             };
-            let answers = Answers { data: dir.join("data"), windows: Box::new(move || vec![zoom.clone()]) };
+            let mut answers = Answers::kept_in(dir.join("data"));
+            answers.windows = Box::new(move || vec![zoom.clone()]);
+            answers.skills = (Some(Globals::of_home(&dir.join("home"))), Some(dir.join("app")));
             let text = format!(
-                "import {{ command, store, windows }} from \"taloplex\";
+                "import {{ command, runners, skills, store, windows }} from \"taloplex\";
 const is = (a, b) => {{ if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(JSON.stringify(a)); }};
 const code = (ask) => ask.then(() => \"went\", (failure) => failure.code);
 command(\"A\", async () => {{
@@ -749,6 +775,18 @@ is((await Promise.all([store.get(\"a\"), store.set(\"b\", long), store.get(\"b\"
 is(await Promise.all([store.set(\"own\", own), store.get(\"\"), store.get(\"🎡\"[0]), store.set(\"é\".repeat(101), 1), store.set(\"big\", \"x\".repeat(3 << 20))].map(code)), [\"bad_input\", \"bad_input\", \"bad_input\", \"bad_input\", \"too_big\"]);";
         assert_eq!(call(codes), Ok(()));
         assert_eq!(call("await store.get(\"\");"), Err("line 5: store.get: bad_input".into()));
+        // The skills of the workspace, then of the home, with who loads each; and the runners.
+        for (at, name) in [("app/.codex/skills/mine", "mine"), ("home/.claude/skills/tidy", "tidy")] {
+            std::fs::create_dir_all(dir.join(at)).unwrap();
+            std::fs::write(dir.join(at).join("SKILL.md"), format!("---\nname: {name}\ndescription: Does it\n---\n"))
+                .unwrap();
+        }
+        let skills = "is((await skills.list()).map((s) => [s.name, s.description, s.folder, s.scope, s.runners, s.file.endsWith(\"/SKILL.md\"), s.source, s.error]), \
+[[\"mine\", \"Does it\", \"codex\", \"workspace\", [\"codex\"], true, null, null], [\"tidy\", \"Does it\", \"claude\", \"global\", [\"claude\"], true, null, null]]);";
+        assert_eq!(call(skills), Ok(()));
+        let runners = "const all = await runners.list(); is(all.map((r) => [r.name, r.title]), [[\"claude\", \"Claude Code\"], [\"codex\", \"Codex\"]]); \
+if (!all.every((r) => r.models.length && r.models[0].efforts.includes(\"high\"))) throw new Error(JSON.stringify(all));";
+        assert_eq!(call(runners), Ok(()));
         // What reads stdin finds none, and what a command starts cannot ask.
         let child = "is(await Bun.$`/bin/cat`.text(), \"\");
 is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().text(), \"\"); is(await windows.list().then((all) => all.length), 1);";

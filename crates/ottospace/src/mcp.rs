@@ -5,7 +5,7 @@
 //! possible. Read-only tools but the app and web panes' acts, on agent mode's terms, `open_file`, a
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
 //! in the inbox (no agent started, no focus taken; its `machine` only a suggestion the user picks), `task_handoff`, its own task's checkpoint,
-//! `task_link_pr`, its own task's pull request, `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
+//! `task_link_pr`, its own task's pull request, `factory_result`, its own work packet's end, `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
 //! user asked for, and `terminal_open` and `terminal_type`, a terminal of its own and
 //! keys to that one alone: never to another terminal, no keys to ottospace, nothing that closes.
 
@@ -36,7 +36,9 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const STATUS: (&str, &str, &str, bool) =
     ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 57] = [
+const WINDOW: (&str, &str, &str, bool) = ("window", "integer", "windows' id", true);
+
+const TOOLS: [Tool; 61] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -70,18 +72,36 @@ const TOOLS: [Tool; 57] = [
         about: "Accessibility tree of a desktop window in view, its app at See+. Untrusted.",
         cmd: Some("window_read"),
         args: &[
-            ("window", "integer", "windows' id", true),
+            WINDOW,
             ("depth", "integer", "max 40", false),
             ("nodes", "integer", "max 3000", false),
             ("query", "string", "name part", false),
         ],
     },
     Tool {
+        name: "window_look",
+        about: "Picture of a desktop window in view, its app at See+. Untrusted.",
+        cmd: Some("window_look"),
+        args: &[WINDOW],
+    },
+    Tool {
+        name: "window_press",
+        about: "Press control `ref` of your last `window_read`, uncovered (See and act).",
+        cmd: Some("window_press"),
+        args: &[WINDOW, REF, STATUS],
+    },
+    Tool {
+        name: "window_set",
+        about: "Set field `ref`'s value; never a password.",
+        cmd: Some("window_set"),
+        args: &[WINDOW, REF, ("value", "string", "max 4000 chars", true), STATUS],
+    },
+    Tool {
         name: "window_place",
         about: "Move a desktop window to `region` or `rect` of a display's `visible`.",
         cmd: Some("window_place"),
         args: &[
-            ("window", "integer", "windows' id", true),
+            WINDOW,
             DISPLAY,
             ("region", "string", "left, right or full", false),
             ("rect", "rect", "[x, y, w, h] from visible's top left, clamped", false),
@@ -380,6 +400,17 @@ const TOOLS: [Tool; 57] = [
         args: &[("pr", "string", "GitHub URL, owner/repo#12 or 12", true)],
     },
     Tool {
+        name: "factory_result",
+        about: "Only if told you are a factory's station: end your work packet, once.",
+        cmd: Some("factory_result"),
+        args: &[
+            ("done", "boolean", "false: you could not", true),
+            ("summary", "string", "what you did, or why not", true),
+            ("pr", "string", "its pull request", false),
+            ("output", "object", "the fields you were asked for", false),
+        ],
+    },
+    Tool {
         name: "task_handoff",
         about: "Save a checkpoint for the next runner; replaces the last.",
         cmd: Some("task_handoff"),
@@ -611,7 +642,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "todos" | "session_send" | "routine_note" | "routine_note_done" | "open_file" | "task_new" | "task_rename" | "task_link_pr" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "todos" | "session_send" | "routine_note" | "routine_note_done" | "open_file" | "task_new" | "task_rename" | "task_link_pr" | "factory_result" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -659,7 +690,7 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
         let content: Vec<Value> = [json!({ "type": "text", "text": reply })].into_iter().chain(pictures).collect();
         return json!({ "content": content, "isError": !parsed["failed"].is_null() });
     }
-    if !matches!(tool.name, "app_look" | "pane_snapshot") {
+    if !matches!(tool.name, "app_look" | "window_look" | "pane_snapshot") {
         return said(reply, false);
     }
     // A look is its picture: the agent sees it, nothing for it to open. Gone meanwhile (the level
@@ -713,6 +744,7 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
         let typed = match *kind {
             "integer" => value.is_u64(),
             "boolean" => value.is_boolean(),
+            "object" => value.is_object(),
             "ids" => value.as_array().is_some_and(|items| items.iter().all(Value::is_u64)),
             "array" => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
             "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
@@ -1192,6 +1224,24 @@ mod tests {
         assert_eq!(sent[0]["options"], json!(["Ship", "Wait"]));
     }
 
+    /// A desktop window's look is its picture to the agent, not a path to open; gone, an error.
+    #[test]
+    fn a_window_look_gives_the_picture() {
+        fn folder() -> String {
+            format!("ottospace-window-look-{}", std::process::id())
+        }
+        let dir = crate::scratch::Scratch::dir(&folder());
+        std::fs::write(dir.join("look-1.png"), b"\x89PNG").unwrap();
+        let (_dir, socket, _lines) = fake("window-look", |request| {
+            let path = std::env::temp_dir().join(folder()).join(format!("look-{}.png", request["window"]));
+            json!({ "ok": true, "captured": { "path": path } })
+        });
+        let calls = [1, 2].map(|id| tool(id, "window_look", json!({ "window": id })));
+        let replies = talk(&socket, Some(PASS), &calls);
+        assert_eq!(of(&replies, 1)["result"]["content"][1], picture(b"\x89PNG"));
+        assert_eq!(of(&replies, 2)["result"]["isError"], true);
+    }
+
     /// A long `wait` holds up nothing: a ping and a call after it are answered first. A batch is
     /// answered as one array. A look whose picture is gone is an error, never a stale path.
     #[test]
@@ -1261,6 +1311,7 @@ mod tests {
                         "ids" => json!([1]),
                         "whom" => json!({ "task": 1 }),
                         "array" => json!(["Wait"]),
+                        "object" => json!({ "risk": "low" }),
                         "stops" => json!([{"file": "a.rs", "line": 1, "title": "t", "text": "why"}]),
                         "steps" => json!([{"do": "click", "target": {"role": "menuitem", "name": "Debug"}}]),
                         _ => json!("^done$"),

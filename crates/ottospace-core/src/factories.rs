@@ -31,6 +31,8 @@ pub struct Factory {
     pub name: String,
     /// The repository its agents work in.
     pub repo: Option<String>,
+    /// Its text's SHA-256, hex.
+    pub hash: String,
     /// It is a file of that repository's own `IN_REPO`, not the user's.
     pub own: bool,
     pub limits: Limits,
@@ -188,7 +190,7 @@ impl Station {
         self.agent()?.machine.as_deref()
     }
 
-    fn agent(&self) -> Option<&Agent> {
+    pub fn agent(&self) -> Option<&Agent> {
         match &self.kind {
             Kind::Agent(agent) => Some(agent),
             _ => None,
@@ -208,7 +210,7 @@ impl Factory {
         self.problems.iter().filter_map(own).map(|(_, said)| said)
     }
 
-    fn station(&self, id: &str) -> Option<&Station> {
+    pub fn station(&self, id: &str) -> Option<&Station> {
         self.stations.iter().find(|station| station.id == id)
     }
 
@@ -378,6 +380,10 @@ pub struct Factories {
     pub canvases: BTreeMap<PaneId, Canvas>,
     /// What each file's log replays to, or why it cannot be used. None: not read yet.
     pub logs: BTreeMap<String, Result<crate::factory_log::State, String>>,
+    /// The packets' tasks filed this session, as filed.
+    pub(crate) filed: Vec<crate::model::factory_run::Filed>,
+    /// Since when each packet's agent has been at work with no wait for the user (`settle_timeouts`).
+    pub(crate) at_work: BTreeMap<crate::tasks::TaskId, u64>,
 }
 
 impl Factories {
@@ -398,7 +404,8 @@ impl Factories {
             factory.problems.iter_mut().for_each(|problem| *problem = clean(problem));
         }
         listed.sort_by_key(|f| {
-            (f.group().is_none(), f.group().map(str::to_string), f.name.to_lowercase(), f.file.clone())
+            let group = f.group().map(crate::repos::by_name);
+            (group.is_none(), group, f.name.to_lowercase(), f.file.clone())
         });
         (self.on, self.listed) = (on, listed);
     }
@@ -646,6 +653,15 @@ mod tests {
                 ("ready-to-land · you release".into(), None),
             ]
         );
+    }
+
+    #[test]
+    fn repositories_are_in_the_order_of_their_names_as_routines_are() {
+        let of = |repo: &str| Factory { repo: Some(repo.into()), own: true, name: "x".into(), ..Factory::default() };
+        let mut factories = Factories::default();
+        factories.set(true, vec![of("/a/Web"), of("/z/api"), Factory::default()]);
+        let groups: Vec<_> = factories.listed.iter().map(Factory::group).collect();
+        assert_eq!(groups, [Some("/z/api"), Some("/a/Web"), None]);
     }
 
     #[test]

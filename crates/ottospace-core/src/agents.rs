@@ -35,10 +35,18 @@ impl Default for Models {
 }
 
 /// A model a runner's CLI listed, and the effort levels it takes (none: it takes none).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Found {
     pub id: String,
     pub efforts: Vec<String>,
+}
+
+/// A runner of `runners.list()`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Listed {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub models: Vec<Found>,
 }
 
 /// A test's model, with no levels listed.
@@ -73,6 +81,17 @@ impl Models {
             RunnerId::Claude => &self.claude,
             RunnerId::Codex => &self.codex,
         }
+    }
+
+    /// The runners with their models, as `runners.list()` gives them (`api.ts`).
+    pub fn listed(&self) -> Vec<Listed> {
+        let model = |runner, id: &String| Found { id: id.clone(), efforts: self.levels(runner, Some(id)) };
+        let runner = |runner: RunnerId| Listed {
+            name: runner.name(),
+            title: runner.spec().display,
+            models: self.of(runner).iter().map(|id| model(runner, id)).collect(),
+        };
+        RunnerId::ALL.map(runner).into()
     }
 
     /// The effort levels `runner` on `model` takes: its CLI's list for it, else its spec's (`None`,
@@ -784,6 +803,8 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!(r#"{}="approve""#, key("tools.task_handoff.approval_mode")),
                 // A number on its own task: never a prompt.
                 format!(r#"{}="approve""#, key("tools.task_link_pr.approval_mode")),
+                // Its own work packet's end: never a prompt.
+                format!(r#"{}="approve""#, key("tools.factory_result.approval_mode")),
                 // Its own memory, saved as it goes: never a prompt.
                 format!(r#"{}="approve""#, key("tools.agent_memory.approval_mode")),
                 // An answer to the user's own comment, in its thread: never a prompt.
@@ -1075,18 +1096,20 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 
 /// The tools `ottospace mcp` serves, read-only but `settings_propose`, `task_move` and `todos`' `suggest` (cards: the user acts),
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
-/// `task_handoff` (its own task's checkpoint), `task_link_pr` (its own task's pull request), `session_send` and `routine_note` (cards, answered by the user alone), `routine_note_done` (a note its run handled), `task_evidence` (a file kept for its own task's review)
+/// `task_handoff` (its own task's checkpoint), `task_link_pr` (its own task's pull request), `factory_result` (its own work packet's end), `session_send` and `routine_note` (cards, answered by the user alone), `routine_note_done` (a note its run handled), `task_evidence` (a file kept for its own task's review)
 /// `comment_reply` (an answer in the user's own comment), `review_tour` (kept until the user starts it) and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 39] = [
+pub const MCP_TOOLS: [&str; 41] = [
     "workspace",
     "windows",
     "window_read",
+    "window_look",
     "displays",
     "open_file",
     "task_new",
     "task_rename",
     "task_handoff",
     "task_link_pr",
+    "factory_result",
     "agent_memory",
     "comment_reply",
     "review_tour",
@@ -1121,10 +1144,12 @@ pub const MCP_TOOLS: [&str; 39] = [
 
 /// Tools acting on an app, a web page or a terminal, or moving a city camera, are served, never let run unasked,
 /// so the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 18] = [
+pub const MCP_ACTS: [&str; 20] = [
     "city_focus",
     "app_press",
     "app_set",
+    "window_press",
+    "window_set",
     "web_click",
     "web_type",
     "web_key",
@@ -1653,6 +1678,7 @@ mod tests {
                 r#"mcp_servers.ottospace_task.tools.pane_focus.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_handoff.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_link_pr.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.factory_result.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.agent_memory.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.comment_reply.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.review_tour.approval_mode="approve""#,

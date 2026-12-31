@@ -141,13 +141,13 @@ pub fn listed(skip: &[u32], only: Option<i32>) -> Vec<ottospace_core::model::des
 
 /// The window the user is in now, as `desktop` marks `front`: the front app's frontmost window,
 /// none while ottospace is in front. No app is asked anything: the window server's list alone.
-pub fn front_window(skip: &[u32]) -> Option<u32> {
+pub fn front_window(skip: &[u32]) -> Option<Listed> {
     let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?.processIdentifier();
     if front == std::process::id() as i32 {
         return None;
     }
     let mine = |w: &&Listed| w.pid == front && w.layer == 0 && !skip.contains(&w.id) && w.frame.w >= 2. && w.frame.h >= 2.;
-    windows().iter().find(mine).map(|w| w.id)
+    windows().iter().find(mine).copied()
 }
 
 /// What `read` says of each window, by its id, as `pid` says, briefly.

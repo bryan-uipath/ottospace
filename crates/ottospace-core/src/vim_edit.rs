@@ -200,6 +200,10 @@ pub enum Command {
     Hover,
     /// `gd`: to where the word at the caret is defined (`language`).
     Definition,
+    /// `]d`, `[d`: to the next error or warning, or the one before.
+    Problem {
+        delta: i32,
+    },
     /// `r` and its character, `~`, `J`.
     Small {
         small: Small,
@@ -557,6 +561,9 @@ impl Vim {
             let count = self.count.take();
             return match key {
                 "n" => Command::CommentStep { forward, count },
+                "d" => {
+                    Command::Problem { delta: count.unwrap_or(1).min(MAX_COUNT) as i32 * if forward { 1 } else { -1 } }
+                }
                 "escape" => Command::Cleared,
                 _ => Command::Unbound,
             };

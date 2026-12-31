@@ -224,7 +224,7 @@ pub struct Who {
 }
 
 /// One agent as it would start.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Starts {
     pub name: String,
     /// The runner's name.
@@ -243,7 +243,7 @@ pub struct Starts {
 
 impl Starts {
     /// What of it is not as `armed`: `bob's model`.
-    fn changed(&self, armed: &Starts, models: &Models) -> Option<String> {
+    pub(crate) fn changed(&self, armed: &Starts, models: &Models) -> Option<String> {
         let runner = self.runner.as_deref().and_then(RunnerId::named);
         let effort = |of: &Starts| models.takes(runner?, self.model.as_deref(), &of.efforts);
         let what = match () {

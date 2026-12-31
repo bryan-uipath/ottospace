@@ -693,6 +693,17 @@ mod tests {
         assert!(full.with("k0".into(), "1".into()).is_ok(), "one there already may shrink");
     }
 
+    /// An empty section's + row is a list row: the keys reach it. Gone with the first app.
+    #[test]
+    fn with_no_app_the_one_row_is_the_plus() {
+        let mut m = Model::default();
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps }.sent_by(Origin::User));
+        assert_eq!((m.list_rows(), m.empty_selected()), (vec![ListRow::Empty(0)], Some(0)));
+        m.update(Action::SetApplets { on: true, listed: vec![app("tea", "Tea")] }.sent_by(Origin::System));
+        assert_eq!((m.list_rows().len(), m.empty_selected()), (2, None));
+    }
+
     #[test]
     fn the_section_lists_apps_by_name_and_a_row_opens_one_once() {
         let mut m = Model::default();

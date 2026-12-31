@@ -971,8 +971,9 @@ impl Model {
             Item::Grant(level) => {
                 let MenuOf::DesktopApp(app) = &menu.row else { return String::new() };
                 let check = if self.desktop_level(app) == level { "✓ " } else { "" };
-                // No desktop act exists yet (stage 3): Act says so.
-                let note = if level == Level::Act { crate::model::desktop::ACT_LATER } else { "" };
+                // Without `desktop_act`, Act says it only sees.
+                let sees = !self.features.on(crate::features::Feature::DesktopAct);
+                let note = if level == Level::Act && sees { crate::model::desktop::ACT_LATER } else { "" };
                 format!("{check}{}{note}", item.label())
             }
             // Its title, the one in front checked, its worktree where the space's are apart:

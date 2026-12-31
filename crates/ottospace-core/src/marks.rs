@@ -276,6 +276,15 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// The user's own note for `routine`'s next run is being typed on its board, in viewer `pane`
+    /// (`routine_board`). Theirs alone; its words are never in the state.
+    Board {
+        pane: PaneId,
+        #[serde(skip)]
+        routine: String,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
     /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
     /// in the state.
     Name {
@@ -298,6 +307,7 @@ impl MarkInput {
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
             | MarkInput::Packet { text, .. }
+            | MarkInput::Board { text, .. }
             | MarkInput::Todo { text }
             | MarkInput::Name { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
@@ -316,6 +326,7 @@ impl MarkInput {
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
             | MarkInput::Packet { text, .. }
+            | MarkInput::Board { text, .. }
             | MarkInput::Todo { text }
             | MarkInput::Name { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
@@ -1560,6 +1571,7 @@ impl Model {
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
                 | MarkInput::Packet { .. }
+                | MarkInput::Board { .. }
                 | MarkInput::Name { .. },
             ) => self.mark_input = renaming,
             None => {}
@@ -1582,6 +1594,7 @@ impl Model {
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
                 | MarkInput::Packet { .. }
+                | MarkInput::Board { .. }
                 | MarkInput::Name { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
@@ -1649,6 +1662,7 @@ impl Model {
             Some(MarkInput::Design { .. }) => self.design_submit(effects),
             Some(MarkInput::Name { .. }) => self.name_typed(),
             Some(MarkInput::Packet { .. }) => self.packet_submit(effects),
+            Some(MarkInput::Board { .. }) => self.board_submit(effects),
             _ => {}
         }
     }

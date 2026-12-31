@@ -136,6 +136,7 @@ impl Model {
                     | MarkInput::Comment { .. }
                     | MarkInput::Design { .. }
                     | MarkInput::Packet { .. }
+                    | MarkInput::Board { .. }
             );
             !in_pane
         });

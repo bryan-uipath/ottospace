@@ -332,6 +332,11 @@ pub fn worktree_path(gitdir: &str) -> Option<String> {
     (!path.is_empty()).then(|| path.to_string())
 }
 
+/// The order of a section's groups by repository: by name, then path (`None`, global, goes after).
+pub(crate) fn by_name(repo: &str) -> (String, String) {
+    (name_of(repo).to_lowercase(), repo.to_string())
+}
+
 /// The last part of a path, for display: `/code/app-2` → `app-2`.
 pub fn name_of(path: &str) -> String {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_string()

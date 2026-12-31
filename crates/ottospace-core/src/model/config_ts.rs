@@ -63,12 +63,21 @@ pub enum Ask {
     Store(Call),
     /// The desktop's windows, titles too (`desktop::Listed`).
     Windows,
+    /// The runners and their models (`agents::Listed`).
+    Runners,
+    /// The skills they can load (`skills::Listed`).
+    Skills,
 }
 
 /// A line of its pipe.
 pub fn ask(line: &str) -> Result<Ask, Refused> {
     let line: serde_json::Value = serde_json::from_str(line).map_err(|_| Refused::BadInput)?;
-    if line["op"] == "windows" { Ok(Ask::Windows) } else { stored(&line).map(Ask::Store) }
+    match line["op"].as_str() {
+        Some("windows") => Ok(Ask::Windows),
+        Some("runners") => Ok(Ask::Runners),
+        Some("skills") => Ok(Ask::Skills),
+        _ => stored(&line).map(Ask::Store),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -789,6 +798,7 @@ mod tests {
     fn a_command_asks_for_windows_and_its_store_and_a_page_for_no_windows() {
         let of = |op: &str| format!(r#"{{"op":"{op}","key":"k","value":"1","token":"0123456789abcdef","id":1}}"#);
         assert_eq!(ask(&of("windows")), Ok(Ask::Windows));
+        assert_eq!((ask(&of("runners")), ask(&of("skills"))), (Ok(Ask::Runners), Ok(Ask::Skills)));
         assert_eq!(ask(&of("get")), Ok(Ask::Store(Call::Get { key: "k".into() })));
         assert_eq!(ask(&of("set")), Ok(Ask::Store(Call::Set { key: "k".into(), value: "1".into() })));
         for not in [of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {

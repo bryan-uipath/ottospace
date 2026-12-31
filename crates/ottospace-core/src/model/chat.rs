@@ -502,6 +502,8 @@ impl Model {
             Some(("design" | "name", _)) => true,
             // Nor a work packet's title.
             Some(("packet", _)) => true,
+            // Nor a note for a routine's next run.
+            Some(("board", _)) => true,
             // Go to finds by address and prompt, pasted ones too: drawn, never in the state.
             Some(("palette", _)) => self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()),
             // Its draft's chat: also an ended one the composer goes on with.
