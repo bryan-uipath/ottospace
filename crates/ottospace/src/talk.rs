@@ -661,24 +661,14 @@ impl Workspace {
                 }
             }
             // The native conversation's buttons: the core says who may.
-            ("talk", "chat-allow" | "chat-deny" | "chat-show-all", _) => {
-                let Some(card) = self.labelled_card() else { return true };
-                match name {
-                    "chat-allow" => Action::TalkAnswer { card, allow: true },
-                    "chat-deny" => Action::TalkAnswer { card, allow: false },
-                    _ => Action::TalkExpand { card },
-                }
-            }
+            ("talk", "chat-show-all", _) => match self.labelled_card() {
+                Some(card) => Action::TalkExpand { card },
+                None => return true,
+            },
             ("talk", "chat-deny-note", _) => match self.labelled_card() {
                 Some(card) => Action::TalkDenyNote { card },
                 None => return true,
             },
-            // The page's ↵ in a Deny's words: the Deny, with them; never a send of the composer.
-            ("talk", "chat-deny-send", _) => {
-                let denying = self.model.shown_chat().is_some_and(|chat| chat.deny);
-                let Some(card) = self.labelled_card().filter(|_| denying) else { return true };
-                Action::TalkAnswer { card, allow: false }
-            }
             // A task decision's proof tile: its piece, beside.
             ("talk", _, _) if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) => {
                 let Some(task) = self.labelled_card().and_then(|card| card.of.task()) else { return true };
