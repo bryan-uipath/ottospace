@@ -54,6 +54,28 @@ impl Workspace {
         }
     }
 
+    /// Reads the list of tags due next, on the same terms, but with the bar hidden too.
+    pub(crate) fn tick_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let from = self.config_ts.looks.look(now, loop_ms());
+        self.config_ts.tags_at = None;
+        let Some((at, title)) = self.model.tags_next(now) else { return };
+        // The first of a text is not held by a window out of sight: a task may start of its own.
+        let (at, title, first) = (at.max(from), title.to_string(), at == 0);
+        // SAFETY: GPUI's own view, on the main thread.
+        if !first && !crate::ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) }) {
+            return;
+        }
+        if at > now {
+            self.config_ts.tags_at = Some(at);
+        } else if !first && ottospace_mac::window::screen_locked() {
+            self.config_ts.looks.wait(now + LOCKED_MS);
+            self.config_ts.tags_at = Some(now + LOCKED_MS);
+        } else {
+            self.dispatch(Action::ConfigTs(Step::TagsRead { title }), Origin::System, window, cx);
+        }
+    }
+
     /// Each place's width with its gap, for `status_bar::fit`.
     pub(crate) fn item_widths(&self, window: &Window) -> [f32; MOST] {
         let mut all = [0.; MOST];
@@ -122,6 +144,12 @@ impl Workspace {
 
     /// The items as the state gives them, never a word of theirs: how often each is read, whether it waits for the user,
     /// was read, failed, is dimmed, a click opens something, and where it was drawn.
+    /// The lists of tags as the state gives them: no title and no name.
+    pub(crate) fn tag_lists_json(&self) -> serde_json::Value {
+        let list = |(waits, read, failed)| serde_json::json!({ "waits": waits, "read": read, "failed": failed });
+        self.model.tag_lists().into_iter().map(list).collect()
+    }
+
     pub(crate) fn status_items_json(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let item = |(at, place): (usize, Place)| {

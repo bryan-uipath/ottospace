@@ -1,13 +1,14 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
-// `rows`, with `item` the status item of that id. Says what the file registered, the rows, the item, or what failed, in
-// `said.json`.
+// `rows`, with `item` the status item of that id, with `tags` that list of tags. Says what the file registered, the rows,
+// the item, the tags, or what failed, in `said.json`.
 import { writeFileSync } from "node:fs";
-import { type Command, type Item, type Row, type Section, type Status, begin, checked, checkedItem, idle, registered, sections, statuses, workspace } from "taloplex";
+import { type Command, type Item, type Row, type Section, type Status, type Tag, type Tags, begin, checked, checkedItem, checkedTags, idle, registered, sections, statuses, tagLists, workspace } from "taloplex";
 
 type Said =
-  | { commands: Command[]; sections: Section[]; statuses: Status[] }
+  | { commands: Command[]; sections: Section[]; statuses: Status[]; tags: Tags[] }
   | { rows: Row[] }
   | { item: Item | null }
+  | { tagged: Tag[] }
   | { error: string; line?: number };
 
 function end(said: Said): never {
@@ -44,6 +45,13 @@ try {
     const said = checked(await chosen.rows());
     await idle();
     end({ rows: said });
+  } else if (what === "tags") {
+    const chosen = tagLists.find((list) => list.title === title);
+    if (!chosen) throw new Error("config.ts did not register it this time");
+    begin();
+    const said = checkedTags(await chosen.list());
+    await idle();
+    end({ tagged: said });
   } else if (title !== undefined) {
     const chosen = registered.find((command) => command.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
@@ -55,4 +63,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections, statuses });
+end({ commands: registered, sections, statuses, tags: tagLists });

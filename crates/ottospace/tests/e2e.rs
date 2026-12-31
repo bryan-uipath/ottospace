@@ -41998,6 +41998,55 @@ fn config_ts_puts_items_in_the_status_bar_once_the_user_lets_them_run() {
     assert!(state()["toast"].is_null(), "an item says no notice");
 }
 
+/// Names for `#` from `config.ts`: read by itself as Taloplex starts, offered in the new-task box, none in the state until a
+/// line has it, and there at the next start though the read then fails. A stand-in for bun.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_gives_tags_that_are_there_at_the_next_start_too() {
+    let home = user_folder("config-ts-tags", r#"{"restore_layout": false, "repos": []}"#);
+    let bun = home.join("bun");
+    let says = |said: Value| std::fs::write(home.join("tags.json"), said.to_string()).unwrap();
+    says(json!({"tagged": [{"name": "zebra-crossing", "title": "Zebra", "folder": home}]}));
+    // `$4`: `tags`, a list's read.
+    let script = format!(
+        "#!/bin/sh\n[ \"$4\" = tags ] && cp '{home}/tags.json' said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"tags\":[{{\"title\":\"Zebra list\",\"every\":10000}}]}}' > said.json && exit\n\
+         echo '{{\"commands\":[]}}' > said.json\n",
+        home = home.display()
+    );
+    std::fs::write(&bun, script).unwrap();
+    std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // On already, its list let run.
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), "// made up\n").unwrap();
+    }
+    std::fs::write(home.join("config-on/items.json"), json!(["tags\nZebra list"]).to_string()).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_BUN", bun.to_str().unwrap()),
+    ];
+    // The list is read as `read`; then the box finishes its name.
+    let finishes = |name: &str, failed: bool| {
+        let otto = Otto::launch_with(name, &env);
+        let want = json!([{"waits": false, "read": true, "failed": failed}]);
+        otto.wait_for("the read", |o| (o.call(json!({"cmd": "state"}))["config_ts"]["tags"] == want).then_some(()));
+        let state = otto.drawn();
+        assert!(!state.to_string().to_lowercase().contains("zebra"), "the user's words");
+        otto.user_key("cmd-n");
+        let typed = otto.user_key("F i x space # z e b");
+        assert!(!typed["compose_menu"].to_string().contains("zebra"), "{}", typed["compose_menu"]);
+        let line = otto.user_key("tab")["state"]["compose"].clone();
+        assert!(line.as_str().is_some_and(|line| line.trim() == "Fix #zebra-crossing"), "{line}");
+    };
+    finishes("config-ts-tags", false);
+    let kept = std::fs::read_to_string(home.join("config-on/tags.json")).unwrap();
+    assert!(kept.contains("zebra-crossing"), "{kept}");
+    says(json!({"error": "made up", "line": 1}));
+    finishes("config-ts-tags-again", true);
+}
+
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
 /// what it sets over a close, and has no way out: no network, no link, no other origin's storage.
 #[test]
