@@ -27,8 +27,8 @@ impl Workspace {
         }
     }
 
-    /// A button of `pane`'s card, clicked or by its sneak label (`local-<name>:<pane>`).
-    pub(crate) fn click_local(&mut self, name: &str, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
+    /// A button of `pane`'s card (`local-<name>:<pane>`), clicked: it has no sneak label (`sneak::permission`).
+    fn click_local(&mut self, name: &str, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
         let answer = match name {
             "allow" => LocalAnswer::Allow,
             "block" => LocalAnswer::Block,

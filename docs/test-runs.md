@@ -403,6 +403,8 @@ By one gate (`control::test_refusal`).
 - State field `local_access`: web pages asking to load from this Mac or the local network (`asks`: `pane`,
   `site`, `target` `this_mac` or `network`) and the panes whose site has an answer kept (`kept`). Null outside a
   test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
+- State field `permission_buttons`: where each button of a permission card is, by id (those, and an app's
+  `applet-allow:<pane>`, `applet-block:<pane>`, `applet-later:<pane>`): none has a sneak label. Null outside a test run.
 - State field `drawer.page.card_drawn`: whether the page painted the shown conversation's waiting card, so a key
   may answer it. Null outside a test run.
 - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
@@ -438,7 +440,7 @@ By one gate (`control::test_refusal`).
 - State field `viewers["4294967295"]` (`model::editor::DRAFT`): the editor on a message or the new-task line
   (⌃G), as a viewer's, drawn or not; in `state.viewers`, its `insets` are its wrapped lines' next rows (`id` and
   `after` the line). Absent outside a test run: only `editor` says one is open.
-- State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open), `told` (its
+- State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open), `power` (`Off`, `On`, `Changed`), `told` (its
   agent's instructions unfolded),
   `moved`, and once its picture is made `stations` and `broken` (how many) and `code` (its repository's city stands in it).
   Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count) and `running` (stations a
@@ -454,7 +456,7 @@ By one gate (`control::test_refusal`).
 - State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
   (`terminal_editor`), drawn. Null outside a test run.
 - `language` (the state): the language server's `hover` (`{text}`, `{trust: repo}`, `{failed}`, or a word such as `waiting`), its `rect`, `uses`,
-  the word's other uses lit in the viewer with the keyboard (each `[row, from, to]`), and `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
+  the word's other uses lit in the viewer with the keyboard (each `[row, from, to]`), `stops`, a snippet's places as `uses`, and `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
   `settings.json`: `scripts/shots/language-hover/bin/tsc`.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's
   line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)

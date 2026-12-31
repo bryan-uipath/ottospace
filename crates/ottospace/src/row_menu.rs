@@ -91,6 +91,14 @@ impl Workspace {
     fn menu_control(&self, row: &MenuOf) -> Option<String> {
         // A machine's likewise by its place: its name is the user's data.
         match row {
+            // Folded, its button is not drawn: the heading.
+            MenuOf::ChangesBase
+                if self
+                    .model
+                    .is_folded(&ottospace_core::list::ListGroup::Changes(ottospace_core::changes::Area::Branch)) =>
+            {
+                return Some("change-group:branch".into());
+            }
             MenuOf::Machine(id) => {
                 let at = self.model.workers.iter().position(|w| w.id == *id)?;
                 return Some(format!("machine-more:{at}"));

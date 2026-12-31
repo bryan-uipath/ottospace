@@ -1010,6 +1010,15 @@ impl Gen<'_> {
         self.one_of(&Vec::from_iter(on), |g| g.name(DICTATE_IDS))
     }
 
+    /// What an app lists in `uses`: a few hosts.
+    fn applet_uses(&mut self) -> Vec<crate::applets::grants::Line> {
+        use crate::applets::grants::{Access, Line};
+        let hosts = ["a.example.com", "b.example.com"].into_iter().filter(|_| self.rng.coin());
+        let hosts: Vec<_> = hosts.collect();
+        let access = [Access::Read, Access::Write][self.rng.below(2)];
+        hosts.into_iter().map(|host| Line { host: host.into(), access }).collect()
+    }
+
     /// A plain name from `pool`, else hostile text.
     fn name(&mut self, pool: &[&str]) -> String {
         if self.rng.one_in(4) { self.text() } else { self.rng.pick(pool).to_string() }
@@ -1309,6 +1318,7 @@ impl Gen<'_> {
             ended_at: self.rng.one_in(4).then(|| self.time()),
             work: (0..self.rng.below(3)).map(|_| self.work()).collect(),
             colour: self.rng.coin().then(|| self.rng.pick(&[0, 3, 7, 8, 255])),
+            packet: None,
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
@@ -1979,6 +1989,40 @@ const MAKERS: &[Make] = &[
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
+    |g| {
+        // Mostly of an open app's own page: a made-up pane's is refused.
+        let of = |p: &Pane| match &p.kind {
+            Kind::Page { page: crate::model::web::Page::App { id } } => Some((p.id, id.clone())),
+            _ => None,
+        };
+        let open: Vec<_> = g.m.panes.iter().filter_map(of).collect();
+        let (pane, app) =
+            if open.is_empty() { (g.pane(), "wheel".into()) } else { open[g.rng.below(open.len())].clone() };
+        Action::AppletUse(crate::applets::grants::Use {
+            n: g.rng.below(1000) as u64,
+            pane,
+            app,
+            host: g.name(&["a.example.com", "b.example.com", "c.example.com"]),
+            writes: g.rng.coin(),
+            uses: g.applet_uses(),
+            stamp: g.name(&["one", "two"]),
+            draft: g.rng.coin(),
+            keeps: g.rng.coin(),
+            repo: g.rng.coin().then(|| "a".to_string()),
+        })
+    },
+    |g| {
+        let up: Vec<_> = g.m.applets.cards.iter().filter_map(|card| Some((card.pane, *card.calls.first()?))).collect();
+        let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
+        Action::AppletAnswer { pane, n, allowed: g.rng.coin().then(|| g.rng.coin()) }
+    },
+    |g| Action::AppletClicked { pane: g.pane() },
+    |g| Action::AppletGone { pane: g.pane() },
+    |g| {
+        let (was, now) = (g.name(&["one", "two"]), g.name(&["one", "two"]));
+        Action::AppletKept { id: g.name(&["wheel", "notes", "draw"]), was, now }
+    },
+    |_| Action::SetAppletGrants { kept: Default::default() },
     |_| Action::AppletNew,
     |g| Action::AppletBring { path: g.text() },
     |g| {
@@ -3964,8 +4008,9 @@ const MAKERS: &[Make] = &[
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(20) {
+        Action::Language(match g.rng.below(21) {
             0 | 1 => Step::Hover,
+            20 => Step::Stop { back: g.rng.coin() },
             15 => Step::Start,
             18 => Step::Rest { now: g.m.now.saturating_add(g.rng.below(400) as u64) },
             19 => {
@@ -4008,13 +4053,19 @@ const MAKERS: &[Make] = &[
                     from,
                     past: 1,
                     adds: None,
+                    stops: Vec::new(),
+                    edits: Vec::new(),
                 };
                 let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
                 let spot = Spot { file: file.clone(), line, column, utf16: g.rng.coin() };
-                Step::Offered {
-                    ask,
-                    said: Ok(vec![offer("a", None), Offer { adds: Some(0), ..offer("let", Some(spot)) }]),
-                }
+                let (text, stops) = crate::snippet::parse("a é($1) {\n    ${2:é}\n}");
+                let edits = match g.rng.coin() {
+                    true => vec![Edit { from: spot.clone(), to: spot.clone(), text: "import é\n".into() }],
+                    false => Vec::new(),
+                };
+                let method = Offer { text, stops, edits, ..offer("a", None) };
+                let word = Offer { adds: Some(0), ..offer("let", Some(spot)) };
+                Step::Offered { ask, said: Ok(vec![offer("a", None), method, word]) }
             }
             13 => Step::At { repo, at: if g.rng.coin() { Doing::Ready } else { Doing::Working("Indexing".into()) } },
             _ => Step::Answer { ask, said: Ok(g.rng.coin().then(|| "text".into())) },
@@ -4373,7 +4424,12 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::factory_city::Step;
-        let step = match g.rng.below(13) {
+        let step = match g.rng.below(18) {
+            13 => Step::Power(g.rng.coin()),
+            14 => Step::Start(g.rng.below(4) as u64),
+            15 => Step::Stop(g.rng.below(4) as u64),
+            16 => Step::Finish(g.rng.below(4) as u64),
+            17 => Step::Open(g.rng.below(4) as u64),
             12 => Step::Agent,
             10 => Step::Told(g.rng.coin()),
             11 => Step::Text,
@@ -4394,6 +4450,10 @@ const MAKERS: &[Make] = &[
         let log = if g.rng.coin() { Ok(Vec::new()) } else { Err(g.text()) };
         Action::SetFactoryLog { file: g.name(&["/f/a.yml", "/f/b.yml"]), log }
     },
+    |g| Action::FactoryResult {
+        task: g.task(),
+        given: crate::model::factory_run::Given { done: g.rng.coin(), said: g.text(), ..Default::default() },
+    },
     |g| {
         let entry = crate::factory_log::State::default().add("todo", "a", 1).unwrap();
         Action::FactoryLogged { file: g.name(&["/f/a.yml", "/f/b.yml"]), entry }
@@ -4404,7 +4464,11 @@ const MAKERS: &[Make] = &[
             id: g.name(&["wheel", "notes", "draw", "Not One"]),
             name: g.text(),
             why: g.rng.coin().then(|| g.text()),
-            about: crate::applets::About { repo: g.rng.coin().then(|| g.text()), ..Default::default() },
+            about: crate::applets::About {
+                repo: g.rng.coin().then(|| g.text()),
+                uses: g.applet_uses(),
+                ..Default::default()
+            },
         };
         Action::SetApplets { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| app(g)).collect() }
     },
@@ -11027,7 +11091,9 @@ impl Run {
                 }
                 Effect::FactoryLog { entry, .. } => {
                     let acts = matches!(action, Action::MarkSubmit | Action::FactoryStep { .. });
-                    ensure!(user && acts, "{origin:?}'s {action:?} wrote {entry:?} in a factory's log");
+                    // A try's end alone is also its agent's word, or its time that ran out.
+                    let ended = matches!(entry.event, crate::factory_log::Event::Ended { .. });
+                    ensure!(user && acts || ended, "{origin:?}'s {action:?} wrote {entry:?} in a factory's log");
                 }
                 Effect::SaveProjects { kept } => {
                     // What the model holds, after the user's drop or an open.
@@ -11221,8 +11287,9 @@ impl Run {
                     let late = origin == Origin::System
                         && matches!(&action, Action::WorktreeAdded { asked, fresh: true, .. }
                             if making_before.iter().any(|w| w.task == *task && w.asked == *asked));
-                    // A member's Done stopped: once its agent is gone, never under it.
-                    let left = host != *task && m.tasks.get(host).is_some_and(|t| t.state == State::Done);
+                    // A member's Done stopped: once its agent is gone, never under it. Cleaned is done with too.
+                    let over = |t: &tasks::Task| matches!(t.state, State::Done | State::Cleaned);
+                    let left = host != *task && m.tasks.get(host).is_some_and(over);
                     let under = host != *task && m.agent_runs(&Subject::Task(*task));
                     // Never one the user's delete has at git.
                     let theirs = deleting_before.iter().any(|d| d.path == *path);
@@ -11524,6 +11591,32 @@ impl Run {
                     );
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
+                }
+                // An app calls out by the user's word alone: their Allow now, or one kept for the very line it lists.
+                Effect::AppletMay { n, may: Ok(()) } => {
+                    let allowed = match &action {
+                        Action::AppletAnswer { allowed, .. } => user && *allowed == Some(true),
+                        Action::AppletUse(asks) => {
+                            let line = asks.uses.iter().find(|line| line.host == asks.host);
+                            let read = line.is_some_and(|line| line.access == crate::applets::grants::Access::Read);
+                            let kept = m.applets.answered(&asks.app);
+                            let yes = kept.iter().any(|answer| answer.allowed && Some(&answer.line) == line);
+                            origin == Origin::System && *n == asks.n && yes && !(asks.writes && (read || asks.draft))
+                        }
+                        _ => false,
+                    };
+                    ensure!(allowed, "{origin:?}'s {action:?} let an app call out");
+                }
+                Effect::AppletMay { may: Err(_), .. } => {}
+                // What is written is what holds: no yes to a line in it but the user's.
+                Effect::SaveAppletGrants { kept } => {
+                    ensure!(*kept == m.applets.kept, "{origin:?}'s {action:?} wrote other answers than it has")
+                }
+                Effect::AppletStop { .. } => {
+                    ensure!(
+                        user && matches!(action, Action::RowMenuChoose { .. }),
+                        "{origin:?}'s {action:?} stopped it"
+                    )
                 }
                 // An app is made by the user's words or file alone.
                 Effect::AppletMake { .. } => ensure!(user, "{origin:?}'s {action:?} makes an app"),
@@ -12395,6 +12488,7 @@ fn code(sent: &Envelope) -> String {
         ("about", "crate::applets"),
         ("make", "crate::applets"),
         ("start", "crate::applets::Start"),
+        ("access", "crate::applets::grants::Access"),
         ("end", "RendererEnd"),
         ("design", "crate::model::design::DesignAct"),
         ("news", "crate::model::design::DesignNews"),
@@ -12714,6 +12808,10 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Stop" && text.get(end + 1) == Some(&'{') => out += "crate::model::tour::Stop",
             _ if token == "Wrap" && text.get(end + 1) == Some(&'{') => out += "crate::wraps::Wrap",
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
+            // What an app asks to do, in `AppletUse` and `SetApplets`.
+            _ if matches!(token.as_str(), "Use" | "Line") && out.contains("Action::") && out.contains("Applet") => {
+                out += &format!("crate::applets::grants::{token}")
+            }
             // What a call's pane showed, inside `go`.
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
                 out += &format!("crate::model::call_rows::Opened::{token}")
@@ -12751,6 +12849,10 @@ fn code(sent: &Envelope) -> String {
             _ => out += &token,
         }
         at = end;
+    }
+    if let Action::SetAppletGrants { .. } = &sent.action {
+        // A map, whose `Debug` is no code: `MAKERS` sends none in it.
+        out = "Action::SetAppletGrants { kept: Default::default() }".into();
     }
     if let Action::ThemeRead { of, theme: Ok(_) } = &sent.action {
         // Its values are its own to make: `MAKERS` sends ours.
@@ -19081,6 +19183,23 @@ fn seed_1510_a_slot_behind_the_inspectors_pane_offers_once_it_closes() {
         Action::InspectorClose.sent_by(Origin::User),
     ])
     .unwrap();
+}
+
+/// Seed 273: a call done, then cleaned: a member's worktree still goes once its agent ends.
+#[test]
+fn seed_273_a_cleaned_calls_worktree_goes_as_its_members_agent_ends() {
+    replay(&[
+            Action::SetRepoDirs { dirs: RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None } }.sent_by(Origin::User),
+            Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![] }] }.sent_by(Origin::User),
+            restore_tasks("[{\"id\":1,\"title\":\"host\",\"state\":\"triaged\",\"priority\":2,\"dismissed\":false,\"project\":null,\"repo\":\"/code/app\",\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"board\":{\"phase\":\"filed\",\"members\":[{\"name\":\"claude\",\"seat\":\"making\",\"spent\":0},{\"name\":\"codex\",\"seat\":\"making\",\"spent\":0}],\"posts\":[],\"no_builds\":false,\"shared\":false,\"began\":0,\"ended\":null,\"answered\":false},\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"colour\":0}]", 0).sent_by(Origin::User),
+            Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+            Action::TalkStart.sent_by(Origin::User),
+            Action::WorktreeAdded { repo: "/code/app".into(), path: "/w/app/steady-badger-codex".into(), asked: "/w/app/steady-badger-codex".into(), fresh: true, repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app".into(), path: "/w/app/steady-badger-claude".into(), branch: Some("steady-badger-claude".into()), locked: false }, Worktree { name: "app".into(), path: "/w/app/steady-badger-codex".into(), branch: Some("steady-badger-codex".into()), locked: false }] }] }.sent_by(Origin::User),
+            Action::TaskDone { id: 1 }.sent_by(Origin::User),
+            Action::TaskSetState { id: 1, state: State::Cleaned }.sent_by(Origin::System),
+            Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::Socket),
+        ])
+        .unwrap();
 }
 
 /// Seed 1159: a run folded away proposes a setting: ⌘J goes to it, folded or not.

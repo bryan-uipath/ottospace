@@ -17,7 +17,7 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 
 ## Who has what
 
-`config.ts` here is a command you ran, or an offered action you pressed. A rule (`layout`, `when`) has `windows.list` alone.
+`config.ts` here is a command you ran, or an offered action you pressed. A rule (`when`) has `windows.list` alone.
 The file's top level has `command` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
 
 | Call | An app | `config.ts` | Built |
@@ -31,11 +31,16 @@ The file's top level has `command` and `shell.cmd` alone: it also runs where no 
 | `fetch` | a host you allowed, to read or to write | any host; `login: "gh"` for `api.github.com` alone, as in apps | no: apps' in #1888, #1889 |
 | `open` | a site you allowed, as you click | any `https:` site | no |
 | `windows.list` | the apps you allowed | any app | `config.ts` |
+| `runners.list`, with their models | not yet: names alone, so no yes would be asked | yes | `config.ts` |
+| `skills.list` | not yet: once allowed, as names and paths are yours | yes | `config.ts` |
 | `windows.read` | the apps you allowed | not yet | no |
 | `tasks.propose` | as you click; never a draft or a widget | yes | no |
 | `ai.ask` | once allowed | yes | no |
 | `editor.open`, `files.read`, `on("ran")` | the app's own files | no: it has your files, and `shell.cmd` | no |
-| `layout`, `when` | no: it shows only in its pane | yes | no |
+| `section`, `open.file` | to be settled with the Skills section, their first use | yes | no |
+| `open.html` | no: it is a page | yes | no |
+| `windows.place` | not yet | yes, as you run a command | no |
+| `when` | no: it shows only in its pane | yes | no |
 
 - A window is `{ id, identifier, app, title, frame, front }` in both: `id` is what `windows.read` takes, `identifier` macOS's own name for it
   (`zm.meeting.window.main`; may be null), `app` the bundle id. Not Taloplex's own windows, nor one in a pane of it.
