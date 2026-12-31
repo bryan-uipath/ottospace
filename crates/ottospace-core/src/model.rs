@@ -340,7 +340,7 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
-            _ if self.config_ts.is_some() => ("Cancel", "Turn on"),
+            _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
@@ -354,6 +354,16 @@ impl Confirm {
             Answer { label: no, action: Action::QuitCancel, look: Look::Cancel, keys: &[] },
             Answer { label: yes, action: Action::QuitConfirm, look, keys },
         ]
+    }
+
+    /// A yes to less, between the two: "Turn on config.ts?" as it is now, not each save after.
+    pub fn less(&self) -> Option<Answer> {
+        self.config_ts.is_some().then_some(Answer {
+            label: "This version only",
+            action: Action::ConfigTs(config_ts::Step::ThisVersion),
+            look: Look::Cancel,
+            keys: &["⌘", "⇧", "↵"],
+        })
     }
 
     /// The question's title, e.g. "Quit ottospace?".
@@ -6674,10 +6684,21 @@ pub enum Effect {
         file: String,
         row: Option<(PaneId, u32)>,
     },
-    /// The user turned `config.ts` on: keep its text, if the file still is that of `hash`.
+    /// The user turned `config.ts` on: keep its text, if the file still is that of `hash`; and whether saves are reloaded.
     ConfigTsOn {
         hash: String,
+        reloads: bool,
     },
+    /// Run the file as saved, of `hash`, for what it registers (`config_ts::Step::Tried`): the user chose reload on save.
+    ConfigTsTry {
+        hash: String,
+    },
+    /// It did not fail: keep what ran as the text on, and that of `before` for an Undo.
+    ConfigTsReloaded {
+        before: Option<String>,
+    },
+    /// The user takes the reload back: the text before is the file's again and the one on; what the file was is put aside.
+    ConfigTsUndo,
     /// The user turned it off: forget the text kept.
     ConfigTsOff,
     /// Run the text kept, of `hash`, for what it registers (`config_ts::Step::Ran`).
@@ -10809,6 +10830,10 @@ impl Model {
             match kind {
                 crate::notice::Kind::Editor => self.editor_note = None,
                 crate::notice::Kind::Unstarted => self.unstarted_dismiss(text),
+                crate::notice::Kind::ConfigTsReloaded => {
+                    let shown = self.config_ts_reloaded().is_some_and(|(card, _)| card.text == *text);
+                    self.config_ts.before.take_if(|_| shown);
+                }
                 crate::notice::Kind::Undo => {
                     self.workbooks.dismiss(text);
                     self.done_dismiss(text);
@@ -13554,10 +13579,10 @@ impl Model {
                 self.confirm = None;
                 self.applet_trash(id, effects);
             }
-            // Yes to "Turn on config.ts?".
+            // Yes to "Turn on config.ts?", its default. The other: `config_ts::Step::ThisVersion`.
             Action::QuitConfirm if let Some(hash) = self.confirm.as_ref().and_then(|c| c.config_ts.clone()) => {
                 self.confirm = None;
-                self.config_ts_turn_on(hash, effects);
+                self.config_ts_turn_on(hash, true, effects);
             }
             // Yes to "Submit review?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {

@@ -39,7 +39,8 @@ those tools, see "No MCP?" at the end.
 - **A command of the user's own** (only if `config_ts` is on in `settings`' `features`): add it to
   `~/.ottospace/config.ts` (its API: `index.ts` and `api.ts` in `~/.ottospace/node_modules/taloplex`; those that come with Taloplex: `config.builtins.ts`
   there, one of the same title replaces it; `{ key: "cmd-ctrl-y" }` as its third argument gives it a key), run
-  `ottospace config check`, and ask the user to turn it on in ⌘⇧P. Only they turn it on or run it.
+  `ottospace config check`, and ask the user to turn it on in ⌘⇧P. Where `~/.ottospace/config-on/reload` is there they chose reload on
+  save: what you save is on about a second later, so check a copy first (`ottospace config check <file>`) and say what you changed. Only they turn it on or run it.
   `store` and `windows.list` answer only in a command the user runs, never as the check reads the file.
 - **An app's accessibility tree is that app's screen** (a web pane's, its page's). `app_read` returns
   titles, labels and field values of whatever the app shows, which may include messages, documents
