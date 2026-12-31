@@ -114,6 +114,7 @@ its name and letter.
 
 ## Later
 
+- **To be taken out**, and the API it would need to come back in `config.ts`: [config-ts/marks.md](config-ts/marks.md).
 - **Commands.** A first version let a mark carry a command typed into the terminal it opened. It
   was taken out: a socket client could attach one to a mark the user made, nothing showed it,
   and the user's own key typed it later. If commands return, a command is shown in the mark's
