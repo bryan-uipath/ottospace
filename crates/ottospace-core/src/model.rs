@@ -9897,13 +9897,16 @@ impl Model {
                     crate::row_menu::MenuOf::Model(_)
                     | crate::row_menu::MenuOf::Effort(_)
                     | crate::row_menu::MenuOf::Permission(_)
-                    | crate::row_menu::MenuOf::Start(..),
+                    | crate::row_menu::MenuOf::Start(..)
+                    | crate::row_menu::MenuOf::TaskRepo(_)
+                    | crate::row_menu::MenuOf::HeadRepo(_),
                 ..
             } => Some(chat::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
                 if self.row_menu.as_ref().is_some_and(|menu| {
                     use crate::row_menu::MenuOf;
-                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Permission(_) | MenuOf::Start(..))
+                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Permission(_))
+                        || menu.row.start_pick().is_some()
                 }) =>
             {
                 Some(chat::USERS_ALONE)

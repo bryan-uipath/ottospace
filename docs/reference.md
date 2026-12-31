@@ -320,7 +320,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
 3. **Selecting shows; starting is a button.** A click or ↵ on a task, or on its space on the
    top row, shows its space and conversation and starts nothing. Not running, the drawer offers Start agent (it
    never ran: its task is sent once; the chips at its foot change its agent, its repository, and this
-   checkout or a new worktree first) or Resume session (it has a session: gone on with, nothing
+   checkout or a new worktree first; its menu, ⋯ or a right click on its row, has Set repository… too) or Resume session (it has a session: gone on with, nothing
    sent again; a session never written starts afresh). ↵ in an ended conversation's composer
    resumes it and sends the message. A session is gone on with in the folder it started in, which may be below the repository; with the Tasks
    section closed that one session is read first. One at work in another terminal, or held
