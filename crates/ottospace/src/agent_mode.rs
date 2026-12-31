@@ -194,7 +194,8 @@ pub(crate) struct Looks {
     acting: HashMap<PaneId, Acting>,
     /// The same of each desktop window in no pane (`window_read`, `window_press`): its process and controls.
     window_refs: HashMap<(u32, TaskId), (i32, Vec<agent_mode::AppTarget>)>,
-    pub(crate) window_acting: HashMap<u32, Arc<AtomicBool>>,
+    /// Each window an act runs on: whether it may still go on, and whether the user could not see it as it began.
+    pub(crate) window_acting: HashMap<u32, (Arc<AtomicBool>, bool)>,
     /// The reads and looks that wait their turn, each with its ticket, in the order asked.
     line: Vec<(PaneId, AppUse, u64)>,
     next_ticket: u64,
@@ -1182,8 +1183,8 @@ impl Workspace {
                 acting.gate.store(false, Ordering::SeqCst);
             }
         }
-        for (id, gate) in &self.looks.window_acting {
-            if self.model.curtain.is_some() || self.model.window_barred(*id).is_some() {
+        for (id, (gate, unseen)) in &self.looks.window_acting {
+            if self.model.window_act_stops(*id, *unseen) {
                 gate.store(false, Ordering::SeqCst);
             }
         }

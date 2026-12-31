@@ -1037,9 +1037,10 @@ part of the window is not in it. The file goes once the app is Off.
 
 `window_press` and `window_set` (the `desktop_act` flag as well) act on control `ref` of your task's last
 `window_read` of that window, as `app_press` and `app_set` in a pane: its app at `act`, the control wholly
-uncovered, the user not in the window, no other task acting there, checked again right before the press. The app is
+uncovered (the Curtain and Taloplex filling the display do not count, but there it is refused if no picture
+from before the act can be kept for the user), the user not in the window, no other task acting there, checked again right before the press. The app is
 not brought forward and no key is sent. Each is a row in your task's conversation, and your ghost cursor
-is drawn over the window. The reply, about half a second after, is `{"ok":true,"id":41,"task":2,"done":"press"}` (`set`).
+is drawn over the window while the user sees it. The reply, about half a second after, is `{"ok":true,"id":41,"task":2,"done":"press"}` (`set`).
 
 `window_place` moves a window to `region` (`left`, `right`, `full`: of `visible`) or `rect`
 (`[x, y, w, h]` from `visible`'s top left, clamped to it), on `display` (default: the one it is

@@ -522,7 +522,7 @@ impl Model {
         Ok(task)
     }
 
-    /// Whether a read looks past Taloplex's main window: the Curtain is up, or it fills its display. Any other
+    /// Whether a read or act looks past Taloplex's main window: the Curtain is up, or it fills its display. Any other
     /// window still covers.
     pub fn looks_behind(&self) -> bool {
         self.curtain.is_some() || self.fill_display
@@ -578,10 +578,6 @@ impl Model {
     /// the user in it.
     pub fn window_barred(&self, id: u32) -> Option<String> {
         let Some(window) = self.desktop.windows.iter().find(|w| w.id == id) else { return Some(NO_WINDOW.into()) };
-        // A read may go behind the Curtain; an act not yet.
-        if self.curtain.is_some() {
-            return Some(NOT_IN_VIEW.into());
-        }
         if let Some(off) = [Feature::DesktopApps, Feature::DesktopAct].into_iter().find(|f| !self.features.on(*f)) {
             return Some(off.off().into());
         }
@@ -597,6 +593,12 @@ impl Model {
         let place = |w: &Window| (w.id, w.pid, w.frame);
         let front = self.desktop.windows.iter().find(|w| w.front);
         front.is_some_and(|front| users(place(front), place(window))).then(|| USER_IN.into())
+    }
+
+    /// Whether an act on window `id` goes no further. `unseen`: it began behind Taloplex (`looks_behind`). Once that
+    /// changes it stops: it has no picture from before, or Taloplex's window covers again.
+    pub fn window_act_stops(&self, id: u32, unseen: bool) -> bool {
+        self.window_barred(id).is_some() || self.looks_behind() != unseen
     }
 
     /// The task that may act at `at` (in the window's points) on desktop window `id` at `now`, else why not:
@@ -1206,10 +1208,13 @@ mod tests {
         assert!(may(&m, 1, &[], 0).is_err_and(|why| why.contains("Slack only lets agents see")));
         m.update(grant(Level::Act));
         assert_eq!(may(&m, 1, &[], 0), Ok(1));
-        // Not under the Curtain, though a read goes there.
+        // Under the Curtain too: what counts is the desktop behind it.
         m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
-        assert_eq!(may(&m, 1, &[], 0), Err(NOT_IN_VIEW.into()));
+        assert_eq!(may(&m, 1, &[], 0), Ok(1));
+        // One begun before it was drawn, so with no picture asked for, stops; as does one begun under it once it lifts.
+        assert!(m.window_act_stops(1, false) && !m.window_act_stops(1, true));
         m.curtain = None;
+        assert!(m.window_act_stops(1, true) && !m.window_act_stops(1, false));
         // Its flag off: an app at Act only sees, and its menu says so.
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopAct, false) });
         assert_eq!(may(&m, 1, &[], 0), Err(Feature::DesktopAct.off().into()));
