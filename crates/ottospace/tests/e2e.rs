@@ -42244,23 +42244,23 @@ fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
         std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777,
         0o600
     );
-    let opened = |n: usize| {
-        otto.wait_for("its errors in a viewer", |o| {
-            let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array()?.clone();
-            let shows = |p: &&Value| p["kind"].to_string().contains("made-up-words/errors.txt");
-            (panes.iter().filter(shows).count() == n).then_some(())
-        })
+    let viewers = |o: &Otto| -> Vec<Value> {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().cloned().unwrap_or_default();
+        panes.into_iter().filter(|p| p["kind"].to_string().contains("made-up-words/errors.txt")).collect()
     };
     // Its pane's ⋯ has it too, the section closed.
     otto.user_click(at(otto.wait_for("the pane's ⋯", |o| o.control_opt(&format!("slot-dots:{pane}"))), 0.5, 0.5));
     otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
-    opened(1);
+    let first = otto.wait_for("its errors in a viewer", |o| viewers(o).pop());
     let [x, y] = row();
     otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
     let dots = otto.wait_for("its ⋯", |o| o.control_opt("applet-menu:0"));
     otto.user_click(at(dots, 0.5, 0.5));
     otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
-    opened(2);
+    otto.wait_for("the menu closed", |o| o.control_opt("row-menu:1").is_none().then_some(()));
+    std::thread::sleep(Duration::from_millis(500));
+    let now: Vec<Value> = viewers(&otto).iter().map(|p| p["id"].clone()).collect();
+    assert_eq!(now, [first["id"].clone()], "the one there is shown again");
 }
 
 /// `"login": "gh"` (`apps` flag): the user's `gh` asks GitHub, by fixed arguments and with the page's words on its

@@ -510,11 +510,12 @@ impl Workspace {
         Some(Action::AppletDiscuss { id: id.into(), dir: text(place.dir)?, page, data })
     }
 
-    /// Show errors on app `id`'s row: its file of them, in a viewer.
-    pub(crate) fn applet_errors(&self, id: &str) -> Option<Action> {
+    /// Show errors in app `id`'s ⋯, its row's or its `pane`'s: its file of them, in a viewer beside that pane. At the
+    /// newest, the first line: a viewer of it there already is shown, as a routine's.
+    pub(crate) fn applet_errors(&self, id: &str, pane: Option<PaneId>) -> Option<Action> {
         let path = self.applet_place(id)?.data.join(FILE).to_str()?.to_string();
-        let (axis, beside, at, owner) = (Axis::Right, None, None, None);
-        Some(Action::OpenFile { path, axis, beside, reuse: false, at, owner, tab: false })
+        let at = Lines::new(1, 1);
+        Some(Action::OpenFile { path, axis: Axis::Right, beside: pane, reuse: false, at, owner: None, tab: false })
     }
 
     /// The apps folders to the core, read as the workspace changes, and while the section is open: on its
