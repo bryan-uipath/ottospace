@@ -820,7 +820,7 @@ pub(super) mod tests {
     }
 
     /// An empty ↵ on an ended agent's held queue, as after a restart: with no room it takes its place
-    /// in line, and starts nothing past the limit; again, it stays there.
+    /// in line, and starts nothing past the limit; again, it stays there. ⌘↵ sends it, never Done.
     #[test]
     fn an_empty_enter_on_a_held_reply_waits_for_room() {
         let (mut m, asks, _) = ended_in_line();
@@ -829,10 +829,21 @@ pub(super) mod tests {
             (chat.lined, chat.held) = (false, true);
         }
         assert!(m.room_line(None).is_empty());
+        let of = Subject::Task(asks);
+        let queue = crate::chat_page::queue(&m, m.chat(&of).unwrap()).unwrap();
+        assert_eq!(queue.when, Some("waiting for you: ↵ waits for room"));
+        assert!(m.talk_sends(), "⌘↵ is not Done");
         let enter = || Action::TalkSend.sent_by(Origin::User);
         assert!(matches!(&m.update(enter())[..], [Effect::Notice { .. }]));
         assert_eq!(m.room_line(None), [asks]);
         assert_eq!((m.update(enter()), m.room_line(None)), (vec![], vec![asks]));
+        // Held again: ⌘↵ goes past the line.
+        if let Some(chat) = m.chat_mut(&of) {
+            (chat.lined, chat.held) = (false, true);
+        }
+        let now = m.update(Action::TalkSendNow.sent_by(Origin::User));
+        assert!(now.iter().any(|e| matches!(e, Effect::ReadSession { .. } | Effect::StartAgent { .. })), "{now:?}");
+        assert!(m.chat(&of).is_some_and(|chat| !chat.held && !chat.lined));
     }
 
     /// Only the user starts one whose folder came back from a machine with settings of its own.

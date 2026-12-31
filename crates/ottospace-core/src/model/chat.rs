@@ -1575,7 +1575,9 @@ impl Model {
         // Room or not: it opening as the user presses must not turn a send into Done.
         let waits = |chat: &Chat| {
             let words = !chat.draft.text().trim().is_empty() && self.limited(&chat.subject);
-            words || (chat.lined && !self.queue_of(&chat.subject).is_empty())
+            // An ended agent's held queue too: its box says ⌘↵ sends now.
+            let held = chat.held && !chat.transcript.live && self.limited(&chat.subject);
+            words || ((chat.lined || held) && !self.queue_of(&chat.subject).is_empty())
         };
         if self.shown_draft_chat().is_some_and(|chat| chat.transcript.cards.is_empty() && !chat.deny && waits(chat)) {
             return true;
@@ -2286,14 +2288,18 @@ impl Model {
                 let Some(chat) = self.shown_draft_chat_mut() else { return };
                 let text = chat.draft.text().to_string();
                 let subject = chat.subject.clone();
-                let blank = text.trim().is_empty();
+                let (blank, waits) = (text.trim().is_empty(), !self.queue_of(&subject).is_empty());
                 if matches!(action, Action::TalkSendNow) {
-                    // ⌘↵: past the line, with those in it.
-                    if !self.limited(&subject) || (blank && !self.chat(&subject).is_some_and(|chat| chat.lined)) {
+                    // ⌘↵: past the line, with those in it or held.
+                    let Some(chat) = self.chat(&subject).filter(|_| self.limited(&subject)) else { return };
+                    if blank && !(waits && (chat.lined || chat.held)) {
                         return;
                     }
                     if blank {
-                        self.unline(&subject);
+                        if let Some(chat) = self.chat_mut(&subject) {
+                            (chat.lined, chat.held) = (false, false);
+                        }
+                        self.end_snooze(&subject);
                         return self.talk_to(subject, true, effects);
                     }
                 } else if !blank && self.reply_waits(&subject) {
@@ -2306,8 +2312,7 @@ impl Model {
                 }
                 // An empty ↵ with messages waiting: its agent goes on, then gets them; with no room, they
                 // wait in line, where they stay.
-                if text.trim().is_empty() && chat.queued.is_none() && !self.queue_of(&subject).is_empty() {
-                    let Some(chat) = self.chat_mut(&subject).filter(|chat| !chat.lined) else { return };
+                if blank && waits && chat.queued.is_none() && !chat.lined {
                     chat.held = false;
                     self.end_snooze(&subject);
                     if self.reply_waits(&subject) {
@@ -2315,8 +2320,7 @@ impl Model {
                     }
                     return self.talk_to(subject, true, effects);
                 }
-                let Some(chat) = self.chat(&subject) else { return };
-                if text.trim().is_empty() || chat.queued.is_some() {
+                if blank || chat.queued.is_some() {
                     return;
                 }
                 // Messages wait already, or a handover: this one behind them; they go in order once it runs.
@@ -3690,7 +3694,7 @@ pub(in crate::model) mod tests {
         if let Some(chat) = m.chat_mut(&one) {
             (chat.held, chat.transcript.watched) = (true, true);
         }
-        assert_eq!(when(&m), Some("after you take over here"));
+        assert_eq!(when(&m), Some("waiting for you: take over here first"));
         assert_eq!(m.update(Action::TalkSend), []);
         assert_eq!(texts(&m, &one), ["yes"]);
         if let Some(chat) = m.chat_mut(&one) {

@@ -97,17 +97,15 @@ pub fn alive(pid: i32) -> bool {
     pid > 0 && (unsafe { kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(1)) // EPERM
 }
 
-/// `CTL_KERN`, `KERN_PROC`, `KERN_PROC_PID` and the size of its `struct kinfo_proc`
-/// (`<sys/sysctl.h>`): the start, a `timeval` (`i64` seconds, `i32` microseconds), is its first field.
-const KERN_PROC_PID: [c_int; 3] = [1, 14, 1];
+/// The size of `struct kinfo_proc` (`<sys/sysctl.h>`): the start, a `timeval` (`i64` seconds, `i32` microseconds), is its first field.
 const KINFO_PROC_SIZE: usize = 648;
 
 /// When process `pid` started, in milliseconds since 1970, another user's too (`login`, root's:
 /// `proc_pidinfo` refuses it, and a session's record with its reused pid was believed). `None`: it is gone.
 pub fn started(pid: i32) -> Option<u64> {
     let mut info = [0u8; KINFO_PROC_SIZE];
-    let [kern, proc, by_pid] = KERN_PROC_PID;
-    let (name, mut size) = ([kern, proc, by_pid, pid], info.len());
+    // `CTL_KERN`, `KERN_PROC`, `KERN_PROC_PID`.
+    let (name, mut size) = ([1, 14, 1, pid], info.len());
     // SAFETY: the name and buffer are as long as the sizes passed; the kernel writes no more.
     let read = unsafe { sysctl(name.as_ptr(), 4, info.as_mut_ptr().cast(), &mut size, std::ptr::null(), 0) };
     let secs = info.get(..8).and_then(|bytes| bytes.try_into().ok()).map(u64::from_ne_bytes)?;

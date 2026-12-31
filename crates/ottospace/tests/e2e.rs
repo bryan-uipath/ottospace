@@ -30174,7 +30174,6 @@ fn an_empty_enter_resumes_a_restored_task_and_sends_its_queue() {
     let argv = std::fs::read_to_string(fake.join("argv")).unwrap();
     assert!(argv.contains("--resume") && argv.contains(id), "{argv}");
     drop(otto);
-    let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
 }
 
