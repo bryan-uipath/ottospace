@@ -327,6 +327,8 @@ pub struct Canvas {
     pub flat: bool,
     /// The station whose card is open.
     pub picked: Option<String>,
+    /// What its agent is always told shows too, under the station's own prompt.
+    pub told: bool,
     /// Made-up work plays in it (`factory_work::Demo`).
     pub demo: bool,
     /// Its text shows instead.
@@ -339,6 +341,12 @@ pub struct Canvas {
 pub enum Step {
     /// A station clicked: its card opens, again: closes. None: the ground, it closes.
     Pick(Option<String>),
+    /// The open card's agent's instructions unfolded, or folded.
+    Told(bool),
+    /// The open card's lines in the file, with the keyboard.
+    Text,
+    /// The open card's agent's file, beside the city.
+    Agent,
     /// 2D, or 3D; all of it in view again.
     Flat(bool),
     Orbit {
@@ -372,7 +380,10 @@ pub enum Step {
 impl Canvas {
     pub fn step(&mut self, step: Step) {
         match step {
-            Step::Pick(station) => self.picked = station.filter(|id| self.picked.as_ref() != Some(id)),
+            Step::Pick(station) => {
+                (self.picked, self.told) = (station.filter(|id| self.picked.as_ref() != Some(id)), false);
+            }
+            Step::Told(on) => self.told = on,
             Step::Flat(flat) => (self.flat, self.view) = (flat, View::default()),
             // From above there is no other side.
             Step::Orbit { .. } if self.flat => {}
@@ -381,8 +392,8 @@ impl Canvas {
             Step::Zoom { factor, about } => self.view = self.view.zoomed(factor, about),
             Step::Reset => self.view = View::default(),
             Step::Demo(on) => self.demo = on,
-            // The log's, not the view's.
-            Step::Write(_) | Step::Urgent { .. } | Step::Reject { .. } => {}
+            // The log's and the panes', not the view's.
+            Step::Text | Step::Agent | Step::Write(_) | Step::Urgent { .. } | Step::Reject { .. } => {}
         }
     }
 }
@@ -395,7 +406,8 @@ mod tests {
 
     fn agent(read: bool) -> Kind {
         Kind::Agent(Agent {
-            name: "a".into(),
+            name: Some("a".into()),
+            model: None,
             read,
             worktree: Worktree::New,
             machine: None,
@@ -407,7 +419,14 @@ mod tests {
     }
 
     fn station(id: &str, kind: Kind, to: &[&str]) -> Station {
-        Station { id: id.into(), kind, to: to.iter().map(|to| (None, to.to_string())).collect(), lines: None }
+        Station {
+            id: id.into(),
+            kind,
+            to: to.iter().map(|to| (None, to.to_string())).collect(),
+            prompt: None,
+            output: Vec::new(),
+            lines: None,
+        }
     }
 
     /// Two sources, one queue, a fix its review sends back, and a gate.

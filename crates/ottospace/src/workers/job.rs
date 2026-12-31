@@ -363,6 +363,11 @@ impl Jobs {
         out
     }
 
+    /// The task whose job on `worker` `job` is.
+    pub(crate) fn task(&self, worker: WorkerId, job: &JobId) -> Option<TaskId> {
+        self.jobs.get(job).filter(|j| j.worker == worker).map(|j| j.task)
+    }
+
     /// `worker`'s `Hello.version`, as it last connected.
     pub(crate) fn version(&self, worker: WorkerId) -> u32 {
         self.versions.get(&worker).copied().unwrap_or(0)
@@ -400,7 +405,10 @@ impl Jobs {
             | M::Took { .. }
             | M::Work { .. }
             | M::Part { .. }
-            | M::Kept { .. } => return Vec::new(),
+            | M::Kept { .. }
+            // `proof`'s.
+            | M::Evidence { .. }
+            | M::EvidencePart { .. } => return Vec::new(),
         };
         let Some(j) = self.jobs.get_mut(&job).filter(|j| j.worker == worker) else { return Vec::new() };
         let say = |j: &Job, event: Event| drop(j.tx.send(event));
@@ -476,7 +484,10 @@ impl Jobs {
             | M::Took { .. }
             | M::Work { .. }
             | M::Part { .. }
-            | M::Kept { .. } => {}
+            | M::Kept { .. }
+            // `proof`'s.
+            | M::Evidence { .. }
+            | M::EvidencePart { .. } => {}
         }
         Vec::new()
     }
@@ -691,7 +702,8 @@ fn event_of(event: msg::Event) -> Option<Event> {
         E::ToolStart { id: i, parent, tool, station: at, label: l, detail: d } => Event::ToolStart {
             id: id(&i)?,
             parent: parent.as_deref().and_then(id),
-            tool: station::tool_label(&tool),
+            // Labelled there already; a call that attached evidence is drawn as its piece here.
+            tool: if tool == ottospace_core::evidence::TOOL { tool } else { station::tool_label(&tool) },
             station: Station::named(&at).unwrap_or(Station::Other),
             label: label(&l),
             detail: detail(&d),

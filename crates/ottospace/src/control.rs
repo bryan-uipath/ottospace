@@ -379,6 +379,21 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// A task's agent (its pass) leaves a note for the listed routine `routine`'s next run: a row in its
+    /// conversation, and the routine's Board tab, let through only by the user. `text`: up to 1000
+    /// characters; `why`: one line, up to 280. Replies at once, `{"ok":true,"status":"asked","note":3}`,
+    /// not the state. Refused: no such routine, a fourth waiting, a full board.
+    RoutineNote {
+        routine: String,
+        text: String,
+        why: String,
+    },
+    /// A routine's run (its pass) handled the note `note` it was given: `did`, one line, up to 280
+    /// characters. The reply is `{"ok":true}`. Refused: a note not queued for its routine.
+    RoutineNoteDone {
+        note: u64,
+        did: String,
+    },
     /// A task's agent (its pass) drafts a message to another task's agent, or to a session, of
     /// any repository: a row in its conversation, sent only by the user's Send; to one
     /// ottospace does not run, only copied by the user. `text`: up to 4000
@@ -1464,6 +1479,8 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::SessionSearch { .. }
         | Request::SessionSend { .. }
         | Request::SessionDrafts
+        | Request::RoutineNote { .. }
+        | Request::RoutineNoteDone { .. }
         | Request::TaskEvidence { .. }
         | Request::TaskMove { .. }
         | Request::SettingsPropose { .. } => Ok(()),

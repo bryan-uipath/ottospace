@@ -3428,8 +3428,12 @@ impl Workspace {
                 | Effect::LanguageAdds { .. } => self.language_effect(effect),
                 Effect::ConfigTsOn { .. }
                 | Effect::ConfigTsOff
+                | Effect::ConfigTsTry { .. }
+                | Effect::ConfigTsReloaded { .. }
+                | Effect::ConfigTsUndo
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
+                | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
                     self.save_list(|| config::save_language_repo(repo));
@@ -5391,6 +5395,14 @@ impl Workspace {
                         let _ = reply.send(session_search(&dir, &dirs, &query, limit, &skip, &apart));
                         SEARCHING.store(false, Relaxed);
                     });
+                    continue;
+                }
+                Request::RoutineNote { routine, text, why } => {
+                    let _ = reply.send(self.serve_routine_note(routine, text, why, pass.as_ref(), window, cx));
+                    continue;
+                }
+                Request::RoutineNoteDone { note, did } => {
+                    let _ = reply.send(self.serve_routine_note_done(note, did, pass.as_ref(), window, cx));
                     continue;
                 }
                 Request::SessionSend { to, text, why } => {

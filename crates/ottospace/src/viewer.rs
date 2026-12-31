@@ -2024,6 +2024,13 @@ impl Workspace {
         }
     }
 
+    /// What viewer `id`'s board scrolls by, its keys' motion on it: the file's own, not on show under it.
+    pub(crate) fn board_scroll(&self, id: PaneId, cx: &gpui::App) -> Option<ScrollHandle> {
+        let view = self.viewers.get(&id)?;
+        self.viewer_motion(id, view, cx);
+        Some(view.handle())
+    }
+
     /// `Effect::DiffFolded`.
     pub(crate) fn diff_folded(&mut self, pane: PaneId, was: &Insets, held: u32, cx: &mut Context<Self>) {
         let (Some(view), Some(core)) = (self.viewers.get_mut(&pane), self.model.viewer(pane)) else { return };

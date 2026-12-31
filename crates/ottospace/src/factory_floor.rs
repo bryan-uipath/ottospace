@@ -726,7 +726,7 @@ impl Workspace {
             }))
             .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(hover.clone().into()))));
         let runner = match &station.kind {
-            Kind::Agent(agent) => self.model.factory_agent(&agent.name).0.runner,
+            Kind::Agent(agent) => self.model.factory_agent(agent).0.runner,
             _ => None,
         };
         // Clear of the roof's sign: over it, or from above at the pad's corner.
@@ -754,42 +754,94 @@ impl Workspace {
             let what = div().w(px(56.)).flex_none().text_color(rgb(theme::MUTED)).child(what);
             div().flex().gap_2().child(what).child(div().flex_1().min_w(px(0.)).child(said))
         };
-        let (mut rows, mut told) = (Vec::new(), None);
+        let mut rows = Vec::new();
+        let mut told = None;
         match &station.kind {
             Kind::Agent(agent) => {
-                let (who, prompt) = self.model.factory_agent(&agent.name);
-                rows.push(row("Agent", agent.name.clone()));
+                let (who, own) = self.model.factory_agent(agent);
+                rows.extend(agent.name.clone().map(|name| row("Agent", name)));
                 rows.extend(who.runner.map(|runner| row("Runs", runner.spec().display.into())));
                 rows.push(row("On", agent.machine.clone().unwrap_or_else(|| "this Mac".into())));
-                rows.extend(who.runner.map(|_| row("Model", who.model.unwrap_or_else(|| "its default".into()))));
-                told = prompt.map(|prompt| {
-                    let prompt = div()
-                        .id(ElementId::Name(format!("factory-told:{id}").into()))
-                        .max_h(px(160.))
-                        .overflow_y_scroll()
-                        .text_color(rgb(theme::MUTED))
-                        .child(prompt.to_string());
-                    div().pt_1().border_t_1().border_color(rgb(theme::BORDER)).child(prompt)
-                });
+                rows.extend(who.runner.map(|_| {
+                    let model = who.model.unwrap_or_else(|| "its default".into());
+                    row("Model", who.effort.map_or(model.clone(), |effort| format!("{model} · {effort}")))
+                }));
+                told = own;
             }
             Kind::Routine { name, .. } => rows.push(row("Routine", name.clone())),
             _ => {}
         }
+        rows.extend((!station.output.is_empty()).then(|| {
+            let (some, more) = station.output.split_at(station.output.len().min(4));
+            let more = if more.is_empty() { String::new() } else { format!(" and {} more", more.len()) };
+            row("Output", format!("{}{more}", some.join(", ")))
+        }));
         rows.extend(
             station.to.iter().map(|(answer, to)| row(answer.map_or("Then", |answer| answer.name()), to.clone())),
         );
+        let prompt = station.prompt.as_ref().map(|said| {
+            let open = self.told_open(id, ("factory-prompt-open", "Open in the factory's file"), Step::Text, cx);
+            told_part(div().child("Prompt"), open)
+                .child(self.told_text(format!("factory-prompt:{id}:{}", station.id), said))
+        });
+        // Folded under the station's own prompt; with none, it is what the station is told.
+        let told = told.map(|said| {
+            let folds = prompt.is_some();
+            let shown = !folds || self.model.factory_canvas(id).told;
+            let mark = format!("factory-told-fold:{id}");
+            let title = div().id(ElementId::Name(mark.clone().into())).flex_1().flex().items_center().gap_1();
+            let title = title.when(folds, |title| {
+                let fold = cx.listener(move |this, _, window, cx| this.floor_step(id, Step::Told(!shown), window, cx));
+                title
+                    .child(self.controls.mark(mark))
+                    .child(ui::fold_cell(shown))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(rgb(theme::TEXT)))
+                    .on_click(fold)
+            });
+            let open = self.told_open(id, ("factory-told-open", "Open the agent's file"), Step::Agent, cx);
+            told_part(title.child("Instructions"), open)
+                .children(shown.then(|| self.told_text(format!("factory-told:{id}:{}", station.id), said)))
+        });
         let wrong = factory.wrong_at(&station.id);
         let wrong = wrong.map(|said| div().text_color(rgb(theme::ERROR)).child(said.to_string()));
         let own = format!("factory-card:{id}");
-        card(own.clone())
-            .child(self.controls.mark(own))
+        let body = div()
+            .id(ElementId::Name(format!("{own}-body").into()))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .overflow_y_scroll()
             .child(div().text_sm().text_color(rgb(theme::TEXT)).child(station.id.clone()))
             .child(div().text_color(rgb(theme::MUTED)).child(does(station)))
             .children(wrong)
             .children(rows)
             .children(matches!(station.kind, Kind::Queue { .. }).then(|| self.queue_rows(id, factory, station, cx)))
-            .children(told)
-            .into_any_element()
+            .children(prompt)
+            .children(told);
+        // No taller than its pane: it scrolls there, its bar in the card's margin, clear of the arrows.
+        let body = self.bars.area(&format!("{own}:{}", station.id), body.pr(px(10.)), theme::RAISED).mr(px(-10.));
+        card(own.clone()).max_h(relative(0.96)).child(self.controls.mark(own)).child(body).into_any_element()
+    }
+
+    /// → at a text's right: its file.
+    fn told_open(
+        &self,
+        id: PaneId,
+        (control, tip): (&str, &'static str),
+        step: Step,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+            this.floor_step(id, step.clone(), window, cx);
+        };
+        self.quiet_icon_word(format!("{control}:{id}"), ("icons/go.svg", tip), ("factory-told", false), click, cx)
+    }
+
+    /// A text of a station's card, scrolled when long. A clone's may hide or reorder text: such marks are written out.
+    fn told_text(&self, area: String, said: &str) -> gpui::Div {
+        let text = div().id(ElementId::Name(format!("{area}-text").into())).max_h(px(160.)).overflow_y_scroll();
+        self.bars.area(&area, text.child(ottospace_core::transcript::clean(said)), theme::RAISED)
     }
 
     /// The packets that wait in queue `station`, the next to go first, and the line a new one is written in.
@@ -828,6 +880,7 @@ impl Workspace {
             .max_h(px(200.))
             .overflow_y_scroll()
             .children(rows);
+        let list = self.bars.area(&format!("factory-queue:{id}:{}", station.id), list, theme::RAISED);
         let typed = matches!(&self.model.mark_input, Some(MarkInput::Packet { pane, .. }) if *pane == id);
         let write = match typed {
             true => {
@@ -1008,6 +1061,7 @@ impl Workspace {
         serde_json::json!({
             "flat": canvas.flat,
             "picked": canvas.picked.is_some(),
+            "told": canvas.told,
             "moved": canvas.view != View::default(),
             "stations": key.map(|key| key.plan.sites.len()),
             "broken": key.map(|key| key.broken.len()),
@@ -1018,6 +1072,12 @@ impl Workspace {
             "running": key.map(|key| key.work.held.iter().filter(|held| held.running.is_some()).count()),
         })
     }
+}
+
+/// A part of a station's card with a text: its title, and → at its right.
+fn told_part(title: impl IntoElement, open: gpui::Stateful<gpui::Div>) -> gpui::Div {
+    let head = div().flex().items_center().justify_between().text_color(rgb(theme::MUTED)).child(title).child(open);
+    div().group("factory-told").pt_1().border_t_1().border_color(rgb(theme::BORDER)).child(head)
 }
 
 /// A card at the city's right.
