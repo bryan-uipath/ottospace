@@ -45596,13 +45596,18 @@ fn a_routines_run_is_given_the_notes_the_user_let_through() {
     otto.user_click(find("board-write:", ""));
     otto.wait_for("its field", |o| (o.drawn()["field"]["of"] == "board").then_some(()));
     let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
-    ["m", "a", "d", "e", "shift-enter", "u", "p"].iter().for_each(|k| drop(key(k)));
+    ["m", "a", "d", "e"].iter().for_each(|k| drop(key(k)));
+    // Handled ones go at once, and a click in its pane leaves the words typed.
+    let cursor = otto.drawn()["field"]["cursor"].clone();
+    otto.user_click(clear);
+    otto.wait_for("the handled one gone", |_| (!kept().contains("made-up: not raised")).then_some(()));
+    assert_eq!((otto.drawn()["field"]["cursor"].clone(), cursor), (json!(4), json!(4)), "the words went");
+    ["shift-enter", "u", "p"].iter().for_each(|k| drop(key(k)));
     assert_eq!(otto.drawn()["field"]["text"], "", "its words are in the state");
     key("enter");
     otto.wait_for("it kept", |_| kept().contains(r"made\nup").then_some(()));
-    // Handled ones go at once; the rest once the user says yes to the question.
-    otto.user_click(find("board-clear:", ":handled"));
-    otto.wait_for("the handled one gone", |_| (!kept().contains("made-up: not raised")).then_some(()));
+    // The rest go once the user says yes to the question.
+    key("escape");
     otto.user_click(find("board-clear:", ":all"));
     otto.wait_for("the question", |o| (o.drawn()["confirm"]["board"] == true).then_some(()));
     assert!(kept().contains(r"made\nup"));
