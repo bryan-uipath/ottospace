@@ -400,7 +400,10 @@ impl Jobs {
             | M::Took { .. }
             | M::Work { .. }
             | M::Part { .. }
-            | M::Kept { .. } => return Vec::new(),
+            | M::Kept { .. }
+            // Not sent: no `TakesEvidence` is said yet.
+            | M::Evidence { .. }
+            | M::EvidencePart { .. } => return Vec::new(),
         };
         let Some(j) = self.jobs.get_mut(&job).filter(|j| j.worker == worker) else { return Vec::new() };
         let say = |j: &Job, event: Event| drop(j.tx.send(event));
@@ -476,7 +479,10 @@ impl Jobs {
             | M::Took { .. }
             | M::Work { .. }
             | M::Part { .. }
-            | M::Kept { .. } => {}
+            | M::Kept { .. }
+            // Not sent: no `TakesEvidence` is said yet.
+            | M::Evidence { .. }
+            | M::EvidencePart { .. } => {}
         }
         Vec::new()
     }

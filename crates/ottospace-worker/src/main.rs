@@ -20,6 +20,7 @@
 //! ottospace-worker start-at-login [on|off]  start `run` at the user's login (a LaunchAgent; Linux: a systemd user unit), or say whether it does
 //! ```
 
+mod attach;
 mod autostart;
 mod client;
 mod clone;
