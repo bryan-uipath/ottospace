@@ -3,8 +3,7 @@
 Status: built. The owner's ask: "bookmark certain panes / tabs (ie, a notes tab, a slack tab) -
 maybe a 'marks' in the left pane".
 
-A mark is a named, saved way back to a pane or a whole tab. Keys, requests and the state are in
-`docs/reference.md` and `crates/ottospace/skill/guide.md`. This note says what a mark is made of,
+A mark is a named, saved way back to a pane or a whole tab. This note says what a mark is made of,
 what was decided, and how it sits beside other features.
 
 ## What a mark records
