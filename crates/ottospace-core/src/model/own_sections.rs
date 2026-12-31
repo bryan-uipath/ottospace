@@ -1,6 +1,6 @@
 //! Sections of the left rail that `config.ts`, or `config.builtins.ts`, registers (`section` in `taloplex.ts`). The file
 //! gives rows; Taloplex draws them, so keys, folding and look are every section's. `rows` runs while its section is open
-//! (`Effect::ConfigTsRows`), never at rest. Titles and rows are the user's words: never in the state. Design:
+//! (`Effect::ConfigTsRows`), and once at the start for Taloplex's own, so a first opening has its rows; never else at rest. Titles and rows are the user's words: never in the state. Design:
 //! `docs/ai/config-ts/section.md`.
 
 use std::collections::BTreeMap;
@@ -128,6 +128,8 @@ struct Asked {
 #[derive(Debug, Default)]
 struct Held {
     lines: Vec<Line>,
+    /// The workspace's folder the lines are of.
+    folder: Option<String>,
     /// Why the last read failed: the lines are those of the one before.
     failed: Option<String>,
 }
@@ -267,13 +269,18 @@ impl Model {
     /// A click or ↵ on the row `key`: its file, in a viewer.
     pub fn own_open(&self, key: &str, axis: Axis) -> Option<Action> {
         let Some(Section::Own(id)) = self.sidebar() else { return None };
-        let path = self.own_held(id)?.lines.iter().find(|line| line.key == key)?.open.clone()?;
+        // Not of the workspace before, whose rows stay up while this one's are read.
+        let held = self.own_held(id).filter(|held| held.folder.as_deref() == self.workspace_folder())?;
+        let path = held.lines.iter().find(|line| line.key == key)?.open.clone()?;
         Some(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false })
     }
 
-    /// What a read of the open section would be of.
+    /// What a read now would be of: the open section, else one of Taloplex's own that was never read.
     fn own_of(&self) -> Option<Of> {
-        let Some(Section::Own(id)) = self.sidebar() else { return None };
+        let id = match self.sidebar() {
+            Some(Section::Own(id)) => id,
+            _ => self.own_sections().iter().find(|own| own.built_in && self.own_held(own.id).is_none())?.id,
+        };
         let hash = match self.own_section(id)?.built_in {
             true => None,
             // A text that has not said yet what it registers is not asked for rows.
@@ -283,13 +290,14 @@ impl Model {
         Some(Of { id, hash, folder: self.workspace_folder().map(String::from) })
     }
 
-    /// Whether the open section is read now: as it is `opened`, as its text or the workspace changes, then
-    /// `READ_EVERY_MS` after the last read ended.
+    /// Whether a section is read now: the open one as it is `opened`, as its text or the workspace changes, then
+    /// `READ_EVERY_MS` after the last read ended; one of Taloplex's own once, before it is opened.
     pub fn own_due(&self, opened: bool, now: u64) -> bool {
         self.own_of().is_some_and(|of| match &self.own.asked {
-            // Opened again while a read runs: anew, and what that one says is dropped.
+            // Opened again while a read runs: anew, and what that one says is dropped. But not the first read, which it waits for.
             Some(asked) if asked.of == of => {
-                opened || asked.ended.is_some_and(|at| now.saturating_sub(at) >= READ_EVERY_MS)
+                (opened && (asked.ended.is_some() || self.own_held(of.id).is_some()))
+                    || asked.ended.is_some_and(|at| now.saturating_sub(at) >= READ_EVERY_MS)
             }
             _ => true,
         })
@@ -316,9 +324,16 @@ impl Model {
                 };
                 let empty = self.list_rows().is_empty();
                 let held = self.own.held.entry(asked.of.id).or_default();
+                let folder = asked.of.folder.clone();
                 match said {
-                    Ok(rows) => *held = Held { lines: flat(rows), failed: None },
-                    Err(why) => held.failed = Some(truncate(&one_line(&why), TEXT)),
+                    Ok(rows) => *held = Held { lines: flat(rows), folder, failed: None },
+                    Err(why) => {
+                        // Rows of another workspace are not this one's old ones.
+                        if held.folder != folder {
+                            *held = Held { folder, ..Held::default() };
+                        }
+                        held.failed = Some(truncate(&one_line(&why), TEXT));
+                    }
                 }
                 self.own.asked = Some(Asked { ended: Some(now), ..asked });
                 // List mode follows its row (`update`); with none before, it starts past a heading.
@@ -416,12 +431,13 @@ mod tests {
         assert!(m.own_due(true, 0));
         let read = |ask| [Effect::ConfigTsRows { hash: Some("a".into()), title: "Mine".into(), ask }];
         assert_eq!(step(&mut m, Step::SectionRead), read(1));
-        assert!(!m.own_due(false, 60_000) && m.own_due(true, 60_000), "it still runs; opened again, anew");
+        assert!(!m.own_due(true, 60_000), "its first read is waited for");
         answer(&mut m, 1, 1_000, Ok(SKILLS));
         assert!(!m.own_due(false, 1_000 + READ_EVERY_MS - 1) && m.own_due(false, 1_000 + READ_EVERY_MS));
         assert!(m.own_due(true, 1_001), "opened again");
         // Another text: at once, and what the one before still says is dropped.
         assert_eq!(step(&mut m, Step::SectionRead), read(2));
+        assert!(!m.own_due(false, 60_000) && m.own_due(true, 60_000), "it still runs; opened again, anew");
         step(&mut m, Step::Read { file: Some("b".into()), on: Some("a".into()), reloads: true, saved: true });
         let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")] });
         step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });
@@ -487,7 +503,7 @@ mod tests {
     #[test]
     fn a_read_of_a_section_closed_or_gone_since_is_dropped_and_asked_again() {
         let mut m = Model::default();
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        on(&mut m, "a", &["Mine"]);
         open(&mut m, 0);
         step(&mut m, Step::SectionRead);
         open(&mut m, 0);
@@ -505,8 +521,40 @@ mod tests {
         features(&mut m, &[]);
         assert_eq!(m.sidebar(), None);
         features(&mut m, &[Feature::ConfigTs]);
+        on(&mut m, "a", &["Mine"]);
         open(&mut m, 0);
         assert!(m.own_due(false, 0), "not stuck on the read that was dropped");
+    }
+
+    #[test]
+    fn taloplexs_own_is_read_once_before_it_opens() {
+        let mut m = Model::default();
+        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        assert!(m.own_due(false, 0));
+        step(&mut m, Step::SectionRead);
+        open(&mut m, 0);
+        assert!(!m.own_due(true, 0), "opened as its first read runs: waited for");
+        open(&mut m, 0);
+        answer(&mut m, 1, 0, Ok(SKILLS));
+        assert!(!m.own_due(false, 60_000), "closed, it is not read again");
+        open(&mut m, 0);
+        assert!(m.own_lines(0).len() == 5 && m.own_due(true, 1), "there at once, then read anew");
+    }
+
+    #[test]
+    fn rows_of_another_workspace_open_nothing_and_go_if_this_ones_cannot_be_read() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Mine"]);
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 1, 0, Ok(SKILLS));
+        let tidy = m.own_lines(0)[2].key.clone();
+        assert!(m.own_open(&tidy, Axis::Right).is_some());
+        m.own.held.get_mut(&0).unwrap().folder = Some("/another".into());
+        assert!(m.own_lines(0).len() == 5 && m.own_open(&tidy, Axis::Right).is_none());
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 2, 0, Err("no"));
+        assert_eq!((m.own_lines(0).len(), m.own_read(0)), (0, (Some("no"), true)));
     }
 
     #[test]

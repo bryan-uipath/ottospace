@@ -11480,14 +11480,14 @@ impl Run {
                     },
                     "{origin:?}'s {action:?} runs {title:?} of config.ts"
                 ),
-                // The rows of the section that is open alone, of the text turned on or Taloplex's own.
+                // The rows of the section that is open, of the text turned on or Taloplex's own; closed, one of
+                // Taloplex's own that was never read.
                 Effect::ConfigTsRows { hash, title, .. } => {
-                    let Some(Section::Own(id)) = m.sidebar() else {
-                        return Err(format!("{action:?} reads no section"));
-                    };
-                    let shown = m
-                        .own_section(id)
-                        .is_some_and(|own| own.section.title == *title && own.built_in == hash.is_none());
+                    let shown = m.own_sections().into_iter().any(|own| {
+                        let open = m.sidebar() == Some(Section::Own(own.id));
+                        let first = own.built_in && !m.own_read(own.id).1;
+                        own.section.title == *title && own.built_in == hash.is_none() && (open || first)
+                    });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
                 }
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {

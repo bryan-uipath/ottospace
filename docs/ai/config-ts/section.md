@@ -54,9 +54,8 @@ On opening, when the workspace changes, when `config.ts` is reloaded, then 10 s 
 - The rows before stay up while it runs, and if it fails, with one line over them that says why. A first opening is empty until it
   answers, the one place it is slower than Rust: 376 ms at the median against 62 (seven starts of a dev build, from the click to rows in the
   state, a Mac at a load of 35 to 75). Opened again, its rows are there at once.
-- To settle in step 3: that first opening, e.g. by one read of Taloplex's own sections once it has started; and on a change of workspace, the rows
-  of the one before stay until the read ends, where Rust drops them at once; if that read fails they stay
-  for good, and open files of the other checkout.
+- So Taloplex's own sections are read once as it starts, before one is opened: one run of bun. The user's are not: their code runs as they open it.
+- On another workspace the rows of the one before stay up until the read ends, but open nothing; if it fails, they go.
 - Late rows (of another workspace, a file since reloaded, or a section closed since) are dropped, and asked for again.
 - An Undo of a reload keeps the open section, with its rows, until the text put back says what it registers.
 - Not chosen: running again only when an answer it asked for changed. It cannot see what `shell.cmd` read.

@@ -2685,7 +2685,7 @@ section("Notes", {
 `key` tells apart two rows of one title from one read to the next, as two repositories' headings. One with `rows` is a heading over them, which folds; one in a heading is a name over its rows, and no deeper. At most 8 sections, 2,000 rows.
 
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
-most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why. It may ask what a command may
+most each. Opened again, it is read anew. Rows of the workspace before stay until then, and open nothing. The rows before stay up meanwhile, and if it fails, under a line that says why. It may ask what a command may
 (`skills.list()`, `workspace.current()`: the workspace's `{ name, folder }`, or null), but not open a file: `await open.file(path)` is a
 command's, and opens nothing while a box, the palette or the key reference is up. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
 
