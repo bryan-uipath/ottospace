@@ -2724,7 +2724,7 @@ cityLayer("Sentry", {
 
 It is a row of the city's layers menu, under `config.ts`, off until you pick it; your pick is for that checkout, and lasts until you quit. A client cannot pick one.
 `pins` gets the city's checkout, `{ name, folder }`, and gives at most 500 pins. Each has a `path`, from the checkout's top or whole, and if you like a `line`, a `title`, a `hover`,
-a `value` (the largest is the largest dot, and the five largest are named), a `tone` (`dim` or `error`) and an `https` `url`. A click opens the `url` in a web pane
+a `value` (the largest is the largest dot, and the five largest are named), a `tone` (`dim` or `error`) and an `https` `url` (with a space in it, `%20` too, the read fails). A click opens the `url` in a web pane
 (⌘: in your browser), else the file at its line. Pins close together are one dot, their values added; a click on it lists them.
 
 The layer's line, over the layers button, says how many pins it has; its tooltip, how many are of files not in this city, and when they were read. Pointed at, it has Refresh and ×.

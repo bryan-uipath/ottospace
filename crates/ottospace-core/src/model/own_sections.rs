@@ -20,7 +20,7 @@ const MOST: usize = 8;
 pub const MOST_ROWS: usize = 2000;
 pub(super) const TITLE: usize = 80;
 pub(super) const TEXT: usize = 300;
-pub(super) const HOVER: usize = 1000;
+const HOVER: usize = 1000;
 
 /// A section as registered.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -171,10 +171,10 @@ pub(super) fn number(titles: &mut Vec<String>, new: Vec<String>) {
     }
 }
 
-/// `text` cut to `most` lines and `size`, each cleaned.
-pub(super) fn lines_of(text: &str, most: usize, size: usize) -> String {
-    let all: Vec<String> = text.lines().take(most).map(one_line).collect();
-    truncate(&all.join("\n"), size)
+/// A hover's `text` cut to 12 lines and `HOVER`, each cleaned.
+pub(super) fn lines_of(text: &str) -> String {
+    let all: Vec<String> = text.lines().take(12).map(one_line).collect();
+    truncate(&all.join("\n"), HOVER)
 }
 
 /// `rows` flat: headings fold, those in one are names, and a third level is left out (`taloplex.ts` refuses it).
@@ -203,7 +203,7 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
                 under: over.first().map(|key| key.to_string()),
                 title,
                 detail: row.detail.map(|text| truncate(&one_line(&text), TITLE)),
-                hover: row.hover.map(|text| lines_of(&text, 12, HOVER)),
+                hover: row.hover.map(|text| lines_of(&text)),
                 icon: row.icon,
                 tone: row.tone,
                 open: row.open.filter(|path| crate::viewer::sound(path)),

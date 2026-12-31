@@ -3,6 +3,7 @@
 //! its own. A pin's words are the user's or another's: drawn, never in the state.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
@@ -15,7 +16,7 @@ use ottospace_core::model::own_layers::{On, Pin};
 use ottospace_core::model::own_sections::Tone;
 use ottospace_core::{Action, ax, calendar, city_labels, lod, theme};
 
-use super::{Made, Place, box_at, paint_beam, place_id, roof, shown_for};
+use super::{Made, Place, box_at, file_at, paint_beam, place_id, roof, shown_for};
 use crate::look::rgb;
 use crate::{Tooltip, Workspace, rect};
 
@@ -31,7 +32,6 @@ const LISTED: usize = 5;
 const WIDE: usize = 72;
 
 /// A layer on in a city: its number, the read its pins are of, and them.
-#[derive(Clone)]
 struct Layer {
     id: u16,
     read: u64,
@@ -65,12 +65,7 @@ impl Pins {
         let mut kept = self.places.borrow_mut();
         let now = Arc::downgrade(plan);
         if !kept.0.ptr_eq(&now) {
-            let file = |path: &str| {
-                // One that shares a folder's name has `/` after its id (`atlas::repo`).
-                let ids = [path, &format!("{path}/")].map(|id| plan.index(id));
-                ids.into_iter().flatten().find(|at| !plan.places[*at].group)
-            };
-            let of = |layer: &Layer| layer.pins.iter().map(|pin| file(&pin.path)).collect();
+            let of = |layer: &Layer| layer.pins.iter().map(|pin| file_at(plan, &pin.path)).collect();
             *kept = (now, Rc::new(self.layers.iter().map(of).collect()));
         }
         kept.1.clone()
@@ -112,10 +107,10 @@ impl PinDot {
     }
 }
 
-/// The dot under `at`: the nearest within its reach, the last drawn on a tie.
+/// The dot under `at`: the nearest within its reach, 10 points at the least, the last drawn on a tie (`dot_under`).
 pub(super) fn under(dots: &[PinDot], at: Point<Pixels>) -> Option<usize> {
     let far = |dot: &PinDot| (at - dot.at).magnitude() as f32;
-    let near = dots.iter().enumerate().filter(|(_, dot)| far(dot) <= dot.r + 4.);
+    let near = dots.iter().enumerate().filter(|(_, dot)| far(dot) <= (dot.r + 6.).max(10.));
     near.min_by(|(i, a), (j, b)| far(a).total_cmp(&far(b)).then(j.cmp(i))).map(|(i, _)| i)
 }
 
@@ -146,8 +141,8 @@ pub(super) fn paint(
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let places = pins.places(&made.plan);
     let mut dots: Vec<PinDot> = Vec::new();
-    // Each dot's share of its layer's largest, by its place in `dots`.
-    let mut shares: Vec<f64> = Vec::new();
+    // How many of the layers before have a pin on a file: the next one's stands beside theirs.
+    let mut before: HashMap<usize, u8> = HashMap::new();
     for (n, layer) in pins.layers.iter().enumerate() {
         let on_roof = |pin: &Pin, at: Option<usize>| -> Option<[f32; 2]> {
             let i = box_at(made, at?)?;
@@ -164,7 +159,9 @@ pub(super) fn paint(
         let mut shown: Vec<(usize, [f32; 2])> = (layer.pins.iter().zip(&places[n]).enumerate())
             .filter_map(|(k, (pin, at))| Some((k, on_roof(pin, *at).filter(inside)?)))
             .collect();
-        let value = |k: usize| layer.pins[k].value.unwrap_or(1.);
+        // As shares of the largest: a sum of any stays finite.
+        let largest = layer.pins.iter().map(|pin| pin.value.unwrap_or(1.)).fold(0., f64::max).max(f64::MIN_POSITIVE);
+        let value = |k: usize| layer.pins[k].value.unwrap_or(1.) / largest;
         shown.sort_by(|a, b| value(b.0).total_cmp(&value(a.0)));
         let points: Vec<[f32; 2]> = shown.iter().map(|(_, at)| *at).collect();
         let groups = lod::merge(&points, APART);
@@ -172,8 +169,10 @@ pub(super) fn paint(
         let most = groups.iter().map(|group| sum(group)).fold(0., f64::max);
         for group in groups {
             let share = if most > 0. { sum(&group) / most } else { 0. };
-            // One layer beside the other where both have a pin.
-            let at = bounds.origin + point(px(points[group[0]][0] + n as f32 * APART), px(points[group[0]][1]));
+            let place = places[n][shown[group[0]].0];
+            let beside = place.and_then(|place| before.get(&place)).copied().unwrap_or_default();
+            let x = (points[group[0]][0] + f32::from(beside) * APART).min(w);
+            let at = bounds.origin + point(px(x), px(points[group[0]][1]));
             let all: Vec<usize> = group.iter().map(|i| shown[*i].0).collect();
             let tones = || all.iter().map(|k| layer.pins[*k].tone);
             let tone = match () {
@@ -182,7 +181,6 @@ pub(super) fn paint(
                 _ => None,
             };
             let r = SMALL + (LARGE - SMALL) * (share as f32).sqrt();
-            shares.push(share);
             dots.push(PinDot {
                 layer: layer.id,
                 read: layer.read,
@@ -194,6 +192,8 @@ pub(super) fn paint(
                 hovered: false,
             });
         }
+        let own: HashSet<usize> = places[n].iter().flatten().copied().collect();
+        own.into_iter().for_each(|place| *before.entry(place).or_default() += 1);
     }
     let over = pointer.and_then(|at| under(&dots, at));
     for (n, dot) in dots.iter_mut().enumerate() {
@@ -209,10 +209,10 @@ pub(super) fn paint(
     let mut wanted: Vec<usize> = Vec::new();
     for layer in &pins.layers {
         let mut own: Vec<usize> = (0..dots.len()).filter(|i| dots[*i].layer == layer.id).collect();
-        own.sort_by(|a, b| shares[*b].total_cmp(&shares[*a]));
+        own.sort_by(|a, b| dots[*b].r.total_cmp(&dots[*a].r));
         wanted.extend(own.into_iter().take(NAMED));
     }
-    wanted.sort_by(|a, b| shares[*b].total_cmp(&shares[*a]));
+    wanted.sort_by(|a, b| dots[*b].r.total_cmp(&dots[*a].r));
     let lines: Vec<gpui::ShapedLine> = (wanted.iter())
         .map(|i| {
             let dot = &dots[*i];
@@ -252,8 +252,8 @@ fn backing(at: Bounds<Pixels>, seen: f32) -> gpui::PaintQuad {
     gpui::fill(at, Hsla::from(rgb(theme::BACKGROUND)).opacity(seen)).corner_radii(px(theme::RADIUS_MD))
 }
 
-/// What the pointed dot is of, beside it: a pin's name, its hover, its file and the host a click opens; of several,
-/// their names.
+/// What the pointed dot is of, beside it: a pin's name, its file and the host a click opens, then, apart, its hover: a
+/// layer's own words are not Taloplex's. Of several, their names.
 pub(super) fn name(
     pins: &Pins,
     dot: &PinDot,
@@ -265,17 +265,19 @@ pub(super) fn name(
     let Some(layer) = pins.layers.iter().find(|layer| layer.id == dot.layer) else { return };
     let all: Vec<&Pin> = dot.pins.iter().filter_map(|k| layer.pins.get(*k)).collect();
     let mut words: Vec<(String, theme::Token)> = Vec::new();
+    // The first line of its hover.
+    let mut apart = usize::MAX;
     match all[..] {
         [] => return,
         [pin] => {
             words.push((pin.name().into(), theme::TEXT));
-            words.extend(pin.hover.iter().flat_map(|hover| hover.lines()).map(|line| (line.into(), theme::MUTED)));
-            let line = pin.line.map(|line| format!(":{line}")).unwrap_or_default();
-            words.push((format!("{}{line}", pin.path), theme::MUTED));
+            words.push((pin.place(), theme::MUTED));
             words.extend(pin.host().map(|host| (format!("Opens {host}"), theme::MUTED)));
+            apart = words.len();
+            words.extend(pin.hover.iter().flat_map(|hover| hover.lines()).map(|line| (line.into(), theme::TEXT)));
         }
         _ => {
-            words.extend(all.iter().take(LISTED).map(|pin| (pin.name().into(), theme::TEXT)));
+            words.extend(all.iter().take(LISTED).map(|pin| (pin.told(all.iter().copied()), theme::TEXT)));
             let more = all.len().saturating_sub(LISTED);
             words.extend((more > 0).then(|| (format!("and {more} more"), theme::MUTED)));
         }
@@ -284,7 +286,8 @@ pub(super) fn name(
         .map(|(text, colour)| shape(&ax::truncate(text, WIDE), rgb(*colour).into(), theme::TEXT_XS, window))
         .collect();
     let wide = lines.iter().map(|line| line.width).fold(px(0.), Pixels::max);
-    let size = gpui::size(wide + px(12.), px(16. * lines.len() as f32 + 6.));
+    let gone = |n: usize| if n >= apart { 9. } else { 0. };
+    let size = gpui::size(wide + px(12.), px(16. * lines.len() as f32 + 6. + gone(lines.len() - 1)));
     let gap = px(dot.r + 6.);
     let right = dot.at.x + gap;
     let x = if right + size.width <= bounds.right() { right } else { dot.at.x - gap - size.width };
@@ -294,8 +297,12 @@ pub(super) fn name(
         room(bounds.top(), bounds.bottom() - size.height, dot.at.y - px(11.)),
     );
     window.paint_quad(backing(Bounds { origin, size }, 0.92));
+    if apart < lines.len() {
+        let rule = Bounds::new(origin + point(px(6.), px(7. + 16. * apart as f32)), gpui::size(wide, px(1.)));
+        window.paint_quad(gpui::fill(rule, rgb(theme::BORDER)));
+    }
     for (n, line) in lines.iter().enumerate() {
-        let _ = line.paint(origin + point(px(6.), px(3. + 16. * n as f32)), px(16.), window, cx);
+        let _ = line.paint(origin + point(px(6.), px(3. + 16. * n as f32 + gone(n))), px(16.), window, cx);
     }
 }
 
@@ -327,9 +334,10 @@ impl Workspace {
             let id = own.id;
             let (count, missing) = (on.pins.len(), pins.missing(id, plan));
             let (said, colour) = match (&on.failed, on.read_at) {
+                (_, Some(_)) if on.reading => (format!("{count} …"), theme::MUTED),
+                (_, None) if on.reading => ("…".into(), theme::MUTED),
                 (Some(_), _) => ("failed".into(), theme::ERROR),
-                (None, None) => ("…".into(), theme::MUTED),
-                (None, Some(_)) => (count.to_string(), theme::MUTED),
+                (None, _) => (count.to_string(), theme::MUTED),
             };
             let mut tip: Vec<String> = on.failed.iter().map(|why| format!("Can't read: {why}")).collect();
             if let Some(read) = on.read_at {
@@ -403,11 +411,12 @@ impl Workspace {
         }
     }
 
-    /// What a press on the city's dot under `at` does, if one is.
+    /// What a press on the city's dot under `at` does, if one is, under no agent's icon.
     pub(super) fn city_pin_click(&self, city: At, at: Point<Pixels>, browser: bool) -> Option<Action> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&self.floor_of(city))?;
-        let dot = &place.own_pins[under(&place.own_pins, at)?];
+        let free = !place.icons.iter().any(|icon| icon.hit(at));
+        let dot = &place.own_pins[under(&place.own_pins, at).filter(|_| free)?];
         let dir = self.city_for(city)?.dir;
         self.model.city_pins_click(city, dir, dot.layer, dot.read, &dot.pins, browser)
     }

@@ -142,7 +142,7 @@ pub enum Item {
     CityLayer(crate::city_layers::Pick),
     /// There, a layer of `config.ts`, by its number (`own_layers`).
     OwnLayer(u16),
-    /// One of the pins drawn as one, by its place in `MenuOf::CityPins`.
+    /// One of `MenuOf::CityPins`, by its place in the read.
     CityPin(u16),
     /// A notice said before, by its number (`notice::Log`): ↵ copies its words.
     Notice(u32),
@@ -520,6 +520,8 @@ pub enum MenuOf {
         layer: u16,
         read: u64,
         pins: Vec<usize>,
+        /// ⌘ was held: a page opens in the browser.
+        browser: bool,
     },
     /// The status bar's bell: the notices said before (`notice::Log`).
     Notices,
@@ -766,7 +768,7 @@ impl Model {
                 let own = self.own_layers().into_iter().map(|own| Item::OwnLayer(own.id));
                 return self.city_layers.picks().map(Item::CityLayer).chain(own).collect();
             }
-            MenuOf::CityPins { pins, .. } => return (0..pins.len() as u16).map(Item::CityPin).collect(),
+            MenuOf::CityPins { pins, .. } => return pins.iter().map(|pin| Item::CityPin(*pin as u16)).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
             MenuOf::DesktopApp(_) => return Level::ALL.map(Item::Grant).to_vec(),
@@ -983,8 +985,10 @@ impl Model {
             Item::CityPin(at) => {
                 let MenuOf::CityPins { at: city, layer, pins, .. } = &menu.row else { return String::new() };
                 let on = self.empty_folder(*city).and_then(|dir| self.city_layer_on(dir, *layer));
-                let pin = pins.get(usize::from(at)).and_then(|pin| on?.pins.get(*pin));
-                pin.map(|pin| crate::ax::truncate(pin.name(), MENU_TITLE)).unwrap_or_default()
+                let Some(on) = on else { return String::new() };
+                let pin = on.pins.get(usize::from(at));
+                let all = || pins.iter().filter_map(|pin| on.pins.get(*pin));
+                pin.map(|pin| crate::ax::truncate(&pin.told(all()), MENU_TITLE)).unwrap_or_default()
             }
             Item::Notice(n) => self.notice_log.get(n).map(|past| past.line(&self.zone)).unwrap_or_default(),
             // Its name and level: `Slack · See`.
@@ -1365,9 +1369,10 @@ impl Model {
                 let folder = self.empty_folder(*at)?.to_string();
                 return Some(Action::ConfigTs(Step::Layer { folder, layer: *layer }));
             }
-            (MenuOf::CityPins { at: city, layer, read, pins }, Item::CityPin(at)) => {
-                let (folder, pin) = (self.empty_folder(*city)?.to_string(), *pins.get(usize::from(*at))?);
-                let open = Step::PinOpen { folder, layer: *layer, read: *read, pin, browser: false };
+            (MenuOf::CityPins { at, layer, read, browser, .. }, Item::CityPin(pin)) => {
+                let (folder, pin) = (self.empty_folder(*at)?.to_string(), usize::from(*pin));
+                let beside = crate::model::own_layers::pane_of(*at);
+                let open = Step::PinOpen { folder, layer: *layer, read: *read, pin, browser: *browser, beside };
                 return Some(Action::ConfigTs(open));
             }
             // The app's levels, in the same place, the keys on them if they were here.

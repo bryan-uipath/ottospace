@@ -140,7 +140,7 @@ export type Pin = Spot & {
   tone?: "dim" | "error";
   /** How large it is beside the layer's others, from 0; the largest are named. Pins drawn as one add up. */
   value?: number;
-  /** The `https` page a click opens; the file if left out. */
+  /** The `https` page a click opens, with no space in it, `%20` too; the file if left out. */
   url?: string;
 };
 

@@ -2425,12 +2425,10 @@ impl Workspace {
             };
             pulls
         };
-        let layered = self.city_pins(city.dir);
-        let lines = if behind || at == At::Rail && !self.city_ranges_fit(at) {
-            None
-        } else {
-            self.city_pin_lines(at, city.dir, &layered, &plan, cx)
-        };
+        // Not over the side rail's files, where the city is a map.
+        let shows = at != At::Rail || self.city_ranges_fit(at);
+        let layered = if shows { self.city_pins(city.dir) } else { Default::default() };
+        let lines = if behind || !shows { None } else { self.city_pin_lines(at, city.dir, &layered, &plan, cx) };
         let cursor = city.cursor.map(String::from);
         let dots = self.on(ottospace_core::features::Feature::ChangeDots);
         let reviewed = if dots { self.model.city_reviewed(city.dir, city.changes) } else { Reviewed::new() };
@@ -3567,9 +3565,7 @@ impl Workspace {
                 return;
             }
             // A dot of a layer of `config.ts`: its page or file; of several, a menu of them.
-            let over = |p: &Place| p.icons.iter().any(|icon| icon.hit(at));
-            let free = !self.city_drawn.borrow().places.get(&floor).is_some_and(over);
-            if let Some(act) = self.city_pin_click(city, at, e.modifiers.platform).filter(|_| free) {
+            if let Some(act) = self.city_pin_click(city, at, e.modifiers.platform) {
                 cx.stop_propagation();
                 match act {
                     Action::RowMenu { row, .. } => self.open_row_menu_at(row, at, window, cx),
@@ -4490,6 +4486,11 @@ fn paint(
     // Painted after every beam (the cursor's too): no beam crosses a name.
     let mut pin_labels: Vec<(gpui::ShapedLine, [f32; 4])> = Vec::new();
     // Also while the camera moves, as the dots: a name never blinks out mid-zoom.
+    // The picture's names (plinths, folders' billboards), which these keep clear of.
+    let signs = || {
+        (made.signs.iter().filter(|s| !city_walls::hidden(&made.scene, s)))
+            .map(|s| [s.rect[0] * w, s.rect[1] * h, s.rect[2] * w, s.rect[3] * h])
+    };
     if pinned && !behind {
         // The review list's selected file first, its own name even among others; then the largest.
         let selected = cursor.and_then(|id| cursor_member(made, id));
@@ -4521,13 +4522,10 @@ fn paint(
             let o = [at[0] - f32::from(bounds.origin.x), at[1] - f32::from(bounds.origin.y)];
             [o[0] - r, o[1] - r, 2. * r, 2. * r]
         });
-        // The picture's names too (plinths, folders' billboards).
-        let signs = (made.signs.iter().filter(|s| !city_walls::hidden(&made.scene, s)))
-            .map(|s| [s.rect[0] * w, s.rect[1] * h, s.rect[2] * w, s.rect[3] * h]);
         let taken: Vec<[f32; 4]> = (avoid.iter().copied())
             .chain(names.iter().map(|(.., b)| local(*b)))
             .chain(dot_rects)
-            .chain(signs)
+            .chain(signs())
             .collect();
         let placed: Vec<_> = (wanted.iter().zip(&lines).zip(city_labels::pins(&anchors, [w, h], &taken)))
             .filter_map(|((d, line), r)| Some((d, line, r?)))
@@ -4628,13 +4626,16 @@ fn paint(
         arcs::paint(&mut arcs.borrow_mut(), made, small, bounds, clear, window, cx, &shape);
     }
     let pins = pin_labels.len();
-    // What the layers' names keep clear of: every name drawn.
-    let mut named: Vec<[f32; 4]> = avoid.iter().copied().chain(names.iter().map(|(.., b)| local(*b))).collect();
-    named.extend(pin_labels.iter().map(|(_, r)| *r));
-    named.extend(
-        (made.signs.iter().filter(|s| !city_walls::hidden(&made.scene, s)))
-            .map(|s| [s.rect[0] * w, s.rect[1] * h, s.rect[2] * w, s.rect[3] * h]),
-    );
+    let layered = !own.is_empty() && !behind && made.key.rise >= 1000;
+    // What the layers' names keep clear of: every name drawn. With none on, no sign is looked at.
+    let named: Vec<[f32; 4]> = match layered {
+        true => (avoid.iter().copied())
+            .chain(names.iter().map(|(.., b)| local(*b)))
+            .chain(pin_labels.iter().map(|(_, r)| *r))
+            .chain(signs())
+            .collect(),
+        false => Vec::new(),
+    };
     for (line, r) in pin_labels {
         let label = Bounds { origin: bounds.origin + point(px(r[0]), px(r[1])), size: gpui::size(px(r[2]), px(r[3])) };
         window.paint_quad(
@@ -4686,7 +4687,7 @@ fn paint(
     // The pull requests, under the agents: none behind panes, nor over a city still rising.
     let open = pointer.filter(|at| !was.iter().any(|icon| icon.hit(*at)));
     // Under those, the pins of `config.ts`'s layers.
-    let own_pins = match !behind && made.key.rise >= 1000 {
+    let own_pins = match layered {
         true => pins::paint(drawn.places.get(&floor), made, own, open, &named, bounds, window, cx, &shape),
         false => Vec::new(),
     };
@@ -4808,8 +4809,13 @@ fn box_at(made: &Made, at: usize) -> Option<usize> {
 /// The box of the file `file`, never of a folder that stands where it was: one that shares a folder's name has
 /// `/` after its id (`atlas::repo`).
 fn building_of(made: &Made, file: &str) -> Option<usize> {
-    let is_file = |i: &usize| made.scene.blocks[*i].place.is_some_and(|at| !made.plan.places[at].group);
-    [file, &format!("{file}/")].into_iter().find_map(|id| box_of(made, id).filter(is_file))
+    box_at(made, file_at(&made.plan, file)?)
+}
+
+/// `building_of`, its place in the plan.
+fn file_at(plan: &Atlas, file: &str) -> Option<usize> {
+    let ids = [file, &format!("{file}/")].map(|id| plan.index(id));
+    ids.into_iter().flatten().find(|at| !plan.places[*at].group)
 }
 
 /// The agents' reads and searches (`Glimpse`), each played once, on the picture as it is (no

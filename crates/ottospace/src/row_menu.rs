@@ -40,6 +40,7 @@ pub(crate) fn on_rail(row: &MenuOf) -> bool {
     matches!(
         row,
         MenuOf::CityLayers(At::Rail)
+            | MenuOf::CityPins { at: At::Rail, .. }
             | MenuOf::ReviewBase(At::Rail)
             | MenuOf::ReviewStack(At::Rail, ..)
             | MenuOf::ReviewOthers(At::Rail)
@@ -512,9 +513,13 @@ impl Workspace {
     }
 
     /// The side rail's city's layers, over its own page above their button, `off` from its right; a press
-    /// beside them closes them.
-    pub(crate) fn rail_layers_view(&self, off: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (menu, _) = self.model.row_menu().filter(|(menu, _)| menu.row == MenuOf::CityLayers(At::Rail))?;
+    /// beside them closes them. Or a dot's pins, where it was clicked. `tall`: the page's height.
+    pub(crate) fn rail_layers_view(&self, off: f32, tall: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (menu, items) = self.model.row_menu()?;
+        let pins = matches!(menu.row, MenuOf::CityPins { at: At::Rail, .. });
+        if !pins && menu.row != MenuOf::CityLayers(At::Rail) {
+            return None;
+        }
         let layers = self.model.city_layers;
         let dir = self.model.empty_folder(At::Rail).unwrap_or_default();
         let on = self.model.city_layers_on(dir);
@@ -523,32 +528,47 @@ impl Workspace {
         let ours = layers.picks().map(|pick| {
             // How the rest looks: its four under one heading.
             let head = (pick == Pick::Rest(Rest::Solid)).then_some(REST);
-            (head, layers.has(pick), pick.name().to_string())
+            (head, Some(layers.has(pick)), pick.name().to_string())
         });
         let theirs = own.iter().map(|own| {
             let head = (first == Some(own.id)).then_some("config.ts");
-            (head, on.iter().any(|(of, _)| of.id == own.id), own.layer.title.clone())
+            (head, Some(on.iter().any(|(of, _)| of.id == own.id)), own.layer.title.clone())
         });
-        let rows = ours.chain(theirs).enumerate().map(|(index, (head, has, name))| {
+        let all: Vec<_> = match pins {
+            true => items.iter().map(|item| (None, None, self.model.menu_label(*item))).collect(),
+            false => ours.chain(theirs).collect(),
+        };
+        let rows = all.into_iter().enumerate().map(|(index, (head, has, name))| {
             let heading = head.map(|head| {
                 let line = div().mt_1().pt_1().border_t_1().border_color(rgb(theme::BORDER));
                 line.px_2().text_xs().text_color(rgb(theme::MUTED)).child(head)
             });
             // A check's room on every row: the names line up.
-            let check = div().flex_none().w(px(18.)).children(has.then_some("✓"));
+            let check = has.map(|has| div().flex_none().w(px(18.)).children(has.then_some("✓")));
             let row = div().id(("rail-layer", index)).relative().h(px(ITEM)).px_2().flex().items_center().rounded_sm();
             let row = row
                 .cursor_pointer()
                 .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .child(check)
+                .children(check)
                 .child(crate::cut_text(name))
                 .child(self.controls.mark(item_control(index)))
                 .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)));
             div().children(heading).child(row)
         });
-        let list = dialog::floating(WIDTH).absolute().right(px(off)).bottom(px(42.)).p_1().text_sm().occlude();
-        let list = list.children(rows);
+        self.menu_follow("rail-layers", menu.selected);
+        let most = px((tall - if pins { 18. } else { 60. }).max(ITEM));
+        let rows = div().id("rail-layer-rows").flex().flex_col().max_h(most).overflow_y_scroll().children(rows);
+        let rows = self.bars.rounded("rail-layers", rows, crate::scrollbar::Fade::to(theme::RAISED));
+        let list = dialog::floating(if pins { 260. } else { WIDTH }).p_1().text_sm().occlude().child(rows);
+        let list = match self.row_menu_at.filter(|_| pins) {
+            // Deferred: not cut at the page's edge.
+            Some(at) => {
+                let list = gpui::anchored().position(at).snap_to_window_with_margin(px(4.)).child(list);
+                gpui::deferred(list).with_priority(1).into_any_element()
+            }
+            None => list.absolute().right(px(off)).bottom(px(42.)).into_any_element(),
+        };
         let close = cx.listener(|this: &mut Self, _: &MouseDownEvent, window, cx| {
             this.row_menu_act(Action::RowMenuClose, window, cx);
         });

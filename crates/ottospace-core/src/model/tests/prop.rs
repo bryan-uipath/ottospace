@@ -504,7 +504,7 @@ impl Gen<'_> {
             7 if self.rng.one_in(3) => {
                 let places = self.m.empty_places();
                 let at = self.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
-                MenuOf::CityPins { at, layer: 0, read: self.rng.below(6) as u64, pins: vec![0, 1] }
+                MenuOf::CityPins { at, layer: 0, read: self.rng.below(6) as u64, pins: vec![0, 1], browser: false }
             }
             7 if self.rng.coin() => MenuOf::DesktopApps,
             7 if self.rng.coin() => MenuOf::Notices,
@@ -4004,7 +4004,8 @@ const MAKERS: &[Make] = &[
             }
             21 => {
                 let (read, pin) = (g.rng.below(6) as u64, g.rng.below(3));
-                Step::PinOpen { folder, layer, read, pin, browser: g.rng.coin() }
+                let beside = g.rng.coin().then(|| g.pane());
+                Step::PinOpen { folder, layer, read, pin, browser: g.rng.coin(), beside }
             }
             13 | 14 => Step::SectionRead,
             15 => {

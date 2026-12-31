@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::own_layers::{self, OwnLayer, Pin};
 use super::own_sections::{self, OwnSection, Row};
 use super::{Action, Confirm, Effect, Model, Origin};
+use crate::PaneId;
 use crate::applets::{Call, Refused, stored};
 use crate::ax::truncate;
 use crate::notice::{Kind, Notice};
@@ -84,8 +85,9 @@ pub enum Step {
     LayerRefresh { folder: String, layer: u16 },
     /// What the read `ask` of a layer said, `now` (ms).
     LayerPins { ask: u64, now: u64, said: Result<Vec<Pin>, String> },
-    /// The user's click on the pin at `pin` of the read `read`: its page (`browser`: there), else its file.
-    PinOpen { folder: String, layer: u16, read: u64, pin: usize, browser: bool },
+    /// The user's click on the pin at `pin` of the read `read`: its page (`browser`: there), else its file, in
+    /// or beside the city's pane.
+    PinOpen { folder: String, layer: u16, read: u64, pin: usize, browser: bool, beside: Option<PaneId> },
     /// The command `title`, which runs, opens a file in the viewer.
     Open { title: String, path: String },
 }
