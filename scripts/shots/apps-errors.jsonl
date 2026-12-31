@@ -8,7 +8,6 @@
 {"section":"apps"}
 {"until":"apps_bar.rows","len":1}
 {"settle":300}
-{"cmd":"key","keys":"down","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"until":"apps_bar.ready","len":1}
 {"settle":1000}
