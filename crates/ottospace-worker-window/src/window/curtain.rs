@@ -18,8 +18,9 @@ use super::{awake, look};
 const TICK: Duration = Duration::from_millis(500);
 /// How long it says, once drawn, what it is not.
 const NOTE: Duration = Duration::from_secs(10);
-/// The city turns a little this often: nothing burns in.
-const TURN: Duration = Duration::from_secs(10);
+/// The city turns, as the Mac's does (`turn::SPIN`), a step this often; on battery so seldom, and nothing burns in.
+const STEP: Duration = Duration::from_millis(50);
+const STEP_ON_BATTERY: Duration = Duration::from_secs(10);
 const TRIAL: Duration = Duration::from_secs(30);
 
 /// How it is drawn: over the displays, or as a test's, which covers nothing, takes no key and
@@ -48,7 +49,6 @@ struct Curtain {
     lifted: bool,
     locked: bool,
     held: bool,
-    turned: Instant,
 }
 
 /// What a tick finds, and what it is to do.
@@ -99,7 +99,7 @@ pub(super) fn draw(trial: bool, cx: &mut App) {
         true => How::Behind,
         false => How::Over,
     };
-    let (dash, now) = (cx.new(Dash::new), Instant::now());
+    let (dash, now) = (cx.new(|cx| Dash::new(cx).with_open(cx)), Instant::now());
     let curtain = cx.new(|_| Curtain {
         how,
         since: now,
@@ -111,9 +111,27 @@ pub(super) fn draw(trial: bool, cx: &mut App) {
         lifted: false,
         locked: how == How::Over && cover::locked(),
         held: false,
-        turned: now,
     });
     cx.set_global(Up(curtain.clone()));
+    let spun = curtain.downgrade();
+    cx.spawn(async move |cx| {
+        let mut turned = Instant::now();
+        loop {
+            let step = if cover::on_battery() { STEP_ON_BATTERY } else { STEP };
+            cx.background_executor().timer(step).await;
+            let by = turned.elapsed().as_secs_f32() * curtain::turn::SPIN;
+            turned = Instant::now();
+            // Under a lock nobody sees it.
+            let turn = |this: &mut Curtain, cx: &mut Context<Curtain>| match this.locked {
+                true => (),
+                false => this.dash.update(cx, |dash, cx| dash.turn(by, cx)),
+            };
+            if !cx.has_global::<Up>().unwrap_or(false) || spun.update(cx, turn).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
     // Windows are moved and raised between GPUI's updates, never in one: each calls back into it at once.
     cx.spawn(async move |cx| {
         while let Ok(Next::Stay) = cx.update(|cx| tick(&curtain, cx)) {
@@ -202,10 +220,6 @@ fn tick(curtain: &Entity<Curtain>, cx: &mut App) -> Next {
         let hold = !locked && !cover::low_battery();
         if hold != this.held {
             this.held = awake::hold(hold) && hold;
-        }
-        if this.turned.elapsed() >= TURN {
-            this.turned = Instant::now();
-            this.dash.update(cx, |dash, cx| dash.turn(cx));
         }
         cx.notify();
         let over = this.lifted || this.until.is_some_and(|until| Instant::now() >= until);

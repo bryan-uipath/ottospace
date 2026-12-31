@@ -11,10 +11,14 @@ pub(crate) enum Answer {
 pub(crate) const CAN: bool = cfg!(windows);
 
 #[cfg(windows)]
-pub(crate) use on_windows::{Keys, ask, can_ask, displays, front, handle, in_front, locked, low_battery, place, raise};
+pub(crate) use on_windows::{
+    Keys, ask, can_ask, displays, front, handle, in_front, locked, low_battery, on_battery, place, raise,
+};
 
 #[cfg(not(windows))]
-pub(crate) use elsewhere::{Keys, ask, can_ask, displays, front, handle, in_front, locked, low_battery, place, raise};
+pub(crate) use elsewhere::{
+    Keys, ask, can_ask, displays, front, handle, in_front, locked, low_battery, on_battery, place, raise,
+};
 
 /// Whether key `vk` leaves the Curtain: the Windows key, Alt+Tab, Alt+Esc, Alt+F4, Alt+Space, Ctrl+Esc. Task
 /// Manager's (Ctrl+Shift+Esc) is left, and Ctrl+Alt+Del is Windows' own: ways out of a Curtain that hangs.
@@ -155,10 +159,20 @@ mod on_windows {
 
     /// On battery, under the Mac's floor.
     pub(crate) fn low_battery() -> bool {
+        // 255: Windows does not know the charge.
+        power().is_some_and(|(battery, charge)| battery && charge < ottospace_core::curtain::BATTERY_FLOOR)
+    }
+
+    pub(crate) fn on_battery() -> bool {
+        power().is_some_and(|(battery, _)| battery)
+    }
+
+    /// Whether it runs on its battery, and that one's charge in percent.
+    fn power() -> Option<(bool, u8)> {
         let mut power = SYSTEM_POWER_STATUS::default();
-        // SAFETY: written by the call. 255: Windows does not know the charge.
-        let read = unsafe { GetSystemPowerStatus(&mut power) }.is_ok();
-        read && power.ACLineStatus == 0 && power.BatteryLifePercent < ottospace_core::curtain::BATTERY_FLOOR
+        // SAFETY: written by the call.
+        unsafe { GetSystemPowerStatus(&mut power) }.ok()?;
+        Some((power.ACLineStatus == 0, power.BatteryLifePercent))
     }
 
     static WIN_DOWN: AtomicBool = AtomicBool::new(false);
@@ -277,6 +291,10 @@ mod elsewhere {
     }
 
     pub(crate) fn low_battery() -> bool {
+        false
+    }
+
+    pub(crate) fn on_battery() -> bool {
         false
     }
 

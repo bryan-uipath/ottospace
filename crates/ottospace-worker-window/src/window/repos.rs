@@ -18,6 +18,8 @@ const DEEP: usize = 2;
 /// The rest of the list is read this often; the one on show, each pass.
 const ALL_EVERY: Duration = Duration::from_secs(30);
 const WITHIN: Duration = Duration::from_secs(20);
+/// How many are read at once.
+const ATONCE: usize = 4;
 const MOST_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -50,6 +52,8 @@ pub(crate) struct Found {
     pub(crate) shown: Option<(String, Arc<Atlas>, Vec<Commit>)>,
     /// What each folder an agent works in has changed, by that folder.
     pub(crate) agents: HashMap<String, Vec<String>>,
+    /// The first look: the others' own state is still to be read, at once.
+    pub(crate) rough: bool,
 }
 
 type City = (String, Arc<Atlas>, Vec<Commit>);
@@ -58,6 +62,8 @@ type City = (String, Arc<Atlas>, Vec<Commit>);
 pub(crate) struct Reader {
     repos: Vec<Repo>,
     roots: Vec<String>,
+    /// They were listed, and no more: the one on show is drawn before the others are read.
+    rough: bool,
     all_at: Option<Instant>,
     /// Each city read, by its repository's path, with the commit it is of.
     cities: HashMap<String, City>,
@@ -81,30 +87,49 @@ impl Reader {
     pub(crate) fn pass(&mut self, roots: &[String], shown: Option<&str>, agents: &[String]) -> Found {
         let roots: Vec<String> = roots.iter().map(|root| plain(root)).collect();
         if self.roots != roots || self.all_at.is_none_or(|at| at.elapsed() > ALL_EVERY) {
+            self.rough = self.roots != roots;
             let found = find(&roots);
-            self.repos = found
-                .into_iter()
-                .filter_map(|path| {
-                    let status = status(&path)?;
-                    let name = path.file_name()?.to_string_lossy().into_owned();
-                    Some(Repo { name, path: path.to_string_lossy().into_owned(), status })
-                })
-                .collect();
+            let read = |path: PathBuf, status| {
+                let name = path.file_name()?.to_string_lossy().into_owned();
+                Some(Repo { name, path: path.to_string_lossy().into_owned(), status })
+            };
+            self.repos = match self.rough {
+                true => found.into_iter().filter_map(|path| read(path, Status::default())).collect(),
+                // A few at a time: each waits on the disk.
+                false => found
+                    .chunks(ATONCE)
+                    .flat_map(|some| {
+                        std::thread::scope(|scope| {
+                            let asked: Vec<_> = some.iter().map(|path| (path, scope.spawn(|| status(path)))).collect();
+                            let told = asked.into_iter().filter_map(|(path, on)| read(path.clone(), on.join().ok()??));
+                            told.collect::<Vec<_>>()
+                        })
+                    })
+                    .collect(),
+            };
             self.repos.sort_by_key(|repo| repo.name.to_lowercase());
-            (self.roots, self.all_at) = (roots, Some(Instant::now()));
+            self.all_at = (!self.rough).then(Instant::now);
+            self.roots = roots;
         }
         let at = shown.and_then(|path| self.repos.iter().position(|r| r.path == path));
         let shown = at.or(if self.repos.is_empty() { None } else { Some(0) }).and_then(|at| {
             let repo = &mut self.repos[at];
-            if let Some(status) = status(Path::new(&repo.path)) {
+            // At first its city alone: the rest is read next.
+            if !self.rough
+                && let Some(status) = status(Path::new(&repo.path))
+            {
                 repo.status = status;
             }
             let path = repo.path.clone();
             let (_, plan, commits) = self.city(&path)?;
             Some((path, plan, commits))
         });
-        let agents = agents.iter().filter_map(|cwd| Some((cwd.clone(), status(Path::new(&plain(cwd)))?.changed)));
-        Found { shown, agents: agents.collect(), repos: self.repos.clone() }
+        let agents = agents
+            .iter()
+            .filter(|_| !self.rough)
+            .filter_map(|cwd| Some((cwd.clone(), status(Path::new(&plain(cwd)))?.changed)));
+        let agents = agents.collect();
+        Found { shown, agents, repos: self.repos.clone(), rough: std::mem::take(&mut self.rough) }
     }
 
     /// `path`'s city at its commit: read again only once that moved.
@@ -115,12 +140,16 @@ impl Reader {
             return Some(city.clone());
         }
         let count = ["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", EMPTY_TREE, &head];
-        let mut files: Vec<(String, u64)> =
-            atlas::numstat(&git(dir, &count)?).into_iter().filter_map(|(path, lines)| Some((path, lines?.0))).collect();
-        files.sort();
         let log = ["log", "--since=12.months", "-n", "2000", "--no-renames", "--root", "--name-only", "-z"];
         let format = ["--format=%x01%ct%x09%s", "--no-show-signature", "--no-color", &head];
-        let log = git(dir, &[&log[..], &format[..]].concat()).unwrap_or_default();
+        let (count, log) = std::thread::scope(|scope| {
+            let count = scope.spawn(|| git(dir, &count));
+            let log = git(dir, &[&log[..], &format[..]].concat()).unwrap_or_default();
+            (count.join(), log)
+        });
+        let mut files: Vec<(String, u64)> =
+            atlas::numstat(&count.ok()??).into_iter().filter_map(|(path, lines)| Some((path, lines?.0))).collect();
+        files.sort();
         let plan = Arc::new(atlas::atlas(&atlas::repo_with(&files, &strata::history(&log))));
         let newest = ["log", "-n", "6", "-z", "--format=%ct%x09%s", "--no-show-signature", "--no-color", &head];
         let commits = commits(&git(dir, &newest).unwrap_or_default());
@@ -289,7 +318,13 @@ mod tests {
         std::fs::write(repo.join("new.rs"), "x\n").unwrap();
         let mut reader = Reader::default();
         let cwd = repo.join("src").to_string_lossy().into_owned();
-        let found = reader.pass(&[root.to_string_lossy().into_owned()], None, std::slice::from_ref(&cwd));
+        let roots = [root.to_string_lossy().into_owned()];
+        // The first look has the city, and leaves the rest to the next.
+        let first = reader.pass(&roots, None, std::slice::from_ref(&cwd));
+        assert!(first.rough && first.agents.is_empty() && first.repos[0].status == Status::default());
+        assert!(first.shown.unwrap().1.index("src/a.rs").is_some());
+        let found = reader.pass(&roots, None, std::slice::from_ref(&cwd));
+        assert!(!found.rough);
         assert_eq!(found.repos.len(), 1);
         assert_eq!(found.repos[0].status.changed, ["new.rs"]);
         let (_, plan, commits) = found.shown.unwrap();

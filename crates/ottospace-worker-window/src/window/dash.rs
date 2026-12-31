@@ -113,6 +113,13 @@ impl Dash {
         // Its repositories, by git, off this thread.
         cx.spawn(async move |this, cx| {
             let mut reader = Reader::default();
+            // Its worker's first word, a moment at most: it says which folders.
+            for _ in 0..20 {
+                if this.update(cx, |this: &mut Dash, _| this.state.is_some()).unwrap_or(true) {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+            }
             loop {
                 let Ok((roots, shown, agents)) = this.update(cx, |this: &mut Dash, _| this.wants()) else { break };
                 let pass = cx.background_executor().spawn(async move {
@@ -121,14 +128,20 @@ impl Dash {
                 });
                 let found;
                 (reader, found) = pass.await;
-                let empty = found.repos.is_empty();
+                let (empty, rough) = (found.repos.is_empty(), found.rough);
                 let told = this.update(cx, |this: &mut Dash, cx| {
-                    this.found = found;
+                    // A first look with nothing in it never takes what an open dashboard gave.
+                    if !(empty && this.quiet) {
+                        this.found = found;
+                    }
                     this.draw(cx);
                     cx.notify();
                 });
                 if told.is_err() {
                     break;
+                }
+                if rough {
+                    continue;
                 }
                 // Looked at again at once when another is picked; soon while there is nothing yet.
                 for _ in 0..if empty { 4 } else { 20 } {
@@ -183,6 +196,16 @@ impl Dash {
         (folders.map(|folder| folder.path.clone()).collect(), shown, agents)
     }
 
+    /// What an open dashboard has read and drawn with, so the Curtain's own city is there at once.
+    pub(super) fn with_open(mut self, cx: &mut App) -> Self {
+        let open = cx.windows().into_iter().find_map(|w| w.downcast::<Dash>());
+        if let Some(Ok(open)) = open.map(|open| open.read(cx)) {
+            (self.state, self.found, self.picked) = (open.state.clone(), open.found.clone(), open.picked.clone());
+            self.renderer = open.renderer.clone();
+        }
+        self
+    }
+
     /// Its agents at work, and those that wait on the Mac.
     pub(super) fn counted(&self) -> (usize, usize) {
         let waiting = self.running().filter(|job| job.waiting > 0).count();
@@ -193,8 +216,8 @@ impl Dash {
         self.shown().map(|repo| repo.name.clone())
     }
 
-    pub(super) fn turn(&mut self, cx: &mut Context<Self>) {
-        self.view = self.view.orbited(2., 0.);
+    pub(super) fn turn(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.view = self.view.orbited(by, 0.);
         self.draw(cx);
     }
 
