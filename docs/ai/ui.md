@@ -126,7 +126,7 @@ action row.
 | `frame` | the dialog: title, purpose, × (`close`), body, `actions` |
 | `close` | × top right: the same as Esc and Cancel; never drawn with a key |
 | `actions` | the row: a destructive act alone at the left, a status line (what ↵ does, what matches), the buttons, the primary right-most |
-| `action` | a `button`, 26 high, its keys as caps after its label in its own ink |
+| `action` | a `button`, 26 high, its keys as caps after its label in its own ink. A question with a second, lesser yes (`Confirm::less`): `Secondary`, between Cancel and the primary, ⌘⇧↵, the dialog `FORM` wide |
 | `segments`, `segment` | two to four options, one chosen (a lifted fill, white), each with its letter |
 | `consequence` | the line under a choice: what the chosen option does |
 | `choice_row` | a checkbox or radio row: the box is the control, the value it acts on muted |

@@ -559,9 +559,15 @@ tab titled Settings; see [Settings](#settings).
 
 Turn config.ts On or Off (App, also in the Taloplex menu; the `config_ts` flag) asks, then turns on
 `~/.ottospace/config.ts` as it is now: a TypeScript file that registers commands
-(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), run by the bun in the app. It runs as you, so ⌘↵ or a click on Turn on
-answers, and only yours. What runs is a copy of the text you turned on: change the file and it is off, a notice says so once, until you turn it on
-again, even if you put the old text back. Keep it one file: `./other` and npm packages are not found, and a file imported by its
+(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), run by the bun in the app. It runs as you, so only your
+key or click answers:
+
+- **Reload on save** (⌘↵): each save is run about a second later and is on if it registers without an error. A card says which commands came or
+  went, and its Undo puts the file back (what you undid stays in `~/.ottospace/config-on/undone.ts`). A save that fails changes nothing: the version before
+  still runs, and a card says why. Any agent or program that can edit the file can then run code as you, with no other question.
+- **This version only** (⌘⇧↵): change the file and it is off, a notice says so once, until you turn it on again, even if you put the old text back.
+
+What runs is a copy of the text that is on, never the file half-written. A file that goes is off either way. To choose the other, turn it off and on. Keep it one file: `./other` and npm packages are not found, and a file imported by its
 full path is not watched for changes.
 
 Each command is a row of ⌘⇧P, first in the list, under `config.ts`: only you run it, once at a time. The file runs again at each press, so
@@ -1939,11 +1945,11 @@ click between two cards goes to the app.
   problem offers **Open settings** and **Dispatch to worker** (a task, in a workspace of its own, whose
   agent is told every problem and fixes the file; only your click starts it, and while one runs it is told
   what is new instead; not on a card under 320 points); a meeting with a link, **Join**; a workspace closed,
-  **Undo** (only your click takes it back).
+  or `config.ts` reloaded, **Undo** (only your click takes it back).
 - **Dismiss**: × on a card, or Esc (the first card, nearest the status bar) when no mode and no terminal takes it. Only you dismiss a
   notice: a socket client cannot, and its failure never takes the place of what your own step
   said. A dismissed settings line comes back when it says something else.
-- **How long**: information goes after 15 seconds, a warning after 30, an Undo after 6, each with a bar
+- **How long**: information goes after 15 seconds, a warning after 30, an Undo after 6 (`config.ts` reloaded: 15, as information), each with a bar
   along the card's foot that says how much is left. The time waits while you point at the card, while
   another app is in front and under the Curtain (an Undo's does not), so what came while you were
   away is there when you are back. An error or a meeting has no bar: a settings problem stays until
@@ -1988,7 +1994,7 @@ Stay awake puts ☕ at the bar's right end: lit while it keeps the Mac awake, gr
 
 Call mode is the phone before the ☕: while you are in a call, what agents run (builds, tests, their servers) is put in macOS's background, on the efficiency cores, so the call keeps the fast ones. Nothing is paused, and the agents themselves and what you run in a terminal keep their speed; a build takes many times longer until the call ends. Lit while on, grey in Auto with no call, crossed out when Off. A click opens its menu: Off, Auto (on while another app uses a microphone; within a few seconds, and back as soon), On (until you pick another, or a restart). Only yours: a socket client's click opens nothing and picks nothing.
 
-A task whose agent's builds and tests use a tenth of the Mac or more is heavy work; while it runs slower its row in Tasks says `slowed`. The phone's menu lists each one, the most urgent first: a pick (or **Run at full speed** in the task's own menu) pushes it to full speed, even in a call, until that work ends or you pick it again; its row says `full speed`. With the `full_speed` flag the Mac being busy (CPU 90% or more) slows work outside a call too: the two most urgent tasks (P1 first; among equals, the first to be heavy) keep full speed, the others wait their turn at it, slowed, never stopped. Priority alone decides, not which task is on show. Under the Curtain all run at full speed; in a call none does, the Curtain up or not.
+A task whose agent's builds and tests use a tenth of the Mac or more is heavy work; while it runs slower its row in Tasks says `slowed`. The phone's menu lists each one, the most urgent first: a pick (or **Run at full speed** in the task's own menu) pushes it to full speed, even in a call, until that work ends or you pick it again; its row says `full speed`. With the `full_speed` flag the Mac being busy (CPU 90% or more) slows work outside a call too: the two most urgent tasks (P1 first; among equals, the first to be heavy) keep full speed, the others wait their turn at it, slowed, never stopped. Priority alone decides, not which task is on show. A P4 or lower has none of the two: while the Mac is busy it is slowed though nothing else runs, what it runs already too, within a few seconds, and is back at full speed once the Mac is not. **Run slower** in a task's menu slows it whatever its priority, under the Curtain too, until you pick it again, push it, the task is done, or a restart. Under the Curtain all others run at full speed; in a call none does, the Curtain up or not.
 
 At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, with ↵ in the new-task box or from Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends (`waiting on a background task` too, unless that is a sub-agent), when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. A message to a task whose agent idles or ended waits in the same line: `↵ waits for room · ⌘↵ sends now` under its box says so, its task moves from Needs you to Later, and it is sent by itself in its turn (quit before that, it waits for your ↵). **Start now** in its menu, Start in its conversation, or ⌘↵ in the new-task box or a quick note, starts it over the limit; **Start on atlas** starts it on that machine instead, which takes no place here. The new-task box says so before you press ↵ (`5 running here · this would be 2nd in line`, its button `Wait in line`), has **Start now** (⌘↵) to start it at once all the same, and offers the paired machine that can start it now, the one with the most room: the lowest load (CPU or memory, whichever is higher), and of those within 10 points the fewest tasks at work. **Start on atlas**, or ⌃↵. A machine at 70% or more, at its own limit (`workers.max_running_tasks`), or with a task already in its checkout of the repository is not offered; you can still pick it yourself. A task you send to a machine at its own limit waits in that machine's line (`2 running on atlas · this would be next in line`) and starts there once one ends its turn or asks you, whatever this Mac runs. It offers none for a line with a picture, a path, a `^reference`, several agents, a permission mode or an existing checkout chosen, nor a machine that is offline or lacks the repository. Never held: a message to an agent at work, an answer to its question, a call's, a routine's run, a start from a phone, a task handed to a machine while it runs. A lower limit stops nothing that runs.
 
@@ -2169,11 +2175,11 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `apps` | Preview | on | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network but the hosts you allow it. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md) |
 | `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in Taloplex's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
-| `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed (design: docs/ai/full-speed.md) |
+| `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. P4 and lower run slower then even if they are the only ones. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed; Run slower in a task's menu slows one until you undo it (design: docs/ai/full-speed.md) |
 | `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click) what may finish it (⌃Space) and its other uses in the file, from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
 | `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. You may add work to a queue; nothing runs yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
-| `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
+| `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the
@@ -2407,7 +2413,7 @@ and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if Taloplex filed
 the run since it started and nobody edited it (skills, images, its words). 
 `$OTTO_MEMORY` is the routine's notes, kept between its runs in `~/.ottospace/routine-memory/<routine>-<hash>/notes.md`
-(the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has two tabs, File and Memory, both drawn (Tab switches; Edit turns File to its source): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
+(the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has three tabs, File, Memory and Board (Tab goes to the next; Edit turns File to its source): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
 The row shows its latest run's icon while it runs or needs you, in the tasks' colours: `running` and the spinner (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
@@ -2464,8 +2470,16 @@ folder while the section is open (on opening, then every 10 s), and every 30 s w
 armed: no link is followed, hidden
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a
 file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire,
-`bypass`, `armed` (`off`, `on`, `changed`) and `missed`, never a name, file or model (design:
+`bypass`, `armed` (`off`, `on`, `changed`), `missed` and its board's `asked` and `queued` notes, never a name, file or model (design:
 [routines.md](ai/routines.md)).
+
+**A routine's Board** holds notes for its next run, apart from its Memory (which each run rewrites): a
+task's agent leaves one with `routine_note` ("closed on purpose; raise it again only if the error goes
+on"). It asks you first, at its conversation's foot (⌘J goes there) or on the Board: Leave it, or
+Dismiss. Each run is then given the notes in its first message, as data, until one says what it did
+(`routine_note_done`); the Board keeps the last ten so handled. The routine's row counts the open ones
+(amber: one waits for you), and `board` on its hover opens them, in place of `notes`. Delete takes any
+away, as deleting the routine does. Kept in `routines.json`.
 
 ### Factories
 
@@ -2490,6 +2504,11 @@ Where work waits, a station grows a floor for each item (twelve at most; its nam
 being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. The
 movement is only in **Play demo** for now, about a minute of made-up work, as nothing else runs yet: items ride the belts (white
 onward, red sent back, green landing). It never changes a file or starts anything; under Reduce Motion it is one still.
+
+A station is a saved agent (`agent:`), and may say more: `prompt:` what to do there, beside what the agent's own file
+says; `output:` what it must hand on, a JSON Schema; `model:` another model for it. With no agent, a `model:` and a
+`prompt:` are enough; a `routine:` takes a `prompt:` and an `output:` too. Its card shows the prompt, the agent's
+instructions folded under it; → at either opens its file.
 
 Read while the section or a factory's file is open (on opening, as that file changes, then every 10 s): no link is followed, at most 50 files a folder, 30 stations and
 256 KB a file. The state's `factories_bar` gives counts alone, never a name or path. The format and its rules:

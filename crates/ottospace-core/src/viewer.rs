@@ -392,20 +392,59 @@ fn thread<S: serde::Serializer>(thread: &Option<(u32, usize)>, s: S) -> Result<S
     thread.map(|(id, _)| id).serialize(s)
 }
 
-/// A routine's viewer's two tabs: its file, or the notes its runs keep (`$OTTO_MEMORY`).
+/// A tab of a routine's viewer: its file, the notes its runs keep (`$OTTO_MEMORY`), or those left
+/// for its next run (`routine_board`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineTab {
+    File,
+    Memory,
+    Board,
+}
+
+impl RoutineTab {
+    pub const ALL: [RoutineTab; 3] = [RoutineTab::File, RoutineTab::Memory, RoutineTab::Board];
+
+    /// As its control names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            RoutineTab::File => "file",
+            RoutineTab::Memory => "memory",
+            RoutineTab::Board => "board",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RoutineTab::File => "File",
+            RoutineTab::Memory => "Memory",
+            RoutineTab::Board => "Board",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<RoutineTab> {
+        Self::ALL.into_iter().find(|tab| tab.name() == name)
+    }
+
+    /// Tab's next one, round.
+    pub(crate) fn next(self) -> RoutineTab {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+}
+
+/// A routine's viewer's tabs, and the one on show.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RoutineTabs {
     pub name: String,
     pub file: String,
     pub notes: String,
-    /// The notes' tab shows.
-    pub memory: bool,
+    pub tab: RoutineTab,
 }
 
 impl RoutineTabs {
-    /// The path its tab on show reads.
+    /// The path its tab on show reads: the board, of no file, keeps the routine's.
     pub fn path(&self) -> &str {
-        if self.memory { &self.notes } else { &self.file }
+        if self.tab == RoutineTab::Memory { &self.notes } else { &self.file }
     }
 }
 

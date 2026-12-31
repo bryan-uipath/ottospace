@@ -367,7 +367,7 @@ fn said(why: Refused) -> &'static str {
 
 /// What the router is told of `config.ts` while its flag is on.
 const OWN_COMMANDS: &str = "a command of the user's own: new_task, its text also asking to add it to ~/.ottospace/config.ts, \
-run `ottospace config check`, and ask the user to turn it on\n";
+run `ottospace config check`, and ask the user to turn it on if it is not\n";
 
 impl Model {
     /// What the router is told: the words and the note fenced as untrusted data, the context as

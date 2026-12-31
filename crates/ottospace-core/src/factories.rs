@@ -10,6 +10,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 use crate::PaneId;
+use crate::agents::Agent as Runs;
 use crate::factory_city::Canvas;
 use crate::runner::RunnerId;
 use crate::skills::clean;
@@ -55,6 +56,10 @@ pub struct Station {
     pub kind: Kind,
     /// Where an item goes next: `to:`, or each answer of `on:`.
     pub to: Vec<(Option<Answer>, String)>,
+    /// What to do here (`prompt:`), beside what its agent's or routine's own file says.
+    pub prompt: Option<String>,
+    /// The fields of what it must hand on (`output:`, a JSON Schema). Empty: none asked.
+    pub output: Vec<String>,
     /// Its first and last line in the file, from 1. None: not written a line each.
     pub lines: Option<[u32; 2]>,
 }
@@ -65,7 +70,7 @@ pub enum Kind {
     Routine { name: String, external: bool },
     /// Items wait here, the most urgent first. `auto`: they leave without the user.
     Queue { auto: bool },
-    /// A saved agent works on an item.
+    /// An agent works on an item.
     Agent(Agent),
     /// The lander's, through `ready-to-land`.
     Gate { auto: bool },
@@ -73,7 +78,10 @@ pub enum Kind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Agent {
-    pub name: String,
+    /// The saved agent. None: `model` and the station's prompt are all of it.
+    pub name: Option<String>,
+    /// What runs it here (`model:`), in place of the saved agent's own.
+    pub model: Option<Runs>,
     /// `access: read`: it changes nothing.
     pub read: bool,
     pub worktree: Worktree,
@@ -152,7 +160,8 @@ impl Station {
             Kind::Queue { auto } => format!("queue · {}", release(*auto)),
             Kind::Gate { auto } => format!("ready-to-land · {}", release(*auto)),
             Kind::Agent(agent) => {
-                let mut said = vec![format!("agent {}", agent.name)];
+                let mut said: Vec<String> = agent.name.iter().map(|name| format!("agent {name}")).collect();
+                said.extend(agent.model.as_ref().map(Runs::said));
                 said.push(match &agent.worktree {
                     Worktree::New => "new worktree".into(),
                     Worktree::Of(station) => format!("{station}'s worktree"),
@@ -262,15 +271,18 @@ impl Factory {
                 }
             }
             Kind::Agent(agent) => {
-                let named = known.agents.iter().find(|(name, _)| name.eq_ignore_ascii_case(&agent.name));
-                match named {
-                    None => wrong.push(format!("{id}: no saved agent {:?}", agent.name)),
-                    Some((_, None)) => wrong.push(format!("{id}: agent {} names no runner", agent.name)),
-                    // Codex's read-only sandbox is not one yet: the user's rules run past it.
-                    Some((_, Some(RunnerId::Codex))) if agent.read => {
-                        wrong.push(format!("{id}: access: read runs Claude Code only, agent {} is Codex", agent.name))
-                    }
-                    Some(_) => {}
+                let own = agent.model.as_ref().and_then(|model| model.runner);
+                let find = |name| known.agents.iter().find(|(known, _)| known.eq_ignore_ascii_case(name));
+                let saved = agent.name.as_ref().map(|name| (name, find(name)));
+                let runner = own.or(saved.and_then(|(_, found)| found?.1));
+                match saved {
+                    Some((name, None)) => wrong.push(format!("{id}: no saved agent {name:?}")),
+                    Some((name, _)) if runner.is_none() => wrong.push(format!("{id}: agent {name} names no runner")),
+                    _ => {}
+                }
+                // Codex's read-only sandbox is not one yet: the user's rules run past it.
+                if agent.read && runner == Some(RunnerId::Codex) {
+                    wrong.push(format!("{id}: access: read runs Claude Code only, this one is Codex"));
                 }
                 if agent.read && agent.unasked {
                     wrong.push(format!("{id}: access: read never asks, leave out unasked"));
@@ -399,13 +411,21 @@ mod tests {
     use crate::model::{Action, Model, Origin, Section};
 
     fn station(id: &str, kind: Kind, to: &[&str]) -> Station {
-        Station { id: id.into(), kind, to: to.iter().map(|to| (None, to.to_string())).collect(), lines: None }
+        Station {
+            id: id.into(),
+            kind,
+            to: to.iter().map(|to| (None, to.to_string())).collect(),
+            prompt: None,
+            output: Vec::new(),
+            lines: None,
+        }
     }
 
     fn agent(name: &str) -> Agent {
         let worktree = Worktree::New;
         Agent {
-            name: name.into(),
+            name: Some(name.into()),
+            model: None,
             read: false,
             worktree,
             machine: None,
@@ -434,7 +454,7 @@ mod tests {
                 station("e2e", Kind::Routine { name: "nightly".into(), external: false }, &["backlog"]),
                 station("backlog", Kind::Queue { auto: false }, &["fix"]),
                 station("fix", Kind::Agent(agent("fixer")), &["review"]),
-                Station { id: "review".into(), kind: Kind::Agent(review), to: answers, lines: None },
+                Station { to: answers, ..station("review", Kind::Agent(review), &[]) },
                 station("land", Kind::Gate { auto: false }, &[]),
             ],
             ..Factory::default()
@@ -507,17 +527,26 @@ mod tests {
         assert_eq!(wrong(|f| f.stations[0].kind = routine("theirs")), [r#"e2e: no routine "theirs""#], "another's");
         let here = |f: &mut Factory| (f.stations[0].kind, f.repo) = (routine("Theirs"), Some("/code/other/".into()));
         assert_eq!(wrong(here), [""; 0], "its repository's, a slash at the end, any case");
-        assert_eq!(wrong(|f| agent_of(f, 2).name = "gone".into()), [r#"fix: no saved agent "gone""#]);
-        assert_eq!(wrong(|f| agent_of(f, 2).name = "lost".into()), ["fix: agent lost names no runner"]);
+        assert_eq!(wrong(|f| agent_of(f, 2).name = Some("gone".into())), [r#"fix: no saved agent "gone""#]);
+        assert_eq!(wrong(|f| agent_of(f, 2).name = Some("lost".into())), ["fix: agent lost names no runner"]);
         assert_eq!(wrong(|f| f.stations.clear()), ["stations: none"]);
     }
 
     #[test]
     fn a_reader_is_claude_code_and_asks_nothing() {
         assert_eq!(
-            wrong(|f| agent_of(f, 3).name = "codex-reviewer".into()),
-            ["review: access: read runs Claude Code only, agent codex-reviewer is Codex"]
+            wrong(|f| agent_of(f, 3).name = Some("codex-reviewer".into())),
+            ["review: access: read runs Claude Code only, this one is Codex"]
         );
+        // Its station's own model is what counts.
+        let runs = |f: &mut Factory, name: Option<&str>, runner| {
+            let agent = agent_of(f, 3);
+            agent.name = name.map(str::to_string);
+            agent.model = Some(Runs { runner: Some(runner), ..Runs::default() });
+        };
+        assert_eq!(wrong(|f| runs(f, Some("codex-reviewer"), RunnerId::Claude)), [""; 0]);
+        assert_eq!(wrong(|f| runs(f, None, RunnerId::Claude)), [""; 0]);
+        assert_eq!(wrong(|f| runs(f, None, RunnerId::Codex)).len(), 1);
         assert_eq!(wrong(|f| agent_of(f, 3).unasked = true), ["review: access: read never asks, leave out unasked"]);
     }
 

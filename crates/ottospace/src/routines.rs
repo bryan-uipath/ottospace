@@ -8,10 +8,14 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use ottospace_core::chat_page::RowAct;
+use ottospace_core::drafts::Status;
 use ottospace_core::list::ListRow;
+use ottospace_core::routine_board::{Note, Stage};
 use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Notes, Report, Routine, Trigger, Verdict};
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::tasks::{Group, State, TaskId};
+use ottospace_core::tasks::{Caller, Group, State, TaskId};
+use ottospace_core::viewer::{RoutineTab, RoutineTabs};
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
 use crate::look::rgb;
@@ -55,6 +59,8 @@ pub struct Reader {
     /// Each row's routine as last drawn, by place (a file that did not read: none): a sneak
     /// label runs the routine it was drawn on, not whatever a read moved there since.
     pub(crate) drawn: std::cell::RefCell<Vec<Option<String>>>,
+    /// An agent named a routine not listed: the folder is read at the next tick, though nothing else asks.
+    wanted: bool,
     /// Counts files trashed: a read asked before one is dropped, or the routine would be listed again.
     epoch: u64,
 }
@@ -94,6 +100,7 @@ impl Reader {
             written,
             changed,
             drawn: Default::default(),
+            wanted: false,
             epoch: 0,
         }
     }
@@ -128,7 +135,10 @@ impl Workspace {
         let viewing = self.model.viewers.values().any(|view| view.routine.is_some());
         let armed = !self.model.routines.arms.is_empty() || viewing;
         let hashes: Vec<String> = self.model.routines.arms.iter().map(|arm| arm.hash.clone()).collect();
-        let due = hashes != self.routines.hashes || routines::read_due(open, opened, armed, self.routines.last, now);
+        let wanted = std::mem::take(&mut self.routines.wanted);
+        let due = wanted
+            || hashes != self.routines.hashes
+            || routines::read_due(open, opened, armed, self.routines.last, now);
         if let Some(dir) = dir.clone().filter(|_| due) {
             self.routines.last = Some(now);
             self.routines.hashes = hashes.clone();
@@ -380,7 +390,37 @@ impl Workspace {
                             .child(self.controls.mark(format!("routine-notes:{at}")))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                if let Some(view) = view(&name, true) {
+                                if let Some(view) = view(&name, RoutineTab::Memory) {
+                                    this.dispatch(view, this.input, window, cx);
+                                }
+                            }))
+                    });
+                    // Notes left for its next run: how many at rest (said on hover), in needs-you's colour while one
+                    // waits for the user; `board` on hover opens them, in the place of `notes` (its next tab).
+                    let count = |stage| self.model.routines.board_count(&routine.name, stage);
+                    let (asked, queued) = (count(Stage::Asked), count(Stage::Queued));
+                    let noted = asked + queued > 0;
+                    let color = if asked > 0 { theme::NEEDS_YOU } else { theme::MUTED };
+                    let left = noted.then(|| {
+                        let count = div().flex_none().text_xs().text_color(rgb(color));
+                        count.child((asked + queued).to_string()).group_hover("routine-row", |s| s.invisible())
+                    });
+                    let board = noted.then(|| {
+                        let name = routine.name.clone();
+                        div()
+                            .id(("routine-board", at))
+                            .relative()
+                            .flex_none()
+                            .px_1()
+                            .rounded_sm()
+                            .text_xs()
+                            .text_color(rgb(color))
+                            .hover(|s| s.bg(rgb(theme::BACKGROUND)))
+                            .child("board")
+                            .child(self.controls.mark(format!("routine-board:{at}")))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                if let Some(view) = view(&name, RoutineTab::Board) {
                                     this.dispatch(view, this.input, window, cx);
                                 }
                             }))
@@ -415,7 +455,8 @@ impl Workspace {
                         .gap_1()
                         .px_1()
                         .children(diff)
-                        .children(notes)
+                        .children(board)
+                        .children(notes.filter(|_| !noted))
                         .child(dots);
                     let meta = meta.group_hover("routine-row", |s| s.invisible());
                     // ▤ keeps its room when absent, so ▶ and the time line up.
@@ -428,12 +469,13 @@ impl Workspace {
                         .child(hovered)
                         .child(report)
                         .child(play);
-                    let row = row.children(state_words);
+                    let row = row.children(left).children(state_words);
                     let row = row.child(meta).child(end).on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
                     }));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
-                    (row, tip(routine, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
+                    let left = board_said(asked, queued);
+                    (row, tip(routine, left, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
                 }
             };
             // No tooltip while its menu is open: it would cover the menu.
@@ -807,6 +849,7 @@ fn arm_said(armed: Armed, paused: bool) -> &'static str {
 /// permission and file.
 fn tip(
     routine: &Routine,
+    left: Option<String>,
     runs: &str,
     armed: Armed,
     paused: bool,
@@ -832,11 +875,18 @@ fn tip(
     let armed = armed.map(String::from);
     // Its last run's state at work, else its verdict, the agent's words as plain text.
     let last = last.map(|run| format!("last run: {}", run_said(run)));
-    [last, armed, Some(trigger), model, Some(runs.to_string()), Some(mode), Some(short(&routine.file, home))]
+    [left, last, armed, Some(trigger), model, Some(runs.to_string()), Some(mode), Some(short(&routine.file, home))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A routine's open notes in words, its hover's: `2 notes for its next run, 1 waiting for you`.
+fn board_said(asked: usize, queued: usize) -> Option<String> {
+    let all = asked + queued;
+    let waits = if asked > 0 { format!(", {asked} waiting for you") } else { String::new() };
+    (all > 0).then(|| format!("{all} note{} for its next run{waits}", if all == 1 { "" } else { "s" }))
 }
 
 /// A run in words, its hover's: at work or needing you said first, then its verdict, if it has one
@@ -862,20 +912,28 @@ fn said(v: &Verdict) -> String {
 }
 
 impl Workspace {
-    /// A routine's viewer: its File and Memory tabs over the tab on show, the notes' when they
+    /// A routine's viewer: its File, Memory and Board tabs over the tab on show, the notes' when they
     /// changed and which run wrote them, or why there are none yet.
     pub(crate) fn routine_viewer(
         &self,
         id: ottospace_core::PaneId,
-        tabs: &ottospace_core::viewer::RoutineTabs,
+        tabs: &RoutineTabs,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let unseen = !tabs.memory && self.model.routine_notes_unseen(&tabs.name);
-        let tab = |memory: bool, word: &'static str| {
-            let on = tabs.memory == memory;
-            let dot = (memory && unseen).then(|| div().size(px(5.)).rounded_full().bg(rgb(theme::PRIMARY)));
+        let unseen = tabs.tab != RoutineTab::Memory && self.model.routine_notes_unseen(&tabs.name);
+        let count = |stage| self.model.routines.board_count(&tabs.name, stage);
+        let (asked, queued) = (count(Stage::Asked), count(Stage::Queued));
+        let tab = |tab: RoutineTab| {
+            let on = tabs.tab == tab;
+            let dot = (tab == RoutineTab::Memory && unseen)
+                .then(|| div().size(px(5.)).rounded_full().bg(rgb(theme::PRIMARY)));
+            // The board's open notes, counted: one waiting for the user in needs-you's colour.
+            let open = (tab == RoutineTab::Board && asked + queued > 0).then(|| {
+                let color = if asked > 0 { theme::NEEDS_YOU } else { theme::MUTED };
+                div().text_color(rgb(color)).child((asked + queued).to_string())
+            });
             div()
-                .id((if memory { "viewer-tab-memory" } else { "viewer-tab-file" }, id))
+                .id((tab.name(), id))
                 .relative()
                 .flex()
                 .items_center()
@@ -887,11 +945,12 @@ impl Workspace {
                 .border_color(rgb(if on { theme::PRIMARY } else { theme::RAISED }))
                 .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
                 .when(!on, |t| t.cursor_pointer().hover(|s| s.text_color(rgb(theme::TEXT))))
-                .child(word)
+                .child(tab.label())
                 .children(dot)
-                .child(self.controls.mark(format!("viewer-tab:{id}:{}", if memory { "memory" } else { "file" })))
+                .children(open)
+                .child(self.controls.mark(format!("viewer-tab:{id}:{}", tab.name())))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let tab = Action::ViewerTab { pane: Some(id), memory: Some(memory) };
+                    let tab = Action::ViewerTab { pane: Some(id), tab: Some(tab) };
                     this.dispatch(tab, this.input, window, cx);
                 }))
         };
@@ -904,23 +963,23 @@ impl Workspace {
             .border_b_1()
             .border_color(rgb(theme::BORDER))
             .text_xs()
-            .child(tab(false, "File"))
-            .child(tab(true, "Memory"))
+            .children(RoutineTab::ALL.map(tab))
             .child(div().flex_1())
             .child(div().pb(px(6.)).px_2().text_color(rgb(theme::MUTED)).child("⇥ switches"));
         let notes = self.model.routine_notes(&tabs.name);
         let missing = self.model.viewer(id).is_some_and(|view| view.read == ottospace_core::viewer::Read::Missing);
-        let body = match (tabs.memory, notes) {
-            (true, None) => self.notes_none(tabs),
-            (true, Some(_)) if missing => self.notes_none(tabs),
-            (true, Some(notes)) => div()
+        let body = match (tabs.tab, notes) {
+            (RoutineTab::Board, _) => self.board_body(id, &tabs.name, cx),
+            (RoutineTab::Memory, None) => self.notes_none(tabs),
+            (RoutineTab::Memory, Some(_)) if missing => self.notes_none(tabs),
+            (RoutineTab::Memory, Some(notes)) => div()
                 .size_full()
                 .flex()
                 .flex_col()
                 .child(self.notes_head(&tabs.name, notes, cx))
                 .child(div().flex_1().min_h_0().child(self.viewer_body(id, tabs.path(), cx)))
                 .into_any_element(),
-            (false, _) => self.viewer_body(id, tabs.path(), cx),
+            (RoutineTab::File, _) => self.viewer_body(id, tabs.path(), cx),
         };
         div().size_full().flex().flex_col().child(strip).child(div().flex_1().min_h_0().child(body)).into_any_element()
     }
@@ -929,22 +988,8 @@ impl Workspace {
     fn notes_head(&self, name: &str, notes: &Notes, cx: &mut Context<Self>) -> gpui::AnyElement {
         let age = ottospace_core::tasks::age(notes.modified, now_ms());
         let writer = self.model.routine_notes_writer(name);
-        // A run a click opens is a link; one dismissed with nothing to open, its words alone.
-        let plain = writer.filter(|task| !self.model.routine_run_opens(*task)).map(|task| format!("run #{task}"));
-        let writer = writer.filter(|task| self.model.routine_run_opens(*task)).map(|task| {
-            div()
-                .id(("notes-writer", task))
-                .relative()
-                .cursor_pointer()
-                .text_color(rgb(theme::PRIMARY))
-                .hover(|s| s.underline())
-                .child(format!("run #{task}"))
-                .child(self.controls.mark(format!("notes-writer:{task}")))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dispatch(Action::RoutineRunOpen { task }, this.input, window, cx);
-                }))
-        });
-        let by = (writer.is_some() || plain.is_some()).then_some("by");
+        let by = writer.map(|_| "by");
+        let writer = writer.map(|task| self.run_link("notes-writer", 0, task, cx));
         let size = format!("{:.1} KB of {} KB", notes.bytes as f64 / 1024., routines::NOTES_MOST >> 10);
         div()
             .flex_none()
@@ -960,15 +1005,154 @@ impl Workspace {
             .child(format!("Updated {age}"))
             .children(by)
             .children(writer)
-            .children(plain)
             .child(div().ml_2().px_1().rounded_md().border_1().border_color(rgb(theme::BORDER)).child(size))
             .child(div().flex_1())
             .child("read-only · written by its runs")
             .into_any_element()
     }
 
+    /// `run #6`, a link that opens it, labelled `<of>:<task>`; one with nothing to open, its words alone.
+    /// `at`: which of the pane's links it is.
+    fn run_link(&self, of: &'static str, at: u64, task: TaskId, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let link = div().id((of, at)).relative().flex_none().child(format!("run #{task}"));
+        if !self.model.routine_run_opens(task) {
+            return link.into_any_element();
+        }
+        link.cursor_pointer()
+            .text_color(rgb(theme::PRIMARY))
+            .hover(|s| s.underline())
+            .child(self.controls.mark(format!("{of}:{task}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::RoutineRunOpen { task }, this.input, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// A routine's Board tab: the notes left for its next run, those waiting for the user's word first,
+    /// then what its runs did about the last ones.
+    fn board_body(&self, id: ottospace_core::PaneId, name: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let notes = self.model.routines.board_of(name);
+        if notes.is_empty() {
+            let said = "A task's agent can leave one: ask it to. You let it through here or in its conversation.";
+            let title = div().text_base().text_color(rgb(theme::TEXT)).child("No notes for its next run");
+            let said = div().text_sm().max_w(px(380.)).text_center().child(said);
+            let none = div().size_full().flex().flex_col().items_center().justify_center().gap_2().px_6();
+            return none.text_color(rgb(theme::MUTED)).child(title).child(said).into_any_element();
+        }
+        let now = now_ms();
+        // One filled button a pane: the first note's that waits (they come first).
+        let cards: Vec<_> = notes.into_iter().enumerate().map(|(at, n)| self.board_card(n, at == 0, now, cx)).collect();
+        let list = div().id(("routine-board-list", id)).size_full().overflow_y_scroll().p_3();
+        let list = list.when_some(self.board_scroll(id, cx), |list, handle| list.track_scroll(&handle));
+        list.child(div().flex().flex_col().gap_2().children(cards)).into_any_element()
+    }
+
+    /// One note on a routine's board: where it stands, its words as plain text, who left it, and what
+    /// the user may do with it.
+    fn board_card(&self, note: &Note, first: bool, now: u64, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let (stands, color) = match note.stage {
+            Stage::Asked => (Status::Pending.said(), theme::NEEDS_YOU),
+            Stage::Queued => ("For its next run", theme::MUTED),
+            Stage::Handled => (if note.run.is_some() { "Handled by" } else { "Handled" }, theme::DONE),
+        };
+        let run = note.run.map(|run| self.run_link("note-run", note.id, run, cx));
+        let from = format!("task {} · {} · {}", note.from, note.name, ottospace_core::tasks::age(note.at, now));
+        let head = div()
+            .flex()
+            .gap_1()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .child(div().flex_none().text_color(rgb(color)).child(stands))
+            .children(run)
+            .child(div().flex_none().w_1())
+            .child(div().min_w_0().truncate().child(from));
+        let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let act = |act: &'static str, kind: crate::ui::Button, keep: bool, cx: &mut Context<Self>| {
+            let note = note.id;
+            ui::button((act, note), kind, ui::State::Rest)
+                .child(self.controls.mark(format!("routine-note:{note}:{act}")))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::RoutineNoteAnswer { note, keep }, this.input, window, cx);
+                }))
+        };
+        let acts = div().flex().gap_2().pt_1();
+        let acts = match note.stage {
+            Stage::Asked => {
+                let leave = if first { ui::Button::Primary } else { ui::Button::Secondary };
+                let drop = ui::Button::Secondary(RowAct::Drop.label().into());
+                acts.child(act("leave", leave(RowAct::Leave.label().into()), true, cx))
+                    .child(act("drop", drop, false, cx))
+            }
+            _ => acts.child(act("drop", ui::Button::Danger("Delete".into()), false, cx)),
+        };
+        // An agent's words: quoted, as its card in the conversation has them.
+        let why = (note.stage == Stage::Asked).then(|| format!("Why: “{}”", note.why));
+        let advice = (note.stage == Stage::Asked).then(|| ottospace_core::routine_board::ADVICE.to_string());
+        let clean = ottospace_core::transcript::clean;
+        let words = div().text_sm().child(clean(&note.text));
+        let words = if note.stage == Stage::Handled { words.text_color(rgb(theme::MUTED)) } else { words };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::RAISED))
+            .child(head)
+            .child(words)
+            .children(why.into_iter().chain(advice).map(muted))
+            .children((!note.did.is_empty()).then(|| div().text_sm().child(format!("→ “{}”", note.did))))
+            .child(acts)
+            .into_any_element()
+    }
+
+    /// `routine_note`: a task's agent leaves a note for a routine, waiting for the user's word: the reply.
+    pub(crate) fn serve_routine_note(
+        &mut self,
+        routine: String,
+        text: String,
+        why: String,
+        pass: Option<&crate::pass::Pass>,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let Caller::Task(from) = self.caller(pass) else {
+            return crate::control::error("routine_note requires a live task pass: the user answers it there");
+        };
+        if let Err(why) = self.model.board_refusal(from, &routine, &text, &why) {
+            // Its folder may not have been read since the start: it is, for the try the refusal asks for.
+            self.routines.wanted = true;
+            return crate::control::error(&why);
+        }
+        let leave = Action::RoutineNoteLeave { from, routine, text, why, at: now_ms() };
+        self.dispatch(leave, Origin::Socket, window, cx);
+        let note = self.model.routines.board.last().map(|note| note.id);
+        serde_json::json!({ "ok": true, "status": "asked", "note": note }).to_string()
+    }
+
+    /// `routine_note_done`: a routine's run handled a note it was given: the reply.
+    pub(crate) fn serve_routine_note_done(
+        &mut self,
+        note: u64,
+        did: String,
+        pass: Option<&crate::pass::Pass>,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let Caller::Task(by) = self.caller(pass) else {
+            return crate::control::error("routine_note_done requires a routine's run's pass");
+        };
+        if let Err(why) = self.model.board_done_refusal(by, note, &did) {
+            return crate::control::error(&why);
+        }
+        self.dispatch(Action::RoutineNoteDone { by, note, did }, Origin::Socket, window, cx);
+        serde_json::json!({ "ok": true }).to_string()
+    }
+
     /// A routine's Memory tab before any run wrote notes: what they are, and where they will be.
-    fn notes_none(&self, tabs: &ottospace_core::viewer::RoutineTabs) -> gpui::AnyElement {
+    fn notes_none(&self, tabs: &RoutineTabs) -> gpui::AnyElement {
         let said = format!(
             "Each run reads $OTTO_MEMORY first and rewrites it at the end. The first run of {} writes them.",
             tabs.name
@@ -1003,10 +1187,10 @@ pub(crate) fn discuss(model: &ottospace_core::Model, task: TaskId) -> Option<Act
     Some(Action::RoutineDiscuss { task, notes, reports })
 }
 
-/// The routine `name` in its viewer beside, on its notes' tab (`memory`) or its file's.
-pub(crate) fn view(name: &str, memory: bool) -> Option<Action> {
+/// The routine `name` in its viewer beside, on `tab`.
+pub(crate) fn view(name: &str, tab: RoutineTab) -> Option<Action> {
     let notes = config::memory_file(name)?.to_string_lossy().into_owned();
-    Some(Action::RoutineView { name: name.to_string(), notes, memory })
+    Some(Action::RoutineView { name: name.to_string(), notes, tab })
 }
 
 #[cfg(test)]

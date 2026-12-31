@@ -6,12 +6,14 @@
 //! panic. `driver::Driver` runs the process. Everything a model or a tool wrote is `Untrusted`:
 //! shown in the drawer, never in the control socket's state. Design: `docs/ai/agent-runners.md`.
 
+pub mod attach;
 pub mod build;
 pub mod claude;
 pub mod codex;
 pub mod driver;
 pub mod lines;
 pub mod lookups;
+mod mcp;
 pub mod payload;
 pub mod say;
 #[cfg(target_os = "macos")]
@@ -286,6 +288,11 @@ pub enum Input {
     SetPermission {
         mode: ottospace_core::agents::Permission,
     },
+    /// The answer to `Event::Attach`: kept, or why not.
+    Attached {
+        call: attach::Call,
+        said: Result<String, String>,
+    },
     /// A side question ("btw", `RunnerSpec::structured.side_question`): answered from the
     /// session's context with no tools, never written to it. `history`: the earlier questions
     /// and answers of the same side thread, in order. `id` pairs it with its `Side*` events.
@@ -402,6 +409,11 @@ pub enum Event {
         label: String,
         reason: &'static str,
         detail: Untrusted,
+    },
+    /// A worker's job attaches a file (`confined`'s `attaches`): answered by `Input::Attached`.
+    Attach {
+        call: attach::Call,
+        file: attach::Attach,
     },
     /// The CLI no longer waits for that answer.
     PermissionClosed {
@@ -612,7 +624,8 @@ pub fn structured(
 }
 
 /// `structured`, held to `access` on the worker's settings alone (`RunnerSpec::confined`): Claude by its
-/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder.
+/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `attaches`: it has `task_evidence`
+/// (`attach`; Claude alone as yet).
 pub fn confined(
     runner: RunnerId,
     cwd: &Path,
@@ -620,9 +633,11 @@ pub fn confined(
     start: &Start,
     (access, write): (Access, bool),
     added: Vec<String>,
+    attaches: bool,
 ) -> Option<(Argv, Box<dyn Wire>)> {
     let (argv, wire) = structured(runner, cwd, model, start, added)?;
     match runner {
+        RunnerId::Claude if attaches => Some((attach::allow(argv), Box::new(claude::Claude::attaching()))),
         RunnerId::Claude => Some((argv, wire)),
         RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write)?))),
     }

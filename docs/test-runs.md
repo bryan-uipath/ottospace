@@ -440,7 +440,8 @@ By one gate (`control::test_refusal`).
 - State field `viewers["4294967295"]` (`model::editor::DRAFT`): the editor on a message or the new-task line
   (⌃G), as a viewer's, drawn or not; in `state.viewers`, its `insets` are its wrapped lines' next rows (`id` and
   `after` the line). Absent outside a test run: only `editor` says one is open.
-- State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open),
+- State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open), `told` (its
+  agent's instructions unfolded),
   `moved`, and once its picture is made `stations` and `broken` (how many) and `code` (its repository's city stands in it).
   Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count) and `running` (stations a
   routine or an agent works at). Null otherwise.

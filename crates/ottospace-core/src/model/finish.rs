@@ -424,12 +424,26 @@ impl Model {
     /// Undo offered. Its conversation on show stays so, the run kept on the rail as done: put
     /// away, its space would move the drawer on (`follow_space`) under the user.
     pub(super) fn verdict_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        // A note it leaves a routine waits for the user first (`verdict_waited`).
+        if self.board_asks(id).next().is_some() {
+            return;
+        }
         // As Done's: a Later ends, else its agent stopped would wake it.
         self.finish.snoozed.retain(|snooze| snooze.task != id);
         self.stop_call(id, effects);
         self.tasks.set_state(id, State::Done);
         if !self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(id)) {
             self.set_aside(id, effects);
+        }
+    }
+
+    /// Run `id`'s last note answered: its `normal` verdict, held for it, makes it done now.
+    pub(crate) fn verdict_waited(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        let normal = |t: &&crate::tasks::Task| {
+            t.state == State::NeedsYou && t.verdict.as_ref().is_some_and(|v| v.level == crate::routines::Level::Normal)
+        };
+        if self.tasks.live(id).filter(normal).is_some() && self.run_over(id) {
+            self.verdict_done(id, effects);
         }
     }
 

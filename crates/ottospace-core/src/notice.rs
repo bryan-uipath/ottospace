@@ -11,6 +11,8 @@ pub const USERS_ALONE: &str = "only the user dismisses a notice";
 pub const MEETING: &str = "Meeting started";
 /// A failure of the user's `config.ts` in the state: its title and error are the file's words.
 pub const CONFIG_TS: &str = "config.ts failed";
+/// And of one reloaded: which commands came or went are the user's words.
+pub const CONFIG_TS_RELOADED: &str = "config.ts reloaded";
 
 /// How pressing a notice is, least first: the bar's colour, and what may replace what. A
 /// meeting that started is time-critical: over a warning, under an error.
@@ -42,6 +44,7 @@ pub enum Level {
 /// | `editor` | info | the app | yes |
 /// | `undo` | info | the sender: a workspace deleted or updated (a tab saved again, added or removed), offered back (`Workbooks::notice`) | no |
 /// | `config_ts` | error | the app: the user's `config.ts`, or a command of it, failed | yes |
+/// | `config_ts_reloaded` | info | the app: a save of `config.ts` is on, offered back (`Model::config_ts_reloaded`) | yes |
 /// | `meeting` | meeting | the app: a meeting started and no call is on (`Calendar::banner`) | yes |
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,6 +73,8 @@ pub enum Kind {
     Meeting,
     /// The user's `config.ts` failed, or a command of it. Why is drawn, never in the state (`CONFIG_TS`).
     ConfigTs,
+    /// A save of `config.ts` was reloaded. What changed is drawn, never in the state (`CONFIG_TS_RELOADED`).
+    ConfigTsReloaded,
     /// The user's change that may be taken back for a few seconds: a workspace deleted or updated.
     Undo,
 }
@@ -81,7 +86,7 @@ impl Kind {
                 Level::Error
             }
             Kind::Refused | Kind::Keys => Level::Warning,
-            Kind::Told | Kind::SettingsRestart | Kind::Editor | Kind::Undo => Level::Info,
+            Kind::Told | Kind::SettingsRestart | Kind::Editor | Kind::Undo | Kind::ConfigTsReloaded => Level::Info,
             Kind::Meeting => Level::Meeting,
         }
     }
@@ -101,7 +106,7 @@ impl Kind {
             // Only a meeting with an `https:` link: the shell asks the calendar.
             Kind::Meeting => Some(Offer::Join),
             // Taken only from the user's click: a client's is refused (`WorkbookUndo`).
-            Kind::Undo => Some(Offer::Undo),
+            Kind::Undo | Kind::ConfigTsReloaded => Some(Offer::Undo),
             _ => None,
         }
     }
@@ -120,7 +125,8 @@ impl Kind {
     /// Zen holds its card back until it ends: news of the app or the calendar, not an answer to the
     /// user's step, a failure or unsaved work.
     pub fn waits_in_zen(self) -> bool {
-        matches!(self, Kind::Meeting | Kind::SettingsProblem | Kind::SettingsRestart | Kind::Start | Kind::Keys)
+        use Kind::*;
+        matches!(self, Meeting | SettingsProblem | SettingsRestart | Start | Keys | ConfigTsReloaded)
     }
 
     /// How long its card's bar takes from whole to nothing, in ms. None: it has none.
@@ -193,6 +199,7 @@ impl Notice {
         match self.kind {
             Kind::Meeting => MEETING,
             Kind::ConfigTs => CONFIG_TS,
+            Kind::ConfigTsReloaded => CONFIG_TS_RELOADED,
             _ => &self.text,
         }
     }
@@ -452,6 +459,7 @@ mod tests {
             (Meeting, Level::Meeting, Some(Offer::Join), true),
             (Undo, Level::Info, Some(Offer::Undo), true),
             (ConfigTs, Level::Error, None, true),
+            (ConfigTsReloaded, Level::Info, Some(Offer::Undo), true),
         ];
         for (kind, level, offer, held) in table {
             assert_eq!((kind.level(), kind.offer(), kind.held()), (level, offer, held), "{kind:?}");
@@ -470,7 +478,7 @@ mod tests {
         use Kind::*;
         use Origin::*;
         let all = [Failed, Refused, Unsaved, Told, SettingsProblem, SettingsRestart, Start, Keys];
-        for kind in all.into_iter().chain([Editor, Meeting, Undo, ConfigTs]) {
+        for kind in all.into_iter().chain([Editor, Meeting, Undo, ConfigTs, ConfigTsReloaded]) {
             let answer = matches!(kind, Refused | Told | Undo);
             assert_eq!(kind.about() == About::Sender, answer, "{kind:?}");
             // The user's own always shows; anyone else's only when it is about the app.
@@ -559,7 +567,7 @@ mod tests {
     #[test]
     fn information_and_warnings_run_out_and_errors_meetings_and_undos_do_not() {
         use Kind::*;
-        for kind in [Told, SettingsRestart, Editor] {
+        for kind in [Told, SettingsRestart, Editor, ConfigTsReloaded] {
             assert_eq!(kind.lasts(), Some(INFO_MS), "{kind:?}");
         }
         for kind in [Refused, Keys] {
