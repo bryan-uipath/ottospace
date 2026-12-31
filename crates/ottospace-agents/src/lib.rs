@@ -630,7 +630,7 @@ pub fn structured(
 
 /// `structured`, held to `access` on the worker's settings alone (`RunnerSpec::confined`): Claude by its
 /// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `tools`: those of
-/// `attach`'s it has (Claude alone as yet).
+/// `attach`'s it has.
 pub fn confined(
     runner: RunnerId,
     cwd: &Path,
@@ -646,16 +646,30 @@ pub fn confined(
             Some((attach::allow(argv, tools), Box::new(claude::Claude::with_tools(tools))))
         }
         RunnerId::Claude => Some((argv, wire)),
-        RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write)?))),
+        RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write, tools)?))),
     }
 }
 
-/// How a runner's CLI is asked which models it offers: what to run, the lines written to it, and
+/// How a runner's CLI is asked one thing, with no turn: what to run, the lines written to it, and
 /// the reading of each line it writes back (`None` until the one that answers; `Some` empty: none).
-pub struct ModelsAsk {
+pub struct CliAsk<T> {
     pub argv: Argv,
     pub lines: Vec<String>,
-    pub read: fn(&str) -> Option<Vec<ottospace_core::agents::Found>>,
+    pub read: fn(&str) -> Option<Vec<T>>,
+}
+
+/// Which models it offers.
+pub type ModelsAsk = CliAsk<ottospace_core::agents::Found>;
+
+/// How full its account's windows are; none where they are not its to say (a token's account).
+pub type UsageAsk = CliAsk<ottospace_core::limits::Window>;
+
+/// `UsageAsk` for `runner`.
+pub fn usage_ask(runner: RunnerId) -> UsageAsk {
+    match runner {
+        RunnerId::Claude => claude::usage_ask(),
+        RunnerId::Codex => codex::usage_ask(),
+    }
 }
 
 /// `ModelsAsk` for `runner`.

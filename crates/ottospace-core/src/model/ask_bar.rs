@@ -3070,12 +3070,12 @@ mod tests {
         m.update(Action::SetRepoDirs { dirs }.sent_by(Origin::System));
         for enter in [Action::Sneak { targets: vec![target] }, Action::WorktreeEdit { repo: "/code/app".into() }] {
             m.update(enter.sent_by(Origin::User));
-            let was = (m.sneak.is_some(), m.mark_input.is_some());
+            let was = (m.sneak.is_some(), m.inline_input.is_some());
             assert!(was.0 || was.1);
             m.ask_bar.as_mut().unwrap().asked.as_mut().unwrap().elsewhere = false;
             m.update(Action::AskBarElsewhere.sent_by(Origin::User));
             assert!(!m.ask_elsewhere_due());
-            assert_eq!((m.sneak.is_some(), m.mark_input.is_some()), was);
+            assert_eq!((m.sneak.is_some(), m.inline_input.is_some()), was);
         }
     }
 

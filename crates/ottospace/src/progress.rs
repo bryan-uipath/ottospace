@@ -1,5 +1,5 @@
-//! Shell half of a task's progress: the Tasks section's State | Project switch, the Project
-//! view's groups with their bar of states, the Today footer, and a task's hover card. What each
+//! Shell half of a task's progress: the Tasks section's State | Project | Machine switch, the
+//! last two's groups with their bar of states, the Today footer, and a task's hover card. What each
 //! says is the core's (`Model::project_groups`, `Model::today`, `Model::card`); this draws it.
 
 use gpui::{
@@ -223,6 +223,9 @@ fn bar(segments: Segments) -> Div {
         .children(parts.map(|(share, color)| div().h_full().w(relative(*share)).bg(rgb(color))))
 }
 
+/// The least sidebar that holds the Tasks header with the three-word switch in it, in points.
+const SWITCH_ROOM: f32 = 330.;
+
 impl Workspace {
     /// A switch of a few words, one of them on: (sneak id, label, on). A click on one calls
     /// `click` with its place, and goes no further (a heading under it does not fold).
@@ -252,14 +255,27 @@ impl Workspace {
         container.children(options.iter().copied().enumerate().map(|(at, o)| option(at, o)))
     }
 
-    /// The Tasks header's switch: State | Project. A click picks one.
+    fn machine_view_offered(&self) -> bool {
+        self.model.machines_offered() || self.model.tasks_shown() == TasksView::Machine
+    }
+
+    /// Whether the switch is on a line under the header: its three words in a narrow sidebar (the default
+    /// width too) would push + and the pin out of it.
+    pub(crate) fn tasks_switch_under(&self) -> bool {
+        self.machine_view_offered() && self.slides.sidebar < SWITCH_ROOM
+    }
+
+    /// The Tasks header's switch: State | Project, and Machine once one is paired (or it is on). A click picks one.
     pub(crate) fn tasks_view_switch(&self, cx: &mut Context<Self>) -> Div {
-        let view = self.model.tasks_view;
-        let options = [
+        let view = self.model.tasks_shown();
+        let mut options = vec![
             ("tasks-view:state", "State", view == TasksView::State),
             ("tasks-view:project", "Project", view == TasksView::Project),
         ];
-        let views = [TasksView::State, TasksView::Project];
+        if self.machine_view_offered() {
+            options.push(("tasks-view:machine", "Machine", view == TasksView::Machine));
+        }
+        let views = [TasksView::State, TasksView::Project, TasksView::Machine];
         self.switch(&options, move |this, at, window, cx| this.click_tasks_view(views[at], window, cx), cx)
     }
 
@@ -268,27 +284,34 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The Project view: per project its line (fold mark, its name, the bar of states), its open
+    /// The Project view, or the Machine view (`by_machine`): per project its line (fold mark, its name, the bar of states), its open
     /// tasks under a caption a state, then "Done · n". `listed`: rows of the list before; each line is a row, as list mode walks them.
     pub(crate) fn render_projects(
         &self,
         groups: Vec<ProjectGroup>,
+        by_machine: bool,
         listed: &mut usize,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let (control, none) = if by_machine { ("task-machine", "this Mac") } else { ("project", "no project") };
+        let toggle = |name: Option<String>, done| match by_machine {
+            true => Action::ToggleMachine { machine: name, done },
+            false => Action::ToggleProject { project: name, done },
+        };
         let mut rows = Vec::new();
         for group in groups {
             let key = group.project.clone().unwrap_or_default();
-            let name = group.project.clone().unwrap_or_else(|| "no project".to_string());
+            let name = group.project.clone().unwrap_or_else(|| none.to_string());
             let (project, tip) = (group.project.clone(), group.bar.tip());
             let open = group.bar.needs_you + group.bar.running + group.bar.sleeping + group.bar.later;
             let states = div()
-                .id(gpui::ElementId::Name(format!("project-bar:{key}").into()))
+                .id(gpui::ElementId::Name(format!("{control}-bar:{key}").into()))
                 .child(bar(group.bar))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
-            let fold = Action::ToggleProject { project, done: false };
+            let fold = toggle(project, false);
             let head = (!group.folded, *listed);
-            let heading = self.group_heading(format!("project:{key}"), head, (name, open), None, fold, cx);
+            let heading =
+                self.group_heading(format!("{control}:{key}"), head, (name.clone(), open), Some(name), fold, cx);
             rows.push(heading.child(states).into_any_element());
             *listed += 1;
             if group.folded {
@@ -318,10 +341,9 @@ impl Workspace {
                 }
             }
             if group.done > 0 {
-                let project = group.project.clone();
-                let fold = Action::ToggleProject { project, done: true };
+                let fold = toggle(group.project.clone(), true);
                 let (head, name) = ((group.done_open, *listed), ("Done".to_string(), group.done));
-                let heading = self.group_heading(format!("project-done:{key}"), head, name, None, fold, cx);
+                let heading = self.group_heading(format!("{control}-done:{key}"), head, name, None, fold, cx);
                 group_rows.push(crate::ui::nested(heading, 1).into_any_element());
                 *listed += 1;
                 for row in group.done_rows {
@@ -353,7 +375,7 @@ impl Workspace {
 }
 
 /// What the state reply says of the Tasks section's progress: the Project view as drawn, the
-/// footer, and every listed task's card (numbers and names; the title is the user's own).
+/// Machine view while it is on, the footer, and every listed task's card (numbers and names; the title is the user's own).
 pub fn snapshot(workspace: &Workspace) -> serde_json::Value {
     let now = crate::now_ms();
     let model = &workspace.model;
@@ -366,9 +388,21 @@ pub fn snapshot(workspace: &Workspace) -> serde_json::Value {
         .filter(|task| task.group().is_some() || (task.snoozed_until().is_some() && task.undone()))
         .filter_map(|task| Some((task.id.to_string(), serde_json::json!(model.card(task.id, now)?))))
         .collect();
+    // Only while on: each reply carries it.
+    let machines = (model.tasks_shown() == TasksView::Machine).then(|| {
+        let named = |group: ProjectGroup| {
+            let machine = group.project.clone();
+            let mut group = serde_json::json!(group);
+            group.as_object_mut().map(|fields| fields.remove("project"));
+            group["machine"] = machine.into();
+            group
+        };
+        model.machine_groups(now).into_iter().map(named).collect::<Vec<_>>()
+    });
     serde_json::json!({
-        "view": model.tasks_view,
+        "view": model.tasks_shown(),
         "projects": model.project_groups(now),
+        "machines": machines,
         "today": { "done": today.done, "running": today.running, "agent_ms": today.agent_ms, "line": today.line() },
         "cards": cards,
     })

@@ -128,10 +128,10 @@ The dot at a checkout row's left says what happens in that checkout (`Model::che
 - The state's rows carry `activity` and `pulsing`, a repository its name's `dot` (`working`,
   `needs_you`, null); never a commit's message.
 
-## A new worktree (`WorktreeEdit`, `MarkSubmit`, `Effect::AddWorktree`, `WorktreeAdded`)
+## A new worktree (`WorktreeEdit`, `InlineSubmit`, `Effect::AddWorktree`, `WorktreeAdded`)
 
 1. The user's + on a name (or `a` in list mode) opens a one-line field under it, as a workbook's
-   name is typed (`MarkInput::Worktree`). Only the user: the core refuses `WorktreeEdit`, and
+   name is typed (`InlineInput::Worktree`). Only the user: the core refuses `WorktreeEdit`, and
    any edit, ↵ or Esc of the field, from any other origin. There is no socket request.
 2. ↵ checks the branch as `git check-ref-format --branch` would, and stricter (`check_branch`):
    not empty, at most 200 bytes, no leading `-`, no space, control character, `~ ^ : ? * [ \`,

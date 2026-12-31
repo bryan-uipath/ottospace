@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Action, Effect, Kind, Model, Origin, PaneId};
 use crate::edit::{Edit, Field};
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 use crate::tasks::TaskId;
 
 /// Why a client's address, step or field key is refused: a page goes where the user says.
@@ -331,7 +331,7 @@ impl Model {
     /// A new web pane `axis` of the focused one (the picker's Web page, always), its address to type.
     pub(crate) fn web_beside(&mut self, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
         let web = |m: &Model| m.focused.filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })));
-        if !self.mark_input_may_start() && !self.talk_typing_free() {
+        if !self.inline_may_start() && !self.talk_typing_free() {
             return;
         }
         // The focused web pane's profile: a page beside a work page logs in as work.
@@ -377,14 +377,14 @@ impl Model {
     pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind) else { return };
         // Only a pane on show has its address to click: none of another tab.
-        if !self.mark_input_may_start() || !self.on_show(pane) {
+        if !self.inline_may_start() || !self.on_show(pane) {
             return;
         }
         let url = url.clone();
         self.focus(pane, effects);
         let mut text = Field::new(&url, MAX_ADDRESS);
         text.apply(Edit::SelectAll);
-        self.mark_input = Some(MarkInput::Address { pane, text });
+        self.inline_input = Some(InlineInput::Address { pane, text });
     }
 
     /// What the user's ⌘L does on a web page: its address to type, or, typed in already, all of it
@@ -411,7 +411,7 @@ impl Model {
         if file_path(&url).is_some_and(|path| sealed(&path)) {
             return effects.push(Effect::Notice { text: SEALED_ELSEWHERE.into() });
         }
-        self.mark_input = None;
+        self.inline_input = None;
         if let Some(found) = self.panes.iter_mut().find(|p| p.id == pane)
             && let Kind::Web { url: was, .. } = &mut found.kind
         {
@@ -724,10 +724,10 @@ impl Model {
 
     /// An address typed for a pane that closed meanwhile: the typing ends.
     pub(crate) fn settle_web_address(&mut self) {
-        if let Some(MarkInput::Address { pane, .. }) = &self.mark_input
+        if let Some(InlineInput::Address { pane, .. }) = &self.inline_input
             && !self.panes.iter().any(|p| p.id == *pane)
         {
-            self.mark_input = None;
+            self.inline_input = None;
         }
     }
 }
@@ -811,7 +811,7 @@ mod tests {
         let pane = web(&mut m);
         m.update(Action::WebAddressEdit { pane });
         m.update(Action::FieldEdit { edit: Edit::Insert("/tmp/m/index.html".into()) });
-        let effects = m.update(Action::MarkSubmit);
+        let effects = m.update(Action::InlineSubmit);
         let file = "file:///tmp/m/index.html".to_string();
         assert!(effects.contains(&Effect::WebLoad { pane, url: file.clone() }), "{effects:?}");
         // The page says it is there: kept.
@@ -821,7 +821,7 @@ mod tests {
         m.update(Action::SetTerminals { terminals: Vec::new(), home: Some("/Users/me".into()) });
         m.update(Action::WebAddressEdit { pane });
         m.update(Action::FieldEdit { edit: Edit::Insert(" ~/r/index.html".into()) });
-        let effects = m.update(Action::MarkSubmit);
+        let effects = m.update(Action::InlineSubmit);
         assert!(
             effects.contains(&Effect::WebLoad { pane, url: "file:///Users/me/r/index.html".into() }),
             "{effects:?}"
@@ -850,7 +850,7 @@ mod tests {
         m.update(Action::WebAddressEdit { pane });
         assert_eq!(m.focused, Some(pane));
         // Never in the state: an address may carry a token.
-        let state = serde_json::to_string(&m.mark_input).unwrap_or_default();
+        let state = serde_json::to_string(&m.inline_input).unwrap_or_default();
         assert!(!state.contains("example.com"), "{state}");
         assert!(m.field_hidden());
         assert_eq!(
@@ -858,15 +858,15 @@ mod tests {
             Some(("address", "https://example.com/a".into()))
         );
         m.update(Action::FieldEdit { edit: Edit::Insert("example.org/b".into()) });
-        let effects = m.update(Action::MarkSubmit);
+        let effects = m.update(Action::InlineSubmit);
         assert!(effects.contains(&Effect::WebLoad { pane, url: "https://example.org/b".into() }), "{effects:?}");
         assert_eq!(m.keyboard_web(), Some(pane));
         assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/b"));
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         // Not an address: the field stays, nothing loads, the toast says why.
         m.update(Action::WebAddressEdit { pane });
         m.update(Action::FieldEdit { edit: Edit::Insert("javascript:alert(1)".into()) });
-        assert_eq!(m.update(Action::MarkSubmit), [Effect::Notice { text: NOT_AN_ADDRESS.into() }]);
+        assert_eq!(m.update(Action::InlineSubmit), [Effect::Notice { text: NOT_AN_ADDRESS.into() }]);
         assert!(m.field().is_some());
         // A copy from it keeps it open, the words typed so far too.
         m.update(Action::Copied {
@@ -877,7 +877,7 @@ mod tests {
         });
         assert!(m.field().is_some());
         // Esc leaves it as it was.
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         assert_eq!(url(&m, pane).as_deref(), Some("https://example.org/b"));
     }
 
@@ -893,24 +893,24 @@ mod tests {
         assert_eq!(url(&m, pane).as_deref(), Some(""));
         assert_eq!(m.field().map(|(of, _)| of), Some("address"));
         m.update(Action::FieldEdit { edit: Edit::Insert("example.com".into()) });
-        assert!(m.update(Action::MarkSubmit).contains(&Effect::WebLoad { pane, url: "https://example.com".into() }));
+        assert!(m.update(Action::InlineSubmit).contains(&Effect::WebLoad { pane, url: "https://example.com".into() }));
         // Again on the web pane: its address, no other pane.
         m.update(right);
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 1, Some("address")));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         // The picker's Web page on a web pane: a new pane, always.
         let items = vec![crate::model::PickItem::Web];
         m.update(Action::OpenPicker { axis: crate::layout::Axis::Right, new_tab: false, items });
         m.update(Action::PickerChoose { index: Some(0) });
         assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 2, Some("address")));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         // ⌘⇧B on a web pane: a page below it, not its address.
         let on = m.focused;
         m.update(Action::WebNew { axis: Axis::Down });
         let new = m.focused.unwrap_or_default();
         let below = |tree: &crate::layout::Node| on.is_some_and(|on| tree.is_split(on, new, Axis::Down, false));
         assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(below)), (before + 3, true));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         // ⌘⇧B on another pane: a web pane below it.
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let term = m.focused;
@@ -918,7 +918,7 @@ mod tests {
         let below = m.focused.unwrap_or_default();
         let split = |tree: &crate::layout::Node| term.is_some_and(|term| tree.is_split(term, below, Axis::Down, false));
         assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 5, true));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
     }
 
     #[test]
@@ -935,7 +935,7 @@ mod tests {
         assert_eq!(selected(&m), Some(("address", String::new())));
         assert!(key(&mut m));
         assert_eq!(selected(&m), Some(("address", "example.org".into())));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         // A client's is the conversation's, as before.
         assert_eq!(m.address_key(Origin::Socket), None);
         // Nor under a dialog, though the page keeps the focus.
@@ -971,18 +971,18 @@ mod tests {
             assert_eq!((m.panes.len(), url(&m, pane).as_deref()), (before + 1, Some("")), "{axis:?}");
             assert_eq!(
                 (m.field().map(|(of, _)| of), m.mode()),
-                (Some("address"), crate::model::Mode::Mark),
+                (Some("address"), crate::model::Mode::Inline),
                 "{axis:?}"
             );
             // The keys stay with the page, not the conversation.
-            m.update(Action::MarkCancel);
+            m.update(Action::InlineCancel);
             assert_eq!(m.mode(), crate::model::Mode::Normal, "{axis:?}");
             // The conversation's keys again, a web pane focused: a new page, not that one's address.
             talk(&mut m);
             m.update(Action::WebNew { axis });
             assert_ne!(m.focused, Some(pane), "{axis:?}");
             assert_eq!((m.panes.len(), m.field().map(|(of, _)| of)), (before + 2, Some("address")), "{axis:?}");
-            m.update(Action::MarkCancel);
+            m.update(Action::InlineCancel);
             // Under the key reference: none.
             talk(&mut m);
             m.keys = true;
@@ -1017,7 +1017,7 @@ mod tests {
         assert_eq!((m.focused, m.panes.iter().filter(|p| p.kind == tools).count()), (Some(open), 1));
         // A page with no address yet, or no page: none.
         m.update(Action::WebNew { axis: Axis::Right });
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         let before = m.panes.len();
         m.update(Action::WebTools { axis: Axis::Right });
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
@@ -1099,7 +1099,7 @@ mod tests {
         let items = vec![crate::model::PickItem::Web];
         m.update(Action::OpenPicker { axis: crate::layout::Axis::Right, new_tab: false, items });
         m.update(Action::PickerChoose { index: Some(0) });
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         let other = m.panes.iter().find(|p| p.id != pane && matches!(p.kind, Kind::Web { .. })).map(|p| p.id);
         assert_eq!(other.and_then(|id| profile(&m, id)), Some(Some("work".into())));
         m.update(Action::WebProfile { pane, profile: Some("default".into()) });
