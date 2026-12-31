@@ -1345,7 +1345,7 @@
   // The new-task box (`TaskBox`): closed, one line; open, the field in its inset with one row (+, the mic,
   // comment, what it points at, Start), then the dropdowns and the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "+": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { "=": "Its name; none: its page's title", ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
+  const PICK_TIP = { "=": "Its name; none: its page's title", ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
   const BOX_CHIPS = 2; // as `chat_page::BOX_CHIPS`
   function boxEl(f) {
     const t = f.task;
@@ -1448,14 +1448,14 @@
       if (p.badge) b.appendChild(icon(p.badge, "ti"));
       b.appendChild(el("span", "l", p.label));
       if (p.branch) b.appendChild(el("span", "b", "· " + p.branch));
-      b.dataset.more = p.mark; b.title = PICK_TIP[p.mark];
+      b.dataset.more = p.mark; b.title = PICK_TIP[p.mark] + (p.mark === ">" && t.flips ? " · ⌥⌘N switches it" : "");
       picks.appendChild(b);
     }
     const over = ctl(el("span", "pick over", "…"), "picker:…");
     over.dataset.over = "1"; over.title = "The rest"; over.hidden = true;
     picks.appendChild(over);
     picks.appendChild(el("span", "sp"));
-    if (f.hint) picks.appendChild(el("span", "hint", f.hint));
+    if (f.hint) picks.appendChild(el("span", "hint" + (t.naming ? " keep" : ""), f.hint));
     const tags = ctl(el("span", "ib", "?"), "compose-sheet");
     tags.dataset.act = "sheet"; tags.title = "Tags you can type · ⌘/";
     picks.appendChild(tags);
@@ -1476,7 +1476,7 @@
   }
 
   // The box's row in its width: short of room the hint goes, then its dropdowns into "…", the
-  // defaults before what the user chose; where and who stay longest.
+  // defaults before what the user chose; where and who stay longest. While the name is typed, its keys and it stay.
   function fitBox() {
     const row = foot.querySelector("body.box .picks");
     if (!row) return;
@@ -1487,10 +1487,11 @@
     if (hint) hint.hidden = false;
     over.hidden = true; over.classList.remove("set");
     const tight = () => row.scrollWidth > row.clientWidth + 1;
-    if (tight() && hint) hint.hidden = true;
+    const naming = hint?.classList.contains("keep");
+    if (tight() && hint && !naming) hint.hidden = true;
     const order = ["#", "%", "~", "?", "!", "@"];
     const rank = (p) => order.indexOf(p.dataset.more) + (p.classList.contains("set") ? order.length : 0);
-    for (const p of all.filter((p) => p.dataset.more !== ">").sort((a, b) => rank(a) - rank(b))) {
+    for (const p of all.filter((p) => p.dataset.more !== ">" && !(naming && p.dataset.more === "=")).sort((a, b) => rank(a) - rank(b))) {
       if (!tight()) break;
       over.hidden = false; p.hidden = true;
       if (p.classList.contains("set")) over.classList.add("set");

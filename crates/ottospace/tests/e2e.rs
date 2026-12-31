@@ -6467,10 +6467,10 @@ fn a_remote_device_reads_a_tasks_name_needs_line_and_brief() {
 }
 
 /// A done task's row offers Clear alone: the user's click takes it off the list and Undo puts it
-/// back; a client's is refused. Each heading's fold mark, name and count share one middle.
+/// back; a client's is refused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_done_row_offers_clear_and_headings_share_a_middle() {
+fn a_done_row_offers_clear() {
     let otto = Otto::launch("clear");
     for (title, state) in [("open", "running"), ("finished", "done")] {
         otto.call(json!({"cmd": "task_add", "title": title, "priority": 2, "state": state}));
@@ -6498,18 +6498,6 @@ fn a_done_row_offers_clear_and_headings_share_a_middle() {
     assert_eq!((listed(&mine), &mine["tasks_bar"]["undo"]), (vec![1], &json!("Cleared")));
     let back = otto.user_click(at(otto.control("task-undo"), 0.5, 0.5));
     assert_eq!(listed(&back), [1, 2]);
-    // Each heading's fold mark, name and count: one vertical middle, within a point.
-    let rects = otto.drawn()["heading_rects"].clone();
-    for heading in ["running", "done"] {
-        let middle = |part: &str| {
-            let r = rect(&rects[format!("{heading}:{part}")]);
-            r[1] + r[3] / 2.0
-        };
-        let fold = middle("fold");
-        for part in ["label", "count"] {
-            assert!((middle(part) - fold).abs() <= 1.0, "{heading}:{part} {rects}");
-        }
-    }
 }
 
 #[test]
@@ -27296,7 +27284,7 @@ fn the_user_grants_an_app_from_the_status_bars_robot() {
     assert_eq!(labels(&otto), ["Mail · Off", "Notes · Off"]);
     let item = |o: &Otto, n: usize| at(rect(&o.drawn()["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
     otto.user_click(item(&otto, 1));
-    assert_eq!(labels(&otto), ["✓ Off", "See", "See and act (only sees, for now)"]);
+    assert_eq!(labels(&otto), ["✓ Off", "See", "See and act (only sees, for now)"], "`desktop_act` is off");
     otto.user_click(item(&otto, 1));
     otto.wait_for("granted", |o| Some(o.drawn()["status_bar"]["apps"]["granted"].clone()).filter(|g| g == 1));
     let listed = otto.call(json!({"cmd": "windows"}));
@@ -27321,7 +27309,7 @@ fn the_user_grants_an_app_from_the_status_bars_robot() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps")];
-    let (_root, record, env) = native_setup("window-read", &[], &extra);
+    let (root, record, env) = native_setup("window-read", &[], &extra);
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = Otto::launch_with("window-read", &pairs);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -27367,6 +27355,48 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
         let none = read(json!({"cmd": "window_read", "window": 1, "query": "nowhere", "pass": pass}));
         (!none.is_empty() && !none.contains("less than a second")).then_some(())
     });
+    // Its picture, on the same terms: covered, none; in view, a file that goes with the grant.
+    let look = json!({"cmd": "window_look", "window": 1, "pass": pass});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window(2, "Mail"), window(1, "Notes")]}));
+    let covered = read(look.clone());
+    assert!(covered.contains("not in view"), "{covered}");
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window(1, "Notes"), window(2, "Mail")]}));
+    let looked: Value = otto.raw(&look.to_string());
+    assert_eq!((&looked["ok"], &looked["id"], &looked["pane"]), (&json!(true), &json!(1), &Value::Null), "{looked}");
+    let png = PathBuf::from(looked["captured"]["path"].as_str().unwrap_or_else(|| panic!("{looked}")));
+    assert!(std::fs::read(&png).expect("the picture").starts_with(b"\x89PNG"));
+    let soon = read(look.clone());
+    assert!(soon.contains("less than a second"), "{soon}");
+    let settings = root.join("home/settings.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&settings).expect("settings")).expect("JSON");
+    kept["desktop_grants"] = json!({});
+    std::fs::write(&settings, kept.to_string()).expect("write settings");
+    otto.wait_for("the picture gone", |_| (!png.exists()).then_some(()));
+    let off = read(look);
+    assert!(off.contains("Notes is Off"), "{off}");
+    // The user's audit has each step, refused or served, and the unchanged window's picture once.
+    let mut audits = std::fs::read_dir(root.join("home/audit")).expect("the audits").flatten();
+    let audit = audits.next().expect("the task's").path();
+    assert!(audit.file_name().is_some_and(|n| n.to_string_lossy().starts_with("1-")) && audits.next().is_none());
+    let steps = otto.wait_for("the audit", |_| {
+        let text = std::fs::read_to_string(audit.join("steps.jsonl")).ok()?;
+        let lines = text.lines().filter(|l| !l.is_empty());
+        let steps: Vec<Value> = lines.map(|l| serde_json::from_str(l).expect("a step a line")).collect();
+        let off = |s: &Value| s["what"] == "look" && s["refused"].as_str().is_some_and(|why| why.contains("is Off"));
+        steps.iter().any(off).then_some(steps)
+    });
+    let pictured = |what: &str| {
+        let served = steps.iter().filter(|s| s["what"] == what && s["refused"].is_null());
+        served.filter_map(|s| s["picture"].as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
+    let (reads, looks) = (pictured("read"), pictured("look"));
+    assert!(!reads.is_empty() && looks.len() == 1 && reads.iter().all(|p| *p == looks[0]), "{steps:?}");
+    assert!(
+        steps.iter().all(|s| s["app"] == "Notes" && (s["refused"].is_null() || s["picture"].is_null())),
+        "{steps:?}"
+    );
+    let files = std::fs::read_dir(&audit).expect("its folder").flatten();
+    assert_eq!(files.filter(|f| f.path().extension().is_some_and(|e| e == "png")).count(), 1);
 }
 
 /// Behind the Curtain, or ottospace filling the display, a granted app's window is read, and ottospace's window is
@@ -27411,6 +27441,71 @@ fn an_agent_reads_behind_the_curtain_and_what_is_there_keeps_drawing() {
     // No window of an app it may see: nothing is kept awake.
     otto.call(json!({"cmd": "desktop_fixture", "windows": []}));
     otto.wait_for("opaque with nothing to see", whole);
+}
+
+/// A task's act on a desktop window in no pane shows its ghost cursor there, on the control, saying what it
+/// is doing; covered, it hides; shown again, it is back; gone after a while. `act_fixture`: nothing is pressed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_cursor_shows_over_a_desktop_window_it_acts_on() {
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps,desktop_act")];
+    let (_root, record, env) = native_setup("window-cursor", &[], &extra);
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = Otto::launch_with("window-cursor", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        let text = std::fs::read_to_string(record.join("pass")).ok()?;
+        text.ends_with('\n').then(|| text.trim().to_string())
+    });
+    let display = json!({"uid": "a", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "a"}));
+    let window = |id: u32, name: &str| {
+        let frame = json!({"x": 100.0, "y": 100.0, "w": 600.0, "h": 400.0});
+        let app = format!("com.example.{}", name.to_lowercase());
+        json!({"id": id, "pid": id * 10, "app": app, "name": name, "frame": frame, "title": "", "front": false})
+    };
+    let (notes, mail) = (window(1, "Notes"), window(2, "Mail"));
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [notes, mail]}));
+    let robot = otto.wait_for("the robot", |o| rect_opt(&o.drawn()["status_bar"]["apps"]["rect"]));
+    let item = |o: &Otto, n: usize| at(rect(&o.drawn()["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
+    otto.user_click(at(robot, 0.5, 0.5));
+    otto.user_click(item(&otto, 1));
+    assert_eq!(otto.drawn()["row_menu"]["items"][2]["label"], "See and act");
+    otto.user_click(item(&otto, 2));
+    otto.wait_for("granted", |o| (o.drawn()["status_bar"]["apps"]["granted"] == 1).then_some(()));
+    // No ref read: nothing to press, and it says so.
+    let unread = otto.raw(&json!({"cmd": "window_press", "window": 1, "ref": 1, "pass": pass}).to_string());
+    assert!(unread["error"].as_str().is_some_and(|e| e.contains("window_read window 1 first")), "{unread}");
+    let press =
+        json!({"cmd": "act_fixture", "window": 1, "target": [200, 150, 120, 30], "status": "Sending it", "pass": pass});
+    otto.call(press.clone());
+    let cursor =
+        |o: &Otto| Some(o.drawn()["window_act_rects"]["1"].clone()).filter(|g| g["mark"] == "ring" && g["lit"] == 1.0);
+    let ghost = otto.wait_for("its cursor", cursor);
+    assert_eq!(
+        (&ghost["cursor"], &ghost["number"], &ghost["status"]),
+        (&json!([360.0, 265.0]), &json!("T1"), &json!(true)),
+        "{ghost}"
+    );
+    // Mail over it: hidden within a look or two, then back.
+    let shown = |o: &Otto| !o.drawn()["window_act_rects"]["1"].is_null();
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [mail, notes]}));
+    otto.wait_for("hidden", |o| (!shown(o)).then_some(()));
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [notes, mail]}));
+    otto.call(press);
+    otto.wait_for("back", |o| shown(o).then_some(()));
+    // Mail over its left and top edges: drawn in all the rest of it.
+    let mut edge = mail.clone();
+    edge["frame"] = json!({"x": 0.0, "y": 0.0, "w": 150.0, "h": 900.0});
+    let mut top = window(3, "Mail");
+    top["frame"] = json!({"x": 0.0, "y": 0.0, "w": 900.0, "h": 140.0});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [edge, top, notes]}));
+    let page = |o: &Otto| rect_opt(&o.drawn()["window_act_rects"]["1"]["page"]).filter(|page| page[0] > 100.0);
+    assert_eq!(otto.wait_for("in the clear part", page), [150.0, 140.0, 550.0, 360.0]);
+    otto.wait_for("gone by itself", |o| (!shown(o)).then_some(()));
 }
 
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
@@ -41162,9 +41257,8 @@ fn list_mode_brings_a_task_heading_back_into_view() {
         otto.wait_for(&format!("task {want}"), |o| (o.drawn()["state"]["list"] == want).then_some(()));
     }
     let top = |o: &Otto| {
-        let rects = o.drawn()["heading_rects"].clone();
-        let folds = rects.as_object()?.iter().filter(|(k, _)| k.ends_with(":fold"));
-        folds.map(|(_, r)| rect(r)[1]).reduce(f64::min)
+        let headings = o.controls().into_iter().filter(|(id, _)| id.starts_with("task-heading:"));
+        headings.map(|(_, frame)| frame[1]).reduce(f64::min)
     };
     assert!(top(&otto).is_none_or(|y| y < track[1]), "the heading scrolled away");
     // Back up to the heading: it comes into view, a heading being a row as a task is.
@@ -42609,9 +42703,16 @@ done
             (now["state"]["compose"] == "" && now["compose_applet"] == true).then_some(())
         });
     };
-    // With none yet, its one row is the +.
+    // With none yet, its one row is the +: a click, or ↵ on it in list mode.
     otto.user_click(at(otto.control("applets-empty:add"), 0.5, 0.5));
     otto.wait_for("the box, from the row", |_| (state()["compose_applet"] == true).then_some(()));
+    otto.user_key("escape");
+    if state()["mode"] != "list" {
+        otto.user_key("cmd-ctrl-e");
+    }
+    assert_eq!((&state()["mode"], &state()["state"]["list"]), (&json!("list"), &json!(0)));
+    otto.user_key("enter");
+    otto.wait_for("the box, by ↵", |_| (state()["compose_applet"] == true).then_some(()));
     otto.user_key("escape");
     opened();
     otto.user_key("escape");
@@ -42630,7 +42731,9 @@ done
         let rows = open["compose_picker"]["rows"].as_array().unwrap().clone();
         let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
         let at = names.iter().position(|name| name.starts_with(starts)).unwrap_or_else(|| panic!("{names:?}"));
-        (0..at).for_each(|_| drop(otto.user_key("down")));
+        let from = open["compose_picker"]["selected"].as_u64().unwrap() as usize;
+        let key = if at < from { "up" } else { "down" };
+        (0..at.abs_diff(from)).for_each(|_| drop(otto.user_key(key)));
         otto.user_key("enter");
         names[at].to_string()
     };
@@ -45772,6 +45875,16 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
     otto.wait_for("its menu again", |o| Some(o.drawn()["row_menu"].clone()).filter(|m| !m.is_null()));
     otto.user_key("down enter");
     otto.wait_for("back to its own", |o| read(o, 1, 0));
+    // The heading folds its files and its buttons; again unfolds them.
+    let fold = |hid: bool| {
+        otto.user_click(at(otto.control("change-group:branch"), 0.1, 0.5));
+        otto.wait_for("folded or not", |o| {
+            let bar = o.drawn()["changes_bar"].clone();
+            (bar["rows"][0]["row"].is_null() == hid && bar["pr_button"].is_null() == hid).then_some(())
+        });
+    };
+    fold(true);
+    fold(false);
 }
 
 #[test]
@@ -46269,6 +46382,31 @@ fn a_routines_run_is_given_the_notes_the_user_let_through() {
     assert_eq!((row(&otto)["asked"].as_u64(), row(&otto)["queued"].as_u64()), (Some(1), Some(0)));
     otto.user_click(leave);
     otto.wait_for("it let through", |o| (row(o)["queued"] == 1).then_some(()));
+    // The user's own, at the top of the board: another dismissed as it is typed leaves its words.
+    assert_eq!(ask(note.clone())["note"], 2);
+    let kept = || std::fs::read_to_string(root.join("home/routines.json")).unwrap();
+    let find = |kind: &str, end: &str| {
+        let found =
+            |o: &Otto| Some(o.controls().into_iter().find(|(id, _)| id.starts_with(kind) && id.ends_with(end))?.0);
+        at(steady(&otto.wait_for(kind, found)), 0.5, 0.5)
+    };
+    // A client's pointer is refused while the user types, or is asked: the state is read as it is.
+    let now = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let dismiss = find("routine-note:2:", "drop");
+    otto.click(find("board-write:", ""), 1);
+    assert!(otto.drawn()["field"].is_null(), "a client writes none");
+    otto.user_click(find("board-write:", ""));
+    otto.wait_for("its field", |o| (now(o)["field"]["of"] == "board").then_some(()));
+    let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
+    ["m", "a", "d", "e"].iter().for_each(|k| drop(key(k)));
+    otto.user_click(dismiss);
+    otto.wait_for("the other gone", |o| (now(o)["routines_bar"]["rows"][0]["asked"] == 0).then_some(()));
+    assert_eq!(now(&otto)["field"]["cursor"], 4, "the words went");
+    ["shift-enter", "u", "p"].iter().for_each(|k| drop(key(k)));
+    assert_eq!(now(&otto)["field"]["text"], "", "its words are in the state");
+    key("enter");
+    otto.wait_for("it queued", |_| kept().contains(r"made\nup").then_some(()));
+    key("escape");
     let state = otto.call(json!({"cmd": "state"}));
     assert!(!state.to_string().contains("closed on purpose"), "its words are in the state");
     // Its next run's first message has it; that run alone says it handled it.
@@ -46279,15 +46417,30 @@ fn a_routines_run_is_given_the_notes_the_user_let_through() {
     otto.user_click(at(steady("routine-run:0"), 0.5, 0.5));
     otto.wait_for("the run given it", |_| {
         let told = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
-        told.lines().any(|l| l.contains("routine-notes") && l.contains("closed on purpose")).then_some(())
+        told.lines()
+            .any(|l| l.contains("routine-notes") && l.contains("closed on purpose") && l.contains("user-notes"))
+            .then_some(())
     });
     let run = pass(&first);
     let done = |pass: &str| json!({"cmd": "routine_note_done", "note": 1, "did": "made-up: not raised", "pass": pass});
     assert_eq!(ask(done(&first))["ok"], false, "not a run's");
     assert_eq!(ask(done(&run)), json!({"ok": true}));
-    otto.wait_for("none queued", |o| (row(o)["queued"] == 0).then_some(()));
-    let kept = std::fs::read_to_string(root.join("home/routines.json")).unwrap();
-    assert!(kept.contains("made-up: not raised"), "{kept}");
+    otto.wait_for("it handled", |o| (row(o)["queued"] == 1).then_some(()));
+    assert!(kept().contains("made-up: not raised"), "{}", kept());
+    // Back on the board: handled ones go at once, the rest once the user says yes to the question.
+    if now(&otto)["state"]["sidebar"].is_null() {
+        otto.call(json!({"cmd": "section", "section": "routines"}));
+    }
+    let p = at(steady("routine-board:0"), 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": p[0], "y": p[1], "as": "user"}));
+    otto.user_click(p);
+    otto.user_click(find("board-clear:", ":handled"));
+    otto.wait_for("the handled one gone", |_| (!kept().contains("made-up: not raised")).then_some(()));
+    otto.user_click(find("board-clear:", ":all"));
+    otto.wait_for("the question", |o| (now(o)["state"]["confirm"]["board"] == true).then_some(()));
+    assert!(kept().contains(r"made\nup"));
+    key("cmd-enter");
+    otto.wait_for("all gone", |_| (!kept().contains(r"made\nup")).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

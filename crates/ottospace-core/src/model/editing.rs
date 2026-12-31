@@ -1804,7 +1804,7 @@ mod tests {
             front: Default::default(),
         };
         let ideas = Some(("/n/raw/ideas".to_string(), vec![page]));
-        let set = Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas };
+        let set = Action::SetProjects { unread: false, on: true, listed: vec![], areas: vec![], ideas };
         m.update(set.sent_by(Origin::System));
         let open = Action::ProjectOpen { path: IDEA.into(), axis: Axis::Right };
         m.update(open.clone());
@@ -1902,6 +1902,7 @@ mod tests {
         let mut m = Model::default();
         m.update(
             Action::SetProjects {
+                unread: false,
                 on: true,
                 listed: vec![],
                 areas: vec![],

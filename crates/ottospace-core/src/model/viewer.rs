@@ -586,8 +586,13 @@ impl Model {
 
     /// Viewer `id` shows a routine's board: the file under it takes no key.
     fn boards(&self, id: PaneId) -> bool {
-        let tabs = self.viewers.get(&id).and_then(|view| view.routine.as_ref());
-        tabs.is_some_and(|tabs| tabs.tab == RoutineTab::Board)
+        self.board_in(id).is_some()
+    }
+
+    /// The routine whose board viewer `id` shows.
+    pub(crate) fn board_in(&self, id: PaneId) -> Option<&str> {
+        let tabs = self.viewers.get(&id)?.routine.as_ref()?;
+        (tabs.tab == RoutineTab::Board).then_some(&tabs.name)
     }
 
     /// The routine `name`'s board is on show, in the tab on show.

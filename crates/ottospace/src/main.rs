@@ -8,7 +8,7 @@
 #![recursion_limit = "512"]
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -81,6 +81,7 @@ mod app_wheel;
 mod applets;
 mod apps;
 mod ask_panel;
+mod audit;
 mod awake;
 mod ax_debug;
 mod ax_mode;
@@ -1014,8 +1015,6 @@ enum Mark {
     ToastDispatch(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
-    /// A Tasks heading's fold mark (0), name (1) and count (2): a test run's `heading_rects`.
-    Heading(Heading, u8),
     /// A draft's row of the quit question, by its place in `Confirm::unsent`.
     QuitRow(usize),
     /// A question's buttons: its way out (0), its yes (1), its × (2).
@@ -1475,6 +1474,8 @@ struct Workspace {
     awake_holds: u64,
     /// The Curtain's asks of macOS and their answers.
     curtain: curtain::Answers,
+    /// The audits the last sweep found over (`sweep_audits`).
+    audits_over: BTreeSet<String>,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,
     /// A ⌘ shortcut on its way through GPUI, logged once it is taken (`key_arrived`).
@@ -2327,6 +2328,10 @@ impl Workspace {
                         this.sync_curtain_covers(cx);
                         this.sync_curtain_guard(window);
                         this.sync_behind(window);
+                        // A minute.
+                        if ticks.every(3750, 0) {
+                            this.sweep_audits(cx);
+                        }
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
@@ -2413,6 +2418,7 @@ impl Workspace {
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
         let projects = Action::SetProjects {
+            unread: false,
             on: config::notes_dir().is_some(),
             listed: Vec::new(),
             areas: Vec::new(),
@@ -2583,6 +2589,7 @@ impl Workspace {
             awake_held: Default::default(),
             awake_holds: 0,
             curtain: Default::default(),
+            audits_over: BTreeSet::new(),
             stall_log: event_log::Streak::default(),
             key_pending: None,
             echo_draw: None,
@@ -5210,6 +5217,18 @@ impl Workspace {
                     self.serve_window_read(id, pass, ((depth, nodes), pick), reply, window, cx);
                     continue;
                 }
+                Request::WindowLook { window: id } => {
+                    self.serve_window_look(id, pass, reply, window, cx);
+                    continue;
+                }
+                Request::WindowPress { window: id, node, status } => {
+                    self.serve_window_act(id, node, None, status, pass, reply, window, cx);
+                    continue;
+                }
+                Request::WindowSet { window: id, node, value, status } => {
+                    self.serve_window_act(id, node, Some(value), status, pass, reply, window, cx);
+                    continue;
+                }
                 Request::WindowPlace { window: id, display, region, rect } => {
                     let action = match control::region(region, rect) {
                         Ok(Some(region)) => Ok(Action::WindowPlace { window: id, display, region }),
@@ -5822,10 +5841,20 @@ impl Workspace {
                     self.dispatch(Action::Open { kind, axis: Axis::Right, beside: None }, origin, window, cx);
                     None
                 }
-                Request::ActFixture { pane, target: [x, y, w, h], text, status } => {
+                Request::ActFixture { pane, window: on, target: [x, y, w, h], text, status } => {
                     let what = if text.is_some() { AppUse::Set } else { AppUse::Press };
-                    match caller {
-                        ottospace_core::tasks::Caller::Task(task) => {
+                    match (caller, on) {
+                        (ottospace_core::tasks::Caller::Task(task), Some(id)) => {
+                            let target = Some(ottospace_core::Rect { x, y, w, h });
+                            let step = ottospace_core::model::desktop::UseStep::Acted {
+                                target,
+                                typed: text,
+                                status,
+                                failed: None,
+                            };
+                            self.window_used(task, (id, what), step, window, cx);
+                        }
+                        (ottospace_core::tasks::Caller::Task(task), None) => {
                             let act = (task, self.ghosts.next_act());
                             let tells = agent_mode::Tells { what, right: false, typed: text, status };
                             self.ghost_act(
@@ -7246,23 +7275,14 @@ impl Workspace {
                 let drawn = self.ghosts.drawn.borrow();
                 drawn.iter().map(|(pane, ghost)| (pane.to_string(), ghost.clone())).collect::<BTreeMap<_, _>>()
             }),
+            // Test runs only: the same of each desktop window's cursor, by the window's id, in the points of what
+            // draws it: its panel, or this window in a run that shows no real one.
+            "window_act_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| self.ghosts.windows_drawn()),
             // Test runs only: where each app pane's accessibility icon was drawn, by pane. Null
             // outside a test run.
             "ax_mode_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
                 let drawn = |pane: &PaneId| Some((pane.to_string(), rect(self.controls.bounds(&format!("ax-mode:{pane}"))?)));
                 self.model.ax_mode.facts.keys().filter_map(drawn).collect::<BTreeMap<_, _>>()
-            }),
-            // Test runs only: where each Tasks heading's fold mark, name and count were drawn
-            // (`done:fold`, `done:label`, `done:count`). Null outside a test run.
-            "heading_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
-                let parts = ["fold", "label", "count"];
-                let named = |(mark, bounds): (&Mark, &Bounds<Pixels>)| match mark {
-                    Mark::Heading(heading, at) => {
-                        Some((format!("{}:{}", heading_name(*heading), parts[*at as usize]), rect(*bounds)))
-                    }
-                    _ => None,
-                };
-                marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
             }),
             // While the key reference shows, in a test run: its groups' binding ids in order, the
             // known ones and whether they are open, and where `Known · n` is drawn. Else null.
@@ -8373,6 +8393,7 @@ impl Workspace {
         // Not a click in the name being typed: that places its cursor.
         if self.model.mark_input.is_some()
             && !self.in_mark_name(event.position)
+            && !self.board_press(event.position)
             && !self.design_press(event.position, window, cx)
         {
             self.dispatch(Action::MarkLeave, self.input, window, cx);
@@ -8790,7 +8811,7 @@ impl Workspace {
             && !key.modifiers.alt
             && self.model.sidebar() == Some(Section::Changes)
             && self.model.rail_focus.is_none()
-            && let Some(row) = self.model.list
+            && let Some(row) = self.model.changes_selected()
         {
             self.dispatch(Action::ChangesDone { row }, self.input, window, cx);
             return cx.notify();
@@ -8822,6 +8843,14 @@ impl Workspace {
             && matches!(pressed, Some(ListKey::Open { .. } | ListKey::Side(1)))
         {
             return self.open_rail_more(window, cx);
+        }
+        // On an empty section's row ↵ adds, as its click does.
+        if matches!(pressed, Some(ListKey::Open { .. }))
+            && self.model.rail_focus.is_none()
+            && let Some(at) = self.model.empty_selected()
+        {
+            self.empty_act(at, window, cx);
+            return cx.notify();
         }
         let action = match pressed {
             Some(ListKey::Move(delta)) => Action::ListMove { delta },
@@ -8895,7 +8924,7 @@ impl Workspace {
     fn task_undo_line(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let notice = self.task_offer()?;
         let line = self.undo_line("task-undo", notice.moved.title());
-        Some(line.on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx))))
+        Some(line.mb_1().on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx))))
     }
 
     /// ⌘J: the next task that needs you.
@@ -9688,26 +9717,46 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| drop(this.dispatch(fold.clone(), this.input, window, cx))))
     }
 
-    /// A row of a section with nothing in it yet: a +, what it adds and its key, if any. `mark`: its sneak id.
-    pub(crate) fn empty_row(&self, mark: String, label: &'static str, key: Option<&'static str>) -> Stateful<Div> {
+    /// A row where nothing is yet: a +, what it adds and its key, if any. `mark`: its sneak id.
+    pub(crate) fn empty_row(
+        &self,
+        mark: String,
+        label: &'static str,
+        key: Option<&'static str>,
+        selected: bool,
+    ) -> Stateful<Div> {
         let plus = svg().path("icons/plus.svg").size(px(theme::ICON_SM)).flex_none();
-        sidebar_row(SharedString::from(mark.clone()), false)
+        sidebar_row(SharedString::from(mark.clone()), selected)
             .child(plus.text_color(rgb(theme::PRIMARY)))
             .child(div().flex_1().child(label))
             .children(key.map(row_meta))
             .child(self.controls.mark(mark))
     }
 
-    /// A section with nothing in it yet: one row, its header's + by another name, `mark` its sneak id.
+    /// An empty section's `at`th row (`ListRow::Empty`): its click is ↵ (`empty_act`).
     pub(crate) fn empty_add(
         &self,
-        section: Section,
+        at: usize,
+        mark: String,
         label: &'static str,
-        mark: &'static str,
+        key: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        self.empty_row(mark.into(), label, None)
-            .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
+        self.empty_row(mark, label, key, self.model.list == Some(at))
+            .on_click(cx.listener(move |this, _, window, cx| this.empty_act(at, window, cx)))
+    }
+
+    /// What the open section's `at`th empty row adds: its header's +, or the item of its + menu.
+    fn empty_act(&mut self, at: usize, window: &Window, cx: &mut Context<Self>) {
+        let act = match self.model.sidebar() {
+            Some(Section::Repos) => [Action::RepoPickFolder, Action::CloneOpen].into_iter().nth(at),
+            Some(Section::Projects) => crate::projects::EMPTY.get(at).map(|(.., add)| Action::ProjectAdd { add: *add }),
+            Some(section @ (Section::Routines | Section::Apps)) => return self.bar_add(section, window, cx),
+            _ => None,
+        };
+        if let Some(act) = act {
+            self.row_menu_act(act, window, cx);
+        }
     }
 
     /// The header's +: a new task in Tasks, a repository to list in Repos, a menu in Projects.
@@ -10275,12 +10324,6 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A click on a heading of the Tasks section folds or unfolds it.
-    pub(crate) fn click_heading(&mut self, heading: Heading, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::ToggleGroup { heading }, self.input, window, cx);
-        cx.notify();
-    }
-
     /// A click on a button of a task's row, by the button's name: `task-snooze` (its menu), `task-dismiss`
     /// (Done, or Cancel on one never started) or `task-clear` (a done task's, as Done). Each offers to be undone.
     pub(crate) fn click_row_button(&mut self, button: &str, id: TaskId, window: &Window, cx: &mut Context<Self>) {
@@ -10348,42 +10391,19 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A heading of the Tasks section, the Sessions one too: a fold mark, its name and how many
-    /// it holds. A click folds it. `selected`: list mode is on it, and ↵ or space folds it.
+    /// A heading of the Tasks section, the Sessions one too. `listed`: its place among the list's rows.
     fn heading_row(
         &self,
         heading: Heading,
         count: usize,
         collapsed: bool,
-        selected: bool,
+        listed: usize,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let color = match heading {
-            Heading::NeedsYou => theme::task(Group::NeedsYou),
-            _ => theme::MUTED,
-        };
-        // Each part noted where it is drawn, for a test run (`heading_rects`).
-        let part = |at: u8| mark(&self.marks, Mark::Heading(heading, at));
-        let fold = ui::fold_mark(!collapsed).size_full().text_color(rgb(theme::MUTED));
-        div()
-            .id(("task-heading", heading as usize))
-            .px_2()
-            .pt_2()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .text_xs()
-            .text_color(rgb(color))
-            .cursor_pointer()
-            .hover(|s| s.text_color(rgb(theme::TEXT)))
-            .when(selected, |d| d.pb_0p5().rounded_md().bg(rgb(theme::SELECTED)))
-            .children(ui::focus_probe(selected))
-            .child(div().flex_none().size(px(8.)).relative().child(fold).child(part(0)))
-            .child(div().relative().child(heading.title()).child(part(1)))
-            .child(div().relative().text_color(rgb(theme::MUTED)).child(format!("· {count}")).child(part(2)))
-            .relative()
-            .child(self.controls.mark(format!("task-heading:{}", heading_name(heading))))
-            .on_click(cx.listener(move |this, _, window, cx| this.click_heading(heading, window, cx)))
+        let control = format!("task-heading:{}", heading_name(heading));
+        let name = (heading.title().to_string(), count);
+        self.group_heading(control, (!collapsed, listed), name, None, Action::ToggleGroup { heading }, cx)
+            .when(heading == Heading::NeedsYou, |d| d.text_color(rgb(theme::task(Group::NeedsYou))))
     }
 
     /// The Elsewhere group: agent sessions found for the listed repositories that are no
@@ -10394,9 +10414,8 @@ impl Workspace {
         if bar.total == 0 {
             return Vec::new();
         }
-        let selected = self.model.list == Some(listed);
         // Its count is of those in range (7 days unless the settings say otherwise).
-        let heading = self.heading_row(Heading::Sessions, bar.count, bar.collapsed, selected, cx);
+        let heading = self.heading_row(Heading::Sessions, bar.count, bar.collapsed, listed, cx);
         let total = SharedString::from(format!("{} in all", bar.total));
         let heading = heading.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(total.clone()))));
         let mut rows = vec![heading.into_any_element()];
@@ -10406,7 +10425,7 @@ impl Workspace {
             group.push(self.session_row(row, None, self.model.list == Some(listed), cx));
             listed += 1;
         }
-        rows.extend(well(group, 4.));
+        rows.extend(well(group, 0.));
         rows
     }
 
@@ -10417,6 +10436,7 @@ impl Workspace {
         let peek = self.model.hidden_peek;
         let line = div()
             .id("sessions-hidden")
+            .mt_1()
             .px_2()
             .text_xs()
             .text_color(rgb(theme::MUTED))
@@ -10506,15 +10526,14 @@ impl Workspace {
             rows = self.render_projects(self.model.project_groups(now_ms()), &mut listed, cx);
         }
         for section in self.model.task_sections(now_ms()).into_iter().filter(|_| by_state) {
-            let selected = self.model.list == Some(listed);
             rows.push(
-                self.heading_row(section.heading, section.count, section.collapsed, selected, cx).into_any_element(),
+                self.heading_row(section.heading, section.count, section.collapsed, listed, cx).into_any_element(),
             );
             listed += 1;
             let mut group = Vec::new();
             for mut row in section.rows {
                 let fold = row.fold.take();
-                group.push(self.task_row(row, listed, cx));
+                group.push(self.task_row(row, listed, 0, cx));
                 listed += 1;
                 if let Some(fold) = &fold {
                     group.push(self.run_fold_row(fold, self.model.list == Some(listed), cx));
@@ -10526,7 +10545,7 @@ impl Workspace {
                 group.push(self.session_row(&card.row, Some(card), self.model.list == Some(listed), cx));
                 listed += 1;
             }
-            rows.extend(well(group, 4.));
+            rows.extend(well(group, 0.));
         }
         // Nothing listed: say so, with the button that files a task.
         let empty = rows.is_empty().then(|| {
@@ -10545,7 +10564,7 @@ impl Workspace {
         let notice = self.task_undo_line(cx);
         let sessions = self.render_sessions(listed, cx);
         let hidden = self.hidden_line(cx);
-        let list = div().id("tasks").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
+        let list = div().id("tasks").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(notice).children(empty).children(rows);
         let list =
             self.bars.tracked("tasks", list.children(sessions).children(hidden), &self.list_scroll, theme::RAISED);
@@ -10557,7 +10576,7 @@ impl Workspace {
     /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (its priority before it unless P3) and one fact
     /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
-    fn task_row(&self, row: TaskRow, at: usize, cx: &Context<Self>) -> AnyElement {
+    fn task_row(&self, row: TaskRow, at: usize, depth: usize, cx: &Context<Self>) -> AnyElement {
         // Reserve the title and each detail line, including offscreen pending cards.
         let lines = usize::from(row.thinking.is_some() || row.live.is_some())
             + row.pending.len()
@@ -10566,7 +10585,7 @@ impl Workspace {
             + usize::from(row.needs);
         self.virtual_row(Some(at), None, ROW + TASK_LINE * lines as f32, cx, move |this, cx| {
             let task = this.model.tasks.get(row.id).expect("task listed this frame");
-            this.task_row_body(task, &row, this.model.list == Some(at), cx)
+            ui::nested(this.task_row_body(task, &row, this.model.list == Some(at), cx), depth)
         })
     }
 
@@ -10920,15 +10939,8 @@ impl Workspace {
                 .gap_1()
                 // The +'s two items, each a row: no menu to open first.
                 .children(
-                    [
-                        ("add", "Add a local folder…", Action::RepoPickFolder),
-                        ("clone", "Clone from GitHub…", Action::CloneOpen),
-                    ]
-                    .map(|(id, label, action)| {
-                        self.empty_row(format!("repos-empty:{id}"), label, None).on_click(
-                            cx.listener(move |this, _, window, cx| this.row_menu_act(action.clone(), window, cx)),
-                        )
-                    }),
+                    [(0, "add", "Add a local folder…"), (1, "clone", "Clone from GitHub…")]
+                        .map(|(at, id, label)| self.empty_add(at, format!("repos-empty:{id}"), label, None, cx)),
                 )
                 .child(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child("Or drop its folder here."))
                 .into_any_element(),
@@ -12773,7 +12785,9 @@ impl Workspace {
                     MarkInput::Rename { .. }
                     | MarkInput::Workbook { .. }
                     | MarkInput::Tab { .. }
-                    | MarkInput::Task { .. },
+                    | MarkInput::Task { .. }
+                    // Its box says its keys (`compose_tip`).
+                    | MarkInput::Name { .. },
                 ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
@@ -12781,8 +12795,8 @@ impl Workspace {
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
-                Some(MarkInput::Name { .. }) => ("", "↵ name it · esc cancels"),
                 Some(MarkInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
+                Some(MarkInput::Board { .. }) => ("", "↵ leave it, then the next · ⇧↵ new line · esc ends"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
                     ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")
@@ -14026,6 +14040,7 @@ impl Render for Workspace {
         }
         // Where the robots, headers and pages were is last frame's: read before it is cleared.
         self.render_ghosts(window, cx);
+        let over_windows = self.render_ghost_windows(window);
         self.controls.begin(window);
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.
@@ -14042,6 +14057,7 @@ impl Render for Workspace {
                     | Mark::Routine(_)
                     | Mark::Factory(_)
                     | Mark::Applet(_)
+                    | Mark::Change(_)
                     | Mark::Skill(_)
                     | Mark::Project(_)
                     | Mark::Past(_)
@@ -14056,7 +14072,6 @@ impl Render for Workspace {
                     | Mark::ToastDispatch(_)
                     | Mark::Space(_)
                     | Mark::KeysKnown
-                    | Mark::Heading(..)
                     | Mark::StatusMode
                     | Mark::StatusResting
                     | Mark::StatusPlace
@@ -14326,6 +14341,7 @@ impl Render for Workspace {
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Ask's card, in a test run (outside one, its panel).
             .children(self.render_ask(cx))
+            .children(over_windows)
             // The side rail, in a test run (outside one, its panel).
             .children(self.render_side_rail(window, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.

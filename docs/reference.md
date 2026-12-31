@@ -602,6 +602,9 @@ command("Back to the Last Meeting App", async () => {
 });
 ```
 
+`runners.list()` gives the agents' programs Taloplex knows, installed or not, each with its `models` and their effort levels. `skills.list()` gives the skills of the
+workspace you ran the command in and your own, each with its `file` and the `runners` that load it, read as you ask.
+
 Commands that come with Taloplex, in its own `config.builtins.ts`, need no turning on, only the flag: they are rows of the App group. A command of yours with
 the same title is run in its place, and one with its key takes the key. Toggle Dock (⌘⌃⇧D) hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.
@@ -985,6 +988,21 @@ once, read-only: nothing in the app is pressed or set), for a terminal the rows.
 - Not built: removing a task's captures with the task.
 
 Design: [capture.md](ai/capture.md).
+
+## Audit
+
+With the `desktop_apps` flag, Taloplex keeps what a task's agent did in the desktop's windows, for you to go
+over: each `window_read`, `window_look`, `window_press` and `window_set`, when, in which app, why if refused, and a
+picture of the window as it was (none of a refused one, or without Screen Recording). A press or a field filled has
+one right before it (`before`) and one right after (`picture`), the control and where it was, and the text put there.
+
+- **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture, and an act's outcome, may come in a second line of the
+  same `at`), and the pictures, readable by your
+  account alone. A window that did not change has one picture for all its steps.
+- **Kept**: 7 days, or until you clear or dismiss the task (one to two minutes after, so an Undo has it back). A
+  client's dismissal keeps it. About 5,000 steps and 1,000 pictures a task: refusals go first, then the oldest.
+- **What it is not**: proof against an agent. No tool gives an agent these files, but one with a shell runs as
+  you and could read or change them. A picture shows what the window showed, a password in clear too.
 
 ## Task evidence
 
@@ -2085,7 +2103,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `agent_colors` | Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged): `{"worker": "teal", "@bob": "pink"}`. A colour is `red`, `indigo`, `orange`, `pink`, `lime`, `purple`, `tan` or `teal`. Written when you pick one in its row's ⋯. At most 256 | each agent the first colour no other has |
 | `agent_mode` | The level of every app pane, for every task, unless you picked one with the robot in its header: `act`, `see` or `off`. Whoever opened the pane, in whatever workspace. A level you picked is kept over a restart and in a tab mark, and comes back once a window of the same app fills the pane | `act` |
 | `web_profiles` | Per web profile, what agents may do with its logins (a web pane's ⋯ or its profile chip → Agent Permissions… edits all but `about`): `{"default": {"agents": "act", "devtools": "local", "about": "test tenants"}, "personal": {"agents": "off"}}`. `agents` (`off`, `see`, `act`) is the most its panes are granted, whatever the robot says; `off` also hides the profile from agents. `devtools` (`off`, `local`: pages on this Mac, `on`): where a task's `web_eval` runs script and `web_network` gives what a request sent, a sign-in's too (with See and act). `reach` (`public`: the internet; `local`: also this Mac, a dev server; `network`: also the local network, another machine or a VM, and any machine that answers, a cloud host's own services included): where a task's `web_go` and `web_open` may send its pages, checked before it goes (a name looked up too, at every reach), and each step after while a task holds the page (a redirect, a script's, the task's click; never yours, but a click in a page a task ran script in): one past it is stopped and the page stays. A response from past it (a name that answered from the local network when fetched: rebinding) leaves the page for a blank one. Never at any reach: unspecified (`0.0.0.0`), multicast, broadcast, a cloud metadata service (`169.254.169.254`). A page a task took somewhere asks you to load from this Mac or the local network only within the reach; past it the request fails. `workspace` lists the reach that holds (`web_go_loopback: false`: `public`). `about`: your words, listed to agents in `workspace`. A key is a profile's name, any case; two for one profile: the stricter. Named but unreadable at start, or the file no JSON object then but naming `web_profiles`: every profile Off until fixed. Never given to a client (`settings`) | `default`: `act`, `local`; another: `act`, `off`; every `reach` `local` |
-| `desktop_grants` | What each app grants agents on the desktop, by bundle id: `{"com.tinyspeck.slackmacgap": "see"}`; `see` shows agents its window titles and, with the `desktop_apps` flag, lets them read a window of it that is in view. An app not here is Off. `act` grants no more than `see` for now: no tool acts on the desktop yet. Set from the status bar's robot | none |
+| `desktop_grants` | What each app grants agents on the desktop, by bundle id: `{"com.tinyspeck.slackmacgap": "see"}`; `see` shows agents its window titles and, with the `desktop_apps` flag, lets them read or picture a window of it that is in view. An app not here is Off. `act` also lets them press its controls and fill its fields with the `desktop_act` flag; without it, no more than `see`. Set from the status bar's robot | none |
 | `language_repos` | The repositories a language server may start in (flag `language`), by path: it runs as you and reads their code. A repository's worktrees go with it. Added when you answer the hover's question; take one out here and its server ends | none |
 | `desktop_arrange` | Whether agents may open apps and place or tile windows on the desktop, for every app; your own asks always may | `true` |
 | `rail_apps` | The apps with an icon on the side rail (`side_rail` flag; pinned there, in its grid of every app), top first, by name or bundle id: `["zoom.us", "Slack"]`. Drag an icon there to reorder them; more than fit scroll | none |
@@ -2185,7 +2203,8 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. P4 and lower run slower then even if they are the only ones. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed; Run slower in a task's menu slows one until you undo it (design: docs/ai/full-speed.md) |
 | `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click) what may finish it (⌃Space) and its other uses in the file, from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
 | `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md) |
-| `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
+| `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
+| `desktop_act` | Experimental | off | Agents act on your apps' windows: With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window. Only what shows uncovered, never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
@@ -2395,7 +2414,7 @@ last five others' and its notes are; it is no run of the routine. Only you start
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
 new-task box as a routine's line (its placeholder asking when and what): `weekdays
 9am: check CI on main $gh-triage`. Its first pickers are a new app's: `name` (its file's: `CI check` is `ci-check`, not one of its
-group's; none, its agent picks one) and where, Global or a repository. ↵ files a task whose agent writes the file: it runs in the
+group's; none, its agent picks one) and where, a repository or Global, the default. ↵ files a task whose agent writes the file: it runs in the
 routines folder (a `>repo` or folder in the line: there, and a listed repository's routine is
 written in its folder in `~/.ottospace/routines`), and its instructions say how (the
 frontmatter, a cron, its body for an unattended run, a name not taken, the `$skill`s named as the
@@ -2480,13 +2499,14 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 `bypass`, `armed` (`off`, `on`, `changed`), `missed` and its board's `asked` and `queued` notes, never a name, file or model (design:
 [routines.md](ai/routines.md)).
 
-**A routine's Board** holds notes for its next run, apart from its Memory (which each run rewrites): a
+**A routine's Board** holds notes for its next run, apart from its Memory (which each run rewrites). Write
+one yourself at its top (↵ leaves it, the field ready for the next; ⇧↵ a new line): the next run does as it says. A
 task's agent leaves one with `routine_note` ("closed on purpose; raise it again only if the error goes
 on"). It asks you first, at its conversation's foot (⌘J goes there) or on the Board: Leave it, or
-Dismiss. Each run is then given the notes in its first message, as data, until one says what it did
+Dismiss. Each run is then given the notes in its first message, an agent's as data, until one says what it did
 (`routine_note_done`); the Board keeps the last ten so handled. The routine's row counts the open ones
 (amber: one waits for you), and `board` on its hover opens them, in place of `notes`. Delete takes any
-away, as deleting the routine does. Kept in `routines.json`.
+away, Delete handled those a run dealt with, Delete all… every one, after asking; deleting the routine does too. Kept in `routines.json`.
 
 ### Factories
 
@@ -2591,12 +2611,12 @@ Taloplex makes the call (`/usr/bin/curl`), never the page. What an app reads or 
 names each other one it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
 looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
 
-**Make one.** + in the section's header (with none yet, its one row, + New app) opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
+**Make one.** + in the section's header (with none yet, its one row, + New app, by a click or ↵) opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
 
 | Picker | |
 |---|---|
 | name | The app's name. With none, its page's title is |
-| `>` | Where it lives: Global (`~/.ottospace/apps`), or a repository's checkout (its `.ottospace/apps`; you commit it) |
+| `>` | Where it lives: a repository's checkout (its `.ottospace/apps`; you commit it), or Global, the default (`~/.ottospace/apps`) |
 | `@` | The model that builds it and makes its later changes: Claude's alone, `sonnet` unless you pick |
 
 Or name an HTML file there (its path,
@@ -2886,16 +2906,16 @@ Changes, last at the rail's foot (⌘⇧G, or Show Changes in the View menu and 
 palette), lists the workspace's checkout (the tab's, else its workspace's default worktree, else its
 task's, while Repos lists it): **Staged**, **Unstaged** and **Untracked** files, as `git status`
 splits them (a file staged and changed again is in both; a conflict is unstaged), then the
-branch's change from its base: **Pull request #n** onto the pull request's base, else **Branch**
-onto the default branch, from the merge base, with `+n −m`. Each group is a tree, as GitHub draws a
+branch's change, **Branch**, from its pull request's base, else from the default branch (from the
+merge base), with `+n −m`. A heading folds its files (a click or ↵). Each group is a tree, as GitHub draws a
 pull request's files: folders open, folders first, then files, by name; a folder holding only one
-folder shares its line (`crates/app/src`). The heading's base is a button (`vs #684 ▾`, or `b` in list mode): its
+folder shares its line (`crates/app/src`). Under the branch's, its base is a button (`vs #684 ▾`, or `b` in list mode): its
 menu reads the change from another base, everywhere it shows (this section, Review lists, the city, the
 second display): this pull request alone (the default), with each parent in turn, with all under it, the
 last commit (`HEAD~1`); with no pull request, the default branch or the last commit. A pick shows
 the button in the accent colour and lasts while its branch is checked out; a parent that merged
-takes its pick back to the default, said under the heading. The heading names the pull request
-shown as a button, its icon and number (`#991`), a stack's icon and place for a stacked one (on
+takes its pick back to the default, said under it. Beside it is the pull request
+shown, a button, its icon and number (`#991`), a stack's icon and place for a stacked one (on
 another's branch, or another on its: `#685 3/4`), from the open pull requests Repos reads (also
 while Changes is open). Its ▾ menu lists the stack in order and the checkout's task's other pull
 requests (its brief names them, open in the same repository), each with its title, the one shown

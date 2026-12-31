@@ -257,6 +257,9 @@ pub struct Confirm {
     /// moves that file to the Trash. In the state as `true`: a routine's name is in no reply.
     #[serde(serialize_with = "named")]
     pub routine: Option<(String, String)>,
+    /// Not the quit question: "Delete all its notes?" for this routine's board: those it showed. In the state as `true`.
+    #[serde(serialize_with = "named")]
+    pub board: Option<(String, Vec<u64>)>,
     /// Not the quit question: "Delete it?" for this file or folder of the Projects section: yes moves it to
     /// the Trash. In the state as `true`: its name is the user's.
     #[serde(serialize_with = "named")]
@@ -343,6 +346,7 @@ impl Confirm {
             _ if self.delete.is_some() => ("Keep it", "Delete worktree"),
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
+            _ if self.board.is_some() => ("Keep them", "Delete notes"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
             _ if self.factory.is_some() => ("Cancel", "Turn on"),
@@ -397,6 +401,9 @@ impl Confirm {
         if self.routine.is_some() {
             return "Delete this routine?".into();
         }
+        if self.board.is_some() {
+            return "Delete all its notes?".into();
+        }
         if self.note.is_some() {
             return "Delete it from your notes?".into();
         }
@@ -428,6 +435,7 @@ impl Confirm {
             || self.routine.is_some()
             || self.note.is_some()
             || self.applet.is_some()
+            || self.board.is_some()
     }
 
     /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
@@ -3698,7 +3706,7 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
-    /// The shell's: how far a task's read of desktop window `window` is.
+    /// The shell's: how far a task's use of desktop window `window` is.
     WindowUsed {
         task: TaskId,
         window: u32,
@@ -3822,6 +3830,8 @@ pub enum Action {
     /// read). The shell's alone.
     SetProjects {
         on: bool,
+        /// The notes could not be read: the section says why, with no row to start one.
+        unread: bool,
         listed: Vec<crate::projects::Project>,
         areas: Vec<crate::projects::Project>,
         ideas: Option<crate::projects::Ideas>,
@@ -3948,6 +3958,15 @@ pub enum Action {
     RoutineNoteAnswer {
         note: u64,
         keep: bool,
+    },
+    /// The user writes a note of their own on the board in viewer `pane`. Only theirs.
+    RoutineNoteWrite {
+        pane: PaneId,
+    },
+    /// The board in viewer `pane` loses its handled notes, or, asked first, all it shows. Only the user's.
+    RoutineNotesClear {
+        pane: PaneId,
+        all: bool,
     },
     /// Run `by` handled note `note`, and what it `did` about it (`routine_note_done`).
     RoutineNoteDone {
@@ -5573,6 +5592,8 @@ impl Action {
             | Action::TodoAnswer { .. }
             | Action::RoutineNoteLeave { .. }
             | Action::RoutineNoteAnswer { .. }
+            | Action::RoutineNoteWrite { .. }
+            | Action::RoutineNotesClear { .. }
             | Action::RoutineNoteDone { .. }
             | Action::MovePropose { .. }
             | Action::MoveAnswer { .. }
@@ -5916,6 +5937,8 @@ impl Action {
             | Action::TodoAnswer { .. }
             | Action::RoutineNoteLeave { .. }
             | Action::RoutineNoteAnswer { .. }
+            | Action::RoutineNoteWrite { .. }
+            | Action::RoutineNotesClear { .. }
             | Action::RoutineNoteDone { .. }
             | Action::MovePropose { .. }
             | Action::MoveAnswer { .. }
@@ -8482,9 +8505,14 @@ pub struct Model {
     /// Each pane's last act, replayed by the ghost cursor.
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
+    /// Each desktop window's, in no pane, by its id.
+    #[serde(skip)]
+    pub window_acts: std::collections::BTreeMap<u32, crate::act::Act>,
     /// Each open pane's tasks whose cursor has been there: it says hello once.
     #[serde(skip)]
     pub(crate) acts_met: std::collections::BTreeSet<(PaneId, TaskId)>,
+    /// The same, of desktop windows by id.
+    pub(crate) windows_met: std::collections::BTreeSet<(u32, TaskId)>,
     #[serde(skip)]
     cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
@@ -9155,7 +9183,9 @@ impl Default for Model {
             workers_read: false,
             runs_here: Vec::new(),
             acts: std::collections::BTreeMap::new(),
+            window_acts: std::collections::BTreeMap::new(),
             acts_met: std::collections::BTreeSet::new(),
+            windows_met: std::collections::BTreeSet::new(),
             cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
@@ -10199,6 +10229,18 @@ impl Model {
             {
                 Some(crate::factory_log::USERS_ALONE)
             }
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkLeave
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Board { .. })) =>
+            {
+                Some(crate::routine_board::USERS_ALONE)
+            }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
             Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                 Some(pr_comments::SHELLS_ALONE)
@@ -10300,7 +10342,9 @@ impl Model {
             Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
             Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
             Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
-            Action::RoutineNoteAnswer { .. } => Some(crate::routine_board::USERS_ALONE),
+            Action::RoutineNoteAnswer { .. }
+ | Action::RoutineNoteWrite { .. }
+ | Action::RoutineNotesClear { .. } => Some(crate::routine_board::USERS_ALONE),
             Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
@@ -11029,6 +11073,7 @@ impl Model {
         self.settle_web_address();
         self.settle_applet_cards(&mut effects);
         self.settle_packet();
+        self.settle_board();
         if ticked {
             self.settle_timeouts(&mut effects);
         }
@@ -11221,6 +11266,20 @@ impl Model {
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Packet { .. }))
                 && matches!(action, Action::FactoryStep { .. } | Action::FactoryLogged { .. }));
+        // Another note answered or deleted leaves the one typed, as a press elsewhere in its pane.
+        let typed_in = match &self.mark_input {
+            Some(MarkInput::Board { pane, .. }) => Some(*pane),
+            _ => None,
+        };
+        let own_mark = own_mark
+            || matches!(&action, Action::Focus { pane } if typed_in == Some(*pane))
+            || (typed_in.is_some()
+                && matches!(
+                    action,
+                    Action::RoutineNoteWrite { .. }
+                        | Action::RoutineNoteAnswer { .. }
+                        | Action::RoutineNotesClear { all: false, .. }
+                ));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         // Right ⌥ leaves what is typed; the mic's button too, in the editor: it takes the words.
@@ -11428,6 +11487,9 @@ impl Model {
         let own_move = own_move || matches!(action, Action::CloneDone { .. }) && self.clone.is_some();
         // A to-do's row is its line, another's once lines moved: `todos_read` finds it again.
         let own_move = own_move || matches!(action, Action::SetTodos { .. });
+        // The first files into Changes: list mode starts on one, past the headings.
+        let first_files =
+            matches!(action, Action::SetChanges { .. } | Action::ReviewListed { .. }) && self.changes_awaited();
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at)).filter(|_| !own_move);
         // The notice offers back one move. Another move, by key or socket, is not the one it names.
         let moves = matches!(
@@ -11566,6 +11628,9 @@ impl Model {
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
         let stay = |at: usize| at.min(rows.len().saturating_sub(1));
         self.list = self.list.filter(|_| self.sidebar().is_some()).map(|at| followed.unwrap_or_else(|| stay(at)));
+        if first_files && self.list.is_some() && self.changes_drawn() {
+            self.list = Some(self.first_row());
+        }
         effects
     }
 
@@ -11610,6 +11675,8 @@ impl Model {
                 None if confirm.discard.is_some() => discardable,
                 // "Delete this routine?" goes once it is not listed, or another file took its name.
                 None if confirm.routine.is_some() => routine_listed,
+                // "Delete all its notes?" goes once none of them is left.
+                None if let Some((name, notes)) = &confirm.board => self.routines.board_has(name, notes),
                 // "Delete it?" goes once it is not listed.
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
                 // "Delete this app?" too.
@@ -12366,7 +12433,7 @@ impl Model {
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
                     "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                    | "name" | "packet",
+                    | "name" | "packet" | "board",
                 ) => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
@@ -13080,7 +13147,7 @@ impl Model {
                 }
                 // ↵ on a changed file opens it as a click does.
                 Some(ListRow::Change(..)) => {
-                    if let Some(row) = self.list {
+                    if let Some(row) = self.changes_selected() {
                         self.changes_open(row, effects);
                     }
                 }
@@ -13095,7 +13162,7 @@ impl Model {
                     Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
                     effects,
                 ),
-                Some(ListRow::RoutineFile(_)) | None => {}
+                Some(ListRow::RoutineFile(_) | ListRow::Empty(_)) | None => {}
             },
             Action::ListSnooze { until } => {
                 if let Some(id) = self.selected_task() {
@@ -13664,10 +13731,14 @@ impl Model {
                 self.confirm = None;
                 if self.routine_listed(&name, &file) {
                     effects.push(Effect::TrashRoutine { file });
-                    if self.routines.board_forget(&name) {
-                        effects.push(self.save_routines());
-                    }
+                    // Its notes go with it, or another of its name would get them.
+                    self.board_drop(&name, |_| true, effects);
                 }
+            }
+            // Yes to "Delete all its notes?": those it asked about, not one left since.
+            Action::QuitConfirm if let Some((name, notes)) = self.confirm.as_ref().and_then(|c| c.board.clone()) => {
+                self.confirm = None;
+                self.board_drop(&name, |note| notes.contains(&note.id), effects);
             }
             // Yes to "Delete it?": a file or folder of the notes, to the Trash.
             Action::QuitConfirm if let Some(path) = self.confirm.as_ref().and_then(|c| c.note.clone()) => {
@@ -14097,6 +14168,8 @@ impl Model {
                 self.board_leave(from, &routine, text, why, at, effects)
             }
             Action::RoutineNoteAnswer { note, keep } => self.board_answer(note, keep, effects),
+            Action::RoutineNoteWrite { pane } => self.board_write(pane, effects),
+            Action::RoutineNotesClear { pane, all } => self.board_clear(pane, all, effects),
             Action::RoutineNoteDone { by, note, did } => self.board_done(by, note, &did, effects),
             Action::MovePropose { task, machine, why, now } => self.move_propose(task, &machine, &why, now),
             Action::MoveAnswer { revision, go } => self.move_answer(revision, go, effects),
@@ -14459,15 +14532,15 @@ impl Model {
                 self.list_back(selected);
             }
             Action::SetTodos { note, listed } => self.todos_read(note, listed),
-            Action::SetProjects { on, listed, areas, ideas } => {
+            Action::SetProjects { on, unread, listed, areas, ideas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
-                let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
+                let was_empty = self.sidebar() == Some(Section::Projects) && self.nothing_listed();
                 // A read reorders rows: list mode stays on its own, as SetHistory's.
                 let kept = self.list_row();
-                self.projects.on = on;
+                (self.projects.on, self.projects.unread) = (on, unread);
                 self.projects.set(listed, areas, ideas);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -14476,10 +14549,10 @@ impl Model {
             }
             Action::SetRoutines { dir, listed, broken } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
-                let was_empty = self.sidebar() == Some(Section::Routines) && self.list_rows().is_empty();
+                let was_empty = self.sidebar() == Some(Section::Routines) && self.nothing_listed();
                 self.routines.dir = dir;
                 self.routines.set(listed, broken);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !self.routines.on() {
@@ -14495,7 +14568,7 @@ impl Model {
                 self.factories.set(on, listed);
                 self.factories_read(first);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -14511,12 +14584,12 @@ impl Model {
             Action::FactoryResult { task, given } => self.packet_result(task, given, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
-                let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
+                let was_empty = self.sidebar() == Some(Section::Apps) && self.nothing_listed();
                 let kept = self.list_row();
                 self.applets.set(on, listed);
                 self.applet_uses_read(effects);
                 self.list_back(kept);
-                if was_empty && self.list.is_some() {
+                if was_empty && !self.nothing_listed() && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
                 if !on {
@@ -15721,6 +15794,11 @@ impl Model {
             Some(switch) => Some(format!("{switch} {}", command.as_deref().unwrap_or(runner.spec().terminal.program))),
             None => command,
         }
+    }
+
+    /// The models offered for each runner now.
+    pub fn models(&self) -> &agents::Models {
+        &self.models
     }
 
     /// Each runner's models again: the settings', the CLI's, its own (`Models::with`). The `@`
@@ -17614,6 +17692,10 @@ impl Model {
             Some(moved) => self.row_move(id, moved, |tasks| tasks.dismiss(id)),
             None => self.tasks.dismiss(id),
         }
+        let client = !self.by_user;
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.client_dismissed = client && task.dismissed;
+        }
     }
 
     /// After every step: a tab of a task that is gone or dismissed is of the workspace the
@@ -18847,6 +18929,7 @@ impl Model {
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
             Some(MarkInput::Name { text }) => return Some(("name", text)),
             Some(MarkInput::Packet { text, .. }) => return Some(("packet", text)),
+            Some(MarkInput::Board { text, .. }) => return Some(("board", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -18914,6 +18997,10 @@ impl Model {
                 Some(MarkInput::Packet { text, .. }) => Some(text),
                 _ => None,
             },
+            "board" => match &self.mark_input {
+                Some(MarkInput::Board { text, .. }) => Some(text),
+                _ => None,
+            },
             "comment" => match &self.mark_input {
                 Some(MarkInput::Comment { text, .. }) => Some(text),
                 _ => None,
@@ -18946,6 +19033,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Design { .. })) => "design",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Name { .. })) => "name",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Packet { .. })) => "packet",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Board { .. })) => "board",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
@@ -19003,9 +19091,31 @@ impl Model {
         all
     }
 
+    /// How many rows the open section has with nothing in it: each a way to start.
+    fn empty_rows(&self) -> usize {
+        match self.sidebar() {
+            Some(Section::Repos) if self.repos.is_empty() && !self.repo_dirs.fixed => 2,
+            Some(Section::Projects) if self.projects_empty() => crate::projects::EMPTY_ROWS,
+            Some(Section::Routines) if self.routines.ordered().is_empty() && self.routines.dir.is_some() => 1,
+            Some(Section::Apps) if self.applets.listed.is_empty() => 1,
+            _ => 0,
+        }
+    }
+
+    /// The open section lists nothing: no row, or its empty ones alone.
+    fn nothing_listed(&self) -> bool {
+        self.list_rows().iter().all(|row| matches!(row, ListRow::Empty(_)))
+    }
+
+    /// The empty section's row list mode is on.
+    pub fn empty_selected(&self) -> Option<usize> {
+        self.list.filter(|at| *at < self.empty_rows())
+    }
+
     /// The rows of the open section, top to bottom, as the secondary bar draws them.
     pub fn list_rows(&self) -> Vec<ListRow> {
         match self.sidebar() {
+            Some(_) if self.empty_rows() > 0 => (0..self.empty_rows()).map(ListRow::Empty).collect(),
             // Each repository's name, then its rows unless it is folded.
             Some(Section::Repos) => self.repo_list_rows(),
             Some(Section::Tasks) => self.task_list_rows(self.tasks_view, false),
@@ -19051,7 +19161,14 @@ impl Model {
             }
             Some(Section::Agents) => self.group_rows(&self.personas(), |p| p.group(), |p| p.rows()),
             Some(Section::Changes) => {
-                self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
+                let row = |((area, path), _): &(crate::changes::Row, _)| vec![ListRow::Change(*area, path.clone())];
+                let mut rows = self.group_rows(&self.changes_files(), |((area, _), _)| ListGroup::Changes(*area), row);
+                // The branch's heading holds its base: drawn with no file too.
+                let branch = ListRow::Group(ListGroup::Changes(crate::changes::Area::Branch));
+                if self.changes_root().is_some() && !rows.contains(&branch) {
+                    rows.push(branch);
+                }
+                rows
             }
             Some(Section::Machines) | None => Vec::new(),
         }
@@ -21195,6 +21312,8 @@ mod tests {
         Action::TodoAnswer { .. },
         Action::RoutineNoteLeave { .. },
         Action::RoutineNoteAnswer { .. },
+        Action::RoutineNoteWrite { .. },
+        Action::RoutineNotesClear { .. },
         Action::RoutineNoteDone { .. },
         Action::MoveAnswer { .. },
         Action::SessionSendDraft { .. },
@@ -21929,7 +22048,7 @@ mod tests {
             },
             Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
-            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
+            Action::SetProjects { unread: false, on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
             Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -22144,6 +22263,8 @@ mod tests {
             Action::TodoAnswer { revision: 1, add: true },
             Action::RoutineNoteLeave { from: 1, routine: "ci".into(), text: text(), why: text(), at: 0 },
             Action::RoutineNoteAnswer { note: 1, keep: true },
+            Action::RoutineNoteWrite { pane: 1 },
+            Action::RoutineNotesClear { pane: 1, all: true },
             Action::RoutineNoteDone { by: 1, note: 1, did: text() },
             Action::MoveAnswer { revision: 1, go: true },
             Action::SessionSendDraft {
@@ -23571,7 +23692,9 @@ mod tests {
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
                     Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
-                    Action::RoutineNoteAnswer { .. } => Some(crate::routine_board::USERS_ALONE),
+                    Action::RoutineNoteAnswer { .. }
+                    | Action::RoutineNoteWrite { .. }
+                    | Action::RoutineNotesClear { .. } => Some(crate::routine_board::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
@@ -33277,7 +33400,7 @@ mod tests {
         let mut m = Model::default();
         // Opt-in: nothing is listed until the user adds it.
         m.update(Action::ToggleSection { section: Section::Repos });
-        assert!(m.list_rows().is_empty());
+        assert_eq!(m.list_rows(), [ListRow::Empty(0), ListRow::Empty(1)], "a folder, a clone");
         m.update(Action::SetRepoDirs {
             dirs: repos::RepoDirs { dirs: vec![dir("~/w/app", "/code/app")], ..Default::default() },
         });
@@ -35340,7 +35463,9 @@ mod tests {
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
                     Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
-                    Action::RoutineNoteAnswer { .. } => Some(crate::routine_board::USERS_ALONE),
+                    Action::RoutineNoteAnswer { .. }
+                    | Action::RoutineNoteWrite { .. }
+                    | Action::RoutineNotesClear { .. } => Some(crate::routine_board::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)

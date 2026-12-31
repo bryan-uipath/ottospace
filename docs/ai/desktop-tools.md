@@ -3,10 +3,10 @@
 A design. 2026-12-14. Built so far: stage 1's core, its `windows` and `displays` (2026-12-20), and agents'
 `window_place` (a region or a rect, clamped to the display's visible area), `window_tile`,
 `layout_undo` and `app_open` (2026-12-21), and the grants' UI: the status bar's robot, kept in
-`desktop_grants` (2026-12-21). Not yet: `displays`' free regions, the ring on a window read or
-pressed (stage 2), app panes on these levels (the robot in a pane stays its own grant).
+`desktop_grants` (2026-12-21). Not yet: `displays`' free regions, app panes on these levels (the robot in a pane stays its own grant).
 
-`window_read` (stage 2's first half) is behind the `desktop_apps` flag (2026-12-29).
+`window_read` (stage 2's first half) and `window_look` are behind the `desktop_apps` flag, `window_press` and
+`window_set` (stage 3's) behind `desktop_act` too (2026-12-29).
 
 The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
 windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on
@@ -426,20 +426,41 @@ come first.
    them controls, in 1.6 s, the window covered and in the background. Its panels, tabs, tool buttons and
    trees are there by name. The designer of a case plan is not (an empty tab), so no canvas is read. Its
    first answer after a long time in the background took over a second: a first read may find no window.
+   Asked for its fuller tree (`AXManualAccessibility`, `AXEnhancedUserInterface`) it refuses both, and the
+   tree stays as it was: `window_look` is the way to see its designer.
+   **Audit (owner, 2026-12-30).** Every read, look and act is kept with its picture for the user to go over
+   (`ottospace-core::audit`, the shell's `audit.rs`): 7 days, gone sooner with the task; one picture while the
+   window does not change. An act has two, right before and 0.4 s after it; its step is on disk before it is done, and
+   its reply waits for the second, so the agent's next act is not in it. Next: acts behind the Curtain, only with
+   the first picture kept (owner, 2026-12-30), and a view that steps through them.
+
 2. **Point**: `window_read` (built) and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
-3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J. The control uncovered, the user not
-   in that window, one task a window; a border and a label (`T551 is running Studio · Stop`) on the window
-   while it acts. An app at See and act from before is asked about once before its first act.
+3. **Act**: `window_press`, `window_set` (built, 2026-12-29). The control whole and uncovered (the Dock, a
+   menu and a notification cover it too), the user not in that window or in one of its app's over it (a sheet is a
+   window of its own), one task a window (its turn outlasts another's read), checked again right before the press; the task's ghost cursor over the window
+   ([ghost-cursor.md](ghost-cursor.md#over-a-desktop-window)). Clicking into the window takes it back. A flag of its
+   own, `desktop_act`: an app set to See and act while that only saw does not start being acted on
+   because reading was turned on. **Still to come**: a Stop on the window, risky presses to ⌘J.
    **Shown on the second display**: the window itself placed there, in the code city's place.
    **Later, the keyboard on loan** (owner, 2026-12-29): presses and fields take no shortcuts or typing. A task
    asks for the keyboard for under 30 s, with why and its steps; it types into that window alone, and any key
    or pointer move of the user's ends it. With the user away (idle, the screen not locked) only for an app
    allowed ahead. Never a password field, a terminal or System Settings. First: do keys posted to a visible
    app land without it coming forward? They did not for a parked one (#101).
-4. **Look without parking**: check that ScreenCaptureKit pictures a covered, unhosted window
-   (neither consult tested it). Yes: `window_look` replaces the parked picture. No: hosting keeps
-   that job, and stage 5 waits.
+   **Tried (2026-12-29), ottospace in front throughout**, keys and clicks posted to the app's process:
+
+   | | Studio | TextEdit |
+   |---|---|---|
+   | Letters, where the cursor already is | land | land |
+   | Its selection set by accessibility, then letters | not tried (the field is not in its tree) | land there |
+   | A click | no effect seen | no effect (its window was covered) |
+   | ⌘Z | no effect | no effect |
+
+   So typing may not need the loan; clicks and shortcuts still do.
+4. **Look without parking**: `window_look` (built), ScreenCaptureKit's one-off picture of an unhosted
+   window, that window alone: a part another window covers is in it. In view only, as `window_read`; it
+   shows all the window does, a password shown in clear too.
 5. **A pane points at a window** instead of holding it (a slot as a reference); then live
    placement and parking go. Only once stage 4 said yes.
    The app pane goes after #1300 and agents reading and acting on desktop windows (stages 2 to 4,

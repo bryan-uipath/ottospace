@@ -905,7 +905,7 @@ mod tests {
         m.update(Action::AppletNew);
         let rows = |m: &Model, mark| m.picker_rows(mark).into_iter().map(|row| row.name).collect::<Vec<_>>();
         assert_eq!(m.compose_pickers(), [NAME, '>', '@']);
-        assert_eq!(rows(&m, '>'), ["Global", "canvas"]);
+        assert_eq!(rows(&m, '>'), ["canvas", "Global"]);
         assert!(rows(&m, '@').iter().skip(1).all(|name| name.starts_with("claude-")), "{:?}", rows(&m, '@'));
         let shown = |m: &Model| m.compose_shown().into_iter().map(|shown| shown.label).collect::<Vec<_>>();
         assert_eq!(shown(&m), ["name", "Global", "sonnet"]);
@@ -1001,7 +1001,13 @@ mod tests {
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((m.compose_applet, m.compose_name.as_str()), (true, "Tea"));
         let rows = m.picker_rows('>');
-        m.update(Action::ComposePick { mark: '>', name: Some(rows[2].name.clone()) });
+        // One no longer listed: Where opens on Global, never on another repository.
+        m.compose_picked.repo = Some("/gone".into());
+        m.update(Action::ComposePicker { mark: Some('>') });
+        assert_eq!(m.picker_menu().and_then(|menu| menu.selected), Some(rows.len() - 1));
+        m.update(Action::ComposePicker { mark: Some('>') });
+        m.compose_picked.repo = None;
+        m.update(Action::ComposePick { mark: '>', name: Some(rows[1].name.clone()) });
         m.update(Action::ComposePick { mark: '@', name: Some("claude-opus-5-5".into()) });
         m.update(Action::FieldEdit { edit: Edit::Insert("a timer".into()) });
         let made = m.update(Action::ComposeSubmit { open: true });

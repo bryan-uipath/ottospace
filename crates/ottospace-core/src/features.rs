@@ -47,13 +47,15 @@ pub enum Feature {
     FullSpeed,
     Language,
     Factories,
-    /// Agents reach the windows of the apps the user granted, outside panes (`window_read`).
+    /// Agents reach the windows of the apps the user granted, outside panes (`window_read`, `window_look`).
     DesktopApps,
+    /// They act on them too, at See and act (`window_press`, `window_set`).
+    DesktopAct,
     ConfigTs,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 19] = [
+pub const ALL: [Feature; 20] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -72,6 +74,7 @@ pub const ALL: [Feature; 19] = [
     Feature::Language,
     Feature::Factories,
     Feature::DesktopApps,
+    Feature::DesktopAct,
     Feature::ConfigTs,
 ];
 
@@ -166,6 +169,7 @@ impl Feature {
             Feature::Language => "language",
             Feature::Factories => "factories",
             Feature::DesktopApps => "desktop_apps",
+            Feature::DesktopAct => "desktop_act",
             Feature::ConfigTs => "config_ts",
         }
     }
@@ -184,6 +188,7 @@ impl Feature {
             | Feature::Language
             | Feature::Factories
             | Feature::DesktopApps
+            | Feature::DesktopAct
             | Feature::ConfigTs => Stage::Experimental,
             Feature::Workers
             | Feature::ChangeDots
@@ -220,6 +225,7 @@ impl Feature {
             Feature::Language => "Language servers in the editor",
             Feature::Factories => "Factories",
             Feature::DesktopApps => "Agents read your apps' windows",
+            Feature::DesktopAct => "Agents act on your apps' windows",
             Feature::ConfigTs => "Your own commands (config.ts)",
         }
     }
@@ -285,7 +291,10 @@ impl Feature {
                 "The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent; reviews and landing don't run yet (design: docs/ai/factories.md)"
             }
             Feature::DesktopApps => {
-                "A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
+                "A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
+            }
+            Feature::DesktopAct => {
+                "With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window. Only what shows uncovered, never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
             }
             Feature::ConfigTs => {
                 "TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md)"
@@ -321,6 +330,7 @@ impl Feature {
             Feature::Language => "feature off: language",
             Feature::Factories => "feature off: factories",
             Feature::DesktopApps => "feature off: desktop_apps",
+            Feature::DesktopAct => "feature off: desktop_act",
             Feature::ConfigTs => "feature off: config_ts",
         }
     }
@@ -454,6 +464,7 @@ mod tests {
             Feature::Language,
             Feature::Factories,
             Feature::DesktopApps,
+            Feature::DesktopAct,
             Feature::ConfigTs,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
@@ -491,6 +502,7 @@ mod tests {
                 Feature::Language,
                 Feature::Factories,
                 Feature::DesktopApps,
+                Feature::DesktopAct,
                 Feature::ConfigTs,
             ])
         );
@@ -508,10 +520,11 @@ mod tests {
                 .with(Feature::Language, true)
                 .with(Feature::Factories, true)
                 .with(Feature::DesktopApps, true)
+                .with(Feature::DesktopAct, true)
                 .with(Feature::ConfigTs, true),
             Features::all()
         );
-        let list = " config_ts,desktop_apps,factories,language,full_speed,network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " config_ts,desktop_act,desktop_apps,factories,language,full_speed,network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -570,6 +583,7 @@ mod tests {
                     ("language", false),
                     ("factories", false),
                     ("desktop_apps", false),
+                    ("desktop_act", false),
                     ("config_ts", false)
                 ]
             );
@@ -605,7 +619,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language, factories, desktop_apps, config_ts"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language, factories, desktop_apps, desktop_act, config_ts"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

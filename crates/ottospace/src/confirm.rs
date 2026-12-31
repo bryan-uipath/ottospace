@@ -6,6 +6,7 @@ use ottospace_core::factories::Station;
 use ottospace_core::keys::Mods;
 use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::{Confirm, Look, Owner, Running, quit};
+use ottospace_core::routine_board::Stage;
 use ottospace_core::{Action, Effect, Kind, Origin, theme};
 
 use crate::look::rgb;
@@ -187,6 +188,17 @@ impl Workspace {
             let file = routine.map(|r| crate::routines::short(&r.file, &crate::config::user_home()));
             let body = file.map(|file| muted().font_family(crate::terminal::font_family()).child(file));
             (format!("Delete {label}?"), "Its file moves to the Trash: put it back from there to restore it.", body)
+        } else if let Some((name, notes)) = &confirm.board {
+            // "Delete all 3 notes?": the routine they are for, and how many of them no run handled.
+            let board = self.model.routines.board_of(name);
+            let left = board.iter().filter(|note| notes.contains(&note.id));
+            let (all, open) =
+                left.fold((0, 0), |(all, open), note| (all + 1, open + usize::from(note.stage != Stage::Handled)));
+            let routine = self.model.routines.listed.iter().find(|r| r.name == *name);
+            let label = routine.map_or(name.as_str(), |r| r.label());
+            let title = if all == 1 { "Delete this note?".into() } else { format!("Delete all {all} notes?") };
+            let body = muted().child(format!("{label} · {open} not handled yet"));
+            (title, "Gone for good: no run is given those not handled yet.", Some(body))
         } else if let Some(path) = &confirm.note {
             // "Delete <name>?": its place in the notes, and the open tasks that keep its name.
             let name = path.rsplit('/').next().unwrap_or(path);

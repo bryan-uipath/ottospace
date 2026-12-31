@@ -409,7 +409,7 @@ impl Model {
                 // By path where two have one name: the app is written there.
                 let repos =
                     self.repos.iter().map(|r| row("repo", self.place_key(&r.path), super::short(home, &r.path)));
-                std::iter::once(global()).chain(repos).collect()
+                repos.chain([global()]).collect()
             }
             '>' if self.where_tab().is_some() => self.tab_rows().into_iter().map(|(_, row)| row).collect(),
             // With no branch to choose: its own workspace or this one, the one it is marked (⌥⌘N goes to the
@@ -422,14 +422,13 @@ impl Model {
                 if self.compose_agent.is_some() {
                     return rows;
                 }
-                rows.extend(self.compose_routine.then(global));
                 rows.extend(self.repos.iter().map(|r| row("repo", r.name.clone(), super::short(home, &r.path))));
                 let typed = self.picker_current('>');
                 let listed = |row: &Row| row.kind == "repo" && row.name.eq_ignore_ascii_case(&typed);
                 if !typed.is_empty() && !rows.iter().any(listed) {
                     rows.push(row("repo", typed, "worktree".into()));
                 }
-                rows.extend((!self.compose_routine).then(|| none("no repository")));
+                rows.push(if self.compose_routine { global() } else { none("no repository") });
                 rows
             }
             // Its own first (the saved agent's or the worker's, or the CLI's), then each level.
@@ -553,7 +552,9 @@ impl Model {
         let mine = if current.is_empty() { none } else { exact(&current).or_else(|| alike(&current)) };
         let moved =
             moved.as_deref().map(|name| if name.is_empty() { none } else { place(name).or_else(|| exact(name)) });
-        let selected = moved.flatten().or(mine).or((!rows.is_empty()).then_some(0));
+        // An app's repository no longer listed: Global, as before it was picked.
+        let gone = none.filter(|_| self.compose_applet && *mark == '>');
+        let selected = moved.flatten().or(mine).or(gone).or((!rows.is_empty()).then_some(0));
         Some(Dropdown { mark: *mark, typed: String::new(), start: 0, rows, selected, note: None, stale: false })
     }
 

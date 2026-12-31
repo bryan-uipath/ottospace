@@ -1261,6 +1261,7 @@ impl Gen<'_> {
             },
             old_snooze: None,
             dismissed: self.rng.one_in(4),
+            client_dismissed: false,
             project: self.rng.coin().then(|| self.name(REPOS)),
             repo: self.rng.coin().then(|| self.name(DIRS)),
             folder: self.rng.one_in(4).then(|| self.name(DIRS)),
@@ -3615,6 +3616,8 @@ const MAKERS: &[Make] = &[
         Action::RoutineNoteLeave { from: g.task(), routine, text, why: "it helps".into(), at: g.time() }
     },
     |g| Action::RoutineNoteAnswer { note: 1 + g.rng.below(4) as u64, keep: g.rng.coin() },
+    |g| Action::RoutineNoteWrite { pane: g.file_pane() },
+    |g| Action::RoutineNotesClear { pane: g.file_pane(), all: g.rng.coin() },
     |g| Action::RoutineNoteDone { by: g.task(), note: 1 + g.rng.below(4) as u64, did: g.text() },
     |g| {
         let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
@@ -4081,11 +4084,23 @@ const MAKERS: &[Make] = &[
     |g| Action::WindowUsed {
         task: g.task(),
         window: g.window_id(),
-        what: AppUse::Read,
+        what: g.rng.pick(&[AppUse::Read, AppUse::Look, AppUse::Press, AppUse::Set]),
         step: g.rng.pick(&[
             crate::model::desktop::UseStep::Started,
             crate::model::desktop::UseStep::Served,
             crate::model::desktop::UseStep::Refused("covered".into()),
+            crate::model::desktop::UseStep::Acted {
+                target: Some(Rect { x: 4., y: 8., w: 30., h: 12. }),
+                typed: Some("Lisbon".into()),
+                status: Some("Filling the form".into()),
+                failed: None,
+            },
+            crate::model::desktop::UseStep::Acted {
+                target: Some(Rect { x: f32::NAN, y: 0., w: 1., h: 1. }),
+                typed: None,
+                status: None,
+                failed: Some("gone".into()),
+            },
         ]),
         at: g.time(),
     },
@@ -4236,6 +4251,7 @@ const MAKERS: &[Make] = &[
         };
         let some = |g: &mut Gen| (0..g.rng.below(5)).map(|_| project(g)).collect();
         Action::SetProjects {
+            unread: false,
             on: g.rng.coin(),
             listed: some(g),
             areas: some(g),
@@ -5608,9 +5624,15 @@ fn check_acts(m: &Model) -> Result<(), String> {
         header: crate::act::Point { x: 40., y: -12. },
         corner: crate::act::Point { x: 280., y: 20. },
     };
-    for (pane, act) in &m.acts {
+    for pane in m.acts.keys() {
         let at = m.agent.panes.get(pane).map(|grant| grant.level);
         ensure!(at == Some(Level::Act), "an act on pane {pane} at {at:?}");
+    }
+    for id in m.window_acts.keys() {
+        let app = m.desktop.windows.iter().find(|w| w.id == *id).map(|w| w.app.as_str());
+        ensure!(app.is_some_and(|app| m.desktop_level(app) >= Level::See), "a cursor on window {id} of {app:?}");
+    }
+    for (pane, act) in m.acts.iter().chain(&m.window_acts) {
         ensure!(act.kind.acts() || act.kind.whole(), "a {:?} replayed on pane {pane}", act.kind);
         ensure!(crate::act::aimable(act.target) == act.target, "pane {pane}'s act aims at {:?}", act.target);
         let times = [0, act.at, act.at.saturating_add(150), act.at.saturating_add(crate::act::GLIDE_MS), u64::MAX];
@@ -6454,7 +6476,7 @@ fn check(m: &Model) -> Result<(), String> {
         (
             Some((
                 "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                | "name" | "packet",
+                | "name" | "packet" | "board",
                 field,
             )),
             Some(name),
@@ -6674,6 +6696,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
+            None if let Some((name, notes)) = &confirm.board => m.routines.board_has(name, notes),
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
@@ -6745,6 +6768,12 @@ fn check(m: &Model) -> Result<(), String> {
         }
         Some(MarkInput::Packet { pane, station, .. }) => {
             ensure!(m.packet_typed_in(*pane, station), "a packet is typed for {station}, whose card is closed");
+        }
+        Some(MarkInput::Board { pane, routine, .. }) => {
+            ensure!(
+                m.board_in(*pane) == Some(routine.as_str()),
+                "a note is typed on the board of {routine}, not on show"
+            );
         }
         Some(MarkInput::Name { text }) => {
             ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
@@ -9444,6 +9473,8 @@ impl Run {
                 | Action::AppWheel { .. }
                 // These start the typing of a workbook's name.
                 | Action::WorkbookEdit { .. }
+                // And of the user's note for a routine.
+                | Action::RoutineNoteWrite { .. }
                 // And of a tab's name.
                 | Action::TabEdit { .. }
                 // And of a task's.
@@ -9463,6 +9494,13 @@ impl Run {
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        // Another note of the board answered leaves the one typed, as a press in its pane.
+        let pressed = matches!((&mark_input, &action), (Some(MarkInput::Board { pane, .. }), Action::Focus { pane: at }) if pane == at);
+        let mark_own = mark_own || pressed;
+        let noting = matches!(&mark_input, Some(MarkInput::Board { .. }));
+        let mark_own = mark_own
+            || (noting
+                && matches!(action, Action::RoutineNoteAnswer { .. } | Action::RoutineNotesClear { all: false, .. }));
         // Who sees a comment being typed, and its box's height, are its own field's.
         let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Pr(_) | ThreadAct::Tall, .. });
         let mark_own = mark_own || (typing && shows);
@@ -9524,6 +9562,9 @@ impl Run {
             // A packet being typed goes with its card (`settle_packet`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Packet { pane, station, .. }) if !m.packet_typed_in(*pane, station));
+            // A note for a routine goes with its board (`settle_board`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Board { pane, routine, .. }) if m.board_in(*pane) != Some(routine.as_str()));
             // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
             let starts = matches!(
                 action,
@@ -10868,7 +10909,13 @@ impl Run {
                     ) && (&kept.arms, kept.paused) == (&routines_before.0, routines_before.1);
                     // Or a note left for a routine, answered by the user alone, or handled.
                     let noted = matches!(action, Action::RoutineNoteLeave { .. } | Action::RoutineNoteDone { .. })
-                        || matches!(action, Action::RoutineNoteAnswer { .. }) && origin == Origin::User;
+                        || matches!(
+                            action,
+                            Action::RoutineNoteAnswer { .. }
+                                | Action::RoutineNotesClear { .. }
+                                | Action::MarkSubmit
+                                | Action::QuitConfirm
+                        ) && origin == Origin::User;
                     let noted = noted && (&kept.arms, kept.paused) == (&routines_before.0, routines_before.1);
                     ensure!(
                         armed || fired || back || shown || noted,
@@ -11261,8 +11308,9 @@ impl Run {
                     let late = origin == Origin::System
                         && matches!(&action, Action::WorktreeAdded { asked, fresh: true, .. }
                             if making_before.iter().any(|w| w.task == *task && w.asked == *asked));
-                    // A member's Done stopped: once its agent is gone, never under it.
-                    let left = host != *task && m.tasks.get(host).is_some_and(|t| t.state == State::Done);
+                    // A member's Done stopped: once its agent is gone, never under it. Cleaned is done with too.
+                    let over = |t: &tasks::Task| matches!(t.state, State::Done | State::Cleaned);
+                    let left = host != *task && m.tasks.get(host).is_some_and(over);
                     let under = host != *task && m.agent_runs(&Subject::Task(*task));
                     // Never one the user's delete has at git.
                     let theirs = deleting_before.iter().any(|d| d.path == *path);
@@ -13285,8 +13333,13 @@ fn a_call_nothing_answers_is_over_in_its_own_step() {
 /// An idea not written waits in a task: the user's Send there keeps it.
 #[test]
 fn an_idea_not_kept_is_sent_again_from_its_task() {
-    let projects =
-        Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: Some(("/raw/ideas".into(), vec![])) };
+    let projects = Action::SetProjects {
+        unread: false,
+        on: true,
+        listed: vec![],
+        areas: vec![],
+        ideas: Some(("/raw/ideas".into(), vec![])),
+    };
     replay(&[
         Action::AskIdeaFiled { ask: 0, text: "a made-up idea".into(), filed: Err("no room".into()) }
             .sent_by(Origin::System),
@@ -13641,7 +13694,8 @@ fn a_client_files_the_users_line_without_its_untold_project() {
     let project =
         Project { path: path.into(), title: "".into(), note: None, modified: 6000, front: Default::default() };
     replay(&[
-        Action::SetProjects { on: false, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
+        Action::SetProjects { unread: false, on: false, listed: vec![project], areas: vec![], ideas: None }
+            .sent_by(Origin::User),
         Action::ProjectNewTask { path: path.into() }.sent_by(Origin::User),
         Action::ComposeTag { mark: '^' }.sent_by(Origin::System),
         Action::ComposeSubmit { open: true }.sent_by(Origin::System),
@@ -13857,7 +13911,8 @@ fn a_projects_link_shows_the_tab_that_has_its_page() {
     let front = Front { links, ..Default::default() };
     let project = Project { path: "/projects/0".into(), title: "x".into(), note: None, modified: 1, front };
     replay(&[
-        Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None }.sent_by(Origin::User),
+        Action::SetProjects { unread: false, on: true, listed: vec![project], areas: vec![], ideas: None }
+            .sent_by(Origin::User),
         Action::LinkOpen { url: url(), pane: Some(0), browser: false }.sent_by(Origin::User),
         Action::SpaceHistory { steps: -1 }.sent_by(Origin::System),
         Action::ProjectLink { path: "/projects/0".into(), at: 0, axis: Axis::Right }.sent_by(Origin::User),
@@ -19156,6 +19211,23 @@ fn seed_1510_a_slot_behind_the_inspectors_pane_offers_once_it_closes() {
         Action::InspectorClose.sent_by(Origin::User),
     ])
     .unwrap();
+}
+
+/// Seed 273: a call done, then cleaned: a member's worktree still goes once its agent ends.
+#[test]
+fn seed_273_a_cleaned_calls_worktree_goes_as_its_members_agent_ends() {
+    replay(&[
+            Action::SetRepoDirs { dirs: RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None } }.sent_by(Origin::User),
+            Action::SetRepos { repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![] }] }.sent_by(Origin::User),
+            restore_tasks("[{\"id\":1,\"title\":\"host\",\"state\":\"triaged\",\"priority\":2,\"dismissed\":false,\"project\":null,\"repo\":\"/code/app\",\"agent\":null,\"paths\":[],\"resolved\":[],\"skills\":[],\"board\":{\"phase\":\"filed\",\"members\":[{\"name\":\"claude\",\"seat\":\"making\",\"spent\":0},{\"name\":\"codex\",\"seat\":\"making\",\"spent\":0}],\"posts\":[],\"no_builds\":false,\"shared\":false,\"began\":0,\"ended\":null,\"answered\":false},\"created\":null,\"session\":null,\"title_generated\":false,\"materials\":[],\"refs\":[],\"colour\":0}]", 0).sent_by(Origin::User),
+            Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+            Action::TalkStart.sent_by(Origin::User),
+            Action::WorktreeAdded { repo: "/code/app".into(), path: "/w/app/steady-badger-codex".into(), asked: "/w/app/steady-badger-codex".into(), fresh: true, repos: vec![Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![Worktree { name: "app".into(), path: "/w/app/steady-badger-claude".into(), branch: Some("steady-badger-claude".into()), locked: false }, Worktree { name: "app".into(), path: "/w/app/steady-badger-codex".into(), branch: Some("steady-badger-codex".into()), locked: false }] }] }.sent_by(Origin::User),
+            Action::TaskDone { id: 1 }.sent_by(Origin::User),
+            Action::TaskSetState { id: 1, state: State::Cleaned }.sent_by(Origin::System),
+            Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::Socket),
+        ])
+        .unwrap();
 }
 
 /// Seed 1159: a run folded away proposes a setting: ⌘J goes to it, folded or not.
