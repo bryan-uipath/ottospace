@@ -34531,7 +34531,7 @@ fn a_word_is_finished_from_the_language_servers_list() {
     assert_eq!((reply["language"]["hover"].clone(), cursor()), (Value::Null, "timid".len() as u64));
     // Clicked: its first row.
     otto.user_key("space s ctrl-space");
-    let list = otto.wait_for("the next", |o| offers(o, &["sail"]));
+    let list = otto.wait_for("the next", |o| offers(o, &["sail", "case \"a\": ..."]));
     otto.user_click([list[0] + 30., list[1] + 12.]);
     assert_eq!(cursor(), "timid sail".len() as u64);
     otto.user_key("cmd-s");

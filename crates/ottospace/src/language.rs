@@ -423,7 +423,7 @@ impl Workspace {
                         .font_family(crate::terminal::font_family())
                         .child(lit_text(&row.offer.label, &row.matched, None).w_full()),
                 )
-                .child(div().flex_none().max_w(px(LIST / 2.)).truncate().text_color(rgb(theme::MUTED)).child(said))
+                .child(crate::cut_text(said).flex_none().max_w(px(LIST / 2.)).text_color(rgb(theme::MUTED)))
         });
         let more = list.rows.len().saturating_sub(most);
         let note = (more > 0).then(|| {
