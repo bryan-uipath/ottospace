@@ -57,11 +57,13 @@ extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObje
     }
 }
 
-/// Every window of the app off the screen, still open: a held quit looks done while it waits.
+/// Every window of the app off the screen, still open: a quit looks done while it waits.
 /// Main thread only.
 pub fn off_screen() {
     if let Some(mtm) = MainThreadMarker::new() {
         NSApplication::sharedApplication(mtm).windows().iter().for_each(|window| window.orderOut(None));
+        // Else they go only at the run loop's next turn, which the wait holds off.
+        objc2_quartz_core::CATransaction::flush();
     }
 }
 

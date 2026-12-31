@@ -20970,7 +20970,7 @@ fn a_quit_in_chromium_does_ottospaces_own_work_before_its_shutdown() {
     assert!(shown(), "no window on screen before the quit: nothing tested");
     let quit = Instant::now();
     otto.call(json!({"cmd": "quit"}));
-    // Its windows go at once, not when the shutdown ends.
+    // Its windows go before the shutdown, not when it ends.
     while shown() {
         assert!(quit.elapsed() < Duration::from_secs(5), "a window still on screen while Chromium shuts down");
         std::thread::sleep(Duration::from_millis(50));
