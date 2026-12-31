@@ -490,7 +490,7 @@ impl<'a> BoxRead<'a> {
     }
 
     pub fn compose_tip(&self) -> Option<String> {
-        if matches!(self.mark_input, Some(MarkInput::Name { .. })) {
+        if matches!(self.inline_input, Some(InlineInput::Name { .. })) {
             return Some("↵ takes the name · Esc cancels".into());
         }
         let status = self.compose_status()?;

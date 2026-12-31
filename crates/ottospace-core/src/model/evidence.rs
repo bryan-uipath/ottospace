@@ -141,6 +141,7 @@ mod tests {
             role: None,
             verdict: None,
             text: None,
+            there: None,
         })
     }
 
