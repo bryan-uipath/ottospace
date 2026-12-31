@@ -484,7 +484,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    task owns ↵ does too: it keeps no queue). They are kept
    with the task over a restart. ⌘V with an image on the clipboard (a screenshot copied) attaches
    it to the message being written, here or in the new-task box: a chip with its thumbnail and ×;
-   at most 5; it goes to the agent with the message (Claude Code in Chat view; elsewhere the box
+   at most 5; it goes to the agent with the message (Claude Code or Codex in Chat view; elsewhere the box
    says it takes none). Sent, it shows under your message as a thumbnail: a click shows it big
    (as a reply's picture, with no Open in Pane: a private file). A watched session's or a past session's
    message shows the images its file holds the same way (Claude Code's image blocks, Codex's
@@ -2968,8 +2968,9 @@ gone on with after a change has it. Its agent can read them all, so give only wh
 
 A task on any worker takes its `@agent`'s model, effort and instructions with it, and each `$skill` that is a single
 `SKILL.md`, as words: they go to that machine and are kept there with the job. A skill with more files, one that runs a
-command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
-older Taloplex installed gets the model alone: update it first.
+command as it loads, and what is over 24 KB in all stay on this Mac, and the task's chat says which. The images you
+attach go too, to Claude Code and Codex, with the first message and later ones. A worker an older Taloplex installed
+gets the model alone, or no images: update it first.
 
 **Brief another agent.** **Brief another agent…** in a task's menu (a right click on its row, or ⋯ in its
 conversation's header, which has the same items) puts a second agent on it without ending the first, as a handover
@@ -2982,7 +2983,7 @@ worktree has none of the first agent's changes that are not committed.
 
 **Start a waiting task on a machine.** **Start on atlas** in the menu of a task not started yet (in line, at a time, or filed
 for later) starts it there now, in the shared folder of its repository, on a branch of its own (below). One that cannot go is dimmed and says why (`atlas
-has no web`), and stays in line: so is one with captures, images or a permission mode of its own, which would not go
+has no web`), and stays in line: so is one with captures or a permission mode of its own, which would not go
 along. A new worktree chosen for this Mac is not made. Only you do it.
 
 **Each task there has its own branch.** A task started on a machine works in a new worktree of the repository shared

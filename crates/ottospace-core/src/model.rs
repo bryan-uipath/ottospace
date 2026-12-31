@@ -28304,6 +28304,12 @@ mod tests {
         assert_eq!(m.tasks.list[0].images, [image.clone()]);
         let state = serde_json::json!(m.tasks.list[0]).to_string();
         assert!(state.contains("\"images\":1") && !state.contains(image.id()), "{state}");
+        // Codex takes one too.
+        let codex = Pasted::new("00000000000000a3", "png").unwrap_or_else(|| panic!());
+        m.update(Action::OpenCompose { text: "look @codex".into() });
+        m.update(Action::ImagePaste { id: codex.id().into(), kind: "png".into() });
+        m.update(Action::ComposeSubmit { open: false });
+        assert_eq!(m.tasks.list[1].images, [codex]);
         m.conversation_view = crate::transcript::View::Terminal;
         m.update(Action::OpenCompose { text: "more".into() });
         let other = Pasted::new("00000000000000a2", "png").unwrap_or_else(|| panic!());

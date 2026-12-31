@@ -1133,7 +1133,7 @@ mod tests {
 
     #[test]
     fn a_message_goes_on_stdin_with_its_images() {
-        let image = crate::Image { path: "/i.png".into(), media: crate::Media::Png, bytes: b"\x89PNG".to_vec() };
+        let image = crate::Image { media: crate::Media::Png, bytes: b"\x89PNG".to_vec() };
         let lines = Claude::new().write(Input::Send { text: "hi".into(), images: vec![image] }).unwrap();
         let sent: Value = serde_json::from_str(&lines[0]).unwrap();
         assert_eq!(sent["message"]["content"][0], json!({"type": "text", "text": "hi"}));
