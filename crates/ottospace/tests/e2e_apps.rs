@@ -3017,6 +3017,42 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Two canaries run: `open_app` by name alone is refused and lists both, by `window` it hosts that one, and
+/// the other stays where it was.
+#[test]
+#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
+fn open_app_hosts_the_window_named_when_an_app_runs_twice() {
+    let canary = |name: &str| {
+        let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), name, "CANARY_SOCKET", &[]);
+        wait_for("the canary window", || global_frame(&canary, 0));
+        let pid = canary.child.id() as i32;
+        let id = wait_for("its window's id", || ottospace_mac::ax::Window::main_id(pid));
+        (canary, id)
+    };
+    // The older one is what a name alone took.
+    let ((older, older_id), (newer, newer_id)) = (canary("canary-older"), canary("canary-newer"));
+    let beside = older.child.id().to_string();
+    let otto = otto_for(&newer, "otto-twice", &[("OTTOSPACE_HOST_BESIDE", &beside)]);
+    let was = global_frame(&older, 0);
+
+    let refused = otto.raw(&json!({"cmd": "open_app", "name": CANARY}));
+    let why = refused["error"].as_str().unwrap_or_else(|| panic!("{refused}"));
+    for (id, of) in [(older_id, &older), (newer_id, &newer)] {
+        assert!(why.contains(&format!("{id} (pid {})", of.child.id())), "{why}");
+    }
+    let other = otto.raw(&json!({"cmd": "open_app", "name": "Finder", "window": newer_id}));
+    assert!(other["error"].as_str().is_some_and(|e| e.contains("not one of Finder's")), "{other}");
+
+    // Asked twice: hosted, then found in its pane.
+    for _ in 0..2 {
+        let reply = otto.call(json!({"cmd": "open_app", "name": CANARY, "window": newer_id}));
+        let panes = reply["state"]["panes"].as_array().cloned().unwrap_or_default();
+        let held: Vec<_> = panes.iter().filter_map(|p| p["kind"]["window"].as_u64()).collect();
+        assert_eq!(held, [newer_id as u64], "{panes:?}");
+    }
+    assert_eq!(global_frame(&older, 0), was, "the other is not moved");
+}
+
 /// While a call's agents work apart, one hosts an app by `open_app`; another is refused that app, and finds
 /// its window's title nowhere.
 #[test]

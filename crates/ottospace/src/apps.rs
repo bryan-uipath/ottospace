@@ -5,11 +5,12 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::Context;
+use ottospace_core::model::desktop::{Running, one_running};
 use ottospace_core::settings::Installed;
 use ottospace_core::{Action, Axis, Origin};
-use ottospace_mac::icon;
+use ottospace_mac::{ax, capture, icon};
 
-use crate::Workspace;
+use crate::{Workspace, marks, window_managed};
 
 /// A scan older than this is done again when the picker opens.
 const FRESH: Duration = Duration::from_secs(60);
@@ -20,6 +21,26 @@ pub struct Scan {
     /// When the last scan started. `None`: never.
     at: Option<Instant>,
 }
+
+/// Which window of an app `open_app` hosts.
+#[derive(Clone, Copy)]
+pub(crate) enum Which {
+    /// Its main one: refused if several processes of that name have one.
+    Main,
+    /// This one, by its window-server id.
+    Window(u32),
+    /// The main one of this process: the app ottospace started.
+    Process(i32),
+}
+
+impl Which {
+    pub(crate) fn of(window: Option<u32>) -> Self {
+        window.map_or(Self::Main, Self::Window)
+    }
+}
+
+/// Why a test run hosts no other app's window.
+const NOT_THIS_RUNS: &str = "this test run may host only the app it started";
 
 /// The folders scanned: `$OTTOSPACE_APPS_DIRS` (separated by `:`), else where apps usually are.
 /// An E2E run that names none scans none: a test never lists the user's apps.
@@ -133,5 +154,48 @@ impl Workspace {
                 true
             }
         }
+    }
+
+    /// The window `open_app` hosts, of the app `name`.
+    pub(crate) fn app_target(&self, name: &str, which: Which) -> Result<capture::Target, String> {
+        let pid = match which {
+            Which::Main => self.one_named(name)?,
+            Which::Window(id) => {
+                let pid = capture::owner(id).filter(|pid| *pid != std::process::id() as i32);
+                let pid = pid.ok_or_else(|| format!("no window {id}: `windows` lists them"))?;
+                // Either name: SCK's, which `open_app` goes by, or AppKit's, which `windows` gives.
+                let names = [capture::name_of(pid), ax::app_identity(pid).1];
+                if !names.iter().flatten().any(|own| own == name) {
+                    return Err(format!("window {id} is not one of {name}'s"));
+                }
+                pid
+            }
+            Which::Process(pid) => pid,
+        };
+        // By pid, not by name: another process may share the canary's name.
+        if self.host_only.is_some_and(|only| only != pid) {
+            return Err(NOT_THIS_RUNS.into());
+        }
+        let Which::Window(id) = which else { return capture::find_pid(pid, window_managed) };
+        let named = ax::Window::standard_of(pid).into_iter().find(|w| w.id() == Some(id) && marks::hostable(w));
+        capture::target(named.ok_or_else(|| format!("window {id} may not be put in a pane"))?)
+    }
+
+    /// The process `name` means (`one_running`).
+    fn one_named(&self, name: &str) -> Result<i32, String> {
+        let pids = match self.host_only {
+            // A test may name a second process, seen beside its own, never hosted.
+            Some(pid) if capture::name_of(pid).as_deref() == Some(name) => {
+                let beside = std::env::var("OTTOSPACE_HOST_BESIDE").ok().and_then(|pid| pid.parse().ok());
+                beside.into_iter().chain([pid]).collect()
+            }
+            Some(_) => return Err(NOT_THIS_RUNS.into()),
+            None => capture::pids(name)?,
+        };
+        // Alone, its windows are not asked for here.
+        let window = |pid| ax::Window::main_where(pid, window_managed).and_then(|w| w.id());
+        let several = pids.len() > 1;
+        let running = pids.into_iter().map(|pid| Running { pid, window: several.then(|| window(pid)).flatten() });
+        one_running(name, &running.collect::<Vec<_>>())
     }
 }
