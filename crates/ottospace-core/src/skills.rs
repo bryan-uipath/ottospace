@@ -4,6 +4,8 @@
 
 use serde::Serialize;
 
+use crate::runner::RunnerId;
+
 /// The most skills listed: folders are input.
 pub const MAX_SKILLS: usize = 1000;
 /// The longest name or description kept, in characters.
@@ -72,6 +74,37 @@ pub struct Skills {
     pub listed: Vec<Skill>,
     /// The groups folded under their heading: a workspace's by its folder, Global as None.
     pub folded: Vec<Option<String>>,
+}
+
+/// A skill of `skills.list()` (`api.ts`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Listed {
+    pub name: String,
+    pub description: String,
+    pub folder: Group,
+    pub scope: Scope,
+    /// Those that load it, by name.
+    pub runners: Vec<&'static str>,
+    pub file: String,
+    pub source: Option<String>,
+    pub error: Option<String>,
+}
+
+/// What was read of `dir` and the home, in the section's order, as `skills.list()` gives it.
+pub fn listed(dir: Option<String>, read: Vec<Skill>) -> Vec<Listed> {
+    let mut skills = Skills::default();
+    skills.set(dir, read);
+    let one = |skill: Skill| Listed {
+        name: skill.name,
+        description: skill.description,
+        folder: skill.runner,
+        scope: skill.scope,
+        runners: RunnerId::ALL.into_iter().filter(|id| loads(Some(*id), skill.runner)).map(RunnerId::name).collect(),
+        file: skill.file,
+        source: skill.source,
+        error: skill.why,
+    };
+    skills.listed.into_iter().map(one).collect()
 }
 
 /// A row as the state gives it: never a name, description or path.

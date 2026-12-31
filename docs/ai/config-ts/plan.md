@@ -38,15 +38,11 @@ command("Toggle Dock", async () => {
 It goes with `hide_dock`: a quit still puts the user's own Dock settings back. Rules, later:
 
 ```ts
-import { layout, open, when, windows, type AppWindow } from "taloplex";
+import { open, when, windows, type AppWindow } from "taloplex";
 
 const zoom = "us.zoom.xos";
 const zooms = async (is: (w: AppWindow) => boolean) => (await windows.list()).some((w) => w.app === zoom && is(w));
 const meeting = () => zooms((w) => w.identifier === "zm.meeting.window.main");
-const chat = () => zooms((w) => w.title === "Zoom Workplace");
-
-// Which saved layout a click on Zoom's icon uses.
-layout(zoom, async () => ((await chat()) ? "with chat" : "no chat"));
 
 // Later: something offered only while it is true.
 when(meeting, { action: { title: "Spin", icon: "dice", run: () => open("https://example.com/wheel") } });
@@ -60,8 +56,7 @@ The product's rules hold for a script too: nothing moves, takes the keyboard or 
 
 | A rule may | It may not |
 |---|---|
-| Choose which saved layout your click uses | Move a window by itself |
-| Offer an action (a tile, a palette row) you press | Press or type in another app |
+| Offer an action (a tile, a palette row) you press | Move a window by itself; press or type in another app |
 | Read open windows: `windows.list`, as [apps do](../taloplex-api.md) | Read window contents, the calendar, tasks or transcripts |
 
 Moving windows as they open ("someone shares: go to the sharing layout") is the obvious next wish. It breaks "nothing rearranges itself",
@@ -146,23 +141,29 @@ runner and the trust with the least.
    One that is, or is macOS's (⌘⌃D, ⌘⌃Q), stays so, and the command is kept without it, so an update that takes a key breaks no file. A key of the user's
    wins over a built-in command's. Only while Taloplex has the keyboard: a system-wide key would take it from every app. Built.
 7. **Reload on save**, a second answer in the question (Trust, above). In place of a diff in the question: each save would have asked. Built.
-8. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
-9. **`when()`**: tiles and palette rows that come and go, then the action deck.
-
-Stop before `layout()` if the nearest saved layout, which needs no script, already picks right every time.
+8. **What Taloplex already knows, asked** (Bryan, 2026-12-30: so "extensions wouldn't have to dup that"): `runners.list`, each with its models and
+   their effort levels, and `skills.list`. Built.
+9. **`section(title, { icon, rows })`**: a button in the rail and a tree in the sidebar. The file gives rows; Taloplex draws them, so keys, search and
+   theme are its own. **`open.file`** opens one in the viewer. Its test is **Skills, rebuilt on it** in `config.builtins.ts`: the Rust section goes once
+   the new one is as good. `$skill` keeps the one reader, by `skills.list`.
+10. **`open.html`**: a page in an app's own box. Then past conversations' list and a viewer of one, read only. The live conversation stays built in: it
+    streams, takes answers and approvals, and must be fast.
+11. **`windows.place`**: a command positions windows, as you ran it. With a button in a rail (`rail: { icon }`) it takes the place of `layout()`, which
+    is dropped: a click is the ask, so nothing rearranges itself.
+12. **`when()`**, and hearing of events (an app in front), only once something needs it that a click cannot do: the file would have to stay running.
 
 ## Other ways
 
 | Way | Why not |
 |---|---|
 | `settings.ts` in place of `settings.json` | ottospace could no longer write its own settings |
-| More JSON (`"if": {"title": …}`) | Fine for one condition; "and", "or" and "not" make it a poor language. It is the fallback if `layout()` does not earn its keep |
+| More JSON (`"if": {"title": …}`) | Fine for one condition; "and", "or" and "not" make it a poor language. |
 | JavaScriptCore, which macOS has | No files or network by default, and nothing to bundle: safer. But it runs no TypeScript, so we would ship a compiler step. The best second choice |
 | CEF, already in the app | A browser page alive for a few rules, and a build step too |
 
 ## Questions for Bryan
 
-1. **Is `layout()` worth building?** Saved layouts already pick by the windows open. Recommended: decide after commands have been used.
+1. **Is `layout()` worth building?** No (Bryan, 2026-12-30): a command that positions windows, from a button you click (slice 11), does more.
 2. **May a rule move windows without a click?** Recommended: no; it offers, you press. If yes, only per rule (`auto: true`), and never the
    window you are in.
 3. **bun or JavaScriptCore?** Recommended: bun, as chosen. JavaScriptCore if you want a config that cannot touch files or the network.

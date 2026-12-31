@@ -305,7 +305,7 @@ esac
             (key("autohide"), key("autohide-delay"))
         };
         let toggle = || {
-            let answers = crate::config_ts::Answers { data: bin.join("data"), windows: Box::new(Vec::new) };
+            let answers = crate::config_ts::Answers::kept_in(bin.join("data"));
             let said = crate::config_ts::run(&bun, &text, Some(("Toggle Dock", answers)), Some(&false.into()));
             (said.is_ok(), now())
         };

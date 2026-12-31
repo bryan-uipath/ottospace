@@ -15611,6 +15611,11 @@ impl Model {
         }
     }
 
+    /// The models offered for each runner now.
+    pub fn models(&self) -> &agents::Models {
+        &self.models
+    }
+
     /// Each runner's models again: the settings', the CLI's, its own (`Models::with`). The `@`
     /// names the shell read hold the settings' and built-in lists: a CLI's replaces them.
     fn models_again(&mut self) {
