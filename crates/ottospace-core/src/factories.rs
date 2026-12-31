@@ -199,6 +199,33 @@ impl Station {
 }
 
 impl Factory {
+    /// The ways its queues send work by themselves: `backlog → fix`.
+    pub fn releases(&self) -> Vec<String> {
+        self.auto_queues().filter_map(|queue| Some(format!("{} → {}", queue.id, self.way(queue).ok()?.id))).collect()
+    }
+
+    /// The queues that release by themselves.
+    pub fn auto_queues(&self) -> impl Iterator<Item = &Station> {
+        self.stations.iter().filter(|station| matches!(station.kind, Kind::Queue { auto: true }))
+    }
+
+    /// The agent `queue` leads to, or why none there starts, whatever the limits.
+    pub fn way(&self, queue: &Station) -> Result<&Station, String> {
+        let to = queue.to.first().and_then(|(_, to)| self.station(to)).ok_or("its queue leads nowhere")?;
+        let Some(agent) = to.agent() else { return Err(format!("{} is no agent", to.id)) };
+        // Its `on:` ways need a verdict, which none gives yet.
+        if to.role() == Role::Inspect {
+            return Err(format!("{}: reviews don't run yet", to.id));
+        }
+        if agent.worktree != Worktree::New {
+            return Err(format!("{}: only an agent with a new worktree starts yet", to.id));
+        }
+        match &agent.machine {
+            Some(machine) => Err(format!("{} is on {machine}: only this Mac's start yet", to.id)),
+            None => Ok(to),
+        }
+    }
+
     /// The repository it is listed under: its own files' alone. None: the user's.
     pub fn group(&self) -> Option<&str> {
         self.repo.as_deref().filter(|_| self.own)
@@ -333,13 +360,14 @@ impl Factory {
             wrong.push(format!("{}: a loop with no rounds never ends", looped.join(", ")));
         }
         for source in self.stations.iter().filter(|n| matches!(n.kind, Kind::Routine { external: true, .. })) {
-            let asks = |station: &Station| matches!(station.kind, Kind::Queue { auto: false });
+            // A queue that releases by itself keeps an outsider's words for the user (`factory_log::State::holds`).
+            let queue = |station: &Station| matches!(station.kind, Kind::Queue { .. });
             let writes = |station: &Station| station.agent().is_some_and(|agent| !agent.read);
             // The first to write on each way: past it the fix is the same queue.
-            let unasked = self.reached(source, |station| !asks(station) && !writes(station));
+            let unasked = self.reached(source, |station| !queue(station) && !writes(station));
             for writes in unasked.iter().filter(|station| writes(station)) {
                 let (from, to) = (&source.id, &writes.id);
-                wrong.push(format!("{to}: items of {from} (external) need a queue with release: ask before it"));
+                wrong.push(format!("{to}: items of {from} (external) need a queue before it"));
             }
         }
     }
@@ -374,6 +402,8 @@ fn makes(station: &Station) -> bool {
 pub struct Factories {
     /// The flag is on and there is a home.
     pub on: bool,
+    /// The files were read since the flag went on.
+    pub read: bool,
     /// Each repository's own, then the user's; by name.
     pub listed: Vec<Factory>,
     /// How each pane shows its factory's file, once the user moved or turned it.
@@ -382,8 +412,10 @@ pub struct Factories {
     pub logs: BTreeMap<String, Result<crate::factory_log::State, String>>,
     /// The packets' tasks filed this session, as filed.
     pub(crate) filed: Vec<crate::model::factory_run::Filed>,
-    /// Since when each packet's agent has been at work with no wait for the user (`settle_timeouts`).
+    /// Since when each packet's agent has been at work with no wait for the user (`settle_factories`).
     pub(crate) at_work: BTreeMap<crate::tasks::TaskId, u64>,
+    /// The last entry each file's log was asked for by itself, and when: one not written is not asked for at once again.
+    pub(crate) asked: BTreeMap<String, (u64, u64)>,
 }
 
 impl Factories {
@@ -407,7 +439,8 @@ impl Factories {
             let group = f.group().map(crate::repos::by_name);
             (group.is_none(), group, f.name.to_lowercase(), f.file.clone())
         });
-        (self.on, self.listed) = (on, listed);
+        // The first says the flag is on, before any file is read.
+        (self.read, self.on, self.listed) = (on && self.on, on, listed);
     }
 }
 
@@ -619,12 +652,12 @@ mod tests {
     fn what_comes_from_outside_waits_for_the_user_before_it_can_write() {
         let external = Kind::Routine { name: "nightly".into(), external: true };
         assert_eq!(wrong(|f| f.stations[0].kind = external.clone()), [""; 0], "backlog asks");
-        let said = ["fix: items of e2e (external) need a queue with release: ask before it"];
+        let said = ["fix: items of e2e (external) need a queue before it"];
         let auto = |f: &mut Factory| {
             f.stations[0].kind = external.clone();
             f.stations[1].kind = Kind::Queue { auto: true };
         };
-        assert_eq!(wrong(auto), said);
+        assert_eq!(wrong(auto), [""; 0], "it keeps them for the user");
         let past = |f: &mut Factory| {
             f.stations[0].kind = external.clone();
             f.stations[0].to[0].1 = "fix".into();

@@ -418,10 +418,11 @@ pub enum Notice {
         app: String,
         pane: crate::model::PaneId,
         refused: Option<String>,
-        /// When, as the shell said: which look a picture is of (`Transcript::pictured`).
+        /// When, as the shell said, one use a time: which a picture is of (`Transcript::pictured`), and a desktop
+        /// window's step in the audit. 0: its record was deleted.
         #[serde(skip)]
         at: u64,
-        /// A look's picture, kept as a message's image is; drawn only.
+        /// Its picture (a look's, or what a read or an act left there), kept as a message's image is; drawn only.
         #[serde(skip)]
         picture: Option<Pasted>,
     },
@@ -701,7 +702,7 @@ impl Entry {
         }
     }
 
-    /// The images its row shows: a message's, or a look's picture.
+    /// The images its row shows: a message's, or a use's picture.
     pub fn images(&self) -> &[Pasted] {
         match self {
             Entry::User { images, .. } => images,
@@ -869,25 +870,29 @@ pub struct Uses {
     pub pane: crate::model::PaneId,
     pub steps: Vec<Step>,
     pub refused: Option<String>,
-    /// Its looks' pictures, oldest first.
+    /// Its uses' pictures, oldest first.
     pub looks: Vec<LookPicture>,
 }
 
-/// A look's picture, by its own entry (`id`, `born`): a run's place in the row moves as it grows.
+/// A use's picture, by its own entry (`id`, `born`): a run's place in the row moves as it grows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LookPicture {
     pub id: u64,
     pub born: u64,
+    /// The use it shows, e.g. `Clicked`: a repeat has none, so its place in the row does not tell.
+    pub said: String,
     #[serde(skip)]
     pub image: Pasted,
 }
 
-/// The most looks' pictures a transcript keeps: a new one lets the oldest go.
+/// The most uses' pictures a transcript keeps: a new one lets the oldest go.
 pub const MAX_LOOKS: usize = 20;
 
 /// One kind of use, `times` in a row: `Clicked ×2`. `acts`: it changed the pane, not only read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
+    /// Its first use's entry, if its task's audit has it: a desktop window's, until its record is deleted.
+    pub opens: Option<u64>,
     pub words: &'static str,
     pub times: usize,
     pub acts: bool,
@@ -924,16 +929,29 @@ pub fn drawn(items: Vec<&Item>) -> Vec<&Item> {
 pub fn uses(items: &[&Item]) -> Vec<Uses> {
     let mut out: Vec<Uses> = Vec::new();
     for (n, item) in items.iter().enumerate() {
-        let Entry::Notice(Notice::AppUsed { what, app, pane, refused, picture, .. }) = &item.entry else { continue };
-        let look = picture.iter().map(|image| LookPicture { id: item.id, born: item.born, image: image.clone() });
+        let Entry::Notice(Notice::AppUsed { what, app, pane, refused, picture, at }) = &item.entry else { continue };
         let app = match app.as_str() {
             crate::agent_mode::WEB_PAGE => "Web page",
             crate::agent_mode::NO_NAME => "App",
             name => name,
         };
-        let step = Step { words: crate::act::words(*what), times: 1, acts: what.acts() };
+        let opens = (*pane == crate::agent_mode::NO_PANE && *at > 0).then_some(item.id);
+        let step = Step { opens, words: crate::act::words(*what), times: 1, acts: what.acts() };
+        let look = picture.iter().map(|image| LookPicture {
+            id: item.id,
+            born: item.born,
+            said: step.said(),
+            image: image.clone(),
+        });
+        let look: Vec<_> = look.collect();
         let joins = |run: &&mut Uses| {
-            run.items.end == n && run.pane == *pane && run.app == app && run.refused.is_none() && refused.is_none()
+            let kept = run.steps.iter().all(|step| step.opens.is_some() == opens.is_some());
+            run.items.end == n
+                && run.pane == *pane
+                && run.app == app
+                && run.refused.is_none()
+                && refused.is_none()
+                && kept
         };
         if let Some(run) = out.last_mut().filter(joins) {
             run.items.end = n + 1;
@@ -950,7 +968,7 @@ pub fn uses(items: &[&Item]) -> Vec<Uses> {
             pane: *pane,
             steps: vec![step],
             refused: refused.clone(),
-            looks: look.collect(),
+            looks: look,
         });
     }
     out
@@ -1137,6 +1155,8 @@ pub struct Transcript {
     /// Requests waiting: the first is shown, the rest queue behind it.
     pub cards: VecDeque<Card>,
     pub turn: Option<Turn>,
+    /// Where each turn ended: the id its next entry took.
+    pub(crate) ends: Vec<u64>,
     pub session: Option<String>,
     /// When the account's refusing window resets (ms since 1970), by its last reading (`Event::Limit`).
     pub limit_resets: Option<u64>,
@@ -1412,6 +1432,24 @@ impl Transcript {
         self.spent.turn(Some(at));
         self.activity.message(at);
         self.said = Some(at);
+    }
+
+    fn turn_over(&mut self) {
+        if self.turn.take().is_some() {
+            self.ends.push(self.next);
+        }
+    }
+
+    /// Its task's audit was deleted: its uses of desktop windows lead to no step, and their pictures go with it.
+    pub(crate) fn uses_forgotten(&mut self) {
+        let rev = self.revision + 1;
+        for item in &mut self.items {
+            if let Entry::Notice(Notice::AppUsed { pane: crate::agent_mode::NO_PANE, at, picture, .. }) =
+                &mut item.entry
+            {
+                (*at, *picture, item.rev, self.revision) = (0, None, rev, rev);
+            }
+        }
     }
 
     /// Its dial at `now` (ms since 1970). A watched one steps a message at a time: no clocks.
@@ -1694,7 +1732,7 @@ impl Transcript {
     pub(crate) fn set_working(&mut self, working: bool, at: u64) {
         match (working, self.turn.is_some()) {
             (true, false) => self.turn = Some(Turn { since: at, from: self.next, tool: None, tokens: None }),
-            (false, true) => self.turn = None,
+            (false, true) => self.turn_over(),
             _ => {}
         }
     }
@@ -1820,20 +1858,19 @@ impl Transcript {
         self.activity.app(label, failed, at);
     }
 
-    /// `image` is the picture of the look at `pane` served at `at`: on its row, the oldest past
+    /// `image` is the picture of the look at `pane` served at `at`, or of what a read or an act left there: on its row, the oldest past
     /// `MAX_LOOKS` let go. False: not kept (no such look here, its row dropped, or itself the oldest).
     pub(crate) fn pictured(&mut self, pane: crate::model::PaneId, at: u64, image: Pasted) -> bool {
-        use crate::agent_mode::AppUse::Look;
         let rev = self.revision + 1;
         let mut looks = Vec::new();
         let mut found = false;
         for item in &mut self.items {
-            let Entry::Notice(Notice::AppUsed { what: Look, pane: of, refused: None, at: when, picture, .. }) =
+            let Entry::Notice(Notice::AppUsed { what, pane: of, refused: None, at: when, picture, .. }) =
                 &mut item.entry
             else {
                 continue;
             };
-            if !found && (*of, *when) == (pane, at) && picture.is_none() {
+            if !found && what.pictured() && (*of, *when) == (pane, at) && picture.is_none() {
                 (*picture, item.rev, found) = (Some(image.clone()), rev, true);
             }
             if picture.is_some() {
@@ -2172,7 +2209,8 @@ impl Transcript {
             Event::TurnFinished { outcome } => {
                 self.settle();
                 self.end_calls(self.time(at));
-                (self.turn, self.cards) = (None, VecDeque::new());
+                self.turn_over();
+                self.cards = VecDeque::new();
                 self.rested = at;
                 self.wakes.iter_mut().for_each(|wake| wake.due = None);
                 let failed = match &outcome {
@@ -2201,7 +2239,8 @@ impl Transcript {
                 self.end_calls(when);
                 // Asked before `live` ends: only one that slept has a wake to miss.
                 let slept = self.sleeping().is_some();
-                (self.turn, self.cards, self.live) = (None, VecDeque::new(), false);
+                self.turn_over();
+                (self.cards, self.live) = (VecDeque::new(), false);
                 self.open.clear();
                 self.wakes.clear();
                 self.stop_tasks(when);
@@ -2609,7 +2648,7 @@ mod tests {
 
     #[test]
     fn a_looks_picture_is_on_its_own_look_and_the_oldest_go_past_the_most() {
-        use crate::agent_mode::AppUse::{Look, Read};
+        use crate::agent_mode::AppUse::{Look, Press, Read, Scroll};
         let image = |n: u64| Pasted::new(&format!("{n:016x}"), "png").expect("a name");
         let mut t = Transcript::default();
         let used = |t: &mut Transcript, what, at, refused: Option<&str>| {
@@ -2617,18 +2656,19 @@ mod tests {
             t.app_used(Notice::AppUsed { what, app, pane: 3, refused, at, picture: None }, "looked", false, at);
         };
         used(&mut t, Look, 1, None);
-        used(&mut t, Read, 2, None);
+        used(&mut t, Scroll, 2, None);
         used(&mut t, Look, 3, None);
         used(&mut t, Look, 4, Some("off"));
-        // The second look's came first: each on its own; none for a read, a refusal or another pane.
+        // The second look's came first: each on its own; none for a scroll, a refusal or another pane.
         assert!(t.pictured(3, 3, image(3)) && t.pictured(3, 1, image(1)));
         assert!(![(3, 2), (3, 4), (4, 1), (3, 1)].into_iter().any(|(pane, at)| t.pictured(pane, at, image(9))));
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
         let runs = uses(&t.items().collect::<Vec<_>>());
         let looks: Vec<_> = runs[0].looks.iter().map(|look| (look.id, look.image.clone())).collect();
         assert_eq!(looks, [(ids[0], image(1)), (ids[2], image(3))]);
+        // What a read and an act left there too.
         for at in 10..10 + MAX_LOOKS as u64 {
-            used(&mut t, Look, at, None);
+            used(&mut t, [Read, Press][at as usize % 2], at, None);
             assert!(t.pictured(3, at, image(at)));
         }
         assert_eq!(t.images().count(), MAX_LOOKS);

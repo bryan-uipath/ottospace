@@ -28,5 +28,5 @@ jobs:
     permissions:
       contents: read
     with:
-      subset: true
+      e2e: diff
       apps: ${{ contains(github.event.pull_request.labels.*.name, 'pr-e2e-apps') }}

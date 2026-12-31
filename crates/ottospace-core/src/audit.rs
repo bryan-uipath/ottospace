@@ -10,6 +10,8 @@ use crate::ax::Frame;
 use crate::model::Model;
 use crate::tasks::TaskId;
 
+/// Why anyone but the user may not delete one.
+pub const USERS_ALONE: &str = "only the user deletes a task's record";
 /// How long a step and its picture are kept.
 pub const KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// The most steps, and pictures, one task keeps, as each sweep leaves it. A read a second for hours would fill the disk.
@@ -28,6 +30,9 @@ pub struct Step {
     pub what: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
+    /// What hid the window from the user then (`Model::hidden_behind`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<Behind>,
     /// What an act was on, and the text it put there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control: Option<Control>,
@@ -45,6 +50,15 @@ pub struct Step {
     /// Why a served step has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_picture: Option<String>,
+}
+
+/// What a step's window was behind, out of the user's sight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Behind {
+    Curtain,
+    /// Taloplex, filling its display.
+    Filled,
 }
 
 /// The control an act was on: outlined on its pictures by who shows them.
@@ -91,7 +105,77 @@ pub fn kept(lines: Vec<Step>, now: u64) -> Vec<Step> {
     steps
 }
 
+/// What a served step says until its picture is there: also if the app quits first.
+pub const NOT_YET: &str = "not taken: Taloplex quit first, or macOS gave none";
+/// The most of a text put in a field its page shows, in characters.
+const MOST_TYPED: usize = 1_000;
+
+/// A step as its page shows it (`web::Page::Steps`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Shown {
+    #[serde(flatten)]
+    pub step: Step,
+    /// `Pressed Save`, `Tried to press a control`.
+    pub said: String,
+    /// It pressed or filled something, or tried to.
+    pub acts: bool,
+    /// Its control on its pictures, as shares of them: left, top, width, height.
+    pub spot: Option<[f64; 4]>,
+    /// Its window shows what it did at the last step pictured there.
+    pub same: bool,
+}
+
+/// `steps` (`kept`), as their page shows them.
+pub fn shown(steps: Vec<Step>) -> Vec<Shown> {
+    let mut last: BTreeMap<u32, String> = BTreeMap::new();
+    let mut out = Vec::new();
+    for step in steps {
+        let on = step.control.as_ref().map(|c| c.name.trim()).filter(|name| !name.is_empty()).unwrap_or("a control");
+        // Written before it was done: how it ended is not known yet, or never was.
+        let open = step.refused.is_none() && step.no_picture.as_deref() == Some(NOT_YET);
+        let (acts, said) = match (step.what.as_str(), step.refused.is_some()) {
+            ("press", false) if open => (true, format!("Started to press {on}")),
+            ("set", false) if open => (true, format!("Started to fill in {on}")),
+            ("press", false) => (true, format!("Pressed {on}")),
+            ("press", true) => (true, format!("Tried to press {on}")),
+            ("set", false) => (true, format!("Filled in {on}")),
+            ("set", true) => (true, format!("Tried to fill in {on}")),
+            ("read", false) => (false, "Read the window".into()),
+            ("read", true) => (false, "Tried to read the window".into()),
+            ("look", false) => (false, "Looked at the window".into()),
+            ("look", true) => (false, "Tried to look at the window".into()),
+            // A newer build's.
+            (other, _) => (true, other.to_string()),
+        };
+        let spot = step.control.as_ref().filter(|c| c.of[0] > 0. && c.of[1] > 0.);
+        let spot = spot.map(|c| [c.at.x / c.of[0], c.at.y / c.of[1], c.at.w / c.of[0], c.at.h / c.of[1]]);
+        let same = !acts && step.picture.is_some() && last.get(&step.window) == step.picture.as_ref();
+        if let Some(picture) = step.picture.as_ref().or(step.before.as_ref()) {
+            last.insert(step.window, picture.clone());
+        }
+        let mut step = step;
+        if let Some((cut, _)) = step.typed.as_ref().and_then(|text| text.char_indices().nth(MOST_TYPED)) {
+            step.typed.iter_mut().for_each(|text| text.replace_range(cut.., "…"));
+        }
+        out.push(Shown { step, said, acts, spot, same });
+    }
+    out
+}
+
 impl Model {
+    /// What hides the desktop's windows from the user now, as `looks_behind` asks.
+    pub fn hidden_behind(&self) -> Option<Behind> {
+        match self.curtain {
+            Some(_) => Some(Behind::Curtain),
+            None => self.fill_display.then_some(Behind::Filled),
+        }
+    }
+
+    /// Whether task `id`'s agent did anything in the desktop's windows that is still kept.
+    pub fn audited(&self, id: TaskId) -> bool {
+        self.features.on(crate::features::Feature::DesktopApps) && self.audits.contains(&self.audit_name(id))
+    }
+
     /// Task `id`'s audit's name: its number and when its agent first started, so another task given the same
     /// number (another tasks folder) has its own.
     pub fn audit_name(&self, id: TaskId) -> String {
@@ -118,6 +202,110 @@ mod tests {
 
     fn refused(at: u64) -> Step {
         Step { picture: None, refused: Some("covered".into()), ..step(at, "") }
+    }
+
+    #[test]
+    fn a_step_says_what_was_done_and_where_on_its_picture() {
+        let on = |name: &str| {
+            let at = Frame { x: 20., y: 10., w: 50., h: 20. };
+            Some(Control { role: "AXButton".into(), name: name.into(), at, of: [200., 100.] })
+        };
+        let act = |at, what: &str, name| Step { what: what.into(), control: on(name), ..step(at, "b") };
+        let tried = Step { what: "press".into(), ..refused(5) };
+        let steps = [step(1, "a"), step(2, "a"), act(3, "press", "Save"), step(4, "b"), tried, act(6, "set", " ")];
+        let shown = shown(steps.into());
+        let said: Vec<_> = shown.iter().map(|s| (s.said.as_str(), s.acts, s.same)).collect();
+        let read = "Read the window";
+        assert_eq!(
+            said,
+            [
+                (read, false, false),
+                (read, false, true),
+                ("Pressed Save", true, false),
+                (read, false, true),
+                ("Tried to press a control", true, false),
+                ("Filled in a control", true, false)
+            ]
+        );
+        assert_eq!((shown[2].spot, shown[4].spot), (Some([0.1, 0.1, 0.25, 0.2]), None));
+        // Quit, or not over, before it was done: never said to be.
+        let open = Step { picture: None, no_picture: Some(NOT_YET.into()), ..act(7, "press", "Save") };
+        let long = Step { typed: Some("é".repeat(MOST_TYPED + 9)), ..open.clone() };
+        let shown = super::shown(vec![open, long]);
+        assert_eq!(shown[0].said, "Started to press Save");
+        assert_eq!(shown[1].step.typed.as_ref().map(|text| text.chars().count()), Some(MOST_TYPED + 1));
+        // Another window's picture is not its last one.
+        let other = Step { window: 2, ..step(2, "a") };
+        assert!(!super::shown(vec![step(1, "a"), other])[1].same);
+    }
+
+    /// Its task's menu offers it while an audit is kept, and only the user opens it: one pane.
+    #[test]
+    fn what_it_did_opens_from_its_tasks_menu_while_kept() {
+        use crate::list::ListRow;
+        use crate::model::web::Page;
+        use crate::row_menu::Item;
+        let mut m = Model::default();
+        let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::Captured);
+        m.update(Action::TaskAdd { title: "Slides".into(), priority: 3, state, tab: None, assign });
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        let open = |m: &mut Model| {
+            m.update(Action::RowMenu { row: ListRow::Task(1).into(), dots: None, keys: false });
+            m.row_menu().and_then(|(_, items)| items.iter().position(|item| *item == Item::Steps))
+        };
+        assert_eq!(open(&mut m), None);
+        let there = Action::AuditsRead { there: [m.audit_name(1)].into() };
+        assert!(m.refusal(&there, Origin::Socket).is_some());
+        m.update(there.sent_by(Origin::System));
+        let page = Action::PageOpen { page: Page::Steps { task: 1 } };
+        assert!(m.refusal(&page, Origin::Socket).is_some());
+        let at = open(&mut m);
+        assert!(at.is_some());
+        m.update(Action::RowMenuChoose { index: at }.sent_by(Origin::User));
+        let pane = m.page_pane(&Page::Steps { task: 1 });
+        assert!(pane.is_some() && m.focused == pane);
+        assert_eq!(m.page_title(&Page::Steps { task: 1 }), "What it did · Slides");
+        let panes = m.panes.len();
+        m.update(page.clone().sent_by(Origin::User));
+        assert_eq!(m.panes.len(), panes, "the one there");
+        // Swept: no longer offered.
+        m.update(Action::AuditsRead { there: BTreeSet::new() }.sent_by(Origin::System));
+        assert_eq!(open(&mut m), None);
+    }
+
+    /// *Delete record…* asks, only the user, and yes deletes that task's alone.
+    #[test]
+    fn only_the_user_deletes_a_record_and_is_asked_first() {
+        let mut m = Model::default();
+        m.update(Action::OpenCompose { text: "check notes".into() });
+        m.update(Action::ComposeEnter);
+        let id = m.tasks.list[0].id;
+        let name = m.audit_name(id);
+        let delete = || Action::AuditDelete { task: id };
+        m.update(delete().sent_by(Origin::User));
+        assert!(m.confirm.is_none(), "none kept");
+        let there = BTreeSet::from([name.clone(), "9-0".to_string()]);
+        m.update(Action::AuditsRead { there }.sent_by(Origin::System));
+        assert_eq!(m.refusal(&delete(), Origin::Socket), Some(USERS_ALONE));
+        m.update(delete().sent_by(Origin::User));
+        let asked = m.confirm.clone().expect("asked");
+        assert_eq!(
+            (asked.title().as_str(), asked.destroys(), asked.quits()),
+            ("Delete this task's record?", true, false)
+        );
+        assert!(m.refusal(&Action::QuitConfirm, Origin::Socket).is_some());
+        m.update(Action::QuitCancel.sent_by(Origin::User));
+        assert!(m.audited(id), "kept");
+        m.update(delete().sent_by(Origin::User));
+        let effects = m.update(Action::QuitConfirm.sent_by(Origin::User));
+        assert!(effects.contains(&crate::Effect::AuditDelete { task: id, name }), "{effects:?}");
+        assert!(!m.audited(id) && m.confirm.is_none() && m.audits.contains("9-0"));
+        assert!(m.tasks.get(id).is_some_and(|task| !task.dismissed), "the task stays");
+        // Swept while it is asked: the question goes.
+        m.update(Action::AuditsRead { there: [m.audit_name(id)].into() }.sent_by(Origin::System));
+        m.update(delete().sent_by(Origin::User));
+        m.update(Action::AuditsRead { there: BTreeSet::new() }.sent_by(Origin::System));
+        assert!(m.confirm.is_none());
     }
 
     #[test]

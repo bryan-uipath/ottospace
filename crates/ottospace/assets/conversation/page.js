@@ -315,18 +315,36 @@
   }
 
   // A run of the task's uses of an app pane: the robot, the app, each step a chip (`Clicked ×2`),
-  // the pane (0: a window in none); refused, why.
+  // the pane (0: a window in none); refused, why. Kept in the audit, a click shows it there: a chip its own use, the row its first.
   function uses(r) {
     const d = el("div", "uses" + (r.refused == null ? "" : " refused"));
     d.appendChild(icon("robot", "ic"));
     d.appendChild(el("span", "app", r.app));
     const steps = el("span", "steps");
-    for (const [said, acts] of r.steps) steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
+    for (const [said, acts, opens] of r.steps) {
+      const s = steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
+      if (opens == null) continue;
+      goes(ctl(s, "chat-step:" + key + ":" + opens), opens);
+      if (d.dataset.step == null) goes(d, opens);
+    }
     d.appendChild(steps);
     d.appendChild(el("span", "pane", r.pane ? "pane " + r.pane : "its own window"));
     if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
     // Its looks' pictures, each by its own entry's id.
-    if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }
+    if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, said: l.said, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }
+    return d;
+  }
+
+  // A click on `e` shows use `id` in its task's audit.
+  function goes(e, id) { e.dataset.step = id; e.title = "Show what it did"; }
+
+  // A turn's acts in the desktop's windows, at its end.
+  function acted(r) {
+    const d = ctl(el("div", "acted"), "chat-acted:" + key + ":" + r.opens);
+    d.appendChild(icon("robot", "ic"));
+    d.appendChild(el("span", "", r.said));
+    d.appendChild(el("span", "", "→"));
+    goes(d, r.opens);
     return d;
   }
 
@@ -338,9 +356,9 @@
       if (p === false) return;
       if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
       const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
-      img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
+      img.src = p.src; img.alt = r.said || "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
       if (p.anim) img.dataset.anim = "";
-      img.title = "Show it big";
+      img.title = (r.said ? r.said + " · " : "") + "Show it big";
       s.appendChild(img);
     });
     return s;
@@ -536,6 +554,7 @@
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
       case "notice": return r.divider ? el("div", "rule", r.text) : el("div", r.move ? "notice move " + r.move.at : "notice", r.text);
       case "uses": return uses(r);
+      case "acted": return acted(r);
       case "denied": return el("div", "denied", r.line);
       case "answer": return r.stale ? staleCard(r) : answered(r);
     }
@@ -2327,6 +2346,8 @@
     }
     const path = e.target.closest("[data-diffpath]");
     if (path) { post({ t: "diff_path", id: +path.dataset.call, file: +path.dataset.diffpath, cmd: e.metaKey }); return; }
+    const step = e.target.closest("[data-step]");
+    if (step && !getSelection().toString()) { post({ t: "step", id: +step.dataset.step }); return; }
     // A block's line opens in place: nothing the app holds, and the view stays where it is.
     if (lineClick(e)) {
       stick(false);

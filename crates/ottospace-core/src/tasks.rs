@@ -23,6 +23,8 @@ pub const MAX_TITLE: usize = 500;
 
 /// The most characters the new-task box holds: a title and the lines after it.
 pub const MAX_PROMPT: usize = 20_000;
+/// `task_new` as each runner's transcript names it (`station::tool_label`).
+pub const TASK_NEW: &str = "ottospace_task/task_new";
 
 /// Who sent a socket request, by the pass it carried. The shell matches the pass; the core never
 /// sees one (`docs/ai/agent-mode.md`, "Who is asking").
@@ -657,6 +659,9 @@ pub struct Task {
     /// The try at a factory's work packet it is (`factory_run`). None: no factory's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packet: Option<crate::model::factory_run::Of>,
+    /// The factory's station a routine's run was told to hand its findings over for. None: told of none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feeds: Option<crate::model::factory_run::Feeds>,
     /// Filed from the box's routine line (`RoutineNew`): its agent writes a new routine's file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routine_draft: bool,
@@ -1358,6 +1363,7 @@ impl Tasks {
             colour: Some(colour_for(&self.list)),
             routine: None,
             packet: None,
+            feeds: None,
             routine_draft: false,
             agent_draft: None,
             draft_name: None,
@@ -2145,6 +2151,7 @@ mod tests {
             colour: None,
             routine: None,
             packet: None,
+            feeds: None,
             routine_draft: false,
             agent_draft: None,
             draft_name: None,
