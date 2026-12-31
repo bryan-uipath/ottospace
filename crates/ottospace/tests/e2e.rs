@@ -44172,6 +44172,55 @@ fn a_paired_workers_agent_attaches_evidence_kept_here() {
     assert!(asked.iter().all(|path| !path.starts_with("/ottospace") && path != "/link"), "{asked:?}");
 }
 
+/// The code view of a task on a machine is its worktree's there, while its agent works: its files and their lines,
+/// followed as they change; none of this Mac's own, and nothing of it checked out here.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_code_view_of_a_task_on_a_machine_is_its_worktree_there() {
+    // No result: its agent works on.
+    let turn = vec![rig_init(), rig_text("Hello from atlas.")];
+    let features = json!({"workers": true, "side_rail": true});
+    let rig = Rig::with_env("machines-code", &[("turn1.jsonl", turn)], features, "terminal", &[]);
+    let (otto, work) = (rig.otto(), rig.wdir.join("work"));
+    git(&rig.app, &["init", "-q", "-b", "main"]);
+    git(&rig.app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&work, &["clone", "-q", rig.app.to_str().unwrap(), "."]);
+    // This Mac's own, never the task's.
+    std::fs::write(rig.app.join("mine.txt"), "made-up\n".repeat(2000)).unwrap();
+    let said = |args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(&rig.app).args(args).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let here = || (said(&["for-each-ref"]), said(&["status", "--porcelain"]), said(&["worktree", "list"]));
+    let before = here();
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
+    rig.file("s a y space h i space % a t l a s space > a p p");
+    let made = work.join(".ottospace/worktrees/say-hi");
+    otto.wait_for("its worktree there", |_| made.join(".git").is_file().then_some(()));
+    std::fs::write(made.join("new.rs"), "made-up\nnew\n").unwrap();
+    otto.wait_for("its agent at work", |_| (rig.chat()["replies"].as_array()?.len() == 1).then_some(()));
+    let press = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        click_with(otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
+    };
+    press("top:code");
+    until("its lines there", &|s| s["code_button"]["added"] == 2 && s["rail_review"]["away"] == "atlas");
+    press("side-rail:file-0");
+    let open = until("its file's diff", &|s| {
+        let review = &s["rail_review"];
+        review["open"] == "new.rs" && review["diff"]["added"] == 2 && review["drawn"] == true
+    });
+    assert_eq!(open["rail_review"]["uncommitted"], 0, "none of this Mac's: {}", open["rail_review"]);
+    // Changed there: followed here.
+    std::fs::write(made.join("new.rs"), "made-up\nnew\nmore\n").unwrap();
+    until("its new line", &|s| s["code_button"]["added"] == 3 && s["rail_review"]["diff"]["added"] == 3);
+    assert_eq!(here(), before, "nothing of it checked out here");
+}
+
 /// A task tagged `%atlas` runs on that paired worker (the real `ottospace-worker` over loopback,
 /// the fake `claude` on its `PATH`): its `Start` names the folder by its alias, never a path; the
 /// worker runs it and its reply shows in the conversation here, drawn natively whatever the

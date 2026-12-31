@@ -4,6 +4,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use base64::Engine;
@@ -194,6 +195,119 @@ pub fn land_at(
     Ok((path, branch))
 }
 
+/// Where the last look at job `job`'s worktree is kept under `looks`: a bare repository of ours.
+fn look_store(looks: &Path, job: &str) -> Option<PathBuf> {
+    let plain = !job.is_empty() && job.len() <= 64 && job.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    plain.then(|| looks.join(job))
+}
+
+/// git in that repository, whatever `safe.bareRepository` says.
+fn in_store(store: &Path) -> Command {
+    let mut command = git(store, &[]);
+    command.env("GIT_DIR", store);
+    command
+}
+
+/// `pack`, a look at job `job`'s worktree (its commit, the one it is over, the one its change is from), kept under
+/// `looks` in place of the one before. It borrows what the user's repository at `repo` has; nothing is written there.
+pub fn look(
+    looks: &Path,
+    job: &str,
+    repo: &Path,
+    (at, head, from): (&str, &str, Option<&str>),
+    pack: File,
+) -> Result<(), String> {
+    named(&Work { name: String::new(), commit: at.into(), head: head.into() })?;
+    let store = look_store(looks, job).ok_or("not a job's name")?;
+    if !from.is_none_or(commit_id) {
+        return Err("not a commit".into());
+    }
+    let _one = one();
+    let wrote = |e: std::io::Error| format!("{}: {e}", store.display());
+    std::fs::create_dir_all(looks).map_err(wrote)?;
+    if pack.metadata().map_err(wrote)?.len() > disk(looks).0 / 4 {
+        return Err("the disk here is nearly full".into());
+    }
+    if !store.join("HEAD").exists() {
+        let format = ask(repo, &["rev-parse", "--show-object-format"])?;
+        let mut init = git(looks, &[]);
+        init.args(["init", "-q", "--bare", "--template=", &format!("--object-format={format}"), "--"]).arg(&store);
+        run(init, None, WITHIN)?;
+    }
+    let objects = ask(repo, &["rev-parse", "--path-format=absolute", "--git-path", "objects"])?;
+    std::fs::write(store.join("objects/info/alternates"), objects + "\n").map_err(wrote)?;
+    let before = packs(&store);
+    let had = crate::take::commits(repo)?;
+    let made = looked_at(&store, &had, (at, head, from), pack);
+    // The one before stays for what still reads it; an older one goes, as does one refused.
+    let newest = before.iter().max_by_key(|pack| pack.metadata().and_then(|m| m.modified()).ok());
+    for old in packs(&store) {
+        if if made.is_ok() { before.contains(&old) && Some(&old) != newest } else { !before.contains(&old) } {
+            for kind in ["idx", "rev", "pack"] {
+                let _ = std::fs::remove_file(old.with_extension(kind));
+            }
+        }
+    }
+    made
+}
+
+fn packs(store: &Path) -> Vec<PathBuf> {
+    let found = std::fs::read_dir(store.join("objects/pack")).into_iter().flatten().flatten().map(|entry| entry.path());
+    found.filter(|path| path.extension().is_some_and(|kind| kind == "pack")).collect()
+}
+
+fn looked_at(
+    store: &Path,
+    had: &[String],
+    (at, head, from): (&str, &str, Option<&str>),
+    pack: File,
+) -> Result<(), String> {
+    index(in_store(store), pack)?;
+    let ask = |args: &[&str], text: Option<String>| {
+        let mut command = in_store(store);
+        command.args(args);
+        run(command, text, WITHIN)
+    };
+    // Every object it needs is here, past what the repository it borrows from has.
+    let past = format!("{at}\n--not\n{}\n", had.join("\n"));
+    ask(&["rev-list", "--objects", "--quiet", "--stdin"], Some(past)).map_err(|_| "some of its history is missing")?;
+    for old in [Some(head), from].into_iter().flatten() {
+        ask(&["merge-base", "--is-ancestor", old, at], None).map_err(|_| "its commits do not add up")?;
+    }
+    // Both, or neither.
+    let from = from.map_or(format!("delete {LOOK_FROM}"), |from| format!("update {LOOK_FROM} {from}"));
+    ask(&["update-ref", "--no-deref", "--stdin"], Some(format!("update {LOOK_AT} {at}\n{from}\n"))).map(drop)
+}
+
+const LOOK_AT: &str = "refs/look/at";
+const LOOK_FROM: &str = "refs/look/from";
+
+/// The last look at job `job`'s worktree kept there: its commit, and the one its change is from.
+pub fn looked(looks: &Path, job: &str) -> Option<(String, Option<String>)> {
+    let store = look_store(looks, job).filter(|store| store.join("HEAD").exists())?;
+    let of = |what: &str| {
+        let mut ask = in_store(&store);
+        ask.args(["rev-parse", "--verify", "--quiet", &format!("{what}^{{commit}}")]);
+        run(ask, None, WITHIN).ok().map(|id| id.trim().to_string()).filter(|id| commit_id(id))
+    };
+    Some((of(LOOK_AT)?, of(LOOK_FROM)))
+}
+
+/// Where its objects are.
+pub fn look_objects(looks: &Path, job: &str) -> Option<PathBuf> {
+    Some(look_store(looks, job)?.join("objects"))
+}
+
+/// Those of no job of `jobs` go.
+pub fn unlook(looks: &Path, jobs: &[String]) {
+    let _one = one();
+    for entry in std::fs::read_dir(looks).into_iter().flatten().flatten() {
+        if !jobs.iter().any(|job| entry.file_name() == job.as_str()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn named(work: &Work) -> Result<(), String> {
     match commit_id(&work.commit) && commit_id(&work.head) {
         true => Ok(()),
@@ -201,11 +315,15 @@ fn named(work: &Work) -> Result<(), String> {
     }
 }
 
+/// `pack` in the repository of `git`, whole.
+fn index(mut git: Command, pack: File) -> Result<(), String> {
+    git.args(["index-pack", "--stdin", "--fix-thin", "--strict"]).arg(format!("--max-input-size={MAX_PACK}"));
+    git.stdin(pack);
+    run(git, None, WITHIN).map_err(|why| format!("its work did not arrive whole: {why}")).map(drop)
+}
+
 fn unpack(repo: &Path, off: &[String], work: &Work, pack: File) -> Result<(), String> {
-    let mut index = git(repo, off);
-    index.args(["index-pack", "--stdin", "--fix-thin", "--strict"]).arg(format!("--max-input-size={MAX_PACK}"));
-    index.stdin(pack);
-    run(index, None, WITHIN).map_err(|why| format!("its work did not arrive whole: {why}"))?;
+    index(git(repo, off), pack)?;
     // Every object it needs is here, not only those the pack held.
     for commit in [&work.commit, &work.head] {
         ask(repo, &["rev-list", "--objects", "--quiet", commit, "--not", "--all"])
@@ -575,6 +693,67 @@ mod tests {
         let astray = Work { name: "x".into(), commit: work.head.clone(), head: work.commit.clone() };
         let place = || Ok((dir.0.join("tree"), "fix".to_string()));
         assert!(land_at(&app, &astray, empty(&dir.0, &app), place).unwrap_err().contains("add up"));
+    }
+
+    /// To look at alone, in a repository of ours: nothing is written in the user's. The one before the last goes,
+    /// as does one refused; and all of a job that is no more.
+    #[test]
+    fn a_look_is_kept_beside_the_repository() {
+        let (dir, app) = scratch("look");
+        let head = repo(&app);
+        let there = dir.0.join("there");
+        ask(&dir.0, &["clone", "-q", "app", "there"]).unwrap();
+        let looks = dir.0.join("looks");
+        let commit = |text: &str| {
+            std::fs::write(there.join("a"), text).unwrap();
+            ask(&there, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "b"]).unwrap();
+            ask(&there, &["rev-parse", "HEAD"]).unwrap()
+        };
+        let pack = |at: &str| {
+            let mut packs = git(&there, &[]);
+            packs.args(["pack-objects", "--revs", "--thin", "--stdout", "-q"]);
+            sent(&dir.0, run_bytes(packs, &format!("{at}\n^{head}\n")).as_slice())
+        };
+        let files = || {
+            let mut all: Vec<_> = walk(&app);
+            all.sort();
+            all
+        };
+        let before = files();
+        let one = commit("one");
+        let take = |job: &str, at: &str, from: Option<&str>| look(&looks, job, &app, (at, &head, from), pack(at));
+        assert!(take("../x", &one, Some(&head)).is_err() && !dir.0.join("x").exists(), "a job's name is no path");
+        assert!(take("job-1", &one, Some("--all")).is_err());
+        assert_eq!(looked(&looks, "job-1"), None);
+        take("job-1", &one, Some(&head)).unwrap();
+        assert_eq!(looked(&looks, "job-1"), Some((one.clone(), Some(head.clone()))));
+        let store = looks.join("job-1");
+        assert_eq!(packs(&store).len(), 1);
+        // One that does not add up leaves the last as it was.
+        let two = commit("two");
+        assert!(look(&looks, "job-1", &app, (&two, &"0".repeat(40), None), pack(&two)).is_err());
+        assert_eq!((looked(&looks, "job-1").unwrap().0, packs(&store).len()), (one, 1));
+        take("job-1", &two, None).unwrap();
+        let three = commit("three");
+        take("job-1", &three, None).unwrap();
+        assert_eq!((looked(&looks, "job-1"), packs(&store).len()), (Some((three, None)), 2));
+        assert_eq!(files(), before, "nothing in the user's repository");
+        unlook(&looks, &["job-1".into()]);
+        assert!(store.exists());
+        unlook(&looks, &[]);
+        assert!(!store.exists());
+    }
+
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path());
+        entries.flat_map(|at| if at.is_dir() { walk(&at) } else { vec![at] }).collect()
+    }
+
+    fn run_bytes(mut command: Command, text: &str) -> Vec<u8> {
+        command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        child.wait_with_output().unwrap().stdout
     }
 
     /// Hooks and settings changed there are named; a link to one's own instructions is not.

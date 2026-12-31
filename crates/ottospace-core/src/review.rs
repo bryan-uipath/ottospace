@@ -799,6 +799,13 @@ impl Change {
         self.local_head = head;
     }
 
+    /// Its files were read.
+    pub(crate) fn list(&mut self, listing: Listing) {
+        (self.listing, self.listed_of, self.moved) = (listing, Some(self.asking), false);
+        self.commits.take_if(|_| !matches!(self.listing, Listing::Read { .. }));
+        self.relight();
+    }
+
     /// Whether it was read from its pull request's base, not a fallback.
     pub fn from_pr(&self) -> bool {
         let Listing::Read { base, .. } = &self.listing else { return false };

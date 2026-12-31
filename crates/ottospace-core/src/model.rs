@@ -7874,6 +7874,7 @@ pub mod kept_comments;
 pub mod lanes;
 mod later_start;
 pub mod local_access;
+pub mod looks;
 mod lookups;
 mod memory;
 pub mod mention;
@@ -8766,6 +8767,9 @@ pub struct Model {
     /// What the user picked to see of each checkout's change, by its path. Not in the state, as its paths.
     #[serde(skip)]
     pub(crate) picks: std::collections::BTreeMap<String, crate::changes::Pick>,
+    /// The worktrees of tasks on machines, as last looked at (`looks`).
+    #[serde(skip)]
+    pub(crate) looks: std::collections::HashMap<TaskId, looks::Look>,
     /// What of each checkout's stack is on this Mac, and the checkouts it is being fetched for. Not in the state, as its paths.
     #[serde(skip)]
     pub(crate) stacks_held: std::collections::BTreeMap<String, stack_fetch::Held>,
@@ -9284,6 +9288,7 @@ impl Default for Model {
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
             picks: Default::default(),
+            looks: Default::default(),
             stacks_held: Default::default(),
             stacks_fetching: Default::default(),
             owns: Default::default(),
@@ -11108,6 +11113,7 @@ impl Model {
         self.settle_rail(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews(&mut effects);
+        self.settle_looks();
         // After the lists: one closed this step ended its tour.
         self.settle_city_stop(&mut effects);
         self.settle_briefs();

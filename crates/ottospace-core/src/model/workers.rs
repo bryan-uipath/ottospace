@@ -1254,6 +1254,11 @@ impl Model {
         on && self.workers.iter().any(|w| w.shares(name))
     }
 
+    /// A task moves from or to `worker`: it takes one at a time, either way.
+    pub fn worker_moves(&self, worker: WorkerId) -> bool {
+        self.returning.iter().any(|r| r.worker == worker) || self.sending.iter().any(|m| m.worker == worker)
+    }
+
     /// The machine `task` is on, by name, one removed since too; none: this Mac, or the flag is off.
     pub(crate) fn machine_of(&self, task: &crate::tasks::Task) -> Option<&str> {
         let on = self.features.on(crate::features::Feature::Workers);
