@@ -3567,6 +3567,7 @@ pub(super) mod tests {
         m.starting.push((Subject::Task(id), None));
         m.update(Action::AgentStarted { task: Subject::Task(id), session: None, at: 1 }.sent_by(Origin::System));
         assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None);
+        assert_eq!(m.chat(&Subject::Task(id)).expect("its chat").transcript.there, None, "its pictures are this Mac's");
     }
 
     /// All of a machine given to its agents: asked in its row, the user's alone; its greeting says it took.

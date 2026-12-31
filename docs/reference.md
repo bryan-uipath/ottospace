@@ -1039,7 +1039,8 @@ before/after or a diagram.
   `screenshot`, `demo` or `html`, at most 16 MB; no `snippet`). It is sent here and kept as below, its status
   `unknown`. An `html` page opens sealed: its scripts run, but it reaches no network and no other file, and its links
   open nothing, so it must be self-contained. With this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
-  none: update it first.
+  none: update it first. A picture it attached and names in a reply (`![the menu](out/menu.png)`) is drawn there, from
+  the copy here; one it did not attach stays as its words, though this Mac has a file of that path.
 - **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
   shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
   file change nothing. A task keeps its 16 newest.

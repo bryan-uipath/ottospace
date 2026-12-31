@@ -587,6 +587,7 @@ impl Gen<'_> {
                 .coin()
                 .then_some(crate::evidence::Verdict { passed: 3, failed: self.rng.below(2) as u32 }),
             text: self.rng.coin().then(|| self.text()),
+            there: None,
         }
     }
 
