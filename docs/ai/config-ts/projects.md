@@ -4,7 +4,8 @@
 
 Bryan: "i'd like for the config.ts / extension to handle archive, trash, and the order - the main thing that should be baked in is the 'projects' primitive for
 tagging, and this pane can contribute projects"; "like todos dont need to belong in core at all"; "a project provider could contribute some extra context when
-tagged"; "maybe that could just be generalized further to a tag provider".
+tagged"; "maybe that could just be generalized further to a tag provider"; "what we might want is for an extension like this project/to-do provider to be able to
+provide mcp tools to agents".
 
 What the section does today: [reference.md](../../reference.md), "Projects" and "To-dos". What Skills taught: [section.md](section.md).
 
@@ -15,11 +16,12 @@ What the section does today: [reference.md](../../reference.md), "Projects" and 
 | **Tags**: `#name` on a task, its place in the new-task box, Tasks by project, the week's focus | **Where the names come from**: the notes folder, read by the file |
 | What an agent is told, and that it is marked as data | **What is said** of a tagged project |
 | Rows, keys, folding, fields, menus, drags, drawn | Which rows, their order, pins, priority, due dates |
+| Giving agents the tools, and a card for what one offers | **Tools of its own for agents**: `todos` |
 | Moving and writing a file safely: never over unsaved text | Archive, Trash, new projects, front matter, to-dos |
 
 So Rust knows no notes, no to-dos, no archive. About 5,300 lines go (with their tests); what comes is general.
 
-**To-dos: agreed, none in core.** Two things outside the section use them, and need a way in: Ask ("remind me to …") and an agent's suggestion. See "To-dos".
+**To-dos: agreed, none in core.** Two things outside the section use them, and need a way in: Ask ("remind me to …") and agents. See "Tools" and "To-dos".
 
 ## 1. A tag provider
 
@@ -148,6 +150,29 @@ declare function notice(text: string, how?: { undo?: Act }): Promise<void>;
   no task can start between a look and the move, and no file has to remember to ask.
 - Another program that writes in the same instant can still lose its change, as today: `was` is read again just before the write, but no lock is taken.
 
+## 4. Tools for agents
+
+An extension gives agents a tool, beside Taloplex's own on the same MCP server. By the rule of [#1979](https://github.com/bryan-uipath/taloplex/pull/1979) it **reads or offers, and never acts**: an agent's call is no press of yours.
+
+```ts
+type Field = { says: string; optional?: boolean };          // text; more kinds as one needs them
+type Offer = { title: string; text: string; yes: string; with?: Json[] };
+declare function tool(name: string, how: {
+  says: string;                                             // what an agent reads of it, 300 characters: every session pays for them
+  input?: Record<string, Field>;
+  read?: (input: Record<string, string>) => Json | Promise<Json>;     // answered at once, 5 s at most
+  offer?: (input: Record<string, string>) => Offer | null | Promise<Offer | null>;   // a card in its conversation; null: read instead
+  run?: (...given: any[]) => unknown;                       // on your press of `yes`, given `with`
+}): void;
+```
+
+- **Off until you let agents have it**, each by name, ours too: its answer goes to that agent's model. `agents_todos` becomes the yes for `todos`. A tool that a save adds waits for a click.
+- In `read` and `offer`, `files`, `notice` and `open.file` are refused. `run` has them, as it is your press.
+- The answer is marked as data, never instructions, and is 64 KB at most. The card is Taloplex's, says which extension it is from, and has Dismiss; one waits per task, and an agent
+  has so many an hour, as a suggested to-do today.
+- A task's own agent alone may call one: no other client, no routine's run, none on another machine. Codex and Claude get the same.
+- A name of Taloplex's own is refused. 8 at most. A session has the tools there were as it started.
+
 ## Projects on it
 
 Checked against the types above, and run on a made-up notes folder. Left out here: links, setting an icon, a priority or a date, Promote, new areas.
@@ -236,6 +261,20 @@ function todosIn(text: string): Todo[] {
   return all.map((todo) => ({ ...todo, alike: all.filter(({ words, under }) => words === todo.words && under === todo.under).length }));
 }
 
+async function addTodo(words: string): Promise<void> {
+  const note = await todoNote();
+  const was = read(note);
+  const lines = (was ?? "").split("\n");
+  const head = lines.findIndex((line) => /^#{1,6} to-?\s?dos?\s*$/i.test(line));
+  const next = head < 0 ? -1 : lines.findIndex((line, at) => at > head && /^#{1,6} /.test(line));
+  let end = next < 0 ? lines.length : next;
+  while (end > 0 && !lines[end - 1].trim()) end--;
+  lines.splice(end, 0, ...(head < 0 ? [...(end ? [""] : []), "## To do", ""] : end === head + 1 ? [""] : []), `- [ ] ${words}`);
+  const text = `${lines.join("\n").trimEnd()}\n`;
+  if (todosIn(text).length !== todosIn(was ?? "").length + 1) throw new Error("it would be in a code block left open");
+  await files.write(note, text, { was, in: await notes() });
+}
+
 const newTodo: Action = { title: "New to-do", icon: "plus", press: { run: "todo" }, input: { hint: "To do", again: true } };
 
 section("Projects", {
@@ -313,19 +352,7 @@ section("Projects", {
       lines[todo.line] = lines[todo.line].replace(/\[[ xX]\]/, done ? "[x]" : "[ ]");
       await files.write(note, lines.join("\n"), { was, in: await notes() });
     },
-    todo: async (words: string) => {
-      const note = await todoNote();
-      const was = read(note);
-      const lines = (was ?? "").split("\n");
-      const head = lines.findIndex((line) => /^#{1,6} to-?\s?dos?\s*$/i.test(line));
-      const next = head < 0 ? -1 : lines.findIndex((line, at) => at > head && /^#{1,6} /.test(line));
-      let end = next < 0 ? lines.length : next;
-      while (end > 0 && !lines[end - 1].trim()) end--;
-      lines.splice(end, 0, ...(head < 0 ? [...(end ? [""] : []), "## To do", ""] : end === head + 1 ? [""] : []), `- [ ] ${words}`);
-      const text = `${lines.join("\n").trimEnd()}\n`;
-      if (todosIn(text).length !== todosIn(was ?? "").length + 1) throw new Error("it would be in a code block left open");
-      await files.write(note, text, { was, in: await notes() });
-    },
+    todo: addTodo,
     openNote: async () => open.file(await todoNote()),
     create: async (kind: "projects" | "areas", title: string) => {
       const name = title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
@@ -353,6 +380,14 @@ section("Projects", {
   },
 });
 
+tool("todos", {
+  says: "The user's open to-dos. With `suggest`, offers one: the user adds it or not. Suggest only what the user must do.",
+  input: { suggest: { says: "the to-do, one line", optional: true }, why: { says: "one line for the user", optional: true } },
+  read: async () => todosIn(read(await todoNote()) ?? "").filter(({ done }) => !done).map(({ words, under }) => ({ text: words, under })),
+  offer: ({ suggest, why }) => (suggest ? { title: `Add to-do: ${suggest}`, text: why ?? "", yes: "Add to-do", with: [suggest] } : null),
+  run: addTodo,
+});
+
 async function place(placed: string[]): Promise<void> {
   const was = read(PINS);
   await files.write(PINS, JSON.stringify({ version: 1, used: [], ...JSON.parse(was ?? "{}"), placed }), { was, in: HOME });
@@ -376,30 +411,38 @@ tags("Tickets", {
 });
 ```
 
+```ts
+tool("ticket", {
+  says: "A Jira ticket by its key: summary, status, text.",
+  input: { key: { says: "e.g. MST-1234" } },
+  read: async ({ key }) => (/^[A-Z]+-\d+$/.test(key) ? await jira(`key = ${key}`) : []),
+});
+```
+
 `fix the export ^MST-1234 >canvas-app` then starts an agent that has read the ticket. It is the `reference(name, { find, read })` that [marks.md](marks.md) speaks of, under one name.
 
 ## To-dos
 
-None in Rust: the note's format, today's note, ticking and adding are the 40 lines above. What reaches them from outside:
+None in Rust: the note's format, today's note, ticking and adding are the functions above. What reaches them from outside:
 
 - **Ask** ("remind me to …") writes one today. A command may say it hears that: `command("New to-do", add, { hears: "reminder" })`. Ask still finds the words; the command
   gets them. Without one, Ask offers a task.
-- **Agents** read open ones and suggest one, with `agents_todos` (off unless turned on; Bryan has it off). Recommended: it goes. An agent can propose a task, and a general
-  "an agent suggests a command" can bring it back for every command, not to-dos alone.
+- **Agents** read open ones and suggest one by the `todos` tool, today built in: it becomes the extension's ("Tools"), with the same words and card.
 - **⌘I and ideas** stay in Rust for now, though the section can list them: what you type right after ⌘I must land on the page, and a run of bun is too late for the first keys.
 
 ## Steps
 
-Each is a pull request that ships alone. Until step 7 the new section is "Projects (config.ts)", shown only with `config_ts` on, and today's stays.
+Each is a pull request that ships alone. Until step 8 the new section is "Projects (config.ts)", shown only with `config_ts` on, and today's stays.
 
 1. **`tags` for `#`, `list` alone**, beside today's reader. → core tests: the box, Tasks, focus and what agents are told are the same from either; names there at a start with no bun.
 2. **`context`, and `^`**. → an e2e test: a made-up ticket's text is in the first message, fenced; one that hangs starts the task 5 s later without it, and says so.
 3. **Rows that show**: `check`, `facts`, icons, `later`, a task's row, `projects.list`. → pictures beside today's; an unfold timed.
 4. **Rows that act**: `press`, `run`, `actions`, `input`, `asks`, `files`, `notice` with Undo. To-dos whole, then new projects, Archive, Trash. → e2e with bun held back: a tick is drawn in the next frame;
    a file with unsaved text is not moved.
-5. **Dragging** by `place`. From here two sections write `projects.json`, so today's reads it again before it writes.
-6. **The rest of today's rows**: links, Icon…, Priority…, Due…, Promote; `hears` for Ask.
-7. **Rust's goes**, once each line of the reference holds, in pictures side by side, and Bryan says yes.
+5. **`tool`**, and `todos` on it. → e2e: a made-up agent calls it; refused until let; its offer adds a line on your press alone. Taloplex's own `todos` goes with step 8.
+6. **Dragging** by `place`. From here two sections write `projects.json`, so today's reads it again before it writes.
+7. **The rest of today's rows**: links, Icon…, Priority…, Due…, Promote; `hears` for Ask.
+8. **Rust's goes**, once each line of the reference holds, in pictures side by side, and Bryan says yes.
 
 A file of its own for it (`builtins/projects.ts`) comes with step 3: `config.builtins.ts` is one file today, and this is as long as all of it.
 
@@ -419,8 +462,8 @@ A file of its own for it (`builtins/projects.ts`) comes with step 3: `config.bui
 - **#1979, step 5 (acts)**: `{ run, with }` is the first of it, and what a status item (#1989) should take too. Its `tasks.list` is not needed here.
 - **#1989's rule**, that what a save adds and runs by itself waits for a click, is what `tags` needs.
 
-## Questions for Bryan
+## Decided by Bryan (2026-12-31)
 
-1. **`#` and `^` alone, by one `tags` call?** Recommended.
-2. **May a provider's text go into the first message?** Today only the note's path does, never its words. Recommended: yes, fenced as data. The notes' own provider keeps to the path.
-3. **Does the agents' `todos` tool go?** Recommended, as above.
+1. `#` and `^`, by one `tags` call.
+2. A provider's text goes into the first message: "that's the main benefit of the provider".
+3. The built-in `todos` tool goes, but agents keep it: an extension can provide tools.

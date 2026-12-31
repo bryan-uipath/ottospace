@@ -64,7 +64,7 @@ The file's top level has `command`, `section` and `shell.cmd` alone: it also run
 
 Not agreed and not built: shapes to start from when something needs one, in `config.ts` first. They come from asking what Marks would need
 ([config-ts/marks.md](config-ts/marks.md)). `Row` is `section`'s. [config-ts/projects.md](config-ts/projects.md) proposes `tags` (who gives the names of `#` and `^`),
-`files`, `notice`, and another shape for `go`, `actions` and `input`.
+`tool` (one for agents), `files`, `notice`, and another shape for `go`, `actions` and `input`.
 
 | Call | What for | Who else may want it |
 |---|---|---|
