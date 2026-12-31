@@ -201,8 +201,29 @@ impl Station {
 impl Factory {
     /// The ways its queues send work by themselves: `backlog → fix`.
     pub fn releases(&self) -> Vec<String> {
-        let auto = self.stations.iter().filter(|station| matches!(station.kind, Kind::Queue { auto: true }));
-        auto.filter_map(|queue| Some(format!("{} → {}", queue.id, queue.to.first()?.1))).collect()
+        self.auto_queues().filter_map(|queue| Some(format!("{} → {}", queue.id, self.way(queue).ok()?.id))).collect()
+    }
+
+    /// The queues that release by themselves.
+    pub fn auto_queues(&self) -> impl Iterator<Item = &Station> {
+        self.stations.iter().filter(|station| matches!(station.kind, Kind::Queue { auto: true }))
+    }
+
+    /// The agent `queue` leads to, or why none there starts, whatever the limits.
+    pub fn way(&self, queue: &Station) -> Result<&Station, String> {
+        let to = queue.to.first().and_then(|(_, to)| self.station(to)).ok_or("its queue leads nowhere")?;
+        let Some(agent) = to.agent() else { return Err(format!("{} is no agent", to.id)) };
+        // Its `on:` ways need a verdict, which none gives yet.
+        if to.role() == Role::Inspect {
+            return Err(format!("{}: reviews don't run yet", to.id));
+        }
+        if agent.worktree != Worktree::New {
+            return Err(format!("{}: only an agent with a new worktree starts yet", to.id));
+        }
+        match &agent.machine {
+            Some(machine) => Err(format!("{} is on {machine}: only this Mac's start yet", to.id)),
+            None => Ok(to),
+        }
     }
 
     /// The repository it is listed under: its own files' alone. None: the user's.
@@ -391,8 +412,10 @@ pub struct Factories {
     pub logs: BTreeMap<String, Result<crate::factory_log::State, String>>,
     /// The packets' tasks filed this session, as filed.
     pub(crate) filed: Vec<crate::model::factory_run::Filed>,
-    /// Since when each packet's agent has been at work with no wait for the user (`settle_timeouts`).
+    /// Since when each packet's agent has been at work with no wait for the user (`settle_factories`).
     pub(crate) at_work: BTreeMap<crate::tasks::TaskId, u64>,
+    /// The last entry each file's log was asked for by itself, and when: one not written is not asked for at once again.
+    pub(crate) asked: BTreeMap<String, (u64, u64)>,
 }
 
 impl Factories {

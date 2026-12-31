@@ -147,6 +147,9 @@ pub enum How {
 pub struct Prints {
     pub file: String,
     pub agents: BTreeMap<String, Starts>,
+    /// The ways that go by themselves (`Factory::releases`), as the question said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto: Vec<String>,
 }
 
 /// A packet's try under way.
@@ -168,8 +171,8 @@ pub struct Packet {
     pub run: Option<Run>,
     /// How many times an agent was sent it.
     pub attempts: u32,
-    /// Of those, since it last went on to another station.
-    pub tries: u32,
+    /// The same by agent station.
+    pub runs: BTreeMap<String, Runs>,
     /// How the last try ended, and in which words.
     pub last: Option<(How, String)>,
     pub pr: Option<String>,
@@ -177,9 +180,19 @@ pub struct Packet {
     pub found: Option<Origin>,
 }
 
+/// A packet's tries at one agent station.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Runs {
+    /// Since one was last done there.
+    pub tries: u32,
+    pub done: u32,
+}
+
 /// Where a packet came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
+    /// When it was found.
+    pub at: u64,
     pub from: String,
     pub external: bool,
     pub key: String,
@@ -202,7 +215,7 @@ impl Packet {
             finished: false,
             run: None,
             attempts: 0,
-            tries: 0,
+            runs: BTreeMap::new(),
             last: None,
             pr: None,
             found,
@@ -299,7 +312,7 @@ impl State {
             Event::Found { from, to, external, packets, known, over, failed, said } => {
                 for one in packets {
                     let (key, about) = (one.key.clone(), one.about.clone());
-                    let origin = Origin { from: from.clone(), external: *external, key, about };
+                    let origin = Origin { at: entry.at, from: from.clone(), external: *external, key, about };
                     let id = self.packets.len() as PacketId + 1;
                     self.packets.insert(id, Packet::new(id, to, &one.title, Some(origin)));
                 }
@@ -319,7 +332,7 @@ impl State {
                     return Err(format!("entry {}: packet {packet} cannot start", entry.n));
                 }
                 (it.run, it.attempts) = (Some(Run { station: station.clone(), since: entry.at }), *attempt);
-                it.tries += 1;
+                it.runs.entry(station.clone()).or_default().tries += 1;
                 self.starts.push(entry.at);
                 if !auto {
                     self.fails = 0;
@@ -327,14 +340,20 @@ impl State {
             }
             Event::Ended { packet, how, said, pr, to, .. } => {
                 let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
-                if it.run.take().is_none() {
+                let Some(run) = it.run.take() else {
                     return Err(format!("entry {}: packet {packet} was not at work", entry.n));
-                }
+                };
                 it.last = Some((*how, said.clone()));
                 it.pr = pr.clone().or(it.pr.take());
-                self.fails = if *how == How::Done { 0 } else { self.fails + 1 };
+                // Enough in a row stay so until the user acts, whatever ends well after.
+                match how {
+                    How::Done if self.fails < MOST_FAILS => self.fails = 0,
+                    How::Done => {}
+                    _ => self.fails += 1,
+                }
                 if *how == How::Done {
-                    it.tries = 0;
+                    let runs = it.runs.entry(run.station).or_default();
+                    *runs = Runs { tries: 0, done: runs.done + 1 };
                     match to {
                         Some(to) => it.station = to.clone(),
                         None => it.finished = true,
@@ -347,6 +366,11 @@ impl State {
         }
         self.last = entry.n;
         Ok(())
+    }
+
+    /// The last entry's number.
+    pub(crate) fn last_entry(&self) -> u64 {
+        self.last
     }
 
     /// The last packet's number: the next has the one after.
@@ -373,19 +397,30 @@ impl State {
     }
 
     /// Why `packet` waits for the user in a queue of `factory` that releases by itself. None: it goes in its turn.
-    pub fn holds(&self, factory: &Factory, queue: &Station, packet: &Packet) -> Option<&'static str> {
-        let agent = queue.to.first().and_then(|(_, to)| factory.station(to)?.agent());
+    pub fn holds(&self, factory: &Factory, queue: &Station, packet: &Packet) -> Option<String> {
+        // Shown here alone, so that it is in sight (`queued`): it may have been past this queue.
+        if packet.station != queue.id {
+            return Some("Its station left the file: you send it".into());
+        }
+        let to = match factory.way(queue) {
+            Ok(to) => to,
+            Err(why) => return Some(format!("Can't go: {why}")),
+        };
+        let runs = packet.runs.get(&to.id).copied().unwrap_or_default();
         // Unsaid: one try, never the same again by itself.
-        let most = agent.and_then(|agent| agent.attempts).unwrap_or(1);
+        let most = to.agent().and_then(|agent| agent.attempts).unwrap_or(1);
+        let rounds = to.agent().and_then(|agent| agent.rounds);
         // Sent once by the user, their yes holds for its next tries.
         let outside = packet.attempts == 0 && packet.found.as_ref().is_some_and(|found| found.external);
-        match packet.last {
+        let why = match packet.last {
             _ if outside => Some("It read what others wrote: you send it"),
             Some((How::Stopped, _)) => Some("It was stopped: you send it again"),
-            Some((How::Failed, _)) if packet.tries >= most => Some("Out of attempts: you send it again"),
+            Some((How::Failed, _)) if runs.tries >= most => Some("Out of attempts: you send it again"),
+            _ if rounds.is_some_and(|most| runs.done >= most) => Some("Out of rounds: you send it again"),
             _ if self.fails >= MOST_FAILS => Some("Three tries in a row failed: send one to go on"),
             _ => None,
-        }
+        };
+        why.map(String::from)
     }
 
     /// The packets the agent of `station` was sent, as `queued` places them.
@@ -416,6 +451,10 @@ impl Model {
         let (file, at) = (factory.file.clone(), self.now);
         let event = match step {
             Step::Urgent { packet, on } => Some(Event::Urgent { packet: *packet, on: *on }),
+            // Its queue sent it as the user said no: stopped, and theirs again.
+            Step::Reject { packet } if log.packet(*packet).is_some_and(|packet| packet.run.is_some()) => {
+                self.factory_run_event(factory, log, &Step::Stop(*packet))
+            }
             Step::Reject { packet } => Some(Event::Rejected { packet: *packet }),
             Step::Power(true) => {
                 self.factory_ask_on(pane);

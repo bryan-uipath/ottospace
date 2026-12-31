@@ -2532,13 +2532,13 @@ lines of the file. Edit in its header, or ⌃G, shows the file's text, and Previ
 
 A queue's card lists the work packets that wait there, the next to go first. **Add work** writes one (↵ keeps it and
 starts the next, Esc ends); Next puts one before the others; × drops it. Each step is written to the factory's log in
-`~/.ottospace/factory-runs` before it shows, so the work is there after a restart. Only you change it; an agent says only what became of the packet it was sent, a routine only what it found.
+`~/.ottospace/factory-runs` before it shows, so the work is there after a restart. Only you change it, but that an agent says what became of the packet it was sent, a routine what it found, and a queue with `release: auto` sends its next.
 
 While the factory is on, what its routines find goes to their queue by itself: a run, by its schedule or your ▶ in Routines, hands over
 a list when it knows, one packet for each cause, however many tests show it. What is there already, or you dropped, is left out, as is
 what is over `open_items`. A packet says which routine found it (amber: that one reads what others wrote, `trust: external`); its hover, the evidence. The routine's card says what its last run found.
 
-**Turn on**, top left, lets the factory's agents work; asked first: it names those that run without permission prompts, and what changed since it was last on. Then ▶ on a
+**Turn on**, top left, lets the factory's agents work; asked first: it names those that run without permission prompts, which queues send by themselves and how many a day, and what changed since it was last on. Then ▶ on a
 packet sends it to the agent after its queue, in a new worktree of the repository; its hover says why one can't start (off,
 the file's limits). The agent's station lights, and its card lists what it works on: click one for its conversation, Stop puts
 it back in its queue. Done, it goes on to the next station with what its agent said and its pull request; **Done** there
@@ -3488,7 +3488,7 @@ first brainstorm:
 [sessions-seamless.md](ai/sessions-seamless.md): one conversation wherever it runs: one identity, terminal ↔ Taloplex, one writer at a time, what cannot carry across. Design note, not built.
 [session-send.md](ai/session-send.md): an agent drafts a message to another task or session, the person sends it from its row in the conversation, to tasks Taloplex runs only (Copy for the rest); fenced as another agent's, drawn as its own message in both transcripts. Built.
 
-[factories.md](ai/factories.md): files that connect routines, agents, queues and gates, and the runs the user starts.
+[factories.md](ai/factories.md): files that connect routines, agents, queues and gates, and the runs the user or a queue starts.
 
 [routines.md](ai/routines.md): routines and agents from ottobot, in stages, toward Taloplex subsuming it.
 

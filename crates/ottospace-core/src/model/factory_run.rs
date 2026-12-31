@@ -1,4 +1,4 @@
-//! A factory at work: turned on by the user, one packet at a time sent by them to the agent after its queue, and what
+//! A factory at work: turned on by the user, its packets sent by them, or by their queue, to the agent after it, and what
 //! that agent says of it. Each step is in the log before it is so (`factory_log`): a quit between the two starts nothing.
 //! A try is an ordinary task in a worktree of its own (`Task::packet`).
 
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Confirm, Subject};
 use crate::chat_page::note_words;
-use crate::factories::{Agent, Factory, Kind, Role, Station, Worktree};
+use crate::factories::{Agent, Factory, Kind, Station};
 use crate::factory_city::Step;
 use crate::factory_log::{
     Entry, Event, Finding, Found, How, MAX_ABOUT, MAX_FOUND, MAX_KEY, MAX_TITLE, Origin, Packet, PacketId, Prints,
@@ -25,6 +25,9 @@ pub const MAX_SAID: usize = 2000;
 
 /// What a routine found stays in its queue so long before it goes by itself.
 const ARRIVES_MS: u64 = 10_000;
+
+/// An entry that was not written is tried again by itself so long after.
+const AGAIN_MS: u64 = 10 * 60_000;
 
 /// Which try at which packet a task is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +47,9 @@ pub struct Feeds {
     /// The factory's file.
     pub factory: String,
     pub station: String,
+    /// It may read outsiders' words (`trust: external`).
+    #[serde(default)]
+    pub external: bool,
 }
 
 impl Of {
@@ -178,7 +184,9 @@ impl Model {
             factory.stations.iter().find_map(|from| {
                 self.station_routine(factory, from).filter(|own| own.name == routine.name)?;
                 let to = self.feeds_queue(factory, from)?;
-                Some((feeds(from, &to.id), Feeds { factory: factory.file.clone(), station: from.id.clone() }))
+                let external = matches!(from.kind, Kind::Routine { external: true, .. });
+                let (file, station) = (factory.file.clone(), from.id.clone());
+                Some((feeds(from, &to.id), Feeds { factory: file, station, external }))
             })
         });
         let (more, to) = fed.unzip();
@@ -224,7 +232,8 @@ impl Model {
             }
             found.push(one);
         }
-        let external = matches!(from.kind, Kind::Routine { external: true, .. });
+        // As it was told, or as its file says since: either keeps them for the user.
+        let external = feeds.external || matches!(from.kind, Kind::Routine { external: true, .. });
         let (packets, known, over) = log.sift(found, factory.limits.open_items);
         let (from, to, said) = (from.id.clone(), to.id.clone(), given.said.trim().to_string());
         let event = Event::Found { from, to, external, packets, known, over, failed: !given.done, said };
@@ -261,7 +270,8 @@ impl Model {
     fn factory_prints(&self, factory: &Factory) -> Option<Prints> {
         let agents = factory.stations.iter().filter_map(|station| Some((&station.id, station.agent()?)));
         let print = |(id, agent): (&String, &Agent)| Some((id.clone(), self.station_starts(agent)?));
-        Some(Prints { file: factory.hash.clone(), agents: agents.map(print).collect::<Option<_>>()? })
+        let agents = agents.map(print).collect::<Option<_>>()?;
+        Some(Prints { file: factory.hash.clone(), agents, auto: factory.releases() })
     }
 
     /// What of `factory` is not as it was turned on: `its file`, `fixer's model`. None: all is, or it is off.
@@ -269,6 +279,10 @@ impl Model {
         let on = self.factory_log(factory)?.on.as_ref()?;
         if on.file != factory.hash {
             return Some("its file".into());
+        }
+        // Turned on by a build whose question did not say so.
+        if on.auto != factory.releases() {
+            return Some("what goes by itself".into());
         }
         let Some(now) = self.factory_prints(factory) else { return Some("one of its agents".into()) };
         if !now.agents.keys().eq(on.agents.keys()) {
@@ -347,18 +361,7 @@ impl Model {
             matches!(station.kind, Kind::Queue { .. }) && log.queued(factory, &station.id).iter().any(|p| p.id == id)
         };
         let queue = factory.stations.iter().find(here).ok_or("it is in no queue")?;
-        let to = queue.to.first().and_then(|(_, to)| factory.station(to)).ok_or("its queue leads nowhere")?;
-        let Some(agent) = to.agent() else { return Err(format!("{} is no agent", to.id)) };
-        // Its `on:` ways need a verdict, which none gives yet.
-        if to.role() == Role::Inspect {
-            return Err(format!("{}: reviews don't run yet", to.id));
-        }
-        if agent.worktree != Worktree::New {
-            return Err(format!("{}: only an agent with a new worktree starts yet", to.id));
-        }
-        if let Some(machine) = &agent.machine {
-            return Err(format!("{} is on {machine}: only this Mac's start yet", to.id));
-        }
+        let to = factory.way(queue)?;
         if self.factory_fresh(factory, id).is_none_or(|fresh| !self.fresh_ok(&fresh)) {
             return Err("its repository is not in your list".into());
         }
@@ -405,29 +408,41 @@ impl Model {
         Some(Event::Started { packet: id, station, attempt, who, asked, auto })
     }
 
-    /// Each factory that is on sends the next packet of a queue that releases by itself (`release: auto`), within its
-    /// limits, but those that wait for the user (`State::holds`). One entry a log at a time, as `settle_timeouts`.
-    pub(crate) fn settle_releases(&self, effects: &mut Vec<Effect>) {
-        for factory in &self.factories.listed {
-            let Some(log) = self.factory_log(factory).filter(|log| log.on.is_some()) else { continue };
-            if effects.iter().any(|effect| matches!(effect, Effect::FactoryLog { file, .. } if *file == factory.file)) {
-                continue;
+    /// Which packet of `factory` goes by itself next (`release: auto`), and from when: not those that wait for the user
+    /// (`State::holds`), within its limits. None: none, or once a try ends.
+    fn release_at(&self, factory: &Factory, log: &State) -> Option<(u64, PacketId)> {
+        log.on.as_ref()?;
+        // Just found: seen to arrive first, and dropped if the user will not have it.
+        let from = |packet: &Packet| packet.found.as_ref().map_or(0, |found| found.at.saturating_add(ARRIVES_MS));
+        let queued = factory.auto_queues().flat_map(|queue| {
+            let queued = log.queued(factory, &queue.id).into_iter();
+            queued.filter(|packet| log.holds(factory, queue, packet).is_none())
+        });
+        // The first that may go now, else the soonest.
+        let (from, id) = queued.map(|packet| (from(packet).max(self.now), packet.id)).min_by_key(|(from, _)| *from)?;
+        let free = match self.packet_way(factory, id) {
+            Ok(_) => 0,
+            // A day's limit eases as its oldest start is a day old.
+            Err(_) => {
+                let most = factory.limits.runs_per_day.filter(|most| *most > 0)? as usize;
+                let oldest = log.starts.len().checked_sub(most).and_then(|n| log.starts.get(n))?;
+                Some(oldest.saturating_add(DAY_MS)).filter(|at| *at > self.now)?
             }
-            let auto = factory.stations.iter().filter(|station| matches!(station.kind, Kind::Queue { auto: true }));
-            let event = auto.into_iter().find_map(|queue| {
-                let queued = log.queued(factory, &queue.id);
-                // Just found: seen to arrive first, and dropped if the user will not have it.
-                let fresh = |packet: &Packet| {
-                    let found = packet.found.as_ref().and_then(|found| log.found.get(&found.from));
-                    found.is_some_and(|found| self.now.saturating_sub(found.at) < ARRIVES_MS)
-                };
-                let goes = |packet: &&Packet| !fresh(packet) && log.holds(factory, queue, packet).is_none();
-                let next = queued.into_iter().find(goes)?;
-                self.packet_sent(factory, log, next.id, true)
-            });
-            let entry = event.and_then(|event| log.next(event, self.now));
-            effects.extend(entry.map(|entry| Effect::FactoryLog { file: factory.file.clone(), entry }));
-        }
+        };
+        let asked = self.factories.asked.get(&factory.file).filter(|(n, _)| *n == log.last_entry() + 1);
+        let again = asked.map_or(0, |(_, at)| at.saturating_add(AGAIN_MS));
+        Some((from.max(free).max(again), id))
+    }
+
+    /// When a factory next sends a packet by itself: the shell wakes for it.
+    pub(crate) fn releases_next(&self) -> Option<u64> {
+        let at = |factory: &Factory| Some(self.release_at(factory, self.factory_log(factory)?)?.0);
+        self.factories.listed.iter().filter_map(at).min()
+    }
+
+    /// `factory` is on and a queue of it releases by itself: its files are read though none is on show.
+    pub fn factory_sends(&self, factory: &Factory) -> bool {
+        self.factory_log(factory).is_some_and(|log| log.on.is_some()) && factory.auto_queues().next().is_some()
     }
 
     /// The task of packet `id`'s latest try.
@@ -626,9 +641,10 @@ impl Model {
 
     /// An agent at work longer than its station's `timeout` is stopped, its packet back in its queue. The time it
     /// waits for the user is none of it, and their answer starts it again. One entry a log at a time: each has the
-    /// number after the last on disk. One not written is tried again at the next tick.
-    pub(crate) fn settle_timeouts(&mut self, effects: &mut Vec<Effect>) {
-        let mut at_work = BTreeMap::new();
+    /// number after the last on disk. A stop not written is tried again at the next tick. Else the next packet of a
+    /// queue that releases by itself goes (`release_at`).
+    pub(crate) fn settle_factories(&mut self, effects: &mut Vec<Effect>) {
+        let (mut at_work, mut asked) = (BTreeMap::new(), Vec::new());
         for factory in &self.factories.listed {
             let Some(log) = self.factory_log(factory) else { continue };
             let mut late = None;
@@ -643,9 +659,17 @@ impl Model {
             let entry = late.and_then(|(packet, minutes)| {
                 log.next(over(packet, &format!("stopped after {minutes} min")), self.now)
             });
-            effects.extend(entry.map(|entry| Effect::FactoryLog { file: factory.file.clone(), entry }));
+            let release = || {
+                let (_, id) = self.release_at(factory, log).filter(|(at, _)| *at <= self.now)?;
+                log.next(self.packet_sent(factory, log, id, true)?, self.now)
+            };
+            if let Some(entry) = entry.or_else(release) {
+                asked.push((factory.file.clone(), (entry.n, self.now)));
+                effects.push(Effect::FactoryLog { file: factory.file.clone(), entry });
+            }
         }
         self.factories.at_work = at_work;
+        self.factories.asked.extend(asked);
     }
 }
 
@@ -658,6 +682,7 @@ fn over(packet: PacketId, why: &str) -> Event {
 mod tests {
     use super::*;
     use crate::agents::{self, Saved};
+    use crate::factories::Worktree;
     use crate::model::{Action, Origin};
     use crate::repos::{Repo, RepoDirs, Worktree as Tree};
     use crate::transcript::{Event as Said, Outcome};
@@ -821,6 +846,24 @@ mod tests {
         fn logged(&mut self, entry: Entry) {
             self.log.push(entry.clone());
             self.send(Action::FactoryLogged { file: FILE.into(), entry }.sent_by(Origin::System));
+        }
+
+        /// Packet `id`'s try is over; done, on to `to`.
+        fn ended(&mut self, id: PacketId, how: How, to: &str) {
+            let to = (how == How::Done).then(|| to.to_string());
+            let event = Event::Ended { packet: id, how, said: "no".into(), pr: None, output: BTreeMap::new(), to };
+            self.logged(self.state().next(event, self.m.now).unwrap());
+        }
+
+        fn running(&self) -> Vec<PacketId> {
+            self.state().running().map(|(packet, _)| packet.id).collect()
+        }
+
+        /// Why packet `id` waits for the user in its first queue.
+        fn holds(&self, id: PacketId) -> Option<String> {
+            let factory = &self.m.factories.listed[0];
+            let queue = factory.auto_queues().next().unwrap();
+            self.state().holds(factory, queue, self.state().packet(id).unwrap())
         }
 
         fn typed(&mut self, title: &str) {
@@ -1125,14 +1168,11 @@ mod tests {
         // Not done: again by itself, as often as its station says, then the user's, and the next goes.
         let end = |city: &mut City, now: u64, how: How| {
             let id = running(city)[0];
-            let to = (how == How::Done).then(|| "land".to_string());
-            let event = Event::Ended { packet: id, how, said: "no".into(), pr: None, output: BTreeMap::new(), to };
-            let entry = city.state().next(event, now).unwrap();
-            city.logged(entry);
+            city.ended(id, how, "land");
             city.tick(now);
         };
         end(&mut city, 5_000, How::Failed);
-        assert_eq!((running(&city), city.state().packet(1).unwrap().tries), (vec![1], 2));
+        assert_eq!((running(&city), city.state().packet(1).unwrap().runs["fix"].tries), (vec![1], 2));
         end(&mut city, 6_000, How::Failed);
         assert_eq!((running(&city), city.work(0).yours), (vec![2], 1));
         // One stopped never goes again by itself; three in a row not done, nothing does.
@@ -1154,6 +1194,191 @@ mod tests {
         assert_eq!(running(&city), [0; 0], "seven a day");
         city.tick(13_000 + DAY_MS);
         assert_eq!(running(&city), [7], "the next day");
+    }
+
+    /// `factory`, its queue releasing by itself, `edit`ed.
+    fn auto(edit: impl Fn(&mut Agent)) -> Factory {
+        let mut own = factory();
+        own.stations[0].kind = Kind::Queue { auto: true };
+        own.limits.runs_at_once = Some(9);
+        let Kind::Agent(agent) = &mut own.stations[1].kind else { unreachable!() };
+        edit(agent);
+        own
+    }
+
+    #[test]
+    fn a_loop_stops_at_its_rounds() {
+        let mut own = auto(|agent| agent.rounds = Some(2));
+        own.stations[1].to[0].1 = "todo".into();
+        let mut city = City::on_of(own);
+        for now in [2_000, 3_000] {
+            city.tick(now);
+            assert_eq!(city.running()[0], 1);
+            city.ended(1, How::Done, "todo");
+        }
+        for now in [4_000, 5_000] {
+            city.tick(now);
+        }
+        assert_eq!((city.running(), city.holds(1)), (vec![2], Some("Out of rounds: you send it again".into())));
+    }
+
+    #[test]
+    fn a_packet_whose_station_left_the_file_is_not_sent_again_by_itself() {
+        let mut city = City::on_of(auto(|_| ()));
+        city.tick(2_000);
+        city.ended(1, How::Done, "land");
+        let mut edited = auto(|_| ());
+        edited.hash = "f2".into();
+        edited.stations[2].id = "merge".into();
+        edited.stations[1].to[0].1 = "merge".into();
+        city.send(Action::SetFactories { on: true, listed: vec![edited] }.sent_by(Origin::System));
+        city.turn_on();
+        for now in [3_000, 4_000, 5_000] {
+            city.tick(now);
+        }
+        assert_eq!((city.running(), city.holds(1).is_some()), (vec![2], true));
+        assert_eq!(city.work(0).yours, 1);
+    }
+
+    #[test]
+    fn three_failures_in_a_row_hold_whatever_ends_well_after() {
+        let mut city = City::on_of(auto(|_| ()));
+        for (title, now) in [("three", 2_000), ("four", 3_000), ("", 4_000), ("", 5_000)] {
+            if !title.is_empty() {
+                city.typed(title);
+            }
+            city.tick(now);
+        }
+        assert_eq!(city.running(), [1, 2, 3, 4]);
+        for (id, how) in [(1, How::Failed), (2, How::Failed), (3, How::Failed), (4, How::Done)] {
+            city.ended(id, how, "land");
+        }
+        city.typed("five");
+        city.tick(6_000);
+        assert_eq!(city.running(), [0; 0]);
+        city.step(Step::Start(1));
+        city.tick(7_000);
+        assert_eq!(city.running(), [1, 5], "the user sent one");
+    }
+
+    #[test]
+    fn attempts_are_a_stations_own() {
+        let mut city = City::on_of(auto(|_| ()));
+        city.tick(2_000);
+        city.ended(1, How::Failed, "");
+        assert!(city.holds(1).unwrap().starts_with("Out of attempts"));
+        let mut edited = auto(|_| ());
+        edited.stations[1].id = "repair".into();
+        edited.stations[0].to[0].1 = "repair".into();
+        city.send(Action::SetFactories { on: true, listed: vec![edited] }.sent_by(Origin::System));
+        assert_eq!(city.holds(1), None);
+    }
+
+    /// Turned on by a build that said "you send each packet", its file the same since.
+    #[test]
+    fn a_yes_from_before_queues_sent_by_themselves_is_asked_again() {
+        let mut city = City::of(auto(|_| ()));
+        let mut prints = city.m.factory_prints(&city.m.factories.listed[0]).unwrap();
+        prints.auto.clear();
+        city.logged(city.state().next(Event::On(prints), 1_500).unwrap());
+        city.tick(2_000);
+        assert_eq!((city.running(), city.changed()), (vec![], Some("what goes by itself".into())));
+        city.turn_on();
+        city.tick(3_000);
+        assert_eq!(city.running(), [1]);
+    }
+
+    #[test]
+    fn one_refused_as_its_queue_sent_it_is_stopped() {
+        let mut city = City::on_of(auto(|_| ()));
+        let effects = city.tick(2_000);
+        city.step(Step::Reject { packet: 1 });
+        assert_eq!((city.running(), launch(&city.made(&effects))), (vec![], None));
+        assert!(city.holds(1).unwrap().starts_with("It was stopped"));
+        city.step(Step::Reject { packet: 1 });
+        assert!(city.state().packet(1).unwrap().rejected);
+    }
+
+    #[test]
+    fn a_way_that_cannot_run_is_not_said_to_go_by_itself() {
+        for (own, why) in [
+            (auto(|agent| agent.worktree = Worktree::Of("a".into())), "new worktree"),
+            (auto(|agent| agent.machine = Some("mini".into())), "mini"),
+        ] {
+            let mut city = City::on_of(own);
+            assert_eq!(city.m.factories.listed[0].releases(), [""; 0]);
+            city.tick(2_000);
+            assert!(city.holds(1).unwrap().contains(why));
+            assert_eq!((city.running(), city.work(0).yours), (vec![], 2));
+        }
+    }
+
+    #[test]
+    fn the_shell_wakes_for_the_next_and_not_again_at_once_for_one_not_written() {
+        let mut own = auto(|_| ());
+        (own.limits.runs_at_once, own.limits.runs_per_day) = (Some(1), Some(1));
+        let mut city = City::on_of(own);
+        assert!(city.m.releases_next().is_some_and(|at| at <= 2_000) && city.m.due(2_000));
+        // Not written: ten minutes, or until something else is.
+        let tick = |city: &mut City, now: u64| {
+            let effects = city.m.update(Action::Tick { now }.sent_by(Origin::System));
+            effects.iter().filter(|effect| matches!(effect, Effect::FactoryLog { .. })).count()
+        };
+        assert_eq!([2_000, 3_000].map(|now| tick(&mut city, now)), [1, 0]);
+        assert_eq!(city.m.releases_next(), Some(2_000 + AGAIN_MS));
+        city.typed("three");
+        city.tick(4_000);
+        assert_eq!((city.running(), city.m.releases_next()), (vec![1], Some(4_000 + DAY_MS)), "one a day");
+        city.ended(1, How::Done, "land");
+        city.tick(4_000 + DAY_MS);
+        assert_eq!(city.running(), [2]);
+    }
+
+    #[test]
+    fn trust_is_as_the_run_was_told_and_a_later_report_delays_none() {
+        let own = |external| {
+            let mut own = fed(None);
+            own.stations[0].kind = Kind::Routine { name: "nightly".into(), external };
+            own.stations[1].kind = Kind::Queue { auto: true };
+            own.limits.runs_at_once = Some(9);
+            own
+        };
+        let mut city = City::on_of(own(true));
+        let run = city.run();
+        city.send(Action::SetFactories { on: true, listed: vec![own(false)] }.sent_by(Origin::System));
+        city.answer(run, found("One broke", &[("A broke", "a")]));
+        assert!(city.state().packet(3).unwrap().found.as_ref().unwrap().external);
+
+        let mut city = City::on_of(own(false));
+        let run = city.run();
+        city.answer(run, found("One broke", &[("A broke", "a")]));
+        let at = city.state().found["e2e"].at;
+        for after in [1, 2, ARRIVES_MS - 1] {
+            city.tick(at + after);
+        }
+        city.answer(run, found("Again", &[("A broke", "a"), ("B broke", "b")]));
+        assert_eq!(city.m.releases_next(), Some(at + ARRIVES_MS));
+        city.tick(at + ARRIVES_MS);
+        assert_eq!(city.waiting(), ["B broke"]);
+    }
+
+    /// One that waits for the user rides in: those that wait their turn stay as they are.
+    #[test]
+    fn what_rides_in_colours_only_itself() {
+        let mut own = fed(None);
+        own.stations[1].kind = Kind::Queue { auto: true };
+        let mut city = City::on_of(own);
+        let run = city.run();
+        let given = found("One broke", &[("A broke", "a")]);
+        let entry = city.m.factory_answer(run, &given).unwrap().1;
+        let ride = crate::factory_work::Rides::of(&city.m.factories.listed[0], city.state(), &entry).unwrap();
+        city.answer(run, given);
+        let yours = |seconds: f32| {
+            let mut work = city.m.factory_work(&city.m.factories.listed[0]);
+            ride.on(seconds, &mut work);
+            work.held(1).yours
+        };
+        assert_eq!([0.1, ride.seconds()].map(yours), [0, 1]);
     }
 
     #[test]
