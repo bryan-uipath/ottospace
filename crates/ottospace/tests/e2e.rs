@@ -45561,6 +45561,31 @@ fn a_routines_run_is_given_the_notes_the_user_let_through() {
     assert_eq!((row(&otto)["asked"].as_u64(), row(&otto)["queued"].as_u64()), (Some(1), Some(0)));
     otto.user_click(leave);
     otto.wait_for("it let through", |o| (row(o)["queued"] == 1).then_some(()));
+    // The user's own, at the top of the board: another dismissed as it is typed leaves its words.
+    assert_eq!(ask(note.clone())["note"], 2);
+    let kept = || std::fs::read_to_string(root.join("home/routines.json")).unwrap();
+    let find = |kind: &str, end: &str| {
+        let found =
+            |o: &Otto| Some(o.controls().into_iter().find(|(id, _)| id.starts_with(kind) && id.ends_with(end))?.0);
+        at(steady(&otto.wait_for(kind, found)), 0.5, 0.5)
+    };
+    // A client's pointer is refused while the user types, or is asked: the state is read as it is.
+    let now = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let dismiss = find("routine-note:2:", "drop");
+    otto.click(find("board-write:", ""), 1);
+    assert!(otto.drawn()["field"].is_null(), "a client writes none");
+    otto.user_click(find("board-write:", ""));
+    otto.wait_for("its field", |o| (now(o)["field"]["of"] == "board").then_some(()));
+    let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
+    ["m", "a", "d", "e"].iter().for_each(|k| drop(key(k)));
+    otto.user_click(dismiss);
+    otto.wait_for("the other gone", |o| (now(o)["routines_bar"]["rows"][0]["asked"] == 0).then_some(()));
+    assert_eq!(now(&otto)["field"]["cursor"], 4, "the words went");
+    ["shift-enter", "u", "p"].iter().for_each(|k| drop(key(k)));
+    assert_eq!(now(&otto)["field"]["text"], "", "its words are in the state");
+    key("enter");
+    otto.wait_for("it queued", |_| kept().contains(r"made\nup").then_some(()));
+    key("escape");
     let state = otto.call(json!({"cmd": "state"}));
     assert!(!state.to_string().contains("closed on purpose"), "its words are in the state");
     // Its next run's first message has it; that run alone says it handled it.
@@ -45571,45 +45596,27 @@ fn a_routines_run_is_given_the_notes_the_user_let_through() {
     otto.user_click(at(steady("routine-run:0"), 0.5, 0.5));
     otto.wait_for("the run given it", |_| {
         let told = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
-        told.lines().any(|l| l.contains("routine-notes") && l.contains("closed on purpose")).then_some(())
+        told.lines()
+            .any(|l| l.contains("routine-notes") && l.contains("closed on purpose") && l.contains("user-notes"))
+            .then_some(())
     });
     let run = pass(&first);
     let done = |pass: &str| json!({"cmd": "routine_note_done", "note": 1, "did": "made-up: not raised", "pass": pass});
     assert_eq!(ask(done(&first))["ok"], false, "not a run's");
     assert_eq!(ask(done(&run)), json!({"ok": true}));
-    otto.wait_for("none queued", |o| (row(o)["queued"] == 0).then_some(()));
-    let kept = std::fs::read_to_string(root.join("home/routines.json")).unwrap();
-    assert!(kept.contains("made-up: not raised"), "{kept}");
-    // The user's own, at the top of the board: queued as ↵ is pressed, never in the state.
-    if row(&otto).is_null() {
+    otto.wait_for("it handled", |o| (row(o)["queued"] == 1).then_some(()));
+    assert!(kept().contains("made-up: not raised"), "{}", kept());
+    // Back on the board: handled ones go at once, the rest once the user says yes to the question.
+    if now(&otto)["state"]["sidebar"].is_null() {
         otto.call(json!({"cmd": "section", "section": "routines"}));
     }
-    let kept = || std::fs::read_to_string(root.join("home/routines.json")).unwrap();
-    let find = |kind: &str, end: &str| {
-        let found =
-            |o: &Otto| Some(o.controls().into_iter().find(|(id, _)| id.starts_with(kind) && id.ends_with(end))?.0);
-        at(steady(&otto.wait_for(kind, found)), 0.5, 0.5)
-    };
-    otto.click(find("board-write:", ""), 1);
-    assert!(otto.drawn()["field"].is_null(), "a client writes none");
-    let clear = find("board-clear:", ":handled");
-    otto.user_click(find("board-write:", ""));
-    otto.wait_for("its field", |o| (o.drawn()["field"]["of"] == "board").then_some(()));
-    let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
-    ["m", "a", "d", "e"].iter().for_each(|k| drop(key(k)));
-    // Handled ones go at once, and a click in its pane leaves the words typed.
-    let cursor = otto.drawn()["field"]["cursor"].clone();
-    otto.user_click(clear);
+    let p = at(steady("routine-board:0"), 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": p[0], "y": p[1], "as": "user"}));
+    otto.user_click(p);
+    otto.user_click(find("board-clear:", ":handled"));
     otto.wait_for("the handled one gone", |_| (!kept().contains("made-up: not raised")).then_some(()));
-    assert_eq!((otto.drawn()["field"]["cursor"].clone(), cursor), (json!(4), json!(4)), "the words went");
-    ["shift-enter", "u", "p"].iter().for_each(|k| drop(key(k)));
-    assert_eq!(otto.drawn()["field"]["text"], "", "its words are in the state");
-    key("enter");
-    otto.wait_for("it kept", |_| kept().contains(r"made\nup").then_some(()));
-    // The rest go once the user says yes to the question.
-    key("escape");
     otto.user_click(find("board-clear:", ":all"));
-    otto.wait_for("the question", |o| (o.drawn()["confirm"]["board"] == true).then_some(()));
+    otto.wait_for("the question", |o| (now(o)["state"]["confirm"]["board"] == true).then_some(()));
     assert!(kept().contains(r"made\nup"));
     key("cmd-enter");
     otto.wait_for("all gone", |_| (!kept().contains(r"made\nup")).then_some(()));
