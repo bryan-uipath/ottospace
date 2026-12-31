@@ -1,0 +1,250 @@
+// What `~/.ottospace/config.ts` imports as "taloplex". Taloplex keeps a copy in
+// `~/.ottospace/node_modules/taloplex` for your editor alone; what runs is its own.
+import { type ChildProcess, execFile } from "node:child_process";
+import { read, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { promisify } from "node:util";
+import type {
+  AppWindow,
+  Failure,
+  Model,
+  Open,
+  Row,
+  Runner,
+  Runners,
+  Skill,
+  Skills,
+  Store,
+  Windows,
+  Workspaces,
+} from "./api";
+
+export type { AppWindow, Failure, Model, Row, Runner, Skill };
+
+export type Command = { title: string; run: () => unknown; key?: string };
+
+export type CommandOptions = {
+  /**
+   * The key that runs it while Taloplex has the keyboard: ⌘⌃ and a letter, with ⇧ too if you like, e.g. `cmd-ctrl-y` or
+   * `cmd-ctrl-shift-y`. One that is Taloplex's own or macOS's stays so: `ottospace config check` says which.
+   */
+  key?: string;
+};
+
+/** The commands registered so far: `host.ts` reads them. */
+export const registered: Command[] = [];
+
+/** A title on one line, if it is one of `what`. */
+function titled(what: string, given: unknown): string {
+  if (typeof given !== "string" || !given.replace(/[\s\p{Cc}]/gu, "")) throw new Error(`${what}: its title is empty`);
+  // Half an emoji, cut by the file, is no JSON to Taloplex.
+  const title = given.replace(/[\s\p{Cc}]+/gu, " ").trim().toWellFormed();
+  if ([...title].length > 80) throw new Error(`${what}: its title is longer than 80 characters`);
+  return title;
+}
+
+/**
+ * Adds a command: a row of the palette (⌘⇧P), run as you choose it or press its key.
+ * The file is run again at each press, so keep nothing in a variable between two.
+ */
+export function command(title: string, run: () => unknown, { key }: CommandOptions = {}): void {
+  title = titled("command", title);
+  if (typeof run !== "function") throw new Error(`command "${title}": its second argument is not a function`);
+  if (registered.some((known) => known.title === title)) throw new Error(`command "${title}" is there twice`);
+  if (key !== undefined) {
+    // In one order, so two that are the same key read the same.
+    const [letter, ...held] = (typeof key === "string" ? key : "").split("-").reverse();
+    key = [...held.sort(), letter].join("-");
+    if (!/^cmd-ctrl-(shift-)?[a-z]$/.test(key)) {
+      throw new Error(`command "${title}": its key is not cmd-ctrl- and a letter, or cmd-ctrl-shift- and a letter`);
+    }
+    const other = registered.find((known) => known.key === key);
+    if (other) throw new Error(`command "${title}": ${key} is the key of "${other.title}"`);
+  }
+  registered.push({ title, run, key });
+}
+
+const ICONS = ["book", "clock", "folder", "list", "robot", "web"] as const;
+
+export type SectionOptions = {
+  /** Its button's, in the left rail. */
+  icon: (typeof ICONS)[number];
+  /** Its rows: run as the section opens, as the workspace changes, and every 10 seconds while it is open. 5 seconds at most. */
+  rows: () => Row[] | Promise<Row[]>;
+  /** What it says while there is no row. */
+  empty?: string;
+};
+
+export type Section = { title: string } & SectionOptions;
+
+/** The sections registered so far: `host.ts` reads them. */
+export const sections: Section[] = [];
+
+/** Adds a section: a button in the left rail that opens a list. 8 at most. Its rows are looked at here, before Taloplex draws them. */
+export function section(title: string, { icon, rows, empty }: SectionOptions): void {
+  title = titled("section", title);
+  if (!ICONS.includes(icon)) throw new Error(`section "${title}": its icon is none of ${ICONS.join(", ")}`);
+  if (typeof rows !== "function") throw new Error(`section "${title}": its rows are not a function`);
+  if (empty !== undefined && typeof empty !== "string") throw new Error(`section "${title}": its empty is no text`);
+  if (sections.some((known) => known.title === title)) throw new Error(`section "${title}" is there twice`);
+  if (sections.length === 8) throw new Error(`section "${title}": there are 8 already`);
+  sections.push({ title, icon, rows, empty: empty?.toWellFormed() });
+}
+
+/** What a section's `rows` gave, if it is right: `host.ts` asks. */
+export function checked(all: unknown): Row[] {
+  let count = 0;
+  const texts = ["key", "detail", "hover", "open"] as const;
+  const look = (rows: unknown, depth: number): Row[] => {
+    if (!Array.isArray(rows)) throw new Error("rows: they are not a list");
+    if (depth > 2) throw new Error("rows: a heading is in a heading of a heading");
+    return rows.map((row) => {
+      if (++count > 2000) throw new Error("rows: more than 2,000");
+      if (typeof row?.title !== "string") throw new Error("rows: one has no title");
+      const wrong = (what: string) => new Error(`row "${row.title.slice(0, 60)}": ${what}`);
+      for (const text of texts) {
+        if (row[text] != null && typeof row[text] !== "string") throw wrong(`its ${text} is no text`);
+      }
+      if (row.open != null && !row.open.startsWith("/")) throw wrong("its open is not a full path");
+      if (row.icon != null && row.icon !== "link") throw wrong("its icon is not link");
+      if (row.tone != null && row.tone !== "dim" && row.tone !== "error") throw wrong("its tone is neither dim nor error");
+      const { title, key, detail, hover, icon, tone, open } = row;
+      // Half an emoji, cut by the file, would fail the whole list.
+      const whole = (text?: string | null) => text?.toWellFormed();
+      return { title: title.toWellFormed(), key: whole(key), detail: whole(detail), hover: whole(hover), icon, tone, open: whole(open), rows: row.rows == null ? undefined : look(row.rows, depth + 1) };
+    });
+  };
+  return look(all, 0);
+}
+
+/** The calls that go on now. */
+let running = 0;
+
+/** Once none goes on: `host.ts` waits for those a command did not await. */
+export async function idle(): Promise<void> {
+  const tick = () => new Promise((next) => setTimeout(next, 5));
+  while (running > 0) await tick();
+  // Then for what the last one threw to be heard.
+  await tick();
+}
+
+export type Ran = { out: string; err: string; code: number };
+
+export type CmdOptions = {
+  /** The exit codes that are no failure; [0] if left out. */
+  ok?: number[];
+  /** The most seconds it may take; 10 if left out, 60 at most, as a command has in all. What `line` started besides ends as the
+   * command does. */
+  timeout?: number;
+  /** Where it runs; your home folder if left out. */
+  cwd?: string;
+};
+
+export const shell = {
+  /** Runs a line of `sh`, as you: `(await shell.cmd("date")).out`. Throws a `Failure` if it fails: `failed` or `timeout`. */
+  cmd(line: string, { ok = [0], timeout = 10, cwd = homedir() }: CmdOptions = {}): Promise<Ran> {
+    // Made here, so it holds the line of config.ts that asked.
+    const failure: Failure = Object.assign(new Error(), { code: "failed" as const });
+    // An app started from the Dock has a short PATH.
+    const env = { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` };
+    // Not longer than the command itself; a larger number would overflow the timer.
+    const most = Math.min(timeout, 60);
+    running++;
+    return new Promise<Ran>((done, failed) => {
+      const fail = (why: string) => {
+        // Too late already: the end of the line it killed is no second failure.
+        if (failure.message) return;
+        failure.message = `\`${line.length > 60 ? `${line.slice(0, 59)}…` : line}\` ${why}`;
+        failed(failure);
+      };
+      let child: ChildProcess;
+      try {
+        child = execFile("/bin/sh", ["-c", line], { cwd, env, maxBuffer: 10 << 20 }, (error, out, err) => {
+          clearTimeout(late);
+          const code = error ? error.code : 0;
+          if (typeof code !== "number") return fail(`did not run: ${error?.message}`);
+          if (!ok.includes(code)) return fail(`ended with ${code}${err.trim() && `: ${err.trim()}`}`);
+          done({ out, err, code });
+        });
+      } catch (thrown: any) {
+        // e.g. a line too long, or a `cwd` that is a file.
+        return fail(`did not run: ${thrown?.message}`);
+      }
+      const late = setTimeout(() => {
+        child.kill("SIGKILL");
+        failure.code = "timeout";
+        fail(`took longer than ${most} seconds`);
+      }, most * 1000);
+      child.stdin?.end();
+    }).finally(() => running--);
+  },
+};
+
+type Answer = { value: string } | { code: Failure["code"] };
+
+const hear = promisify(read);
+
+/** Our end of the pipe to Taloplex, both ways. */
+const PIPE = 3;
+
+/** A line to Taloplex and its answer. */
+async function exchange(line: string): Promise<Answer> {
+  writeFileSync(PIPE, `${line}\n`);
+  const [bytes, decoder] = [new Uint8Array(1 << 16), new TextDecoder()];
+  let text = "";
+  while (!text.endsWith("\n")) {
+    const { bytesRead } = await hear(PIPE, bytes, 0, bytes.length, null);
+    if (!bytesRead) throw new Error("it ended");
+    text += decoder.decode(bytes.subarray(0, bytesRead), { stream: true });
+  }
+  return JSON.parse(text);
+}
+
+/** A command runs: `host.ts` says so once the file is read. */
+let runs = false;
+export const begin = () => void (runs = true);
+
+/** The exchange before: one at a time, as two long lines at once, one each way, would wait for each other for good. */
+let last: Promise<unknown> = Promise.resolve();
+
+function ask<T>(call: string, line: () => object): Promise<T> {
+  // Made here, so it holds the line of config.ts that asked.
+  const failure: Failure = Object.assign(new Error(), { code: "unavailable" as const });
+  const fail = (code: Failure["code"], why: string): never => {
+    failure.code = code;
+    failure.message = `${call}: ${why}`;
+    throw failure;
+  };
+  const answered = async (): Promise<T> => {
+    // The file is only read yet, which any client may ask for: `ottospace config check`.
+    if (!runs) fail("unavailable", "only in a command or a section's rows, as they run");
+    let said: string;
+    try {
+      said = JSON.stringify(line());
+    } catch {
+      return fail("bad_input", "it has no JSON");
+    }
+    const turn = last.then(() => exchange(said));
+    last = turn.catch(() => {});
+    const answer = await turn.catch((): Answer => ({ code: "unavailable" }));
+    return "code" in answer ? fail(answer.code, answer.code) : JSON.parse(answer.value);
+  };
+  running++;
+  return answered().finally(() => running--);
+}
+
+/** Keeps JSON from one run to the next, for `config.ts` alone. */
+export const store: Store = {
+  get: (key) => ask("store.get", () => ({ op: "get", key })),
+  set: (key, value) => ask("store.set", () => ({ op: "set", key, value: JSON.stringify(value) ?? "null" })),
+};
+
+export const windows: Windows = { list: () => ask("windows.list", () => ({ op: "windows" })) };
+
+export const runners: Runners = { list: () => ask("runners.list", () => ({ op: "runners" })) };
+
+export const skills: Skills = { list: () => ask("skills.list", () => ({ op: "skills" })) };
+
+export const workspace: Workspaces = { current: () => ask("workspace.current", () => ({ op: "workspace" })) };
+
+export const open: Open = { file: (path) => ask("open.file", () => ({ op: "open", path })) };

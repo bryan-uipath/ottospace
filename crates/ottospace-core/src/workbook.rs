@@ -796,6 +796,61 @@ mod tests {
     const UID: &str = "9f3a61c2d4e5b708";
     const UID_2: &str = "1b7c0e9a55d2f346";
 
+    /// An empty workspace, named or not, closes once left; not one that holds a terminal, whose name is being
+    /// typed, or never yet on show (a client's, about to be filled). Nor is one on show.
+    #[test]
+    fn an_empty_workspace_closes_once_left() {
+        let tick = |m: &mut Model| {
+            assert!(m.due(m.now) || m.spent_spaces().is_empty(), "the shell looks at once");
+            m.update(Action::Tick { now: m.now }.sent_by(Origin::System));
+        };
+        let home = Action::SpaceOpen { space: Owner::Home };
+        let mut m = Model::default();
+        m.update(Action::WorkbookNew { uid: UID.into() });
+        let id = m.workbooks.list[0].id;
+        m.workbooks.list[0].name = "Budget".into();
+        tick(&mut m);
+        assert_eq!(names(&m), ["Budget"], "on show");
+        m.update(home.clone());
+        m.mark_input = Some(MarkInput::Workbook { workbook: id, text: Field::default() });
+        assert_eq!(m.spent_spaces(), [], "its name is being typed");
+        m.mark_input = None;
+        tick(&mut m);
+        assert!(names(&m).is_empty() && m.space_tabs(&Owner::Workbook { id }).is_empty());
+        assert_eq!(m.workbooks.notice(), None, "nothing is said");
+        // A terminal in it.
+        m.update(Action::WorkbookNew { uid: UID.into() });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        m.update(home);
+        tick(&mut m);
+        assert_eq!(names(&m).len(), 1);
+        // One not seen yet.
+        let book = m.workbooks.add(Workbook::new(UID_2.into(), "Later".into()));
+        let of = Owner::Workbook { id: book };
+        m.spaces.push(crate::model::Space::new(of.clone()));
+        assert_eq!(m.spent_spaces(), []);
+        m.spaces.iter_mut().filter(|space| space.of == of).for_each(|space| space.seen = true);
+        assert_eq!(m.spent_spaces(), [of.clone()]);
+        // A window on its way there, and a question on show: it waits.
+        let (axis, tab_of) = (Right, Some(of.clone()));
+        m.new_window =
+            Some(crate::model::NewWindowWait { app: "Notes".into(), since: 0, axis, tab_of, tab: 0, beside: None });
+        assert_eq!(m.spent_spaces(), []);
+        m.new_window = None;
+        m.confirm = Some(crate::model::Confirm::default());
+        assert_eq!(m.spent_spaces(), []);
+        m.confirm = None;
+        // Bound to a task: with it, once done.
+        let task = m.tasks.add("plan".into(), 3, crate::tasks::State::NeedsYou);
+        m.workbooks.bind(book, Some(task));
+        m.spaces.iter_mut().filter(|space| space.of == of).for_each(|space| space.of = Owner::Task { id: task });
+        assert_eq!(m.spent_spaces(), []);
+        m.tasks.set_state(task, crate::tasks::State::Done);
+        assert_eq!(m.spent_spaces(), [Owner::Task { id: task }]);
+        m.close_spent_spaces(&mut Vec::new());
+        assert_eq!(m.workbooks.bound_to(task), None);
+    }
+
     fn names(m: &Model) -> Vec<&str> {
         m.workbooks.listed().map(|book| book.name.as_str()).collect()
     }

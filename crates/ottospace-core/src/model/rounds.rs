@@ -18,7 +18,7 @@ const MOST_LEFT: usize = 20;
 const MOST_TICK_MS: u64 = 60_000;
 
 /// Why a client's report of the disk or a member's worktree is refused.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what git and the disk say";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what git and the disk say";
 
 /// Why a line that tags more is not sent.
 pub(crate) const TOO_MANY: &str = "at most 4 agents in a call";
@@ -238,6 +238,11 @@ impl Model {
                 self.finish.leaving.push(task);
                 continue;
             }
+            // Done taken back meanwhile: it stays. Cleaned is done with too.
+            let host = self.tasks.get(self.tasks.host(task));
+            if !host.is_some_and(|host| matches!(host.state, State::Done | State::Cleaned)) {
+                continue;
+            }
             let Some(why) = self.remove_worktree(task, effects) else { continue };
             let (host, said) = (self.tasks.host(task), self.member_kept(task, &why));
             if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == host) {
@@ -446,7 +451,15 @@ impl Model {
         let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
         match self.agent_start(&subject).filter(|_| !self.agent_runs(&subject)) {
             Some(start) => self.launch(subject, start, brief, effects),
-            None => self.tasks.set_state(id, State::NeedsYou),
+            None => {
+                self.tasks.set_state(id, State::NeedsYou);
+                // Nothing to answer it: over in this step, not at whatever comes next.
+                if self.run_over(id)
+                    && let Some(call) = self.board(id)
+                {
+                    call.phase = Phase::Over;
+                }
+            }
         }
     }
 

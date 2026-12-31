@@ -165,13 +165,6 @@ impl Workspace {
         if self.paste_files(window, cx) {
             return true;
         }
-        // One copied in Finder goes into a new app's line, by its path.
-        if matches!(self.model.field(), Some(("applet", _)))
-            && let Some(file) = self.clipboard.files().first()
-        {
-            self.edit(Edit::Paste(file.to_string_lossy().into_owned()), window, cx);
-            return true;
-        }
         // An image and no text (a screenshot copied): attached to the message being written.
         let writing = self.model.field().is_some_and(|(of, _)| matches!(of, "compose" | "talk"));
         if writing && self.clipboard.text(cx).is_none() && self.paste_image(window, cx) {
@@ -192,7 +185,7 @@ impl Workspace {
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
             "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-            | "applet" => self.mark_field.clone(),
+            | "name" | "packet" | "board" => self.mark_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.
@@ -236,7 +229,9 @@ impl Workspace {
             "address",
             "comment",
             "design",
-            "applet",
+            "name",
+            "packet",
+            "board",
             "inspector",
             "slot",
         ] {
@@ -263,7 +258,9 @@ impl Workspace {
                     | "address"
                     | "comment"
                     | "design"
-                    | "applet"
+                    | "name"
+                    | "packet"
+                    | "board"
             )
         });
         // A comment's: who sees it, under its field.
@@ -393,7 +390,7 @@ impl Workspace {
                 accent: theme::accent(self.model.mode()),
                 // The new-task box has several rows.
                 rows: match of {
-                    "btw" => ROWS,
+                    "btw" | "board" => ROWS,
                     "comment" => crate::viewer::comment_rows(&self.model)[1],
                     "compose" => ROWS,
                     _ => 1,

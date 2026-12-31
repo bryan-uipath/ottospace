@@ -10,7 +10,7 @@ use crate::commands::Command;
 /// Why a client's count of a key, or reset of the counts, is refused.
 pub const USERS_ALONE: &str = "only the user's own keys are counted";
 /// Why a client's counts are refused: the shell reads them from `keys.json`.
-pub const READ_ALONE: &str = "only ottospace reads keys.json";
+pub const READ_ALONE: &str = "only Taloplex reads keys.json";
 
 /// A key the user can learn, by a stable id (`keys.json`'s): one row of the key reference.
 /// Arrows and H J K L of one move are one binding, as is a numbered family (⌘1–9).
@@ -59,6 +59,10 @@ pub enum Binding {
     SidebarToggle,
     /// ⌘⇧G, the Changes section (`changes`).
     ShowChanges,
+    /// ⌃⌘C, the code view (`side_rail`).
+    ShowCode,
+    /// ⌃⌘O, a pane to the second display and back (`side_rail`).
+    MovePane,
     DialToggle,
     NextChat,
     HideSpace,
@@ -117,6 +121,8 @@ pub const ALL: &[Binding] = &[
     Binding::DrawerWide,
     Binding::SidebarToggle,
     Binding::ShowChanges,
+    Binding::ShowCode,
+    Binding::MovePane,
     Binding::DialToggle,
     Binding::NextChat,
     Binding::HideSpace,
@@ -173,6 +179,8 @@ impl Binding {
             Binding::DrawerWide => &[C::DrawerWide],
             Binding::SidebarToggle => &[C::SidebarToggle],
             Binding::ShowChanges => &[C::ShowChanges],
+            Binding::ShowCode => &[C::ShowCode],
+            Binding::MovePane => &[C::MovePane],
             Binding::DialToggle => &[C::DialToggle],
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
@@ -226,7 +234,9 @@ impl Binding {
             | B::SwapWay
             | B::MoveToTab
             | B::SidebarToggle
-            | B::ShowChanges => Group::Panes,
+            | B::ShowChanges
+            | B::ShowCode
+            | B::MovePane => Group::Panes,
             B::NextChat
             | B::HideSpace
             | B::GoBack
@@ -296,6 +306,8 @@ impl Binding {
             B::DrawerWide => "Pull drawer out over the panes / back",
             B::SidebarToggle => "Collapse / open sidebar",
             B::ShowChanges => "Open / close the Changes section",
+            B::ShowCode => "The city and its changes, over the panes / back",
+            B::MovePane => "This pane to the second display / back",
             B::DialToggle => "Open / close agent dial",
             B::NextChat => "Next / previous in the drawer's rail",
             B::HideSpace => "Hide tab group",
@@ -774,6 +786,8 @@ mod tests {
                 "move_to_tab",
                 "sidebar_toggle",
                 "show_changes",
+                "show_code",
+                "move_pane",
                 "split_down 0.2",
                 "close_pane 0.4",
                 "Drag a header",

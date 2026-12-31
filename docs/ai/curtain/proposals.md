@@ -97,7 +97,7 @@ Where the sections below disagree, **Decided** (at the end) wins, then **Slices*
 2. **Real cover.** Per-display windows at screen-saver level, the presentation options (Mission
    Control and Exposé checked), display changes, burn-in drift, the battery floor, and the
    first-use sheet that says it is not a lock.
-3. **The city behind and reactions.** The real city in its curtain mode behind the face, agent
+3. **The city and reactions.** The real city in its curtain mode (built 2026-12-27, see Decided 9), agent
    counts, pointer follow while the prompt is up, wrong-try reactions, the curtain restored on
    relaunch.
 4. **Optional PIN** with backoff.
@@ -123,3 +123,16 @@ Where the sections below disagree, **Decided** (at the end) wins, then **Slices*
    were ported to the real city first, as their own change (#1104, merged): the beam and glow in
    the 3D picture, the ring a flat projected overlay (a ring in 3D would redraw the whole city
    every frame).
+9. **The city replaces the face** (2026-12-27; changes 7 and 8). While an agent works or waits in a
+   listed repository, its city fills the prompt's display, opaque, with no eyes. Its `owner/name` shows,
+   in the terminal's type with the blue cursor; files, folders, tasks and what agents ask stay hidden.
+   One repository at a time: those with an agent in turn, faded through dark, each name typed and taken
+   back. On the power adapter each turns slowly.
+10. **The other displays list them** (2026-12-28). Beside a city, each other display shows every repository
+   with an agent and its counts, in a terminal's type: `agents --all`, then the rows. One cursor: the
+   command's while it types, then the row's whose city shows.
+11. **Its numbers add up** (2026-12-28). An agent between turns that goes on by itself is `waiting`, not left
+   out; those in no listed repository get a last row, `no repository`.
+12. **The machines under them** (2026-12-30; `workers` flag). `machines --all`, typed once the rows are in: this
+   Mac and each paired machine, its cores as the status bar's dots (a block is an agent), CPU, memory, and its agents, which add up to the rows'.
+   Nine rows in all: a long list leaves the other its share, the machines left out on one line.

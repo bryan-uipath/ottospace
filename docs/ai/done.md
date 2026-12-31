@@ -17,8 +17,8 @@ needs you".
   opens it (on the rail, in front) still snoozed: a preview; its agent's news ends the snooze.
 - **✓ Done** (header, ⌘↵ in the conversation while the agent idles (mid-turn ⌘↵ sends now: a second press must not stop the turn)): the task is
   `done`, its agent stopped (mid-turn too: the composer's Stop stops only the turn), the drawer
-  folds into its rail, the task leaves the rail. Its workspace stays on the top row, unless it is the
-  workspace made for it (below). The notice
+  folds into its rail, the task leaves the rail. Its workspace stays on the top row, unless it was
+  made for it (below). The notice
   bar says `Done · <task>` with Undo for 6 s (`finish::DONE_MS`, as every other Undo): Undo gives
   its state back and puts it in front.
 - **No offer under the reply**: Snooze and Done are the header's alone; a second copy under the
@@ -41,6 +41,13 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
   the workspace and its workbook back, on show if it was, with an empty tab (its panes are gone).
   New task here is offered only while the done task's workspace is on show: a task in another
   workspace (the repository's, ⌥⌘N).
+- Any other workspace made for a task (`Space::from_task`; the owner, 2026-12-27: "done tasks, or
+  empty" should go away) closes by itself once every task in it is done and at rest, it is off
+  show and Done's Undo is over (`spent_spaces`, at a tick): one Done left on show, a routine's
+  run, those kept from before. One stays that holds a terminal, a file or a window, words not sent
+  (comments, replies), a new-task box pinned to it, an agent to resume. A workbook bound to it goes too. An empty
+  workspace of no task closes the same way (`spaces.md`, "Empty").
+  The task's row in Tasks opens it again.
 - `Task::made`: the worktree the new-task box made for it (`WorktreeAdded` of its `making`).
   Done asks `Effect::RemoveWorktree` while it is listed, unless another live task works there
   (`KEPT_TASK`) or a terminal is in it (`KEPT_TERMINAL`: decided in the core from the terminals'

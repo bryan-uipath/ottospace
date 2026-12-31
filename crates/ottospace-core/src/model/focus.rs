@@ -11,7 +11,7 @@ use crate::tasks::TaskId;
 /// Why a client's step on the focus editor is refused: the week's focus is the user's.
 pub const USERS_ALONE: &str = "only the user sets the week's focus";
 /// Why a client may not say what week it is.
-pub const SHELLS_ALONE: &str = "only ottospace says what week it is";
+pub const SHELLS_ALONE: &str = "only Taloplex says what week it is";
 
 /// A row of the editor: a Projects entry (its path), or an area that is no entry's (a name an
 /// earlier build's proposal brought), kept as it is.
@@ -115,6 +115,7 @@ impl Model {
         let tasks = &self.tasks;
         self.setting_asks.pending.retain(|p| tasks.open(p.task));
         self.settle_move_asks();
+        self.settle_todo_asks();
         // The palette or the picker over it takes the keys: the editor closes, setting nothing.
         if self.picker.is_some() || self.palette.is_some() {
             self.focus_edit = None;
@@ -236,7 +237,10 @@ mod tests {
                 modified: 0,
             })
             .collect();
-        m.update(Action::SetProjects { on: true, listed, areas: Vec::new(), ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed, areas: Vec::new(), ideas: None }
+                .sent_by(Origin::System),
+        );
     }
 
     #[test]
@@ -285,7 +289,7 @@ mod tests {
         m.update(Action::FocusEditSave { at: 1 });
         // Opened again before the folder is read: the area kept as is, ticked; read, it is its entry.
         m.update(
-            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None }
+            Action::SetProjects { unread: false, on: true, listed: Vec::new(), areas: Vec::new(), ideas: None }
                 .sent_by(Origin::System),
         );
         m.update(Action::FocusEditOpen);

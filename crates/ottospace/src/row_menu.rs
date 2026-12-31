@@ -3,7 +3,9 @@
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
+use ottospace_core::agent_mode::{ACT_APP, Level};
 use ottospace_core::city_layers::{Pick, REST, Rest};
+use ottospace_core::features::Feature;
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
 use ottospace_core::model::city::At;
@@ -21,6 +23,8 @@ thread_local! {
 /// The menu's width, and an item's height, in points.
 const WIDTH: f32 = 150.;
 const ITEM: f32 = 31.;
+/// What a line under an item's label adds to it.
+const SAYS: f32 = 14.;
 /// An item's room beside its label: its padding and the list's, both sides, and its border.
 const PAD: f32 = 28.;
 /// The status bar's height: the menu stays above it.
@@ -29,6 +33,17 @@ const FOOT: f32 = 28.;
 /// The control id of an item of the open menu: `row-menu:1`.
 fn item_control(index: usize) -> String {
     format!("row-menu:{index}")
+}
+
+/// One the side rail's code view draws, in its own window.
+pub(crate) fn on_rail(row: &MenuOf) -> bool {
+    matches!(
+        row,
+        MenuOf::CityLayers(At::Rail)
+            | MenuOf::ReviewBase(At::Rail)
+            | MenuOf::ReviewStack(At::Rail, ..)
+            | MenuOf::ReviewOthers(At::Rail)
+    )
 }
 
 /// The control that opens a menu: its ….
@@ -42,11 +57,16 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Start(_, pick) => Some(format!("talk:{}", pick.control())),
         MenuOf::Permission(_) => Some("talk:talk-mode".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
+        MenuOf::HeadPriority(_) => Some("talk:talk-priority".into()),
         MenuOf::Task(_) | MenuOf::HeadProject(_) => Some("talk:talk-more".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
+        MenuOf::ReviewBase(at) => Some(crate::stack_strip::control(*at, "base")),
+        MenuOf::ReviewStack(at, from, to) => Some(crate::stack_strip::control(*at, &format!("fold:{from}:{to}"))),
+        MenuOf::ReviewOthers(at) => Some(crate::stack_strip::control(*at, "others")),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
+        MenuOf::CallMode => Some("status:call".into()),
         MenuOf::CityLayers(at) => Some(format!("city:layers:{}", crate::city::place_id(*at))),
         MenuOf::Notices => Some("status:notices".into()),
         MenuOf::DesktopApps | MenuOf::DesktopApp(_) => Some("status:apps".into()),
@@ -73,6 +93,14 @@ impl Workspace {
     fn menu_control(&self, row: &MenuOf) -> Option<String> {
         // A machine's likewise by its place: its name is the user's data.
         match row {
+            // Folded, its button is not drawn: the heading.
+            MenuOf::ChangesBase
+                if self
+                    .model
+                    .is_folded(&ottospace_core::list::ListGroup::Changes(ottospace_core::changes::Area::Branch)) =>
+            {
+                return Some("change-group:branch".into());
+            }
             MenuOf::Machine(id) => {
                 let at = self.model.workers.iter().position(|w| w.id == *id)?;
                 return Some(format!("machine-more:{at}"));
@@ -80,6 +108,10 @@ impl Workspace {
             MenuOf::Host(id) => {
                 let at = self.model.host_rows().iter().position(|h| h == id)?;
                 return Some(format!("host-more:{at}"));
+            }
+            MenuOf::Access(id, runner) => {
+                let at = self.model.workers.iter().position(|w| w.host.as_ref() == Some(id))?;
+                return Some(format!("host-access:{}", crate::machines::agent_nth(at, *runner)));
             }
             MenuOf::Row(ListRow::Applet(id)) => {
                 let at = self.model.applets.listed.iter().position(|app| app.id == *id)?;
@@ -126,8 +158,7 @@ impl Workspace {
                 self.chat_page_footed(subject)
             }
             MenuOf::Start(id, _) => self.chat_page_footed(&ottospace_core::talk::Subject::Task(*id)),
-            MenuOf::CityLayers(At::Rail) => true,
-            _ => false,
+            _ => on_rail(row),
         }
     }
 
@@ -138,7 +169,7 @@ impl Workspace {
             return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
         }
         // In a window of its own, whose controls the main one's frame clears: its page places the menu.
-        if *row == MenuOf::CityLayers(At::Rail) {
+        if on_rail(row) {
             return Some(Rect { x: 0., y: 0., w: 0., h: 0. });
         }
         let control = |name: Option<String>| self.controls.bounds(&name?);
@@ -224,7 +255,7 @@ impl Workspace {
                 let routine = self.model.row_menu().and_then(|(menu, items)| {
                     match (&menu.row, items.get(index.or(menu.selected)?)) {
                         (MenuOf::Row(ListRow::Routine(name)), Some(Item::RoutineFile)) => {
-                            crate::routines::view(name, false)
+                            crate::routines::view(name, ottospace_core::viewer::RoutineTab::File)
                         }
                         (MenuOf::Row(ListRow::RoutineRun(task)), Some(Item::Discuss)) => {
                             crate::routines::discuss(&self.model, *task)
@@ -233,6 +264,13 @@ impl Workspace {
                         _ => None,
                     }
                 });
+                // A machine's New task…, as its button.
+                if self.input == Origin::User && matches!(stood, Some(Action::MachineNewTask { .. })) {
+                    self.read_for_box(cx);
+                }
+                if matches!(stood, Some(Action::ReviewOpen { .. })) {
+                    self.review_opens(window, cx);
+                }
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
                 if let Some(act) = routine {
                     self.dispatch(act, self.input, window, cx);
@@ -273,6 +311,11 @@ impl Workspace {
         }
         // Held past the menu's end, the key is not for what was under it.
         self.row_menu_spent = self.model.row_menu().is_none();
+        // From a moved pane's window the choice is still to be carried out.
+        if self.stage_window(window) {
+            let ws = cx.entity();
+            cx.defer(move |cx| ws.update(cx, |ws, _| ws.row_menu_spent = ws.model.row_menu().is_none()));
+        }
         true
     }
 
@@ -339,6 +382,16 @@ impl Workspace {
         let labels: Vec<String> =
             items.iter().map(|item| self.model.menu_label(*item).replace(char::is_control, " ")).collect();
         let longest = labels.iter().map(|text| status_bar::width_at(window, text, rems(0.875))).fold(0., f32::max);
+        // An agent's levels: what each means, under it. An app's: what See and act lets a task do there.
+        let acts = self.model.features.on(Feature::DesktopAct);
+        let says = |item: Item| match (&menu.row, item) {
+            (MenuOf::DesktopApp(_), Item::Grant(Level::Act)) if acts => Some(ACT_APP),
+            (MenuOf::Access(_, runner), Item::Level(to)) => Some(to.says(*runner)),
+            _ => None,
+        };
+        let under = items.iter().filter_map(|item| says(*item));
+        let longest = under.map(|text| status_bar::width_at(window, text, rems(0.75))).fold(longest, f32::max);
+        let tall = |item: Item| if says(item).is_some() { ITEM + SAYS } else { ITEM };
         // ‹'s list: a dot and its gap before each name.
         let longest = longest + if menu.row == MenuOf::Back { 16. } else { 0. };
         let room = f32::from(view.width) - 8.;
@@ -358,7 +411,7 @@ impl Workspace {
         let (width, cut) = (WIDTH.max(longest + PAD).min(room), longest + PAD > room);
         let left = dots.x.min(f32::from(view.width) - width - 4.).max(4.);
         // Taller than the window: as tall as it, its items scrolling (a long list of agents).
-        let full = items.len() as f32 * ITEM + 10.;
+        let full = items.iter().map(|item| tall(*item)).sum::<f32>() + 10.;
         let height = full.min(f32::from(view.height) - 8.);
         let under = dots.y + dots.h + 2.;
         let top = if under + height > f32::from(view.height) - FOOT { (dots.y - height - 2.).max(4.) } else { under };
@@ -370,7 +423,7 @@ impl Workspace {
         let rows = labels.into_iter().enumerate().map(|(index, label)| {
             // A rail tool's icon beside its name, as its cell draws it.
             let icon = match items[index] {
-                Item::Tool(section) => crate::SECTIONS.iter().find(|(s, ..)| *s == section).map(|(_, icon, _)| *icon),
+                Item::Tool(section) => Some(self.section_icon(section)),
                 Item::TranscriptShow => Some("icons/waveform.svg"),
                 _ => None,
             };
@@ -413,7 +466,7 @@ impl Workspace {
             div()
                 .id(("row-menu", index))
                 .relative()
-                .min_h(px(ITEM))
+                .min_h(px(tall(items[index])))
                 .px_2()
                 .flex()
                 .flex_col()
@@ -427,15 +480,18 @@ impl Workspace {
                 .when(icon.is_some(), |d| d.flex_row().items_center().justify_start().gap_2())
                 .children(icon)
                 .child(div().whitespace_nowrap().when(cut, |d| d.overflow_hidden().text_ellipsis()).child(label))
+                .children(
+                    says(items[index])
+                        .map(|text| div().whitespace_nowrap().text_xs().text_color(rgb(theme::MUTED)).child(text)),
+                )
                 .when_some(why.map(gpui::SharedString::from), |d, why| {
                     d.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(why.clone()))))
                 })
                 .child(self.controls.mark(item_control(index)))
                 .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
         });
-        // The keys' item in view, as it changes; a wheel's scroll stays meanwhile.
-        if full > height && SELECTED.replace(menu.selected) != menu.selected {
-            self.bars.scroll_to_item("row-menu", menu.selected.unwrap_or_default());
+        if full > height {
+            self.menu_follow("row-menu", menu.selected);
         }
         let list =
             div().id("row-menu-rows").flex().flex_col().max_h(px(height - 10.)).overflow_y_scroll().children(rows);
@@ -446,6 +502,13 @@ impl Workspace {
         // What is under the list gets no hover and no click through it.
         let panel = dialog::floating(width).absolute().left(px(left)).top(px(top)).p_1().text_sm().occlude();
         Some(panel.child(self.bars.rounded("row-menu", list, fade)))
+    }
+
+    /// The keys' item of the open menu in view in its list `area`, as it changes; a wheel's scroll stays meanwhile.
+    pub(crate) fn menu_follow(&self, area: &str, selected: Option<usize>) {
+        if SELECTED.replace(selected) != selected {
+            self.bars.scroll_to_item(area, selected.unwrap_or_default());
+        }
     }
 
     /// The side rail's city's layers, over its own page above their button, `off` from its right; a press
@@ -537,11 +600,14 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::CityLayer(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
+                | ottospace_core::row_menu::Item::RunSlower
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::MoveTo(_)
+                | ottospace_core::row_menu::Item::StartOn(_)
                 | ottospace_core::row_menu::Item::DesktopApp(_)
                 | ottospace_core::row_menu::Item::Grant(_)
+                | ottospace_core::row_menu::Item::Level(_)
                 | ottospace_core::row_menu::Item::Front(_) => self.model.menu_label(*item),
                 item => item.label().into(),
             };

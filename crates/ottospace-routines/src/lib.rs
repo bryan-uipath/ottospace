@@ -1,6 +1,6 @@
 //! Reads routine files: ottobot's skill format (`docs/ai/routines.md`), a Markdown file whose
 //! frontmatter has a `trigger:`. Gives the core's `routines::Routine`, with the cron fires either
-//! side of a time the caller passes and the file's hash. Read-only; never follows a link. Also reads skills (`skills`) and saved agents (`agents`).
+//! side of a time the caller passes and the file's hash. Read-only; never follows a link. Also reads skills (`skills`), saved agents (`agents`) and factories (`factories`).
 
 use std::path::Path;
 use std::time::Duration;
@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 pub mod agents;
 pub mod applets;
+pub mod factories;
 pub mod skills;
 
 /// The largest routine file read; a larger one is broken.

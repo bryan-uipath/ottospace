@@ -7,7 +7,8 @@ use serde::Serialize;
 
 use super::{Action, Effect, Model};
 use crate::agents::{self, BRIEFER, DISPATCHER};
-use crate::list::ListRow;
+use crate::list::{ListGroup, ListRow};
+use crate::runner::RunnerId;
 use crate::tasks::TaskId;
 
 /// The most of the dispatcher's jobs its row lists.
@@ -46,10 +47,15 @@ pub struct Persona {
 
 impl Persona {
     /// Its row, then one per task shown.
-    pub fn rows(self) -> Vec<ListRow> {
+    pub fn rows(&self) -> Vec<ListRow> {
         let head = ListRow::Agent(self.key());
-        let tasks = if self.folded { Vec::new() } else { self.tasks };
-        std::iter::once(head).chain(tasks.into_iter().map(ListRow::Task)).collect()
+        let tasks = self.tasks.iter().filter(|_| !self.folded);
+        std::iter::once(head).chain(tasks.map(|id| ListRow::Task(*id))).collect()
+    }
+
+    /// The heading it is under.
+    pub fn group(&self) -> ListGroup {
+        if self.kind == Kind::Saved { ListGroup::Saved } else { ListGroup::BuiltIn }
     }
 
     /// Its own among the rows, its fold's too: a built-in's name, a saved agent's as tagged
@@ -103,12 +109,17 @@ impl Model {
         {
             dispatcher.detail = format!("{} · dictation {}", dispatcher.detail, dictation.model);
         }
-        // A mode looser than its default said: `· acceptEdits`, `· your Claude mode`.
+        // What holds its jobs, where not Claude's rules by default: `codex gpt-6.1-terra · low · sandboxed` (its floor,
+        // `thread::job`); a looser `dispatcher.permission_mode` (Claude's alone): `· acceptEdits`.
         use crate::settings::PermissionMode;
-        match self.dispatcher_mode {
-            PermissionMode::Default => {}
-            PermissionMode::AcceptEdits => dispatcher.detail.push_str(" · acceptEdits"),
-            PermissionMode::Inherit => dispatcher.detail.push_str(" · your Claude mode"),
+        match (self.dispatcher(false), self.dispatcher_mode) {
+            (Ok(one), _) if one.runner.spec().asked.is_some() => {
+                let effort = one.effort.map(|effort| format!(" · {effort}")).unwrap_or_default();
+                dispatcher.detail.push_str(&format!("{effort} · sandboxed"));
+            }
+            (_, PermissionMode::Default) => {}
+            (_, PermissionMode::AcceptEdits) => dispatcher.detail.push_str(" · acceptEdits"),
+            (_, PermissionMode::Inherit) => dispatcher.detail.push_str(" · your Claude mode"),
         }
         let briefer = one_shot(BRIEFER, Kind::Briefer, self.briefer());
         // `dispatcher.md` and `briefer.md` are theirs; a `worker.md` is a saved agent of its own.
@@ -286,10 +297,13 @@ impl Model {
         let kind = crate::Kind::File { path: path.clone() };
         let tab = self.tabs[self.active].id;
         let shown = self.panes.iter().find(|pane| pane.kind == kind && self.tab_of(pane.id) == Some(tab));
-        let id = match shown.map(|pane| pane.id) {
+        match shown.map(|pane| pane.id) {
             Some(id) => {
                 self.focus(id, effects);
-                id
+                // Its Preview on show: its source, as the frontmatter is what it runs.
+                if self.viewers.get(&id).is_some_and(crate::viewer::Viewer::drawn) {
+                    self.viewer_turn(id, crate::viewer::Shows::Code, effects);
+                }
             }
             None => {
                 let axis = crate::layout::Axis::Right;
@@ -297,18 +311,7 @@ impl Model {
                     Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
                     effects,
                 );
-                let Some(id) = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == kind)) else {
-                    return;
-                };
-                id
             }
-        };
-        // Its source, never markdown drawn: the frontmatter is what it runs, and lines take comments.
-        if let Some(view) = self.viewers.get_mut(&id)
-            && view.shows != crate::viewer::Shows::Code
-        {
-            view.shows = crate::viewer::Shows::Code;
-            effects.push(Effect::ViewFile { pane: id });
         }
     }
 
@@ -328,9 +331,9 @@ impl Model {
         Some(format!("---\nrunner: {}\n{model}---\n", one.runner.name()))
     }
 
-    /// `DispatcherJob`: a done task in the Dispatcher group, Claude's session `session` in `folder`
+    /// `DispatcherJob`: a done task in the Dispatcher group, `runner`'s session `session` in `folder`
     /// its conversation, filed for the dispatcher. A session or folder that is no id or path: none.
-    pub(super) fn dispatcher_job(&mut self, title: String, session: String, folder: String) {
+    pub(super) fn dispatcher_job(&mut self, runner: RunnerId, title: String, session: String, folder: String) {
         if !crate::agents::is_uuid(&session) || !crate::viewer::sound(&folder) {
             return;
         }
@@ -338,21 +341,22 @@ impl Model {
         let title = if title.is_empty() { "Dispatcher job".to_string() } else { title };
         let task = self.file(title, 3, crate::tasks::State::Done);
         self.tasks.set_folder(task, Some(folder));
-        // Gone on with, Claude's own default: the job's model was for a quick answer.
-        self.tasks.assign(task, crate::tasks::Assign { agent: Some("claude".into()), ..Default::default() });
-        self.tasks.link(task, crate::sessions::Link { runner: "claude".into(), id: session, state: None });
+        // Gone on with, the runner's own default: the job's model was for a quick answer.
+        let runner = runner.name().to_string();
+        self.tasks.assign(task, crate::tasks::Assign { agent: Some(runner.clone()), ..Default::default() });
+        self.tasks.link(task, crate::sessions::Link { runner, id: session, state: None });
         self.tasks.set_dispatched(task, self.now);
     }
 
     /// The agent of list mode's selected row in Agents (its `key`): its heading's, or the one whose task it is.
     pub fn selected_agent(&self) -> Option<String> {
         let at = self.list.filter(|_| self.sidebar() == Some(crate::model::Section::Agents))?;
-        let mut rows = 0;
-        self.personas().into_iter().find_map(|persona| {
-            let key = persona.key();
-            rows += persona.rows().len();
-            (at < rows).then_some(key)
-        })
+        let rows = self.list_rows();
+        // Up from it to its agent's row; a group's heading is no agent's.
+        match rows.get(..=at)?.iter().rev().find(|row| !matches!(row, ListRow::Task(_)))? {
+            ListRow::Agent(key) => Some(key.clone()),
+            _ => None,
+        }
     }
 
     /// Files `assign` on task `id`, and as its persona the saved agent its `@agent` names, else the
@@ -468,6 +472,11 @@ mod tests {
         // A looser permission mode is said.
         m.dispatcher_mode = crate::settings::PermissionMode::Inherit;
         assert_eq!(detail(&m).as_deref(), Some("claude opus · your Claude mode"));
+        // On Codex its jobs are held by a sandbox: Claude's mode is not its.
+        let file = vec![Saved::new("dispatcher".into(), Some("codex"), None, "")];
+        m.update(Action::SetSavedAgents { saved: file, dir: None }.sent_by(Origin::System));
+        assert_eq!(detail(&m).as_deref(), Some("codex gpt-6.1-terra · low · sandboxed"));
+        assert!(m.personas().iter().all(|p| p.kind != Kind::Dispatcher || !p.broken));
     }
 
     /// `default_agent` may name a saved agent: a task with no `@agent` starts it, with its
@@ -545,7 +554,7 @@ mod tests {
         let (target, told) = file(&mut m, None, "a reviewer that reads PRs in depth");
         assert_eq!(target.as_deref(), Some(""));
         assert!(
-            told.contains("a new ottospace saved agent") && told.contains("/a/<name>.md") && told.contains("bob"),
+            told.contains("a new Taloplex saved agent") && told.contains("/a/<name>.md") && told.contains("bob"),
             "{told}"
         );
         // ✎ on Bob: his own file, changed only as asked.
@@ -598,7 +607,8 @@ mod tests {
         assert_eq!(m.sidebar(), Some(Section::Agents));
         let rows = m.list_rows();
         let agent = |name: &str| ListRow::Agent(name.into());
-        assert_eq!(rows, [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer")]);
+        let built_in = ListRow::Group(ListGroup::BuiltIn);
+        assert_eq!(rows, [built_in, agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer")]);
 
         // A task's dismiss from the section is taken back there.
         m.update(Action::TaskDismiss { id: 1 });
@@ -640,15 +650,20 @@ mod tests {
         add(&mut m, "two", None);
         m.update(Action::ToggleSection { section: Section::Agents });
         m.update(Action::ListMove { delta: 2 }); // the worker's second task
-        assert_eq!((m.list, m.selected_agent().as_deref()), (Some(2), Some("worker")));
+        assert_eq!((m.list, m.selected_agent().as_deref()), (Some(3), Some("worker")));
         m.update(Action::AgentFold { name: "worker".into(), fold: Some(true) });
         let agent = |name: &str| ListRow::Agent(name.into());
-        assert_eq!(m.list_rows(), [agent("worker"), agent("dispatcher"), agent("briefer")]);
-        assert_eq!((m.list, m.personas()[0].tasks.len(), m.agents_folded.clone()), (Some(0), 2, vec!["worker".into()]));
+        let built_in = ListRow::Group(ListGroup::BuiltIn);
+        assert_eq!(m.list_rows(), [built_in.clone(), agent("worker"), agent("dispatcher"), agent("briefer")]);
+        assert_eq!((m.list, m.personas()[0].tasks.len(), m.agents_folded.clone()), (Some(1), 2, vec!["worker".into()]));
         // ↵ on its heading unfolds; the selection stays there.
         m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
-        assert_eq!((m.list_rows().len(), m.list), (5, Some(0)));
+        assert_eq!((m.list_rows().len(), m.list), (6, Some(1)));
         assert!(m.agents_folded.is_empty());
+        // The group's heading folds them all, and is no agent's.
+        m.update(Action::GroupFold { group: ListGroup::BuiltIn });
+        assert_eq!((m.list_rows(), m.list, m.selected_agent()), (vec![built_in], Some(0), None));
+        m.update(Action::GroupFold { group: ListGroup::BuiltIn });
         // No such agent: nothing.
         m.update(Action::AgentFold { name: "nobody".into(), fold: Some(true) });
         assert!(m.agents_folded.is_empty());
@@ -666,7 +681,15 @@ mod tests {
         let agent = |key: &str| ListRow::Agent(key.into());
         assert_eq!(
             m.list_rows(),
-            [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer"), agent("@worker")]
+            [
+                ListRow::Group(ListGroup::BuiltIn),
+                agent("worker"),
+                ListRow::Task(1),
+                agent("dispatcher"),
+                agent("briefer"),
+                ListRow::Group(ListGroup::Saved),
+                agent("@worker"),
+            ]
         );
         assert_eq!(m.agents_folded, ["@worker"]);
     }
@@ -778,6 +801,7 @@ mod tests {
     fn a_dispatcher_job_is_a_done_task_of_its_own_group_and_the_dispatchers_row() {
         let mut m = Model::default();
         let job = |title: &str| Action::DispatcherJob {
+            runner: RunnerId::Claude,
             title: title.into(),
             session: "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab".into(),
             folder: "/h/dispatcher/job".into(),
@@ -803,13 +827,35 @@ mod tests {
         assert_eq!(m.personas()[1].tasks, [] as [TaskId; 0]);
         // No session id, or no path: nothing filed.
         m.update(
-            Action::DispatcherJob { title: "x".into(), session: "../x".into(), folder: "/h/d".into() }
-                .sent_by(Origin::System),
+            Action::DispatcherJob {
+                runner: RunnerId::Claude,
+                title: "x".into(),
+                session: "../x".into(),
+                folder: "/h/d".into(),
+            }
+            .sent_by(Origin::System),
         );
         m.update(
-            Action::DispatcherJob { title: "x".into(), session: "abc".into(), folder: "/h/d".into() }
-                .sent_by(Origin::System),
+            Action::DispatcherJob {
+                runner: RunnerId::Claude,
+                title: "x".into(),
+                session: "abc".into(),
+                folder: "/h/d".into(),
+            }
+            .sent_by(Origin::System),
         );
         assert_eq!(m.tasks.list.len(), 1);
+        // Codex's goes on as Codex's.
+        let session = "0f1e2d3c-aaaa-bbbb-cccc-1234567890ac".to_string();
+        let codex = Action::DispatcherJob {
+            runner: RunnerId::Codex,
+            title: "x".into(),
+            session: session.clone(),
+            folder: "/h/d".into(),
+        };
+        m.update(codex.sent_by(Origin::System));
+        let task = &m.tasks.list[1];
+        assert_eq!(task.agent.as_deref(), Some("codex"));
+        assert_eq!(task.session.as_ref().map(|s| (s.runner.as_str(), s.id.clone())), Some(("codex", session)));
     }
 }

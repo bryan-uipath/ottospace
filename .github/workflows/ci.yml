@@ -1,13 +1,12 @@
 name: CI
 
 # Pull requests and the merge queue: Linux only (`check`), no macOS runner. Pushes to main: also
-# the one macOS job (macos.yml: every suite), and an issue "main is red" while it fails. A pull
+# macOS (macos.yml: every suite, `cargo e2e` by main's set; nightly.yml runs it whole), and an issue "main is red" while it fails. A pull
 # request gets a macOS run only by label (e2e.yml).
 on:
+  # No path filter on these two: `check` is required on main, and a skipped workflow blocks the merge for good.
   pull_request:
-    # Text nobody compiles: no runner for it. (`crates/**/*.md` is compiled in: not listed.)
-    paths-ignore: ['docs/**', 'site/**', 'site-src/**', '.ottospace/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
-  # The merge queue's commit. No path filter: the queue tests every pull request.
+  # The merge queue's commit.
   merge_group:
   push:
     branches: [main]
@@ -50,25 +49,25 @@ jobs:
           save-if: ${{ github.event_name != 'merge_group' }}
       # rustfmt needs no build: the shell is checked here too. ottospace-mac is not rustfmt-clean yet.
       - name: Format
-        run: cargo fmt -p ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-moves -p ottospace-worker-core -p ottospace-worker -p ottospace-worker-window --check
+        run: cargo fmt -p ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-moves -p ottospace-lsp -p ottospace-worker-core -p ottospace-worker -p ottospace-worker-window --check
       # Fails on errors and unused code (`-D unused`); other clippy warnings do not fail. A library's
       # `pub` in a private module fails: as `pub(crate)` the dead-code check sees it.
       - name: Clippy
         run: >-
-          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-moves -p ottospace-worker-core -p ottospace-worker --all-targets --locked
+          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-moves -p ottospace-lsp -p ottospace-worker-core -p ottospace-worker --all-targets --locked
           -- -D unused -D unreachable_pub
       # The same crates as macOS compiles them (its `cfg`s, its libc), without linking: no Apple SDK.
       - name: Clippy for macOS
         run: >-
-          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-moves -p ottospace-worker-core -p ottospace-worker --all-targets --locked
+          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-moves -p ottospace-lsp -p ottospace-worker-core -p ottospace-worker --all-targets --locked
           --target aarch64-apple-darwin -- -D unused -D unreachable_pub
       # The crates a Windows worker needs, without linking: no MSVC. windows.yml runs their tests.
       # The worker too; not its window, whose GPUI build needs Windows' own tools.
       - name: Clippy for Windows
         run: >-
-          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-moves -p ottospace-worker-core -p ottospace-worker --all-targets --locked
+          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-moves -p ottospace-lsp -p ottospace-worker-core -p ottospace-worker --all-targets --locked
           --target x86_64-pc-windows-msvc -- -D unused -D unreachable_pub
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-machete@0.9.2
       # A dependency no source names fails: reads source only, every crate. False positives:
@@ -77,18 +76,20 @@ jobs:
         run: cargo machete --with-metadata
       # The pure crates, and the worker (its loopback tests too). The shell's and ottospace-mac's tests run in macos.yml.
       - name: Unit tests
-        run: cargo test -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-moves -p ottospace-worker-core -p ottospace-worker --locked
+        run: cargo test -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-moves -p ottospace-lsp -p ottospace-worker-core -p ottospace-worker --locked
       # Static, for a Linux with no usual loader or glibc (NixOS): that it links.
       - name: Static worker
         run: cargo build -p ottospace-worker --bin ottospace-worker --locked --target x86_64-unknown-linux-musl
 
-  # Main only: every suite on macOS. Not after `check`: main's macOS result is wanted even when
+  # Main only: every suite on macOS, `cargo e2e` by main's set. Not after `check`: main's macOS result is wanted even when
   # its formatting fails, and the queue for a Mac is the long wait.
   macos:
     if: ${{ github.event_name == 'push' }}
     uses: ./.github/workflows/macos.yml
     permissions:
       contents: read
+    with:
+      e2e: main
 
   # One issue, "main is red": opened or updated while main's `check` or macOS job fails, with the
   # failed tests and the commits since the last green run; closed when both pass again.
@@ -122,6 +123,10 @@ jobs:
           if [ "$newest" != "$GITHUB_RUN_ID" ]; then echo "a newer run ($newest) speaks for main"; exit 0; fi
           # macOS failed with no suite named: a timeout, or a step outside the suites.
           [ "$RESULT" = success ] || [ -n "$FAILED" ] || FAILED="macOS: $RESULT, no suite named: see the run"
+          # Which runners failed: one that died before its suites names none, and the other's list would hide it.
+          macs="$(gh run view "$GITHUB_RUN_ID" --json jobs \
+            --jq '[.jobs[] | select((.name | startswith("macos")) and .conclusion != "success").name] | join(", ")')" || true
+          [ -z "$macs" ] || FAILED="$(printf 'failed on: %s\n%s' "$macs" "$FAILED")"
           [ "$CHECK" = success ] || FAILED="$(printf 'check (Linux): %s\n%s' "$CHECK" "$FAILED")"
           # Only an issue this job wrote: anyone can open one with the title, or thirty (the
           # search asks for the author too, so theirs cannot fill the page). gh names the

@@ -36,7 +36,7 @@
   <!-- Finder draws its labels black over a background image: a light plate under each. -->
   <rect x="120" y="225" width="100" height="22" rx="11" fill="#e4e4e7" fill-opacity=".92"/>
   <rect x="420" y="225" width="100" height="22" rx="11" fill="#e4e4e7" fill-opacity=".92"/>
-  <text x="320" y="58" font-size="20" font-weight="600" text-anchor="middle">Drag ottospace to Applications</text>
+  <text x="320" y="58" font-size="20" font-weight="600" text-anchor="middle">Drag the app to Applications</text>
   <g stroke="#00b8db" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none">
     <path d="M262 170H378"/>
     <path d="M362 154L380 170L362 186"/>
@@ -44,6 +44,6 @@
   <rect x="40" y="318" width="560" height="94" rx="12" fill="#18181b" fill-opacity=".88" stroke="#3f3f46"/>
   <rect x="40" y="318" width="5" height="94" fill="#00b8db" clip-path="url(#note)"/>
   <text x="64" y="346" font-size="14" font-weight="600">Not notarized</text>
-  <g font-size="13"><text x="64" y="372" fill="#53eafd">1</text><text class="muted" x="80" y="372">Open ottospace: macOS shows a dialog.</text>
+  <g font-size="13"><text x="64" y="372" fill="#53eafd">1</text><text class="muted" x="80" y="372">Open it: macOS shows a dialog.</text>
   <text x="64" y="394" fill="#53eafd">2</text><text class="muted" x="80" y="394">System Settings › Privacy &amp; Security › Open Anyway.</text></g>
 </svg>

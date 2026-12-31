@@ -44,6 +44,15 @@ pub fn destructive(id: &str) -> bool {
             .any(|of| id.starts_with(of))
 }
 
+/// A button of a card that asks the user for a permission: an app's (`applets::grants`), a site's (`local_access`).
+/// It has no label: its click alone answers, so no letters do, whoever typed them.
+pub fn permission(id: &str) -> bool {
+    ["applet-", "local-"]
+        .iter()
+        .filter_map(|card| id.strip_prefix(card))
+        .any(|button| ["allow:", "block:", "later:"].iter().any(|of| button.starts_with(of)))
+}
+
 /// Why a client's sneak mode does not start over the new-task box: the user's letters are typing
 /// its line, and the next one would press a label (Start) instead.
 pub const BOX_USERS: &str = "only the user starts sneak mode over the new-task box: their keys type its line";
@@ -59,6 +68,8 @@ pub fn in_compose(id: &str) -> bool {
         "compose-comment",
         "compose-sheet",
         "compose-start",
+        "compose-there",
+        "compose-now",
         "compose-switch",
         "compose-folder-clear",
         "page-reload:box",
@@ -75,7 +86,7 @@ fn own_id(target: &Target) -> Option<&str> {
     }
 }
 
-/// Labels in reading order, none a prefix of another. As many one-letter labels as can be, home
+/// Labels in reading order (the side rail's display last), none a prefix of another. As many one-letter labels as can be, home
 /// row first, and never on a destructive control; the letters left over start the two-letter ones.
 /// e.g. a tab, its × and a pane: `a`, `da`, `s`. `spare`: labels left unused, as for that many
 /// more controls, so an app's elements can be labelled later without changing these.
@@ -91,6 +102,8 @@ fn assign(targets: Vec<Target>, spare: usize) -> Vec<Labelled> {
 
 fn lettered(mut targets: Vec<Target>, spare: usize) -> Vec<Labelled> {
     ax::reading_order(&mut targets);
+    // The window's first: a second display takes none of their short labels.
+    targets.sort_by_key(|target| target.beside);
     let letters: Vec<char> = ax::ALPHABET.chars().collect();
     let safe = |target: &Target| !own_id(target).is_some_and(destructive);
     let plain = targets.iter().filter(|t| safe(t)).count() + spare;
@@ -151,7 +164,7 @@ impl Sneak {
     /// As `new`; with `room`, a label is left free so an app pane's elements get labels later
     /// and these keep theirs.
     pub fn leaving_room(targets: Vec<Target>, room: bool) -> Option<Self> {
-        let own = targets.into_iter().filter(|t| own_id(t).is_some()).collect();
+        let own = targets.into_iter().filter(|t| own_id(t).is_some_and(|id| !permission(id))).collect();
         let mut targets = assign(own, room.into());
         sneak_place::place(&mut targets);
         // Keys alone: nothing to type.
@@ -223,7 +236,13 @@ mod tests {
     use crate::ax::{Frame, Shortcut};
 
     fn own(id: &str, x: f64, y: f64) -> Target {
-        Target { frame: Frame { x, y, w: 20., h: 20. }, source: Source::Own { id: id.into() }, clip: None, key: None }
+        Target {
+            beside: false,
+            frame: Frame { x, y, w: 20., h: 20. },
+            source: Source::Own { id: id.into() },
+            clip: None,
+            key: None,
+        }
     }
 
     /// `n` controls in a row, left to right: `c0`, `c1`, ...
@@ -250,9 +269,32 @@ mod tests {
         assert!(Sneak::new(Vec::new()).is_none(), "nothing to label");
     }
 
+    /// The side rail's display: after the window's, however high its controls are, and placed by itself.
+    #[test]
+    fn a_second_displays_controls_are_labelled_after_the_windows() {
+        let there = |id: &str, x, y| Target { beside: true, ..own(id, x, y) };
+        let mut targets = vec![there("side-rail:file-1", 0., 0.), own("pane:1", 40., 90.), own("tab:1", 0., 0.)];
+        let sneak = Sneak::new(targets.clone()).unwrap();
+        let labels = ["tab:1", "pane:1", "side-rail:file-1"].map(|id| label_of(&sneak, id));
+        assert_eq!(labels, ["a", "s", "d"]);
+        // At the same place on their displays: the same pill, neither out of the other's way.
+        let pill = |id: &str| {
+            let own = Source::Own { id: id.into() };
+            sneak.targets.iter().find(|t| t.target.source == own).unwrap().pill
+        };
+        assert_eq!(pill("tab:1"), pill("side-rail:file-1"));
+        // More than the letters: the window's keep the short ones.
+        targets.extend((0..30).map(|i| there(&format!("side-rail:done-{i}"), 200., i as f64 * 30.)));
+        let sneak = Sneak::new(targets).unwrap();
+        assert_eq!([label_of(&sneak, "tab:1").len(), label_of(&sneak, "pane:1").len()], [1, 1]);
+        assert_prefix_free(&sneak);
+        assert!(sneak.targets.iter().all(|t| t.pill.is_some()));
+    }
+
     #[test]
     fn a_hosted_apps_nodes_get_no_label() {
         let node = Target {
+            beside: false,
             frame: Frame { x: 0., y: 0., w: 9., h: 9. },
             source: Source::App { pane: 1, path: vec![0], role: "AXButton".into(), at: Frame::default() },
             clip: None,
@@ -345,12 +387,30 @@ mod tests {
             "compose-image:0",
             "compose-folder-clear",
             "compose-switch",
+            "compose-there",
+            "compose-now",
         ];
         assert!(box_ids.iter().all(|id| in_compose(id)));
         // `p1` is an example, not a control; a chat's image is no box's.
         assert!(!in_compose("compose:tag:p1") && !in_compose("talk-image:0") && !in_compose("compose-edge"));
         let xs = ["snapshot:0", "compose-image:0", "pill:meeting", "compose-folder-clear"];
         assert!(xs.iter().all(|id| destructive(id)) && !destructive("compose:tag:#"));
+    }
+
+    #[test]
+    fn a_permission_cards_buttons_get_no_label() {
+        let card = |of: &str| ["allow", "block", "later"].map(|button| format!("{of}-{button}:3"));
+        let ids: Vec<String> = [card("applet"), card("local")].concat();
+        let drawn = |ids: &[String]| ids.iter().enumerate().map(|(n, id)| own(id, n as f64 * 30., 0.)).collect();
+        let all = [ids.clone(), vec!["applet-menu:3".into(), "close:3".into()]].concat();
+        let mut sneak = Sneak::new(drawn(&all)).unwrap();
+        let labelled = |sneak: &Sneak| -> Vec<String> {
+            sneak.targets.iter().filter_map(|t| own_id(&t.target).map(String::from)).collect()
+        };
+        assert_eq!(labelled(&sneak), ["applet-menu:3", "close:3"]);
+        sneak.redraw(&drawn(&all));
+        assert_eq!(labelled(&sneak), ["applet-menu:3", "close:3"], "nor in a later frame");
+        assert!(Sneak::new(drawn(&ids)).is_none(), "nothing to type");
     }
 
     #[test]

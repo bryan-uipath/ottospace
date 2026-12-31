@@ -1,0 +1,36 @@
+# Turn config.ts On or Off (`config_ts` flag): a command that comes with Taloplex, its palette row, its question, its commands' rows with a key taken, one that failed, a save reloaded, and one that failed.
+{"env":{"OTTOSPACE_BUN":"{ROOT}/bun","OTTOSPACE_FEATURES":"config_ts"}}
+{"cmd":"split","kind":"empty"}
+{"sleep_ms":1200}
+{"cmd":"key","keys":"cmd-shift-p d o c k","as":"user"}
+{"settle":300}
+{"shot":"built-in"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"cmd-shift-p c o n f i g . t s","as":"user"}
+{"settle":300}
+{"shot":"palette"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"state.confirm.config_ts","is":true}
+{"settle":300}
+{"shot":"ask"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"until":"config_ts.commands","is":2}
+{"cmd":"key","keys":"cmd-shift-p","as":"user"}
+{"settle":300}
+{"shot":"commands"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"toast.cards","len":3}
+{"settle":300}
+{"shot":"failed"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"write":"home/config.ts","text":"// Standup\n"}
+{"until":"config_ts.commands","is":3}
+{"until":"toast.cards.0.kind","is":"config_ts_reloaded"}
+{"settle":300}
+{"shot":"reloaded"}
+{"write":"home/config.ts","text":"// Standup, broken\n"}
+{"until":"toast.cards.0.kind","is":"config_ts"}
+{"settle":300}
+{"shot":"not-reloaded"}

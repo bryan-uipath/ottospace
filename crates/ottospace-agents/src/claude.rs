@@ -14,6 +14,7 @@ use ottospace_sessions::claude::{describe, message_id};
 use ottospace_sessions::station;
 use serde_json::{Value, json};
 
+use crate::attach;
 use crate::payload::Payload;
 use crate::{
     Answer, Argv, Event, Input, MAX_DETAIL, MAX_TEXT, Output, Race, Refused, Start, Ticket, TicketKind, Untrusted,
@@ -164,6 +165,10 @@ pub struct Claude {
     tally: Tally,
     /// The main agent's calls that set or end a wake, not answered yet: at most `MOST_WAKES`.
     wakes: Vec<(String, WakeCall)>,
+    /// A thought's `thinking_tokens` was said, and nothing whole has come since.
+    thinking: bool,
+    /// It has `attach`'s tool.
+    attaches: bool,
 }
 
 /// A call whose result says when the agent wakes. Seen in 2.1.356: `ScheduleWakeup`'s
@@ -283,6 +288,11 @@ impl Claude {
         Self::default()
     }
 
+    /// One started with `attach::allow`.
+    pub(crate) fn attaching() -> Self {
+        Self { attaches: true, ..Self::default() }
+    }
+
     fn record(&mut self, record: &Value, out: &mut Output) {
         let kind = record["type"].as_str();
         let main = record["parent_tool_use_id"].is_null();
@@ -316,8 +326,15 @@ impl Claude {
         if let Some(output) = self.tally.read(record) {
             emit.push(Event::Usage { context: None, window: None, cost_micro_usd: None, output: Some(output) });
         }
+        // A sub-agent's messages do not end the main agent's thought.
+        if main && matches!(kind, Some("assistant" | "user" | "result")) {
+            self.thinking = false;
+        }
         match kind {
             Some("system") => match record["subtype"].as_str() {
+                // The same check, over; the same thought, longer: said at its start.
+                Some("permission_check_status") if record["status"] == "done" => {}
+                Some("thinking_tokens") if std::mem::replace(&mut self.thinking, true) => {}
                 Some("init") => emit.push(Event::Started {
                     session: session_of(&record["session_id"]),
                     model: model_of(&record["model"]),
@@ -571,6 +588,13 @@ impl Claude {
     fn control(&mut self, record: &Value, out: &mut Output) {
         let Some(id) = request_id(record) else { return };
         let request = &record["request"];
+        if self.attaches && request["subtype"] == "mcp_message" && request["server_name"] == attach::SERVER {
+            match attach::heard(&record["request_id"], &request["message"]) {
+                attach::Heard::Reply(line) => out.replies.push(line),
+                attach::Heard::Attach(call, file) => out.events.push(Event::Attach { call, file }),
+            }
+            return;
+        }
         if request["subtype"] != "can_use_tool" {
             let error = json!({"type": "control_response",
                 "response": {"subtype": "error", "request_id": id, "error": "not supported by this client"}});
@@ -597,7 +621,7 @@ impl Claude {
             *questions = shown;
         }
         if let Event::AutoDenied { reason, .. } = &event {
-            let deny = json!({"behavior": "deny", "message": format!("ottospace denied this tool call: {reason}.")});
+            let deny = json!({"behavior": "deny", "message": format!("Taloplex denied this tool call: {reason}.")});
             let reply = json!({"type": "control_response",
                     "response": {"subtype": "success", "request_id": id, "response": deny}});
             out.replies.push(reply.to_string());
@@ -934,6 +958,7 @@ impl Wire for Claude {
                 let request = json!({"subtype": "set_permission_mode", "mode": mode.id()});
                 json!({"type": "control_request", "request_id": id, "request": request})
             }
+            Input::Attached { call, said } => return Ok(vec![attach::told(&call, &said)]),
             Input::SideQuestion { .. } if !RunnerId::Claude.spec().structured.side_question => {
                 return Err(Refused("no side questions"));
             }

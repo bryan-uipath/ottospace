@@ -1,0 +1,29 @@
+# The dispatcher's look-ups as lines (the web bundle), in our light theme: on Ask's card, held for Send (`card`),
+# the tasks it listed opened (`tasks`), a brief it read (`brief`); then in
+# the block at the conversation's end (`block`), left on the card for 30 s. Its fixtures are dispatch-block's; `kept.sh` asks as the CLI does.
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_SAY": "{ROOT}/router.sh", "OTTOSPACE_SAY_WARM": "{ROOT}/kept.sh"}}
+{"write": "home/settings.json", "first": true, "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"theme\": \"ottospace light\"}"}
+{"write": "home/tasks/1.json", "first": true, "text": "{\"id\": 1, \"title\": \"Bump the made-up auth crate\", \"state\": \"captured\", \"priority\": 3, \"repo\": \"{ROOT}/repos/app\", \"body\": \"Move the made-up auth crate to 3.1.\\nKeep the return path in the session.\", \"handoff\": {\"at\": 1797695292918, \"runner\": \"claude\", \"replaced\": 0, \"summary\": \"The crate builds at 3.1; its tests are not run.\", \"decisions\": [], \"open\": [\"A test for a user with no session\"], \"verify\": [\"cargo test -p app login\"], \"files\": [\"src/login.rs\"]}}"}
+{"write": "home/tasks/2.json", "first": true, "text": "{\"id\": 2, \"title\": \"Fix the made-up login redirect\", \"state\": \"captured\", \"priority\": 3, \"repo\": \"{ROOT}/repos/app\"}"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "ask_bar", "text": "tell the one about the crate to finish"}
+{"until": "ask_rects.slip.step", "is": "held"}
+{"settle": 600}
+{"shot": "card"}
+{"click": {"rect": "ask_rects.slip.line:1"}}
+{"settle": 500}
+{"shot": "tasks"}
+{"click": {"rect": "ask_rects.slip.line:2"}}
+{"settle": 500}
+{"shot": "brief"}
+{"click":{"rect":"ask_rects.slip.close"}}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":700}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.rows.says","is":2}
+{"until":"drawer.page.ready","is":true}
+{"cmd":"ask_bar","text":"tell the one about the crate to finish"}
+{"until":"drawer.page.dispatched.0.held","is":true,"timeout_ms":45000}
+{"settle":1200}
+{"shot":"block"}

@@ -3,6 +3,21 @@
 use crate::marks::MarkId;
 use crate::tasks::{Heading, TaskId};
 
+/// A group of a section's rows, under a heading that folds it (`Action::GroupFold`). A repository is by
+/// path; none: Global.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListGroup {
+    Apps(Option<String>),
+    Factories(Option<String>),
+    /// The agents Taloplex has, or the user's own.
+    BuiltIn,
+    Saved,
+    /// The changed files of an area (Changes).
+    Changes(crate::changes::Area),
+    /// A heading of a section `config.ts` gave, by the section's number and its key.
+    Own(u16, String),
+}
+
 /// What a row of the secondary bar stands for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListRow {
@@ -34,6 +49,10 @@ pub enum ListRow {
     ProjectLink(String, usize),
     /// A heading of the Projects section: ↵ folds it.
     ProjectGroup(crate::projects::Group),
+    /// An item of the to-do list, by its line in the note: ↵ ticks it.
+    Todo(usize),
+    /// A heading of the to-do note over its items: ↵ folds it.
+    TodoHead(String),
     /// A routine of the Routines section, by its name.
     Routine(String),
     /// A file of the Routines section that did not read, by its path in the folder.
@@ -42,18 +61,22 @@ pub enum ListRow {
     RoutineGroup(Option<String>),
     /// A routine's run under its row in the Routines section, by its task: ↵ opens it.
     RoutineRun(crate::tasks::TaskId),
-    /// A skill of the Skills section, by its folder as listed (`Skill::at`).
-    Skill(String),
-    /// A scope's heading in the Skills section: ↵ folds it.
-    SkillGroup(crate::skills::Scope),
     /// An app of the Apps section, by its id: ↵ opens it.
     Applet(String),
+    /// A factory of the Factories section, by its file: ↵ opens it.
+    Factory(String),
     /// An agent of the Agents section, by its name; its tasks are `Task` rows after it.
     Agent(String),
     /// A changed file of the Changes section, by where it is and its path.
     Change(crate::changes::Area, String),
     /// A session of the History section, by runner and id.
     Past(String, String),
+    /// A row of a section `config.ts` gave, by its key: ↵ opens its file.
+    Own(String),
+    /// A group's heading in Agents, Apps or Factories: ↵ folds it.
+    Group(ListGroup),
+    /// A row of a section with nothing in it, by its place: ↵ adds, as a click does (the shell's `empty_act`).
+    Empty(usize),
 }
 
 /// What a key does in list mode.

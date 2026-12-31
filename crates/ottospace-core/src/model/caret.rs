@@ -73,7 +73,7 @@ impl Model {
     /// rendered markdown). A comment is typed in its inset; a thread in focus says its own keys.
     pub fn comment_foot_shows(&self, id: PaneId) -> bool {
         let typing = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. }) if *pane == id);
-        let review = self.posting.is_some() || self.review_drafts().is_some();
+        let review = !self.posting.is_empty() || !self.review_drafts().is_empty();
         let tray = review || !self.space_comments().is_empty() || self.space_discarded().is_some();
         // A message takes no comment.
         !typing
@@ -246,7 +246,7 @@ impl Model {
     }
 
     /// After every step: a caret only for a view that takes one; a file's
-    /// text only while a caret is in it. Each pane on a
+    /// text only while a caret is in it, or its Preview shows. Each pane on a
     /// file shows its dirty dot and its conflict.
     pub(super) fn settle_carets(&mut self) {
         let buffers = &self.buffers;
@@ -257,15 +257,17 @@ impl Model {
             if takes_caret(view) && fits {
                 view.caret.get_or_insert_default();
             } else {
-                // Nor is it on the text another pane still types in (seed 79656).
-                (view.caret, view.file) = (None, None);
+                // A Preview keeps its text and undo for Edit; no other view is on the text another pane
+                // still types in (seed 79656).
+                if !view.drawn() {
+                    view.file = None;
+                }
+                view.caret = None;
                 view.cursors.others.clear();
             }
         }
         let viewers = &self.viewers;
-        self.buffers.retain(|file, doc| {
-            doc.owed() || viewers.values().any(|view| view.file.as_ref() == Some(file) && view.caret.is_some())
-        });
+        self.buffers.retain(|file, doc| doc.owed() || viewers.values().any(|view| view.file.as_ref() == Some(file)));
         for view in self.viewers.values_mut() {
             let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
             if doc.is_none() {

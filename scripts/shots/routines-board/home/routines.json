@@ -1,0 +1,27 @@
+{
+  "arms": [],
+  "board": [
+    {
+      "routine": "telemetry-watch",
+      "from": 7,
+      "name": "Close the login PR",
+      "why": "Its next run would open the PR again.",
+      "id": 1,
+      "text": "PR 41 (retry on 401) merged: its error should stop today.",
+      "at": 1798477200000,
+      "stage": "handled",
+      "run": 9,
+      "did": "Checked: 0 of that error since the merge; dropped from the watch list."
+    },
+    {
+      "routine": "telemetry-watch",
+      "from": 7,
+      "name": "Close the login PR",
+      "why": "Its next run would open the PR again.",
+      "id": 2,
+      "text": "The export job is slow by design this week: a backfill runs until Friday.",
+      "at": 1798563600000,
+      "stage": "queued"
+    }
+  ]
+}

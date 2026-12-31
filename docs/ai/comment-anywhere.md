@@ -31,6 +31,10 @@ captured … never the screen, never a window it does not host". Capture itself 
    GPUI exposes no accessibility tree, so its tree is what it drew (`comment::own_tree`, nested by
    `block::nest`): each pane (not an app's window), an app's page (`~/.ottospace/apps`) by its elements under the pointer (`__ottoAt`), a viewed file's rows or markdown blocks on show and a
    terminal's rows, with their text, and its controls by id.
+   The second display's windows too (Bryan, 2026-12-28): its rail while out, its grid, an app's menu and its
+   code view where no app is over it (`side_rail_numbers`; the rest of the rail's windows let clicks
+   through, and are looked through). Their tree is their controls and the diff's rows (`beside_tree`);
+   anywhere else on the code view (its city has no parts) is all of it: drag a box for less.
 4. **Click** takes it: the window's picture (ScreenCaptureKit, by window id), the block boxed on it,
    and the text under it (`capture::nodes_under`). **Drag** takes the box drawn instead,
    for an app whose tree has no good block (Bryan, 2026-12-23: "a click-and-drag gesture if there

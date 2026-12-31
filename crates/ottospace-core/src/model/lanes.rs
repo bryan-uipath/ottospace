@@ -329,7 +329,7 @@ impl Model {
             Phase::Apart if call.members.len() == 1 => Some(format!("{mediator} takes it from there.{builds}")),
             Phase::Apart => Some(format!("None sees another's answer. {mediator} reads them once {both} in.{builds}")),
             Phase::Closing => Some(format!("{mediator} starts now.")),
-            Phase::Paused => Some(format!("Paused as ottospace quit. Start: {mediator} goes on with what is here.")),
+            Phase::Paused => Some(format!("Paused as Taloplex quit. Start: {mediator} goes on with what is here.")),
             Phase::Over if !call.answered => Some(format!("Stopped before {mediator} answered.")),
             _ => None,
         }
@@ -525,9 +525,11 @@ mod tests {
             place: None,
             elsewhere: false,
             win: None,
+            away: None,
             now: 2_000,
             calm: false,
             still: true,
+            activity: true,
         }
     }
 
@@ -954,7 +956,7 @@ mod tests {
         let half = vec![Event::TurnStarted, Event::Text { text: crate::transcript::Text::new("Looking.") }];
         system(&mut m, Action::AgentEvents { task: HOST, events: half, at: 1_500 });
         gone(&mut m, HOST);
-        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "ottospace quit", 1_000);
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "Taloplex quit", 1_000);
         m.agents.push(HOST);
         m.chat_mut(&HOST).unwrap().transcript.started(true);
         system(&mut m, Action::Tick { now: 61_000 });
@@ -973,7 +975,7 @@ mod tests {
         }
         system(&mut m, Action::Tick { now: 60_000 });
         up(&mut m, HOST);
-        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "ottospace quit", 1_000);
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "Taloplex quit", 1_000);
         system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_500 });
         assert_eq!(m.call_phase(1), Some(Phase::Answer));
         says(&mut m, HOST, "Fixed.");

@@ -10,15 +10,15 @@ use crate::layout::{Dir, Node};
 use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
-/// last, in its foot. Calendar only while a feed is set: `Model::sections`.
+/// last, in its foot. Calendar only while a feed is set, and Skills, `config.ts`'s, before it: `Model::sections`.
 pub const SECTIONS: [Section; 12] = [
     Section::Repos,
     Section::Projects,
     Section::Tasks,
     Section::Agents,
     Section::Routines,
+    Section::Factories,
     Section::Apps,
-    Section::Skills,
     Section::Calendar,
     Section::Marks,
     Section::Changes,
@@ -302,6 +302,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::Feature;
     use crate::model::{Axis, Kind, Mode, Origin};
 
     fn user(m: &mut Model, dir: Dir) -> Target {
@@ -407,21 +408,40 @@ mod tests {
         assert_eq!(user(&mut m, Dir::Left), Target::Pane(2));
     }
 
+    /// The one of Taloplex's own `config.builtins.ts`.
+    const SKILLS: Section = Section::Own(0);
+
+    fn built_in(m: &mut Model, sections: &str) {
+        use crate::model::config_ts::{Registered, Step};
+        let said = Ok(Registered { commands: vec![], sections: serde_json::from_str(sections).expect("sections") });
+        m.update(Action::ConfigTs(Step::BuiltIn { said }).sent_by(Origin::System));
+    }
+
     /// The left rail with room for `cells`, Skills, Calendar and Marks its tools, and a pane.
     fn rail_of(cells: usize) -> Model {
         let mut m = Model::default();
-        m.skills.on = true;
+        built_in(&mut m, r#"[{"title": "Skills", "icon": "book"}]"#);
         m.calendar.on = true;
-        // Without Machines: four tools.
-        m.features = m.features.with(crate::features::Feature::Workers, false);
+        // Without Machines, and with no code view in place of Changes: four tools.
+        m.features = m.features.with(Feature::Workers, false).with(Feature::SideRail, false);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::RailRoom { cells });
         m
     }
 
     #[test]
+    fn changes_is_on_the_rail_only_without_the_code_view() {
+        let mut m = rail_of(0);
+        assert!(m.sections().contains(&Section::Changes));
+        m.features = m.features.with(Feature::SideRail, true);
+        assert!(!m.sections().contains(&Section::Changes));
+        m.update(Action::ToggleSection { section: Section::Changes });
+        assert_ne!(m.sidebar(), Some(Section::Changes), "nor opened by a request");
+    }
+
+    #[test]
     fn a_short_rail_folds_its_tools_when_its_sections_would_keep_fewer_than_two_cells() {
-        let tools = [Section::Skills, Section::Calendar, Section::Marks, Section::Changes];
+        let tools = [SKILLS, Section::Calendar, Section::Marks, Section::Changes];
         assert!(tools.iter().all(|s| rail_of(0).sections().contains(s)), "{:?}", rail_of(0).sections());
         // Not drawn yet: whole. Room for the four and two more: whole; one less: folded.
         assert!(!Model::default().rail_folded());
@@ -433,7 +453,7 @@ mod tests {
         assert!(m.rail_folded());
         // Marks and Changes alone are two: they fold together.
         let mut m = rail_of(0);
-        m.skills.on = false;
+        built_in(&mut m, "[]");
         m.calendar.on = false;
         assert!(m.rail_folded());
     }
@@ -467,7 +487,7 @@ mod tests {
         m.update(Action::RailRoom { cells: 3 });
         assert_eq!(m.focus_target(), Target::RailMore);
         m.update(Action::RailRoom { cells: 9 });
-        assert_eq!(m.focus_target(), Target::Rail(Section::Skills));
+        assert_eq!(m.focus_target(), Target::Rail(SKILLS));
         // A folded tool's list, left by ←: on to the ….
         m.update(Action::RailRoom { cells: 3 });
         m.rail_focus = None;
@@ -490,7 +510,7 @@ mod tests {
         assert_eq!(
             items,
             Some(vec![
-                Item::Tool(Section::Skills),
+                Item::Tool(SKILLS),
                 Item::Tool(Section::Calendar),
                 Item::Tool(Section::Marks),
                 Item::Tool(Section::Changes)
@@ -508,10 +528,10 @@ mod tests {
         for _ in 0..2 {
             m.update(open.clone().sent_by(Origin::User));
             m.update(Action::RowMenuChoose { index: None }.sent_by(Origin::User));
-            assert_eq!((m.sidebar(), m.focus_target()), (Some(Section::Skills), Target::List(0)));
+            assert_eq!((m.sidebar(), m.focus_target()), (Some(SKILLS), Target::List(0)));
         }
         // ← from its list: on the …, the section still open (the sidebar not pinned).
-        assert_eq!((user(&mut m, Dir::Left), m.sidebar()), (Target::RailMore, Some(Section::Skills)));
+        assert_eq!((user(&mut m, Dir::Left), m.sidebar()), (Target::RailMore, Some(SKILLS)));
         m.update(Action::LeaveList.sent_by(Origin::User));
         // The transcript folds too, last, as drawn; its pick does its cell's click: shown over the
         // panes, again hidden.

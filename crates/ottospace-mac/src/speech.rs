@@ -30,7 +30,7 @@ pub fn ports() -> Option<u32> {
 }
 
 /// What the user is told when the speech service cannot be reached: a restart has fixed it.
-pub const UNREACHABLE: &str = "ottospace cannot reach macOS's speech service: quit and reopen ottospace";
+pub const UNREACHABLE: &str = "Taloplex cannot reach macOS's speech service: quit and reopen Taloplex";
 
 /// Whether the recogniser can hear `locale` here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

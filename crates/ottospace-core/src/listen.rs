@@ -15,7 +15,7 @@ pub mod file;
 /// Why a start, pause, resume or stop of anyone's but the user's is refused.
 pub const USERS_ALONE: &str = "only the user starts or stops a transcript";
 /// Why a client's report of what was heard, or of a stream's end, is refused.
-pub const SHELLS_ALONE: &str = "only ottospace reports what a transcript heard";
+pub const SHELLS_ALONE: &str = "only Taloplex reports what a transcript heard";
 /// Why a client's close of the pane being transcribed is refused.
 pub const SOURCE_ON: &str = "this pane is being transcribed: only the user closes it";
 /// v1 keeps one at a time.
@@ -160,7 +160,7 @@ impl MicLost {
     /// Why, in the file and on the toast.
     pub fn said(self) -> &'static str {
         match self {
-            MicLost::Denied => "ottospace may not use the microphone (System Settings, Privacy & Security, Microphone)",
+            MicLost::Denied => "Taloplex may not use the microphone (System Settings, Privacy & Security, Microphone)",
             MicLost::NoInput => "no microphone",
             MicLost::Changed => "the microphone changed",
             MicLost::Failed => "the microphone failed",
