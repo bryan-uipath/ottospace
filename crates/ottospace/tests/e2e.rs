@@ -42547,6 +42547,112 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
     assert_eq!(kept()["got"], want);
 }
 
+/// `"login": "gh"` (`apps` flag): the user's `gh` asks GitHub, by fixed arguments and with the page's words on its
+/// standard input; a mutation however it is hidden goes nowhere, and no word of the token reaches the page or a file.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_reads_github_with_the_users_login_and_never_shows_its_token() {
+    let temp = support::temp(&format!("ottospace-e2e-app-gh-{}", std::process::id()));
+    let home = temp.join("home");
+    let dir = home.join("apps/made-up-prs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let about =
+        r#"{"name": "Made-up PRs", "uses": {"network": {"api.github.com": {"login": "gh", "access": "read"}}}}"#;
+    std::fs::write(dir.join("app.json"), about).unwrap();
+    // The stand-in: made up, its token too. It says it wherever the real one might.
+    let gh = temp.join("gh");
+    let script = r##"#!/bin/sh
+printf '%s\n' "$*" >> "${0%/*}/asked"
+case "$*" in *--input*) cat >> "${0%/*}/asked"; echo >> "${0%/*}/asked" ;; esac
+echo 'Authorization: token gho_madeuptoken' >&2
+printf 'HTTP/2.0 200 OK\r\nX-Echo: gho_madeuptoken\r\n\r\n{"data":"made up"}'
+"##;
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let page = r##"<!doctype html><h1>Made up</h1><script type=module>
+        const at = "https://api.github.com/";
+        const tried = async (url, how) => { try { const { status, body } = await taloplex.fetch(url, how); return [status, body]; } catch (e) { return e.code; } };
+        const graph = (query, more) => tried(at + "graphql", { method: "POST", body: JSON.stringify({ query, ...more }) });
+        await taloplex.ready();
+        const got = { read: await graph("query Mine { viewer { login } } # mine") };
+        got.rest = await tried(at + "repos/a/b/pulls?state=open");
+        got.named = await graph("query Safe { a } mutation Merge { b }", { operationName: "Safe" });
+        got.plain = await graph("mutation { a }");
+        got.fragment = await graph("fragment F on Mutation { a } mutation { ...F }");
+        got.comment = await graph("query A { a } # }\rmutation { b }");
+        got.address = await tried(at + "graphql?query=mutation{a}", { method: "POST", body: "{}" });
+        got.coded = await tried(at + "%67raphql", { method: "POST", body: "{}" });
+        got.merge = await tried(at + "repos/a/b/pulls/1/merge", { method: "PUT", body: "{}" });
+        got.token = await tried(at + "user", { headers: { Authorization: "token a" } });
+        got.other = await tried("https://uploads.github.com/a");
+        await taloplex.store.set("got", got);
+    </script>"##;
+    std::fs::write(dir.join("index.html"), page).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("app-gh", &env);
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let row = otto.wait_for("the app's row, at rest", |o| {
+        let drawn = o.drawn();
+        drawn["overlays"]["sidebar"].as_array()?;
+        let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+        let row = &drawn["apps_bar"]["rows"][0]["row"];
+        (rest && !row.is_null()).then(|| at(rect(row), 0.3, 0.5))
+    });
+    otto.user_click(row);
+    let allow = otto.wait_for("the card", |o| {
+        let card = o.call(json!({"cmd": "state"}))["apps_bar"]["cards"].as_array()?.first()?.clone();
+        (card["asks"] == "read api.github.com as you" && !card["allow"].is_null())
+            .then(|| at(rect(&card["allow"]), 0.5, 0.5))
+    });
+    let asked = || std::fs::read_to_string(temp.join("asked")).unwrap_or_default();
+    assert_eq!(asked(), "", "nothing is asked before the user says so");
+    std::thread::sleep(Duration::from_millis(700));
+    otto.user_click(allow);
+    let store = home.join("app-data/made-up-prs/store.json");
+    let kept = otto.wait_for("the app's answers", |_| {
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(&store).ok()?).ok()?;
+        kept["got"].is_object().then_some(kept)
+    });
+    let answer = json!([200, r#"{"data":"made up"}"#]);
+    let want = json!({
+        "read": answer, "rest": answer, "named": "not_approved", "plain": "not_approved", "fragment": "not_approved",
+        "comment": "not_approved", "address": "bad_input", "coded": "bad_input", "merge": "not_approved",
+        "token": "bad_input", "other": "not_approved",
+    });
+    assert_eq!(kept["got"], want);
+    let sent = asked();
+    let lines: Vec<&str> = sent.lines().collect();
+    let api = "api --hostname github.com --include --method";
+    assert_eq!(
+        lines,
+        [
+            &format!("{api} POST --input - -- graphql"),
+            r#"{"query":"query Mine { viewer { login } }","variables":{}}"#,
+            &format!("{api} GET -- /repos/a/b/pulls?state=open"),
+        ]
+    );
+    // Its token is in no answer, no state and no file but the stand-in's own.
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("gho_"));
+    drop(otto);
+    let mut left = vec![home.clone()];
+    while let Some(dir) = left.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            match path.is_dir() {
+                true => left.push(path),
+                false => {
+                    let bytes = std::fs::read(&path).unwrap_or_default();
+                    assert!(!bytes.windows(4).any(|w| w == b"gho_"), "the token is in {}", path.display());
+                }
+            }
+        }
+    }
+}
+
 /// An app's card put off by × (`apps` flag), the user's alone to press: a page that asks in a loop gets it back only by
 /// their click in it. Blocked, its pane's own ⋯ lets it ask again.
 #[test]

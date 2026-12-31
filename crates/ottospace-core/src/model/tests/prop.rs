@@ -1015,7 +1015,8 @@ impl Gen<'_> {
         let hosts = ["a.example.com", "b.example.com"].into_iter().filter(|_| self.rng.coin());
         let hosts: Vec<_> = hosts.collect();
         let access = [Access::Read, Access::Write][self.rng.below(2)];
-        hosts.into_iter().map(|host| Line { host: host.into(), access }).collect()
+        let login = self.rng.coin().then_some(crate::applets::grants::Login::Gh);
+        hosts.into_iter().map(|host| Line { host: host.into(), login, access }).collect()
     }
 
     /// A plain name from `pool`, else hostile text.
@@ -12865,6 +12866,7 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Stop" && text.get(end + 1) == Some(&'{') => out += "crate::model::tour::Stop",
             _ if token == "Wrap" && text.get(end + 1) == Some(&'{') => out += "crate::wraps::Wrap",
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
+            _ if token == "Gh" => out += "crate::applets::grants::Login::Gh",
             // What an app asks to do, in `AppletUse` and `SetApplets`.
             _ if matches!(token.as_str(), "Use" | "Line") && out.contains("Action::") && out.contains("Applet") => {
                 out += &format!("crate::applets::grants::{token}")

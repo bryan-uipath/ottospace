@@ -2614,7 +2614,15 @@ app's folder; the ⋯ of its row and of its pane lists each (**Take back**, or *
 | Limits | 1 MB out, 5 MB back (`too_big`), 30 s, 4 at a time, only while the app shows |
 | A draft in Design | Reads by the app's answers and may ask for a line of its own; it writes nowhere (`unavailable`) |
 
-Taloplex makes the call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the card
+**GitHub, as you.** `"api.github.com": {"login": "gh", "access": "read"}` asks with your `gh` login; the login is its own line, and for
+that host alone. `gh` makes the call (`gh api`, fixed arguments, the words on its standard input): neither the page nor Taloplex sees the token, and
+the page gets no header of the answer. `read` is then `GET`, `HEAD`, and a `POST` to `/graphql` whose document parses and holds
+queries alone: one `mutation` or `subscription` in it, whichever operation it names, needs `write`; so does any other `POST`. What is sent is
+the document as Taloplex read it, comments gone; one with a `"""` string is refused. A page may set `Accept`, `Content-Type`,
+`If-None-Match` and `X-GitHub-Api-Version`; to `/graphql` it is always JSON. `write` lets it do all your `gh` can: merge, comment, push, delete. `gh` follows GitHub's own
+redirects, and looks its host up itself.
+
+Taloplex makes any other call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the card
 names each other one it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
 looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
 

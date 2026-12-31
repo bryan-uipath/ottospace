@@ -15,7 +15,9 @@ use serde_json::value::RawValue;
 use crate::theme::{self, Theme, Token};
 
 pub mod fetch;
+pub mod gh;
 pub mod grants;
+mod graphql;
 
 /// The types of what a page may call, for those who write one: the builder, and `config.ts`, which shares them.
 pub const API: &str = include_str!("../assets/api.ts");
