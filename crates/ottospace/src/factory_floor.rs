@@ -834,7 +834,7 @@ impl Workspace {
             .children(told);
         // No taller than its pane: it scrolls there, its bar in the card's margin, clear of the arrows.
         let body = self.bars.area(&format!("{own}:{}", station.id), body.pr(px(10.)), theme::RAISED).mr(px(-10.));
-        card(own.clone()).max_h(relative(0.96)).child(self.controls.mark(own)).child(body).into_any_element()
+        card(own.clone()).max_h(relative(0.88)).child(self.controls.mark(own)).child(body).into_any_element()
     }
 
     /// → at a text's right: its file.
@@ -1259,14 +1259,15 @@ fn told_part(title: impl IntoElement, open: gpui::Stateful<gpui::Div>) -> gpui::
     div().group("factory-told").pt_1().border_t_1().border_color(rgb(theme::BORDER)).child(head)
 }
 
-/// A card at the city's right.
+/// A card at the city's right, under the tools: in a narrow pane it would cover them.
 fn card(id: String) -> gpui::Stateful<gpui::Div> {
     div()
         .id(ElementId::Name(id.into()))
         .absolute()
-        .top_2()
+        .top(px(42.))
         .right_2()
         .w(px(240.))
+        .max_w(relative(0.96))
         .p_3()
         .flex()
         .flex_col()

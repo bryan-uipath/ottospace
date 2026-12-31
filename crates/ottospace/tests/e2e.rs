@@ -41338,6 +41338,8 @@ fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
     for dir in [&app, &bin, &record, &home.join("agents"), &home.join("factories")] {
         std::fs::create_dir_all(dir).unwrap();
     }
+    // As the repositories are listed: `/var` is a link.
+    let app = app.canonicalize().unwrap();
     let git = |args: &[&str]| {
         let mut git = Command::new("git");
         git.arg("-C").arg(&app).args(["-c", "user.name=a", "-c", "user.email=a@b.c"]);
