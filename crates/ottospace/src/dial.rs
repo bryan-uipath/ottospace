@@ -392,7 +392,9 @@ impl Workspace {
         let row = div().flex().items_center().min_w_0().child(lights).children(number);
         let column = div().flex_1().min_w_0().flex().flex_col().gap(px(5.)).child(status).child(row);
         let row = div().flex().items_center().gap_2().child(picture).child(column);
-        Some(div().py_1().flex().flex_col().gap_1().child(row).children(self.faces_row(subject, None, cx)))
+        // In a call they are the picked tab's, under the tabs (`lane_tabs`).
+        let faces = self.model.lanes(subject).is_empty().then(|| self.faces_row(subject, None, cx)).flatten();
+        Some(div().py_1().flex().flex_col().gap_1().child(row).children(faces))
     }
 
     /// Under the picture while the sub-agents of `level` (`None`: the agent's own) run: a face

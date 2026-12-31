@@ -561,6 +561,7 @@ mod tests {
         let (mut m, _) = working();
         show(&mut m, 2);
         let was = m.dial_collapsed(&HOST);
+        assert!(!was, "open while they work: Stop is in it");
         m.update(Action::DialToggle);
         assert_eq!(m.dial_collapsed(&HOST), !was, "on bob's tab");
         show(&mut m, 3);

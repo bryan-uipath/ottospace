@@ -1087,10 +1087,10 @@ impl Workspace {
             return None;
         }
         let (t, chat) = self.page_transcript(subject)?;
-        // On every tab of a call the header is its task's; the tab's own: Stop, faces and context.
+        // On every tab of a call the header is its task's; the tab's own: Stop, view, faces and context.
         let place = &self.model.hosted(subject);
         let unread = Transcript::default();
-        let (task_t, task_chat) = self.page_transcript(place).unwrap_or((&unread, None));
+        let task_t = self.page_transcript(place).map_or(&unread, |(t, _)| t);
         let lanes = self.model.lanes(place);
         let title = match place {
             Subject::Task(id) => self.model.tasks.get(*id)?.title.clone(),
@@ -1173,7 +1173,7 @@ impl Workspace {
             machine: worker.map(|worker| chat_page::machine(worker, now)),
             controls,
             // None on a page read from its file: it says Chat, the view it is not in.
-            view: (self.model.drawable(place) && task_chat.is_some()).then(|| self.model.talk_switchable()),
+            view: (self.model.drawable(subject) && chat.is_some()).then(|| self.model.talk_switchable()),
             drawer: self.model.talk_pane(subject).is_none(),
             pulled: self.model.talk_pulled(),
             strip: chat.is_some_and(|chat| chat.added.is_some()),

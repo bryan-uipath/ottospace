@@ -22,7 +22,8 @@ designs. Built: the member, kept apart, the apart round's rules (`call`, `model/
   the posts. Over, it folds to one row above the answer.
 - A tab per agent under the header (the mediator, then each member) with what it does now; the tabs stay
   after the call. No Board tab. A pane at full width has the board at its right.
-- The header is the task's on every tab: its number, state, place, Done and Snooze. Stop alone is the tab's.
+- The header is the task's on every tab: its number, state, place, Done and Snooze. Stop, Chat | Terminal
+  and, under the tabs, the sub-agents' faces are the tab's.
 - Each agent's name is in its own colour: tags, the box, posts. The header drops its prompt line while a call shows.
 - Posts are numbered (`#3`); an agreement names the post it agrees with.
 - A member's post shows to the user at once, though it is sealed from the other members until all are through:

@@ -1875,7 +1875,7 @@
       list.appendChild(el("div", "hint", "esc closes"));
       rows.addEventListener("scroll", report, { passive: true });
     }
-    if (row) row.replaceWith(fresh); else box.querySelector(":scope > .r3").before(fresh);
+    if (row) row.replaceWith(fresh); else box.insertBefore(fresh, box.querySelector(":scope > .r3"));
     // Long, the list scrolls within what is left of the page under it (the hint's 30px kept).
     const rows = fresh.querySelector(".fswitch .rows");
     if (rows) rows.style.maxHeight = Math.max(40, Math.min(260, innerHeight - rows.getBoundingClientRect().top - 30)) + "px";
@@ -1900,8 +1900,8 @@
       n.appendChild(el("small", l.state === "need" ? "need" : null, l.line));
       t.appendChild(el("span", LED[l.state]));
     }
-    // Over the tab's own strip: no tab moves as another is picked.
-    if (box) box.replaceWith(fresh); else headBox.insertBefore(fresh, headBox.querySelector(":scope > .strip"));
+    // Over the tab's own faces and strip: no tab moves as another is picked.
+    if (box) box.replaceWith(fresh); else headBox.insertBefore(fresh, headBox.querySelector(":scope > .under, :scope > .strip"));
     fitLanes();
   }
   function fitLanes() {
@@ -1935,7 +1935,7 @@
       av.querySelector(".led").style.opacity = h.state === "done" ? 0 : 1;
       drawDots(box.querySelector(".mx"), h.dots, first);
       drawLine(box.querySelector(".tline"), h.status, first || !lineEl);
-      drawFaces(box, h.faces);
+      drawFaces(box, h.lanes.length ? null : h.faces);
       const was = box.querySelector(":scope > .ctxbar"), bar = ctxBar(h);
       if (was && bar) { was.className = bar.className; was.style.width = bar.style.width; was.title = bar.title; }
       else if (was) was.remove();
@@ -1945,6 +1945,12 @@
       box.replaceWith(fresh);
     }
     drawLanes(h.lanes);
+    // In a call the faces are the picked tab's: under the tabs.
+    let under = headBox.querySelector(":scope > .under");
+    if (h.lanes.length && h.faces) {
+      under ??= headBox.insertBefore(el("div", "under"), headBox.querySelector(":scope > .strip"));
+      drawFaces(under, h.faces);
+    } else if (under) under.remove();
     drawTip();
   }
 

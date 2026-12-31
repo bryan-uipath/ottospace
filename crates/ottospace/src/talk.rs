@@ -1304,7 +1304,7 @@ impl Workspace {
         if let Some(face) = self.model.chat(subject).and_then(|chat| chat.drilled()).cloned() {
             return Some(self.drilled_header(subject, &title, &face, cx));
         }
-        // On every tab of a call the header is its task's, but the tab's own Stop.
+        // On every tab of a call the header is its task's, but the tab's own Stop and view.
         // Its name, as its row says it; the prompt under it when they differ, but not over a call's tabs.
         let place = &self.model.hosted(subject);
         let title = place.task().and_then(|id| self.model.tasks.get(id)).map_or(title, |task| task.title.clone());
@@ -1419,7 +1419,7 @@ impl Workspace {
             .justify_end()
             .items_center()
             .gap_2()
-            .children(self.view_switch(place, cx))
+            .children(self.view_switch(subject, cx))
             .child(div().flex_1())
             .children(adopt)
             .children(hide)
@@ -1447,7 +1447,8 @@ impl Workspace {
     /// A call's tabs under the native header, as the page's (`drawHead`): each agent, what it does.
     fn lane_tabs(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
         use ottospace_core::chat_page::HeadState;
-        let lanes = self.model.lanes(&self.model.hosted(subject));
+        let host = &self.model.hosted(subject);
+        let lanes = self.model.lanes(host);
         let tab = |lane: ottospace_core::board::Lane| {
             let who = rgb(lane.colour);
             let need = lane.state == HeadState::Need;
@@ -1470,7 +1471,14 @@ impl Workspace {
                     drop(this.dispatch(Action::TalkLane { task }, this.input, window, cx))
                 }))
         };
-        (!lanes.is_empty()).then(|| div().flex().children(lanes.into_iter().map(tab)))
+        if lanes.is_empty() {
+            return None;
+        }
+        // The tab's sub-agents, while the lights are open; a sub-agent's view has its own.
+        let own = !self.model.dial_collapsed(host) && self.model.chat(subject).is_some_and(|c| c.drilled().is_none());
+        let faces = own.then(|| self.faces_row(subject, None, cx)).flatten();
+        let tabs = div().flex().children(lanes.into_iter().map(tab));
+        Some(div().child(tabs).children(faces.map(|faces| faces.px_3().py_1())))
     }
 
     /// The header's title, one line: a task's name as its row says it (`Task::shown_name`), and
