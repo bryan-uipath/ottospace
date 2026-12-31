@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::activity::{FileAct, Station};
+use crate::agent_mode;
 use crate::gist::{self, Gist, Kind};
 use crate::model::chat::CardId;
 use crate::talk::Subject;
@@ -241,11 +242,20 @@ pub enum Row {
         id: u64,
         app: String,
         pane: crate::model::PaneId,
-        /// Each step's words, and whether it acted (else it only read): `("Clicked ×2", true)`.
-        steps: Vec<(String, bool)>,
+        /// Each step's words, whether it acted (else it only read), and the use its click shows in the task's audit
+        /// (`Page::Steps`), if kept: `("Clicked ×2", true, None)`.
+        steps: Vec<(String, bool, Option<u64>)>,
         refused: Option<String>,
         /// Its looks' pictures; the shell adds each one's `pics` (never its name).
         looks: Vec<transcript::LookPicture>,
+    },
+    /// What a turn did in the desktop's windows, on a line at its end (`acted`): a click shows it in the task's audit
+    /// from use `opens`.
+    Acted {
+        id: u64,
+        opens: u64,
+        /// `Studio · 4 acts, 1 refused`.
+        said: String,
     },
     /// The steps and posts of a call, a `<details>` as a group's (`Model::lane_rows`).
     Board {
@@ -478,6 +488,8 @@ pub struct Look<'a> {
     pub still: bool,
     /// The settings' `runner_activity`.
     pub activity: bool,
+    /// What its task did in the desktop's windows is kept to go over (`Model::audited`).
+    pub audited: bool,
     /// This conversation's row with the user's last answer (`model::wins`).
     pub win: Option<(u64, WinMark)>,
     /// Its machine's link is down: what the working line says then, and since when (`Worker::away`).
@@ -501,12 +513,16 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
     // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
     let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
     let uses = transcript::uses(&all);
+    let opens = |pane| look.audited && pane == agent_mode::NO_PANE;
     let mut rows = Vec::new();
     // What the runner did for a message: after its last row, before the next message.
     let mut did = t.did().iter().filter(|_| look.activity && look.drilled.is_none()).peekable();
-    let mut n = 0;
+    let done = |turn: &[&Item]| acted(turn).filter(|_| look.audited && look.drilled.is_none());
+    let (mut n, mut turn) = (0, 0);
     while n < all.len() {
         if matches!(all[n].entry, Entry::User { .. }) {
+            rows.extend(done(&all[turn..n]));
+            turn = n;
             while let Some(did) = did.next_if(|did| did.id < all[n].id) {
                 rows.push(activity_row(did, look));
             }
@@ -516,7 +532,9 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
                 id: all[n].id,
                 app: run.app.clone(),
                 pane: run.pane,
-                steps: run.steps.iter().map(|step| (step.said(), step.acts)).collect(),
+                steps: (run.steps.iter())
+                    .map(|step| (step.said(), step.acts, opens(run.pane).then_some(step.id)))
+                    .collect(),
                 refused: run.refused.clone(),
                 looks: run.looks.clone(),
             });
@@ -550,8 +568,41 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
         rows.extend(row(all[n], look));
         n += 1;
     }
+    // The last turn's once it is over.
+    rows.extend(t.turn.is_none().then(|| done(&all[turn..])).flatten());
     rows.extend(did.map(|did| activity_row(did, look)));
     rows
+}
+
+/// The first `Row::Acted`'s id: its first use's on top. No entry reaches it, and JS keeps it whole.
+const ACTED: u64 = 1 << 51;
+
+/// `turn`'s acts and refusals in the desktop's windows, on one line; none, if it only read.
+fn acted(turn: &[&Item]) -> Option<Row> {
+    let used = turn.iter().filter_map(|item| match &item.entry {
+        Entry::Notice(Notice::AppUsed { what, app, pane: agent_mode::NO_PANE, refused, .. })
+            if what.acts() || refused.is_some() =>
+        {
+            Some((item.id, app.as_str(), refused.is_some()))
+        }
+        _ => None,
+    });
+    let used: Vec<_> = used.collect();
+    let (opens, app, _) = *used.first()?;
+    let apps: std::collections::BTreeSet<&str> = used.iter().map(|(_, app, _)| *app).collect();
+    let app = match apps.len() {
+        1 if app == agent_mode::NO_NAME => "App".to_string(),
+        1 => app.to_string(),
+        n => format!("{n} apps"),
+    };
+    let refused = used.iter().filter(|(.., refused)| *refused).count();
+    let acts = match used.len() - refused {
+        0 => None,
+        1 => Some("1 act".to_string()),
+        n => Some(format!("{n} acts")),
+    };
+    let said: Vec<String> = acts.into_iter().chain((refused > 0).then(|| format!("{refused} refused"))).collect();
+    Some(Row::Acted { id: ACTED + opens, opens, said: format!("{app} · {}", said.join(", ")) })
 }
 
 fn activity_row(did: &transcript::Did, look: &Look) -> Row {
@@ -2600,6 +2651,8 @@ pub enum Ask {
         /// The right button's: its menu.
         menu: bool,
     },
+    /// Use `id`, on its row or first on its turn's line, as a click there: shown in the task's audit, beside.
+    Step(u64),
     /// The file call `id` names, as its path's click: opened beside.
     CallFile(u64),
     /// The user's last press was in the transcript (⌘A is its), or elsewhere on the page.
@@ -2843,6 +2896,7 @@ impl Ask {
             | Ask::Link { .. }
             | Ask::QuestionLink { .. }
             | Ask::CallFile(_)
+            | Ask::Step(_)
             | Ask::Picture { .. }
             | Ask::DiffPath { .. }
             | Ask::Copy { .. } => Reach::Read,
@@ -2950,6 +3004,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             _ => None,
         })
     };
+    // A use whose click shows it in the task's audit.
+    let step = |of: u64| {
+        view.rows.iter().any(|row| match row {
+            Row::Uses { steps, .. } => steps.iter().any(|(.., opens)| *opens == Some(of)),
+            Row::Acted { opens, .. } => *opens == of,
+            _ => false,
+        })
+    };
     // The row `id` among `rows` (each with when it was added), the entry the page drew: not one
     // added since under its id (a watched file read anew). One that only changed is the same.
     let drawn = |rows: Vec<(u64, u64)>, id: u64| -> Result<(), String> {
@@ -2979,6 +3041,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             drawn(calls().collect(), id)?;
             filed(view, id).then_some(Ask::CallFile(id)).ok_or_else(|| "no file".into())
         }
+        Some("step") => id().and_then(|id| step(id).then_some(Ask::Step(id)).ok_or_else(|| "no such step".into())),
         Some("pressed") => Ok(Ask::Pressed(value["in"] == true)),
         Some("press" | "drag") => {
             let draft = view.foot.as_ref().and_then(|foot| foot.draft.as_ref()).ok_or("no draft")?;
@@ -3359,6 +3422,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     "chat-activity" => activities().any(|(a, _)| a == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
                     "chat-file" => filed(view, n).then_some(()),
+                    "chat-step" | "chat-acted" => step(n).then_some(()),
                     "chat-proof" => proofs().any(|c| c == n).then_some(()),
                     "chat-message" => {
                         view.rows.iter().any(|row| matches!(row, Row::Message(m) if m.id == n)).then_some(())
@@ -3625,6 +3689,7 @@ mod tests {
             calm: false,
             still: false,
             activity: true,
+            audited: false,
             win: None,
             away: None,
         }
@@ -3643,6 +3708,7 @@ mod tests {
                 Row::Activity { .. } => "activity",
                 Row::Notice { .. } => "notice",
                 Row::Uses { .. } => "uses",
+                Row::Acted { .. } => "acted",
                 Row::Denied { .. } => "denied",
                 Row::Answer { .. } => "answer",
                 Row::Board { .. } => "board",
@@ -3764,8 +3830,65 @@ mod tests {
         let view = view(&t, &look(&|_| false, &|_| false));
         assert_eq!(kinds(&view), ["say", "group", "say", "call", "uses"]);
         let Some(Row::Uses { id, pane: 3, steps, .. }) = view.rows.last() else { panic!() };
-        assert_eq!(*steps, [("Clicked ×2".to_string(), true), ("Read".to_string(), false)]);
+        assert_eq!(*steps, [("Clicked ×2".to_string(), true, None), ("Read".to_string(), false, None)]);
         assert_eq!(Some(*id), first);
+    }
+
+    /// A use of a desktop window opens in the audit, and its turn ends in a line that does, while one is kept.
+    #[test]
+    fn what_a_turn_did_in_the_desktop_is_a_line_at_its_end() {
+        use crate::agent_mode::{AppUse, NO_PANE};
+        let use_of = |t: &mut Transcript, what, app: &str, pane, refused: Option<&str>| {
+            let used = Notice::AppUsed {
+                what,
+                app: app.into(),
+                pane,
+                refused: refused.map(str::to_string),
+                at: 1,
+                picture: None,
+            };
+            t.app_used(used, "used", refused.is_some(), 1);
+        };
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        t.fold(Event::TurnStarted, 1);
+        use_of(&mut t, AppUse::Read, "Studio", NO_PANE, None);
+        use_of(&mut t, AppUse::Press, "Studio", NO_PANE, None);
+        use_of(&mut t, AppUse::Press, "Studio", NO_PANE, None);
+        // A pane's is in no audit.
+        use_of(&mut t, AppUse::Click, "Mail", 3, None);
+        let shut = |_: u64| false;
+        let seen = Look { audited: true, ..look(&shut, &shut) };
+        assert_eq!(kinds(&view(&t, &seen)), ["you", "uses", "uses"], "its turn goes on");
+        t.fold(Event::TurnFinished { outcome: crate::transcript::Outcome::Completed }, 2);
+        t.send("again", 3);
+        use_of(&mut t, AppUse::Read, "Studio", NO_PANE, None);
+        t.send("and again", 4);
+        use_of(&mut t, AppUse::Press, "Notes", NO_PANE, None);
+        use_of(&mut t, AppUse::Press, "Studio", NO_PANE, Some("covered"));
+        t.fold(Event::TurnFinished { outcome: crate::transcript::Outcome::Completed }, 5);
+        let v = view(&t, &seen);
+        assert_eq!(
+            kinds(&v),
+            ["you", "uses", "uses", "acted", "you", "uses", "you", "uses", "uses", "acted"],
+            "none for a turn that only read"
+        );
+        let said: Vec<_> = (v.rows.iter())
+            .filter_map(|row| match row {
+                Row::Acted { opens, said, .. } => Some((*opens, said.as_str())),
+                _ => None,
+            })
+            .collect();
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        assert_eq!(said, [(ids[2], "Studio · 2 acts"), (ids[8], "2 apps · 1 act, 1 refused")]);
+        let Row::Uses { steps, .. } = &v.rows[1] else { panic!() };
+        let opens: Vec<_> = steps.iter().map(|(.., opens)| *opens).collect();
+        assert_eq!(opens, [Some(ids[1]), Some(ids[2])]);
+        let click = |id, v: &View| ask(&json!({"t": "step", "id": id, "rev": 99, "key": "1"}).to_string(), v, "1");
+        assert_eq!(click(ids[1], &v), Ok(Ask::Step(ids[1])));
+        assert!(click(ids[3], &v).is_err() && click(ids[4], &v).is_err(), "the second of a run, a pane's");
+        let gone = view(&t, &look(&shut, &shut));
+        assert!(!kinds(&gone).contains(&"acted") && click(ids[1], &gone).is_err(), "no audit");
     }
 
     /// A look's picture is clicked by its own entry; the page's JSON never names it.

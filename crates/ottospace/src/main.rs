@@ -2819,7 +2819,7 @@ impl Workspace {
                         }
                         this.local_heard(window, cx);
                         this.applets_heard(window, cx);
-                        this.steps_heard(cx);
+                        this.steps_heard(window, cx);
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
@@ -3539,6 +3539,7 @@ impl Workspace {
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
                 Effect::NoteTrash { path } => self.note_trash(path),
                 Effect::AppletTrash { id } => self.applet_trash(id, window, cx),
+                Effect::AuditDelete { task, name } => self.audit_delete(*task, name, cx),
                 // Then read again.
                 Effect::TrashRoutine { file } => {
                     match projects::trash(std::path::Path::new(file)) {

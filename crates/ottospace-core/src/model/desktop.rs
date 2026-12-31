@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Effect, Kind, Model, Origin, STALE_PASS};
+use super::{Action, Confirm, Effect, Kind, Model, Origin, STALE_PASS};
 use crate::agent_mode::{self, AppUse, Level};
 use crate::ax::Frame;
 use crate::features::Feature;
@@ -478,6 +478,7 @@ pub(super) fn acts_on(action: &Action) -> bool {
             | Action::LayoutUndo
             | Action::WindowUsed { .. }
             | Action::AuditsRead { .. }
+            | Action::AuditDelete { .. }
     )
 }
 
@@ -798,6 +799,7 @@ impl Model {
                 return (origin == Origin::Socket).then_some(SHELLS_ALONE);
             }
             Action::DesktopGrant { .. } => return (origin != Origin::User).then_some(USERS_ALONE),
+            Action::AuditDelete { .. } => return (origin != Origin::User).then_some(crate::audit::USERS_ALONE),
             Action::WindowPlace { region, .. } if !sized(*region) && origin != Origin::User => {
                 return Some(BAD_RECT);
             }
@@ -855,6 +857,12 @@ impl Model {
                 self.place_pending(effects);
             }
             Action::AuditsRead { there } if !by_user => self.audits = there,
+            Action::AuditDelete { task } if self.audited(task) => {
+                // The question is ottospace's own UI: a live window would cover it.
+                self.leave(effects);
+                self.confirm = Some(Confirm { audit: Some(task), ..Confirm::default() });
+            }
+            Action::AuditDelete { .. } => {}
             // The shell's own news, never the user's hand.
             Action::WindowUsed { task, window, what, step, at } if !by_user => {
                 self.window_used(task, window, what, step, at);

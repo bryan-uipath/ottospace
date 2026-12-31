@@ -10,6 +10,8 @@ use crate::ax::Frame;
 use crate::model::Model;
 use crate::tasks::TaskId;
 
+/// Why anyone but the user may not delete one.
+pub const USERS_ALONE: &str = "only the user deletes a task's record";
 /// How long a step and its picture are kept.
 pub const KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// The most steps, and pictures, one task keeps, as each sweep leaves it. A read a second for hours would fill the disk.
@@ -269,6 +271,38 @@ mod tests {
         // Swept: no longer offered.
         m.update(Action::AuditsRead { there: BTreeSet::new() }.sent_by(Origin::System));
         assert_eq!(open(&mut m), None);
+    }
+
+    /// *Delete record…* asks, only the user, and yes deletes that task's alone.
+    #[test]
+    fn only_the_user_deletes_a_record_and_is_asked_first() {
+        let mut m = Model::default();
+        m.update(Action::OpenCompose { text: "check notes".into() });
+        m.update(Action::ComposeEnter);
+        let id = m.tasks.list[0].id;
+        let name = m.audit_name(id);
+        let delete = || Action::AuditDelete { task: id };
+        m.update(delete().sent_by(Origin::User));
+        assert!(m.confirm.is_none(), "none kept");
+        let there = BTreeSet::from([name.clone(), "9-0".to_string()]);
+        m.update(Action::AuditsRead { there }.sent_by(Origin::System));
+        assert_eq!(m.refusal(&delete(), Origin::Socket), Some(USERS_ALONE));
+        m.update(delete().sent_by(Origin::User));
+        let asked = m.confirm.clone().expect("asked");
+        assert_eq!((asked.title().as_str(), asked.destroys()), ("Delete this task's record?", true));
+        assert!(m.refusal(&Action::QuitConfirm, Origin::Socket).is_some());
+        m.update(Action::QuitCancel.sent_by(Origin::User));
+        assert!(m.audited(id), "kept");
+        m.update(delete().sent_by(Origin::User));
+        let effects = m.update(Action::QuitConfirm.sent_by(Origin::User));
+        assert!(effects.contains(&crate::Effect::AuditDelete { task: id, name }), "{effects:?}");
+        assert!(!m.audited(id) && m.confirm.is_none() && m.audits.contains("9-0"));
+        assert!(m.tasks.get(id).is_some_and(|task| !task.dismissed), "the task stays");
+        // Swept while it is asked: the question goes.
+        m.update(Action::AuditsRead { there: [m.audit_name(id)].into() }.sent_by(Origin::System));
+        m.update(delete().sent_by(Origin::User));
+        m.update(Action::AuditsRead { there: BTreeSet::new() }.sent_by(Origin::System));
+        assert!(m.confirm.is_none());
     }
 
     #[test]

@@ -27,7 +27,7 @@ footer{flex:none;border-top:1px solid var(--taloplex-border);height:44px;display
 .bar button{flex:1;height:6px;padding:0;border:0;border-radius:3px;background:var(--taloplex-border-strong)}.bar .act{height:12px}.bar .no{background:var(--taloplex-error)}.bar [aria-current=true]{background:var(--taloplex-accent)}
 @media(max-width:620px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:150px minmax(0,1fr)}nav{border-right:0;border-bottom:1px solid var(--taloplex-border)}}
 </style>
-<header class="taloplex-toolbar"><span id="count"></span><div class="taloplex-tabs"><button id="all">All</button><button id="acts">Acts</button></div></header>
+<header class="taloplex-toolbar"><span id="count"></span><div class="taloplex-tabs"><button id="all">All</button><button id="acts">Acts</button></div><button id="delete" class="taloplex-danger" title="Delete its steps and pictures from this Mac">Delete record…</button></header>
 <main><nav id="list" aria-label="Steps"></nav><section id="view" aria-live="polite"></section></main>
 <footer><button id="prev" title="Previous step · ←">←</button><div class="bar" id="bar"></div><span id="n"></span><button id="next" title="Next step · →">→</button></footer>
 <script>
@@ -104,6 +104,7 @@ function draw() {
   if (now !== drawn) $("view").replaceChildren(...(n < 0 ? [el("div", "taloplex-empty", only ? "It pressed and filled in nothing" : "Nothing is kept")] : detail(list[n])));
   drawn = now;
   $("n").textContent = `${n + 1} of ${list.length}`;
+  $("delete").disabled = !steps.length;
   $("prev").disabled = n <= 0; $("next").disabled = n < 0 || n === list.length - 1;
   $("all").setAttribute("aria-pressed", !only); $("acts").setAttribute("aria-pressed", only);
   const many = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
@@ -119,11 +120,11 @@ function report() {
   asked = true;
   requestAnimationFrame(() => {
     asked = false;
-    const out = [], nav = $("list").getBoundingClientRect();
-    for (const e of [...["all", "acts", "prev", "next"].map($), ...$("list").children]) {
+    const out = [], nav = $("list").getBoundingClientRect(), rows = [...$("list").children];
+    for (const e of [...["all", "acts", "delete", "prev", "next"].map($), ...rows]) {
       const r = e.getBoundingClientRect(), row = e.dataset.at != null;
       const top = row ? Math.max(r.top, nav.top) : r.top, bottom = row ? Math.min(r.bottom, nav.bottom) : r.bottom;
-      if (!e.disabled && bottom - top > 1) out.push([e.id || "row-" + e.dataset.at, [r.left, top, r.width, bottom - top]]);
+      if (!e.disabled && bottom - top > 1) out.push([e.id || "row-" + rows.indexOf(e), [r.left, top, r.width, bottom - top]]);
     }
     say({ controls: out });
   });
@@ -133,6 +134,7 @@ function step(by) { const list = shown(), next = list[list.findIndex(s => s.at =
 
 $("prev").onclick = () => step(-1); $("next").onclick = () => step(1);
 $("all").onclick = () => { only = false; draw(); }; $("acts").onclick = () => { only = true; draw(); };
+$("delete").onclick = () => say("delete");
 for (const id of ["list", "bar"]) $(id).onclick = e => { const b = e.target.closest("[data-at]"); if (b) go(+b.dataset.at); };
 addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
@@ -144,5 +146,9 @@ addEventListener("resize", report);
 addEventListener("load", () => say("ready"));
 // The app's: the steps as they are now (the one on show stays), and another theme's colours.
 window.__steps = list => { steps = list; at ??= list[0]?.at ?? null; const top = $("list").scrollTop; draw(); $("list").scrollTop = top; };
+// A row's use, clicked in the conversation: its step was written by then, an act's a moment before it.
+window.__go = (to, what) => { const s = steps.findLast(s => s.at <= to && s.what === what); if (s) { only &&= s.acts; go(s.at); } };
+// A sneak label's control, as its click.
+window.__press = id => (id.startsWith("row-") ? $("list").children[id.slice(4)] : $(id))?.click();
 window.__ottoTheme = css => { document.getElementById("otto-theme").textContent = css; };
 </script>

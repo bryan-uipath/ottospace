@@ -4114,6 +4114,7 @@ const MAKERS: &[Make] = &[
             crate::agent_mode::Level::Act,
         ]),
     },
+    |g| Action::AuditDelete { task: g.rng.below(4) as u32 },
     |g| Action::AuditsRead { there: (0..g.rng.below(4)).map(|n| format!("{n}-0")).collect() },
     |g| Action::WindowUsed {
         task: g.task(),
@@ -6723,6 +6724,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None if let Some((name, notes)) = &confirm.board => m.routines.board_has(name, notes),
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
+            None if let Some(id) = confirm.audit => m.audited(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
@@ -10994,6 +10996,10 @@ impl Run {
                 // A routine's file to the Trash: only the user's yes to "Delete this routine?".
                 Effect::TrashRoutine { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
+                }
+                // A task's audit: only the user's yes to "Delete this task's record?".
+                Effect::AuditDelete { .. } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} deleted an audit")
                 }
                 // An app's: only the user's yes to "Delete this app?", no pane of it left to write its data.
                 Effect::AppletTrash { id } => {

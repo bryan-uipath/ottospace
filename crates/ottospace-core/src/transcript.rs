@@ -888,6 +888,8 @@ pub const MAX_LOOKS: usize = 20;
 /// One kind of use, `times` in a row: `Clicked ×2`. `acts`: it changed the pane, not only read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
+    /// Its first use's entry.
+    pub id: u64,
     pub words: &'static str,
     pub times: usize,
     pub acts: bool,
@@ -930,7 +932,7 @@ pub fn uses(items: &[&Item]) -> Vec<Uses> {
             crate::agent_mode::NO_NAME => "App",
             name => name,
         };
-        let step = Step { words: crate::act::words(*what), times: 1, acts: what.acts() };
+        let step = Step { id: item.id, words: crate::act::words(*what), times: 1, acts: what.acts() };
         let look = picture.iter().map(|image| LookPicture {
             id: item.id,
             born: item.born,

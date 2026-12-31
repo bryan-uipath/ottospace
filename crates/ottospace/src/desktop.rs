@@ -336,11 +336,17 @@ impl Workspace {
         self.model.looks_behind().then(|| crate::comment::own_window(window)).flatten()
     }
 
-    /// What hides window `id` from the user: the Curtain, or Taloplex filling the display it is on. Not one over
-    /// Taloplex, or on another display.
-    pub(crate) fn window_behind(&self, id: u32, window: &Window) -> Option<Behind> {
-        let displays: Vec<Frame> = self.model.displays().iter().map(|d| d.frame).collect();
-        let shows = |past| self.seen(id, false, past).is_some_and(|seen| desktop::in_view(&seen, &displays));
+    /// What hides window `id` from the user (its control at `on`, for an act): the Curtain, or Taloplex filling the
+    /// display it is on. Not one over Taloplex, or on another display.
+    pub(crate) fn window_behind(&self, id: u32, on: Option<Frame>, window: &Window) -> Option<Behind> {
+        let displays = self.model.display_areas();
+        let frames: Vec<Frame> = displays.iter().map(|(frame, _)| *frame).collect();
+        let shows = |past| {
+            self.seen(id, on.is_some(), past).is_some_and(|seen| match on {
+                Some(at) => desktop::act_shows(&seen, at, &displays),
+                None => desktop::in_view(&seen, &frames),
+            })
+        };
         let behind = self.model.hidden_behind()?;
         (behind == Behind::Curtain || shows(Some(window)) && !shows(None)).then_some(behind)
     }
@@ -409,7 +415,7 @@ impl Workspace {
                 let at = this.window_used(task, (id, AppUse::Read), step, window, cx);
                 // Kept before its picture is there: a quit in between loses no step.
                 let served = answer.is_ok().then_some(at);
-                let behind = this.window_behind(id, window);
+                let behind = this.window_behind(id, None, window);
                 if served.is_some() {
                     this.audit(task, (id, AppUse::Read, at, behind), name.clone(), None, None, cx);
                 }
@@ -445,7 +451,7 @@ impl Workspace {
         // A refusal is in the user's audit from here; what is served, from where its picture is.
         if let UseStep::Refused(why) = &step {
             let name = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| w.name.clone());
-            let behind = self.window_behind(id, window);
+            let behind = self.window_behind(id, None, window);
             self.audit(task, (id, what, at, behind), name, Some(why.clone()), None, cx);
         }
         let used = Action::WindowUsed { task, window: id, what, step, at };

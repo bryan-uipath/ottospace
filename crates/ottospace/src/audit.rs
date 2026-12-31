@@ -1,7 +1,7 @@
 //! The audit on disk (`ottospace_core::audit`): `<home>/audit/<task>-<its start>/`, private: `steps.jsonl`, a step a
 //! line, and each picture once, named by its hash. Kept 7 days, or until the user clears the task.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -12,7 +12,9 @@ use ottospace_core::agent_mode::{self, AppUse};
 use ottospace_core::audit::{Behind, Control, NOT_YET, Step, kept, shown};
 use ottospace_core::model::web::Page;
 use ottospace_core::model::{Action, Kind, Origin, PaneId};
+use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
+use ottospace_core::transcript::{Entry, Notice};
 use sha2::Digest;
 
 use crate::{Workspace, now_ms};
@@ -109,6 +111,9 @@ pub(crate) struct Pages {
     /// The reads of their steps asked for, and the last one each was given.
     asked: u64,
     told: HashMap<PaneId, u64>,
+    /// Those that loaded, and the use each is to show: a conversation's row, clicked (`steps_show`).
+    ready: HashSet<PaneId>,
+    goes: HashMap<PaneId, (u64, AppUse)>,
     /// Where each drew its controls: sneak labels and tests' clicks find them.
     pub(crate) rects: HashMap<PaneId, Vec<(String, [f32; 4])>>,
 }
@@ -120,6 +125,8 @@ enum Said {
     Ready,
     /// Where it drew its controls, in points from its top-left.
     Controls(Vec<(String, [f32; 4])>),
+    /// *Delete record…*, clicked.
+    Delete,
 }
 
 /// The most of a `steps.jsonl` its page is made from: more than the most steps kept, each with the longest text.
@@ -238,14 +245,63 @@ impl Workspace {
                 if *told < asked {
                     *told = asked;
                     this.web.steps_run(pane, &script);
+                    if this.steps.ready.contains(&pane)
+                        && let Some((at, what)) = this.steps.goes.remove(&pane)
+                    {
+                        this.web.steps_run(pane, &format!("window.__go({at},{})", serde_json::json!(what)));
+                    }
                 }
             })
         })
         .detach();
     }
 
+    /// Use `id` of `subject`'s conversation, as its row says it: its task's steps beside, at that one.
+    pub(crate) fn steps_show(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
+        let Some(task) = subject.task() else { return };
+        let item = self.page_transcript(subject).and_then(|(t, _)| t.items().find(|item| item.id == id));
+        let Some(Entry::Notice(Notice::AppUsed { what, at, .. })) = item.map(|item| &item.entry) else { return };
+        let to = (*at, *what);
+        self.dispatch(Action::PageOpen { page: Page::Steps { task } }, self.input, window, cx);
+        if let Some(pane) = self.model.page_pane(&Page::Steps { task }) {
+            self.steps.goes.insert(pane, to);
+            self.steps_tell(task, cx);
+        }
+    }
+
+    /// A label typed on control `id` of the steps in `pane`, as its click.
+    pub(crate) fn steps_press(&mut self, pane: PaneId, id: &str, window: &Window, cx: &mut Context<Self>) {
+        match self.model.pane(pane).map(|p| &p.kind) {
+            Some(Kind::Page { page: Page::Steps { task } }) if id == "delete" => {
+                self.dispatch(Action::AuditDelete { task: *task }, self.input, window, cx);
+            }
+            _ => self.web.steps_run(pane, &format!("window.__press({})", serde_json::json!(id))),
+        }
+    }
+
+    /// Deletes `task`'s audit, the folder `name`: the user's yes.
+    pub(crate) fn audit_delete(&mut self, task: TaskId, name: &str, cx: &mut Context<Self>) {
+        let Some(root) = crate::config::audit_dir() else { return };
+        let dir = root.join(name);
+        let gone = cx.background_executor().spawn(async move {
+            let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::fs::remove_dir_all(&dir)
+        });
+        cx.spawn(async move |this, cx| {
+            let gone = gone.await;
+            this.update(cx, |this, cx| {
+                // The next sweep offers what is left again.
+                if gone.is_err_and(|why| why.kind() != std::io::ErrorKind::NotFound) {
+                    this.broke("Couldn't delete the record".into());
+                }
+                this.steps_tell(task, cx);
+            })
+        })
+        .detach();
+    }
+
     /// What the steps' pages said since the last look (`assets/steps/page.html`).
-    pub(crate) fn steps_heard(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn steps_heard(&mut self, window: &Window, cx: &mut Context<Self>) {
         for (pane, line) in self.web.steps_take() {
             let Some(Kind::Page { page: Page::Steps { task } }) = self.model.pane(pane).map(|p| &p.kind) else {
                 continue;
@@ -254,20 +310,24 @@ impl Workspace {
             match serde_json::from_str(&line) {
                 // What came while it loaded went nowhere; the theme may have changed too.
                 Ok(Said::Ready) => {
+                    self.steps.ready.insert(pane);
                     self.web.steps_run(pane, &crate::web::theme_script());
                     self.steps_tell(task, cx);
                 }
                 Ok(Said::Controls(rects)) => {
-                    let named = rects.into_iter().map(|(id, at)| (format!("steps:{id}"), at));
+                    let named = rects.into_iter().map(|(id, at)| (format!("steps:{pane}:{id}"), at));
                     self.steps.rects.insert(pane, named.collect());
                     cx.notify();
                 }
+                Ok(Said::Delete) => drop(self.dispatch(Action::AuditDelete { task }, Origin::User, window, cx)),
                 Err(_) => {}
             }
         }
         let model = &self.model;
         self.steps.rects.retain(|pane, _| model.pane(*pane).is_some());
         self.steps.told.retain(|pane, _| model.pane(*pane).is_some());
+        self.steps.ready.retain(|pane| model.pane(*pane).is_some());
+        self.steps.goes.retain(|pane, _| model.pane(*pane).is_some());
     }
 
     /// `task`'s use of a window of `app` at `at` as a step not pictured yet, and its audit's folder. None: a
@@ -294,7 +354,7 @@ impl Workspace {
         window: &Window,
     ) -> Option<(PathBuf, Step)> {
         let at = self.looks.used_at();
-        let behind = self.window_behind(id, window);
+        let behind = self.window_behind(id, Some(target.at), window);
         let listed = self.model.desktop().windows().iter().find(|w| w.id == id);
         let of = listed.map_or([0.; 2], |w| [w.frame.w, w.frame.h]);
         let (dir, step) = self.audit_step(task, (id, what, at, behind), listed.map(|w| w.name.clone()))?;
@@ -314,6 +374,14 @@ impl Workspace {
             let there = swept.await;
             this.update_in(cx, |this, window, cx| {
                 this.dispatch(Action::AuditsRead { there }, Origin::System, window, cx);
+                // What went goes from the pages open too.
+                let open = this.model.panes.iter().filter_map(|pane| match &pane.kind {
+                    Kind::Page { page: Page::Steps { task } } => Some(*task),
+                    _ => None,
+                });
+                for task in open.collect::<Vec<_>>() {
+                    this.steps_tell(task, cx);
+                }
             })
         })
         .detach();
