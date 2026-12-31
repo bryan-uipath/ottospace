@@ -601,6 +601,43 @@ impl Model {
         Ok(std::iter::once(mac).chain(self.workers.iter().enumerate().map(worker)).collect())
     }
 
+    /// `machines` for an agent on worker `there` (plan §14): the workers alone.
+    pub fn machines_told(
+        &self,
+        there: WorkerId,
+        now: u64,
+        here: &crate::status_bar::Usage,
+    ) -> Result<Vec<workers::ListedThere>, &'static str> {
+        let listed = self.machines_listed(now, here)?.into_iter().filter(|machine| !machine.here);
+        let told = |(w, machine): (&Worker, Listed)| workers::ListedThere {
+            name: machine.name,
+            yours: w.id == there,
+            os: machine.os,
+            arch: machine.arch,
+            state: machine.state,
+            folders: machine.folders,
+            full_access: machine.full_access,
+            access: machine.access,
+            runners: machine.runners,
+            cpu: machine.cpu,
+            cores: machine.cores,
+            memory: machine.memory,
+            disk: machine.disk,
+        };
+        Ok(self.workers.iter().zip(listed).map(told).collect())
+    }
+
+    /// Whether task `by`'s agent, on a worker, may file one more, `coming` of its on their way: a worker cannot
+    /// flood the inbox.
+    pub fn files_there(&self, by: TaskId, coming: usize) -> Result<(), String> {
+        let filed = self.tasks.list.iter().filter(|t| t.filed_by == Some(by) && t.undone());
+        let waiting = filed.filter(|t| !self.task_started(t.id)).count();
+        match waiting + coming < workers::MAX_FILED_THERE {
+            true => Ok(()),
+            false => Err(format!("{} tasks you filed are not started yet: file no more", workers::MAX_FILED_THERE)),
+        }
+    }
+
     /// The worker that the provider's machine `host` is, once set up.
     pub fn host_worker(&self, host: &HostId) -> Option<&Worker> {
         self.workers.iter().find(|w| w.host.as_ref() == Some(host))
@@ -1668,6 +1705,49 @@ pub(super) mod tests {
         m.tasks.started(ran, Some(1_000));
         m.update(Action::TaskSuggest { task: ran, machine: WorkerId(9) }.sent_by(Origin::Socket));
         assert_eq!(m.tasks.get(ran).and_then(|t| t.suggested), None);
+    }
+
+    /// An agent on a worker is told of the workers, its own marked: no task's title, nothing of this Mac.
+    #[test]
+    fn an_agent_on_a_worker_is_told_of_the_workers_alone() {
+        let mut m = paired();
+        let ran = m.file("secret plan".into(), 3, crate::tasks::State::Captured);
+        m.update(Action::TaskMachine { task: ran, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
+        m.update(Action::TaskJob { task: ran, job: kept(crate::workers::JobState::Running) }.sent_by(Origin::System));
+        let here = crate::status_bar::Usage::default();
+        let told = |m: &Model, there| {
+            serde_json::to_value(m.machines_told(WorkerId(there), 6, &here).unwrap()).unwrap_or_default()
+        };
+        let mine = told(&m, 9);
+        assert_eq!(mine.as_array().map(Vec::len), Some(1), "{mine}");
+        assert_eq!(
+            (&mine[0]["name"], &mine[0]["yours"], &mine[0]["folders"], &mine[0]["os"]),
+            (&"atlas".into(), &true.into(), &serde_json::json!(["app"]), &"Windows".into())
+        );
+        assert!(!mine.to_string().contains("secret plan"), "{mine}");
+        assert_eq!(told(&m, 8)[0]["yours"], false);
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(m.machines_told(WorkerId(9), 6, &here), Err(workers::NO_WORKERS));
+    }
+
+    /// Unstarted tasks one agent there filed are bounded; one started or done makes room.
+    #[test]
+    fn an_agent_on_a_worker_files_no_flood() {
+        let mut m = paired();
+        let most = workers::MAX_FILED_THERE;
+        let filed: Vec<_> = (0..most)
+            .map(|n| {
+                let id = m.file(format!("t{n}"), 3, crate::tasks::State::Captured);
+                m.tasks.filed_by(id, Some(7));
+                id
+            })
+            .collect();
+        assert!(m.files_there(7, 0).is_err());
+        assert_eq!(m.files_there(8, 0), Ok(()), "another's are its own");
+        assert!(m.files_there(8, most).is_err(), "those on their way count");
+        m.tasks.started(filed[0], Some(1_000));
+        assert_eq!(m.files_there(7, 0), Ok(()));
     }
 
     /// `task_new`'s machine: a paired worker online that can take its repository, else why not.

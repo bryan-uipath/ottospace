@@ -408,7 +408,9 @@ impl Jobs {
             | M::Kept { .. }
             // `proof`'s.
             | M::Evidence { .. }
-            | M::EvidencePart { .. } => return Vec::new(),
+            | M::EvidencePart { .. }
+            // `query`'s.
+            | M::Query { .. } => return Vec::new(),
         };
         let Some(j) = self.jobs.get_mut(&job).filter(|j| j.worker == worker) else { return Vec::new() };
         let say = |j: &Job, event: Event| drop(j.tx.send(event));
@@ -487,7 +489,9 @@ impl Jobs {
             | M::Kept { .. }
             // `proof`'s.
             | M::Evidence { .. }
-            | M::EvidencePart { .. } => {}
+            | M::EvidencePart { .. }
+            // `query`'s.
+            | M::Query { .. } => {}
         }
         Vec::new()
     }
@@ -702,8 +706,12 @@ fn event_of(event: msg::Event) -> Option<Event> {
         E::ToolStart { id: i, parent, tool, station: at, label: l, detail: d } => Event::ToolStart {
             id: id(&i)?,
             parent: parent.as_deref().and_then(id),
-            // Labelled there already; a call that attached evidence is drawn as its piece here.
-            tool: if tool == ottospace_core::evidence::TOOL { tool } else { station::tool_label(&tool) },
+            // Labelled there already; a call that attached evidence is drawn as its piece here, one that filed a
+            // task as a way to it.
+            tool: match tool.as_str() {
+                ottospace_core::evidence::TOOL | super::query::TASK_NEW => tool,
+                _ => station::tool_label(&tool),
+            },
             station: Station::named(&at).unwrap_or(Station::Other),
             label: label(&l),
             detail: detail(&d),

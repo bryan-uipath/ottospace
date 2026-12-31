@@ -41,6 +41,7 @@ pub(crate) mod job;
 pub(crate) mod keys;
 mod looks;
 pub(crate) mod proof;
+mod query;
 mod work;
 
 use keys::{Book, Paired};
@@ -773,6 +774,9 @@ impl Workspace {
                         if version >= ottospace_link::msg::ATTACHES {
                             self.send_to(worker, vec![ToWorker::TakesEvidence]);
                         }
+                        if version >= ottospace_link::msg::QUERIES {
+                            self.send_to(worker, vec![ToWorker::TakesQueries]);
+                        }
                         let out = self.workers.jobs.outgoing(worker, true);
                         self.send_to(worker, out);
                     }
@@ -930,6 +934,9 @@ impl Workspace {
             };
             let said = Action::TreesSaid { worker, list: Some(trees.into_iter().map(tree).collect()), why };
             return drop(self.dispatch(said, Origin::System, window, cx));
+        }
+        if let ToMain::Query { job, n, query } = msg {
+            return self.worker_asks((worker, job), n, query, window, cx);
         }
         if matches!(msg, ToMain::Evidence { .. } | ToMain::EvidencePart { .. }) {
             let (back, sent) = self.workers.proofs.heard(worker, &msg, |job| self.workers.jobs.task(worker, job));

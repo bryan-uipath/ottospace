@@ -4074,7 +4074,15 @@ impl Workspace {
         }
     }
 
-    /// Files a task for a socket call once the reader has read what its tags may name: the
+    /// How many tasks of `by`'s agent wait to be filed.
+    fn filing_by(&self, by: TaskId) -> usize {
+        self.filing
+            .iter()
+            .filter(|(_, filing, _)| matches!(filing, Filing::Line { by: Some(id), .. } if *id == by))
+            .count()
+    }
+
+    /// Files a task for a socket call, or an agent on a worker (`workers::query`), once the reader has read what its tags may name: the
     /// reply waits for that, the window does not.
     fn file_when_read(&mut self, filing: Filing, line: String, reply: Sender<String>) {
         let Some(reader) = &self.tags else {
