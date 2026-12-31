@@ -12,7 +12,7 @@ pub const DEFAULT_VIEW: crate::transcript::View = crate::transcript::View::Nativ
 /// Why a client's change to the user's settings is refused.
 pub const USERS_ALONE: &str = "settings are the user's to change";
 
-/// An entry of `repos`: `"~/code/app"`, or `{ "path": "~/code/app", "pinned": true }`.
+/// An entry of `repos`: `"~/code/app"`, or `{ "path": "~/code/app", "pinned": true, "max_running_tasks": 3 }`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged, expecting = "a path, or { \"path\": \"~/code/app\", \"pinned\": true }")]
 pub enum RepoEntry {
@@ -26,6 +26,9 @@ pub struct PinnedRepo {
     pub path: String,
     #[serde(default)]
     pub pinned: bool,
+    /// The most of its tasks that run at once on this Mac. 0: no limit.
+    #[serde(default)]
+    pub max_running_tasks: usize,
 }
 
 /// `null` read as an empty list, as `repos: null` was before it became a list of entries.
@@ -42,6 +45,13 @@ impl RepoEntry {
 
     pub fn pinned(&self) -> bool {
         matches!(self, RepoEntry::Entry(PinnedRepo { pinned: true, .. }))
+    }
+
+    pub fn max_running_tasks(&self) -> usize {
+        match self {
+            RepoEntry::Path(_) => 0,
+            RepoEntry::Entry(entry) => entry.max_running_tasks,
+        }
     }
 }
 
@@ -101,7 +111,9 @@ pub struct Settings {
     #[serde(default)]
     pub editor: Editor,
     /// The repositories the Repos section lists, in its order: added by the user (none by
-    /// default). An entry is a path, or `{ "path": …, "pinned": true }`. One that is a folder of
+    /// default). An entry is a path, or `{ "path": …, "pinned": true, "max_running_tasks": 3 }`: at most
+    /// 3 of its tasks run at once on this Mac, within `max_running_tasks` below (0 or left out: no limit
+    /// of its own). One that is a folder of
     /// repositories (from when this named folders to look in) lists them as one group. `null`: none.
     #[serde(default, deserialize_with = "null_is_empty")]
     pub repos: Vec<RepoEntry>,
@@ -1572,14 +1584,23 @@ pub fn closed_apps(wanted: &[Installed], running_bundles: &[String]) -> Vec<Inst
 }
 
 /// The settings file's text with `repos` as `dirs`, in their order: an entry as the settings
-/// named it, a pinned one as `{"path": …, "pinned": true}`. Only the Repos section's acts write
+/// named it, a pinned or limited one as `{"path": …, "pinned": true, "max_running_tasks": 3}`. Only the Repos section's acts write
 /// it. `Err`: the file is not a JSON object, or its `repos` is not a list of entries: it is left
 /// alone, nothing in it dropped for not being understood.
 pub fn with_repos(text: &str, dirs: &[crate::repos::RepoDir]) -> Result<String, String> {
     repos_of(text)?;
-    let entry = |dir: &crate::repos::RepoDir| match dir.pinned {
-        true => serde_json::json!({"path": dir.text, "pinned": true}),
-        false => serde_json::json!(dir.text),
+    let entry = |dir: &crate::repos::RepoDir| {
+        if !dir.pinned && dir.max_running_tasks == 0 {
+            return serde_json::json!(dir.text);
+        }
+        let mut entry = serde_json::json!({"path": dir.text});
+        if dir.pinned {
+            entry["pinned"] = true.into();
+        }
+        if dir.max_running_tasks > 0 {
+            entry["max_running_tasks"] = dir.max_running_tasks.into();
+        }
+        entry
     };
     with_items(text, "repos", &dirs.iter().map(entry).collect::<Vec<_>>())
 }
@@ -2544,6 +2565,18 @@ mod tests {
         // What the file names now, which an act on the list starts from.
         let now = repos_of(r#"{"repos": ["/a", {"path": "/b", "pinned": true}]}"#).unwrap();
         assert_eq!(now.iter().map(|e| (e.path(), e.pinned())).collect::<Vec<_>>(), [("/a", false), ("/b", true)]);
+        // A limit stays with its entry, pinned or not.
+        let limited =
+            r#"{"repos": [{"path":"/b","pinned":true,"max_running_tasks":3}, {"path":"/a","max_running_tasks":1}]}"#;
+        let read = repos_of(limited).unwrap();
+        assert_eq!(read.iter().map(RepoEntry::max_running_tasks).collect::<Vec<_>>(), [3, 1]);
+        let dir = |entry: &RepoEntry| RepoDir {
+            pinned: entry.pinned(),
+            max_running_tasks: entry.max_running_tasks(),
+            ..RepoDir::new(entry.path(), entry.path())
+        };
+        let written = with_repos("{}", &read.iter().map(dir).collect::<Vec<_>>()).unwrap();
+        assert_eq!(repos_of(&written).unwrap(), read);
         assert_eq!(repos_of("{}"), Ok(vec![]));
         assert!(repos_of(r#"{"repos": "~/code"}"#).is_err());
         // `null` is no repository, not a mistake, and is written over.

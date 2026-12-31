@@ -15,7 +15,8 @@ const NONE_FREE: &str = "no machine can take it now: ↵ puts it in line here";
 /// What ↵ does with the box's line while there is no room for it here.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Waits {
-    /// `5 running here · this would be 2nd in line`; for a machine it names, `5 running on atlas · ..`.
+    /// `5 running here · this would be 2nd in line`; for a machine it names, `5 running on atlas · ..`; held by its
+    /// repository's own limit, `3 running in app · ..`.
     pub line: String,
     /// The machine that would start it now, by its name.
     pub on: Option<String>,
@@ -27,15 +28,11 @@ impl BoxRead<'_> {
         let starts = self.compose_plan()?.starts && self.compose_picked.when == Clock::Now;
         let on = self.draft.as_ref().and_then(|draft| self.box_machine(draft)).map(|worker| worker.id);
         // A machine it names that is gone: refused, not this Mac.
-        if !starts || (self.box_sends() && on.is_none()) || !self.no_room_on(on) {
+        if !starts || (self.box_sends() && on.is_none()) {
             return None;
         }
         let priority = self.draft.as_ref()?.priority.unwrap_or(crate::tasks::default_priority());
-        let line = self.room_line(on);
-        let before = line.iter().filter_map(|id| self.tasks.get(*id)).filter(|task| task.priority <= priority);
-        let place = Model::nth_in_line(before.count() + 1);
-        let here = if on.is_none() { " here" } else { "" };
-        let line = format!("{}{here} · this would be {place}", self.running_on(on));
+        let line = self.would_wait(on, self.box_repo().filter(|_| on.is_none()), priority)?;
         // The machine the user named: no other in its place.
         let spare = if on.is_none() { self.spare() } else { None };
         Some(Waits { line, on: spare.map(|(worker, _)| worker.name.clone()) })
@@ -69,6 +66,17 @@ impl BoxRead<'_> {
         // Never two agents in one checkout.
         let can = can.filter(|w| repo.as_deref().is_none_or(|repo| !self.works_in(w.id, repo)));
         Some((self.most_room(can)?, repo))
+    }
+
+    /// The repository the box's task would work in here, by its path.
+    fn box_repo(&self) -> Option<&str> {
+        let folder = self.compose_taken().map(|taken| taken.place.clone());
+        let shared = || {
+            let (repo, folder) = self.box_shared_place();
+            folder.or(repo)
+        };
+        let dir = folder.or_else(|| self.compose_repo()).or_else(shared)?;
+        self.repo_holding(&dir)
     }
 
     /// The line names files of this Mac's: in its title as found, or not looked up yet; in its body, as typed.

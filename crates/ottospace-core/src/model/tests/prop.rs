@@ -1156,7 +1156,10 @@ impl Gen<'_> {
     fn repo_dirs(&mut self) -> RepoDirs {
         // `/code`: a folder of repositories, from the old settings: a group.
         let dir = |g: &mut Self| if g.rng.one_in(4) { "/code".to_string() } else { g.name(DIRS) };
-        let entry = |g: &mut Self| RepoDir { pinned: g.rng.one_in(3), ..RepoDir::new(&dir(g), "") };
+        let entry = |g: &mut Self| {
+            let (pinned, max_running_tasks) = (g.rng.one_in(3), g.rng.below(3));
+            RepoDir { pinned, max_running_tasks, ..RepoDir::new(&dir(g), "") }
+        };
         let dirs = (0..self.rng.below(4)).map(|_| entry(self)).map(|d| RepoDir { path: d.text.clone(), ..d }).collect();
         let (fixed, worktrees) = (self.rng.below(4) == 0, self.rng.coin().then(|| "/w".into()));
         RepoDirs { dirs, fixed, worktrees, clone: self.rng.coin().then(|| "/code".into()) }
@@ -3700,6 +3703,7 @@ const MAKERS: &[Make] = &[
     |g| Action::WorktreeDelete { path: g.checkout() },
     |_| Action::WorktreesDelete,
     |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
+    |g| Action::RepoLimit { path: g.name(DIRS), most: g.rng.below(3) },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
@@ -10698,7 +10702,7 @@ impl Run {
                     // What the user asked the dispatcher to start, over the limit: filed for room.
                     let asked = origin == Origin::System
                         && matches!(action, Action::AskRouted { .. })
-                        && !m.room_lines().concat().is_empty();
+                        && m.room_lines().iter().any(|line| !line.tasks.is_empty());
                     ensure!(
                         fired || spent || asked || origin == Origin::User,
                         "{origin:?}'s {action:?} wrote the arms"
@@ -10710,7 +10714,7 @@ impl Run {
                             action,
                             Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere
                         ) || (matches!(action, Action::RowMenuChoose { .. })
-                            && m.room_lines().iter().skip(1).any(|line| !line.is_empty())));
+                            && m.workers.iter().any(|w| !m.room_line(Some(w.id)).is_empty())));
                     ensure!(
                         arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"
@@ -10962,6 +10966,8 @@ impl Run {
                         action,
                         Action::RepoAdd { .. }
                             | Action::RepoRemove { .. }
+                            | Action::RepoLimit { .. }
+                            | Action::RowMenuChoose { .. }
                             | Action::QuitConfirm
                             | Action::ReorderDrop
                             | Action::CloneDone { .. }

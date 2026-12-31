@@ -6133,8 +6133,11 @@ impl Workspace {
             let name_cut = cut_drawn(&repo.name, at);
             // The group's folder it is drawn under, if any.
             let group = self.model.repo_dirs.group_of(&repo.path).map(|dir| &dir.path);
+            // Its tasks at work and the most that may be: null without a limit of its own.
+            let running = self.model.repo_running(&repo.path);
             serde_json::json!({
                 "name": repo.name, "path": repo.path, "group": group, "header": header, "folded": folded, "dot": dot,
+                "running": running,
                 "rows": rows,
                 "name_cut": name_cut,
             })
@@ -11050,8 +11053,9 @@ impl Workspace {
     }
 
     /// A repository's name: a chevron that folds its rows (a click anywhere on the line does),
-    /// the name and the number of its checkouts; → (its own folder); under the pointer, + (a
-    /// worktree) and the trash (stop listing it). `at`: its place among the list's rows.
+    /// the name and the number of its checkouts, `2 of 3 running` when its tasks have a limit; → (its own
+    /// folder); under the pointer, + (a worktree) and the trash (stop listing it). A right click: its menu
+    /// (the limit). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
         (n, at): (usize, usize),
@@ -11102,6 +11106,10 @@ impl Workspace {
             .group("repo-name")
             .when(at > 0, |d| d.mt_1())
             .mb_1()
+            .children(self.model.repo_running(&repo.path).map(|(runs, most)| {
+                let said = div().flex_none().pr(px(theme::SPACE_1_5)).text_size(px(theme::TEXT_XS));
+                said.text_color(rgb(theme::MUTED)).child(format!("{runs} of {most} running"))
+            }))
             .child(go.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(
                 words::words("repo-name", selected)
@@ -11116,6 +11124,13 @@ impl Workspace {
             )
             .child(mark(&self.marks, Mark::Repo(n)))
             .child(self.controls.mark(format!("repo-fold:{path}")))
+            .on_mouse_down(MouseButton::Right, {
+                let row = ottospace_core::list::ListRow::RepoHead(path.clone());
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_row_menu_at(row.clone().into(), e.position, window, cx);
+                })
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::RepoFold { path: path.clone(), fold: None }, this.input, window, cx);
             }))

@@ -40,6 +40,8 @@ pub enum Item {
     /// A linked worktree `git worktree lock`ed, or unlocked: a locked one is never deleted.
     LockWorktree,
     UnlockWorktree,
+    /// A repository's name: at most this many of its tasks at once on this Mac; 0, no limit (`Model::repo_most`).
+    RepoLimit(usize),
     /// The Repos section's +: the folder picker, as before; or a repository cloned from GitHub.
     LocalFolder,
     FromGitHub,
@@ -252,6 +254,7 @@ impl Item {
             Item::Level(_) => "level",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
+            Item::RepoLimit(_) => "repo_limit",
             Item::LocalFolder => "local_folder",
             Item::FromGitHub => "from_github",
             Item::ProjectsAdd(Add::Project) => "new_project",
@@ -356,6 +359,7 @@ impl Item {
             Item::Level(access) => access.title(),
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
+            Item::RepoLimit(_) => "Tasks at once",
             Item::LocalFolder => "Local folder…",
             Item::FromGitHub => "From GitHub…",
             Item::ProjectsAdd(Add::Project) => "New project",
@@ -603,6 +607,14 @@ impl Model {
                     items.extend([lock, Item::DeleteWorktree]);
                 }
                 return items;
+            }
+            // One the settings name as itself: a group's, and `OTTOSPACE_REPOS`', have no entry to keep it in.
+            MenuOf::Row(ListRow::RepoHead(path)) => {
+                let own = !self.repo_dirs.fixed && self.repo_dirs.dirs.iter().any(|dir| dir.path == *path);
+                let (most, limits) = (self.repo_most(path), crate::model::room::REPO_LIMITS);
+                let past = (most > *limits.end()).then_some(most);
+                let items = std::iter::once(0).chain(limits).chain(past).map(Item::RepoLimit);
+                return items.filter(|_| own).collect();
             }
             // A folder; a file; a link (shown, never read through).
             MenuOf::Explorer(pane, path) => {
@@ -1043,6 +1055,16 @@ impl Model {
                 };
                 format!("{}P{level}{note}", if on { "✓ " } else { "" })
             }
+            // `✓ no task limit`, `3 tasks at once`.
+            Item::RepoLimit(most) => {
+                let MenuOf::Row(ListRow::RepoHead(path)) = &menu.row else { return String::new() };
+                let on = if self.repo_most(path) == most { "✓ " } else { "" };
+                match most {
+                    0 => format!("{on}No task limit"),
+                    1 => format!("{on}1 task at once"),
+                    _ => format!("{on}{most} tasks at once"),
+                }
+            }
             // Its name, the task's own checked: `✓ atlas`.
             Item::Project(at, _) => {
                 let (MenuOf::TaskProject(id) | MenuOf::HeadProject(id)) = &menu.row else { return String::new() };
@@ -1389,6 +1411,9 @@ impl Model {
             (MenuOf::Link(..), _) => return Some(Action::RowMenuClose),
             // A title's acts: done as the menu closes (`title_act`), none to wait for.
             (MenuOf::Title(_) | MenuOf::Crumb(..), _) => return Some(Action::RowMenuClose),
+            (MenuOf::Row(ListRow::RepoHead(path)), Item::RepoLimit(most)) => {
+                return Some(Action::RepoLimit { path: path.clone(), most: *most });
+            }
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
                 return Some(Action::WorktreeDelete { path: path.clone() });
             }
@@ -1644,6 +1669,7 @@ impl Model {
             action @ Action::ListenShow { .. } => self.listen_act(action, effects),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
+            Action::RepoLimit { path, most } => self.repo_limit(&path, most, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::CloneOpen => self.clone_open(effects),

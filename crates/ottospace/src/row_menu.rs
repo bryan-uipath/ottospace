@@ -74,6 +74,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Back => Some("top:back".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
+        MenuOf::Row(ListRow::RepoHead(path)) => Some(format!("repo-fold:{path}")),
         MenuOf::Row(ListRow::Task(id)) | MenuOf::TaskProject(id) => Some(format!("task:{id}")),
         MenuOf::Row(ListRow::Agent(key)) => Some(format!("agent-menu:{key}")),
         MenuOf::Row(ListRow::RoutineRun(id)) => Some(format!("routine-runmenu:{id}")),
@@ -246,6 +247,13 @@ impl Workspace {
                 self.dispatch(Action::RowMenuClose, self.input, window, cx);
                 self.error = Some(why.into());
                 cx.notify();
+            }
+            // Written to the settings, as the list's other changes are: from the file as it is now.
+            None if self.input == Origin::User && matches!(stood, Some(Action::RepoLimit { .. })) => {
+                self.dispatch(Action::RowMenuClose, self.input, window, cx);
+                if let Some(limit) = stood {
+                    self.change_repos(limit, self.input, window, cx);
+                }
             }
             None => {
                 // An undo it offers counts its seconds from now.
@@ -601,6 +609,7 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
                 | ottospace_core::row_menu::Item::RunSlower
+                | ottospace_core::row_menu::Item::RepoLimit(_)
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::MoveTo(_)

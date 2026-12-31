@@ -26,7 +26,7 @@ impl Model {
             None => NO_ROOM,
             Some(v) => Some(v.cpu.max(v.memory)).filter(|load| !v.on_battery && *load < NO_ROOM)?,
         };
-        (!self.full_on(Some(w.id))).then_some(load)
+        (!self.full_for(Some(w.id), None, None)).then_some(load)
     }
 
     /// The most tasks the user lets it run at once (`workers.max_running_tasks`). 0: no limit.
