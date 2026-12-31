@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Effect, Kind, Model, Origin, STALE_PASS};
+use super::{Action, Confirm, Effect, Kind, Model, Origin, STALE_PASS};
 use crate::agent_mode::{self, AppUse, Level};
 use crate::ax::Frame;
 use crate::features::Feature;
@@ -187,6 +187,8 @@ pub enum UseStep {
     /// An act that reached the app: where it was aimed in the window, what it set, what its agent says it
     /// is doing, and why it failed, if it did.
     Acted {
+        /// When it was asked: its step's time in the audit, and its row's.
+        asked: u64,
         target: Option<crate::Rect>,
         typed: Option<String>,
         status: Option<String>,
@@ -195,7 +197,7 @@ pub enum UseStep {
 }
 
 /// Whether half or more of a window shows on `displays`, under the windows over it.
-fn in_view(seen: &Seen, displays: &[Frame]) -> bool {
+pub fn in_view(seen: &Seen, displays: &[Frame]) -> bool {
     share_shown(seen.frame, seen, displays) >= IN_VIEW
 }
 
@@ -477,6 +479,8 @@ pub(super) fn acts_on(action: &Action) -> bool {
             | Action::AppOpen { .. }
             | Action::LayoutUndo
             | Action::WindowUsed { .. }
+            | Action::AuditsRead { .. }
+            | Action::AuditDelete { .. }
     )
 }
 
@@ -569,7 +573,7 @@ impl Model {
     /// Whether a read or act looks past Taloplex's main window: the Curtain is up, or it fills its display. Any other
     /// window still covers.
     pub fn looks_behind(&self) -> bool {
-        self.curtain.is_some() || self.fill_display
+        self.hidden_behind().is_some()
     }
 
     /// Whether it and the Curtain let what is behind them draw (macOS pauses a page under an opaque one): only
@@ -687,6 +691,7 @@ impl Model {
 
     /// A task's use of a desktop window: its start is stamped, its end a row in the conversation.
     fn window_used(&mut self, task: TaskId, window: u32, what: AppUse, step: UseStep, at: u64) {
+        let mut told = at;
         let refused = match step {
             UseStep::Started => {
                 self.desktop.read.retain(|_, last| at.saturating_sub(*last) < what.every_ms());
@@ -703,19 +708,21 @@ impl Model {
                 None
             }
             UseStep::Refused(why) => Some(why),
-            UseStep::Acted { target, typed, status, failed } => {
+            UseStep::Acted { asked, target, typed, status, failed } => {
                 self.window_claim(window);
                 self.window_acted(window, task, what, (target, typed, status), failed.is_none(), at);
                 // Its turn lasts as long as its cursor would.
                 let until = self.window_acts.get(&window).and_then(|act| act.leaves()).unwrap_or(at);
                 self.desktop.acted.retain(|_, (_, until)| *until > at);
                 self.desktop.acted.insert(window, (task, until));
+                told = asked;
                 failed
             }
         };
         let name = self.desktop.windows.iter().find(|w| w.id == window).map(|w| crate::capture::plain(&w.name, 60));
         let app = name.filter(|name| !name.is_empty()).unwrap_or_else(|| agent_mode::NO_NAME.into());
-        self.use_told(task, (app, agent_mode::NO_PANE), what, refused, at);
+        self.audits.insert(self.audit_name(task));
+        self.use_told(task, (app, agent_mode::NO_PANE), what, refused, told);
     }
 
     /// Whether a picture taken of a window of `app` may stay: the app at See or more.
@@ -792,10 +799,11 @@ impl Model {
     /// Why `origin` may not send `action`, a desktop one. The user's own may always.
     pub(super) fn desktop_refusal(&self, action: &Action, origin: Origin) -> Option<&'static str> {
         let moved: Vec<u32> = match action {
-            Action::DesktopWindows { .. } | Action::WindowUsed { .. } => {
+            Action::DesktopWindows { .. } | Action::WindowUsed { .. } | Action::AuditsRead { .. } => {
                 return (origin == Origin::Socket).then_some(SHELLS_ALONE);
             }
             Action::DesktopGrant { .. } => return (origin != Origin::User).then_some(USERS_ALONE),
+            Action::AuditDelete { .. } => return (origin != Origin::User).then_some(crate::audit::USERS_ALONE),
             Action::WindowPlace { region, .. } if !sized(*region) && origin != Origin::User => {
                 return Some(BAD_RECT);
             }
@@ -852,6 +860,13 @@ impl Model {
                 self.side_rail_fronted(was);
                 self.place_pending(effects);
             }
+            Action::AuditsRead { there } if !by_user => self.audits = there,
+            Action::AuditDelete { task } if self.audited(task) => {
+                // The question is ottospace's own UI: a live window would cover it.
+                self.leave(effects);
+                self.confirm = Some(Confirm { audit: Some(task), ..Confirm::default() });
+            }
+            Action::AuditDelete { .. } => {}
             // The shell's own news, never the user's hand.
             Action::WindowUsed { task, window, what, step, at } if !by_user => {
                 self.window_used(task, window, what, step, at);
@@ -1256,6 +1271,7 @@ mod tests {
         // Behind the Curtain: as without it, so one another app covers is still refused.
         m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
         assert!(m.curtain.is_some() && m.looks_behind());
+        assert_eq!(m.hidden_behind(), Some(crate::audit::Behind::Curtain));
         assert_eq!(may(&m, task, &[]), Ok(1));
         assert_eq!(may(&m, task, &[whole]), hidden);
         m.curtain = None;
@@ -1327,7 +1343,7 @@ mod tests {
         }
         // Task 1 acted: task 2 waits until its cursor has gone.
         let target = Some(crate::Rect { x: 500., y: 20., w: 60., h: 20. });
-        let step = UseStep::Acted { target, typed: None, status: Some("Sending it".into()), failed: None };
+        let step = UseStep::Acted { asked: 1, target, typed: None, status: Some("Sending it".into()), failed: None };
         m.update(
             Action::WindowUsed { task: 1, window: 1, what: AppUse::Press, step, at: 1_000 }.sent_by(Origin::System),
         );
@@ -1416,7 +1432,7 @@ mod tests {
         m.update(Action::DesktopGrant { app: app.clone(), level: Level::Act }.sent_by(Origin::User));
         assert_eq!(m.apps_in_use(1_000), []);
         let status = Some("Sending it".to_string());
-        let step = UseStep::Acted { target: None, typed: None, status, failed: None };
+        let step = UseStep::Acted { asked: 1, target: None, typed: None, status, failed: None };
         let used = Action::WindowUsed { task: 1, window: 1, what: AppUse::Press, step, at: 1_000 };
         m.update(used.sent_by(Origin::System));
         let told = |m: &Model, now| m.apps_in_use(now).into_iter().map(|u| (u.app, u.task, u.live)).collect::<Vec<_>>();
@@ -1455,7 +1471,7 @@ mod tests {
         m.update(used(AppUse::Read, UseStep::Served, 2_900));
         assert!(leaves(&m) > was, "it stays from its end");
         let failed = Some("the control moved".to_string());
-        let step = UseStep::Acted { target: None, typed: Some("secret".into()), status: None, failed };
+        let step = UseStep::Acted { asked: 1, target: None, typed: Some("secret".into()), status: None, failed };
         m.update(used(AppUse::Set, step, 3_000));
         let act = m.window_acts[&1].clone();
         assert_eq!((act.doing("window").as_str(), act.typed), ("filling in failed", None));

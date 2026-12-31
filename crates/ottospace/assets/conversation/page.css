@@ -83,6 +83,11 @@ body.clear .stream .group.activity { background: none; }
 .uses .why { grid-column: 2 / -1; color: var(--err); overflow-wrap: anywhere; }
 .uses .looks { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .uses.refused .ic { color: var(--err); }
+.uses[data-step], .acted { cursor: pointer; }
+.uses[data-step]:hover, .acted:hover { background: color-mix(in srgb, var(--sheen) 3%, transparent); }
+.uses .step[data-step]:hover { color: var(--brand-hi); }
+.acted { display: flex; gap: 10px; align-items: center; padding: 0 12px; font: 12px var(--sans); color: var(--muted); }
+.acted .ic { width: 14px; height: 14px; color: var(--brand-hi); }
 .denied { font: 12px var(--sans); color: var(--err); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rule { display: flex; align-items: center; gap: 10px; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); }
 .rule::before, .rule::after { content: ""; flex: 1; height: 1px; background: var(--border); }

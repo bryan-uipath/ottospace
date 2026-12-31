@@ -69,7 +69,7 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 12;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
@@ -90,6 +90,8 @@ pub const TASKS: u32 = 9;
 pub const ATTACHES: u32 = 10;
 /// The first version that gives a job's work to look at while its agent runs (`Fetch.look`).
 pub const LOOKS: u32 = 11;
+/// The first version whose jobs' agents list machines and file tasks (`TakesQueries`).
+pub const QUERIES: u32 = 12;
 /// The most worktrees a `Trees` lists.
 pub const MAX_TREES: usize = 200;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
@@ -137,6 +139,16 @@ pub struct Evidence {
     pub role: Option<String>,
     /// In bytes: its parts are that many.
     pub size: u64,
+}
+
+/// What a job's agent asks of its main (`docs/ai/remote-workers/plan.md` §14). Its texts are untrusted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "q", rename_all = "snake_case")]
+pub enum Query {
+    /// The workers a task may be suggested for.
+    Machines,
+    /// Files an unstarted task; `machine` is only a suggestion.
+    TaskNew { line: String, body: Option<String>, machine: Option<String> },
 }
 
 /// The worker's first message after `IK`. `pairing` and `pin`: its pin, for reconciliation.
@@ -314,6 +326,16 @@ pub enum ToWorker {
         job: JobId,
         n: u64,
         why: Option<String>,
+    },
+    /// This main answers `Query` (`QUERIES` or later): said on each connection, before its `Start`s. A job started
+    /// without it has no tool to ask one.
+    TakesQueries,
+    /// The answer to query `n`, or why not (`failed`).
+    Queried {
+        job: JobId,
+        n: u64,
+        said: String,
+        failed: bool,
     },
     /// Events up to `seq` are in.
     Ack {
@@ -496,6 +518,12 @@ pub enum ToMain {
         part: u32,
         data: String,
         last: bool,
+    },
+    /// `job`'s agent asks something of the main: only to one that said `TakesQueries` on this connection.
+    Query {
+        job: JobId,
+        n: u64,
+        query: Query,
     },
     /// A routine's run, bounded: the main checks them before it writes them.
     Artifacts {

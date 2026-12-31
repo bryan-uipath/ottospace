@@ -41,6 +41,7 @@ pub(crate) mod job;
 pub(crate) mod keys;
 mod looks;
 pub(crate) mod proof;
+pub(crate) mod query;
 mod there;
 mod work;
 
@@ -774,6 +775,9 @@ impl Workspace {
                         if version >= ottospace_link::msg::ATTACHES {
                             self.send_to(worker, vec![ToWorker::TakesEvidence]);
                         }
+                        if version >= ottospace_link::msg::QUERIES {
+                            self.send_to(worker, vec![ToWorker::TakesQueries]);
+                        }
                         let out = self.workers.jobs.outgoing(worker, true);
                         self.send_to(worker, out);
                     }
@@ -898,6 +902,12 @@ impl Workspace {
         self.dispatch(Action::WorkerLost { worker, at }, Origin::System, window, cx);
     }
 
+    /// `worker`'s connection now, once up.
+    fn conn_of(&self, worker: WorkerId) -> Option<ConnId> {
+        let up = |c: &Conn| matches!(&c.state, State::Up { worker: w, .. } if *w == worker);
+        self.workers.conns.iter().find(|(_, c)| up(c)).map(|(id, _)| *id)
+    }
+
     /// Sealed and sent to `worker`, if its link is up.
     pub(crate) fn send_to(&mut self, worker: WorkerId, msgs: Vec<ToWorker>) {
         let up = self
@@ -931,6 +941,9 @@ impl Workspace {
             };
             let said = Action::TreesSaid { worker, list: Some(trees.into_iter().map(tree).collect()), why };
             return drop(self.dispatch(said, Origin::System, window, cx));
+        }
+        if let ToMain::Query { job, n, query } = msg {
+            return self.worker_asks((worker, job), n, query, window, cx);
         }
         if matches!(msg, ToMain::Evidence { .. } | ToMain::EvidencePart { .. }) {
             let (back, sent) = self.workers.proofs.heard(worker, &msg, |job| self.workers.jobs.task(worker, job));

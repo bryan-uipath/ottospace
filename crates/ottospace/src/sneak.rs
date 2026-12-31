@@ -1054,6 +1054,13 @@ impl Workspace {
             ("diff-moved", _) => name
                 .split_once(':')
                 .and_then(|(pane, at)| Some(Action::DiffMoved { pane: pane.parse().ok()?, at: at.parse().ok()? })),
+            // A steps page's, by its pane (`steps:3:next`).
+            ("steps", _) => {
+                if let Some((pane, id)) = name.split_once(':').and_then(|(pane, id)| Some((pane.parse().ok()?, id))) {
+                    self.steps_press(pane, id, window, cx);
+                }
+                None
+            }
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
                 .split_once(':')

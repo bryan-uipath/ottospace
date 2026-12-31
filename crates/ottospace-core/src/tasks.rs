@@ -23,6 +23,8 @@ pub const MAX_TITLE: usize = 500;
 
 /// The most characters the new-task box holds: a title and the lines after it.
 pub const MAX_PROMPT: usize = 20_000;
+/// `task_new` as each runner's transcript names it (`station::tool_label`).
+pub const TASK_NEW: &str = "ottospace_task/task_new";
 
 /// Who sent a socket request, by the pass it carried. The shell matches the pass; the core never
 /// sees one (`docs/ai/agent-mode.md`, "Who is asking").

@@ -998,10 +998,18 @@ picture of the window as it was (none of a refused one, or without Screen Record
 one right before it (`before`) and one right after (`picture`), the control and where it was, and the text put there.
 Under the Curtain, or with Taloplex filling the display, nothing is pressed or filled unless the one before is kept.
 
+- **See it**: **What it did** in the task's menu (a right click on its row, or ⋯ in its conversation), once there is
+  a step. A pane lists the steps; ← and → (or ↑ ↓) go through them, each act's window before and after with the
+  control outlined, each refusal's reason. **Acts** leaves out the reads. A step under the Curtain, or behind Taloplex
+  filling the display, says so. A click on a picture shows it big. Only you can open it. Needs the web build.
+- **From the conversation**: a click on what it did in an app's own window (`Pressed`, `Read`) opens that step. A turn
+  that pressed, filled in or was refused something ends in a line, `Studio · 4 acts, 1 refused`: a click opens its first.
+- **Delete record…**, in that pane: asks, then deletes the task's steps and their pictures, those in
+  the conversation too. Its words stay.
 - **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture, and an act's outcome, may come in a second line of the
   same `at`), and the pictures, readable by your
   account alone. A window that did not change has one picture for all its steps.
-- **Kept**: 7 days, or until you clear or dismiss the task (one to two minutes after, so an Undo has it back). A
+- **Kept**: 7 days, or until you delete it, or clear or dismiss the task (one to two minutes after, so an Undo has it back). A
   client's dismissal keeps it. About 5,000 steps and 1,000 pictures a task: refusals go first, then the oldest.
 - **What it is not**: proof against an agent. No tool gives an agent these files, but one with a shell runs as
   you and could read or change them. A picture shows what the window showed, a password in clear too.
@@ -2698,7 +2706,7 @@ section("Notes", {
 
 `icon` is `book`, `clock`, `folder`, `list`, `robot` or `web`. The file gives rows and Taloplex draws them: a row has a `title`, and if you like a
 `detail` at its end, a `hover`, `icon: "link"`, a `tone` (`dim` or `error`) and `open`, the full path of a file that a click or ↵ opens in the viewer (⇧: below).
-`key` tells apart two rows of one title from one read to the next, as two repositories' headings. One with `rows` is a heading over them, which folds; one in a heading is a name over its rows, and no deeper. At most 8 sections, 2,000 rows.
+`key` tells apart two rows of one title from one read to the next, as two repositories' headings. `runners` (names of `runners.list()`) draws those agents' icons at its end. One with `rows` is a heading over them, which folds; headings go three deep, `folded: true` starts one closed. In another heading its `detail` stands in place of its count; a top one shows its name and count alone. At most 8 sections, 2,000 rows.
 
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
 most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why; another workspace's open
@@ -2713,10 +2721,11 @@ folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex
 Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
 workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for
 you or for that folder (`~/.claude/plugins/installed_plugins.json`), named `plugin:skill`. A heading
-over the workspace's, by its repository's name, then one over the global ones, each folding (a click or ↵); in each, by
-folder (Agents, Claude, Codex, Claude plugins), then by name. A skill listed through a link (`~/.codex/skills/x` →
-`~/.claude/skills/x`) is dimmed, with a link icon; its hover says where it really is. Hover gives
-the description and file. A click or ↵ opens its `SKILL.md` in a viewer (⇧: below). Read once as Taloplex starts, then only while the section
+over the workspace's, by its repository's name, then one over the global ones, each folding (a click or ↵); in each,
+Common, those two or more agents load, then one group for each agent with skills only it loads (Claude Code only, Codex only).
+Each name is one row, by name, with the icons of the agents that load it. Copies in two folders whose `SKILL.md` is not the same
+say `differs`: the row unfolds to one for each. Hover gives the description, who loads it, each file, and the folders it
+is linked into. A click or ↵ opens its `SKILL.md` in a viewer (⇧: below). Read once as Taloplex starts, then only while the section
 is open (on opening, when the workspace changes, then every 10 s); nothing is written. At most 1,000 skills.
 
 It is [a section as yours can be](#a-section-of-your-own), of `config.builtins.ts`, the file that comes with Taloplex, run by the
@@ -2949,6 +2958,8 @@ The state's `machines` gives `listening`, `networks` (each interface's `name`, `
 each worker's `name`, `state`, `cpu`, `memory`, `disk` (`free`, `total` bytes), `lease_left` (ms), `open`, `tasks` (a count) and `counts` (`1 needs you · 2 running`):
 never the code or the digits.
 `ottospace ctl` `{"cmd":"machines"}` (an agent's `machines` tool) lists them for agents, this Mac first.
+A Claude agent on a worker has `machines` (the workers alone, no task's title) and `task_new` too: it files an
+unstarted task here and may suggest a machine, a chip you pick. Workers set up before version 12: set them up again.
 
 ### Changes
 
