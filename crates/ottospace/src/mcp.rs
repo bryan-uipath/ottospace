@@ -707,6 +707,7 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
         let typed = match *kind {
             "integer" => value.is_u64(),
             "boolean" => value.is_boolean(),
+            "object" => value.is_object(),
             "ids" => value.as_array().is_some_and(|items| items.iter().all(Value::is_u64)),
             "array" => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
             "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
