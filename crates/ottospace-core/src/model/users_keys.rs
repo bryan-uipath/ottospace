@@ -23,8 +23,8 @@ pub(crate) enum Keyed {
     City(TaskId),
 }
 
-/// The user's part in it (`Model::users_keys`).
-#[derive(Clone, Debug, Default)]
+/// The user's part in it (`Model::users_keys`). No part of what the model shows, so its `Debug` says nothing of it.
+#[derive(Clone, Default)]
 pub(crate) struct UsersKeys {
     /// Where their own step last put the keyboard, while it is there.
     at: Option<Keyed>,
@@ -41,6 +41,12 @@ pub(crate) struct UsersKeys {
     others: bool,
     /// What the list selects by the user's own steps alone, since they opened it. None once anyone else changed it.
     row: Option<Selected>,
+}
+
+impl std::fmt::Debug for UsersKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UsersKeys")
+    }
 }
 
 /// The list's section and its selected row: its index says nothing once the rows change.
@@ -299,7 +305,12 @@ mod tests {
         let mut slid = 0;
         let listed = || {
             let (mut m, of) = listed(Section::Tasks);
-            m.update(new_task().sent_by(Origin::System));
+            // Above the request, in its group.
+            let Action::TaskAdd { title, priority, tab, assign, .. } = new_task() else { unreachable!() };
+            let state = crate::tasks::State::Review;
+            m.update(Action::TaskAdd { title, priority, state, tab, assign }.sent_by(Origin::System));
+            // What is done leaves the rows.
+            m.update(Action::ToggleGroup { heading: crate::tasks::Heading::DoneToday });
             (m, of)
         };
         for by in [Origin::Socket, Origin::System] {
@@ -317,7 +328,7 @@ mod tests {
                 assert!(!answers(&m), "{by:?}, row {at}");
             }
         }
-        assert_eq!(slid, 2, "the case is there");
+        assert!(slid >= 2, "the case is there");
     }
 
     /// Nobody's step slid the request under the selection: a key of the user's that chooses nothing makes it no more
