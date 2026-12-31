@@ -420,6 +420,27 @@ pub(super) mod tests {
         assert_eq!(began(&mut m, &effects), [low]);
     }
 
+    /// ⌘↵ in the conversation of a task in line was its Done: it starts it, over the limit, with what is written.
+    #[test]
+    fn command_enter_on_a_task_in_line_starts_it_and_never_finishes_it() {
+        for words in ["", "and the logs"] {
+            let mut m = limited(1, 10);
+            enter(&mut m, "one");
+            let (waits, started) = enter(&mut m, "two");
+            assert!(started.is_empty());
+            m.update(Action::TaskTalk { id: waits }.sent_by(Origin::User));
+            m.update(Action::TalkKeys { on: true }.sent_by(Origin::User));
+            crate::model::chat::tests::typed(&mut m, words);
+            assert_eq!((m.start_key(), m.done_key()), (Some(Action::TalkStart), None), "{words:?}");
+            assert!(!m.done_tip(waits).contains("⌘↵"));
+            let effects = m.update(Action::TalkStart.sent_by(Origin::User));
+            // Pressed again while it starts: neither.
+            assert_eq!((m.start_key(), m.done_key()), (None, None), "{words:?}");
+            assert_eq!(began(&mut m, &effects), [waits], "{words:?}");
+            assert_eq!(m.done_key(), None, "its first turn is on its way");
+        }
+    }
+
     /// `atlas` paired, sharing `app`, at most one task at once there; as many as ever here.
     fn atlas_of_one() -> Model {
         let mut m = limited(0, 0);

@@ -13643,7 +13643,7 @@ impl Workspace {
                 }
             }))
             // ⌘↵ is the new-task box's "start" while it has the keyboard; in a conversation, its Done;
-            // "send now" while there is one to send (`talk_sends`).
+            // its Start while never started (`start_key`); "send now" while there is one to send (`talk_sends`).
             .on_action(cx.listener(|this, _: &TalkGo, window, cx| {
                 // ⌘↵ in Go to: the file below, or a done task resumed (its binding comes before the palette's keys).
                 use ottospace_core::commands::View::{Files, Places};
@@ -13663,6 +13663,8 @@ impl Workspace {
                     let wait = ottospace_core::model::program_edit::Step::Done { pane };
                     this.dispatch(Action::ProgramEdit { wait }, this.input, window, cx);
                 } else if this.comments_go(this.input, window, cx) {
+                } else if let Some(start) = this.model.start_key() {
+                    this.dispatch(start, this.input, window, cx);
                 } else if let Some(Action::TaskDone { id }) = this.model.done_key() {
                     this.done(id, window, cx);
                 }

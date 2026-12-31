@@ -209,12 +209,30 @@ impl Model {
     /// ⌘↵ in the conversation: its Done, while its agent and its members' idle. Mid-turn ⌘↵ sends now: a second
     /// press must not stop the turn it just went into; the header's Done does.
     pub fn done_key(&self) -> Option<Action> {
-        let talk = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?;
-        let id = talk.task.task()?;
+        let id = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?.task.task()?;
+        self.key_finishes(id).then_some(Action::TaskDone { id })
+    }
+
+    /// ⌘↵ in the conversation of a task never started: its Start agent, over the limit too, never its Done.
+    pub fn start_key(&self) -> Option<Action> {
+        let id = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?.task.task()?;
+        self.key_starts(id).then_some(Action::TalkStart)
+    }
+
+    /// Whether ⌘↵ in task `id`'s conversation starts it: its Start says the key.
+    pub fn key_starts(&self, id: TaskId) -> bool {
+        self.never_started(id) && self.call(id).next().is_none() && self.resumes(&Subject::Task(id)) == Some(false)
+    }
+
+    /// Whether ⌘↵ in task `id`'s conversation is its Done: its Done says the key. Not while it is on its way
+    /// (its worktree made, its agent starting): a second press of the start.
+    pub fn key_finishes(&self, id: TaskId) -> bool {
+        let subject = Subject::Task(id);
+        let comes = self.making.iter().any(|m| m.task == id) || self.starting.iter().any(|(of, _)| *of == subject);
         let idle = !self.call_waits(id)
-            && !self.works(&talk.task)
+            && !self.works(&subject)
             && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
-        (idle && self.finish(&talk.task)?.done).then_some(Action::TaskDone { id })
+        idle && !comes && !self.key_starts(id) && self.finish(&subject).is_some_and(|buttons| buttons.done)
     }
 
     /// The seal of the user's Done plays on while its task is done and put away: an Undo, or the
@@ -665,7 +683,8 @@ impl Model {
     /// Done's tip: what Done does, and with the task's worktree, before the user presses it.
     /// e.g. "I'm done: stop the agent, finish the task · Removes worktree fix-login, unless it has changes · ⌘↵".
     pub fn done_tip(&self, id: TaskId) -> String {
-        format!("{} · ⌘↵", self.done_does(id))
+        let key = if self.key_finishes(id) { " · ⌘↵" } else { "" };
+        format!("{}{key}", self.done_does(id))
     }
 
     fn done_does(&self, id: TaskId) -> String {
@@ -1973,10 +1992,8 @@ mod tests {
         m.update(Action::OpenCompose { text: "fix login".into() });
         m.update(Action::ComposeEnter);
         let tip = "I'm done: stop the agent, finish the task · Closes its workspace";
-        assert_eq!(
-            m.done_tip(1),
-            format!("{tip} · Removes worktree swift-robin once made, unless it has changes · ⌘↵")
-        );
+        // On its way: ⌘↵ is not its Done (a start pressed twice).
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin once made, unless it has changes"));
         let made = Action::WorktreeAdded {
             repo: "/code/app".into(),
             path: WORKTREE.into(),

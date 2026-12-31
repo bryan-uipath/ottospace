@@ -1007,6 +1007,8 @@ impl Workspace {
     /// something: the one way to start or go on with an agent once it is not running.
     pub(crate) fn start_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let (label, tip) = start_words(self.model.talk_resumes()?);
+        let keyed = self.model.talk_lane().and_then(|of| of.task()).is_some_and(|id| self.model.key_starts(id));
+        let tip = if keyed { "Start this task's agent: its task is sent once · ⌘↵" } else { tip };
         let button = self.talk_button("talk-start", label, tip).text_color(rgb(theme::PRIMARY));
         Some(button.on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkStart, this.input, window, cx))),

@@ -1133,7 +1133,8 @@ impl Workspace {
             controls.push(control("talk-cancel", "Cancel", None, tip, ControlLook::Plain));
         }
         if let (Some(id), true) = (place.task(), buttons.is_some_and(|b| b.done)) {
-            controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));
+            let key = self.model.key_finishes(id).then_some("⌘↵");
+            controls.push(control("talk-done", "✓ Done", key, self.model.done_tip(id), ControlLook::Done));
         }
         if place.task().is_some() && subject.task().is_some() {
             controls.push(control("talk-more", "⋯", None, crate::finish::MORE_TIP.into(), ControlLook::Plain));
@@ -1282,6 +1283,7 @@ impl Workspace {
                 .map(|image| image.id().to_string())
                 .collect(),
             start: start.map(str::to_string),
+            start_key: start.is_some() && task.is_some_and(|id| self.model.key_starts(id)),
             offer: offer.filter(|_| chat.drilled().is_none()),
             task: None,
             mention: chat_page::mentions(&self.model).filter(|_| keyed),

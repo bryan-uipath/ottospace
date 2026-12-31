@@ -13197,7 +13197,7 @@ fn a_task_filed_for_later_starts_in_the_new_worktree_its_box_chose() {
 }
 
 /// `max_running_tasks`: the user's ↵ over it files the task to wait for room, its row saying its place; it starts
-/// by itself once one ends, and Start now in its menu starts one over the limit.
+/// by itself once one ends; Start now in its menu, or ⌘↵ in its conversation, starts one over the limit.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
@@ -13214,12 +13214,12 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
         let task = task(o, id);
         (task["state"] == "running" && task["later"].is_null()).then_some(())
     };
-    for name in ["o n e", "t w o", "t h r e e"] {
+    for name in ["o n e", "t w o", "t h r e e", "f o u r"] {
         otto.user_key("cmd-n");
         otto.user_key(&format!("{name} enter"));
         otto.wait_for("one at work", |o| runs(o, 1));
     }
-    for id in [2, 3] {
+    for id in [2, 3, 4] {
         assert_eq!(task(&otto, id)["later"]["when"], "room", "{}", task(&otto, id));
     }
     let notice = otto.call(json!({"cmd": "state"}))["notice"].clone();
@@ -13235,6 +13235,12 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
     assert_eq!(otto.drawn()["row_menu"]["items"][0]["label"], "Start now");
     otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
     otto.wait_for("the third at work, over the limit", |o| runs(o, 3).and_then(|()| runs(o, 2)));
+    // ⌘↵ in the conversation of one in line starts it too: it was its Done.
+    otto.user_click(at(otto.control("task:4"), 0.3, 0.5));
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    assert_eq!(task(&otto, 4)["later"]["when"], "room");
+    otto.user_key("cmd-enter");
+    otto.wait_for("the fourth at work, not done", |o| runs(o, 4));
 }
 
 /// Where's list in the new-task box: its Existing branch tab, clicked, lists the repository's checkouts by branch,

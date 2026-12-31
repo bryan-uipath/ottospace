@@ -180,6 +180,7 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .field .mic { flex: none; margin-top: 3px; }
 .field .mic.on { color: var(--err); }
 .field .startbtn { flex: none; font: 12px var(--sans); color: var(--brand-hi); border: 1px solid color-mix(in srgb, var(--brand-hi) 25%, transparent); background: var(--brand-subtle); border-radius: 5px; padding: 1px 8px; cursor: pointer; }
+.field .startbtn kbd { font: 10px var(--mono); color: var(--muted); margin-left: 6px; }
 .images { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
 .images .img { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 2px 0 6px; display: inline-flex; gap: 4px; align-items: center; }
 .images .img .x, .qitem .ib { cursor: pointer; }
