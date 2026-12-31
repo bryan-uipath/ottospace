@@ -194,6 +194,50 @@ pub fn land_at(
     Ok((path, branch))
 }
 
+/// Where a look at job `job`'s worktree is kept, by what: `at`, its commit; `from`, the one its change is from.
+fn look_ref(job: &str, what: &str) -> Option<String> {
+    let plain = !job.is_empty() && job.len() <= 64 && job.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    plain.then(|| format!("refs/ottospace/look/{job}/{what}"))
+}
+
+/// `pack`, a look at job `job`'s worktree (its commit, the one it is over, the one its change is from), kept in the
+/// user's own repository at `repo` under refs of ours alone: no branch, no worktree, no file.
+pub fn look(repo: &Path, job: &str, (at, head, from): (&str, &str, Option<&str>), pack: File) -> Result<(), String> {
+    let work = Work { name: String::new(), commit: at.into(), head: head.into() };
+    named(&work)?;
+    let (Some(at_ref), Some(from_ref)) = (look_ref(job, "at"), look_ref(job, "from")) else {
+        return Err("not a job's name".into());
+    };
+    let off = programs(repo, WITHIN)?;
+    unpack(repo, &off, &work, pack)?;
+    let under =
+        |old: &str| ask(repo, &["merge-base", "--is-ancestor", old, at]).map_err(|_| "its commits do not add up");
+    under(head)?;
+    if let Some(from) = from {
+        let sound = if commit_id(from) { under(from).map(drop) } else { Err("not a commit") };
+        sound?;
+        ask_past(repo, &off, &["update-ref", "--no-deref", &from_ref, from])?;
+    }
+    ask_past(repo, &off, &["update-ref", "--no-deref", &at_ref, at]).map(drop)
+}
+
+/// The last look at job `job`'s worktree kept there: its commit, and the one its change is from.
+pub fn looked(repo: &Path, job: &str) -> Option<(String, Option<String>)> {
+    let of = |what: &str| {
+        let name = format!("{}^{{commit}}", look_ref(job, what)?);
+        ask(repo, &["rev-parse", "--verify", "--quiet", &name]).ok().filter(|id| commit_id(id))
+    };
+    Some((of("at")?, of("from")))
+}
+
+/// What was kept of it goes; git's own gc takes its objects.
+pub fn unlook(repo: &Path, job: &str) {
+    let Ok(off) = programs(repo, WITHIN) else { return };
+    for name in ["at", "from"].into_iter().filter_map(|what| look_ref(job, what)) {
+        let _ = ask_past(repo, &off, &["update-ref", "--no-deref", "-d", &name]);
+    }
+}
+
 fn named(work: &Work) -> Result<(), String> {
     match commit_id(&work.commit) && commit_id(&work.head) {
         true => Ok(()),
@@ -575,6 +619,29 @@ mod tests {
         let astray = Work { name: "x".into(), commit: work.head.clone(), head: work.commit.clone() };
         let place = || Ok((dir.0.join("tree"), "fix".to_string()));
         assert!(land_at(&app, &astray, empty(&dir.0, &app), place).unwrap_err().contains("add up"));
+    }
+
+    /// To look at alone: a commit under a name of ours, no branch, no file; gone when let go.
+    #[test]
+    fn a_look_is_read_and_checks_nothing_out() {
+        let (dir, app) = scratch("look");
+        let head = repo(&app);
+        std::fs::write(app.join("a"), "changed").unwrap();
+        ask(&app, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "b"]).unwrap();
+        let at = ask(&app, &["rev-parse", "HEAD"]).unwrap();
+        ask(&app, &["reset", "-q", "--hard", &head]).unwrap();
+        let take = |job: &str, at: &str, from: &str| look(&app, job, (at, &head, Some(from)), empty(&dir.0, &app));
+        let branches = || ask(&app, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"]).unwrap();
+        let before = branches();
+        assert!(take("../heads/x", &at, &head).is_err(), "a job's name is no path");
+        assert!(take("job-1", &at, "--all").is_err());
+        assert!(take("job-1", &head, &at).is_err(), "from a commit not under it");
+        assert_eq!(looked(&app, "job-1"), None);
+        take("job-1", &at, &head).unwrap();
+        assert_eq!(looked(&app, "job-1"), Some((at, Some(head))));
+        assert_eq!((branches(), std::fs::read_to_string(app.join("a")).unwrap()), (before, "a".into()));
+        unlook(&app, "job-1");
+        assert_eq!(looked(&app, "job-1"), None);
     }
 
     /// Hooks and settings changed there are named; a link to one's own instructions is not.

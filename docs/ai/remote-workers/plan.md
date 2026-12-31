@@ -447,8 +447,8 @@ Slices: ~~the tool, the worker's checks and the link; the main and the shelf, fo
 
 ## 13. A machine's change in the code view
 
-The code view of a task on a machine shows its worktree there, never this Mac's checkout. The worker's half is built
-(version 11); the main's is not yet.
+The code view of a task on a machine shows its worktree there, never this Mac's checkout. Built (a worker of
+version 11).
 
 - **How:** `Fetch` with `look`: the snapshot *Bring back* takes (§11), with its checks and limits, but while the
   agent still runs. It may catch a file half written: the next look has it whole.

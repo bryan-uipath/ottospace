@@ -266,7 +266,7 @@ impl JobState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::chat::tests::{events, texts, typed};
     use crate::model::sending::tests::{ATLAS, job, live, rows};
@@ -274,7 +274,7 @@ mod tests {
     use crate::transcript::{Event, Outcome};
 
     /// A task whose agent runs on `atlas`, its turn over.
-    fn there() -> (Model, Subject, TaskId) {
+    pub(crate) fn there() -> (Model, Subject, TaskId) {
         let (mut m, two, id) = live();
         m.repo_dirs.worktrees = Some("/trees".into());
         m.tasks.set_machine(id, Some(ATLAS));

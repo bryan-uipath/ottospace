@@ -330,6 +330,8 @@ impl Workspace {
             "refreshing": self.model.empty_folder(At::Rail).is_some_and(|root| self.model.prs_refreshing(root)),
             "checks": self.model.empty_folder(At::Rail).and_then(|root| self.model.shown_pr(root)?.checks_word()),
             "last": self.model.rail_is_last(),
+            "away": self.model.code_away_on(),
+            "away_says": self.model.look_says(),
             "kept": self.model.rail_pick_kept(),
             "open": path,
             "fate": self.model.rail_shown_file().and_then(|file| file.fate(80)),
@@ -472,7 +474,10 @@ impl Workspace {
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
         let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(dir, &files, cx));
         let progress = counts.is_some().then(|| self.rail_progress(cx)).flatten();
-        let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
+        // Its branch's here: none of a machine's.
+        let strip = (counts.is_some() && self.model.code_away().is_none())
+            .then(|| self.stack_strip(dir, At::Rail, cx))
+            .flatten();
         let list = places.or(links).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
         let list = div().flex_1().min_h_0().child(list);
         let commits = counts.is_some().then(|| self.rail_commits_view(cx)).flatten();
@@ -528,6 +533,8 @@ impl Workspace {
         // The workspace on show has no checkout: whose this is.
         let last = (self.model.rail_is_last())
             .then(|| div().flex_none().child("last workspace").text_xs().text_color(rgb(theme::MUTED)));
+        let on = self.model.code_away_on().map(|on| div().flex_none().child(format!("on {on}")));
+        let last = last.or(on.map(|on| on.text_xs().text_color(rgb(theme::MUTED))));
         let head = div().flex_none().h(px(HEAD + 6.)).px_3().flex().items_center().gap_2().text_sm();
         head.border_b_1()
             .border_color(rgb(theme::BORDER))
@@ -544,7 +551,9 @@ impl Workspace {
         let cut = matches!(listing, Some(Listing::Read { cut: true, .. }))
             || change.is_some_and(|change| change.head.is_none() && matches!(change.local, Some((_, true))));
         let cut = self.model.rail_commit().map_or(cut, |commit| commit.cut);
+        let away = self.model.look_says();
         let says = match listing {
+            None | Some(Listing::Unlisted) if let Some(says) = &away => says.clone(),
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
             Some(Listing::Unread) => self.model.unread_why(dir),
             Some(_) if files.is_empty() && self.model.rail_commit().is_some() => {
@@ -560,10 +569,14 @@ impl Workspace {
             Some(Listing::Read { .. }) => "No changes from the base".into(),
         };
         let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center().gap_2();
+        let old = away.filter(|_| !matches!(listing, None | Some(Listing::Unlisted)));
+        let says = old.map_or(says.clone(), |old| format!("{says} · {old}"));
         let line = line.text_xs().text_color(rgb(theme::MUTED)).child(cut_text(says).flex_1());
+        // The pull request of the branch here is none of a machine's.
+        let here = self.model.code_away().is_none();
         line.children(self.tour_button(RAIL, cx))
-            .children(self.rail_pr_mark(dir, cx))
-            .children(self.rail_refresh(dir, cx))
+            .children(here.then(|| self.rail_pr_mark(dir, cx)).flatten())
+            .children(here.then(|| self.rail_refresh(dir, cx)).flatten())
     }
 
     /// How far the change is read, over its files (`progress_bar`).
