@@ -191,7 +191,8 @@ An `access: read` agent in another station's worktree reads finished work and ch
 - **It can't write** (`agents::reader_args`): `dontAsk`, the tools Read, Grep, Glob and Bash, of ours `factory_result` alone, and no
   settings, hooks, skills or servers, the user's or the branch's; its permission mode can't be changed. The shell runs what only reads: no tests.
   Its git (`child::git_only_reads`) runs no hook, monitor, filter or signature program the repository's own config
-  names, and fetches nothing; a repository whose config sets a diff program (`diff.external`, `diff.<name>.command`, `.textconv`) gets no review, with why. The same when gone on with, and always drawn natively.
+  names, and fetches nothing; a repository whose config sets a diff program (`diff.external`, `diff.<name>.command`, `.textconv`) gets no review, with why,
+  as does one with a submodule whose config names any of these. What else writes that config meanwhile already runs as the user. The same when gone on with, and always drawn natively.
 - **It is of a commit.** The entry that starts it has its worktree's (`Started.commit`). `done` from the work before is refused while something is not
   committed (inside a submodule, not looked at), and a review's if the commit changed as it read. The user sees which one it approved; nothing compares it with a later push yet: landing will.
 - **It decides**: `approve`, on by that way; `changes`, with `findings`, back by that way, in the same worktree whichever station takes it, told them as data;

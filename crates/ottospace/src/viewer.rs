@@ -5920,6 +5920,11 @@ mod tests {
             assert_eq!(git(args, true), Ok(true), "{args:?}");
         }
         assert!(!ran.exists());
+        // A hook the config names, run as `status` writes the index.
+        assert_eq!(git(&["config", "hook.own.command", &touch], false), Ok(true));
+        assert_eq!(git(&["config", "hook.own.event", "post-index-change"], false), Ok(true));
+        assert_eq!(git(&["add", "--refresh", "."], true), Ok(true));
+        assert!(!ran.exists());
         let remote = top.to_string_lossy();
         assert_eq!(git(&["ls-remote", &remote], true), Ok(false), "nothing is fetched");
         for key in ["diff.external", "diff.own.textconv", "diff.own.command"] {
@@ -5927,6 +5932,13 @@ mod tests {
             assert!(git(&["diff"], true).unwrap_err().contains(key));
             assert_eq!(git(&["config", "--unset", key], false), Ok(true));
         }
+        // Its submodule's config is read there alone.
+        assert_eq!(git(&["init", "-q", "sub"], false), Ok(true));
+        assert_eq!(git(&["-C", "sub", "commit", "-q", "--allow-empty", "-m", "one"], false), Ok(true));
+        assert_eq!(git(&["-c", "core.fsmonitor=false", "add", "sub"], false), Ok(true));
+        assert_eq!(git(&["status"], true), Ok(true));
+        assert_eq!(git(&["-C", "sub", "config", "filter.own.clean", &touch], false), Ok(true));
+        assert!(git(&["status"], true).unwrap_err().contains("filter.own.clean"));
     }
 
     /// A function moved to another file, its first line edited: each file's diff says where the other half
