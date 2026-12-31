@@ -17,7 +17,7 @@ What the section does today: [reference.md](../../reference.md), "Projects" and 
 | Rows, keys, folding, fields, menus, drags, drawn | Which rows, their order, pins, priority, due dates |
 | Moving and writing a file safely: never over unsaved text | Archive, Trash, new projects, front matter, to-dos |
 
-So Rust knows no notes, no to-dos, no archive. About 5,400 lines go (with their tests); what comes is general.
+So Rust knows no notes, no to-dos, no archive. About 5,300 lines go (with their tests); what comes is general.
 
 **To-dos: agreed, none in core.** Two things outside the section use them, and need a way in: Ask ("remind me to …") and an agent's suggestion. See "To-dos".
 
@@ -28,16 +28,16 @@ type Tag = {
   name: string;                     // what follows the mark: `offline-sync`
   title?: string;                   // `Offline sync`
   kind?: string;                    // a word for people and agents: "project", "area", "ticket"
-  folder?: string;                  // where a task with no repository works
+  folder?: string;                  // its own: a task with no repository works there; with a note alone, in the note's
   note?: string;                    // the file an agent is pointed to
-  links?: string[];                 // the first that is a repository in Repos is where a task starts
+  links?: { text: string; open: string }[];   // as written, and where it is; the first that is a repository in Repos is where a task starts
   about?: Record<string, string>;   // given to an agent that asks for the projects: { due: "2027-01-15" }
 };
 
 declare function tags(title: string, how: {
   mark: "#" | "^";
   list: () => Tag[] | Promise<Tag[]>;                                              // in the order they are offered
-  context?: (tag: Tag, task: { title: string }) => string | null | Promise<string | null>;   // as a task with it starts
+  context?: (tag: Tag) => string | null | Promise<string | null>;                  // as a task with it starts
   every?: string;                                                                  // `5m`, for a list from the network; 10 s if left out
 }): void;
 ```
@@ -53,7 +53,8 @@ declare function tags(title: string, how: {
 | e.g. | the notes' projects, Linear's | Jira tickets, a customer, past conversations |
 
 - **Not `@`, `>`, `$` or `%`**: those choose what runs and where. Nor a mark of its own: a typed `!word` would change its meaning as a file is turned on.
-- Two providers may share a mark. Of two of one name the first has it, as today.
+- Two providers may share a mark. Of two of one name the first has it, as today; what is open (a tab, a pane) comes before any.
+- **A `^` is kept with who gave it.** A tab's `^MST-1234` whose tab has closed since never becomes Jira's: only the provider it was taken from gives its context.
 - **Tickets become useful**: today a `^` is stored and nothing reads it. `context` is what it lacked.
 
 **Context.** Run once, as the task starts, 5 s at most.
@@ -64,7 +65,8 @@ declare function tags(title: string, how: {
 - With no `context`, an agent gets today's one line: where the note is.
 
 **When `list` runs.** At the start, then every 10 s while names show (the box, Tasks, the focus editor, a section that asks), and after a run of its section.
-The last answer is kept in Taloplex's folder: at the next start names are there at once, and if bun fails they stay. As a list runs by itself, one that a save adds waits for a click, as a
+The last answer is kept in Taloplex's folder: at the next start names are there at once, and if bun fails they stay. It is dropped as the
+file, or a setting the list asked for (`notes_dir`), changes: another folder's `#sync` is another project. As a list runs by itself, one that a save adds waits for a click, as a
 status item does.
 
 Names, titles and folders are never in the state, and a client's line is not offered them, as today.
@@ -98,13 +100,11 @@ type Action = { title: string; icon?: "plus" | "file" } & (
 );
 declare function section(title: string, how: {
   icon: "book" | "clock" | "folder" | "list" | "robot" | "web";
-  rows: (now: { unfolded: string[]; opened: boolean }) => Item[] | Promise<Item[]>;
+  rows: (now: { unfolded: string[] }) => Item[] | Promise<Item[]>;
   empty?: string;
   actions?: Action[];                                   // its header's +; rows too, while it is empty
   run?: Record<string, (...given: any[]) => unknown>;   // given `with`, then what Taloplex adds: below
-  preview?: boolean;                                    // a built-in shown only with `config_ts` on
 }): void;
-// `opened`: the first read since the section opened; what was kept to undo a click can go.
 ```
 
 | A press on | Adds, after `with` |
@@ -115,8 +115,9 @@ declare function section(title: string, how: {
 
 - **What is seen comes first, the work after.** A box flips and a dragged row moves in that frame; then `run`. A run took 53 ms at the median, 104 at most ([marks.md](marks.md)).
   It fails: the row goes back, and a notice says why. An `input` keeps the field and the words.
+- **A row whose box you ticked stays, struck through, until the section closes**, though the next read leaves it out: another click unticks it. Taloplex keeps it, not the file.
 - **One at a time, in order**, for a section. Two quick clicks on a box are two runs, each told its own state.
-- 2,000 rows stay the most: what is folded is `later`, so 500 projects are 500 rows.
+- 3,000 rows at most, for 2,000: what is folded, a heading too, is `later`, so all five kinds at 500 fit unfolded.
 - **Read again at once** after a run, and when what it asked Taloplex for changes, at most once a second: Bryan's rule for city layers.
 - A row's fold goes by its own `key` where it has one, so a project that moves from Quiet to Active stays open.
 - `run` acts as a script does (`Origin::Script`), with the person's press behind it. A client's click does nothing, as today.
@@ -126,22 +127,26 @@ declare function section(title: string, how: {
 The file can use bun's own calls. These know what bun cannot: what you have open and not saved.
 
 ```ts
+type In = { in: string };   // the folder it must be in, with no link on the way from there
 declare const files: {
-  /** Fails if its text is no longer `was` (null: it must not exist), or it has unsaved text. Never half written. */
-  write(path: string, text: string, how: { was: string | null }): Promise<void>;
-  /** Never over one there; makes the folder. Not with unsaved text in it. Panes that show it follow. */
-  move(from: string, to: string): Promise<void>;
-  trash(path: string): Promise<void>;
+  /** Fails if its text is no longer `was` (null: it must not exist), or it has unsaved text. Never half written. Makes the folder. */
+  write(path: string, text: string, how: In & { was: string | null }): Promise<void>;
+  /** Never over one there; makes the folder. Panes that show it follow. */
+  move(from: string, to: string, how: In): Promise<void>;
+  trash(path: string, how: In): Promise<void>;
 };
 declare const projects: {
   /** Each `#` name there is, listed or only on a task, with its open tasks, what needs you first. */
-  list(): Promise<(Tag & { focused: boolean; tasks: { id: number; needsYou: boolean; running: boolean }[] })[]>;
+  list(): Promise<{ name: string; listed: boolean; focused: boolean; tasks: { id: number; needsYou: boolean }[] }[]>;
 };
 declare const settings: { get(key: "notes_dir" | "todo_note"): Promise<string | null> };
 declare function notice(text: string, how?: { undo?: Act }): Promise<void>;
 ```
 
-`files` and `notice` answer only in what you pressed. An agent at work on a project stops its Archive: the file sees `running` and refuses.
+- `files` and `notice` answer only in what you pressed.
+- **`move` and `trash` refuse while an agent is at work there**, one that waits for you too: on a task whose `#` has that path as its note, or in its folder. Taloplex looks as it moves, so
+  no task can start between a look and the move, and no file has to remember to ask.
+- Another program that writes in the same instant can still lose its change, as today: `was` is read again just before the write, but no lock is taken.
 
 ## Projects on it
 
@@ -161,9 +166,10 @@ type Entry = { path: string; name: string; folder: boolean; note: string | null;
 function entries(dir: string): Entry[] {
   if (!existsSync(dir)) return [];
   const found = readdirSync(dir, { withFileTypes: true }).filter((e) => !e.name.startsWith(".") && (e.isDirectory() || (e.isFile() && e.name.endsWith(".md"))));
+  const plain = (path: string) => existsSync(path) && lstatSync(path).isFile();   // no link: it could lead anywhere
   return found.slice(0, 500).map((e): Entry => {
     const path = `${dir}/${e.name}`;
-    const note = e.isFile() ? path : (["README.md", "index.md"].map((name) => `${path}/${name}`).find(existsSync) ?? null);
+    const note = e.isFile() ? path : (["README.md", "index.md"].map((name) => `${path}/${name}`).find(plain) ?? null);
     const text = (note && read(note)) || "";
     const [, head = ""] = /^---\n([\s\S]*?)\n---/.exec(text) ?? [];
     const front = Object.fromEntries([...head.matchAll(/^(\w+):[ \t]*([^#\n]*?)[ \t]*(?:#.*)?$/gm)].map(([, key, value]) => [key, value]));
@@ -185,7 +191,7 @@ tags("Projects", {
   list: async () => {
     const dir = await notes();
     const of = (kind: string, folder: string) => ordered(entries(`${dir}/${folder}`)).map(({ name, title, path, folder, note, front }): Tag => ({
-      name, title, kind, folder: folder ? path : dir, note: note ?? undefined,
+      name, title, kind, folder: folder ? path : undefined, note: note ?? undefined,
       about: Object.fromEntries(Object.entries(front).filter(([key]) => key === "priority" || key === "due")),
     }));
     return [...of("project", "projects"), ...of("area", "areas")];
@@ -207,16 +213,17 @@ async function todoNote(): Promise<string> {
   thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
   const week = Math.ceil(((thursday.getTime() - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / DAY + 1) / 7);
   const pattern = (await settings.get("todo_note")) ?? "todo.md";
+  if (!pattern.endsWith(".md") || pattern.split("/").some((part) => !part || part.startsWith("."))) throw new Error("todo_note is a Markdown file inside your notes folder");
   const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const year = pattern.includes("{week}") ? thursday.getUTCFullYear() : now.getFullYear();
   return `${await notes()}/${pattern.replace("{year}", `${year}`).replace("{week}", String(week).padStart(2, "0")).replace("{date}", date)}`;
 }
 
-type Todo = { line: number; words: string; done: boolean; under: string; key: string };
+type Todo = { line: number; words: string; done: boolean; under: string; key: string; alike: number };
 function todosIn(text: string): Todo[] {
   let [under, code] = ["", false];
   const seen = new Map<string, number>();
-  return text.split("\n").flatMap((line, at) => {
+  const all = text.split("\n").flatMap((line, at) => {
     if (/^\s*(`{3}|~{3})/.test(line)) code = !code;
     const head = !code && /^#{1,6} (.+)$/.exec(line);
     if (head) under = /^to-?\s?dos?$/i.test(head[1].trim()) ? "" : head[1].trim();
@@ -226,29 +233,27 @@ function todosIn(text: string): Todo[] {
     seen.set(same, (seen.get(same) ?? 0) + 1);
     return [{ line: at, words: box[2].trim(), done: box[1] !== " ", under, key: `${same}\n${seen.get(same)}` }];
   });
+  return all.map((todo) => ({ ...todo, alike: all.filter(({ words, under }) => words === todo.words && under === todo.under).length }));
 }
 
 const newTodo: Action = { title: "New to-do", icon: "plus", press: { run: "todo" }, input: { hint: "To do", again: true } };
 
 section("Projects", {
   icon: "folder",
-  preview: true,
   empty: "A project keeps a note and its tasks together. An area is one with no end.",
   actions: [
     { title: "New project", press: { run: "create", with: ["projects"] }, input: { hint: "Project name" } },
     newTodo,
     { title: "Change notes folder…", press: { call: "settings.pickFolder", with: ["notes_dir"] } },
   ],
-  rows: async ({ unfolded, opened }) => {
-    if (opened) await store.set("ticked", []);
+  rows: async ({ unfolded }) => {
     const [dir, known, note] = [await notes(), await projects.list(), await todoNote()];
-    const ticked = ((await store.get("ticked")) ?? []) as string[];
     const away = ({ path, title }: { path: string; title: string }, open = 0): Action[] => [
       { title: "Archive", press: { run: "archive", with: [path] } },
       { title: "Delete…", press: { run: "trash", with: [path] }, asks: { title: `Delete ${title}?`, detail: open ? `${open} open tasks keep its name.` : undefined, yes: "Move to Trash" } },
     ];
     // A folder's files, read only once it is unfolded; so are the folders in it.
-    const inside = (folder: string): Row[] => readdirSync(folder, { withFileTypes: true }).filter((e) => !e.name.startsWith(".") && (e.isFile() || e.isDirectory())).slice(0, 500)
+    const inside = (folder: string): Row[] => !existsSync(folder) ? [] : readdirSync(folder, { withFileTypes: true }).filter((e) => !e.name.startsWith(".") && (e.isFile() || e.isDirectory())).slice(0, 500)
       .sort((a, b) => Number(b.name === "README.md") - Number(a.name === "README.md") || Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name, "en", { numeric: true }))
       .map((e): Row => {
         const path = `${folder}/${e.name}`;
@@ -281,65 +286,64 @@ section("Projects", {
       };
     };
     const active = (p: Entry) => pins().includes(p.path) || !!p.front.priority || !!p.front.due || Date.now() - p.changed < 30 * DAY || !!tasksOf(p)?.focused || !!tasksOf(p)?.tasks.length;
-    const box = (todo: Todo): Row => ({ title: todo.words, key: todo.key, hover: todo.words, check: todo.done, press: { run: "tick", with: [todo.key] } });
-    const open = todosIn(read(note) ?? "").filter((todo) => !todo.done || ticked.includes(todo.key));
-    const heads = [...new Set(open.map(({ under }) => under))].filter(Boolean);
+    const box = (todo: Todo): Row => ({ title: todo.words, key: todo.key, check: todo.done, press: { run: "tick", with: [note, todo.key, todo.alike] } });
+    const open = todosIn(read(note) ?? "").filter(({ done }) => !done);
+    const { "": plain = [], ...heads } = Object.groupBy(open, ({ under }) => under);
     const all = ordered(entries(`${dir}/projects`));
-    const group = (title: string, rows: Item[], more: Partial<Row> = {}): Row => ({ title, rows, count: rows.length, ...more });
+    const group = (title: string, rows: Item[] | "later", more: Partial<Row> = {}): Row => ({ title, key: title, rows, count: rows.length, ...more });
+    const closed = (title: string, rows: Item[]): Row => group(title, unfolded.includes(title) || !rows.length ? rows : "later", { folded: true, count: rows.length });
     return [
       group("To do", [
-        ...open.filter(({ under }) => !under).map(box),
-        ...heads.map((head) => group(head, open.filter(({ under }) => under === head).map(box), { folded: /backlog|someday|done/i.test(head) })),
-      ], { count: open.filter(({ done }) => !done).length, actions: [{ title: "Open its note", icon: "file", press: { run: "openNote" } }, newTodo] }),
+        ...plain.map(box),
+        ...Object.entries(heads).map(([head, those = []]) => group(head, those.map(box), { folded: /backlog|someday|done/i.test(head) })),
+      ], { count: open.length, actions: [{ title: "Open its note", icon: "file", press: { run: "openNote" } }, newTodo] }),
       group("Active", all.filter(active).map(row)),
-      group("Quiet", all.filter((p) => !active(p)).map(row), { folded: true }),
+      closed("Quiet", all.filter((p) => !active(p)).map(row)),
       group("Areas", ordered(entries(`${dir}/areas`)).map(row)),
-      group("Resources", inside(`${dir}/resources`), { folded: true }),
+      closed("Resources", inside(`${dir}/resources`)),
     ].filter(({ rows }) => rows?.length);
   },
   run: {
-    // The note as it is now: its line may have moved since it was drawn.
-    tick: async (key: string, done: boolean) => {
-      const note = await todoNote();
+    // In the note it was drawn from, though today's is another by now; not if one of the same words came or went since.
+    tick: async (note: string, key: string, alike: number, done: boolean) => {
       const was = read(note) ?? "";
-      const todo = todosIn(was).find((todo) => todo.key === key);
+      const todo = todosIn(was).find((todo) => todo.key === key && todo.alike === alike);
       if (!todo) throw new Error("that line of your to-do note has changed");
       const lines = was.split("\n");
       lines[todo.line] = lines[todo.line].replace(/\[[ xX]\]/, done ? "[x]" : "[ ]");
-      await files.write(note, lines.join("\n"), { was });
-      await store.set("ticked", [...(((await store.get("ticked")) ?? []) as string[]), key].slice(-500));
+      await files.write(note, lines.join("\n"), { was, in: await notes() });
     },
     todo: async (words: string) => {
       const note = await todoNote();
       const was = read(note);
       const lines = (was ?? "").split("\n");
       const head = lines.findIndex((line) => /^#{1,6} to-?\s?dos?\s*$/i.test(line));
-      if (head < 0) return files.write(note, `${was ? `${was.trimEnd()}\n\n` : ""}## To do\n\n- [ ] ${words}\n`, { was });
-      const next = lines.findIndex((line, at) => at > head && /^#{1,6} /.test(line));
+      const next = head < 0 ? -1 : lines.findIndex((line, at) => at > head && /^#{1,6} /.test(line));
       let end = next < 0 ? lines.length : next;
-      while (end > head + 1 && !lines[end - 1].trim()) end--;
-      lines.splice(end, 0, ...(end === head + 1 ? [""] : []), `- [ ] ${words}`);
-      await files.write(note, lines.join("\n"), { was });
+      while (end > 0 && !lines[end - 1].trim()) end--;
+      lines.splice(end, 0, ...(head < 0 ? [...(end ? [""] : []), "## To do", ""] : end === head + 1 ? [""] : []), `- [ ] ${words}`);
+      const text = `${lines.join("\n").trimEnd()}\n`;
+      if (todosIn(text).length !== todosIn(was ?? "").length + 1) throw new Error("it would be in a code block left open");
+      await files.write(note, text, { was, in: await notes() });
     },
     openNote: async () => open.file(await todoNote()),
     create: async (kind: "projects" | "areas", title: string) => {
       const name = title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
       if (!/^\p{L}/u.test(name)) throw new Error("Start the name with a letter: tasks use it as a tag");
-      if ((await projects.list()).some((p) => p.name.toLowerCase() === name && p.kind)) throw new Error("There is a project or area of that name");
+      if ((await projects.list()).some((p) => p.name.toLowerCase() === name && p.listed)) throw new Error("There is a project or area of that name");
       const note = `${await notes()}/${kind}/${name}/README.md`;
-      await files.write(note, `# ${title}\n\n`, { was: null });
+      await files.write(note, `# ${title}\n\n`, { was: null, in: await notes() });
       await open.file(note, { edit: true });
     },
     archive: async (path: string) => {
-      if ((await projects.list()).some((p) => p.folder && `${p.folder}/`.startsWith(`${path}/`) && p.tasks.some((task) => task.running))) throw new Error("An agent works on it: stop it first");
       const to = path.replace(await notes(), `${await notes()}/archives`);
       const [, stem, end] = /^(.*?)(\.[^./]+)?$/.exec(to)!;
       const free = ["", ...Array.from({ length: 98 }, (_, n) => `-${n + 2}`)].map((n) => `${stem}${n}${end ?? ""}`).find((at) => !existsSync(at))!;
-      await files.move(path, free);
+      await files.move(path, free, { in: await notes() });
       await notice("Archived", { undo: { run: "move", with: [free, path] } });
     },
-    move: (from: string, to: string) => files.move(from, to),
-    trash: (path: string) => files.trash(path),
+    move: async (from: string, to: string) => files.move(from, to, { in: await notes() }),
+    trash: async (path: string) => files.trash(path, { in: await notes() }),
     unpin: (path: string) => place(pins().filter((pin) => pin !== path)),
     placed: async (path: string, before: string | null) => {
       const rest = pins().filter((pin) => pin !== path);
@@ -351,7 +355,7 @@ section("Projects", {
 
 async function place(placed: string[]): Promise<void> {
   const was = read(PINS);
-  await files.write(PINS, JSON.stringify({ version: 1, used: [], ...JSON.parse(was ?? "{}"), placed }), { was });
+  await files.write(PINS, JSON.stringify({ version: 1, used: [], ...JSON.parse(was ?? "{}"), placed }), { was, in: HOME });
 }
 ```
 
@@ -386,14 +390,14 @@ None in Rust: the note's format, today's note, ticking and adding are the 40 lin
 
 ## Steps
 
-Each is a pull request that ships alone. Until step 7 the new section is "Projects (config.ts)", with `preview`, and today's stays.
+Each is a pull request that ships alone. Until step 7 the new section is "Projects (config.ts)", shown only with `config_ts` on, and today's stays.
 
 1. **`tags` for `#`, `list` alone**, beside today's reader. → core tests: the box, Tasks, focus and what agents are told are the same from either; names there at a start with no bun.
 2. **`context`, and `^`**. → an e2e test: a made-up ticket's text is in the first message, fenced; one that hangs starts the task 5 s later without it, and says so.
 3. **Rows that show**: `check`, `facts`, icons, `later`, a task's row, `projects.list`. → pictures beside today's; an unfold timed.
 4. **Rows that act**: `press`, `run`, `actions`, `input`, `asks`, `files`, `notice` with Undo. To-dos whole, then new projects, Archive, Trash. → e2e with bun held back: a tick is drawn in the next frame;
    a file with unsaved text is not moved.
-5. **Dragging** by `place`.
+5. **Dragging** by `place`. From here two sections write `projects.json`, so today's reads it again before it writes.
 6. **The rest of today's rows**: links, Icon…, Priority…, Due…, Promote; `hears` for Ask.
 7. **Rust's goes**, once each line of the reference holds, in pictures side by side, and Bryan says yes.
 
@@ -402,6 +406,8 @@ A file of its own for it (`builtins/projects.ts`) comes with step 3: `config.bui
 ## What is not as today
 
 - An unfolded folder shows after a run of bun, some 50 to 100 ms, not in the next frame.
+- The notes' folders are made with the first file in each, not at the first start; the default folder is no git repository until you make it one.
+- A task of a project that is one file works in that file's folder, not at the top of the notes.
 - A row's age is its last change; opening one here no longer counts.
 - A row dropped below the pinned ones becomes the last pinned one after the read, not under the pointer.
 - If bun does not run, names, tags and the last rows stay; nothing can be ticked, added or archived until it does.
