@@ -6,6 +6,21 @@ script runs and what it may do; the action deck's design stays there.
 Bryan: "i'd like to avoid 'baking' zoom in and making the configuration customizable"; "i'm wondering if our settings should actually
 support typescript or js ?"
 
+## The goal
+
+Bryan, 2026-12-31: "i want taloplex to have a core native scaffolding and provide a foundation for an agentically customizable
+environment - we'll have native primitives (agents, routines, tasks, panes, etc) - but a dynamic/non-compilable logic around it, so that
+it could be fully customized and fit to a user".
+
+| Layer | Holds | Changed by |
+|---|---|---|
+| Native (Rust) | the primitives, what may do what, drawing, typing speed, reading the Mac | a build |
+| `config.builtins.ts` | what comes with Taloplex, on the same calls you have | copying it into yours, live |
+| A project's `config.ts` | what its team shares | its repository, once you trust it |
+| `~/.ottospace/config.ts` | what is yours; wins over both | you, or an agent you ask, live |
+
+So a call or a process is judged by what can be built on it next, not by its first use alone.
+
 ## The answer
 
 Two files:

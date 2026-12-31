@@ -51,6 +51,9 @@ Goals, which the rules below serve:
   shows progress, and makes the right things satisfying to do. Small wins keep the person in flow,
   almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
   delight now and then in how the app looks and moves.
+- **An environment fitted to its person.** A native core gives the primitives (agents, tasks, routines, panes, windows,
+  the bar) and guards trust, speed and drawing. The logic around them is code that runs without a compile, which the
+  person and their agents can read, change and see take effect at once, until ottospace fits them alone.
 
 Design rules for every feature. Each change answers to all seven.
 
@@ -148,6 +151,10 @@ Design note: `docs/ai/comment-anywhere.md`.
   build the feature on it.
 - Rust is for what these cannot do or must not: trust, drawing and typing speed, system APIs. A pull request
   that builds a feature in says why.
+- **Ours is made as theirs is.** What comes with ottospace uses the same calls, in `config.builtins.ts`, so it can be read,
+  copied, changed and replaced without a compile. A feature already in Rust moves there when it can be as good.
+- What runs can be looked into: what there is, its source, when it last ran, what it cost, why it failed. By the person,
+  and by an agent they ask, which is told no more of what is private than today.
 - What everyone should have lands in the repository: the missing piece, or a command in `config.builtins.ts`
   (`crates/ottospace/assets/config-ts/`). One that changes the Mac or keeps something of the person's has a unit test with
   stand-ins, its steps made to fail (`dock.rs`). The person's own `~/.ottospace` files change only when they ask.

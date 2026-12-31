@@ -20,7 +20,7 @@ status("CI", {
 });
 ```
 
-- **Two kinds of item.** `every`: read on a timer, one short run of bun each (CI, on call, spend). `on`: *live*, called each time
+- **Two kinds of item.** `every`: read on a timer, one short run of bun each (CI, on call, spend). `live`: called each time
   something Taloplex watches changes (the Mac's load, each 2 s at most; later the language server), in one process that stays up.
 - **The load can be such an item**, as often as today's. Its figures stay sampled in Rust; what is shown of them is the file's.
 - **No example ships turned on**: an item nobody asked for would run `gh` for everyone and fill the bar. The CI item goes in
@@ -31,10 +31,11 @@ status("CI", {
 ```ts
 status(title: string, options: {
   every?: string;            // "30s", "5m", "2h": 10 seconds at least, a day at most
-  on?: "mac.load";           // or live: `item` is given its value at each change. One of the two
-  item: (now) => Item | null | Promise<Item | null>;   // null: nothing to show. With `on`: never a Promise
-  chars?: number;            // its place's width: 12 if left out, 4 to 24; a live one to 90
-  run?: () => unknown;       // a click, as a command runs
+  on?: "workspace";          // with `every`: read as you switch workspace too
+  live?: "mac.load";         // or live: `item` is given `{ load }` at each change. Not with `every`
+  item: (now) => Item | null | Promise<Item | null>;   // null: nothing to show
+  chars?: number;            // its place's width, in digits as drawn: 12 if left out, 4 to 24; a live one to 90
+  run?: (item) => unknown;   // a click, as a command runs, given the item that was on show
 });
 
 type Item = {
@@ -49,7 +50,7 @@ type Item = {
 ```
 
 - **`run` is beside `item`, not in what it gives** (a change from the task's sketch): the process that made the item has ended by the click,
-  so a function in it is gone. `run` starts bun again and may take 60 s, as a command. An item with both `run` and `open`: refused.
+  so a function in it is gone. `run` starts bun again and may take 60 s, as a command. With both, `open` wins.
 - `open` is a row's `open`, which gains `https:` pages too, so the word means one thing.
 - `text`, `hover`, `tone` and errors are as `section`'s. `tone` gains `warning`, for rows too.
 - An `every` item may ask what `rows` may: `shell.cmd`, `store`, `windows.list`, not `open.file`.
@@ -74,8 +75,8 @@ What `item` itself starts (`gh`, `curl`) costs the same either way.
 
 | Rule | |
 |---|---|
-| Next run | `every` after the last one ended, so none overlaps |
-| At once | one at a time, the longest due first |
+| Next run | `every` after the last one ended, so none overlaps; `on: "workspace"`: as you switch, the old text dimmed until then |
+| At once | one at a time, the longest due first; a section you open does not wait for them |
 | Time limit | 15 s: these ask the network. A section's stays 5 s |
 | Bar not on show (window covered whole, minimised or on another Space; Zen), or screen locked | none; those due run when it shows again |
 | Sleep | none; on waking, 10 s later, for the network to be back |
@@ -85,16 +86,15 @@ What `item` itself starts (`gh`, `curl`) costs the same either way.
 
 `window::visible` and the power source are read already; the lock and waking are new to the shell.
 
-## Live items, for `on`
+## Live items, for `live`
 
 The load changes each 2 s: a run per tick is too slow and too dear for it. So live items share **one bun that stays up**, and only a file
 that has one starts it.
 
 - Taloplex sends a line as the value changes, the item answers with a line. Measured (bun 1.4.5, 20 updates, one per 2 s): 0.2 ms to
-  answer, 2.8 at most; 1.5 ms of CPU each, 0.07 % of a core; 25 MB resident. A bare item, without `taloplex.ts`: measure again in step 3.
+  answer, 2.8 at most; 1.5 ms of CPU each, 0.07 % of a core; 25 MB resident. A bare item, without `taloplex.ts`: measure again in step 2.
 - Nothing is sent while no value changes: the values given, not today's rounded texts, which would leave an item stale. The last one is sent again as the process starts.
-- **A live `item` is no `async` function.** It is given all it needs and only says how it looks, so any freeze in it is a loop, which can be
-  stopped with its stack. One that gives a Promise has failed.
+- Its argument has a name for each source (`{ load }`), so a second one breaks no file.
 - It ends with the bar not on show, the screen locked and quitting, and starts again as the bar shows.
 - It is shared by all that is live, built in or yours, and a function that freezes is stopped and says where: [live.md](live.md).
 - The file's top level still only registers. `item` should keep nothing between two calls: a restart loses it.
@@ -118,6 +118,7 @@ today; the words and the dot tell them apart, and an item is never counted among
 
 ## When one fails
 
+- **Any item's hover ends with its age**: `Read at 12:05`. One three times `every` old is dimmed (on battery, more).
 - It keeps its last text, dimmed and with no tone, as an old red may be wrong by now. With no text yet it says its title.
 - The hover's first line says why and since when: `Not read since 12:05: \`gh run list…\` ended with 1`.
 - Tried again at its next tick, or change. Never a card. A file that does not load keeps the card it has today.
@@ -132,14 +133,14 @@ the question gains a line, for every file, as it is asked before the file has ru
 
 - **A yes records which question it answered.** One given before this line, of either kind, runs no item until you are asked once more; its
   commands go on. The hash is not enough: a file written ahead of an update (`taloplex.status?.(…)`) is on already, and would start by itself.
-- Only the timer, a change of what it is `on`, or the user's click runs one; a client's click is refused. A click opens an `https:` page or, in the viewer, a file by its full path: no other scheme.
+- Only the timer, a change of what it watches, or the user's click runs one; a client's click is refused. A click opens an `https:` page or, in the viewer, a file by its full path: no other scheme.
 - The state has, for each: built in or not, `every`, read, failed, drawn, its rect. Never its title, text, hover or address, nor in a bug report.
   Nothing of it is kept on disk.
 
 ## The load, as an item
 
 ```ts
-status("Mac load", { on: "mac.load", chars: 48, item: ({ cpu, cores, gpu, memory, busiest }) => ({
+status("Mac load", { live: "mac.load", chars: 48, item: ({ load: { cpu, cores, gpu, memory, busiest } }) => ({
   text: [
     { text: `CPU ${cpu}%`, drop: 1, tone: cpu >= 95 ? "error" : cpu >= 85 ? "warning" : undefined, dots: cores },
     { text: `GPU ${gpu}%`, drop: 1 },
@@ -154,14 +155,14 @@ status("Mac load", { on: "mac.load", chars: 48, item: ({ cpu, cores, gpu, memory
 - An item of this title takes the built-in's place, as a command or section of a built-in's title does. Its room in a narrow window is the load's.
 - **Then the built-in itself, rebuilt on it in `config.builtins.ts`**, as Skills is for `section`: the test that the API is enough. Shown side by
   side; the Rust drawing goes only once it is as good: in a narrow window the dots, then the network, then the rest; the hover, of up to 14 lines (a row's is cut at 12). That is about
-  25 MB of memory for everyone, as built-in sections run without the flag, and a built-in item would.
+  25 MB of memory for everyone, once, for all that is live after it ([plan.md](plan.md), the goal).
 
 ## Language servers
 
 Two things, read both ways:
 
-1. **What a server is at** (`TypeScript: starting…`, its count of errors). It changes as you type, so it is live: `on: "language.status"`, once
-   the load has proved the way. Until then it stays as it is. An extension's status bar item (24 of the 56 in
+1. **What a server is at** (`TypeScript: starting…`, its count of errors). It changes as you type, so it is live: `live: "language.status"`, once
+   the load has proved the way, with calls for what a click does today (start it, the next problem). Until then it stays as it is. An extension's status bar item (24 of the 56 in
    [language-support](../language-support/plan.md) name `createStatusBarItem`) could feed the same item later.
 2. **Adding a server for another language.** This fits `config.ts` well, but is not a status item: the file gives data, and Taloplex starts the
    server and keeps it up, as `ottospace-lsp` does TypeScript's. Its place in the bar comes with it. A note of its own; roughly:
@@ -177,12 +178,14 @@ Each ships alone, behind `config_ts`.
 1. **`status`** and its timer: `Due` out of `section`, registering, drawing, `open`, a failure, the question's line and its record, the state. →
    core tests (battery, hidden, Zen, waking, no overlap; an old yes runs no item), `prop.rs` makers, `fit`'s tests, one e2e test with a made-up
    item; pictures of wide, narrow, failed.
-2. **`run`**, a click.
-3. **`on: "mac.load"`**: the global process that stays ([live.md](live.md)), its freeze guard, parts and dots, the load's place taken. → its cost
-   measured; a hang, a crash, hiding and showing.
-4. **The built-in load on it**, beside the Rust one first.
+2. **The live process** ([live.md](live.md)): first its guard run for hours; then `live: "mac.load"`, parts and dots, the load's place taken. → its cost
+   measured; a hang, a crash, hiding and showing, a save.
+3. **The built-in load on it**, beside the Rust one first.
+4. **What Runs**, and **Customize**.
+5. **`run`**, a click.
+6. **What It May Run…** in Repos, with the language servers first; then a project's file, after its own note.
 
-Then `on: "language.status"`.
+Then `live: "language.status"`.
 
 ## Open
 
