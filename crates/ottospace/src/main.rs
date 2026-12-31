@@ -662,6 +662,7 @@ struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "icons/save-layout.svg" => Some(include_bytes!("../assets/icons/save-layout.svg")),
             "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
             "icons/tool-read.svg" => Some(include_bytes!("../assets/icons/tool-read.svg")),
             "icons/tool-edit.svg" => Some(include_bytes!("../assets/icons/tool-edit.svg")),
@@ -817,7 +818,7 @@ const SPACE_TABS: f32 = 30.;
 /// Height of the status bar, at the window's foot.
 const STATUS_BAR: f32 = 24.;
 /// Every word the status bar's mode says (`render_status`): its slot is as wide as the widest.
-const MODE_WORDS: [&str; 6] = ["APP", "LIST", "SELECT", "GO TO", "LETTER", "COMMENT"];
+const MODE_WORDS: [&str; 5] = ["APP", "LIST", "SELECT", "COMMENT", "DESIGN"];
 /// What the mode's slot says, dimmed, in normal mode.
 const RESTING_MODE: &str = "NORMAL";
 /// How narrow a space of the top row gets before the row clips, and how wide.
@@ -4600,7 +4601,7 @@ impl Workspace {
                 let _ = reply.send(control::error(sneak::ON));
                 continue;
             }
-            // Nor while a mark waits for the user's letter or name: a click ends the wait.
+            // Nor while the user types a name: a click ends it.
             if pointer && self.model.mark_input.is_some() {
                 let _ = reply.send(control::error(ottospace_core::marks::INPUT_ON));
                 continue;
@@ -4782,7 +4783,7 @@ impl Workspace {
                     failure = Some(CONFIRM_UP.into());
                     None
                 }
-                // Nor while a mark waits for the user's letter or name.
+                // Nor while the user types a name.
                 Request::Picker { .. } | Request::AxOverlay { .. } | Request::Compose { .. }
                     if self.model.mark_input.is_some() =>
                 {
@@ -7231,7 +7232,7 @@ impl Workspace {
             // (the item the keys are on), `items` (each `item`, `label`, `key` and `rect`).
             "row_menu": self.row_menu_json(),
             // Each scroll area whose content does not fit, by its id (`tasks`, `repos`, `apps`,
-            // `marks`, `picker`, `keys`, `terminal:<pane>`): its bar's `track` and `thumb` in
+            // `picker`, `keys`, `terminal:<pane>`): its bar's `track` and `thumb` in
             // window points, and the bar's `opacity` (0 once it has faded).
             "scrollbars": self.bars.snapshot(),
             // Test runs only: each scroll area laid out (not a terminal), also one that fits, and which of its edges
@@ -8085,8 +8086,8 @@ impl Workspace {
             return;
         }
         let digit = key.key.parse::<usize>().ok().filter(|d| (1..=9).contains(d));
-        // ⌘⌃1..⌘⌃9 selected a space of the top row; they do nothing now (⌘P switches).
-        if digit.is_some() && m.platform && m.control && !m.alt && !m.shift {
+        // ⌘⌃1..⌘⌃9 selected a space of the top row, ⌘⌥1..⌘⌥9 went to a mark; they do nothing now (⌘P switches).
+        if digit.is_some() && m.platform && m.control != m.alt && !m.shift {
             cx.stop_propagation();
             return;
         }
@@ -8308,8 +8309,8 @@ impl Workspace {
         if self.model.sneak.is_some() {
             self.dispatch(Action::LeaveSneak, self.input, window, cx);
         }
-        // And for a mark that waits: a click on another row's pencil starts that one.
-        // Not a click in the name being typed: that places its cursor.
+        // And for a name being typed: a click elsewhere ends it.
+        // Not a click in it: that places its cursor.
         if self.model.mark_input.is_some()
             && !self.in_mark_name(event.position)
             && !self.board_press(event.position)
@@ -9535,7 +9536,7 @@ impl Workspace {
     /// something, and its pin. Its rail icon or ⌘⇧L collapses it.
     fn bar_header(&self, section: Section, looks: &Looks, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = self.model.section_title(section).to_string();
-        // What + adds, and its sneak id. Marks have nothing to add from here.
+        // What + adds, and its sneak id.
         let add = match section {
             Section::Tasks => Some(("New task · ⌘N", "bar:add")),
             Section::Repos => Some(("Add a repository…", "bar:add")),
@@ -12678,7 +12679,8 @@ impl Workspace {
             }
             Mode::Sneak => ("", "esc"),
             Mode::Mark => match self.model.mark_input {
-                Some(
+                None
+                | Some(
                     MarkInput::Workbook { .. }
                     | MarkInput::Tab { .. }
                     | MarkInput::Task { .. }
@@ -12700,7 +12702,6 @@ impl Workspace {
                 Some(MarkInput::Design { .. }) => {
                     ("DESIGN", "↵ send · ⌘Z undo · ⌘↵ keep · esc leaves, the draft waits")
                 }
-                None => ("", ""),
             },
         };
         let hint = match self.sneak_app_hint() {
@@ -14778,7 +14779,8 @@ mod tests {
     #[test]
     fn every_rail_icon_is_embedded() {
         let icons = SECTIONS.iter().map(|(_, icon, _)| *icon).chain(SPLITS.iter().map(|(_, icon, ..)| *icon));
-        for path in icons.chain([HOME_ICON, BUG_ICON]).chain(FILL_ICONS) {
+        let menu = ["icons/layout.svg", "icons/save-layout.svg", "icons/undo.svg", "icons/trash.svg", "icons/pin.svg"];
+        for path in icons.chain([HOME_ICON, BUG_ICON]).chain(FILL_ICONS).chain(menu) {
             assert!(Assets.load(path).unwrap().is_some(), "{path} is not in Assets::load");
         }
     }

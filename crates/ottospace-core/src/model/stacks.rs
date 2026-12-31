@@ -178,8 +178,8 @@ impl Model {
     }
 
     /// A space has one layout. After every step, a space's other top-row tabs (an
-    /// older file's, a workspace's, a tab's mark) fold behind its focused pane, in order; their
-    /// splits go; their marks stand for the kept tab. The tab kept: the one on
+    /// older file's, a workspace's) fold behind its focused pane, in order; their
+    /// splits go. The tab kept: the one on
     /// show, else the space's last, else the first that holds a pane.
     pub(crate) fn settle_one_layout(&mut self, effects: &mut Vec<Effect>) {
         let mut folded = false;

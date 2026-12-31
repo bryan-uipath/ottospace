@@ -3032,7 +3032,7 @@ pub(super) mod tests {
     }
 
     /// Open terminal: the user's, from its menu, beside what is there, its link up or not; kept over no
-    /// restart, in no mark, and no client's unless the user says so.
+    /// restart, and no client's unless the user says so.
     #[test]
     fn a_machines_terminal_opens_for_the_user_alone() {
         let mut m = Model::default();

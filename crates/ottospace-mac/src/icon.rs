@@ -30,7 +30,7 @@ pub fn app_path(name: &str) -> Option<PathBuf> {
 }
 
 /// As `app_path`, looking in `folders`, in their order: the first that has it. The one way
-/// from a name to a bundle, so a name means the same app to a pin and to a mark.
+/// from a name to a bundle, so a name means the same app everywhere.
 pub fn app_path_in(name: &str, folders: &[PathBuf]) -> Option<PathBuf> {
     // A name, not a path: it must not walk out of the folders.
     if name.is_empty() || name.contains('/') || name.starts_with('.') {

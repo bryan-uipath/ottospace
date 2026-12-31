@@ -331,7 +331,7 @@ pub(crate) const TITLE_LINE: f32 = 18.;
 const DESCRIPTION_LINE: f32 = 15.;
 
 /// A row's title over its description, smaller and muted, wrapping to two lines at most (VS Code's
-/// settings list). e.g. "Marks" over "Name a pane or a tab, and go back to it with a letter".
+/// settings list). e.g. "Side questions (btw)" over what it does.
 pub(crate) fn two_lines(title: impl IntoElement, description: impl Into<SharedString>) -> Div {
     let title = div().h(px(TITLE_LINE)).min_w_0().overflow_hidden().flex().items_center().child(title);
     let description = div()

@@ -19,7 +19,7 @@ terminals do not keep running. What is designed but not built: the
 |---|---|
 | Split panes mixing terminals and real app windows | Works today |
 | [File viewer](#file-viewer): a file in a pane (code, text and markdown typed into in place, markdown drawn with Preview, pictures), reloaded when it changes, vim's keys by a setting | Works today |
-| Key bindings and a status bar showing the mode where nothing else shows where keys go (`APP`, `LIST`, `SELECT`, `GO TO`, `LETTER`; else a dimmed `NORMAL`) | Works today |
+| Key bindings and a status bar showing the mode where nothing else shows where keys go (`APP`, `LIST`, `SELECT`, `COMMENT`, `DESIGN`; else a dimmed `NORMAL`) | Works today |
 | [Status bar](#status-bar): where you are, what's next, who's working | Works today |
 | [Toasts](#toasts): app-level messages as cards at the window's bottom right, over the panes (they take no room), their left edge and glyph red, amber or blue by level (error, warning, information) | Works today |
 | Control socket and `ottospace ctl` for agents and tests | Works today |
@@ -3234,8 +3234,6 @@ ottospace ctl '{"cmd":"split","axis":"down"}'
 ottospace ctl '{"cmd":"type","text":"ls\r"}'
 ottospace ctl '{"cmd":"open_app","name":"Safari"}'
 ottospace ctl '{"cmd":"section","section":"tasks"}'
-ottospace ctl '{"cmd":"mark_add","pane":3,"name":"notes","key":"n"}'   # a way back to pane 3
-ottospace ctl '{"cmd":"mark_go","name":"notes"}'     # go to it, or open it again
 ottospace ctl '{"cmd":"task_brief","id":7}'          # a task's brief: the ask, and what was captured for it
 ottospace ctl '{"cmd":"calendar","days":2}'          # today's and tomorrow's meetings, busy and free time
 ottospace ctl '{"cmd":"sneak"}'                      # labels on ottospace's controls: `sneak.targets`

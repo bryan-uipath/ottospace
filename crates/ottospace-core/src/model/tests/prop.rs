@@ -5000,7 +5000,7 @@ fn idea_at(path: &str) -> Action {
 
 /// The moves that may change the tab on show: selecting, cycling or closing a tab, a new tab,
 /// selecting, opening or hiding a space (a task's by its row, `TaskGo`, a conversation shown or
-/// started), the user's drag of a pane or a click into one, and what goes to a mark, a
+/// started), the user's drag of a pane or a click into one, and what goes to a
 /// workbook, a picked app or a capture's pane.
 /// A GitHub sign-in's own acts: the shell's on its code, the user's on its buttons.
 fn signs_in(action: &Action, origin: Origin) -> bool {
@@ -6428,8 +6428,8 @@ fn check(m: &Model) -> Result<(), String> {
         (Some(("slot", field)), ..) => m.slot_words().is_some_and(|words| std::ptr::eq(field, words)),
         (
             Some((
-                "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                | "name" | "packet" | "board",
+                "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
+                | "packet" | "board",
                 field,
             )),
             Some(name),
@@ -7405,8 +7405,6 @@ fn check_zones(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// The marks' file: written and read again, every mark is there as it was, and so are the keys
-/// this build does not know.
 /// Each view of the Tasks section lists every task of the inbox once, in the groups and order
 /// it says; a project's bar counts its tasks; a task's file reads back as it was.
 fn check_views(m: &Model) -> Result<(), String> {
@@ -7467,7 +7465,7 @@ fn check_views(m: &Model) -> Result<(), String> {
 }
 
 /// The layout file: no terminal text with no lines to keep, never an app's title, and it reads
-/// back as written. Restored into a fresh model with the same tasks, marks and workbooks, it is
+/// back as written. Restored into a fresh model with the same tasks and workbooks, it is
 /// the model's layout again: tabs, order, trees, ratios, focus, the scope and tab on show.
 fn check_layout(m: &Model) -> Result<(), String> {
     let marked = |pane: &Pane| {
@@ -11683,7 +11681,7 @@ impl Run {
         (holds.sort(), kept.sort());
         ensure!(holds == kept, "the draft holds {holds:?}; the shell keeps {kept:?}");
         // The shell was told of every pane that shows something. (Not of an empty pane of a
-        // tab built from a mark, nor of a slot restored waiting: it hears of those when filled.)
+        // tab built from a record, nor of a slot restored waiting: it hears of those when filled.)
         let waits = |pane: &Pane| matches!(pane.kind, Kind::Empty | Kind::Slot { .. });
         let unknown = |pane: &&Pane| !waits(pane) && !self.shell.panes.contains(&pane.id);
         let unknown: Vec<PaneId> = m.panes.iter().filter(unknown).map(|pane| pane.id).collect();
@@ -12816,7 +12814,6 @@ fn set_features(on: &[&str]) -> Action {
     Action::SetFeatures { features: Features::parse_list(&on.join(",")).expect("a regression names flags") }
 }
 
-/// `RestoreMarks` from the JSON of its marks and of the file's own keys, as `code` writes it.
 /// `EvidenceAdd` and `RestoreEvidence` from their JSON, as `code` writes them.
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn evidence_add(proof: &str) -> Action {
@@ -13294,12 +13291,10 @@ fn idea_typed(text: &str, then: Envelope, refused: Envelope) {
 /// Right ⌥ leaves a branch being typed (seed 21).
 #[test]
 fn right_option_ends_no_typed_name() {
-    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
-    let app = Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![] };
     replay(&[
-        Action::SetRepoDirs { dirs }.into(),
-        Action::SetRepos { repos: vec![app] }.into(),
-        Action::WorktreeEdit { repo: "/code/app".into() }.into(),
+        branch_dirs().into(),
+        branch_repo().into(),
+        branch_typed().into(),
         Action::DictateKey { down: true, id: "d1".into(), at: 6000, shift: true }.into(),
     ])
     .unwrap();
@@ -14520,7 +14515,7 @@ fn seed_703_a_refused_step_leaves_the_drawer_as_it_was() {
     .unwrap();
 }
 
-/// Slots off left a waiting slot's pane an empty pane a mark waits to fill; a new conversation
+/// Slots off left a waiting slot's pane an empty pane that waits to be filled; a new conversation
 /// then filled it, still listed as waiting.
 #[test]
 fn seed_1497_a_conversation_leaves_a_waiting_pane_alone() {

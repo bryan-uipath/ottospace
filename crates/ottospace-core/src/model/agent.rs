@@ -245,7 +245,7 @@ impl Model {
     }
 
     /// The level the user picked for each app pane and terminal of `record`, on its pane
-    /// (`agent_mode::KEY`); no other. Read back (a restart, a tab mark) an app's waits for its window
+    /// (`agent_mode::KEY`); no other. Read back (a restart) an app's waits for its window
     /// (`wait_for_kept`).
     pub(crate) fn keep_levels(&self, record: &mut crate::marks::TabRecord) {
         for pane in &mut record.panes {

@@ -63,7 +63,7 @@ pub enum Kind {
     SettingsProblem,
     /// `settings.json` changed a key that applies at the next start.
     SettingsRestart,
-    /// Found at start: a config or font problem, a file of marks, workbooks or layout not read.
+    /// Found at start: a config or font problem, a file of workbooks or layout not read.
     Start,
     /// A global key (return, capture) that could not be registered.
     Keys,

@@ -356,6 +356,8 @@ fn the_tab_keys_act_on_the_focused_panes_tabs() {
     assert_eq!(otto.user_key("cmd-{")["state"]["focused"], 2);
     otto.bounds(&[1, 2]);
     assert_eq!(otto.user_key("cmd-2")["state"]["focused"], 3);
+    // ⌘⌥1 to ⌘⌥9 do nothing, as ⌘⌃1 to ⌘⌃9.
+    assert_eq!(otto.user_key("cmd-alt-1")["state"]["focused"], 3);
     let reply = otto.user_key("cmd-w");
     assert_eq!((pane_ids(&reply), &reply["state"]["focused"]), (vec![1, 2], &json!(2)));
     otto.bounds(&[1, 2]);
@@ -2196,22 +2198,13 @@ fn a_task_is_renamed_in_its_row_from_its_right_click_in_its_conversation() {
     otto.user_click(at(row, 0.3, 0.3));
     let mode = |o: &Otto, want: &str| (o.call(json!({"cmd": "state"}))["mode"] == want).then_some(());
     otto.wait_for("the conversation to have the keyboard", |o| mode(o, "talk"));
-    let rename = |o: &Otto| {
-        let p = at(o.control("task:1"), 0.5, 0.3);
-        for action in ["down", "up"] {
-            o.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
-        }
-        let item = rect(&o.drawn()["row_menu"]["items"][0]["rect"]);
-        let reply = o.user_click(at(item, 0.5, 0.5));
-        assert_eq!(reply["state"]["mark_input"]["type"], "task", "{}", reply["mode"]);
-    };
-    rename(&otto);
+    rename_task(&otto, 1);
     let reply = otto.user_key("m a d e space u p enter");
     let t = &reply["state"]["tasks"]["list"][0];
     assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (Some("made up"), Some(true)), "{t}");
     assert_eq!(reply["mode"], "talk", "typing goes on in the conversation");
     // A press on nothing (the bar, under its one row) ends the typing; the conversation gets no keys.
-    rename(&otto);
+    rename_task(&otto, 1);
     let reply = otto.user_click([row[0] + row[2] / 2., row[1] + row[3] + 120.]);
     assert_eq!(reply["state"]["mark_input"], Value::Null);
     assert_ne!(reply["mode"], "talk");
@@ -10521,7 +10514,7 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     let rails: Vec<&String> = labels.keys().filter(|id| id.starts_with("rail:")).collect();
     assert_eq!(
         rails,
-        ["rail:agents", "rail:changes", "rail:marks", "rail:projects", "rail:repos", "rail:routines", "rail:tasks"],
+        ["rail:agents", "rail:changes", "rail:projects", "rail:repos", "rail:routines", "rail:tasks"],
         "{labels:?}"
     );
     otto.call(json!({"cmd": "key", "keys": "escape"}));
@@ -11628,7 +11621,8 @@ fn a_key_still_held_after_a_rename_reaches_nothing() {
     rename_task(&otto, 1);
     // While it is typed, a held ↵ does not end it. (A held letter in the name is the input
     // method's to repeat: not something a test can send.)
-    otto.user_key("s s");
+    // The whole name is selected: → goes to its end first.
+    otto.user_key("right s s");
     let typing = otto.user_holds("enter");
     assert_eq!((&typing["mode"], &typing["state"]["mark_input"]["text"]), (&json!("mark"), &json!("oness")));
     let renamed = otto.user_key("enter");
@@ -14054,7 +14048,7 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
         // Sneak mode, which says where controls are, does not start over the new-task box.
         let rails: &[&str] = match state["mode"] == "compose" {
             true => &[],
-            false => &["rail:repos", "rail:tasks", "rail:marks"],
+            false => &["rail:repos", "rail:tasks", "rail:changes"],
         };
         for rail in rails {
             let cell = otto.control(rail);

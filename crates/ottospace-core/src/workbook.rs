@@ -628,7 +628,7 @@ impl Model {
 
     /// Whether `action` would bring a closing workspace back or change what it keeps for its Undo:
     /// a tab of it selected or closed; a pane of it focused, entered, closed or moved,
-    /// or one moved into it; a mark in it gone to. Refused from a client (`CLOSING`); any other
+    /// or one moved into it. Refused from a client (`CLOSING`); any other
     /// step not the user's that puts it on the row is undone (`keep_closing`).
     pub(crate) fn touches_closing(&self, action: &Action) -> bool {
         let closing_space = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));

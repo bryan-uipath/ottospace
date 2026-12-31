@@ -528,13 +528,12 @@ impl Model {
     }
 
     /// A terminal in `cwd`: it fills the focused pane if that is empty, else splits it along
-    /// `axis`. Returns its pane.
-    pub(crate) fn open_terminal_at(&mut self, axis: Axis, cwd: Option<String>, effects: &mut Vec<Effect>) -> PaneId {
+    /// `axis`.
+    pub(crate) fn open_terminal_at(&mut self, axis: Axis, cwd: Option<String>, effects: &mut Vec<Effect>) {
         let pane = self.open(Kind::Terminal, axis, None, effects);
         if let Some(opened) = self.panes.iter_mut().find(|p| p.id == pane) {
             opened.cwd = cwd;
         }
-        pane
     }
 
     /// A new tab of space `of` from a record, on show: its splits, a terminal in each recorded
@@ -706,6 +705,19 @@ mod tests {
 
     fn window(id: u32, title: &str, main: bool, pane: Option<PaneId>) -> Window {
         Window { id, title: title.into(), main, pane, slot: false }
+    }
+
+    #[test]
+    fn a_hosted_window_gets_its_pane_under_the_picker_but_none_in_a_pane_that_is_gone() {
+        let app = |window| Kind::App { window, title: "a".into(), bundle: None, name: "Slack".into() };
+        let mut m = Model::default();
+        m.update(Action::OpenPicker { axis: Axis::Right, new_tab: false, items: Vec::new() });
+        // `Open` does not wait: the window is in the shell's hand already.
+        let open = Action::Open { kind: app(1), axis: Axis::Right, beside: None };
+        assert_eq!(m.update(open.sent_by(Origin::System)), [Effect::Opened(1)]);
+        // A pane closed while its app started: nothing opens, so the shell gives the window back.
+        assert_eq!(m.update(Action::Fill { pane: 9, kind: app(2) }.sent_by(Origin::System)), []);
+        assert_eq!(m.panes.len(), 1);
     }
 
     #[test]

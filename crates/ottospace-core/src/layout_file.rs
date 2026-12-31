@@ -615,7 +615,7 @@ impl Model {
 
     /// Builds the spaces of `layout` in row order, hidden ones hidden, and their tabs, each as a
     /// workbook's (`rebuild_tab`); then puts back the tab on show (or Home), each space's last,
-    /// the section, the drawer, the window filling its display, and what marks and workbooks
+    /// the section, the drawer, the window filling its display, and what workbooks
     /// stood for. A file with no spaces (an older build's) puts a tab in its task's space, the
     /// others in the first. The first space's tabs (an older build's: Home has none) are a kept
     /// workspace's, "Workspace", made here if one of them holds a pane; a tab of no space (its
@@ -722,7 +722,7 @@ impl Model {
         for of in &owners {
             self.add_space(of);
         }
-        let mut built: Vec<(u32, Vec<PaneId>)> = Vec::new();
+        let mut built: Vec<u32> = Vec::new();
         let mut waits: Vec<(PaneId, &PaneRecord)> = Vec::new();
         // A task's workspace restored is not made now: due no city (its empty pane draws it).
         let due = self.city_due.len();
@@ -764,7 +764,7 @@ impl Model {
             if let Some(open) = self.tabs.iter_mut().find(|open| open.id == tab) {
                 open.auto = auto;
             }
-            built.push((tab, panes));
+            built.push(tab);
         }
         self.city_due.truncate(due);
         self.wait_for_kept(&waits);
@@ -797,7 +797,7 @@ impl Model {
                     space.from_task = saved.from_task.unwrap_or(unbound);
                 }
             }
-            let id = saved.tab.and_then(|at| built.get(at)).map(|(id, _)| *id);
+            let id = saved.tab.and_then(|at| built.get(at)).copied();
             let id = id.filter(|id| self.tabs.iter().any(|tab| tab.id == *id && tab.space == *of));
             if let Some(space) = self.spaces.iter_mut().find(|space| space.of == *of).filter(|_| id.is_some()) {
                 (space.last, space.seen) = (id, true);
@@ -849,8 +849,8 @@ impl Model {
     }
 
     /// The tab that was on show, else the first.
-    fn restore_selected(&mut self, selected: Option<usize>, built: &[(u32, Vec<PaneId>)], effects: &mut Vec<Effect>) {
-        let id = selected.and_then(|at| built.get(at)).or(built.first()).map(|(tab, _)| *tab);
+    fn restore_selected(&mut self, selected: Option<usize>, built: &[u32], effects: &mut Vec<Effect>) {
+        let id = selected.and_then(|at| built.get(at)).or(built.first()).copied();
         if let Some(at) = id.and_then(|id| self.tabs.iter().position(|tab| tab.id == id)) {
             self.select_tab(at, effects);
         }

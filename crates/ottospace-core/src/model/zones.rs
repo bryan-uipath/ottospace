@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(user(&mut m, Dir::Left), Target::Pane(2));
     }
 
-    /// The left rail with room for `cells`, Skills, Calendar and Marks its tools, and a pane.
+    /// The left rail with room for `cells`, Skills, Calendar and Changes its tools, and a pane.
     fn rail_of(cells: usize) -> Model {
         let mut m = Model::default();
         m.skills.on = true;

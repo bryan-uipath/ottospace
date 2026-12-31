@@ -50,7 +50,7 @@ pub enum Kind {
     /// A shell on a PTY. The shell crate owns the process.
     Terminal,
     /// Another app's window, by its window-server id. `bundle` and `name` say whose it is, e.g.
-    /// `com.tinyspeck.slackmacgap` and `Slack`: a mark finds the app again by them.
+    /// `com.tinyspeck.slackmacgap` and `Slack`: a record finds the app again by them.
     App {
         window: u32,
         title: String,
@@ -4148,7 +4148,7 @@ pub enum Action {
         path: String,
     },
     /// The features that are on, as the settings say (`features`). What a feature turned off
-    /// shows goes from view; what it keeps (marks, pins) stays as it is.
+    /// shows goes from view; what it keeps (pins) stays as it is.
     SetFeatures {
         features: Features,
     },
@@ -5575,7 +5575,7 @@ impl Action {
 
     /// The feature the action is of: while it is off the action does nothing, whoever sent it
     /// (`Model::update`). `None`: of no flag. Every action is named, with no catch-all: a new
-    /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
+    /// one must say. What only loads data (pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
@@ -5775,7 +5775,7 @@ impl Action {
             | Action::ViewerComment { .. }
             | Action::SpeechCompare(_)
             | Action::ProfileRulesClose => None,
-            // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
+            // Any name typed in place, or data a restore reads.
             | Action::MarkSubmit
             | Action::MarkCancel
             | Action::MarkLeave
@@ -8424,7 +8424,7 @@ pub struct Model {
     /// Why the last clone failed while the dialog was hidden: said when it opens again.
     #[serde(skip)]
     clone_last: Option<String>,
-    /// What a mark waits for, while one has the keyboard. Also a workbook's name being typed.
+    /// The name or comment being typed in place, while it has the keyboard.
     pub mark_input: Option<MarkInput>,
     /// What the new-task box holds of captures, if any: `compose` is its title.
     pub capture: Option<Collection>,
@@ -11052,8 +11052,8 @@ impl Model {
             }
             return effects;
         }
-        // An edit is for the field that has the keyboard now. With none (a mark waits for a
-        // letter over the filter), it ends the wait as any move of the user's does, and types nothing.
+        // An edit is for the field that has the keyboard now. With none (the field is
+        // hidden), it ends the typing as any move of the user's does, and types nothing.
         let unfielded = matches!(action, Action::FieldEdit { .. }) && self.field().is_none();
         // Sneak mode ends on the user's own moves. A socket client's request and news never end
         // it, or the next letter of a label would reach a terminal: the labels follow what is
@@ -11082,11 +11082,10 @@ impl Model {
             self.zoom = None;
         }
         // A name being typed ends the same way, and for the same reason.
-        let own_mark =
-            matches!(action, Action::MarkSubmit | Action::MarkCancel | Action::MarkLeave | Action::AppWheel { .. });
         // An edit of it is its own, too. So is a copy from it (⌘C, ⌘X): the name typed so far stays.
-        let own_mark = own_mark
-            || (self.mark_input.is_some() && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        let own_mark =
+            matches!(action, Action::MarkSubmit | Action::MarkCancel | Action::MarkLeave | Action::AppWheel { .. })
+                || (self.mark_input.is_some() && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Design's buttons leave its line the keyboard: the next change is typed at once.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Design { .. })) && matches!(action, Action::Design { .. }));
@@ -11433,8 +11432,7 @@ impl Model {
         self.start_past_limit = false;
         self.settle_capture(&mut effects);
         // Nor is there one to offer once it is taken back, or an agent's report made it stale.
-        let stale = moves || !self.tasks.can_undo();
-        if stale {
+        if moves || !self.tasks.can_undo() {
             self.undo_offer = None;
         }
         // A measure is of the layout it was taken in. Once a split of its tab moves or a pane
@@ -16004,7 +16002,7 @@ impl Model {
     }
 
     /// What a `^reference` may name in the box's line, each with a word of detail: every tab,
-    /// every pane that shows something, every mark, and the installed apps that are not
+    /// every pane that shows something, and the installed apps that are not
     /// running. What the line already points at keeps the name it has there.
     pub fn ref_candidates(&self) -> Vec<(Ref, String)> {
         self.named_refs(&self.compose_refs)
@@ -16051,7 +16049,7 @@ impl Model {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
                     let program = info.and_then(|info| info.program.clone());
-                    // As a mark of the pane is named: its directory, else `shell`.
+                    // Its directory, else `shell`.
                     let name = cwd.as_deref().and_then(marks::directory_name).unwrap_or("shell").to_string();
                     let name = self.shell_title(pane.id).unwrap_or(name);
                     let place = cwd.as_deref().map(|cwd| short(self.home.as_deref(), cwd)).unwrap_or_default();
@@ -18714,7 +18712,7 @@ impl Model {
         picker.or(palette).or(note).or(self.compose.as_ref().map(|field| ("compose", field)))
     }
 
-    /// A field by whose it is: `picker`, `note`, `mark` or `compose`. Two can show at once
+    /// A field by whose it is: `picker`, `note`, `tab` or `compose`. Two can show at once
     /// (the box's line, and a note or a filter), so the shell asks for each by name.
     pub fn field_of(&self, of: &str) -> Option<&Field> {
         match of {
