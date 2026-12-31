@@ -41,7 +41,7 @@ pub(crate) const BUILT_INS: &str = include_str!("../assets/config-ts/config.buil
 /// The most read of what a run prints.
 const MAX_SAID: u64 = 1 << 20;
 /// The most a run says: 2,000 rows of a section are well under it.
-const MAX_ANSWER: u64 = 4 << 20;
+const MAX_ANSWER: u64 = 16 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// The most a command may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -421,7 +421,7 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     let said = said.map_err(|why| if title.is_some() { why.replacen("sh ", "bun ", 1) } else { why })?;
     let answer = dir.0.join("said.json");
     if std::fs::metadata(&answer).is_ok_and(|answer| answer.len() > MAX_ANSWER) {
-        return Err("what it gave is over 4 MB".into());
+        return Err("what it gave is over 16 MB".into());
     }
     let answer = std::fs::read_to_string(answer).unwrap_or_default();
     let Some(answer) = serde_json::from_str(&answer).ok().filter(|_| said.ok) else {

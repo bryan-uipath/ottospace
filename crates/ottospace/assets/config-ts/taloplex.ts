@@ -139,7 +139,8 @@ export function cityLayer(title: string, options: CityLayerOptions): void {
   if (typeof options[given[0]] !== "function") throw new Error(`cityLayer "${title}": its ${given[0]} is not a function`);
   if (layers.some((known) => known.title === title)) throw new Error(`cityLayer "${title}" is there twice`);
   if (layers.length === 8) throw new Error(`cityLayer "${title}": there are 8 already`);
-  layers.push({ ...options, title });
+  const [kind] = given;
+  layers.push({ title, [kind]: options[kind] } as CityLayer);
 }
 
 /** What a layer's `pins`, or its `heat`, gave, if it is right: `host.ts` asks. */

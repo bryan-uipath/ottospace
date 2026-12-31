@@ -279,8 +279,14 @@ impl Model {
         own_sections::number(&mut self.own_layers.titles, new);
         let live: BTreeMap<u16, bool> = self.own_layers().iter().map(|own| (own.id, own.built_in)).collect();
         self.own_layers.on.retain(|(_, id), _| live.contains_key(id));
-        // Two that gave pins may give heat now: the first stays.
         let heats: Vec<u16> = self.own_layers().iter().filter(|own| own.layer.heat).map(|own| own.id).collect();
+        // What it gave as another kind is gone.
+        for ((_, id), on) in &mut self.own_layers.on {
+            if on.read_at.is_some() && on.heat.is_some() != heats.contains(id) {
+                *on = On { ask: on.ask, reading: on.reading, hash: on.hash.take(), ..On::default() };
+            }
+        }
+        // Two that gave pins may give heat now: the first stays.
         let on: Vec<(String, u16)> = self.own_layers.on.keys().cloned().collect();
         self.own_layers.on.retain(|(folder, id), _| {
             let first = heats.iter().find(|heat| on.contains(&(folder.clone(), **heat)));
@@ -539,6 +545,15 @@ mod tests {
         let said = Ok(Registered { layers, ..Registered::default() });
         step(&mut m, Step::Ran { hash: "b".into(), said, taken: vec![] });
         assert_eq!(ids(&m, DIR), [0]);
+        // It gives pins again: its heat goes at once, read or not.
+        let ask = m.city_layer_on(DIR, 0).unwrap().ask;
+        answer(&mut m, ask, Ok(r#"[{"path": "a.rs", "value": 1}]"#));
+        assert!(m.city_heat(DIR).is_some());
+        step(&mut m, Step::Read { file: Some("c".into()), on: Some("c".into()), reloads: false, saved: true });
+        let layers = vec![OwnLayer { title: "Trace".into(), heat: false }];
+        let said = Ok(Registered { layers, ..Registered::default() });
+        step(&mut m, Step::Ran { hash: "c".into(), said, taken: vec![] });
+        assert!(m.city_heat(DIR).is_none() && held(&m).pins.is_empty() && held(&m).reading);
     }
 
     #[test]

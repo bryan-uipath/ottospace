@@ -42208,7 +42208,7 @@ fn config_ts_gives_a_city_heat_in_place_of_its_ground() {
     assert_eq!((&on["heat"], &on["missing"], &city["own_pins"]), (&json!(3), &json!(1), &json!([])));
     // Another ground picked there, the one the settings had too, takes its place.
     let cool = || otto.wait_for("a picture without", |_| state()["city"]["heat"].is_null().then_some(()));
-    pick("Layer");
+    pick("Hot spots");
     cool();
     assert_eq!(state()["city"]["layers"], json!([]));
     pick("Layer of config.ts");
