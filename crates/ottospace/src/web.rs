@@ -4007,6 +4007,8 @@ mod cef_pages {
                 CFRunLoopAddTimer(CFRunLoop::get_main().as_concrete_TypeRef(), timer.cast(), mode.as_concrete_TypeRef())
             };
             schedule(0);
+            // Chromium's shutdown may take 10 s more (its network process writes the cookies): not in view.
+            ottospace_mac::quit::off_screen();
         }
         Answer::Later
     }
