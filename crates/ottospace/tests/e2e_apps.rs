@@ -2801,7 +2801,7 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
             ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
             ("OTTOSPACE_RETURN_KEY", "f19"),
             ("OTTOSPACE_HOME", &home_s),
-            ("OTTOSPACE_FEATURES", "desktop_apps"),
+            ("OTTOSPACE_FEATURES", "desktop_apps,desktop_act"),
             ("OTTOSPACE_REPOS", &repo_s),
             ("OTTOSPACE_AGENTS_DIR", &bin_s),
             ("FAKE_DIR", &record_s),
@@ -2867,7 +2867,75 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let tree = wait_for("the canary's window read", || Some(read()).filter(|reply| reply["ok"] == true));
     assert_eq!((&tree["pane"], &tree["id"]), (&Value::Null, &json!(window)), "{tree}");
     assert_eq!(tree["captured"]["tree"]["role"], "AXButton", "{tree}");
+    // Its picture, in no pane either: the window's shape, and something drawn in it.
+    let look = act(json!({"cmd": "window_look", "window": window, "pass": pass}));
+    let png = look["captured"]["path"].as_str().unwrap_or_else(|| panic!("{look}"));
+    let picture = image::open(png).expect("the picture").to_rgba8();
+    let (w, h) = picture.dimensions();
+    let sides = [2, 3].map(|side| frame[side].as_f64().expect("a side"));
+    assert!((f64::from(w) / f64::from(h) - sides[0] / sides[1]).abs() < 0.05, "{w}x{h} of {frame}");
+    assert!(picture.pixels().any(|px| px != picture.get_pixel(0, 0)), "a blank picture");
+    // The read's own picture, in the user's audit: taken after its reply, and not blank.
+    let audited = wait_for("the read's picture in the audit", || {
+        let dir = std::fs::read_dir(home.join("audit")).ok()?.flatten().next()?.path();
+        let steps = std::fs::read_to_string(dir.join("steps.jsonl")).ok()?;
+        let mut steps = steps.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        let step = steps.find(|step| step["what"] == "read" && step["picture"].is_string())?;
+        Some(dir.join(step["picture"].as_str()?))
+    });
+    let audited = image::open(audited).expect("its picture").to_rgba8();
+    assert!(audited.pixels().any(|px| px != audited.get_pixel(0, 0)), "a blank picture in the audit");
     assert_eq!(canary.call(json!({"cmd": "state"}))["windows"][0]["frame"], frame, "it moved");
+    // At See and act: refused while the user is in the window; once they are in another app, pressed where it
+    // is, its cursor's panel over it, and nothing comes forward.
+    std::fs::write(home.join("settings.json"), settings("act").to_string()).expect("write settings");
+    let find = |node: &Value, hit: &dyn Fn(&Value) -> bool| -> Option<u64> {
+        fn walk(node: &Value, hit: &dyn Fn(&Value) -> bool) -> Option<u64> {
+            if hit(node) {
+                return node["ref"].as_u64();
+            }
+            node["children"].as_array()?.iter().find_map(|child| walk(child, hit))
+        }
+        walk(node, hit)
+    };
+    let read = || act(json!({"cmd": "window_read", "window": window, "query": "Canary press", "pass": pass}));
+    let press_at =
+        |on: u64| act(json!({"cmd": "window_press", "window": window, "ref": on, "status": "Trying it", "pass": pass}));
+    // Read again each time: a ref read before the new level is seen goes with it.
+    let (on, user_in) = wait_for("the user in it", || {
+        let on = find(&read()["captured"]["tree"], &|n| n["title"] == "Canary press")?;
+        press_at(on)["error"].as_str().filter(|e| e.contains("user is in")).map(|why| (on, why.to_string()))
+    });
+    let press = || press_at(on);
+    assert_eq!(canary.call(json!({"cmd": "state"}))["pressed"], false, "{user_in}");
+    let finder = finder_pid() as u32;
+    bring_forward(finder, "Finder");
+    let pressed = press();
+    assert_eq!((&pressed["done"], &pressed["id"]), (&json!("press"), &json!(window)), "{pressed}");
+    let id = window.to_string();
+    let ghost = wait_for("its cursor's panel", || {
+        Some(state()["window_act_rects"][&id].clone()).filter(|g| g["mark"] == "ring")
+    });
+    let (tip, target) = (&ghost["cursor"], rect(&ghost["target"]).expect("its target"));
+    let inside = |at: usize| tip[at].as_f64().is_some_and(|v| v >= target[at] && v <= target[at] + target[at + 2]);
+    assert!(inside(0) && inside(1) && ghost["number"] == "T1", "{ghost}");
+    wait_for("the canary's checkbox on", || canary.call(json!({"cmd": "state"}))["pressed"].as_bool().filter(|on| *on));
+    // The user's audit has that press between two pictures of the window, which it changed.
+    let audit = std::fs::read_dir(home.join("audit")).expect("the audits").flatten().next().expect("the task's").path();
+    let steps = std::fs::read_to_string(audit.join("steps.jsonl")).expect("its steps");
+    let mut steps = steps.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let step = steps.find(|s| s["what"] == "press" && s["picture"].is_string()).expect("the press, pictured");
+    assert_eq!(step["control"]["name"], "Canary press", "{step}");
+    let shot = |which: &str| {
+        let name = step[which].as_str().unwrap_or_else(|| panic!("no {which}: {step}"));
+        image::open(audit.join(name)).expect("its picture").to_rgba8()
+    };
+    assert!(shot("before") != shot("picture"), "{step}");
+    // Its own panel over the window does not count as covering it: pressed again, off.
+    let again = press();
+    assert_eq!(again["done"], "press", "{again}");
+    wait_for("the canary's checkbox off", || (canary.call(json!({"cmd": "state"}))["pressed"] == false).then_some(()));
+    assert_eq!(front_app().0, finder, "nothing came forward");
     std::fs::write(home.join("settings.json"), settings("off").to_string()).expect("write settings");
     bring_forward(otto.child.id(), "ottospace");
     // Its open_app while the user is on Welcome: the window in the task's workspace, the user left
@@ -2908,15 +2976,6 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let children = tree["captured"]["tree"]["children"].as_array().cloned().unwrap_or_default();
     assert!(children.iter().any(|node| node["title"] == "Canary button"), "{tree}");
     // At See and act the task presses "Canary press" and sets the field by their refs: no keyboard taken.
-    let find = |node: &Value, hit: &dyn Fn(&Value) -> bool| -> Option<u64> {
-        fn walk(node: &Value, hit: &dyn Fn(&Value) -> bool) -> Option<u64> {
-            if hit(node) {
-                return node["ref"].as_u64();
-            }
-            node["children"].as_array()?.iter().find_map(|child| walk(child, hit))
-        }
-        walk(node, hit)
-    };
     let window = &tree["captured"]["tree"];
     let check =
         find(window, &|n| n["title"] == "Canary press").unwrap_or_else(|| panic!("a ref on the checkbox: {tree}"));

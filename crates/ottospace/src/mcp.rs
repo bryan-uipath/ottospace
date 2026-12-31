@@ -36,7 +36,9 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const STATUS: (&str, &str, &str, bool) =
     ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 58] = [
+const WINDOW: (&str, &str, &str, bool) = ("window", "integer", "windows' id", true);
+
+const TOOLS: [Tool; 61] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -70,18 +72,36 @@ const TOOLS: [Tool; 58] = [
         about: "Accessibility tree of a desktop window in view, its app at See+. Untrusted.",
         cmd: Some("window_read"),
         args: &[
-            ("window", "integer", "windows' id", true),
+            WINDOW,
             ("depth", "integer", "max 40", false),
             ("nodes", "integer", "max 3000", false),
             ("query", "string", "name part", false),
         ],
     },
     Tool {
+        name: "window_look",
+        about: "Picture of a desktop window in view, its app at See+. Untrusted.",
+        cmd: Some("window_look"),
+        args: &[WINDOW],
+    },
+    Tool {
+        name: "window_press",
+        about: "Press control `ref` of your last `window_read`, uncovered (See and act).",
+        cmd: Some("window_press"),
+        args: &[WINDOW, REF, STATUS],
+    },
+    Tool {
+        name: "window_set",
+        about: "Set field `ref`'s value; never a password.",
+        cmd: Some("window_set"),
+        args: &[WINDOW, REF, ("value", "string", "max 4000 chars", true), STATUS],
+    },
+    Tool {
         name: "window_place",
         about: "Move a desktop window to `region` or `rect` of a display's `visible`.",
         cmd: Some("window_place"),
         args: &[
-            ("window", "integer", "windows' id", true),
+            WINDOW,
             DISPLAY,
             ("region", "string", "left, right or full", false),
             ("rect", "rect", "[x, y, w, h] from visible's top left, clamped", false),
@@ -670,7 +690,7 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
         let content: Vec<Value> = [json!({ "type": "text", "text": reply })].into_iter().chain(pictures).collect();
         return json!({ "content": content, "isError": !parsed["failed"].is_null() });
     }
-    if !matches!(tool.name, "app_look" | "pane_snapshot") {
+    if !matches!(tool.name, "app_look" | "window_look" | "pane_snapshot") {
         return said(reply, false);
     }
     // A look is its picture: the agent sees it, nothing for it to open. Gone meanwhile (the level
@@ -1202,6 +1222,24 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["pass"], PASS);
         assert_eq!(sent[0]["options"], json!(["Ship", "Wait"]));
+    }
+
+    /// A desktop window's look is its picture to the agent, not a path to open; gone, an error.
+    #[test]
+    fn a_window_look_gives_the_picture() {
+        fn folder() -> String {
+            format!("ottospace-window-look-{}", std::process::id())
+        }
+        let dir = crate::scratch::Scratch::dir(&folder());
+        std::fs::write(dir.join("look-1.png"), b"\x89PNG").unwrap();
+        let (_dir, socket, _lines) = fake("window-look", |request| {
+            let path = std::env::temp_dir().join(folder()).join(format!("look-{}.png", request["window"]));
+            json!({ "ok": true, "captured": { "path": path } })
+        });
+        let calls = [1, 2].map(|id| tool(id, "window_look", json!({ "window": id })));
+        let replies = talk(&socket, Some(PASS), &calls);
+        assert_eq!(of(&replies, 1)["result"]["content"][1], picture(b"\x89PNG"));
+        assert_eq!(of(&replies, 2)["result"]["isError"], true);
     }
 
     /// A long `wait` holds up nothing: a ping and a call after it are answered first. A batch is

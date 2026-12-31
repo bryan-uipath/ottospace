@@ -1098,10 +1098,11 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `task_link_pr` (its own task's pull request), `factory_result` (its own work packet's end), `session_send` and `routine_note` (cards, answered by the user alone), `routine_note_done` (a note its run handled), `task_evidence` (a file kept for its own task's review)
 /// `comment_reply` (an answer in the user's own comment), `review_tour` (kept until the user starts it) and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 40] = [
+pub const MCP_TOOLS: [&str; 41] = [
     "workspace",
     "windows",
     "window_read",
+    "window_look",
     "displays",
     "open_file",
     "task_new",
@@ -1143,10 +1144,12 @@ pub const MCP_TOOLS: [&str; 40] = [
 
 /// Tools acting on an app, a web page or a terminal, or moving a city camera, are served, never let run unasked,
 /// so the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 18] = [
+pub const MCP_ACTS: [&str; 20] = [
     "city_focus",
     "app_press",
     "app_set",
+    "window_press",
+    "window_set",
     "web_click",
     "web_type",
     "web_key",

@@ -3706,7 +3706,7 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
-    /// The shell's: how far a task's read of desktop window `window` is.
+    /// The shell's: how far a task's use of desktop window `window` is.
     WindowUsed {
         task: TaskId,
         window: u32,
@@ -8503,9 +8503,14 @@ pub struct Model {
     /// Each pane's last act, replayed by the ghost cursor.
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
+    /// Each desktop window's, in no pane, by its id.
+    #[serde(skip)]
+    pub window_acts: std::collections::BTreeMap<u32, crate::act::Act>,
     /// Each open pane's tasks whose cursor has been there: it says hello once.
     #[serde(skip)]
     pub(crate) acts_met: std::collections::BTreeSet<(PaneId, TaskId)>,
+    /// The same, of desktop windows by id.
+    pub(crate) windows_met: std::collections::BTreeSet<(u32, TaskId)>,
     #[serde(skip)]
     cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
@@ -9176,7 +9181,9 @@ impl Default for Model {
             workers_read: false,
             runs_here: Vec::new(),
             acts: std::collections::BTreeMap::new(),
+            window_acts: std::collections::BTreeMap::new(),
             acts_met: std::collections::BTreeSet::new(),
+            windows_met: std::collections::BTreeSet::new(),
             cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
@@ -17663,6 +17670,10 @@ impl Model {
         match moved {
             Some(moved) => self.row_move(id, moved, |tasks| tasks.dismiss(id)),
             None => self.tasks.dismiss(id),
+        }
+        let client = !self.by_user;
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.client_dismissed = client && task.dismissed;
         }
     }
 

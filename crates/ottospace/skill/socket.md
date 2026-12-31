@@ -1004,6 +1004,9 @@ front to back, as read every two seconds; `displays` the displays; `window_place
 ```sh
 ottospace ctl '{"cmd":"windows"}'
 ottospace ctl '{"cmd":"window_read","window":41,"query":"properties"}'
+ottospace ctl '{"cmd":"window_look","window":41}'
+ottospace ctl '{"cmd":"window_press","window":41,"ref":3,"status":"Opening the filters"}'
+ottospace ctl '{"cmd":"window_set","window":41,"ref":5,"value":"made-up words"}'
 ottospace ctl '{"cmd":"displays"}'
 ottospace ctl '{"cmd":"window_place","window":41,"region":"left"}'
 ottospace ctl '{"cmd":"window_place","window":41,"display":1,"rect":[0,0,1200,800]}'
@@ -1027,6 +1030,16 @@ app is at `see` or more and half or more of the window shows on a display
 (the Curtain does not count, nor Taloplex's window while it fills the display). It raises and moves nothing.
 A second read within a second is refused (not queued, as `app_read`'s). A window a pane holds is `app_read`'s. Every read, and every refusal, is a
 row in your task's conversation.
+
+`window_look` gives a picture of that window on the same terms, with a limit of its own: `app_look`'s reply
+(`pane` null, `id` the window), the file's path in `captured.path`, at most 1600 px a side. What covers a
+part of the window is not in it. The file goes once the app is Off.
+
+`window_press` and `window_set` (the `desktop_act` flag as well) act on control `ref` of your task's last
+`window_read` of that window, as `app_press` and `app_set` in a pane: its app at `act`, the control wholly
+uncovered, the user not in the window, no other task acting there, checked again right before the press. The app is
+not brought forward and no key is sent. Each is a row in your task's conversation, and your ghost cursor
+is drawn over the window. The reply, about half a second after, is `{"ok":true,"id":41,"task":2,"done":"press"}` (`set`).
 
 `window_place` moves a window to `region` (`left`, `right`, `full`: of `visible`) or `rect`
 (`[x, y, w, h]` from `visible`'s top left, clamped to it), on `display` (default: the one it is

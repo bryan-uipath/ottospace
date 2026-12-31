@@ -187,7 +187,7 @@ impl AppUse {
 
 /// A web page's name in a task's record of its uses: its address may carry a token.
 pub const WEB_PAGE: &str = "a web page";
-/// The pane of a use of a window in none (`window_read`): no pane has this id.
+/// The pane of a use of a window in none (`window_read`, `window_look`): no pane has this id.
 pub const NO_PANE: crate::model::PaneId = 0;
 /// An app's with no name.
 pub const NO_NAME: &str = "an app";
@@ -529,6 +529,8 @@ pub struct AppTarget {
     /// Child indices from the window, as the reader counted them.
     pub path: Vec<usize>,
     pub role: String,
+    /// What the app calls it, on one line: its title, else its description.
+    pub name: String,
     /// Its frame in its window, as read.
     pub at: crate::ax::Frame,
     /// A text field whose value is set (`app_set`); else a control pressed (`app_press`).
@@ -564,7 +566,9 @@ pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame, first: u64
             let reference = first + out.len() as u64;
             node.reference = Some(reference);
             let at = crate::ax::Frame { x: f.x - window.x, y: f.y - window.y, ..f };
-            out.push(AppTarget { reference, path: path.clone(), role: node.role.clone(), at, field });
+            let name = [&node.title, &node.description].into_iter().flatten().map(|s| crate::capture::plain(s, 60));
+            let name = name.into_iter().find(|name| !name.is_empty()).unwrap_or_default();
+            out.push(AppTarget { reference, path: path.clone(), role: node.role.clone(), name, at, field });
         }
         for (i, child) in node.children.iter_mut().enumerate() {
             path.push(i);
@@ -577,20 +581,31 @@ pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame, first: u64
     out
 }
 
-/// The control `reference` names in the task's last read of `pane` (`last`: none read yet), if
+/// Where a `ref` came from: a pane's `app_read`, or a desktop window's `window_read`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReadOf {
+    Pane(PaneId),
+    Window(u32),
+}
+
+/// The control `reference` names in the task's last read of `of` (`last`: none read yet), if
 /// `what` (`Press` or `Set`) fits it; a value at most `MAX_SET` characters.
 pub fn app_target<'a>(
     last: Option<&'a [AppTarget]>,
-    pane: PaneId,
+    of: ReadOf,
     reference: u64,
     what: AppUse,
     value: Option<&str>,
 ) -> Result<&'a AppTarget, String> {
-    let last = last.ok_or_else(|| format!("app_read pane {pane} first: a ref comes from your last read of it"))?;
+    let (read, set, of) = match of {
+        ReadOf::Pane(pane) => ("app_read", "app_set", format!("pane {pane}")),
+        ReadOf::Window(id) => ("window_read", "window_set", format!("window {id}")),
+    };
+    let last = last.ok_or_else(|| format!("{read} {of} first: a ref comes from your last read of it"))?;
     let target = (last.iter().find(|t| t.reference == reference))
-        .ok_or_else(|| format!("no ref {reference} in your last read of pane {pane}: app_read it again"))?;
+        .ok_or_else(|| format!("no ref {reference} in your last read of {of}: {read} it again"))?;
     match (what, target.field) {
-        (AppUse::Press, true) => Err(format!("ref {reference} is a text field: app_set it")),
+        (AppUse::Press, true) => Err(format!("ref {reference} is a text field: {set} it")),
         (AppUse::Set, false) => Err(format!("ref {reference} is not a text field whose value can be set")),
         (AppUse::Set, true) if value.is_some_and(|v| v.chars().count() > MAX_SET) => {
             Err(format!("at most {MAX_SET} characters at once"))
@@ -643,14 +658,27 @@ mod tests {
         assert_eq!(again.iter().map(|t| t.reference).collect::<Vec<_>>(), vec![3, 4]);
         // A ref is the task's last read's, for what fits it.
         let last = Some(refs.as_slice());
-        assert_eq!(app_target(last, 4, 1, AppUse::Press, None).map(|t| t.path.clone()), Ok(vec![1, 0]));
-        assert!(app_target(last, 4, 2, AppUse::Press, None).is_err_and(|why| why.contains("app_set it")));
-        assert!(app_target(last, 4, 1, AppUse::Set, Some("hi")).is_err_and(|why| why.contains("not a text field")));
-        assert_eq!(app_target(last, 4, 2, AppUse::Set, Some("hi")).map(|t| t.reference), Ok(2));
+        assert_eq!(app_target(last, ReadOf::Pane(4), 1, AppUse::Press, None).map(|t| t.path.clone()), Ok(vec![1, 0]));
+        assert!(app_target(last, ReadOf::Pane(4), 2, AppUse::Press, None).is_err_and(|why| why.contains("app_set it")));
+        assert!(
+            app_target(last, ReadOf::Pane(4), 1, AppUse::Set, Some("hi"))
+                .is_err_and(|why| why.contains("not a text field"))
+        );
+        assert_eq!(app_target(last, ReadOf::Pane(4), 2, AppUse::Set, Some("hi")).map(|t| t.reference), Ok(2));
         let long = "a".repeat(MAX_SET + 1);
-        assert!(app_target(last, 4, 2, AppUse::Set, Some(&long)).is_err_and(|why| why.contains("at most")));
-        assert!(app_target(last, 4, 9, AppUse::Press, None).is_err_and(|why| why.contains("app_read it again")));
-        assert!(app_target(None, 4, 1, AppUse::Press, None).is_err_and(|why| why.contains("app_read pane 4 first")));
+        assert!(
+            app_target(last, ReadOf::Pane(4), 2, AppUse::Set, Some(&long)).is_err_and(|why| why.contains("at most"))
+        );
+        assert!(
+            app_target(last, ReadOf::Pane(4), 9, AppUse::Press, None)
+                .is_err_and(|why| why.contains("app_read it again"))
+        );
+        assert!(
+            app_target(None, ReadOf::Pane(4), 1, AppUse::Press, None)
+                .is_err_and(|why| why.contains("app_read pane 4 first"))
+        );
+        let window = app_target(None, ReadOf::Window(7), 1, AppUse::Press, None);
+        assert!(window.is_err_and(|why| why.contains("window_read window 7 first")));
     }
 
     #[test]
