@@ -612,7 +612,7 @@ impl Model {
     }
 
     /// The task whose space `at`'s tab is in, if one's.
-    fn city_task(&self, at: At) -> Option<TaskId> {
+    pub(super) fn city_task(&self, at: At) -> Option<TaskId> {
         let tab = self.tab_at(at).and_then(|id| self.tabs.iter().find(|tab| tab.id == id))?;
         // A city picked, or kept from another workspace, is not this one's task's.
         self.own_folder(at).filter(|own| self.empty_folder(at) == Some(*own)).and(tab.space.task())
@@ -1537,7 +1537,7 @@ impl Model {
     /// The changes layer of `at`'s city of `dir` (`review`): the change's files, and the file a
     /// review list of `dir` on its tab has its cursor on.
     fn city_changes<'a>(&'a self, at: At, dir: &str) -> (&'a [crate::review::File], Option<&'a str>) {
-        let Some(change) = self.changes.get(dir).filter(|_| at != At::Curtain) else { return (&[], None) };
+        let Some(change) = self.change_at(at).filter(|_| at != At::Curtain) else { return (&[], None) };
         // Not shown, a click on its file still opens its diff (`city_changed`).
         let changes = match self.city_layers.changes {
             true if at == At::Rail => self.rail_commit().map_or(&change.lit, |commit| &commit.files),
@@ -1648,7 +1648,7 @@ impl Model {
 
     /// The change `at`'s city shows, however far it is read.
     pub fn city_change(&self, at: At) -> Option<&crate::review::Change> {
-        self.changes.get(self.empty_folder(at)?).map(|change| &**change)
+        self.change_at(at).map(|change| &**change)
     }
 
     pub(super) fn base_of(&self, at: At, id: &str) -> Option<(crate::review::Status, crate::review::Base)> {
@@ -1660,7 +1660,7 @@ impl Model {
             let base = commit.parent.clone();
             return Some((file.status, crate::review::Base { root: dir.into(), base, from, head, layers: Vec::new() }));
         }
-        let change = self.changes.get(dir)?;
+        let change = self.change_at(at)?;
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return None };
         let file = files.iter().find(|f| f.path == id)?;
         Some((file.status, change.base_of(dir, base, file)))

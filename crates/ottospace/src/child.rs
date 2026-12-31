@@ -206,6 +206,15 @@ pub fn git_head(dir: &std::path::Path) -> Option<String> {
     (matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit())).then(|| head.to_string())
 }
 
+/// Checkouts whose background reads find the objects of these folders too: a machine's worktree as last looked at
+/// (`workers::looks`), kept out of the user's repository.
+static ALSO: std::sync::Mutex<Vec<(std::path::PathBuf, std::path::PathBuf)>> = std::sync::Mutex::new(Vec::new());
+
+/// Each (checkout, objects) of `also`, in place of the ones before.
+pub fn read_also(also: Vec<(std::path::PathBuf, std::path::PathBuf)>) {
+    *ALSO.lock().unwrap_or_else(|held| held.into_inner()) = also;
+}
+
 /// `git` for a read in the background: no program the repository's own config or hooks name
 /// (fsmonitor, an external diff, hooks), no system config or attributes, no pager, no optional lock.
 pub fn git_read(dir: &std::path::Path) -> Command {
@@ -225,6 +234,11 @@ pub fn git_read(dir: &std::path::Path) -> Command {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_ATTR_NOSYSTEM", "1")
         .env("GIT_PAGER", "cat");
+    let also = ALSO.lock().unwrap_or_else(|held| held.into_inner());
+    let objects: Vec<_> = also.iter().filter(|(of, _)| of == dir).map(|(_, objects)| objects).collect();
+    if let Some(objects) = (!objects.is_empty()).then(|| std::env::join_paths(objects).ok()).flatten() {
+        command.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects);
+    }
     command
 }
 

@@ -1,6 +1,6 @@
 // Taloplex's API, as an app's page (`taloplex.store.get("seen")`) and `config.ts` (by import) share it. A new call goes
 // here first; who has which: docs/ai/taloplex-api.md. `App` is an app's
-// alone; `Windows`, `Runners` and `Skills` are `config.ts`'s alone yet.
+// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open` and `Row` are `config.ts`'s alone yet.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -82,6 +82,8 @@ export type Skill = {
   scope: "workspace" | "global";
   /** The `Runner.name` of each that loads it. */
   runners: string[];
+  /** Its folder as listed, a full path, links not followed. */
+  at: string;
   /** Its `SKILL.md`, a full path, links followed. */
   file: string;
   /** The folder it really is in, if it is listed through a link. */
@@ -93,6 +95,37 @@ export type Skill = {
 export type Skills = {
   /** Those of the workspace you ran the command in, then your own, each by folder and name, read now; 1,000 at most. */
   list(): Promise<Skill[]>;
+};
+
+export type Workspaces = {
+  /** The one on show as the command was run, or as the section is read; null: it has no folder. */
+  current(): Promise<{ /** Its repository's name, else its folder's. */ name: string; /** A full path. */ folder: string } | null>;
+};
+
+export type Open = {
+  /** A file by its full path, in the viewer beside your panes. In a command alone, never as a section is read. */
+  file(path: string): Promise<void>;
+};
+
+/** A row of a section. Its texts are drawn on one line each, cut to fit. */
+export type Row = {
+  title: string;
+  /** What it is from one `rows` to the next, where its title does not say: headings of two repositories of one name. */
+  key?: string;
+  /** Small, at the row's end, e.g. `can't read`. */
+  detail?: string;
+  /** Shown as the pointer rests on it; lines are kept. */
+  hover?: string;
+  icon?: "link";
+  tone?: "dim" | "error";
+  /** The file a click or ↵ opens in the viewer, by its full path. */
+  open?: string;
+  /** The `Runner.name` of each agent it is of: their icons, at the row's end. One Taloplex does not know is left out. None on a top heading. */
+  runners?: string[];
+  /** Makes it a heading over these: a click or ↵ folds it. Three deep at most. In another heading, its `detail`, if any, is said in place of its count. */
+  rows?: Row[];
+  /** With `rows`: closed until it is opened. */
+  folded?: boolean;
 };
 
 /** The page's global `taloplex`, in an app. */

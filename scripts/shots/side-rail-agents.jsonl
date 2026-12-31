@@ -1,0 +1,31 @@
+# The apps agents use outside ottospace's panes, at the side rail's foot (`side_rail`, `desktop_act` flags):
+# ringed in the task's colour, the words of one under the pointer. Notes' window itself keeps its frame.
+{"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"desktop_apps,desktop_act,side_rail","OTTOSPACE_APPS_DIRS":"/System/Applications"}}
+{"cmd":"displays_set","displays":[{"uid":"a","frame":[0,0,1600,1000],"scale":2},{"uid":"b","frame":[1600,0,1920,1080],"scale":1}],"main":"a"}
+{"cmd":"task_new","line":"check the release notes"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"cmd":"key","keys":"cmd-l","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"desktop_fixture","windows":[{"id":1,"pid":10,"app":"Notes","name":"Notes","frame":{"x":420,"y":120,"w":700,"h":460},"title":"","front":false}]}
+{"click":"status:apps"}
+{"until":"row_menu.items","len":1}
+{"click":"row-menu:0"}
+{"until":"row_menu.items","len":3}
+{"click":"row-menu:2"}
+{"until":"status_bar.apps.granted","is":1}
+{"cmd":"act_fixture","window":1,"target":[60,90,120,32],"status":"Adding the kickoff","pass":"{PASS}"}
+{"until":"window_act_rects.1.lit","is":1}
+{"cmd":"side_rail","at":[3519,500],"now":1000}
+{"cmd":"side_rail","at":[3519,500],"now":1200}
+{"until":"side_rail.out","is":true}
+{"settle":1200}
+{"hover":"side-rail:agent-0"}
+{"settle":300}
+{"shot":"tooltip"}
+# Its longest words wrap beside the rail.
+{"cmd":"act_fixture","window":1,"target":[60,90,120,32],"text":"The kickoff is on Tuesday at ten","status":"Writing the agenda for the kickoff with the whole team","pass":"{PASS}"}
+{"settle":600}
+{"shot":"long"}

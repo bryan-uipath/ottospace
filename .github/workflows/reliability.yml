@@ -2,7 +2,7 @@ name: Reliability
 
 # Runs `cargo e2e` and `cargo e2e-apps` several times over and tallies, test by test, how often
 # each failed: a flaky test fails in some runs and passes in others. Each `cargo e2e` run is a job
-# of its own, on its own VM. By hand only: macOS runners are scarce, and main's CI (macos.yml) already
+# of its own, on its own VM. By hand only: macOS runners are scarce, and the nightly run (nightly.yml) already
 # lists `cargo e2e`'s flaky tests. It runs `cargo e2e-apps` once, no retry: repeat a suspect one here (`test`).
 on:
   workflow_dispatch:

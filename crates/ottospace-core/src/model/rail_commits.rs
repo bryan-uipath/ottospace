@@ -80,7 +80,7 @@ impl Model {
     /// The change whose commits the shell is to read, while the code view is open; and its ask.
     pub fn rail_commits_asked(&self) -> Option<(Base, u64)> {
         let root = self.empty_folder(At::Rail).filter(|_| self.code_open())?;
-        let change = self.changes.get(root).filter(|change| !change.moved)?;
+        let change = self.change_at(At::Rail).filter(|change| !change.moved)?;
         let Listing::Read { base, .. } = &change.listing else { return None };
         // Its base may be another by now: the list for this ask first.
         let due = change.listed_of == Some(change.asking) && change.commits_of != Some(change.asking);
@@ -104,7 +104,9 @@ impl Model {
                 && change.listed_of == Some(asking)
                 && matches!(change.listing, Listing::Read { .. })
         };
-        let Some(change) = self.changes.get_mut(root).filter(read) else { return };
+        // Asks are numbered across both.
+        let looks = self.looks.values_mut().map(|look| &mut look.shown);
+        let Some(change) = self.changes.get_mut(root).into_iter().chain(looks).find(read) else { return };
         let change = std::sync::Arc::make_mut(change);
         (change.commits_of, change.commits_by_pr) = (Some(asking), by_pr);
         change.commits = commits.map(|mut commits| {

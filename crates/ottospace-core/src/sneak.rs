@@ -33,13 +33,13 @@ pub fn sneak_key(key: &str) -> Option<SneakKey> {
     }
 }
 
-/// A control that ends something: a pane's, a tab's or a mark's ×, or
+/// A control that ends something: a pane's or a tab's ×, or
 /// the × of what the new-task box's line points at (a snapshot, an image, a pill, its folder).
 /// Its label always has two letters, so one stray key cannot close a shell. `id` is the shell's name for
 /// the control, e.g. `tab-close:2`.
 pub fn destructive(id: &str) -> bool {
     id == "compose-folder-clear"
-        || ["close:", "tab-close:", "pane-tab-close:", "mark-remove:", "snapshot:", "compose-image:", "pill:"]
+        || ["close:", "tab-close:", "pane-tab-close:", "snapshot:", "compose-image:", "pill:"]
             .iter()
             .any(|of| id.starts_with(of))
 }

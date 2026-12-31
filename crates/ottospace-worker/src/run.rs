@@ -17,7 +17,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ottospace_agents::attach::{Attach, Call};
+use ottospace_agents::attach::{Attach, Call, Tools};
 use ottospace_agents::driver::{Driver, lock};
 use ottospace_agents::{self as agents, Input, Process};
 use ottospace_core::activity::Station;
@@ -49,6 +49,7 @@ use crate::keys::Store;
 use crate::load::{self, Load};
 use crate::moves::{Making, Move, Stage};
 use crate::paths;
+use crate::query::Queries;
 use crate::signin;
 #[cfg(unix)]
 use crate::tree::{self, Procs};
@@ -68,6 +69,7 @@ const SHOWN_MAX: usize = 32 * 1024;
 const REFUSALS: u32 = 5;
 
 const READ_ONLY: &str = "that folder is read only there";
+const MOVING: &str = "another task is moving there: try again";
 const NO_REPOSITORY: &str = "it works in the home folder there, not in a repository: only one's work moves";
 
 /// Whether a main's list of commits is one.
@@ -147,11 +149,12 @@ pub(crate) enum In {
         path: String,
         dir: Result<String, String>,
     },
-    /// Move `n`'s work taken from its worktree, its pack and how many commits that is, or why not.
+    /// Move `n`'s work taken from its worktree, its pack and how many commits that is, or why not. `base`: a look's.
     Taken {
         main: Key,
         n: u64,
         work: Result<(Snapshot, Vec<u8>, usize), String>,
+        base: Option<String>,
     },
     /// The worktrees in each shared folder (alias, path), and why the one asked to go stayed.
     Trees {
@@ -183,6 +186,8 @@ struct Conn {
     limits: bool,
     /// It said it takes evidence.
     evidence: bool,
+    /// It said it answers `Query`.
+    queries: bool,
 }
 
 /// A job the worker knows this run: running (`driver`), or ended and not yet acked.
@@ -230,9 +235,13 @@ struct Worker<'h> {
     /// Each main's task moving here, one at a time, and how many there were.
     moves: BTreeMap<Key, Move>,
     moved: u64,
+    /// Each main's look (`Move::n`) whose git runs, stopped for a move or not: one a main.
+    looking: BTreeMap<Key, u64>,
     /// Files jobs' agents attached, each job's first on its way, and how many there were.
     attached: BTreeMap<(Key, JobId), VecDeque<Sending>>,
     attaches: u64,
+    /// What jobs' agents asked of their mains, not answered yet.
+    queries: Queries,
     /// New tasks' own worktrees being made.
     making: BTreeMap<(Key, JobId), Making>,
     /// Mains whose worktrees are read on a thread, one at a time each, and the folder one removes first.
@@ -345,9 +354,11 @@ impl<'h> Worker<'h> {
             moves: BTreeMap::new(),
             attached: BTreeMap::new(),
             attaches: 0,
+            queries: Queries::default(),
             making: BTreeMap::new(),
             reading: BTreeMap::new(),
             moved: 0,
+            looking: BTreeMap::new(),
             lifeline,
             nonce: home::random(),
             screen,
@@ -576,6 +587,7 @@ impl Worker<'_> {
                 last_lease = now;
                 self.leases(now);
                 self.attached_due(now);
+                self.queries_due(now);
             }
             if now >= last_lock + 1_000 {
                 last_lock = now;
@@ -602,8 +614,9 @@ impl Worker<'_> {
                     let _ = stream.shutdown(Shutdown::Both);
                     return;
                 }
-                if let Some(old) =
-                    self.conns.insert(main, Conn { link, session, stream, limits: false, evidence: false })
+                if let Some(old) = self
+                    .conns
+                    .insert(main, Conn { link, session, stream, limits: false, evidence: false, queries: false })
                 {
                     let _ = old.stream.shutdown(Shutdown::Both);
                 }
@@ -644,7 +657,7 @@ impl Worker<'_> {
             }
             In::Landed { main, n, path, dir } => self.landed(main, n, path, dir),
             In::Made { main, job, n, path, dir } => self.made(main, job, n, path, dir),
-            In::Taken { main, n, work } => self.taken(main, n, work),
+            In::Taken { main, n, work, base } => self.taken(main, n, work, base),
             In::Trees { main, found, why } => self.said_trees(main, found, why),
             In::Control(req, reply) => {
                 let _ = reply.send(self.control(req));
@@ -755,8 +768,8 @@ impl Worker<'_> {
                 self.moves.retain(|m, on| *m != main || !matches!(on.stage, Stage::Coming(_)));
                 self.reject(main, job, Rejection::Work { why: "its work did not arrive whole".into() });
             }
-            ToWorker::Fetch { job, ask, commits } => {
-                if let Err(why) = self.fetched(main, &job, ask, commits) {
+            ToWorker::Fetch { job, ask, commits, look } => {
+                if let Err(why) = self.fetched(main, &job, ask, commits, look) {
                     self.send(main, &ToMain::Kept { job, ask, why });
                 }
             }
@@ -785,6 +798,18 @@ impl Worker<'_> {
             ToWorker::TakesEvidence => {
                 if let Some(conn) = self.conns.get_mut(&main) {
                     conn.evidence = true;
+                }
+            }
+            ToWorker::TakesQueries => {
+                if let Some(conn) = self.conns.get_mut(&main) {
+                    conn.queries = true;
+                }
+            }
+            ToWorker::Queried { job, n, said, failed } => {
+                let link = self.conns.get(&main).map(|conn| conn.link);
+                if let Some(call) = link.and_then(|link| self.queries.answered(&(main, job.clone()), n, link)) {
+                    let said = if failed { Err(said) } else { Ok(said) };
+                    self.input(main, &job, Input::Attached { call, said });
                 }
             }
             ToWorker::EvidenceGot { job, n, part } => self.attached_got(main, job, n, part),
@@ -868,9 +893,10 @@ impl Worker<'_> {
         if let Some(reason) = self.unstartable(main, "", alias, None, policy_rev) {
             return self.reject(main, job, reason);
         }
+        self.look_away(main);
         // One git a main: many `Offer`s never start many.
         if self.moves.get(&main).is_some_and(|m| m.stage.busy()) {
-            return self.reject(main, job, no("another task is moving there: try again"));
+            return self.reject(main, job, no(MOVING));
         }
         self.give_way(main, &job);
         let Some(folder) = self.policy.folder(alias) else { return self.reject(main, job, Rejection::Alias) };
@@ -1052,10 +1078,27 @@ impl Worker<'_> {
         }
     }
 
+    /// A task moves: a look under way stops for it, whatever git still reads.
+    fn look_away(&mut self, main: Key) {
+        if self.moves.get(&main).is_some_and(|on| on.stage.looks())
+            && let Some(Move { job, stage: Stage::Taking { ask, .. } | Stage::Giving { ask, .. }, .. }) =
+                self.moves.remove(&main)
+        {
+            self.send(main, &ToMain::Kept { job, ask, why: MOVING.into() });
+        }
+    }
+
     /// Whether `job`'s work may go to its main now, where it is: its agent ended, no other at work in that
-    /// folder, which is granted as when it ran.
-    fn givable(&self, main: Key, job: &JobId) -> Result<(String, String), String> {
+    /// folder, which is granted as when it ran. One only looked at (`look`) is read while they work.
+    fn givable(&self, main: Key, job: &JobId, look: bool) -> Result<(String, String), String> {
         let Some(j) = self.jobs.get(&main, job) else { return Err("that job is not known there".into()) };
+        if look {
+            // As evidence (plan §12): the shared folder holds the user's own files too.
+            return match j.dir {
+                Some(_) => self.granted(main, job),
+                None => Err("it has no worktree of its own there".into()),
+            };
+        }
         if j.state == State::Accepted {
             return Err("its agent still runs there".into());
         }
@@ -1086,44 +1129,60 @@ impl Worker<'_> {
         Ok((j.path.clone(), cwd))
     }
 
-    /// An ended job's work is asked for: taken on a thread. It stays here whatever comes of it.
-    fn fetched(&mut self, main: Key, job: &JobId, ask: u64, commits: Vec<String>) -> Result<(), String> {
+    /// A job's work is asked for, once ended or (`look`) as it is now: taken on a thread. It stays here whatever
+    /// comes of it.
+    fn fetched(&mut self, main: Key, job: &JobId, ask: u64, commits: Vec<String>, look: bool) -> Result<(), String> {
         let link = self.conns.get(&main).map_or(0, |c| c.link);
+        match look {
+            // Never in the way of a move, one half sent either.
+            true if self.moves.get(&main).is_some_and(|on| !on.stage.looks()) => return Err(MOVING.into()),
+            // One stopped for a move has its git still: many never run.
+            true if self.looking.contains_key(&main) && !self.moves.contains_key(&main) => return Err(MOVING.into()),
+            true => {}
+            false => self.look_away(main),
+        }
         match self.moves.get_mut(&main).map(|m| (m.job == *job, &mut m.stage)) {
             // Asked again once connected again: the one under way answers it.
-            Some((true, Stage::Taking { ask: last, link: of, commits: past, stale })) => {
+            Some((true, Stage::Taking { ask: last, link: of, commits: past, stale, .. })) => {
                 (*last, *of) = (ask, link);
-                *stale |= *past != commits;
+                // A look asked again is of now, not of when git began.
+                *stale |= look || *past != commits;
                 return Ok(());
             }
-            Some((_, stage)) if stage.busy() => return Err("another task is moving there: try again".into()),
+            Some((_, stage)) if stage.busy() => return Err(MOVING.into()),
             _ => self.give_way(main, job),
         }
         if !offerable(&commits) {
             return Err("not a list of commits".into());
         }
-        let (path, cwd) = self.givable(main, job)?;
+        let (path, cwd) = self.givable(main, job, look)?;
         self.moved += 1;
         let (n, tx, at, past) = (self.moved, self.tx.clone(), path.clone(), commits.clone());
         let taking = std::thread::Builder::new().spawn(move || {
             let work = take::give(Path::new(&at), Path::new(&cwd), &past);
-            let _ = tx.send(In::Taken { main, n, work });
+            let base = work.as_ref().ok().filter(|_| look).and_then(|work| take::base(Path::new(&cwd), &work.0.head));
+            let _ = tx.send(In::Taken { main, n, work, base });
         });
         taking.map_err(|e| format!("no room to take it: {e}"))?;
+        if look {
+            self.looking.insert(main, n);
+        }
         self.moves.insert(
             main,
-            Move { n, job: job.clone(), path, stage: Stage::Taking { ask, link, commits, stale: false } },
+            Move { n, job: job.clone(), path, stage: Stage::Taking { ask, link, commits, stale: false, look } },
         );
         Ok(())
     }
 
-    /// An ended job's work is taken: said, then its first part.
-    fn taken(&mut self, main: Key, n: u64, work: Result<(Snapshot, Vec<u8>, usize), String>) {
-        // None of that number: its main was removed meanwhile.
+    /// A job's work is taken: said, then its first part.
+    fn taken(&mut self, main: Key, n: u64, work: Result<(Snapshot, Vec<u8>, usize), String>, base: Option<String>) {
+        self.looking.retain(|of, look| (*of, *look) != (main, n));
+        // None of that number: its main was removed meanwhile, or a move stopped it.
         if self.moves.get(&main).is_none_or(|m| m.n != n) {
             return;
         }
-        let Some(Move { job, path, stage: Stage::Taking { ask, link, stale, .. }, .. }) = self.moves.remove(&main)
+        let Some(Move { job, path, stage: Stage::Taking { ask, link, stale, look, .. }, .. }) =
+            self.moves.remove(&main)
         else {
             return;
         };
@@ -1134,13 +1193,14 @@ impl Worker<'_> {
         // Every check again: the policy may have changed meanwhile, or an agent begun there.
         let work = work.and_then(|work| match stale {
             true => Err("it changed there meanwhile: try again".into()),
-            false => self.givable(main, &job).map(|_| work),
+            false => self.givable(main, &job, look).map(|_| work),
         });
         match work {
             Ok((Snapshot { commit, head, files, .. }, pack, commits)) => {
                 let (data, last) = take::part(&pack, 0);
-                self.moves.insert(main, Move { n, job: job.clone(), path, stage: Stage::Giving { ask, pack, n: 0 } });
-                self.send(main, &ToMain::Work { job: job.clone(), ask, commit, head, commits, files });
+                self.moves
+                    .insert(main, Move { n, job: job.clone(), path, stage: Stage::Giving { ask, look, pack, n: 0 } });
+                self.send(main, &ToMain::Work { job: job.clone(), ask, commit, head, commits, files, base });
                 self.send(main, &ToMain::Part { job, n: 0, data, last });
             }
             Err(why) => self.send(main, &ToMain::Kept { job, ask, why }),
@@ -1150,7 +1210,12 @@ impl Worker<'_> {
     /// An agent begins in `cwd`: work being taken of it is of two moments, and what is on its way is old.
     fn stale(&mut self, cwd: &str) {
         let there = |main: &Key, on: &Move| self.jobs.get(main, &on.job).is_some_and(|j| j.cwd() == cwd);
-        let of = self.moves.iter().filter(|(main, on)| there(main, on)).map(|(main, _)| *main).collect();
+        let of = self
+            .moves
+            .iter()
+            .filter(|(main, on)| !on.stage.looks() && there(main, on))
+            .map(|(main, _)| *main)
+            .collect();
         self.unmove(of, "an agent began there meanwhile: try again");
     }
 
@@ -1281,6 +1346,24 @@ impl Worker<'_> {
         for (main, job, call, why) in due {
             self.input(main, &job, Input::Attached { call, said: Err(why) });
             self.attached_next(main, job);
+        }
+    }
+
+    /// A job's agent asks something of its main: refused at once with none to answer.
+    fn query(&mut self, main: Key, job: JobId, call: Call, query: msg::Query) {
+        let link = self.conns.get(&main).filter(|conn| conn.queries).map(|conn| conn.link);
+        match self.queries.asked((main, job.clone()), &query, call.clone(), link, home::now()) {
+            Ok(n) => self.send(main, &ToMain::Query { job, n, query }),
+            Err(why) => self.input(main, &job, Input::Attached { call, said: Err(why) }),
+        }
+    }
+
+    /// Those whose main went away, or takes too long, fail: none is asked again by itself.
+    fn queries_due(&mut self, now: u64) {
+        let conns = &self.conns;
+        let due = self.queries.due(now, |main| conns.get(main).map(|conn| conn.link));
+        for ((main, job), call, why) in due {
+            self.input(main, &job, Input::Attached { call, said: Err(why) });
         }
     }
 
@@ -1475,9 +1558,13 @@ impl Worker<'_> {
                 args.extend(ottospace_core::agents::effort_args(r, j.spec.effort.as_deref()));
                 args.extend(j.spec.told.iter().flat_map(|text| ottospace_core::agents::told_args(r, text)));
                 let write = whole || self.policy.folder(&j.spec.alias).is_some_and(|f| f.write);
-                // Only where a file may go and there is a main to take it (§12).
-                let attaches = j.dir.is_some() && self.conns.get(&main).is_some_and(|conn| conn.evidence);
-                agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args, attaches)
+                let conn = self.conns.get(&main);
+                let tools = Tools {
+                    // Only where a file may go and there is a main to take it (§12).
+                    evidence: j.dir.is_some() && conn.is_some_and(|conn| conn.evidence),
+                    queries: conn.is_some_and(|conn| conn.queries),
+                };
+                agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args, tools)
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
             .and_then(|(argv, wire)| {
@@ -1651,6 +1738,7 @@ impl Worker<'_> {
                 self.ask(main, job, ticket, (tool, station, label, detail, questions));
             }
             Carried::Attach(call, file) => self.attach(main, job, call, file),
+            Carried::Query(call, query) => self.query(main, job, call, query),
             Carried::Closed(ticket) => {
                 let Some(live) = self.live.get_mut(&(main, job.clone())) else { return };
                 let closed: Vec<Ticket> =
@@ -1853,6 +1941,7 @@ impl Worker<'_> {
         self.approvals.end_job(&main, &job);
         // Its files go no further, and no agent waits for their answers.
         self.attached.remove(&(main, job.clone()));
+        self.queries.keep(|of| *of != (main, job.clone()));
         let live = self.live.entry((main, job.clone())).or_insert_with(|| Live::new(None, 0));
         live.driver = None;
         live.tickets.clear();
@@ -1985,6 +2074,7 @@ impl Worker<'_> {
         self.making.retain(|(m, _), _| *m != main);
         self.live.retain(|(m, _), _| *m != main);
         self.attached.retain(|(m, _), _| *m != main);
+        self.queries.keep(|(m, _)| *m != main);
         let journalled = self.journal.append(&record).map_err(|e| format!("journal: {e}"));
         self.jobs.apply(&record);
         if let Some(conn) = self.conns.remove(&main) {
@@ -2556,7 +2646,7 @@ mod tests {
         let ended = |w: &mut Worker, name: &str| {
             w.jobs.apply(&Record::Exited { main, job: id(name), code: Some(0), signal: None, at: 2 });
         };
-        let said = |w: &Worker, name: &str| w.givable(main, &id(name)).err().unwrap_or_default();
+        let said = |w: &Worker, name: &str| w.givable(main, &id(name), false).err().unwrap_or_default();
         assert!(said(&w, "j").contains("not known"));
         began(&mut w, "j");
         assert!(said(&w, "j").contains("still runs"));
@@ -2565,20 +2655,20 @@ mod tests {
         began(&mut w, "other");
         assert!(said(&w, "j").contains("another agent"));
         ended(&mut w, "other");
-        assert!(w.fetched(main, &id("j"), 1, vec!["--all".into()]).is_err());
+        assert!(w.fetched(main, &id("j"), 1, vec!["--all".into()], false).is_err());
         let commits = vec!["a".repeat(40)];
-        w.fetched(main, &id("j"), 1, commits.clone()).unwrap();
-        w.fetched(main, &id("j"), 1, commits.clone()).unwrap();
+        w.fetched(main, &id("j"), 1, commits.clone(), false).unwrap();
+        w.fetched(main, &id("j"), 1, commits.clone(), false).unwrap();
         assert_eq!(w.moved, 1, "one git");
-        assert!(w.fetched(main, &id("other"), 1, commits).unwrap_err().contains("another task"));
-        w.taken(main, 0, Err("an older one's".into()));
+        assert!(w.fetched(main, &id("other"), 1, commits, false).unwrap_err().contains("another task"));
+        w.taken(main, 0, Err("an older one's".into()), None);
         assert!(w.moves.contains_key(&main));
-        w.taken(main, 1, Err("its main left".into()));
+        w.taken(main, 1, Err("its main left".into()), None);
         assert!(w.moves.is_empty());
         // One is under way; what makes it stale: another list of commits, or an agent begun there.
         let taking = |w: &mut Worker, n: &str| {
             let commits = vec![n.repeat(40)];
-            w.fetched(main, &id("j"), 1, commits).unwrap();
+            w.fetched(main, &id("j"), 1, commits, false).unwrap();
             matches!(w.moves[&main].stage, Stage::Taking { stale: true, .. })
         };
         assert!(!taking(&mut w, "a") && !taking(&mut w, "a"));
@@ -2590,14 +2680,29 @@ mod tests {
         w.stale(&app);
         assert!(taking(&mut w, "a"));
         // The rest of a pack stops with its folder's grant, or an agent begun there.
-        let giving = |w: &mut Worker| {
-            let stage = Stage::Giving { ask: 1, pack: Vec::new(), n: 0 };
+        let giving = |w: &mut Worker, look| {
+            let stage = Stage::Giving { ask: 1, look, pack: Vec::new(), n: 0 };
             w.moves.insert(main, Move { n: 9, job: id("j"), path: app.clone(), stage });
         };
-        giving(&mut w);
+        giving(&mut w, false);
         w.stale(&app);
         assert!(w.moves.is_empty());
-        giving(&mut w);
+        // One only looked at goes on past an agent begun there, not past its grant.
+        let looks = |w: &Worker| w.givable(main, &id("j"), true).err().unwrap_or_default();
+        assert!(looks(&w).contains("no worktree of its own"));
+        giving(&mut w, true);
+        w.stale(&app);
+        assert!(w.moves.contains_key(&main));
+        // A move stops it, and it stops none.
+        assert!(!taking(&mut w, "a") && !w.moves[&main].stage.looks());
+        assert_eq!(w.fetched(main, &id("j"), 2, vec!["a".repeat(40)], true).unwrap_err(), MOVING);
+        // Nor does another begin while the one it stopped has its git.
+        let last = w.moves.remove(&main).map(|on| on.n).unwrap();
+        w.looking.insert(main, last);
+        assert_eq!(w.fetched(main, &id("j"), 2, vec!["a".repeat(40)], true).unwrap_err(), MOVING);
+        w.taken(main, last, Err("stopped".into()), None);
+        assert!(w.looking.is_empty());
+        giving(&mut w, true);
         let was = w.policy.clone();
         w.policy_changed(&was);
         assert!(w.moves.contains_key(&main));

@@ -288,7 +288,7 @@ pub enum Input {
     SetPermission {
         mode: ottospace_core::agents::Permission,
     },
-    /// The answer to `Event::Attach`: kept, or why not.
+    /// The answer to `Event::Attach` or `Event::Query`, or why not.
     Attached {
         call: attach::Call,
         said: Result<String, String>,
@@ -410,10 +410,15 @@ pub enum Event {
         reason: &'static str,
         detail: Untrusted,
     },
-    /// A worker's job attaches a file (`confined`'s `attaches`): answered by `Input::Attached`.
+    /// A worker's job attaches a file (`confined`'s `tools`): answered by `Input::Attached`.
     Attach {
         call: attach::Call,
         file: attach::Attach,
+    },
+    /// A worker's job asks something of its main (`confined`'s `tools`): answered by `Input::Attached`.
+    Query {
+        call: attach::Call,
+        query: attach::Query,
     },
     /// The CLI no longer waits for that answer.
     PermissionClosed {
@@ -624,8 +629,8 @@ pub fn structured(
 }
 
 /// `structured`, held to `access` on the worker's settings alone (`RunnerSpec::confined`): Claude by its
-/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `attaches`: it has `task_evidence`
-/// (`attach`; Claude alone as yet).
+/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `tools`: those of
+/// `attach`'s it has (Claude alone as yet).
 pub fn confined(
     runner: RunnerId,
     cwd: &Path,
@@ -633,11 +638,13 @@ pub fn confined(
     start: &Start,
     (access, write): (Access, bool),
     added: Vec<String>,
-    attaches: bool,
+    tools: attach::Tools,
 ) -> Option<(Argv, Box<dyn Wire>)> {
     let (argv, wire) = structured(runner, cwd, model, start, added)?;
     match runner {
-        RunnerId::Claude if attaches => Some((attach::allow(argv), Box::new(claude::Claude::attaching()))),
+        RunnerId::Claude if tools.any() => {
+            Some((attach::allow(argv, tools), Box::new(claude::Claude::with_tools(tools))))
+        }
         RunnerId::Claude => Some((argv, wire)),
         RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write)?))),
     }

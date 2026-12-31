@@ -14,7 +14,7 @@ use ottospace_core::{Action, PaneId, progress, theme};
 use ottospace_worker_core::policy::folds;
 
 use crate::look::rgb;
-use crate::skills::sub_heading;
+use crate::own_sections::sub_heading;
 use crate::{Tooltip, Workspace, cut_text, now_ms, row_meta, sidebar_row, ui, well, words};
 
 use ottospace_link::code::{GROUP as CODE_GROUP, LEN as CODE_LEN};
@@ -629,21 +629,27 @@ impl Workspace {
             let Some(at) = hosted.iter().position(|id| *id == host.id) else { continue };
             // One set up: listed here too, what it offers in its worker's row, above.
             if let Some(worker) = self.model.host_worker(&host.id) {
+                let tip = SharedString::from(worker.name.clone());
                 let row = sidebar_row(("host", at), false)
                     .child(crate::home::dot(state_colour(worker, now_ms())))
+                    .child(os_icon(worker.os))
                     .child(cut_text(worker.name.clone()).flex_1())
-                    .child(row_meta("worker, above"));
+                    .child(row_meta("worker, above"))
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))));
                 rows.push(row.into_any_element());
                 continue;
             }
             let menu = MenuOf::Host(host.id.clone());
             let HostParts { ends, dots, under, .. } = self.host_parts(&host.id, at, false, cx);
+            let tip = SharedString::from(host.name.clone());
             let row = sidebar_row(("host", at), false)
                 .child(crate::home::dot(if host.ready { theme::DONE } else { theme::MUTED }))
+                .child(os_icon(host.os))
                 .child(cut_text(host.name.clone()).flex_1())
                 .when(ends.is_empty(), |r| r.child(row_meta(host.status.clone())))
                 .children(ends)
                 .children(dots)
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {

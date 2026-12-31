@@ -844,6 +844,30 @@ pub struct Listed {
     pub lease_left: Option<u64>,
 }
 
+/// A worker as an agent on one of them is told of it: what picking one needs, no task's title, and nothing of
+/// this Mac.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ListedThere {
+    pub name: String,
+    /// The one that agent runs on.
+    pub yours: bool,
+    pub os: &'static str,
+    pub arch: String,
+    pub state: &'static str,
+    pub folders: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub full_access: bool,
+    pub access: std::collections::BTreeMap<&'static str, Access>,
+    pub runners: Vec<&'static str>,
+    pub cpu: Option<u8>,
+    pub cores: Option<usize>,
+    pub memory: Option<u8>,
+    pub disk: Option<Disk>,
+}
+
+/// The most tasks one task's agent on a worker may have filed that are not started yet.
+pub const MAX_FILED_THERE: usize = 20;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Ram {
     pub used: u64,

@@ -40,7 +40,7 @@ const SETTLE: Duration = Duration::from_millis(90);
 const SETTLE_MOST: Duration = Duration::from_millis(1200);
 /// A window whose stream has said nothing for this long is not being drawn: minimised, or on
 /// another Space. Its last frame may be old.
-const STALE_MS: u64 = 3_000;
+pub(crate) const STALE_MS: u64 = 3_000;
 
 /// A pane's picture as it was when it was taken.
 pub enum Frozen {
