@@ -1,0 +1,96 @@
+//! A new task's captures as they go to a machine: its brief in the first message's words, their pictures with it.
+
+use ottospace_agents::Image;
+use ottospace_core::{agents, capture};
+
+use crate::collect::{Filed, Shown};
+use crate::conversation::{MAX_PASTED, fitting};
+
+/// The most of a brief told, in bytes.
+const MAX_TEXT: usize = 256 << 10;
+/// The most of its pictures sent: with the images a task may have, no more than a worker takes in a message.
+const MAX_PICTURES: usize = 11;
+
+#[derive(Default)]
+pub(crate) struct Given {
+    /// After the prompt.
+    pub(crate) text: String,
+    pub(crate) images: Vec<Image>,
+    /// What stays here, as the conversation says it.
+    pub(crate) left: Vec<String>,
+}
+
+impl Given {
+    pub(crate) fn of(shown: &Shown) -> Self {
+        let Filed::Capture(brief) = &shown.brief else { return Self::default() };
+        // It names a meeting and a transcript of this Mac's.
+        if brief.note.is_some() {
+            return Self { left: vec!["what its note was filed with".into()], ..Self::default() };
+        }
+        let mut given = Self::default();
+        let mut named = Vec::new();
+        for name in
+            brief.materials.iter().filter_map(|m| m.annotated.as_ref().map(|_| format!("{}.annotated.png", m.n)))
+        {
+            let image = shown.dir.as_ref().and_then(|dir| Image::load(&dir.join(&name)).ok());
+            match image.filter(|i| given.images.len() < MAX_PICTURES && fitting(&i.bytes, MAX_PASTED).is_some()) {
+                Some(image) => {
+                    given.images.push(image);
+                    named.push(name);
+                }
+                None => given.left.push(format!("the picture {name}")),
+            }
+        }
+        let text = agents::brief_told(&capture::markdown(brief), &named);
+        match text.len() <= MAX_TEXT {
+            true => given.text = text,
+            false => given.left.push("the text captured for it".into()),
+        }
+        given
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    /// A PNG's header, `size` bytes in all.
+    fn png(size: usize) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x08\0\0\0\x08".to_vec();
+        bytes.resize(size, 0);
+        bytes
+    }
+
+    fn brief(pictures: u32) -> capture::Brief {
+        let kept = |n: u32| {
+            serde_json::json!({"image": format!("{n}.png"), "annotated": format!("{n}.annotated.png"), "n": n,
+                "annotations": [], "at": 0, "captured": {"untrusted": true, "warning": "", "source":
+                {"type": "app", "name": "Notes", "bundle": null, "title": ""}, "under": [], "cut": false}})
+        };
+        let ask = serde_json::json!({"title": "fix it", "priority": 3, "project": null, "repo": null, "agent": null,
+            "paths": [], "skills": []});
+        let open = serde_json::json!({"untrusted": true, "warning": "", "tabs": [], "panes": []});
+        let materials: Vec<_> = (1..=pictures).map(kept).collect();
+        serde_json::from_value(serde_json::json!({"task": 1, "fence": "k7f3a9", "ask": ask, "materials": materials,
+            "open_windows": open}))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_briefs_pictures_go_with_its_words_and_what_stays_is_said() {
+        let dir = Scratch::dir(&format!("ottospace-worker-brief-{}", std::process::id()));
+        std::fs::write(dir.join("1.annotated.png"), png(100)).unwrap();
+        std::fs::write(dir.join("2.annotated.png"), png(MAX_PASTED as usize + 1)).unwrap();
+        let shown = |brief| Shown { brief: Filed::Capture(brief), name: String::new(), dir: Some(dir.to_path_buf()) };
+        let given = Given::of(&shown(brief(2)));
+        assert_eq!(given.images.iter().map(|i| i.bytes.len()).collect::<Vec<_>>(), [100]);
+        assert_eq!(given.left, ["the picture 2.annotated.png"]);
+        assert!(given.text.contains("in order: `1.annotated.png`.") && given.text.contains("Material 1"));
+        assert!(!given.text.contains(dir.to_str().unwrap()), "no path of this Mac's");
+        let mut note = brief(0);
+        note.note = Some(capture::Captured::of(capture::Note::default()));
+        let given = Given::of(&shown(note));
+        assert_eq!((given.text.as_str(), &given.left[..]), ("", &["what its note was filed with".to_string()][..]));
+    }
+}

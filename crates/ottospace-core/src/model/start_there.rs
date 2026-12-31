@@ -29,8 +29,9 @@ impl Model {
         if task.member_of.is_some() || task.board.is_some() {
             return Err("it is in a call".into());
         }
-        if task.materials_dir().is_some() {
-            return Err("its captures stay on this Mac".into());
+        // Its brief may name a meeting and a transcript of this Mac's.
+        if task.note.is_some() {
+            return Err("what its note was filed with stays on this Mac".into());
         }
         if let Some(mode) = task.permission {
             return Err(format!("{} has its own permission mode, not {}", w.name, mode.label()));
@@ -179,7 +180,7 @@ mod tests {
             (|t| t.alias = Some("api".into()), "atlas has no api"),
             (|t| t.folder = Some("/tmp/x".into()), "it works in a folder of this Mac's"),
             (|t| t.permission = Some(Permission::Plan), "atlas has its own permission mode, not plan"),
-            (|t| t.note = Some(format!("{}-k3f9a2c41b7d", t.id)), "its captures stay on this Mac"),
+            (|t| t.note = Some(format!("{}-k3f9a2c41b7d", t.id)), "what its note was filed with stays on this Mac"),
             (|t| t.agent = Some("gone-agent".into()), "its agent cannot start"),
             (
                 |t| {
@@ -208,6 +209,15 @@ mod tests {
         assert_eq!(m.row_menu_why(at), Some(format!("atlas is {state}")));
         m.workers.clear();
         assert_eq!(menu(&mut m, id), None);
+    }
+
+    /// Its captures and images go along.
+    #[test]
+    fn a_task_with_captures_starts_on_a_machine() {
+        let mut m = full();
+        let (id, _) = enter(&mut m, "two >app");
+        task(&mut m, id).materials = vec![format!("{id}-k3f9a2c41b7d/1.json")];
+        assert!(sends(&mut m, id));
     }
 
     /// The folder it asks for there; one filed for another machine goes too; a snooze ends.

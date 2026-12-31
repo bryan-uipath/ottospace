@@ -44625,6 +44625,51 @@ fn a_task_filed_for_later_starts_on_a_machine_from_its_menu() {
     assert!(!rig.home.join("worktrees").exists(), "no worktree here");
 }
 
+/// A task filed for later with a capture and a pasted image starts on a paired worker from its row's menu: its brief's
+/// words and both pictures with its first message there.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_filed_for_later_takes_its_captures_to_the_machine() {
+    use base64::Engine;
+    let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
+    let png = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/markdown/checker.png");
+    let env = [("OTTOSPACE_CLIPBOARD_IMAGE", png.to_str().unwrap())];
+    // Drawn natively: the box takes no image for a terminal.
+    let rig = Rig::with_env("machines-capture", &[("turn1.jsonl", turn)], json!({"workers": true}), "native", &env);
+    let otto = rig.otto();
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-n");
+    otto.user_key("s e e space i t space > a p p space");
+    assert_eq!(otto.user_key("cmd-v")["compose_images"], 1);
+    otto.user_key("cmd-shift-m");
+    let picture = rect(&pictured(otto)["capture"]["picture"]);
+    otto.user_drag(at(picture, 0.1, 0.1), at(picture, 0.4, 0.3));
+    otto.user_key("enter");
+    otto.user_key("cmd-shift-enter");
+    let task = otto.wait_for("the task filed", |_| rig.tasks().first().cloned());
+    assert!(task["machine"].is_null() && rig.stdin().is_empty(), "{task}");
+    let kept = rig.home.join("materials").join(task["materials"][0].as_str().unwrap().strip_suffix("/1.json").unwrap());
+    otto.wait_for("its brief kept", |_| kept.join("brief.json").is_file().then_some(()));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let p = at(otto.control("task:1"), 0.3, 0.3);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let item = otto.wait_for("Start on atlas", |o| {
+        let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+        items.into_iter().find(|i| i["label"] == "Start on atlas" && i["rect"].is_array())
+    });
+    assert!(item["why"].is_null(), "{item}");
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    let base64 = |path: &Path| base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).unwrap());
+    let last = base64(&png);
+    let said = otto.wait_for("the message on the worker", |_| Some(rig.stdin()).filter(|s| s.contains(&last)));
+    let drawn = said.find(&base64(&kept.join("1.annotated.png"))).expect("the capture's picture");
+    assert!(drawn < said.find(&last).unwrap(), "as the brief names them: its own first");
+    assert!(said.contains("see it") && said.contains("in order: `1.annotated.png`"), "its brief's words");
+    assert!(!said.contains(kept.to_str().unwrap()), "no path of this Mac's");
+}
+
 /// With no room here the new-task box says the task would wait, and offers the machine: a click on *Start on atlas*
 /// starts it there, in the workspace's repository, and nothing waits here.
 #[test]

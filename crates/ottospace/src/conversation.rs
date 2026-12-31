@@ -729,10 +729,13 @@ impl Workspace {
         subject: &Subject,
         worker: ottospace_core::workers::WorkerId,
         start: &Start,
+        brief: Option<&str>,
     ) -> Result<Option<String>, String> {
         let Start::New(launch) = start else { return Err("a worker's session goes on only while it runs".into()) };
-        let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task_id = subject.task().ok_or("a worker runs tasks only")?;
+        let given = brief.and_then(|_| self.brief_of(task_id)).map(crate::workers::briefs::Given::of);
+        let given = given.unwrap_or_default();
+        let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
         let moved = self.model.work_of(task_id);
@@ -747,6 +750,7 @@ impl Workspace {
                 let pages = skill_pages(launch.runner, &launch.skills, task.repo.as_deref());
                 let told = ottospace_core::workers::tell(launch.instructions.as_deref(), pages);
                 left = told.left;
+                left.extend(given.left);
                 ottospace_core::workers::Job {
                     // A moved task's work is there under its job's id.
                     id: match moved {
@@ -760,7 +764,7 @@ impl Workspace {
                     own: (moved.is_none() && alias != ottospace_core::workers::HOME_ALIAS)
                         .then(|| launch.title.clone()),
                     alias,
-                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]),
+                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]) + &given.text,
                     policy_rev: w.policy_rev,
                     effort: launch.effort.clone(),
                     told: told.text,
@@ -775,7 +779,8 @@ impl Workspace {
         let job = ottospace_link::msg::JobId(record.id.clone());
         let unsent = record.stage == ottospace_core::workers::JobState::Unsent;
         let (name, up) = (w.name.clone(), w.link == ottospace_core::workers::Link::Up);
-        let images = self.images_of(&launch.images);
+        // As the brief names them: its own first.
+        let images = [given.images, self.images_of(&launch.images)].concat();
         let remote = self.workers.jobs.start(worker, task_id, record);
         self.workers.jobs.picture(&job, &images);
         // What a worker's `Start` cannot carry is said, never dropped unseen.

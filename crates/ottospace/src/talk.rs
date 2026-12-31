@@ -192,7 +192,7 @@ impl Workspace {
         // A worker's task runs there (`workers` flag), never here.
         let machine = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|t| t.machine);
         if let Some(worker) = machine.filter(|_| self.model.features.on(ottospace_core::features::Feature::Workers)) {
-            return self.start_remote(subject, worker, start);
+            return self.start_remote(subject, worker, start, brief);
         }
         // The notes' path is in no error: the state gives it.
         let notes = subject.task().and_then(|id| self.model.tasks.get(id)).filter(|task| task.dir().is_none());

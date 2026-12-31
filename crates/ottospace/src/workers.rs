@@ -36,6 +36,7 @@ use crate::{Workspace, config, now_ms};
 
 pub(crate) mod back;
 pub(crate) mod desktop;
+pub(crate) mod briefs;
 mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
