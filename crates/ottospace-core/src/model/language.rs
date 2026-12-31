@@ -31,7 +31,7 @@ const IDLE_MS: u64 = 5 * 60 * 1000;
 /// How long the caret rests on a word before its uses are asked for: not at each word it passes.
 const REST_MS: u64 = 150;
 /// The longest line whose uses are lit, in bytes: as the longest that wraps.
-pub(super) const LONGEST: usize = 20_000;
+pub const LONGEST: usize = 20_000;
 
 /// One action (`Action::Language`).
 #[derive(Clone, Debug, PartialEq)]

@@ -11,7 +11,9 @@ use ottospace_core::changes::short_path;
 use ottospace_core::complete::MAX_ROWS;
 use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
-use ottospace_core::model::language::{Doing, Edit, Hover, Place, Revision, Shows, Spot, Step, Use, Want, Wanted};
+use ottospace_core::model::language::{
+    Doing, Edit, Hover, LONGEST, Place, Revision, Shows, Spot, Step, Use, Want, Wanted,
+};
 use ottospace_core::model::problems::{Fault, Level};
 use ottospace_core::model::references::Reference;
 use ottospace_core::settings::expand_home;
@@ -130,19 +132,23 @@ fn spot_of(file: &str, at: Position, utf16: bool) -> Spot {
 }
 
 /// Each place `found` with its line: in the `open` files' text, else as its file is on disk.
-fn read_references(
-    found: Vec<(PathBuf, [Position; 2])>,
-    mut open: HashMap<String, String>,
-    utf16: bool,
-) -> Vec<Reference> {
+fn read_references(found: Vec<(PathBuf, [Position; 2])>, open: HashMap<String, String>, utf16: bool) -> Vec<Reference> {
     let mut real: HashMap<PathBuf, String> = HashMap::new();
+    // One file's text at a time: a server names a file's together.
+    let mut last = (String::new(), String::new());
     let mut read = |(path, [from, to]): (PathBuf, [Position; 2])| {
         // As a viewer's: one through a link is of the same file.
         let file = real
             .entry(path)
             .or_insert_with_key(|path| path.canonicalize().as_ref().unwrap_or(path).to_string_lossy().into_owned());
-        let text = open.entry(file.clone()).or_insert_with_key(|file| crate::viewer::text_of(file).unwrap_or_default());
-        let line = text.lines().nth(from.line).unwrap_or_default().to_string();
+        let text = open.get(file).unwrap_or_else(|| {
+            if last.0 != *file {
+                last = (file.clone(), crate::viewer::text_of(file).unwrap_or_default());
+            }
+            &last.1
+        });
+        // Not a minified one: each use would hold a copy of it.
+        let line = text.lines().nth(from.line).filter(|line| line.len() <= LONGEST).unwrap_or_default().to_string();
         let ends = if to.line == from.line { u32::try_from(to.character).unwrap_or(u32::MAX) } else { u32::MAX };
         Reference { at: spot_of(file, from, utf16), ends, line }
     };
@@ -672,6 +678,21 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_use_has_its_line_but_not_one_minified() {
+        let scratch = crate::scratch::Scratch::dir(&format!("ottospace-uses-{}", std::process::id()));
+        let root = scratch.canonicalize().unwrap();
+        let [a, b] = ["a.ts", "b.ts"].map(|name| root.join(name));
+        std::fs::write(&a, "saved;\n").unwrap();
+        std::fs::write(&b, format!("tide;\n{}\n", "tide;".repeat(LONGEST))).unwrap();
+        let at = |line, character| Position { line, character };
+        let on = |path: &Path, line| (path.to_path_buf(), [at(line, 0), at(line, 4)]);
+        let open = HashMap::from([(a.to_string_lossy().into_owned(), "typed;\n".to_string())]);
+        let found = read_references(vec![on(&b, 0), on(&a, 0), on(&b, 1), on(&root.join("gone.ts"), 0)], open, true);
+        assert_eq!(found.iter().map(|of| of.line.as_str()).collect::<Vec<_>>(), ["tide;", "typed;", "", ""]);
+        assert!(found[1].at.file.ends_with("a.ts") && found[0].ends == 4);
+    }
 
     #[test]
     fn a_folder_that_only_says_it_is_a_worktree_is_its_own() {

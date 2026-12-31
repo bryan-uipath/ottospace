@@ -13,7 +13,7 @@ const ROWS: usize = 200;
 const BEFORE: usize = 40;
 const LINE: usize = 240;
 
-/// One as the shell read it: `line` is its line's text, `ends` the column after the name, as `at.column`.
+/// One as the shell read it: `line` is its line's text (none, longer than `LONGEST`), `ends` the column after the name, as `at.column`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reference {
     pub at: Spot,
