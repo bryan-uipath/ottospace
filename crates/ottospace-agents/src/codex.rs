@@ -659,7 +659,8 @@ impl Codex {
     fn server_request(&mut self, id: Value, method: &str, params: &Value, out: &mut Output) {
         let claim = params["reason"].as_str().unwrap_or("");
         let ask = match method {
-            "item/tool/call" if self.tools.any() => {
+            // Only in a thread held to its pins; a name of another namespace is another's tool.
+            "item/tool/call" if self.tools.any() && self.thread.is_some() && params["namespace"].is_null() => {
                 match attach::heard_dynamic(id, params, self.tools) {
                     attach::Heard::Reply(line) => out.replies.push(line),
                     attach::Heard::Attach(call, file) => out.events.push(Event::Attach { call, file }),
@@ -772,14 +773,13 @@ fn item_completed(item: &Value, ours: bool, emit: &mut Vec<Event>) {
         _ if describe(item).is_some() => {
             let Some(id) = opaque(&item["id"]) else { return };
             let failed = matches!(item["status"].as_str(), Some("failed" | "declined")) || item["success"] == false;
-            // An MCP call's result: what a `task_evidence` reply says it kept (`evidence::reply_n`).
-            let output = match item["type"].as_str() {
-                Some("mcpToolCall") => {
-                    let output = ottospace_core::gist::output(&item["result"]["content"]);
-                    Untrusted::new(output.text(), ottospace_core::gist::MAX_OUTPUT)
-                }
-                _ => Untrusted::default(),
+            // A tool's result: what a `task_evidence` reply says it kept (`evidence::reply_n`), a `task_new` one filed.
+            let content = match item["type"].as_str() {
+                Some("mcpToolCall") => &item["result"]["content"],
+                Some("dynamicToolCall") => &item["contentItems"],
+                _ => &Value::Null,
             };
+            let output = Untrusted::new(ottospace_core::gist::output(content).text(), ottospace_core::gist::MAX_OUTPUT);
             emit.push(Event::ToolEnd { id, failed, output });
         }
         _ => {}
@@ -1485,7 +1485,7 @@ mod tests {
     fn a_pinned_codex_attaches_a_file() {
         let pinned = |start: &Start, evidence| {
             let tools = attach::Tools { evidence, queries: false };
-            Codex::pinned(Path::new("/work/app"), None, start, Access::Ask, true, tools).unwrap()
+            Codex::pinned(Path::new(WORK), None, start, Access::Ask, true, tools).unwrap()
         };
         let new = Start::New { id: String::new() };
         let mut codex = pinned(&new, true);
@@ -1502,6 +1502,12 @@ mod tests {
             json!({"id": 0, "method": "item/tool/call", "params": params}).to_string()
         };
         let good = ask(json!({"path": "a.png", "kind": "screenshot", "summary": "s"}));
+        let refused = |out: Output| {
+            let asked = |event: &Event| matches!(event, Event::Attach { .. } | Event::Query { .. });
+            !out.events.iter().any(asked) && sent(&out.replies[0])["error"].is_object()
+        };
+        assert!(refused(codex.read(&good)), "its thread is not held yet");
+        codex.thread = Some(UUID.into());
         let Event::Attach { call, file } = codex.read(&good).events.remove(0) else { panic!() };
         assert_eq!(file.path, "a.png");
         let told = codex.write(Input::Attached { call, said: Err("not a file".into()) }).unwrap();
@@ -1509,15 +1515,29 @@ mod tests {
         assert_eq!(sent(&told[0]), json!({"id": 0, "result": result}));
         let out = codex.read(&ask(json!({"path": "a.png"})));
         assert!(out.events.is_empty() && sent(&out.replies[0])["result"]["success"] == false, "{out:?}");
-        assert!(sent(&pinned(&new, false).read(&good).replies[0])["error"].is_object());
+        let mut other = sent(&good);
+        other["params"]["namespace"] = json!("another");
+        assert!(refused(codex.read(&other.to_string())));
+        let mut none = pinned(&new, false);
+        none.thread = Some(UUID.into());
+        assert!(refused(none.read(&good)));
         let machines = json!({"id": 1, "method": "item/tool/call", "params": {"tool": "machines", "arguments": {}}});
         let out = codex.read(&machines.to_string());
         assert!(out.events.is_empty() && sent(&out.replies[0])["result"]["success"] == false, "{out:?}");
         let tools = attach::Tools { evidence: false, queries: true };
-        let mut codex = Codex::pinned(Path::new("/work/app"), None, &new, Access::Ask, true, tools).unwrap();
+        let mut codex = Codex::pinned(Path::new(WORK), None, &new, Access::Ask, true, tools).unwrap();
+        codex.thread = Some(UUID.into());
         assert_eq!(given(&codex).as_array().map(Vec::len), Some(2));
         let heard = codex.read(&machines.to_string()).events.remove(0);
         assert!(matches!(heard, Event::Query { query: attach::Query::Machines, .. }), "{heard:?}");
+        let item = json!({"type": "dynamicToolCall", "id": "c", "tool": "task_new", "arguments": {}, "status": "completed",
+            "success": true, "contentItems": [{"type": "inputText", "text": "{\"ok\":true}"}]});
+        let ended = json!({"method": "item/completed", "params": {"threadId": UUID, "turnId": "t", "item": item}});
+        let ended = codex.read(&ended.to_string()).events;
+        assert!(
+            matches!(&ended[..], [Event::ToolEnd { failed: false, output, .. }] if output.text() == "{\"ok\":true}"),
+            "{ended:?}"
+        );
     }
 
     /// What an exec approval approves is the whole request: the command, where, then every other
