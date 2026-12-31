@@ -13,6 +13,7 @@ use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
 use ottospace_core::model::language::{Doing, Edit, Hover, Place, Revision, Shows, Spot, Step, Use, Want, Wanted};
 use ottospace_core::settings::expand_home;
+use ottospace_core::snippet;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
 use ottospace_lsp::client::{
@@ -115,19 +116,32 @@ fn spot_of(file: &str, at: Position, utf16: bool) -> Spot {
     Spot { file: file.to_string(), line, column, utf16 }
 }
 
+fn edits_of(file: &str, edits: Vec<([Position; 2], String)>, utf16: bool) -> Vec<Edit> {
+    let place = |at| spot_of(file, at, utf16);
+    edits.into_iter().map(|([from, to], text)| Edit { from: place(from), to: place(to), text }).collect()
+}
+
 /// What a completion's answer offers in `file`, asked at `asked`.
 fn offers(answer: &serde_json::Value, file: &str, asked: Position, utf16: bool) -> Vec<Offer> {
-    let offer = |c: Completion| Offer {
-        from: c.over.map(|[from, _]| spot_of(file, from, utf16)),
-        adds: c.adds,
-        past: (c.over.filter(|[_, to]| to.line == asked.line))
-            .and_then(|[_, to]| u32::try_from(to.character.saturating_sub(asked.character)).ok())
-            .unwrap_or(0),
-        label: c.label,
-        kind: c.kind,
-        detail: c.detail,
-        filter: c.filter,
-        text: c.text,
+    let offer = |c: Completion| {
+        let (text, stops) = if c.snippet { snippet::parse(&c.text) } else { (c.text, Vec::new()) };
+        // What a snippet types after its name, e.g. a method's `(to: string): void {`: more than a word.
+        let line = text.lines().next().filter(|_| c.snippet).unwrap_or_default();
+        let after = line.split_once(&c.filter).map_or("", |(_, after)| after);
+        Offer {
+            from: c.over.map(|[from, _]| spot_of(file, from, utf16)),
+            adds: c.adds,
+            past: (c.over.filter(|[_, to]| to.line == asked.line))
+                .and_then(|[_, to]| u32::try_from(to.character.saturating_sub(asked.character)).ok())
+                .unwrap_or(0),
+            label: c.label,
+            kind: c.kind,
+            detail: if c.detail.is_empty() { after.trim().to_string() } else { c.detail },
+            filter: c.filter,
+            text,
+            stops,
+            edits: edits_of(file, c.edits, utf16),
+        }
     };
     completions(answer).into_iter().map(offer).collect()
 }
@@ -142,8 +156,13 @@ impl Running {
         }
         let mut command = Command::new(&program);
         command.args(TYPESCRIPT.args).current_dir(folders.first().map_or(Path::new(&wanted.repo), PathBuf::as_path));
-        let server = Server::start(command, folders.clone(), TYPESCRIPT.options(), ottospace_mac::wake::post)
-            .map_err(|error| format!("{program}: {error}"))?;
+        let server = Server::start(
+            command,
+            folders.clone(),
+            [TYPESCRIPT.options(), TYPESCRIPT.settings()],
+            ottospace_mac::wake::post,
+        )
+        .map_err(|error| format!("{program}: {error}"))?;
         let (program, files) = (wanted.program.clone(), BTreeMap::new());
         Ok(Self { server, program, folders, files, asked: Vec::new(), at: Doing::Starting, broken: None })
     }
@@ -294,13 +313,7 @@ impl Workspace {
                                 continue;
                             }
                             About::Item(_) => {
-                                let place = |at| spot_of(&question.file, at, utf16);
-                                let edit = |([from, to], text): ([Position; 2], String)| Edit {
-                                    from: place(from),
-                                    to: place(to),
-                                    text,
-                                };
-                                let said = result.map(|said| additions(&said).into_iter().map(edit).collect());
+                                let said = result.map(|said| edits_of(&question.file, additions(&said), utf16));
                                 steps.extend(revision.map(|revision| Step::Added { ask, revision, said }));
                                 continue;
                             }
@@ -404,7 +417,7 @@ impl Workspace {
                         .font_family(crate::terminal::font_family())
                         .child(lit_text(&row.offer.label, &row.matched, None).w_full()),
                 )
-                .child(div().flex_none().max_w(px(LIST / 2.)).truncate().text_color(rgb(theme::MUTED)).child(said))
+                .child(crate::cut_text(said).flex_none().max_w(px(LIST / 2.)).text_color(rgb(theme::MUTED)))
         });
         let more = list.rows.len().saturating_sub(most);
         let note = (more > 0).then(|| {
@@ -503,7 +516,7 @@ impl Workspace {
         Some(gpui::deferred(card).with_priority(1).into_any_element())
     }
 
-    /// A test run's: what the hover shows, the uses lit (each its row and the bytes in it), and the repositories
+    /// A test run's: what the hover shows, the uses lit and a snippet's stops (each its row and the bytes in it), and the repositories
     /// whose server runs.
     pub(crate) fn language_json(&self) -> Option<serde_json::Value> {
         std::env::var_os("OTTOSPACE_E2E")?;
@@ -529,8 +542,16 @@ impl Workspace {
                 self.model.language_uses(id, row, line(row)).iter().map(move |at| [row, at.start, at.end])
             })
         };
+        let stops: Vec<[usize; 3]> = (self.model.keyboard_editor().into_iter())
+            .flat_map(|id| {
+                let lines = self.model.viewer_buffer(id).map_or(0, |buffer| buffer.lines());
+                (0..lines).flat_map(move |line| {
+                    self.model.language_stops(id, line).into_iter().map(move |at| [line, at.start, at.end])
+                })
+            })
+            .collect();
         let uses: Vec<[usize; 3]> = self.model.keyboard_viewer().into_iter().flat_map(lit).collect();
-        Some(json!({ "uses": uses, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }))
+        Some(json!({ "uses": uses, "stops": stops, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }))
     }
 }
 

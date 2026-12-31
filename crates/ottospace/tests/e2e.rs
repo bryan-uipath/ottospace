@@ -34558,9 +34558,13 @@ fn a_word_is_finished_from_the_language_servers_list() {
     });
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     let file = repo.join("sail.ts");
-    std::fs::write(&file, "\nconst tide = 1;\nconst timid = 2;\nfunction sail() {}\n").unwrap();
+    std::fs::write(
+        &file,
+        "\nconst tide = 1;\nconst timid = 2;\nfunction sail() {}\ntype Flag = \"a\" | \"b\" | \"c\";\nswitch (0) {}\n",
+    )
+    .unwrap();
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
-    let (otto, _) = editor_viewer_with("completion", &file, 4, &env);
+    let (otto, _) = editor_viewer_with("completion", &file, 6, &env);
     let offers = |o: &Otto, want: &[&str]| {
         let drawn = o.drawn();
         let language = &drawn["language"];
@@ -34579,7 +34583,7 @@ fn a_word_is_finished_from_the_language_servers_list() {
     assert_eq!((reply["language"]["hover"].clone(), cursor()), (Value::Null, "timid".len() as u64));
     // Clicked: its first row.
     otto.user_key("space s ctrl-space");
-    let list = otto.wait_for("the next", |o| offers(o, &["sail"]));
+    let list = otto.wait_for("the next", |o| offers(o, &["sail", "case \"a\": ..."]));
     otto.user_click([list[0] + 30., list[1] + 12.]);
     assert_eq!(cursor(), "timid sail".len() as u64);
     otto.user_key("cmd-s");
@@ -34607,6 +34611,17 @@ fn a_word_is_finished_from_the_language_servers_list() {
     otto.wait_for("both saved", |_| std::fs::read_to_string(&file).unwrap().starts_with(&typed).then_some(()));
     otto.user_key("cmd-z");
     assert_eq!(cursor(), "timid sail tide.tide\nha".len() as u64);
+    // A snippet: ⇥ and ⇧⇥ go between its places, in the line's indent.
+    otto.user_key("backspace backspace space space c a");
+    otto.wait_for("the cases", |o| offers(o, &["case \"a\": ..."]));
+    let stops = |keys: &str| otto.user_key(keys)["language"]["stops"].clone();
+    assert_eq!(stops("tab"), json!([[1, 11, 11], [2, 11, 11], [3, 11, 11]]));
+    let first = cursor();
+    assert_eq!(stops("x"), json!([[1, 11, 12], [2, 11, 11], [3, 11, 11]]));
+    stops("tab");
+    assert_eq!(cursor(), first + "x\n  case \"b\":".len() as u64);
+    stops("shift-tab y");
+    assert_eq!((stops("tab tab"), cursor()), (json!([]), first + "y\n  case \"b\":\n  case \"c\":".len() as u64));
 }
 
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with
@@ -43775,6 +43790,85 @@ fn rig_result() -> String {
     format!(
         r#"{{"type":"result","subtype":"success","session_id":"{RIG_SESSION}","is_error":false,"num_turns":1,"result":"ok","stop_reason":"end_turn","total_cost_usd":0.0,"usage":{{"input_tokens":1,"output_tokens":1}}}}"#
     )
+}
+
+/// What a job's agent attaches on its worker is on its task's shelf here: the picture whole, more than one part
+/// of the link, a log's verdict; the same file again the piece it was; no page yet. Its calls are proof rows.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_paired_workers_agent_attaches_evidence_kept_here() {
+    let attach = |id: &str, path: &str, kind: &str, failed: bool| {
+        let arguments = json!({"path": path, "kind": kind, "summary": format!("made-up {path}")});
+        let call =
+            json!({"type": "tool_use", "id": id, "name": "mcp__ottospace_task__task_evidence", "input": arguments});
+        let params = json!({"name": "task_evidence", "arguments": arguments});
+        let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+        let request = json!({"subtype": "mcp_message", "server_name": "ottospace_task", "message": message});
+        [
+            json!({"type": "assistant", "session_id": RIG_SESSION, "parent_tool_use_id": null,
+                "message": {"id": format!("m-{id}"), "role": "assistant", "content": [call]}})
+            .to_string(),
+            json!({"type": "control_request", "request_id": id, "request": request}).to_string(),
+            json!({"type": "user", "session_id": RIG_SESSION, "parent_tool_use_id": null, "message": {"content":
+                [{"type": "tool_result", "tool_use_id": id, "content": "made-up", "is_error": failed}]}})
+            .to_string(),
+        ]
+    };
+    let mut turn = vec![rig_init()];
+    turn.extend(attach("e1", "after.png", "screenshot", false));
+    turn.extend(attach("e2", "test.log", "tests", false));
+    turn.extend(attach("e3", "after.png", "screenshot", false));
+    turn.extend(attach("e4", "page.html", "html", true));
+    // Another folder's file of that name, then the first again: the newest shows, a third piece.
+    turn.extend(attach("e5", "red/test.log", "tests", false));
+    turn.extend(attach("e6", "test.log", "tests", false));
+    turn.extend([rig_text("Hello from atlas."), rig_result()]);
+    let rig = Rig::new("machines-evidence", &[("turn1.jsonl", turn)]);
+    let (otto, work) = (rig.otto(), rig.wdir.join("work"));
+    // Noise: a picture that does not pack below one part.
+    let mut seed = 7u32;
+    let noise = image::RgbaImage::from_fn(700, 500, |_, _| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [r, g, b, _] = seed.to_be_bytes();
+        image::Rgba([r, g, b, 255])
+    });
+    noise.save(work.join("after.png")).unwrap();
+    let shot = std::fs::read(work.join("after.png")).unwrap();
+    assert!(shot.len() > 1024 * 1024, "{}", shot.len());
+    std::fs::write(work.join("test.log"), "test result: ok. 12 passed; 0 failed\n").unwrap();
+    std::fs::create_dir(work.join("red")).unwrap();
+    std::fs::write(work.join("red/test.log"), "test result: FAILED. 11 passed; 1 failed\n").unwrap();
+    std::fs::write(work.join("page.html"), "<p>made-up</p>").unwrap();
+    git(&work, &["init", "-q"]);
+    git(&work, &["add", "."]);
+    git(&work, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base"]);
+    rig.file("s a y space h i space % a t l a s space > a p p");
+    let answer = |id: &str| {
+        otto.wait_for("a call's answer", |_| {
+            rig.stdin().lines().find(|l| l.contains(&format!(r#""request_id":"{id}""#))).map(str::to_string)
+        })
+    };
+    for id in ["e1", "e2", "e3", "e5", "e6"] {
+        assert!(answer(id).contains(r#""isError":false"#), "{id}: {}", answer(id));
+    }
+    assert!(answer("e4").contains(r#""isError":true"#), "{}", answer("e4"));
+    let listed = otto.call(json!({"cmd": "task_evidence", "id": 1}));
+    let rows = listed["evidence"].as_array().unwrap();
+    let names: Vec<_> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["after.png", "test.log", "test.log", "test.log"], "{listed}");
+    assert!(rows.iter().all(|r| r["status"] == "unknown"), "{listed}");
+    assert_eq!(std::fs::read(rows[0]["path"].as_str().unwrap()).unwrap(), shot);
+    assert_eq!((&rows[1]["verdict"]["passed"], &rows[1]["commit"]), (&json!(12), &Value::Null));
+    assert_eq!((&listed["shelf"]["see"], &listed["shelf"]["check"]), (&json!([1]), &json!(4)), "{listed}");
+    // The newest call that attached each, a proof row of the piece here.
+    let proofs = otto.wait_for("its proof rows", |_| {
+        let chat = rig.chat();
+        let entries = chat["transcript"]["entries"].as_array()?;
+        let proofs: Vec<Value> =
+            entries.iter().filter(|e| e["proof"].is_object()).map(|e| e["proof"]["n"].clone()).collect();
+        (proofs.len() == 4).then_some(proofs)
+    });
+    assert_eq!(proofs, [json!(2), json!(1), json!(3), json!(4)]);
 }
 
 /// A task tagged `%atlas` runs on that paired worker (the real `ottospace-worker` over loopback,
