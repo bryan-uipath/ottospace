@@ -95,7 +95,8 @@ impl Model {
 
     /// None with no list open: its rows are read only then.
     fn selected(&self) -> Option<Selected> {
-        let row = self.list_rows().into_iter().nth(self.list?)?;
+        let at = self.list?;
+        let row = self.list_rows().into_iter().nth(at)?;
         Some((self.sidebar(), row))
     }
 
@@ -109,8 +110,8 @@ impl Model {
         let taken = talk.map(|talk| talk.keys = false).is_some();
         self.city_card.iter_mut().for_each(|card| card.keys = false);
         let from = self.users_keys.from.take_if(|_| taken);
-        let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
-        if let Some(id) = from.filter(|id| self.focused != Some(*id) && shown.contains(id)) {
+        let Some(id) = from.filter(|id| self.focused != Some(*id)) else { return };
+        if self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(&id)) {
             self.focus(id, effects);
         }
     }
