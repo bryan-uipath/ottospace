@@ -14,8 +14,8 @@ use std::time::UNIX_EPOCH;
 use gpui::{
     AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px, svg,
 };
-use ottospace_core::list::ListRow;
 use ottospace_core::inline_input::InlineInput;
+use ottospace_core::list::ListRow;
 use ottospace_core::model::shelve::ARCHIVES;
 use ottospace_core::note_front::{self, Front, Near, To};
 use ottospace_core::projects::{self, Add, FOLDERS, File, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};

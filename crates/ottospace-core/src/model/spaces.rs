@@ -308,9 +308,7 @@ impl Model {
     /// Nothing of the user's: an empty pane no window is to fill, a city, a conversation of the space's own tasks.
     fn pane_bare(&self, id: PaneId, space: &Space) -> bool {
         match self.pane(id).map(|p| &p.kind) {
-            Some(Kind::Empty) => {
-                !self.offer_waits(id) && !self.unfilled.iter().any(|waiting| waiting.pane == id)
-            }
+            Some(Kind::Empty) => !self.offer_waits(id) && !self.unfilled.iter().any(|waiting| waiting.pane == id),
             Some(Kind::City) => true,
             Some(Kind::Conversation { subject }) => {
                 subject.task().is_some_and(|id| space.of.task() == Some(id) || space.joined.contains(&id))

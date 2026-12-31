@@ -72,7 +72,8 @@ impl Model {
     /// The comment foot shows in viewer `id`: a selection or a comment where its keys work (not
     /// rendered markdown). A comment is typed in its inset; a thread in focus says its own keys.
     pub fn comment_foot_shows(&self, id: PaneId) -> bool {
-        let typing = matches!(&self.inline_input, Some(crate::inline_input::InlineInput::Comment { pane, .. }) if *pane == id);
+        let typing =
+            matches!(&self.inline_input, Some(crate::inline_input::InlineInput::Comment { pane, .. }) if *pane == id);
         let review = !self.posting.is_empty() || !self.review_drafts().is_empty();
         let tray = review || !self.space_comments().is_empty() || self.space_discarded().is_some();
         // A message takes no comment.

@@ -3,9 +3,9 @@
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
+use crate::inline_input::InlineInput;
 use crate::insets::{Inset, Shown};
 use crate::layout::Axis;
-use crate::inline_input::InlineInput;
 use crate::review::{ARMED, Base};
 use crate::viewer::{self, Lines, Read, RoutineTab, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};

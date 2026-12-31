@@ -16,15 +16,15 @@ use crate::edit::{Edit, Field, Motion};
 use crate::features::{Feature, Features};
 use crate::home::{self, Home};
 use crate::hosted::{self, Fit, Stuck};
+use crate::inline_input::{self, InlineInput};
 use crate::inspect::{self, Inspector};
 use crate::key_use::{self, Binding, KeyUse};
 use crate::keys::Mods;
 use crate::layout::{Axis, Dir, Node, Rect, Zone};
 use crate::list::{ListGroup, ListRow};
 use crate::listen::{self, Listening};
-use crate::inline_input::{self, InlineInput};
-use crate::records::{self, Unfilled};
 use crate::progress;
+use crate::records::{self, Unfilled};
 use crate::repos::{self, Repo};
 use crate::runner::{RunnerId, Support};
 use crate::sessions::{self, ENDED_GRACE_MS, ENDED_HELD_MS, ENDED_MS, Found, HOME_BUSY_MS, WaitsFor};
@@ -11103,12 +11103,15 @@ impl Model {
         }
         // A name being typed ends the same way, and for the same reason.
         // An edit of it is its own, too. So is a copy from it (⌘C, ⌘X): the name typed so far stays.
-        let own_input =
-            matches!(action, Action::InlineSubmit | Action::InlineCancel | Action::InlineLeave | Action::AppWheel { .. })
-                || (self.inline_input.is_some() && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        let own_input = matches!(
+            action,
+            Action::InlineSubmit | Action::InlineCancel | Action::InlineLeave | Action::AppWheel { .. }
+        ) || (self.inline_input.is_some()
+            && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Design's buttons leave its line the keyboard: the next change is typed at once.
         let own_input = own_input
-            || (matches!(self.inline_input, Some(InlineInput::Design { .. })) && matches!(action, Action::Design { .. }));
+            || (matches!(self.inline_input, Some(InlineInput::Design { .. }))
+                && matches!(action, Action::Design { .. }));
         // Tab goes from the box's name to its next picker.
         let own_input = own_input
             || (matches!(self.inline_input, Some(InlineInput::Name { .. }))

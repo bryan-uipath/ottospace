@@ -315,7 +315,8 @@ impl Model {
                 let text = Field::lines_of(&words, MAX_COMMENT);
                 let (comment, to, pr) = (None, Audience::Pr, None);
                 self.comment_quote = None;
-                self.inline_input = Some(InlineInput::Comment { pane, comment, reply: false, to, pr, tall: false, text });
+                self.inline_input =
+                    Some(InlineInput::Comment { pane, comment, reply: false, to, pr, tall: false, text });
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     (view.select, view.reveal) = (Some(rows), Some(self.next_comment + 1));
                 }
@@ -611,7 +612,8 @@ mod tests {
         m.viewers.get_mut(&pane).unwrap().diff = true;
         // Nor into the field the user has open.
         keys(&mut m, "escape ] n r");
-        for typed in [Action::FieldEdit { edit: Edit::Insert("theirs".into()) }, Action::InlineSubmit, Action::InlineCancel]
+        for typed in
+            [Action::FieldEdit { edit: Edit::Insert("theirs".into()) }, Action::InlineSubmit, Action::InlineCancel]
         {
             assert_eq!(m.refusal(&typed, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
         }

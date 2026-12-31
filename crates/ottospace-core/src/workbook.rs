@@ -5,11 +5,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::edit::{Edit, Field};
-use crate::layout::Node;
 use crate::inline_input::{self, InlineInput, MAX_NAME};
-use crate::records::{self, Extra, PaneRecord, RecordKind, TabRecord};
+use crate::layout::Node;
 use crate::model::{Action, Effect, Model, Origin, Owner, PaneId, Space};
 use crate::notice::{self, Notice};
+use crate::records::{self, Extra, PaneRecord, RecordKind, TabRecord};
 use crate::tasks::{NOTICE_MS, TaskId};
 
 pub type WorkbookId = u32;
@@ -917,7 +917,8 @@ mod tests {
             m.update(Action::WorkbookEdit { workbook: 1 });
             let before = format!("{m:?}");
             // A client's key in the name being typed, its ↵ and its Esc, are refused as well.
-            let typed = [Action::FieldEdit { edit: Edit::Insert("x".into()) }, Action::InlineSubmit, Action::InlineCancel];
+            let typed =
+                [Action::FieldEdit { edit: Edit::Insert("x".into()) }, Action::InlineSubmit, Action::InlineCancel];
             for action in typed {
                 assert_eq!(m.refusal(&action, origin), Some(USERS_ALONE), "{action:?}");
             }

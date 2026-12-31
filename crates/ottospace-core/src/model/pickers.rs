@@ -13,8 +13,8 @@ use super::{Action, Effect, Model};
 use crate::agents;
 use crate::complete::{self, Dropdown, Row};
 use crate::compose;
-use crate::later::{CLOCKS, Clock};
 use crate::inline_input::InlineInput;
+use crate::later::{CLOCKS, Clock};
 use crate::runner::RunnerId;
 use crate::workers::Access;
 

@@ -10,8 +10,8 @@ use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window,
 use ottospace_core::applets::{self, About, App, Ask, Call, MAX_STORE, Make, Refused, Start, Store};
 use ottospace_core::calendar::fetch::size;
 use ottospace_core::features::Feature;
-use ottospace_core::list::{ListGroup, ListRow};
 use ottospace_core::inline_input::InlineInput;
+use ottospace_core::list::{ListGroup, ListRow};
 use ottospace_core::model::web::Page;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, settings, theme};

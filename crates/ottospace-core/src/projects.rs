@@ -811,7 +811,8 @@ impl crate::model::Model {
             Key::Link => None,
         };
         let text = crate::edit::Field::new(&now.unwrap_or_default(), crate::links::MAX_LINK);
-        self.inline_input = Some(crate::inline_input::InlineInput::Project { area: false, set: Some((path, key)), text });
+        self.inline_input =
+            Some(crate::inline_input::InlineInput::Project { area: false, set: Some((path, key)), text });
     }
 
     /// ↵ on it: written in the note. What cannot be read stays to fix; no link typed ends it.

@@ -20,10 +20,9 @@ use crate::fuzz::{self, Rng};
 use crate::history::{ModelTokens, Tokens};
 use crate::hosts::HostId;
 use crate::ics::Show;
+use crate::inline_input;
 use crate::layout_file;
 use crate::listen::Heard;
-use crate::inline_input;
-use crate::records::{Extra, PaneRecord, RecordKind, TabRecord};
 use crate::model::city::CameraStep;
 use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
@@ -37,6 +36,7 @@ use crate::model::web::{Page, PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::note_front::{Front, NoteLink, To};
 use crate::progress;
 use crate::projects::Project;
+use crate::records::{Extra, PaneRecord, RecordKind, TabRecord};
 use crate::repos::{MAX_DIRS, RepoDir, RepoDirs, Worktree};
 use crate::routines::{Armed, Broken, MAX_ROUTINES, Notes, Report, Routine, Trigger};
 use crate::row_menu::MenuOf;
@@ -9364,8 +9364,8 @@ impl Run {
             let gone = gone
                 || matches!(&inline_input, Some(InlineInput::Project { .. } | InlineInput::Todo { .. }) if m.sidebar() != Some(Section::Projects));
             // A tab's name being typed goes with its tab (`settle_tab_name`).
-            let gone =
-                gone || matches!(&inline_input, Some(InlineInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
+            let gone = gone
+                || matches!(&inline_input, Some(InlineInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
             // A task's name being typed goes with its row (`settle_task_name`).
             let gone = gone || matches!(&inline_input, Some(InlineInput::Task { task, .. }) if !m.task_listed(*task));
             // A comment being typed goes with its selection (`settle_diff_comments`).

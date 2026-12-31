@@ -12,8 +12,8 @@ use super::threads::Audience;
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::buffer::{Splice, moved_rows};
 use crate::edit::Field;
-use crate::insets::Insets;
 use crate::inline_input::InlineInput;
+use crate::insets::Insets;
 use crate::review::Base;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
@@ -599,7 +599,8 @@ impl Model {
             return Vec::new();
         }
         self.comment_quote = None;
-        self.inline_input = Some(InlineInput::Comment { pane: id, comment, reply: false, to, pr: None, tall: false, text });
+        self.inline_input =
+            Some(InlineInput::Comment { pane: id, comment, reply: false, to, pr: None, tall: false, text });
         let typed = self.typed_comment(id).map(|typed| typed.id);
         if let Some(view) = self.viewers.get_mut(&id) {
             view.reveal = typed;

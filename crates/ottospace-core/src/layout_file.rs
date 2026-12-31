@@ -6,9 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::records::{self, Extra, PaneRecord, RecordKind, TabRecord};
 use crate::model::kept_comments::{SavedComment, SavedReply, number};
 use crate::model::{Effect, HOME_TAB, Kind, Model, Owner, PaneId, Section, Space};
+use crate::records::{self, Extra, PaneRecord, RecordKind, TabRecord};
 use crate::sidebar;
 use crate::talk::{self, Talk};
 use crate::tasks::TaskId;

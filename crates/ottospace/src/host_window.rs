@@ -1,9 +1,9 @@
-//! Rebuilt tabs in the shell: hosting the app window an empty pane waits for, and the keys of a name
-//! being typed. The rules are the core's (`ottospace_core::marks`).
+//! Rebuilt tabs in the shell: hosting the app window an empty pane waits for. The rules are the core's
+//! (`ottospace_core::records`).
 
 use std::hash::{BuildHasher, Hasher};
 
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{Context, Window};
 use ottospace_core::records::{self, Pick};
 use ottospace_core::settings::Installed;
 use ottospace_core::{Action, Axis, Kind, Origin, PaneId};
@@ -47,7 +47,7 @@ impl Workspace {
         let app = (wanted.bundle.as_deref(), wanted.name.as_str());
         let same = |running: &capture::App| {
             let (bundle, _) = ax::app_identity(running.pid);
-            host_window::same_app(app, (bundle.as_deref(), &running.name))
+            records::same_app(app, (bundle.as_deref(), &running.name))
         };
         let only = |pid: i32| self.host_only.is_none_or(|only| only == pid);
         // Apps with a window on screen; a test run's as the user's, with no stand-in by name.
@@ -58,13 +58,13 @@ impl Workspace {
         let pid = ax::running()
             .into_iter()
             .filter(|(pid, ..)| only(*pid))
-            .find_map(|(pid, bundle, name)| host_window::same_app(app, (bundle.as_deref(), &name)).then_some(pid));
+            .find_map(|(pid, bundle, name)| records::same_app(app, (bundle.as_deref(), &name)).then_some(pid));
         let shown = |pid: i32| ax::Window::all_of(pid).iter().any(hostable);
         if let Some(pid) = pid.filter(|pid| shown(*pid)) {
             return self.host_window_of(pid, &wanted, window, cx);
         }
         // A restored pane waits for the user's "Open": no app is started at start by itself.
-        if let Some(why) = host_window::without_window(&wanted.name, pid.is_some(), wanted.launch) {
+        if let Some(why) = records::without_window(&wanted.name, pid.is_some(), wanted.launch) {
             return Err(why);
         }
         if self.host_only.is_some() {
@@ -93,10 +93,16 @@ impl Workspace {
         let fact = |window: &ax::Window| {
             let id = window.id()?;
             let title = window.title().unwrap_or_default();
-            Some(host_window::Window { id, title, main: Some(id) == main, pane: held(id), slot: self.model.slot_selects(id) })
+            Some(records::Window {
+                id,
+                title,
+                main: Some(id) == main,
+                pane: held(id),
+                slot: self.model.slot_selects(id),
+            })
         };
-        let facts: Vec<host_window::Window> = windows.iter().filter_map(fact).collect();
-        match host_window::pick_window(&wanted.title, &facts) {
+        let facts: Vec<records::Window> = windows.iter().filter_map(fact).collect();
+        match records::pick_window(&wanted.title, &facts) {
             Pick::Host(id) => {
                 // The pane to fill was closed while the app started: nothing to do.
                 let pane = wanted.into;
@@ -120,7 +126,7 @@ impl Workspace {
     pub(crate) fn unfilled_app(&self, pane: PaneId) -> Option<String> {
         let empty = self.model.unfilled.iter().find(|empty| empty.pane == pane)?;
         match &empty.record.kind {
-            host_window::RecordKind::App { name, .. } => Some(name.clone()),
+            records::RecordKind::App { name, .. } => Some(name.clone()),
             _ => None,
         }
     }

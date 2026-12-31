@@ -51,7 +51,8 @@ impl Model {
     /// The name picker: its field, the user's alone, over the box.
     pub(super) fn name_type(&mut self) {
         if self.box_names() && self.by_user && self.composing() {
-            self.inline_input = Some(InlineInput::Name { text: Field::new(&self.compose_name, crate::applets::MAX_NAME) });
+            self.inline_input =
+                Some(InlineInput::Name { text: Field::new(&self.compose_name, crate::applets::MAX_NAME) });
         }
     }
 

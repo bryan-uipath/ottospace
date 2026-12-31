@@ -1387,7 +1387,8 @@ mod tests {
         let said = Action::DesignSaid { id: 1, news: DesignNews::Kept };
         assert_eq!(m.refusal(&keep, Origin::Socket), Some(USERS_ALONE));
         assert_eq!(m.refusal(&said, Origin::Socket), Some(SHELLS_ALONE));
-        for typed in [Action::FieldEdit { edit: Edit::Insert("x".into()) }, Action::InlineSubmit, Action::InlineCancel] {
+        for typed in [Action::FieldEdit { edit: Edit::Insert("x".into()) }, Action::InlineSubmit, Action::InlineCancel]
+        {
             assert_eq!(m.refusal(&typed, Origin::Socket), Some(USERS_ALONE), "{typed:?}");
         }
         assert_eq!((keep.feature(), said.feature()), (Some(Feature::Apps), None));

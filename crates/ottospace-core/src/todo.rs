@@ -347,7 +347,8 @@ impl crate::model::Model {
         }
         let Some(note) = self.todo_note(effects) else { return };
         self.projects.turned.remove(&crate::projects::Group::Todo);
-        self.inline_input = Some(crate::inline_input::InlineInput::Todo { text: crate::edit::Field::new("", MAX_WORDS) });
+        self.inline_input =
+            Some(crate::inline_input::InlineInput::Todo { text: crate::edit::Field::new("", MAX_WORDS) });
         effects.push(crate::Effect::TodoWrite { note, change: Change::Add { words } });
     }
 

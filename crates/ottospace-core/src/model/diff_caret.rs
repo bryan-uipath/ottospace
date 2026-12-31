@@ -302,7 +302,10 @@ mod tests {
             keys(m, at);
             assert!(m.viewer_takes("m") && m.viewer_pending().as_deref() == Some("g"), "{at}");
             keys(m, "m");
-            assert!(matches!(m.inline_input, Some(crate::inline_input::InlineInput::Comment { .. })), "{at}: its field");
+            assert!(
+                matches!(m.inline_input, Some(crate::inline_input::InlineInput::Comment { .. })),
+                "{at}: its field"
+            );
             m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(words.into()) }.sent_by(Origin::User));
             m.update(Action::InlineSubmit.sent_by(Origin::User));
         };

@@ -37,10 +37,10 @@ use ottospace_core::features::Feature;
 use ottospace_core::fill;
 use ottospace_core::hosted::{self as hosting, Click};
 use ottospace_core::hosts::Ask;
+use ottospace_core::inline_input::InlineInput;
 use ottospace_core::key_use::{Binding, Line};
 use ottospace_core::keys::{self, FilterKey, Mods};
 use ottospace_core::list::{ListKey, list_key};
-use ottospace_core::inline_input::InlineInput;
 use ottospace_core::model::reorder::ReorderItem;
 use ottospace_core::model::repo_dots::{Look, Looks};
 use ottospace_core::model::zones::RailFocus;
@@ -1872,7 +1872,7 @@ struct Launch {
     /// The window a rebuilt pane asked for; else the app's main window, as a click in the list asks.
     wanted: Option<host_window::Wanted>,
     /// How many windows the started app had at the last look, and since when: a rebuilt pane's window
-    /// is picked once they have settled (`host_window::settled`).
+    /// is picked once they have settled (`records::settled`).
     windows: Option<(usize, Instant)>,
 }
 

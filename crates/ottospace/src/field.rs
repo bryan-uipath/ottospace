@@ -15,6 +15,7 @@ use gpui::{
 };
 use ottospace_core::clip::Verb;
 use ottospace_core::edit::{self, Edit, Key};
+use ottospace_core::inline_input::InlineInput;
 use ottospace_core::{Action, theme};
 
 use crate::Workspace;
@@ -278,7 +279,10 @@ impl Workspace {
             "escape" => Action::InlineCancel,
             "enter"
                 if key.modifiers.shift
-                    && matches!(self.model.inline_input, Some(InlineInput::Comment { .. } | InlineInput::Board { .. })) =>
+                    && matches!(
+                        self.model.inline_input,
+                        Some(InlineInput::Comment { .. } | InlineInput::Board { .. })
+                    ) =>
             {
                 Action::FieldEdit { edit: ottospace_core::edit::Edit::Insert("\n".into()) }
             }

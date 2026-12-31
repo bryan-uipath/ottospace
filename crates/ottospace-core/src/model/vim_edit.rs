@@ -773,7 +773,10 @@ mod tests {
     fn gm_comments_on_the_carets_line_or_visuals_and_bracket_n_goes_between() {
         let (mut m, id) = opened(TEXT, true);
         let comment = |m: &mut Model, words: &str| {
-            assert!(matches!(m.inline_input, Some(crate::inline_input::InlineInput::Comment { .. })), "{words}: its field");
+            assert!(
+                matches!(m.inline_input, Some(crate::inline_input::InlineInput::Comment { .. })),
+                "{words}: its field"
+            );
             m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(words.into()) });
             m.update(Action::InlineSubmit);
         };

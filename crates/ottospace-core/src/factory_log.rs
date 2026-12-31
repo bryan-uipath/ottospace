@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::edit::Field;
 use crate::factories::{Factory, Kind, Station};
 use crate::factory_city::Step;
-use crate::later::Starts;
 use crate::inline_input::InlineInput;
+use crate::later::Starts;
 use crate::{Effect, Model, PaneId};
 
 /// A packet's number in its factory, from 1.
