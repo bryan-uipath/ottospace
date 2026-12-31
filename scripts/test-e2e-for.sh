@@ -196,10 +196,12 @@ check "--history: says why" says "failed lately"
 check "--history: not an affected test that flaked" sh -c "! printf '%s' \"\$1\" | grep -q '^  the_calendar_says'" _ "$out"
 check "--history: a test past the time is left to the nightly run" says "left to the nightly run: the_calendar_band_keeps"
 check "--history: nothing of a broken Mac's" sh -c "! printf '%s' \"\$1\" | grep -q '^  page_down_retargets_jump'" _ "$out"
+mkdir "$work/past/3"
 echo "<half" >"$work/past/2/junit.xml"
+echo '<?xml version="1.0" encoding="none-such"?><testsuites/>' >"$work/past/3/junit.xml"
 run "$for_" --main main --history "$work/past"
-check "--history, unreadable: exits 0" [ "$status" = 0 ]
-check "--history, unreadable: the area's all the same" picks the_calendar_says_it_loads_what_failed_and_tries_again
+check "--history, two unreadable: exits 0" [ "$status" = 0 ]
+check "--history, two unreadable: the first's failure all the same" picks cmd_k_clears_a_terminal_and_its_history
 git -C "$repo" checkout -q case-harness
 run "$for_" --main main
 check "--main <base>, every test reached: never the full suite" sh -c "! printf '%s' \"\$1\" | grep -q 'the full suite'" _ "$out"

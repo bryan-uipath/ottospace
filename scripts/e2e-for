@@ -504,16 +504,26 @@ def history(folder):
     for at, _, files in os.walk(folder):
         if "junit.xml" not in files:
             continue
-        bad = set()
-        for case in ET.parse(os.path.join(at, "junit.xml")).iter("testcase"):
-            name = case.get("name", "")
-            if case.find("failure") is not None or case.find("error") is not None:
-                bad.add(name)
-                continue
-            if case.find("flakyFailure") is not None or case.find("flakyError") is not None:
-                flaky.add(name)
-            times.setdefault(name, []).append(float(case.get("time") or MEAN))
-        failed |= bad if len(bad) <= MACHINE else set()
+        bad, retried, took = set(), set(), {}
+        try:
+            for case in ET.parse(os.path.join(at, "junit.xml")).iter("testcase"):
+                name = case.get("name", "")
+                took[name] = float(case.get("time") or MEAN)
+                if case.find("failure") is not None or case.find("error") is not None:
+                    bad.add(name)
+                elif case.find("flakyFailure") is not None or case.find("flakyError") is not None:
+                    retried.add(name)
+        # LookupError: an encoding it does not know. One bad file must not lose the others.
+        except (ET.ParseError, OSError, ValueError, LookupError) as err:
+            print(f"e2e-for: {at}/junit.xml not read: {err}", file=sys.stderr)
+            continue
+        # A broken Mac's flakes and times say as little as its failures.
+        if len(bad) > MACHINE:
+            continue
+        failed |= bad
+        flaky |= retried
+        for name, seconds in took.items():
+            times.setdefault(name, []).append(seconds)
     return failed, flaky, {name: statistics.median(v) for name, v in times.items()}
 
 
@@ -537,13 +547,8 @@ def main_set(table, opts):
             for path in unknown + everything:
                 print(f"e2e-for: {path} may reach every test: the nightly run has the rest")
         except subprocess.CalledProcessError as err:
-            print(f"e2e-for: no diff against {opts.base}: main's set alone ({err.stderr.strip()})", file=sys.stderr)
-    failed, flaky, times = set(), set(), {}
-    if opts.history:
-        try:
-            failed, flaky, times = history(opts.history)
-        except (ET.ParseError, OSError, ValueError) as err:
-            print(f"e2e-for: no history from {opts.history}: {err}", file=sys.stderr)
+            print(f"e2e-for: no diff against {opts.base}: no affected tests ({err.stderr.strip()})", file=sys.stderr)
+    failed, flaky, times = history(opts.history) if opts.history else (set(), set(), {})
     recent = sorted((failed & set(names)) - wanted)
     # One that flaked says little of the change: nightly's, unless the change edits it.
     affected = {n: why for n, why in affected.items() if n not in failed and (n not in flaky or "changed in e2e.rs" in why)}

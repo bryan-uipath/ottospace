@@ -269,7 +269,7 @@ Design note: `docs/ai/attention/plan.md`.
   suite is a step that does not stop the next; the last step fails the job if any failed, and the
   summary lists each suite's outcome and the failed tests. A full run takes two runners (`part`: 1 has clippy, the unit
   tests and half of `cargo e2e`, 2 the other half and `cargo e2e-apps`), main's set and a pull request's subset one.
-- On `main`, `ci.yml` calls it on every push, `cargo e2e` by main's set the tests that failed every try in the last 30 days (main's or nightly), and those affected since main's last green commit
+- On `main`, `ci.yml` calls it on every push, `cargo e2e` by main's set, the tests that failed every try in the last 30 days (main's or nightly), and those affected since main's last green commit
   (`scripts/e2e-for --main <base> --history <dir>`: about 80 tests, at most 20 min in all; what is left out, and an affected test that flaked lately, runs nightly; what
   belongs in it: `scripts/e2e-for.areas`) (a newer push cancels the older run, so a burst of
   merges tests the newest tip). While it or `check` fails, `main-red` keeps one issue of its own (never one a person opened), "main is red":
