@@ -1010,6 +1010,15 @@ impl Gen<'_> {
         self.one_of(&Vec::from_iter(on), |g| g.name(DICTATE_IDS))
     }
 
+    /// What an app lists in `uses`: a few hosts.
+    fn applet_uses(&mut self) -> Vec<crate::applets::grants::Line> {
+        use crate::applets::grants::{Access, Line};
+        let hosts = ["a.example.com", "b.example.com"].into_iter().filter(|_| self.rng.coin());
+        let hosts: Vec<_> = hosts.collect();
+        let access = [Access::Read, Access::Write][self.rng.below(2)];
+        hosts.into_iter().map(|host| Line { host: host.into(), access }).collect()
+    }
+
     /// A plain name from `pool`, else hostile text.
     fn name(&mut self, pool: &[&str]) -> String {
         if self.rng.one_in(4) { self.text() } else { self.rng.pick(pool).to_string() }
@@ -1979,6 +1988,40 @@ const MAKERS: &[Make] = &[
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
+    |g| {
+        // Mostly of an open app's own page: a made-up pane's is refused.
+        let of = |p: &Pane| match &p.kind {
+            Kind::Page { page: crate::model::web::Page::App { id } } => Some((p.id, id.clone())),
+            _ => None,
+        };
+        let open: Vec<_> = g.m.panes.iter().filter_map(of).collect();
+        let (pane, app) =
+            if open.is_empty() { (g.pane(), "wheel".into()) } else { open[g.rng.below(open.len())].clone() };
+        Action::AppletUse(crate::applets::grants::Use {
+            n: g.rng.below(1000) as u64,
+            pane,
+            app,
+            host: g.name(&["a.example.com", "b.example.com", "c.example.com"]),
+            writes: g.rng.coin(),
+            uses: g.applet_uses(),
+            stamp: g.name(&["one", "two"]),
+            draft: g.rng.coin(),
+            keeps: g.rng.coin(),
+            repo: g.rng.coin().then(|| "a".to_string()),
+        })
+    },
+    |g| {
+        let up: Vec<_> = g.m.applets.cards.iter().filter_map(|card| Some((card.pane, *card.calls.first()?))).collect();
+        let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
+        Action::AppletAnswer { pane, n, allowed: g.rng.coin().then(|| g.rng.coin()) }
+    },
+    |g| Action::AppletClicked { pane: g.pane() },
+    |g| Action::AppletGone { pane: g.pane() },
+    |g| {
+        let (was, now) = (g.name(&["one", "two"]), g.name(&["one", "two"]));
+        Action::AppletKept { id: g.name(&["wheel", "notes", "draw"]), was, now }
+    },
+    |_| Action::SetAppletGrants { kept: Default::default() },
     |_| Action::AppletNew,
     |g| Action::AppletBring { path: g.text() },
     |g| {
@@ -4409,7 +4452,11 @@ const MAKERS: &[Make] = &[
             id: g.name(&["wheel", "notes", "draw", "Not One"]),
             name: g.text(),
             why: g.rng.coin().then(|| g.text()),
-            about: crate::applets::About { repo: g.rng.coin().then(|| g.text()), ..Default::default() },
+            about: crate::applets::About {
+                repo: g.rng.coin().then(|| g.text()),
+                uses: g.applet_uses(),
+                ..Default::default()
+            },
         };
         Action::SetApplets { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| app(g)).collect() }
     },
@@ -11505,6 +11552,32 @@ impl Run {
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
+                // An app calls out by the user's word alone: their Allow now, or one kept for the very line it lists.
+                Effect::AppletMay { n, may: Ok(()) } => {
+                    let allowed = match &action {
+                        Action::AppletAnswer { allowed, .. } => user && *allowed == Some(true),
+                        Action::AppletUse(asks) => {
+                            let line = asks.uses.iter().find(|line| line.host == asks.host);
+                            let read = line.is_some_and(|line| line.access == crate::applets::grants::Access::Read);
+                            let kept = m.applets.answered(&asks.app);
+                            let yes = kept.iter().any(|answer| answer.allowed && Some(&answer.line) == line);
+                            origin == Origin::System && *n == asks.n && yes && !(asks.writes && (read || asks.draft))
+                        }
+                        _ => false,
+                    };
+                    ensure!(allowed, "{origin:?}'s {action:?} let an app call out");
+                }
+                Effect::AppletMay { may: Err(_), .. } => {}
+                // What is written is what holds: no yes to a line in it but the user's.
+                Effect::SaveAppletGrants { kept } => {
+                    ensure!(*kept == m.applets.kept, "{origin:?}'s {action:?} wrote other answers than it has")
+                }
+                Effect::AppletStop { .. } => {
+                    ensure!(
+                        user && matches!(action, Action::RowMenuChoose { .. }),
+                        "{origin:?}'s {action:?} stopped it"
+                    )
+                }
                 // An app is made by the user's words or file alone.
                 Effect::AppletMake { .. } => ensure!(user, "{origin:?}'s {action:?} makes an app"),
                 // A design's jobs are for an app's pane, there unless Design ends.
@@ -12375,6 +12448,7 @@ fn code(sent: &Envelope) -> String {
         ("about", "crate::applets"),
         ("make", "crate::applets"),
         ("start", "crate::applets::Start"),
+        ("access", "crate::applets::grants::Access"),
         ("end", "RendererEnd"),
         ("design", "crate::model::design::DesignAct"),
         ("news", "crate::model::design::DesignNews"),
@@ -12694,6 +12768,10 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Stop" && text.get(end + 1) == Some(&'{') => out += "crate::model::tour::Stop",
             _ if token == "Wrap" && text.get(end + 1) == Some(&'{') => out += "crate::wraps::Wrap",
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
+            // What an app asks to do, in `AppletUse` and `SetApplets`.
+            _ if matches!(token.as_str(), "Use" | "Line") && out.contains("Action::") && out.contains("Applet") => {
+                out += &format!("crate::applets::grants::{token}")
+            }
             // What a call's pane showed, inside `go`.
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
                 out += &format!("crate::model::call_rows::Opened::{token}")
@@ -12731,6 +12809,10 @@ fn code(sent: &Envelope) -> String {
             _ => out += &token,
         }
         at = end;
+    }
+    if let Action::SetAppletGrants { .. } = &sent.action {
+        // A map, whose `Debug` is no code: `MAKERS` sends none in it.
+        out = "Action::SetAppletGrants { kept: Default::default() }".into();
     }
     if let Action::ThemeRead { of, theme: Ok(_) } = &sent.action {
         // Its values are its own to make: `MAKERS` sends ours.
