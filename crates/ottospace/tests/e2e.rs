@@ -44552,6 +44552,44 @@ fn a_workers_conversation_shows_its_usage_limits_by_its_machines_name() {
     assert_eq!(rig.stdin().matches("get_usage").count(), 1, "once, not each tick");
 }
 
+/// Machine in the Tasks header, once one is paired: this Mac's tasks, then atlas's, each folded by a click and
+/// each with its Done line. The user's pick is written to the settings.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_tasks_section_groups_by_machine_once_one_is_paired() {
+    let home = user_folder("tasks-by-machine", r#"{"features": {"workers": true}}"#);
+    for dir in ["workers", "tasks"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    // The id the app derives from this made-up pin.
+    let atlas = 282578800148737u64;
+    let pin = json!({"peer": vec![1; 32], "pairing": vec![2; 32], "state": "active", "written": 0});
+    let paired = json!([{"name": "atlas", "os": "windows", "arch": "x86_64", "pin": pin}]);
+    std::fs::write(home.join("workers/paired.json"), paired.to_string()).unwrap();
+    for (id, state, machine) in [(1, "captured", Some(atlas)), (2, "captured", None), (3, "done", Some(atlas))] {
+        let created = 1_797_138_829_000u64;
+        let task = json!({"id": id, "title": "made up", "state": state, "created": created, "machine": machine});
+        std::fs::write(home.join(format!("tasks/{id}.json")), task.to_string()).unwrap();
+    }
+    let otto = Otto::launch_with("tasks-by-machine", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    assert!(otto.drawn()["tasks_progress"]["machines"].is_null(), "only while on");
+    // At the default width the three words leave + and the pin in the sidebar.
+    let (pin, bar) = (otto.control("bar:pin"), rect(&otto.drawn()["overlays"]["sidebar"]));
+    assert!(pin[0] + pin[2] <= bar[0] + bar[2], "{pin:?} in {bar:?}");
+    let progress = otto.user_click(at(otto.control("tasks-view:machine"), 0.5, 0.5))["tasks_progress"].clone();
+    let groups = progress["machines"].as_array().unwrap();
+    let said = |g: &Value| json!([g["machine"], g["rows"][0]["id"], g["done"]]);
+    assert_eq!(groups.iter().map(said).collect::<Vec<_>>(), [json!([null, 2, 0]), json!(["atlas", 1, 1])]);
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(written["tasks_view"], "machine");
+    let reply = otto.click(at(otto.control("task-machine-done:atlas"), 0.5, 0.5), 1);
+    assert_eq!(reply["tasks_progress"]["machines"][1]["done_rows"][0]["id"], 3);
+    otto.click(at(otto.control("task-machine:"), 0.5, 0.5), 1);
+    assert_eq!(otto.control_opt("task:2"), None, "this Mac's folded");
+    otto.control("task:1");
+}
+
 /// The box's machine: `%at` completes to the paired worker, which takes the only folder it shares; its picker
 /// lists it after this Mac; a line it cannot take stays in the box and says why, and never runs here.
 #[test]
