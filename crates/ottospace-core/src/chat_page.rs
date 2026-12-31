@@ -8,7 +8,6 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::activity::{FileAct, Station};
-use crate::agent_mode;
 use crate::gist::{self, Gist, Kind};
 use crate::model::chat::CardId;
 use crate::talk::Subject;
@@ -513,16 +512,20 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
     // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
     let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
     let uses = transcript::uses(&all);
-    let opens = |pane| look.audited && pane == agent_mode::NO_PANE;
     let mut rows = Vec::new();
     // What the runner did for a message: after its last row, before the next message.
     let mut did = t.did().iter().filter(|_| look.activity && look.drilled.is_none()).peekable();
-    let done = |turn: &[&Item]| acted(turn).filter(|_| look.audited && look.drilled.is_none());
+    let done = |turn: std::ops::Range<usize>| acted(&uses, turn).filter(|_| look.audited);
+    let mut ends = t.ends.iter().peekable();
     let (mut n, mut turn) = (0, 0);
     while n < all.len() {
-        if matches!(all[n].entry, Entry::User { .. }) {
-            rows.extend(done(&all[turn..n]));
+        // A turn's line after its last row: a message sent into it does not end it.
+        if ends.next_if(|end| **end <= all[n].id).is_some() {
+            while ends.next_if(|end| **end <= all[n].id).is_some() {}
+            rows.extend(done(turn..n));
             turn = n;
+        }
+        if matches!(all[n].entry, Entry::User { .. }) {
             while let Some(did) = did.next_if(|did| did.id < all[n].id) {
                 rows.push(activity_row(did, look));
             }
@@ -533,7 +536,7 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
                 app: run.app.clone(),
                 pane: run.pane,
                 steps: (run.steps.iter())
-                    .map(|step| (step.said(), step.acts, opens(run.pane).then_some(step.id)))
+                    .map(|step| (step.said(), step.acts, step.opens.filter(|_| look.audited)))
                     .collect(),
                 refused: run.refused.clone(),
                 looks: run.looks.clone(),
@@ -569,7 +572,7 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
         n += 1;
     }
     // The last turn's once it is over.
-    rows.extend(t.turn.is_none().then(|| done(&all[turn..])).flatten());
+    rows.extend(t.turn.is_none().then(|| done(turn..all.len())).flatten());
     rows.extend(did.map(|did| activity_row(did, look)));
     rows
 }
@@ -577,27 +580,19 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
 /// The first `Row::Acted`'s id: its first use's on top. No entry reaches it, and JS keeps it whole.
 const ACTED: u64 = 1 << 51;
 
-/// `turn`'s acts and refusals in the desktop's windows, on one line; none, if it only read.
-fn acted(turn: &[&Item]) -> Option<Row> {
-    let used = turn.iter().filter_map(|item| match &item.entry {
-        Entry::Notice(Notice::AppUsed { what, app, pane: agent_mode::NO_PANE, refused, .. })
-            if what.acts() || refused.is_some() =>
-        {
-            Some((item.id, app.as_str(), refused.is_some()))
-        }
-        _ => None,
-    });
-    let used: Vec<_> = used.collect();
-    let (opens, app, _) = *used.first()?;
-    let apps: std::collections::BTreeSet<&str> = used.iter().map(|(_, app, _)| *app).collect();
-    let app = match apps.len() {
-        1 if app == agent_mode::NO_NAME => "App".to_string(),
-        1 => app.to_string(),
-        n => format!("{n} apps"),
+/// The acts and refusals of `turn`, its rows' places, that its task's audit has, on one line; none, if it only read.
+fn acted(uses: &[transcript::Uses], turn: std::ops::Range<usize>) -> Option<Row> {
+    let first = |run: &transcript::Uses| {
+        run.steps.iter().find(|step| step.acts || run.refused.is_some()).and_then(|step| step.opens)
     };
-    let refused = used.iter().filter(|(.., refused)| *refused).count();
-    let acts = match used.len() - refused {
-        0 => None,
+    let runs: Vec<_> = uses.iter().filter(|run| turn.contains(&run.items.start) && first(run).is_some()).collect();
+    let opens = first(runs.first()?)?;
+    let apps: std::collections::BTreeSet<&str> = runs.iter().map(|run| run.app.as_str()).collect();
+    let app = if apps.len() == 1 { runs[0].app.clone() } else { format!("{} apps", apps.len()) };
+    let refused = runs.iter().filter(|run| run.refused.is_some()).count();
+    let served = runs.iter().filter(|run| run.refused.is_none()).flat_map(|run| &run.steps);
+    let acts = match served.filter(|step| step.acts).map(|step| step.times).sum() {
+        0usize => None,
         1 => Some("1 act".to_string()),
         n => Some(format!("{n} acts")),
     };
@@ -3863,14 +3858,18 @@ mod tests {
         t.fold(Event::TurnFinished { outcome: crate::transcript::Outcome::Completed }, 2);
         t.send("again", 3);
         use_of(&mut t, AppUse::Read, "Studio", NO_PANE, None);
+        t.fold(Event::TurnFinished { outcome: crate::transcript::Outcome::Completed }, 4);
         t.send("and again", 4);
+        // Into its turn: one line still.
+        use_of(&mut t, AppUse::Press, "Studio", NO_PANE, None);
+        t.send("and this", 5);
         use_of(&mut t, AppUse::Press, "Notes", NO_PANE, None);
         use_of(&mut t, AppUse::Press, "Studio", NO_PANE, Some("covered"));
         t.fold(Event::TurnFinished { outcome: crate::transcript::Outcome::Completed }, 5);
         let v = view(&t, &seen);
         assert_eq!(
             kinds(&v),
-            ["you", "uses", "uses", "acted", "you", "uses", "you", "uses", "uses", "acted"],
+            ["you", "uses", "uses", "acted", "you", "uses", "you", "uses", "you", "uses", "uses", "acted"],
             "none for a turn that only read"
         );
         let said: Vec<_> = (v.rows.iter())
@@ -3880,7 +3879,7 @@ mod tests {
             })
             .collect();
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
-        assert_eq!(said, [(ids[2], "Studio · 2 acts"), (ids[8], "2 apps · 1 act, 1 refused")]);
+        assert_eq!(said, [(ids[2], "Studio · 2 acts"), (ids[8], "2 apps · 2 acts, 1 refused")]);
         let Row::Uses { steps, .. } = &v.rows[1] else { panic!() };
         let opens: Vec<_> = steps.iter().map(|(.., opens)| *opens).collect();
         assert_eq!(opens, [Some(ids[1]), Some(ids[2])]);
@@ -3889,6 +3888,14 @@ mod tests {
         assert!(click(ids[3], &v).is_err() && click(ids[4], &v).is_err(), "the second of a run, a pane's");
         let gone = view(&t, &look(&shut, &shut));
         assert!(!kinds(&gone).contains(&"acted") && click(ids[1], &gone).is_err(), "no audit");
+        // Deleted, then used again: only what came after opens.
+        t.uses_forgotten();
+        use_of(&mut t, AppUse::Press, "Studio", NO_PANE, None);
+        let v = view(&t, &seen);
+        let last = t.items().last().map(|item| item.id);
+        assert!(click(ids[1], &v).is_err() && last.is_some_and(|id| click(id, &v) == Ok(Ask::Step(id))));
+        let lines: Vec<_> = v.rows.iter().filter(|row| matches!(row, Row::Acted { .. })).collect();
+        assert!(matches!(lines[..], [Row::Acted { said, .. }] if said == "Studio · 1 act"), "{lines:?}");
     }
 
     /// A look's picture is clicked by its own entry; the page's JSON never names it.

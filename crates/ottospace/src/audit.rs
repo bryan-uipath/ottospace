@@ -1,7 +1,7 @@
 //! The audit on disk (`ottospace_core::audit`): `<home>/audit/<task>-<its start>/`, private: `steps.jsonl`, a step a
 //! line, and each picture once, named by its hash. Kept 7 days, or until the user clears the task.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -20,8 +20,9 @@ use sha2::Digest;
 use crate::{Workspace, now_ms};
 
 const STEPS: &str = "steps.jsonl";
-/// One writer at a time: a sweep writes a task's steps again.
-static WRITING: Mutex<()> = Mutex::new(());
+/// One writer at a time: a sweep writes a task's steps again. In it, when each deleted audit was: a step from
+/// before, its picture just made, does not bring it back.
+static WRITING: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
 
 /// A picture made, or why there is none.
 pub(crate) type Shot = Result<Vec<u8>, String>;
@@ -29,7 +30,10 @@ pub(crate) type Shot = Result<Vec<u8>, String>;
 /// Adds `step` to the audit in `dir` (a task's), its pictures (`before` an act; `picture` after it, or a read's)
 /// kept unless one that shows the same is there. The step as written, also if a picture could not be kept.
 fn add(dir: &Path, mut step: Step, before: Option<Shot>, picture: Option<Shot>) -> std::io::Result<Step> {
-    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let deleted = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if deleted.get(dir).is_some_and(|when| step.at <= *when) {
+        return Err(std::io::Error::other("the user deleted its record"));
+    }
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let keep = |made: Shot| {
         let png = made?;
@@ -51,6 +55,13 @@ fn add(dir: &Path, mut step: Step, before: Option<Shot>, picture: Option<Shot>) 
     // A line of its own, also after one a full disk cut short.
     file.write_all(format!("\n{}\n", serde_json::to_string(&step)?).as_bytes())?;
     Ok(step)
+}
+
+/// Deletes the audit in `dir` at `when`, for good: no step from before it is added again.
+fn remove(dir: &Path, when: u64) -> std::io::Result<()> {
+    let mut deleted = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    deleted.insert(dir.to_path_buf(), when);
+    std::fs::remove_dir_all(dir)
 }
 
 /// How long an act's window, in a pane or none, has to show what came of it before its picture after.
@@ -111,9 +122,10 @@ pub(crate) struct Pages {
     /// The reads of their steps asked for, and the last one each was given.
     asked: u64,
     told: HashMap<PaneId, u64>,
-    /// Those that loaded, and the use each is to show: a conversation's row, clicked (`steps_show`).
-    ready: HashSet<PaneId>,
-    goes: HashMap<PaneId, (u64, AppUse)>,
+    /// The step each is to show, by its time, until its page says it did (`steps_show`).
+    goes: HashMap<PaneId, u64>,
+    /// How many audits were deleted: a sweep from before one does not say it is there.
+    deleted: u64,
     /// Where each drew its controls: sneak labels and tests' clicks find them.
     pub(crate) rects: HashMap<PaneId, Vec<(String, [f32; 4])>>,
 }
@@ -125,6 +137,8 @@ enum Said {
     Ready,
     /// Where it drew its controls, in points from its top-left.
     Controls(Vec<(String, [f32; 4])>),
+    /// It showed the step it was told to (`window.__go`).
+    Went,
     /// *Delete record…*, clicked.
     Delete,
 }
@@ -245,10 +259,8 @@ impl Workspace {
                 if *told < asked {
                     *told = asked;
                     this.web.steps_run(pane, &script);
-                    if this.steps.ready.contains(&pane)
-                        && let Some((at, what)) = this.steps.goes.remove(&pane)
-                    {
-                        this.web.steps_run(pane, &format!("window.__go({at},{})", serde_json::json!(what)));
+                    if let Some(at) = this.steps.goes.get(&pane) {
+                        this.web.steps_run(pane, &format!("window.__go({at})"));
                     }
                 }
             })
@@ -259,9 +271,9 @@ impl Workspace {
     /// Use `id` of `subject`'s conversation, as its row says it: its task's steps beside, at that one.
     pub(crate) fn steps_show(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
         let Some(task) = subject.task() else { return };
-        let item = self.page_transcript(subject).and_then(|(t, _)| t.items().find(|item| item.id == id));
-        let Some(Entry::Notice(Notice::AppUsed { what, at, .. })) = item.map(|item| &item.entry) else { return };
-        let to = (*at, *what);
+        let item = self.model.kept_transcript(subject).and_then(|t| t.items().find(|item| item.id == id));
+        let Some(Entry::Notice(Notice::AppUsed { at, .. })) = item.map(|item| &item.entry) else { return };
+        let to = *at;
         self.dispatch(Action::PageOpen { page: Page::Steps { task } }, self.input, window, cx);
         if let Some(pane) = self.model.page_pane(&Page::Steps { task }) {
             self.steps.goes.insert(pane, to);
@@ -282,11 +294,9 @@ impl Workspace {
     /// Deletes `task`'s audit, the folder `name`: the user's yes.
     pub(crate) fn audit_delete(&mut self, task: TaskId, name: &str, cx: &mut Context<Self>) {
         let Some(root) = crate::config::audit_dir() else { return };
-        let dir = root.join(name);
-        let gone = cx.background_executor().spawn(async move {
-            let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            std::fs::remove_dir_all(&dir)
-        });
+        let (dir, when) = (root.join(name), self.looks.used_at());
+        self.steps.deleted += 1;
+        let gone = cx.background_executor().spawn(async move { remove(&dir, when) });
         cx.spawn(async move |this, cx| {
             let gone = gone.await;
             this.update(cx, |this, cx| {
@@ -310,7 +320,6 @@ impl Workspace {
             match serde_json::from_str(&line) {
                 // What came while it loaded went nowhere; the theme may have changed too.
                 Ok(Said::Ready) => {
-                    self.steps.ready.insert(pane);
                     self.web.steps_run(pane, &crate::web::theme_script());
                     self.steps_tell(task, cx);
                 }
@@ -319,6 +328,7 @@ impl Workspace {
                     self.steps.rects.insert(pane, named.collect());
                     cx.notify();
                 }
+                Ok(Said::Went) => drop(self.steps.goes.remove(&pane)),
                 Ok(Said::Delete) => drop(self.dispatch(Action::AuditDelete { task }, Origin::User, window, cx)),
                 Err(_) => {}
             }
@@ -326,7 +336,6 @@ impl Workspace {
         let model = &self.model;
         self.steps.rects.retain(|pane, _| model.pane(*pane).is_some());
         self.steps.told.retain(|pane, _| model.pane(*pane).is_some());
-        self.steps.ready.retain(|pane| model.pane(*pane).is_some());
         self.steps.goes.retain(|pane, _| model.pane(*pane).is_some());
     }
 
@@ -369,11 +378,14 @@ impl Workspace {
         let over = self.model.audits_over();
         let goes = over.intersection(&self.audits_over).cloned().collect();
         self.audits_over = over;
+        let deleted = self.steps.deleted;
         let swept = cx.background_executor().spawn(async move { sweep(&root, &goes, now_ms()) });
         cx.spawn_in(window, async move |this, cx| {
             let there = swept.await;
             this.update_in(cx, |this, window, cx| {
-                this.dispatch(Action::AuditsRead { there }, Origin::System, window, cx);
+                if this.steps.deleted == deleted {
+                    this.dispatch(Action::AuditsRead { there }, Origin::System, window, cx);
+                }
                 // What went goes from the pages open too.
                 let open = this.model.panes.iter().filter_map(|pane| match &pane.kind {
                     Kind::Page { page: Page::Steps { task } } => Some(*task),
@@ -392,6 +404,19 @@ impl Workspace {
 mod tests {
     use super::*;
     use ottospace_core::audit::KEEP_MS;
+
+    /// A picture made as its audit was deleted does not bring the step back; a step after it is kept.
+    #[test]
+    fn a_deleted_record_stays_deleted() {
+        let root = crate::scratch::Scratch::path(&format!("ottospace-audit-deleted-{}", std::process::id()));
+        let dir = root.join("1-0");
+        let step = |at| Step { at, typed: Some("Lisbon".into()), ..Step::default() };
+        add(&dir, step(5), None, None).unwrap();
+        remove(&dir, 6).unwrap();
+        assert!(add(&dir, step(5), None, Some(Ok(b"late".to_vec()))).is_err() && !dir.exists());
+        add(&dir, step(7), None, None).unwrap();
+        assert!(dir.join(STEPS).exists());
+    }
 
     #[test]
     fn a_picture_is_kept_once_and_goes_with_its_last_step_or_its_task() {

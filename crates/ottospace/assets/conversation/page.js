@@ -343,7 +343,7 @@
     const d = ctl(el("div", "acted"), "chat-acted:" + key + ":" + r.opens);
     d.appendChild(icon("robot", "ic"));
     d.appendChild(el("span", "", r.said));
-    d.appendChild(el("span", "chev", "›"));
+    d.appendChild(el("span", "", "→"));
     goes(d, r.opens);
     return d;
   }

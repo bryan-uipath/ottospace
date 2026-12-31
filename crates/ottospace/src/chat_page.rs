@@ -925,7 +925,7 @@ impl Workspace {
 
     /// What the page draws of `subject`: its transcript (a kept Terminal-view one's read from its
     /// file, `kept_transcript`), and its chat if that transcript is the chat's.
-    pub(crate) fn page_transcript(&self, subject: &Subject) -> Option<(&Transcript, Option<&chat::Chat>)> {
+    fn page_transcript(&self, subject: &Subject) -> Option<(&Transcript, Option<&chat::Chat>)> {
         let t = self.model.kept_transcript(subject)?;
         Some((t, self.model.chat(subject).filter(|chat| std::ptr::eq(&chat.transcript, t))))
     }

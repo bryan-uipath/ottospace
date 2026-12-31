@@ -201,7 +201,7 @@ impl Workspace {
             (title, "Gone for good: no run is given those not handled yet.", Some(body))
         } else if let Some(id) = confirm.audit {
             // "Delete this task's record?": whose.
-            let says = "Its steps and pictures go from this Mac for good. The conversation stays.";
+            let says = "Its steps and their pictures go for good, those in the conversation too. Its words stay.";
             (
                 confirm.title(),
                 says,

@@ -1004,7 +1004,8 @@ Under the Curtain, or with Taloplex filling the display, nothing is pressed or f
   filling the display, says so. A click on a picture shows it big. Only you can open it. Needs the web build.
 - **From the conversation**: a click on what it did in an app's own window (`Pressed`, `Read`) opens that step. A turn
   that pressed, filled in or was refused something ends in a line, `Studio · 4 acts, 1 refused`: a click opens its first.
-- **Delete record…**, in that pane: asks, then deletes the task's steps and pictures. The conversation stays.
+- **Delete record…**, in that pane: asks, then deletes the task's steps and their pictures, those in
+  the conversation too. Its words stay.
 - **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture, and an act's outcome, may come in a second line of the
   same `at`), and the pictures, readable by your
   account alone. A window that did not change has one picture for all its steps.

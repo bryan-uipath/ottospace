@@ -4125,12 +4125,14 @@ const MAKERS: &[Make] = &[
             crate::model::desktop::UseStep::Served,
             crate::model::desktop::UseStep::Refused("covered".into()),
             crate::model::desktop::UseStep::Acted {
+                asked: 1,
                 target: Some(Rect { x: 4., y: 8., w: 30., h: 12. }),
                 typed: Some("Lisbon".into()),
                 status: Some("Filling the form".into()),
                 failed: None,
             },
             crate::model::desktop::UseStep::Acted {
+                asked: 1,
                 target: Some(Rect { x: f32::NAN, y: 0., w: 1., h: 1. }),
                 typed: None,
                 status: None,
@@ -19593,6 +19595,21 @@ fn a_named_pane_moved_to_the_second_display_shows_its_tab() {
         }
         .sent_by(Origin::User),
         Action::SideRail(crate::model::side_rail::Act::Move { pane: Some(2) }).sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Deleting a task's record asks its own question, never the quit's, whose rows it has none of (seed 3).
+#[test]
+fn deleting_a_record_is_not_the_quit_question() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AuditsRead { there: ["0-0".to_string()].into() }.sent_by(Origin::System),
+        Action::AuditDelete { task: 0 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

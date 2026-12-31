@@ -5821,7 +5821,6 @@ impl Action {
             | Action::AppOpen { .. }
             | Action::WindowUsed { .. }
             | Action::AuditsRead { .. }
-            | Action::AuditDelete { .. }
             | Action::LayoutUndo
             | Action::AskBarOpen
             | Action::AskBarClose
@@ -13767,6 +13766,9 @@ impl Model {
                 self.confirm = None;
                 let name = self.audit_name(task);
                 if self.audits.remove(&name) {
+                    if let Some(chat) = self.chat_mut(&crate::talk::Subject::Task(task)) {
+                        chat.transcript.uses_forgotten();
+                    }
                     effects.push(Effect::AuditDelete { task, name });
                 }
             }

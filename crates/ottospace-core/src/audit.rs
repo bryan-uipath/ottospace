@@ -289,7 +289,10 @@ mod tests {
         assert_eq!(m.refusal(&delete(), Origin::Socket), Some(USERS_ALONE));
         m.update(delete().sent_by(Origin::User));
         let asked = m.confirm.clone().expect("asked");
-        assert_eq!((asked.title().as_str(), asked.destroys()), ("Delete this task's record?", true));
+        assert_eq!(
+            (asked.title().as_str(), asked.destroys(), asked.quits()),
+            ("Delete this task's record?", true, false)
+        );
         assert!(m.refusal(&Action::QuitConfirm, Origin::Socket).is_some());
         m.update(Action::QuitCancel.sent_by(Origin::User));
         assert!(m.audited(id), "kept");

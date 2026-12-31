@@ -5852,6 +5852,7 @@ impl Workspace {
                         (ottospace_core::tasks::Caller::Task(task), Some(id)) => {
                             let target = Some(ottospace_core::Rect { x, y, w, h });
                             let step = ottospace_core::model::desktop::UseStep::Acted {
+                                asked: self.looks.used_at(),
                                 target,
                                 typed: text,
                                 status,

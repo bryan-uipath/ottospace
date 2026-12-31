@@ -448,6 +448,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> u64 {
         let at = self.looks.used_at();
+        let told = if let UseStep::Acted { asked, .. } = &step { *asked } else { at };
         // A refusal is in the user's audit from here; what is served, from where its picture is.
         if let UseStep::Refused(why) = &step {
             let name = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| w.name.clone());
@@ -457,7 +458,7 @@ impl Workspace {
         let used = Action::WindowUsed { task, window: id, what, step, at };
         self.dispatch(used, Origin::System, window, cx);
         self.ghost_windows(cx);
-        at
+        told
     }
 
     /// `window_press` (`value` none) and `window_set`: a control of the task's last `window_read` of desktop
@@ -512,6 +513,7 @@ impl Workspace {
         let (skip, _) = self.desktop_skip_titled();
         let main = self.past(window);
         let mut audit = self.audit_act(task, (id, what), &target, value.clone(), window);
+        let asked = audit.as_ref().map_or_else(|| self.looks.used_at(), |(_, step)| step.at);
         let acted = cx.background_executor().spawn(async move {
             // The screen now, not as last polled.
             let user_in = move |frame: Frame| {
@@ -554,7 +556,7 @@ impl Workspace {
             let used = this.update_in(cx, |this, window, cx| {
                 let [x, y, w, h] = [at.x, at.y, at.w, at.h].map(|v| v as f32);
                 let target = Some(ottospace_core::Rect { x, y, w, h });
-                let step = UseStep::Acted { target, typed, status, failed: failed.clone() };
+                let step = UseStep::Acted { asked, target, typed, status, failed: failed.clone() };
                 this.window_used(task, (id, what), step, window, cx)
             });
             let used = used.ok().filter(|_| failed.is_none());

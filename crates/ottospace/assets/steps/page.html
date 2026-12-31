@@ -27,7 +27,7 @@ footer{flex:none;border-top:1px solid var(--taloplex-border);height:44px;display
 .bar button{flex:1;height:6px;padding:0;border:0;border-radius:3px;background:var(--taloplex-border-strong)}.bar .act{height:12px}.bar .no{background:var(--taloplex-error)}.bar [aria-current=true]{background:var(--taloplex-accent)}
 @media(max-width:620px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:150px minmax(0,1fr)}nav{border-right:0;border-bottom:1px solid var(--taloplex-border)}}
 </style>
-<header class="taloplex-toolbar"><span id="count"></span><div class="taloplex-tabs"><button id="all">All</button><button id="acts">Acts</button></div><button id="delete" class="taloplex-danger" title="Delete its steps and pictures from this Mac">Delete record…</button></header>
+<header class="taloplex-toolbar"><span id="count"></span><div class="taloplex-tabs"><button id="all">All</button><button id="acts">Acts</button></div><button id="delete" class="taloplex-danger" title="Delete its steps and their pictures, those in the conversation too">Delete record…</button></header>
 <main><nav id="list" aria-label="Steps"></nav><section id="view" aria-live="polite"></section></main>
 <footer><button id="prev" title="Previous step · ←">←</button><div class="bar" id="bar"></div><span id="n"></span><button id="next" title="Next step · →">→</button></footer>
 <script>
@@ -129,7 +129,7 @@ function report() {
     say({ controls: out });
   });
 }
-function go(to) { at = to; big = false; draw(); $("view").scrollTop = 0; $("list").querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" }); }
+function go(to) { at = to; big = false; drawn = ""; draw(); $("view").scrollTop = 0; $("list").querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" }); }
 function step(by) { const list = shown(), next = list[list.findIndex(s => s.at === at) + by]; if (next) go(next.at); }
 
 $("prev").onclick = () => step(-1); $("next").onclick = () => step(1);
@@ -146,8 +146,12 @@ addEventListener("resize", report);
 addEventListener("load", () => say("ready"));
 // The app's: the steps as they are now (the one on show stays), and another theme's colours.
 window.__steps = list => { steps = list; at ??= list[0]?.at ?? null; const top = $("list").scrollTop; draw(); $("list").scrollTop = top; };
-// A row's use, clicked in the conversation: its step was written by then, an act's a moment before it.
-window.__go = (to, what) => { const s = steps.findLast(s => s.at <= to && s.what === what); if (s) { only &&= s.acts; go(s.at); } };
+// A use clicked in the conversation: its step, or that it was let go.
+window.__go = to => {
+  const s = steps.find(s => s.at === to);
+  if (s) { only &&= s.acts; go(to); } else $("view").replaceChildren(el("div", "taloplex-empty", "That step is no longer kept"));
+  say("went");
+};
 // A sneak label's control, as its click.
 window.__press = id => (id.startsWith("row-") ? $("list").children[id.slice(4)] : $(id))?.click();
 window.__ottoTheme = css => { document.getElementById("otto-theme").textContent = css; };

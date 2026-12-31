@@ -27467,7 +27467,8 @@ fn a_tasks_menu_opens_what_its_agent_did() {
     delete();
     otto.call(json!({"cmd": "key", "keys": "cmd-enter", "as": "user"}));
     otto.wait_for("deleted", |o| (!audit.exists() && o.control_opt(&control("next")).is_none()).then_some(()));
-    assert!(otto.control_opt("task:1").is_some());
+    let tasks = otto.call(json!({"cmd": "state"}))["state"]["tasks"].to_string();
+    assert!(tasks.contains("slides"), "{tasks}");
 }
 
 /// A row of a conversation opens its use's step, beside; its turn's line, the turn's first act or refusal.
