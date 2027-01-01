@@ -16079,18 +16079,19 @@ impl Model {
             (std::mem::take(&mut self.compose_refs), self.compose_folder.take(), self.quick.take());
         // An empty line takes no kept line's place, nor a client's line the user's.
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
-        // A named app, routine or agent is no empty one: it goes under the kept line.
-        let beneath = users && named && line.as_ref().is_some_and(|line| line.text().is_empty());
+        // A named app, routine or agent is no empty one.
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty() && !named))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
             let (applet, name) = (self.compose_applet, std::mem::take(&mut self.compose_name));
             let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
-            let over = self.compose_kept.take_if(|_| beneath);
-            // One that gives its place up leaves what is under it.
-            let stays = |kept: &KeptDraft| (brief.is_some() || kept.own()) && !kept.theirs && kept.brief.is_none();
+            // A task's line takes another's place; over or under any other kind, both stay. One that gives its
+            // place up leaves what is under it.
+            let own = routine || agent.is_some() || applet || quick.is_some();
+            let stays =
+                |kept: &KeptDraft| (brief.is_some() || own || kept.own()) && !kept.theirs && kept.brief.is_none();
             let was = self.compose_kept.take();
             let under = was.and_then(|kept| if stays(&kept) { Some(Box::new(kept)) } else { kept.under });
-            let kept = KeptDraft {
+            self.compose_kept = Some(KeptDraft {
                 line,
                 refs,
                 folder,
@@ -16105,14 +16106,6 @@ impl Model {
                 comments,
                 brief,
                 under,
-            };
-            self.compose_kept = Some(match over {
-                Some(mut over) => {
-                    let under = over.under.take();
-                    over.under = Some(Box::new(KeptDraft { under, ..kept }));
-                    over
-                }
-                None => kept,
             });
         }
         self.compose_reset();
