@@ -44,8 +44,12 @@ type Said =
   | { pins: Pin[] }
   | { error: string; line?: number };
 
+// Not a variable: an older bun sees none in the box.
+const boxed = process.argv[2] === "--boxed";
+
 function end(said: Said): never {
-  writeFileSync(`${import.meta.dir}/said.json`, JSON.stringify(said));
+  // In the box (`boxed.rs`) nothing is written: it goes by the pipe.
+  writeFileSync(boxed ? 3 : `${import.meta.dir}/said.json`, JSON.stringify(said));
   process.exit(0);
 }
 
@@ -61,7 +65,7 @@ function fail(thrown: any): never {
 process.on("unhandledRejection", fail);
 process.on("uncaughtException", fail);
 
-const [title, reads, folder = "", name = "", only = "", button] = process.argv.slice(2);
+const [title, reads, folder = "", name = "", only = "", button] = process.argv.slice(boxed ? 3 : 2);
 try {
   await import("./config.ts");
   if (reads === "item") {

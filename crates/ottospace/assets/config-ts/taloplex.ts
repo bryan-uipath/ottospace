@@ -371,7 +371,7 @@ export function forRepo(folder: string, add: () => void): void {
   if (typeof folder !== "string" || !/^(~\/|\/)/.test(folder)) throw wrong("its folder is not a full path, or one from ~/");
   if (typeof add !== "function") throw wrong("what it adds is not a function");
   if (only !== undefined) throw wrong("it is in another forRepo");
-  const path = folder.replace(/^~(?=\/)/, homedir()).replace(/(?<=.)\/+$/, "");
+  const path = folder.replace(/^~(?=\/)/, () => homedir()).replace(/(?<=.)\/+$/, "");
   try {
     // As Repos lists it: links followed.
     only = realpathSync(path);
