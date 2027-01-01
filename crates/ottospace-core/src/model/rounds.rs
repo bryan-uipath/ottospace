@@ -131,9 +131,13 @@ impl Model {
             // Paused, it is gone on with no more.
             last.end(Phase::Over, STOPPED, now);
             task.rounds.push(last);
-            // The oldest go first: a task's file is read only under 2 MiB (`config.rs`).
-            while task.rounds.len() > 1 && serde_json::to_string(&task.rounds).is_ok_and(|all| all.len() > MOST_KEPT) {
-                task.rounds.remove(0);
+            // The oldest lose their words first: a task's file is read only under 2 MiB (`config.rs`).
+            let mut old = 0;
+            while old + 1 < task.rounds.len()
+                && serde_json::to_string(&task.rounds).is_ok_and(|all| all.len() > MOST_KEPT)
+            {
+                task.rounds[old].forget();
+                old += 1;
             }
         }
         let call = Call { round: Some(round), phase: Phase::Handoff, mode, began: now, ..Call::new(members) };
@@ -1776,7 +1780,7 @@ pub(super) mod tests {
         assert_eq!((call(&m).phase, call(&m).answered), (Phase::Over, true));
     }
 
-    /// Past what a task's file may hold, the oldest rounds go.
+    /// Past what a task's file may hold, the oldest rounds' words go, never who was in them.
     #[test]
     fn many_long_rounds_keep_the_tasks_file_readable() {
         let mut m = running();
@@ -1789,7 +1793,9 @@ pub(super) mod tests {
             system(&mut m, Action::Tick { now });
         }
         let task = m.tasks.get(1).unwrap();
-        assert!(!task.rounds.is_empty() && task.rounds.len() < 9, "{}", task.rounds.len());
+        let kept = |call: &&Call| !call.round.as_ref().unwrap().message.is_empty();
+        assert_eq!((task.rounds.len(), task.rounds.iter().filter(kept).count()), (9, 5));
+        assert!(task.rounds.iter().all(|call| call.members.iter().all(|m| m.task.is_some())));
         assert!(task.file_json().to_string().len() < 1 << 20);
     }
 

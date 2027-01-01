@@ -215,6 +215,14 @@ impl Call {
         }
     }
 
+    /// An old round's words, dropped: who was in it stays, for their worktrees and its board.
+    pub(crate) fn forget(&mut self) {
+        self.posts.iter_mut().for_each(|post| post.text = "No longer kept: too many rounds since.".into());
+        if let Some(round) = &mut self.round {
+            (round.message, round.images) = (String::new(), Vec::new());
+        }
+    }
+
     /// Read back from its task's file: `member` says whether an id is a member of this task.
     /// Under way when ottospace quit, it is paused; nothing in it starts by itself.
     pub(crate) fn restored(&mut self, member: impl Fn(TaskId) -> bool) {
