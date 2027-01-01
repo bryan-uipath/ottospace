@@ -645,10 +645,12 @@ pub enum Entry {
         images: Vec<Pasted>,
     },
     /// Another session's message by the runner's own tool (`Event::Peer`): never the user's words.
+    /// `ours`: Taloplex's own (`told`), said here alone: a session may go by any name.
     Peer {
         name: Text,
         text: Text,
         msg: Option<String>,
+        ours: bool,
     },
     /// `streaming`: deltas still arrive; the whole block replaces them.
     Assistant {
@@ -1308,6 +1310,10 @@ pub enum Work {
 /// The most running shell calls whose lines are kept.
 const MOST_SHELLS: usize = 8;
 
+fn told(words: &str) -> Entry {
+    Entry::Peer { name: Text::new(crate::call::TALOPLEX), text: Text::new(words), msg: None, ours: true }
+}
+
 impl Transcript {
     /// A task not started: its first message as it will be sent (`text`, `images`), then Paused.
     /// `after`: the revision of the one it replaces, so its rows never pass for the old ones.
@@ -1418,7 +1424,15 @@ impl Transcript {
 
     /// The same, with the images pasted for it: drawn under its words.
     pub fn send_with(&mut self, text: &str, images: Vec<Pasted>, at: u64) {
-        let entry = Entry::User { text: Text::new(text), images };
+        self.sends(Entry::User { text: Text::new(text), images }, at);
+    }
+
+    /// Taloplex's own words to its agent, no one's message (`call::told`): a turn as any.
+    pub(crate) fn send_told(&mut self, words: &str, at: u64) {
+        self.sends(told(words), at);
+    }
+
+    fn sends(&mut self, entry: Entry, at: u64) {
         if self.turn.is_some() {
             // Into the running turn: its reply streams on (`Hel`, the message, `Hello` is one) and its call stays.
             self.aside(entry);
@@ -2159,7 +2173,7 @@ impl Transcript {
                 first.map(|n| self.wakes.remove(n));
             }
             // It may come mid-reply: the turn goes on.
-            Event::Peer { name, text, msg } => self.aside(Entry::Peer { name, text, msg }),
+            Event::Peer { name, text, msg } => self.aside(Entry::Peer { name, text, msg, ours: false }),
             Event::Note { text } => self.aside(Entry::Note { note: NoteKind::Notification, text }),
             Event::DeniedBy { tool, by } => self.aside(Entry::Notice(Notice::DeniedBy { tool, by })),
             Event::ModelFallback { from, to } => {
@@ -2305,6 +2319,12 @@ impl Transcript {
             }
             Event::UserText { text, images } => {
                 self.message_there(at);
+                // A round's (`call::told`): as it was drawn when sent.
+                let text = match crate::call::heard(text.text()) {
+                    Some(("", words)) => return self.push(told(words)),
+                    Some((message, _)) => Text::new(message),
+                    None => text,
+                };
                 // A comment's notes went to the agent after the words: never shown as the user's. An
                 // agent's message has none: a heading in it is its own words.
                 let whole = crate::drafts::from_agent(text.text());

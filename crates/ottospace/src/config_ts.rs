@@ -18,7 +18,7 @@ use ottospace_core::agents;
 use ottospace_core::applets::{API, Refused};
 use ottospace_core::commands::ALL;
 use ottospace_core::features::Feature;
-use ottospace_core::model::config_ts::{Ask, Own, Registered, Status, Step, ask, counted};
+use ottospace_core::model::config_ts::{Ask, Own, Registered, Setting, Status, Step, ask, counted};
 use ottospace_core::model::desktop::Listed;
 use ottospace_core::model::own_layers::Pin;
 use ottospace_core::model::own_sections::Row;
@@ -26,7 +26,7 @@ use ottospace_core::model::own_status::{self, Allowed, Item, Looks, OwnStatus};
 use ottospace_core::model::own_tags::{Kept, Mark, Tag, tags_title};
 use ottospace_core::model::tag_context::{Context as TagContext, context_title};
 use ottospace_core::model::what_runs;
-use ottospace_core::projects::READ_EVERY_MS;
+use ottospace_core::projects::{Listed as Named, READ_EVERY_MS};
 use ottospace_core::{Action, Effect, Origin, skills};
 use ottospace_routines::hash;
 use ottospace_routines::skills::Globals;
@@ -47,9 +47,11 @@ const HOST: &str = include_str!("../assets/config-ts/host.ts");
 const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
 /// The commands that come with Taloplex: its own code, so nobody turns it on.
 pub(crate) const BUILT_INS: &str = include_str!("../assets/config-ts/config.builtins.ts");
+/// Its Projects, which it imports.
+const PROJECTS: (&str, &str) = ("projects.builtins.ts", include_str!("../assets/config-ts/projects.builtins.ts"));
 /// The most read of what a run prints.
 const MAX_SAID: u64 = 1 << 20;
-/// The most a run says: 2,000 rows of a section are well under it.
+/// The most a run says: 3,000 rows of a section are well under it.
 const MAX_ANSWER: u64 = 16 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// The most a status item or a list of tags may take: it asks the network.
@@ -108,8 +110,8 @@ enum For {
     BuiltIns,
     /// A command, by title: of the text of this hash, or none, of `BUILT_INS`.
     Call(Option<String>, String),
-    /// The rows of a section, by title, as asked by this number: of a text as `Call`'s.
-    Rows(Option<String>, String, u64),
+    /// The rows of a section, by title, as asked by this number, with what is unfolded in it: of a text as `Call`'s.
+    Rows(Option<String>, String, u64, Vec<String>),
     /// A status item, by id: of the text of this hash.
     Item(String, String),
     /// A list of tags, by title: of the text of this hash.
@@ -261,7 +263,7 @@ fn undo(home: &Path, before: &str) -> Result<(), String> {
 /// built-in commands, to read and copy from. Nothing runs them.
 fn put_types(home: &Path) {
     let dir = home.join("node_modules/taloplex");
-    for (name, text) in [("index.ts", TALOPLEX), ("api.ts", API), ("config.builtins.ts", BUILT_INS)] {
+    for (name, text) in [("index.ts", TALOPLEX), ("api.ts", API), ("config.builtins.ts", BUILT_INS), PROJECTS] {
         if std::fs::read_to_string(dir.join(name)).ok().as_deref() != Some(text) {
             let _ = config::write_private(&dir, name, text.as_bytes());
         }
@@ -293,6 +295,9 @@ impl RunDir {
         let dir = Self(std::env::temp_dir().canonicalize()?.join(name));
         config::write_private(&dir.0, FILE, text.as_bytes())?;
         config::write_private(&dir.0, "host.ts", HOST.as_bytes())?;
+        if text == BUILT_INS {
+            config::write_private(&dir.0, PROJECTS.0, PROJECTS.1.as_bytes())?;
+        }
         config::write_private(&dir.0.join("node_modules/taloplex"), "index.ts", TALOPLEX.as_bytes())?;
         Ok(dir)
     }
@@ -362,7 +367,7 @@ fn taken(commands: &[Own]) -> Vec<(String, String)> {
     commands.iter().filter_map(why).collect()
 }
 
-/// What a command that runs may ask of Taloplex (`store`, `windows`, `runners`, `skills` in `taloplex.ts`), and where from.
+/// What a command that runs may ask of Taloplex (`store`, `windows`, `projects`… in `taloplex.ts`), and where from.
 pub(crate) struct Answers {
     /// The folder of what it keeps.
     pub(crate) data: PathBuf,
@@ -372,6 +377,10 @@ pub(crate) struct Answers {
     pub(crate) skills: (Option<Globals>, Option<PathBuf>),
     /// That folder's repository, by name.
     pub(crate) workspace: Option<String>,
+    /// The `#` names as the run starts. The flag: they were asked for.
+    pub(crate) projects: (Vec<Named>, Arc<AtomicBool>),
+    /// The notes folder, and `todo_note` as the settings have it.
+    pub(crate) notes: (Option<String>, Option<String>),
     /// Opens a file in the viewer; none while a section, a status item, a list of tags or its context is read, which nobody pressed.
     pub(crate) open: Option<Box<dyn Fn(String) + Send>>,
 }
@@ -381,7 +390,16 @@ impl Answers {
     #[cfg(test)]
     pub(crate) fn kept_in(data: PathBuf) -> Self {
         let runners = agents::Models::default().listed();
-        Self { data, windows: Box::new(Vec::new), runners, skills: (None, None), workspace: None, open: None }
+        Self {
+            data,
+            windows: Box::new(Vec::new),
+            runners,
+            skills: (None, None),
+            workspace: None,
+            projects: Default::default(),
+            notes: (None, None),
+            open: None,
+        }
     }
 
     /// Answers each line of `pipe` until its other end closes. No program but bun has that end, as any has of the
@@ -397,6 +415,12 @@ impl Answers {
                 }
                 Ask::Windows => Ok(serde_json::json!((self.windows)()).to_string()),
                 Ask::Runners => Ok(serde_json::json!(self.runners).to_string()),
+                Ask::Projects => {
+                    self.projects.1.store(true, Relaxed);
+                    Ok(serde_json::json!(self.projects.0).to_string())
+                }
+                Ask::Setting(Setting::NotesDir) => Ok(serde_json::json!(self.notes.0).to_string()),
+                Ask::Setting(Setting::TodoNote) => Ok(serde_json::json!(self.notes.1).to_string()),
                 Ask::Workspace => {
                     let named = self.workspace.as_ref().zip(self.skills.1.as_ref());
                     let now = named.map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }));
@@ -431,7 +455,8 @@ impl Answers {
 #[derive(Clone, Copy, PartialEq)]
 enum Of<'a> {
     Command,
-    Rows,
+    /// What is unfolded, as JSON, `ASKED`.
+    Rows(&'a str),
     Item,
     Tags,
     /// As JSON, `ASKED`.
@@ -455,8 +480,15 @@ pub(crate) fn run(
 }
 
 /// Runs `text`, then `rows` of its section `title`.
-fn rows(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicBool) -> Result<Vec<Row>, String> {
-    match said(bun, text, Some((Of::Rows, title, answers)), Some(quits))? {
+fn rows(
+    bun: &Path,
+    text: &str,
+    (title, unfolded): (&str, &[String]),
+    answers: Answers,
+    quits: &AtomicBool,
+) -> Result<Vec<Row>, String> {
+    let json = serde_json::json!(unfolded).to_string();
+    match said(bun, text, Some((Of::Rows(&json), title, answers)), Some(quits))? {
         Said::Rows { rows } => Ok(rows),
         _ => Err("it gave no rows".into()),
     }
@@ -519,16 +551,16 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
+    if let Some(Of::Rows(asked) | Of::Context(asked)) = of {
+        config::write_private(&dir.0, ASKED, asked.as_bytes())
+            .map_err(|err| format!("it could not be asked: {err}"))?;
+    }
     let (reads, timeout) = match of {
         Some(Of::Command) => (vec![], CALL_TIMEOUT),
-        Some(Of::Rows) => (vec!["rows"], TIMEOUT),
+        Some(Of::Rows(_)) => (vec!["rows"], TIMEOUT),
         Some(Of::Item) => (vec!["item"], ITEM_TIMEOUT),
         Some(Of::Tags) => (vec!["tags"], ITEM_TIMEOUT),
-        Some(Of::Context(asked)) => {
-            config::write_private(&dir.0, ASKED, asked.as_bytes())
-                .map_err(|err| format!("it could not be asked: {err}"))?;
-            (vec!["context"], CONTEXT_TIMEOUT)
-        }
+        Some(Of::Context(_)) => (vec!["context"], CONTEXT_TIMEOUT),
         Some(Of::Pins([folder, name, only], None)) => (vec!["pins", folder, name, only], CALL_TIMEOUT),
         // The button's, then the read's.
         Some(Of::Pins([folder, name, only], Some(button))) => {
@@ -770,8 +802,8 @@ impl Workspace {
             Effect::ConfigTsCall { hash, title } => {
                 return self.run_config_ts(home, For::Call(hash.clone(), title.clone()));
             }
-            Effect::ConfigTsRows { hash, title, ask } => {
-                return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask));
+            Effect::ConfigTsRows { hash, title, ask, unfolded } => {
+                return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask, unfolded.clone()));
             }
             Effect::ConfigTsItem { hash, id } => {
                 return self.run_config_ts(home, For::Item(hash.clone(), id.clone()));
@@ -855,6 +887,8 @@ impl Workspace {
             windows: self.windows_lister(),
             runners: self.model.models().listed(),
             skills: (config::skills_globals(), folder.map(PathBuf::from)),
+            projects: (self.model.names_listed(), Arc::default()),
+            notes: (config::notes_dir().map(|(dir, _)| dir.to_string_lossy().into_owned()), config::todo_pattern()),
         };
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
@@ -881,7 +915,7 @@ impl Workspace {
             // What ran, for What Runs….
             let ran = match &what {
                 For::Call(of, id) => Some((what_runs::Of::Command, of.is_none(), id.clone())),
-                For::Rows(of, id, _) => Some((what_runs::Of::Section, of.is_none(), id.clone())),
+                For::Rows(of, id, ..) => Some((what_runs::Of::Section, of.is_none(), id.clone())),
                 For::Item(_, id) => Some((what_runs::Of::Status, false, id.clone())),
                 For::Pins(of, id, ..) => Some((what_runs::Of::Layer, of.is_none(), id.clone())),
                 // Not listed there yet.
@@ -898,10 +932,12 @@ impl Workspace {
             let gone = if saves { "it is not a text file of 1 MB or less" } else { "its text is gone" };
             let kept = kept.ok_or_else(|| gone.to_string());
             let text = kept.clone().ok().filter(|_| saves).unwrap_or_default();
-            if let For::Rows(_, title, ask) = what {
-                let said = kept.and_then(|text| rows(&bun()?, &text, &title, answers, &quits));
+            if let For::Rows(_, title, ask, unfolded) = what {
+                let asked = answers.projects.1.clone();
+                let said = kept.and_then(|text| rows(&bun()?, &text, (&title, &unfolded), answers, &quits));
                 ended(said.as_ref().err());
-                let _ = tx.send((Step::SectionRows { ask, now: crate::now_ms(), said }, String::new()));
+                let (now, named) = (crate::now_ms(), asked.load(Relaxed));
+                let _ = tx.send((Step::SectionRows { ask, now, named, said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             if let For::Item(_, id) = what {
@@ -1259,7 +1295,7 @@ command(\"Codes\", async () => {{
         let read = |text: &str, title: &str| {
             let mut answers = Answers::kept_in(dir.join("data"));
             (answers.workspace, answers.skills.1) = (Some("flow".into()), Some("/code/flow".into()));
-            rows(&bun, text, title, answers, &AtomicBool::new(false))
+            rows(&bun, text, (title, &[]), answers, &AtomicBool::new(false))
         };
         let all = run(&bun, &file("[]"), None, None).unwrap();
         assert_eq!((all.commands.len(), all.sections.len()), (0, 1), "the check runs no rows");
@@ -1274,10 +1310,17 @@ command(\"Codes\", async () => {{
         assert!(why("3").ends_with("rows: they are not a list"));
         assert!(why("[{ title: \"a\", open: \"a.md\" }]").ends_with("row \"a\": its open is not a full path"));
         assert!(
-            why("[{ title: \"a\", rows: [{ title: \"b\", rows: [{ title: \"c\", rows: [{ title: \"d\", rows: [] }] }] }] }]")
-                .contains("more than three deep")
+            why("[Array.from({ length: 9 }).reduce((rows) => ({ title: \"a\", rows: [rows] }), { title: \"b\" })]")
+                .contains("more than eight deep")
         );
-        assert!(why("Array.from({ length: 2001 }, () => ({ title: \"a\" }))").contains("more than 2,000"));
+        assert!(why("Array.from({ length: 3001 }, () => ({ title: \"a\" }))").contains("more than 3,000"));
+        let rich = "[{ title: \"a\", icon: { emoji: \"🛰️\" }, facts: [{ icon: \"pin\" }, { text: \"3d late\", tone: \"error\" }], rows: \"later\", count: 4 }, { title: \"b\", check: true, icon: { file: \"b.md\" } }, { task: 7 }]";
+        let rich = read(&file(rich), "Mine").unwrap();
+        assert_eq!((rich[0].later, rich[0].count, rich[0].rows.as_deref()), (true, Some(4), Some(&[][..])));
+        assert_eq!((rich[0].facts.len(), rich[1].check, rich[2].task), (2, Some(true), Some(7)));
+        assert!(why("[{ title: \"a\", facts: [{}] }]").ends_with("row \"a\": a fact has no text"));
+        assert!(why("[{ title: \"a\", icon: \"book\" }]").contains("its icon is none of link, web, "));
+        assert!(why("[{ title: \"a\", check: true, rows: [] }]").ends_with("a heading has no check"));
         assert!(why("{ await open.file(\"/a.md\"); }").ends_with("open.file: unavailable"), "nobody pressed it");
         let wrong = run(&bun, &file("[]").replace("book", "nope"), None, None).unwrap_err();
         assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
@@ -1384,7 +1427,7 @@ command(\"Codes\", async () => {{
             let mut answers = Answers::kept_in(dir.join("data"));
             answers.workspace = here.as_ref().map(|_| "app".into());
             answers.skills = (Some(Globals::of_home(&user)), here);
-            rows(&bun, BUILT_INS, "Skills", answers, &AtomicBool::new(false)).unwrap()
+            rows(&bun, BUILT_INS, ("Skills", &[]), answers, &AtomicBool::new(false)).unwrap()
         };
         let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
         let all = read(Some(app.clone()));
@@ -1423,6 +1466,106 @@ command(\"Codes\", async () => {{
         assert!(hover(&codex[0]).contains("Can't read: "), "{:?}", codex[0]);
     }
 
+    /// Taloplex's own Projects, of a made-up notes folder, as the Rust one lists it.
+    #[test]
+    fn the_built_in_projects_lists_the_notes_and_reads_a_folder_once_it_is_open() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-projects-{}", std::process::id()));
+        let write = |path: &str, text: &str| {
+            let file = dir.join("notes").join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        write(
+            "weekly/now.md",
+            "- [ ] plain\n# To-dos\n- [x] done\n* [ ] starred\n```\n- [ ] code\n```\n## Backlog ##\n1. [ ] later\n",
+        );
+        write(
+            "projects/atlas/README.md",
+            "---\npriority: p1 # soon\ndue: \"2020-01-15\"\nicon: 🛰️\n---\n```\n# no\n```\n# Atlas\n",
+        );
+        write("projects/atlas/ai/summary.md", "# Summary\n");
+        write("projects/atlas/file10.txt", "");
+        write("projects/atlas/file9.txt", "");
+        write("projects/beacon.md", "---\ndue: soon\n---\nNo heading\n");
+        write("projects/old/log.md", "# Not its title\n");
+        write("areas/ci.md", "# CI health\n");
+        write("resources/guide/a.md", "# A\n");
+        write("resources/style.txt", "");
+        std::os::unix::fs::symlink("/etc", dir.join("notes/projects/linked")).unwrap();
+        // Long quiet: the folder and its one note.
+        let past = std::time::SystemTime::now() - Duration::from_secs(40 * 86_400);
+        for path in ["notes/projects/old/log.md", "notes/projects/old"] {
+            std::fs::File::open(dir.join(path)).unwrap().set_modified(past).unwrap();
+        }
+        let read = |unfolded: &[&str], pattern: &str| {
+            let mut answers = Answers::kept_in(dir.join("data"));
+            answers.notes = (Some(dir.join("notes").display().to_string()), Some(pattern.into()));
+            let task = |id, needs_you| ottospace_core::projects::ListedTask { id, needs_you };
+            let tasks = vec![task(4, true), task(5, false)];
+            answers.projects.0 = vec![Named { name: "CI".into(), listed: true, focused: false, tasks }];
+            let unfolded: Vec<String> = unfolded
+                .iter()
+                .map(|path| {
+                    if path.contains('/') {
+                        dir.join("notes").join(path).display().to_string()
+                    } else {
+                        path.to_string()
+                    }
+                })
+                .collect();
+            let all = rows(&bun, BUILT_INS, ("Projects (config.ts)", &unfolded), answers, &AtomicBool::new(false));
+            all.map(|all| all.into_iter().map(|row| (row.title, row.rows.unwrap_or_default())).collect::<Vec<_>>())
+        };
+        let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
+        let all = read(&["Quiet", "Resources"], "weekly/now.md").unwrap();
+        let heads: Vec<_> = all.iter().map(|(title, rows)| (title.as_str(), titles(rows).join(" "))).collect();
+        let want = [
+            ("To do", "plain starred Backlog"),
+            ("Active", "Atlas beacon"),
+            ("Quiet", "old"),
+            ("Areas", "CI health"),
+            ("Resources", "guide style.txt"),
+        ];
+        assert_eq!(heads, want.map(|(title, rows)| (title, rows.to_string())));
+        assert!(all[0].1[2].folded && all[0].1[0].check == Some(false), "a backlog starts folded");
+        let (atlas, beacon, ci) = (&all[1].1[0], &all[1].1[1], &all[3].1[0]);
+        assert!(atlas.later && atlas.facts[1].text.ends_with("d late") && atlas.facts[0].text == "P1", "{atlas:?}");
+        assert!(beacon.open.is_some() && beacon.hover.as_ref().is_some_and(|tip| tip.contains("cannot read due")));
+        assert_eq!((ci.facts[0].text.as_str(), ci.later), ("1 needs you", true), "its tag in any case");
+        let open = read(&["projects/atlas", "projects/atlas/ai", "areas/ci.md"], "weekly/now.md").unwrap();
+        let under = |row: &Row| row.rows.clone().unwrap_or_default();
+        let atlas = under(&open[1].1[0]);
+        assert_eq!(titles(&atlas), ["README.md", "ai", "file9.txt", "file10.txt"]);
+        assert_eq!(titles(&under(&atlas[1])), ["summary.md"]);
+        let ci = under(&open[3].1[0]);
+        assert_eq!((ci[0].title.as_str(), ci[1].task, ci[2].task), ("ci.md", Some(4), Some(5)));
+        // A wrong to-do note hides no project.
+        let wrong = read(&[], "../out.md").unwrap();
+        assert_eq!(titles(&wrong[0].1), ["todo_note is a path inside your notes folder"]);
+        assert_eq!(
+            (titles(&wrong[1].1), wrong.len(), titles(&wrong[2].1).len()),
+            (vec!["Atlas".into(), "beacon".into()], 5, 0)
+        );
+        std::fs::write(dir.join("notes/weekly/odd.md"), b"- [ ] \xff\n").unwrap();
+        assert_eq!(read(&[], "weekly/odd.md").unwrap()[0].1[0].tone, Some(Tone::Error), "no text");
+        // Names as `explorer::natural` orders them; headings as the note has them, a bare one ending the last.
+        for (name, title) in [("b", "Éclair"), ("c", "Zulu"), ("d", "zulu 10"), ("e", "zulu 2")] {
+            write(&format!("areas/{name}.md"), &format!("# {title}\n"));
+        }
+        write("areas/atlas.md", "# Of a project's name\n");
+        write("weekly/heads.md", "## 2027\n- [ ] a\n## 2026\n- [ ] b\n##\n- [ ] c\n");
+        let more = read(&[], "weekly/heads.md").unwrap();
+        assert_eq!(titles(&more[0].1), ["c", "2027", "2026"]);
+        let areas = ["CI health", "Of a project's name", "Zulu", "zulu 2", "zulu 10", "Éclair"];
+        assert_eq!(titles(&more[3].1), areas);
+        // Its week is ISO's, as the Rust one has it.
+        let now = crate::local_days(crate::now_ms());
+        let week = ottospace_core::todo::note_on("weekly/{year}-w{week} {date}.md", now).unwrap();
+        write(&week, "- [ ] this week\n");
+        assert_eq!(titles(&read(&[], "weekly/{year}-w{week} {date}.md").unwrap()[0].1), ["this week"]);
+    }
+
     /// With the bun of this machine; nothing where there is none.
     #[test]
     fn a_command_keeps_json_and_sees_the_windows_only_as_it_runs() {
@@ -1441,7 +1584,7 @@ command(\"Codes\", async () => {{
             answers.windows = Box::new(move || vec![zoom.clone()]);
             answers.skills = (Some(Globals::of_home(&dir.join("home"))), Some(dir.join("app")));
             let text = format!(
-                "import {{ command, runners, skills, store, windows }} from \"taloplex\";
+                "import {{ command, projects, runners, settings, skills, store, windows }} from \"taloplex\";
 const is = (a, b) => {{ if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(JSON.stringify(a)); }};
 const code = (ask) => ask.then(() => \"went\", (failure) => failure.code);
 command(\"A\", async () => {{
@@ -1475,6 +1618,8 @@ is(await Promise.all([store.set(\"own\", own), store.get(\"\"), store.get(\"🎡
         let skills = "is((await skills.list()).map((s) => [s.name, s.description, s.folder, s.scope, s.runners, s.file.endsWith(\"/SKILL.md\"), s.source, s.error]), \
 [[\"mine\", \"Does it\", \"codex\", \"workspace\", [\"codex\"], true, null, null], [\"tidy\", \"Does it\", \"claude\", \"global\", [\"claude\"], true, null, null]]);";
         assert_eq!(call(skills), Ok(()));
+        let projects = "is([await projects.list(), await settings.get(\"notes_dir\"), await code(settings.get(\"theme\"))], [[], null, \"bad_input\"]);";
+        assert_eq!(call(projects), Ok(()));
         let runners = "const all = await runners.list(); is(all.map((r) => [r.name, r.title]), [[\"claude\", \"Claude Code\"], [\"codex\", \"Codex\"]]); \
 if (!all.every((r) => r.models.length && r.models[0].efforts.includes(\"high\"))) throw new Error(JSON.stringify(all));";
         assert_eq!(call(runners), Ok(()));

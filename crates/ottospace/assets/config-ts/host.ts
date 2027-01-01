@@ -1,5 +1,5 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
-// `rows`, with `item` the status item of that id, with `tags` that list of tags, with `context` what lists say of the tags in `asked.json`, or with `pins`, a folder and its repository's name the city layer's `pins` or `heat`,
+// `rows`, told what `asked.json` says is unfolded, with `item` the status item of that id, with `tags` that list of tags, with `context` what lists say of the tags in `asked.json`, or with `pins`, a folder and its repository's name the city layer's `pins` or `heat`,
 // its button named after them run first.
 // Says what the file registered, the rows, the item, the tags, the pins, or what failed, in `said.json`.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -8,7 +8,6 @@ import {
   type Item,
   type Pin,
   type Placed,
-  type Row,
   type Section,
   type Status,
   type Tag,
@@ -38,7 +37,7 @@ type Said =
       tags: Tags[];
       lines: Placed[];
     }
-  | { rows: Row[] }
+  | { rows: ReturnType<typeof checked> }
   | { item: Item | null }
   | { tagged: Tag[] }
   | { contexts: { text?: string; error?: string }[] }
@@ -75,8 +74,9 @@ try {
   } else if (reads === "rows") {
     const chosen = sections.find((section) => section.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
+    const unfolded: string[] = JSON.parse(readFileSync(`${import.meta.dir}/asked.json`, "utf8"));
     begin();
-    const said = checked(await chosen.rows());
+    const said = checked(await chosen.rows({ unfolded }));
     await idle();
     end({ rows: said });
   } else if (reads === "tags") {
