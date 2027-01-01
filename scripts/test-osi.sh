@@ -667,14 +667,11 @@ int main(int argc, char **argv) {
     return fclose(f);
   }
   const char *cmd = argc > 1 ? argv[1] : "";
-  if (!strcmp(cmd, "run")) return sleep(60);
-  if (!strcmp(cmd, "status")) return show("worker-status"), 0;
-  if (!strcmp(cmd, "start-at-login")) {
-    if (argc < 3) return show("worker-login"), 0;
-    FILE *f = at("worker-login", "w");
-    fprintf(f, "%s\n", argv[2]);
-    return fclose(f);
+  if (!strcmp(cmd, "run")) {
+    if (at("worker-breaks", "r")) return puts("no key"), 2;
+    return at(getenv("FAKE_LOCK") ? getenv("FAKE_LOCK") : ".ottospace/worker/lock", "w") ? sleep(60) : 1;
   }
+  if (!strcmp(cmd, "status")) return show("worker-status"), 0;
   printf("worker got %s %s\n", cmd, argc > 2 ? argv[2] : "");
   return 0;
 }
@@ -694,9 +691,15 @@ check "its other commands are the worker's" says "worker got pair 192.0.2.10:787
 run "$osi" worker restart
 check "restart with none running: refused" says "the worker is not running"
 worker_pid() { pgrep -f "$HOME/Applications/.*/ottospace-worker run"; }
+FAKE_LOCK=other-lock "$worker" run &
+disown
+run "$osi" worker restart --force
+check "another home's worker is left alone" says "the worker is not running"
+kill "$(worker_pid)"
 "$worker" run &
 disown
 old="$(worker_pid)"
+for _ in $(seq 50); do [ -f "$HOME/.ottospace/worker/lock" ] && break; sleep 0.1; done
 make_build "$main_dir" W8 "$(commit 8)"
 run "$osi" update
 check "an update says the worker runs the old build" says "osi worker restart"
@@ -711,7 +714,22 @@ check "as another process" [ "${now:-$old}" != "$old" ]
 printf 'job 8: exited\n' >"$HOME/worker-status"
 run "$osi" worker restart
 check "restart with no task running" says "Restarted the worker."
-echo on >"$HOME/worker-login"
+printf 'not running\n' >"$HOME/worker-status"
+run env OSI_WORKER_WAIT=0 "$osi" worker restart
+check "one that does not answer is not called restarted" says "does not answer yet"
+touch "$HOME/worker-breaks"
+run "$osi" worker restart
+check "one that exits: its log's last line" says "the worker did not start: no key"
+rm "$HOME/worker-breaks"
+"$worker" run &
+disown
+# Uninstalled from a build with no worker inside, as after a rollback to an older one.
+with_worker=""
+make_build "$main_dir" W9 "$(commit 9)"
+run "$osi" update
+agent="$HOME/Library/LaunchAgents/com.ottospace.worker.plist"
+mkdir -p "$(dirname "$agent")"
+echo "<string>$worker</string>" >"$agent"
 
 echo "# uninstall"
 echo '{}' >"$HOME/.ottospace/settings.json"
@@ -722,7 +740,7 @@ check "and taloplex" [ ! -e "$bin/taloplex" ]
 check "removes osi" [ ! -e "$bin/osi" ]
 check "removes the app" [ ! -e "$app" ]
 check "stops the worker" eval '! worker_pid'
-check "and its start at login" [ "$(cat "$HOME/worker-login")" = off ]
+check "and its start at login" [ ! -e "$agent" ]
 check "removes its state" [ ! -e "$state" ]
 check "removes ottospace Web.app" [ ! -e "$web_app" ]
 check "removes ottospace-web" [ ! -e "$bin/ottospace-web" ]

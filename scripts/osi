@@ -168,6 +168,7 @@ setup() {
   new_cmd="$bin_dir/taloplex"
   app="$app_dir/ottospace.app"
   worker_dir="$app/Contents/Helpers/Taloplex Worker.app/Contents/MacOS"
+  worker_home="$(dirname "$state_dir")/worker"
   trap cleanup EXIT
   trap 'spin_clear; exit 1' HUP INT TERM
   tmp="$(mktemp -d)"
@@ -479,13 +480,16 @@ resolved() { printf '%s/%s' "$(cd -P "$(dirname "$1")" 2>/dev/null && pwd)" "$(b
 # After a swap: $was_running, asked before it.
 note_running() {
   if [ "$was_running" = 1 ]; then say "Taloplex is running the old build: quit it and start it again."; fi
-  if [ -n "$(worker_pids)" ]; then say "The worker is running the old build: osi worker restart"; fi
+  if [ -n "$(worker_pids)" ]; then say "The worker still runs the build it started with: osi worker restart"; fi
 }
 
-# The pids of this user's `ottospace-worker run` from the installed app, by its command line: its path
-# stays the same over a swap.
+# The pid of the worker of this home that runs from the installed app's path (which stays the same over
+# a swap): it holds the home's lock. Another home's, or one built by hand, is not osi's.
 worker_pids() {
-  pgrep -U "$(id -u)" -fx "$(printf '%s' "$worker_dir/ottospace-worker run" | sed 's/[][\.*^$+?(){}|]/\\&/g')" || true
+  [ -f "$worker_home/lock" ] || return 0
+  worker_re="$(printf '%s' "$worker_dir/ottospace-worker run" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
+  worker_found="$(pgrep -U "$(id -u)" -fx "$worker_re")" || return 0
+  lsof -t -- "$worker_home/lock" 2>/dev/null | grep -Fx -- "$worker_found" || true
 }
 
 # Writes $1 to stdout, asked for as $2 (an Accept type), within 5 seconds: for a lookup that never
@@ -1108,14 +1112,16 @@ cmd_uninstall() {
   fi
   if app_owned && [ -d "$app" ]; then
     # Its worker first: nothing may start at login, or go on, from an app that is gone.
-    if [ -x "$worker_dir/ottospace-worker" ]; then
-      if [ "$("$worker_dir/ottospace-worker" start-at-login 2>/dev/null)" = on ]; then
-        "$worker_dir/ottospace-worker" start-at-login off >/dev/null || say "Could not turn off the worker's start at login."
-      fi
-      pids="$(worker_pids)"
-      if [ -n "$pids" ]; then
-        if worker_stop "$pids"; then say "Stopped the worker"; else say "The worker is still running."; fi
-      fi
+    # By its files, not its own commands: a build rolled back to may have none.
+    agent="$HOME/Library/LaunchAgents/com.ottospace.worker.plist"
+    if grep -qF "<string>$worker_dir/ottospace-worker</string>" "$agent" 2>/dev/null; then
+      rm -f "$agent"
+      printf off >"$worker_home/start-at-login"
+      say "Removed $agent"
+    fi
+    pids="$(worker_pids)"
+    if [ -n "$pids" ]; then
+      if worker_stop "$pids"; then say "Stopped the worker"; else say "The worker is still running."; fi
     fi
     rm -rf "$app"
     say "Removed $app"
@@ -1167,10 +1173,18 @@ worker_restart() {
     [ "$jobs" = 0 ] || die "$jobs task(s) run on it and would end. Nothing was changed. (--force restarts it anyway)"
   fi
   worker_stop "$pids" || die "the worker did not stop. Try again in a minute."
-  log="$(dirname "$state_dir")/worker/worker.log"
+  log="$worker_home/worker.log"
   PATH="$user_path" nohup "$worker" run </dev/null >>"$log" 2>&1 &
-  sleep 1
-  [ -n "$(worker_pids)" ] || die "the worker did not start: $(tail -n 1 "$log")"
+  started=$!
+  # Up once it answers: a Keychain prompt holds it before that.
+  i=0
+  while [ "$("$worker" status 2>/dev/null | head -n 1)" = "not running" ]; do
+    kill -0 "$started" 2>/dev/null || die "the worker did not start: $(tail -n 1 "$log")"
+    [ "$i" -lt "${OSI_WORKER_WAIT:-30}" ] ||
+      die "the worker started but does not answer yet: macOS may be asking for its Keychain item. Then: osi worker status"
+    sleep 1
+    i=$((i + 1))
+  done
   say "Restarted the worker."
 }
 
