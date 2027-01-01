@@ -11578,9 +11578,12 @@ impl Run {
                 // So is the file panel, from the box's + menu.
                 Effect::ComposeFiles => ensure!(user, "{origin:?}'s {action:?} opened the file panel"),
                 // Only the user's pick writes this Mac's limit, as it holds then.
-                Effect::SaveLimits { limits } => {
+                Effect::SaveHereLimit { most, was } => {
                     let acts = matches!(action, Action::HereLimit { .. } | Action::RowMenuChoose { .. });
-                    ensure!(user && acts && *limits == m.limits, "{origin:?}'s {action:?} wrote {limits:?}")
+                    ensure!(
+                        user && acts && *most == m.limits.working && most != was,
+                        "{origin:?}'s {action:?} wrote the limit {most}"
+                    )
                 }
                 // Only the user's check of a network writes the interfaces, one changed from those held.
                 Effect::SaveWorkersInterfaces { interfaces } => {

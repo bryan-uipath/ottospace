@@ -6874,9 +6874,11 @@ pub enum Effect {
     SaveCallMode {
         mode: crate::call_mode::Mode,
     },
-    /// The user's pick of this Mac's task limit: write `max_running_tasks` in the settings file.
-    SaveLimits {
-        limits: room::Limits,
+    /// The user's pick of this Mac's task limit: write `max_running_tasks.working` in the settings file, the rest as
+    /// it is there. Not written: `was` holds again.
+    SaveHereLimit {
+        most: usize,
+        was: usize,
     },
     /// The user's check of a network in Machines: `workers.interfaces` written as these, the rest
     /// of the file as it is now (a port set by hand stays).

@@ -15,7 +15,7 @@ use crate::tasks::{Task, TaskId};
 use crate::workers::WorkerId;
 
 /// `max_running_tasks` in the settings. 0: no limit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     /// While the user works at the Mac, and in a call.
@@ -215,21 +215,18 @@ impl Model {
     /// The user's pick in the status bar's task limits, written to the settings: this Mac's, while they are at it.
     pub(crate) fn here_limit(&mut self, most: usize, effects: &mut Vec<Effect>) {
         if self.limits.working != most {
-            self.limits.working = most;
-            effects.push(Effect::SaveLimits { limits: self.limits });
+            let was = std::mem::replace(&mut self.limits.working, most);
+            effects.push(Effect::SaveHereLimit { most, was });
         }
     }
 
-    /// The status bar's task limits: this Mac's picks, then each repository with a limit, or a task that runs or
-    /// waits, then what the settings alone set.
+    /// The status bar's task limits: this Mac's picks, then each repository with a limit or an open task, then what the settings alone set.
     pub(crate) fn limit_items(&self) -> Vec<Item> {
         let now = Some(self.limits.working).filter(|most| !HERE_PICKS.contains(most));
         let mut picks: Vec<usize> = HERE_PICKS.into_iter().chain(now).collect();
         picks.sort();
-        let here = self.at_work_here();
-        let goes = here.iter().filter_map(|id| self.tasks.get(*id));
-        let goes = goes.chain(self.tasks.list.iter().filter(|task| self.waits_for_place(task)));
-        let busy: BTreeSet<&str> = goes.filter_map(|task| self.room_repo(task)).collect();
+        let open = self.tasks.list.iter().filter(|task| task.undone());
+        let busy: BTreeSet<&str> = open.filter_map(|task| self.room_repo(task)).collect();
         // One in a group, or of `OTTOSPACE_REPOS`, has no limit of its own to set.
         let own = |path: &str| !self.repo_dirs.fixed && self.repo_dirs.dirs.iter().any(|dir| dir.path == path);
         let listed = self.repos.iter().enumerate();
@@ -1776,7 +1773,7 @@ pub(super) mod tests {
         assert!(effects.iter().any(|e| matches!(e, Effect::SaveRepos { .. })) && m.repo_most("/r/app") == 3);
         m.update(open(MenuOf::Limits).sent_by(Origin::User));
         let effects = m.update(Action::RowMenuChoose { index: Some(3) }.sent_by(Origin::User));
-        assert!(effects.contains(&Effect::SaveLimits { limits: Limits { working: 3, curtain: 5 } }), "{effects:?}");
+        assert!(effects.contains(&Effect::SaveHereLimit { most: 3, was: 5 }), "{effects:?}");
         assert_eq!((m.limits.working, m.row_menu().is_none()), (3, true));
         for refused in [Action::HereLimit { most: 9 }, open(MenuOf::Limits), open(MenuOf::RepoLimits("/r/app".into()))]
         {

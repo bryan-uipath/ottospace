@@ -12941,7 +12941,7 @@ fn the_status_bars_queued_opens_the_task_limits() {
     otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     otto.wait_for("the second at work", |o| (!waits(o, 2)).then_some(()));
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
-    assert_eq!(kept["max_running_tasks"], json!({"working": 2, "curtain": 10}));
+    assert_eq!(kept["max_running_tasks"], json!({"working": 2}));
 }
 
 /// A repository's limit, picked in its name's menu: written to the settings, its next task waits, another's starts.
