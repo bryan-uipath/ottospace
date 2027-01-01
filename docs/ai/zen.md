@@ -22,7 +22,12 @@ mode' that just makes the current pane full screen, and a way to exit out".
   running. Answers to your own step, failures and unsaved work still show. A meeting's system
   notification is macOS's and stays as `calendar_notify` says; a card whose meeting ended meanwhile is in Past
   Notices.
-- The key is iTerm's Maximize Active Pane. In the new-task box it stays "for later".
+- **In ⌃G's editor** (a message, the new task) it shows that editor alone, for a longer brief: its text in a
+  column a page wide, over any pane's zen. ⌘⇧↵ or the button puts it back where it was; ⌃G, ⌘S or Back puts the
+  text back and ends it. It ends too when the keyboard goes under it.
+  In a pane already in zen there is nothing to widen: ⌘⇧↵ leaves, as that pane's button always does. A comment's editor has none: it stays
+  beside the lines it is about.
+- The key is iTerm's Maximize Active Pane. In the new-task box itself it stays "for later".
 
 Limit: in an app pane the app is in front, so macOS brings back its menu bar and the Dock
 ([fill-display.md](fill-display.md)).

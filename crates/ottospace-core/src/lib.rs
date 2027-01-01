@@ -96,6 +96,7 @@ pub mod load;
 pub mod lod;
 pub mod memory;
 pub mod model;
+pub mod model_pick;
 pub mod motion;
 pub mod moves;
 pub mod new_window;

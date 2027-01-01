@@ -465,7 +465,10 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
-            0 if self.rng.coin() => MenuOf::TaskProject(self.task()),
+            0 if self.rng.coin() => {
+                let id = self.task();
+                self.rng.pick(&[MenuOf::TaskProject(id), MenuOf::TaskRepo(id), MenuOf::HeadRepo(id)])
+            }
             2 if self.rng.one_in(3) => MenuOf::ProjectPriority(self.project_path()),
             1 if self.rng.one_in(3) => MenuOf::Task(self.task()),
             1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
@@ -499,6 +502,11 @@ impl Gen<'_> {
             7 if self.rng.coin() => {
                 let places = self.m.empty_places();
                 MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
+            }
+            7 if self.rng.one_in(3) => {
+                let places = self.m.empty_places();
+                let at = self.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
+                MenuOf::CityPins { at, layer: 0, read: self.rng.below(6) as u64, pins: vec![0, 1], browser: false }
             }
             7 if self.rng.coin() => MenuOf::DesktopApps,
             7 if self.rng.coin() => MenuOf::Notices,
@@ -3393,6 +3401,10 @@ const MAKERS: &[Make] = &[
         asked: if g.rng.one_in(4) { 0 } else { g.m.models_asked },
         models: vec![(RunnerId::Claude, g.listed_models()), (RunnerId::Codex, Vec::new())],
     },
+    |g| Action::UsageRead {
+        asked: if g.rng.one_in(4) { 0 } else { g.m.usage.ask },
+        left: vec![(RunnerId::Claude, g.rng.below(101) as u8, g.rng.coin().then(|| g.time()))],
+    },
     |g| {
         // Mostly the conversation on show, so its cards and turns come and go.
         let keep = !g.rng.one_in(4);
@@ -3722,6 +3734,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkFaces { open: g.rng.coin() },
     |_| Action::FillDisplay,
     |_| Action::Zen,
+    |_| Action::ZenLeave,
     |_| Action::FillEnded,
     |g| g.displays(),
     |g| {
@@ -3911,6 +3924,7 @@ const MAKERS: &[Make] = &[
     |g| g.desktop_windows(),
     |g| {
         use crate::model::config_ts::{Own, Registered, Step};
+        use crate::model::own_layers::{OwnLayer, Pin};
         use crate::model::own_sections::{Icon, OwnSection, Row};
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
@@ -3919,10 +3933,26 @@ const MAKERS: &[Make] = &[
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
             let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
-            Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] } }
+            let layers = if g.rng.coin() { vec![OwnLayer { title: "Sentry".into() }] } else { vec![] };
+            Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] }, layers }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(17) {
+        let (folder, layer) = (g.repo_path(), g.rng.below(2) as u16);
+        Action::ConfigTs(match g.rng.below(22) {
+            17 | 18 => Step::Layer { folder, layer },
+            19 => Step::LayerRefresh { folder, layer },
+            20 => {
+                let url =
+                    g.rng.coin().then(|| g.name(&["https://a.example/1", "http://a.example", "file:///x"]).into());
+                let pin = Pin { path: "src/a.rs".into(), line: Some(4), url, value: Some(3.), ..Pin::default() };
+                let said = if g.rng.coin() { Ok(vec![pin; 2]) } else { Err(g.text()) };
+                Step::LayerPins { ask: g.rng.below(6) as u64, now: g.m.now, said }
+            }
+            21 => {
+                let (read, pin) = (g.rng.below(6) as u64, g.rng.below(3));
+                let beside = g.rng.coin().then(|| g.pane());
+                Step::PinOpen { folder, layer, read, pin, browser: g.rng.coin(), beside }
+            }
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
@@ -4227,6 +4257,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |g| {
+        use crate::model_pick::By;
         // A few made-up routines, a name sometimes twice, and files that did not read.
         let routine = |g: &mut Gen| Routine {
             // Sometimes with a space that cleaning drops: still one name.
@@ -4241,7 +4272,16 @@ const MAKERS: &[Make] = &[
             },
             last_due: g.rng.coin().then(|| g.time()),
             next_fire: g.rng.coin().then(|| g.time()),
-            model: g.rng.coin().then(|| g.text()),
+            // Half the time two to pick from.
+            model: g.rng.coin().then(|| match g.rng.coin() {
+                true => "claude/claude-opus-5-6@high | codex/gpt-6-astra".to_string(),
+                false => g.text(),
+            }),
+            pick: crate::model_pick::Rule {
+                take: g.rng.pick(&[By::MostLeft, By::Random, By::First]),
+                low: g.rng.coin().then(|| "claude/claude-sonnet-5-6".to_string()),
+                cutoff: g.rng.coin().then(|| g.rng.below(101) as u8),
+            },
             agent: g.rng.coin().then(|| g.text()),
             effort: g.effort(),
             permission: g.rng.coin().then(|| crate::routines::BYPASS.to_string()),
@@ -6867,10 +6907,12 @@ fn check(m: &Model) -> Result<(), String> {
     // A row's menu is of a row the open section lists, on one of its items.
     if let Some((menu, items)) = m.row_menu() {
         let listed = match &menu.row {
-            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.task_listed(*id),
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) | MenuOf::TaskRepo(id) => {
+                m.task_listed(*id)
+            }
             MenuOf::Row(row) => m.list_rows().contains(row),
             // The header's ⋯ and `P3 ▾`: of the conversation on show.
-            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadPriority(id) => {
+            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadRepo(id) | MenuOf::HeadPriority(id) => {
                 m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
             }
             MenuOf::ProjectPriority(path) => m.list_rows().contains(&ListRow::ProjectEntry(path.clone())),
@@ -6907,7 +6949,7 @@ fn check(m: &Model) -> Result<(), String> {
             }
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
             MenuOf::Awake | MenuOf::CallMode => true,
-            MenuOf::CityLayers(at) => m.empty_places().contains(at),
+            MenuOf::CityLayers(at) | MenuOf::CityPins { at, .. } => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
             // The shown conversation's agent runs natively on a runner that changes models.
@@ -6928,11 +6970,13 @@ fn check(m: &Model) -> Result<(), String> {
             }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
-            // A pane's ⋯: on show, an app pane, a slot or a web pane.
+            // A pane's ⋯: on show, an app pane, a slot or a web pane; a terminal or conversation while
+            // there is a second display for it to move to.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
                 match m.pane(*id).map(|pane| &pane.kind) {
                     Some(Kind::App { .. } | Kind::Slot { .. } | Kind::Web { .. }) => shown,
+                    Some(Kind::Terminal | Kind::Conversation { .. }) => shown && !items.is_empty(),
                     _ => false,
                 }
             }
@@ -7978,7 +8022,7 @@ impl Run {
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
         let filled_before = m.fill_display;
-        let zen_before = m.zen.is_some();
+        let (zen_before, editor_zen_before) = (m.zen.is_some(), m.editor_zen);
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
         // The level each empty pane that waits to be filled from a record is kept at.
         let unfilled = m.unfilled.iter();
@@ -8425,6 +8469,14 @@ impl Run {
         if let Some(zen) = &m.zen {
             ensure!(m.focused == Some(zen.pane), "zen's pane {} is not the focused {:?}", zen.pane, m.focused);
             ensure!(m.shown_panes().contains(&zen.pane) && m.fill_display, "zen on a pane or window not on show");
+        }
+        // So is the editor's, while it is on show and nothing under it has the keyboard.
+        ensure!(!m.editor_zen || editor_zen_before || zens, "{origin:?}'s {action:?} started the editor's zen");
+        if m.editor_zen {
+            ensure!(m.editor_shown() && m.fill_display, "the editor alone, not on show");
+            let under =
+                matches!(m.mode(), Mode::Normal | Mode::Inline | Mode::List | Mode::App | Mode::Talk | Mode::Inspect);
+            ensure!(m.editor_keys() || !under, "the editor alone, the keyboard under it");
         }
         // A notice is said to the user: only their dismissal, its time, or (the settings' line they
         // dispatched) an agent that has it takes one off the bar, and only a read of the settings (their
@@ -10530,6 +10582,14 @@ impl Run {
                         && *asked == m.models_asked,
                     "{origin:?}'s {action:?} read the models of {runners:?}"
                 ),
+                // Asked by ottospace's own clock alone, for a routine that picks its model.
+                Effect::ReadUsage { asked, runners } => ensure!(
+                    matches!(action, Action::Tick { .. })
+                        && origin == Origin::System
+                        && !runners.is_empty()
+                        && *asked == m.usage.ask,
+                    "{origin:?}'s {action:?} read the usage of {runners:?}"
+                ),
                 Effect::StopAgent { task } => {
                     // Or a run's verdict, read by ottospace: it is done (`normal`, or an earlier run's
                     // alert speaks for it); or its `normal` clears an earlier run on its key.
@@ -11284,6 +11344,13 @@ impl Run {
                         own.section.title == *title && own.built_in == hash.is_none() && (open || first)
                     });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
+                }
+                // Of a layer that is on alone, of the text turned on or Taloplex's own; picked by the user alone.
+                Effect::ConfigTsPins { hash, title, folder, ask: _ } => {
+                    let all = m.city_layers_on(folder);
+                    let on = all.iter().any(|(own, _)| own.layer.title == *title && own.built_in == hash.is_none());
+                    ensure!(on && origin != Origin::Socket, "{origin:?}'s {action:?} reads {title:?}");
+                    ensure!(hash.is_none() || m.config_ts.on == *hash, "{action:?} reads a text not on");
                 }
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
@@ -12238,6 +12305,9 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("change", "crate::todo::Change"),
+        ("left", "RunnerId"),
+        ("pick", "crate::model_pick"),
+        ("take", "crate::model_pick::By"),
         ("event", "crate::factory_log::Event"),
         ("undo", "crate::todo::Change"),
         ("engine", "crate::speech::Engine"),
@@ -12679,6 +12749,8 @@ fn code(sent: &Envelope) -> String {
                 out += &format!("crate::model::config_ts::{token}")
             }
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
+            _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",
+            _ if token == "Pin" => out += "crate::model::own_layers::Pin",
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
@@ -18316,6 +18388,24 @@ fn a_slots_words_are_its_windows_title_whole() {
         slot_dialog_open(2, &look.to_string()).sent_by(Origin::User),
         Action::SlotDialogSet { choice: crate::model::slots::Choice::By(crate::model::slots::By::Title) }
             .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A terminal's ⋯ with a second display to move it to is a menu of its own (seed 658, after `UsageRead`).
+#[test]
+fn a_terminals_menu_is_listed_with_a_second_display() {
+    let display = |uid: &str, x| Display {
+        uid: uid.into(),
+        frame: Frame { x, y: 0.0, w: 1728.0, h: 1117.0 },
+        scale: 2.0,
+        visible: None,
+    };
+    let displays = vec![display("d1", 0.0), display("d2", 1728.0)];
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::SetDisplays { displays, main: Some("d2".into()) }.sent_by(Origin::User),
+        Action::RowMenu { row: MenuOf::Pane(1), dots: None, keys: false }.sent_by(Origin::User),
     ])
     .unwrap();
 }
