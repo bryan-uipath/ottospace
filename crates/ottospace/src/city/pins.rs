@@ -18,7 +18,7 @@ use ottospace_core::{Action, ax, calendar, city_labels, lod, theme};
 
 use super::{Made, Place, box_at, file_at, paint_beam, place_id, roof, shown_for};
 use crate::look::rgb;
-use crate::{Tooltip, Workspace, rect};
+use crate::{Workspace, rect, ui};
 
 /// Under this apart (points), pins of one layer are one dot.
 const APART: f32 = 10.;
@@ -334,6 +334,15 @@ pub(super) fn name(
     }
 }
 
+/// A line's tooltip, clear of the line above and below: its buttons are beside the pointer, and GPUI puts one right at it.
+struct LineTip(gpui::SharedString);
+
+impl Render for LineTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().py(px(24.)).child(ui::tooltip(self.0.clone(), ui::Tip::Hint))
+    }
+}
+
 impl Workspace {
     /// The layers on in the city of `dir`, to draw.
     pub(super) fn city_pins(&self, dir: &str) -> Rc<Pins> {
@@ -413,7 +422,7 @@ impl Workspace {
                 .py(px(2.))
                 .child(crate::cut_text(own.layer.title.clone()).max_w(px(160.)))
                 .child(div().flex_none().text_color(rgb(colour)).child(said))
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| LineTip(tip.clone().into()))));
             let mark = self.controls.mark(format!("city-own:{place}:{id}"));
             let buttons = pill().p(px(2.)).invisible().group_hover(group.clone(), |s| s.visible());
             div()
