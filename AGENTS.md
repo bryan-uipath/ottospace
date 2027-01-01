@@ -223,7 +223,7 @@ Design note: `docs/ai/attention/plan.md`.
 - A `cargo e2e` run stays out of the user's way: the app is a background app (no Dock icon,
   it does not come to the front or take the keyboard by itself), and its window sits at a free
   corner of the screens with a sliver showing (about 12 points wide, as tall as the title bar).
-  The sliver floats above other windows on every Space and lets clicks through. It is there
+  The sliver floats above other windows, the user's Curtain too, on every Space and lets clicks through. It is there
   because GPUI does not draw a window that nobody can see, and a test waiting for layout would
   time out. A layout timeout prints the last state. To look at the window, set
   `OTTOSPACE_E2E_SHOW`: it opens in the middle of the screen and takes clicks, still without
