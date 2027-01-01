@@ -199,6 +199,8 @@ pub enum Item {
     MachineTask,
     /// What every task on a machine gets in its environment.
     Variables,
+    /// A machine's notes, in a viewer: what every task there is told of it.
+    MachineMemory,
     /// A machine's desktop, in a pane.
     Desktop,
     /// A login shell on a machine.
@@ -257,6 +259,7 @@ impl Item {
             Item::DeleteMachine => "delete_machine",
             Item::MachineTask => "machine_task",
             Item::Variables => "variables",
+            Item::MachineMemory => "machine_memory",
             Item::Desktop => "desktop",
             Item::Terminal => "terminal",
             Item::Editor => "editor",
@@ -366,6 +369,7 @@ impl Item {
             Item::DeleteMachine => "Delete machine…",
             Item::MachineTask => "New task…",
             Item::Variables => "Variables…",
+            Item::MachineMemory => "Memory",
             Item::Desktop => "Open desktop",
             Item::Terminal => "Open terminal",
             Item::Editor => "Open editor",
@@ -741,8 +745,8 @@ impl Model {
             }
             // None over a question its row asks: its ⋯ is not drawn then.
             MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => match self.takes_new_task(*id) {
-                true => &[Item::MachineTask, Item::RemoveMachine],
-                false => &[Item::RemoveMachine],
+                true => &[Item::MachineTask, Item::MachineMemory, Item::RemoveMachine],
+                false => &[Item::MachineMemory, Item::RemoveMachine],
             },
             MenuOf::Host(id) if !self.hosts.asks_of(id) => {
                 let worker = self.host_worker(id).map(|w| w.id);
@@ -761,6 +765,7 @@ impl Model {
                     self.host_runs(id).then_some(Item::Terminal),
                     self.host_may(&Ask::Editor(id.clone())).then_some(Item::Editor),
                     self.host_varies(id).then_some(Item::Variables),
+                    worker.map(|_| Item::MachineMemory),
                 ];
                 return first.into_iter().flatten().chain(acts).collect();
             }
@@ -1453,6 +1458,14 @@ impl Model {
             (MenuOf::Host(id), Item::MachineTask) => {
                 return Some(Action::MachineNewTask { worker: self.host_worker(id)?.id });
             }
+            (MenuOf::Machine(_) | MenuOf::Host(_), Item::MachineMemory) => {
+                let w = match &menu.row {
+                    MenuOf::Machine(id) => self.workers.iter().find(|w| w.id == *id),
+                    MenuOf::Host(id) => self.host_worker(id),
+                    _ => None,
+                }?;
+                return Some(Action::AgentOpen { name: format!("%{}", w.name), memory: true });
+            }
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
             (MenuOf::Host(id), Item::Desktop) => {
                 return Some(Action::PageOpen { page: crate::model::web::Page::Desktop { host: id.clone() } });
@@ -1826,6 +1839,8 @@ impl Model {
             | Action::HostClone { .. }
             | Action::HostVars { .. }
             | Action::MachineNewTask { .. }) => self.worker_act(action, effects),
+            // A machine's notes: the user's alone, as the click on an agent's Memory.
+            action @ Action::AgentOpen { .. } if self.by_user => self.act(action, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
             Action::SideRail(act) => self.side_rail_act(act, effects),
             // A past notice's words, whole.
