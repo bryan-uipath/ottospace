@@ -1,4 +1,4 @@
-//! What Runs…: every command, section and status item that `config.ts` and `config.builtins.ts` give, each with what sets it
+//! What Runs…: every command, section, status item and city layer that `config.ts` and `config.builtins.ts` give, each with what sets it
 //! off, its last run and its line, to look at from the palette. A row's ↵ opens its source. Titles and errors are the
 //! user's words: never in the state. Design: `docs/ai/config-ts/foundation.md`.
 
@@ -21,6 +21,7 @@ pub enum Of {
     Command,
     Section,
     Status,
+    Layer,
 }
 
 /// One that runs: an item by its id, the others by title.
@@ -76,6 +77,7 @@ impl Row {
             Of::Command => "Command",
             Of::Section => "Section",
             Of::Status => "Status bar item",
+            Of::Layer => "City layer",
         };
         let file = if self.what.built_in { "config.builtins.ts" } else { "config.ts" };
         let line = self.line.map(|line| format!(":{line}")).unwrap_or_default();
@@ -125,6 +127,10 @@ impl Model {
             for own in &all.sections {
                 let state = replaced(self.config_ts_sections().iter().any(|theirs| theirs.title == own.title));
                 add(Of::Section, &own.title, &own.title, "while it is open".into(), state);
+            }
+            for own in &all.layers {
+                let state = replaced(self.config_ts_layers().iter().any(|theirs| theirs.title == own.title));
+                add(Of::Layer, &own.title, &own.title, "while you have it on in a city".into(), state);
             }
             for own in &all.statuses {
                 let state = if self.item_waits(own) { State::Waits } else { State::On };
@@ -227,6 +233,21 @@ mod tests {
             ]
         );
         assert!(!serde_json::to_string(&m.palette).unwrap().contains("CI"), "the user's words");
+    }
+
+    #[test]
+    fn a_city_layer_is_listed_and_yours_takes_the_place_of_ours() {
+        use crate::model::own_layers::OwnLayer;
+        let mut m = model();
+        let layers = || Registered { layers: vec![OwnLayer { title: "Sentry".into() }], ..Registered::default() };
+        step(&mut m, Step::BuiltIn { said: Ok(layers()) });
+        step(&mut m, Step::Ran { hash: "a".into(), said: Ok(layers()), taken: vec![] });
+        let what = What { of: Of::Layer, built_in: false, id: "Sentry".into() };
+        step(&mut m, Step::Ended { what, last: Last { at: 7, took: 400, failed: None } });
+        let rows = open(&mut m, Origin::User);
+        let notes: Vec<_> = rows.iter().map(|row| row.note(|_| "12:04".into())).collect();
+        assert_eq!(notes, ["12:04, 0.4 s", "replaced by yours"]);
+        assert!(rows[0].about().starts_with("City layer, while you have it on in a city · config.ts"));
     }
 
     #[test]

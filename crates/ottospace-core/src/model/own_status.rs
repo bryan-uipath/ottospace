@@ -229,16 +229,10 @@ pub(super) fn registered(all: Vec<OwnStatus>) -> Vec<OwnStatus> {
     all.into_iter().take(MOST).map(kept).collect()
 }
 
-/// A hover's text as kept: 12 lines and `most` characters at most.
-pub(super) fn hover_of(text: &str, most: usize) -> String {
-    let all: Vec<String> = text.lines().take(12).map(one_line).collect();
-    truncate(&all.join("\n"), most)
-}
-
 fn cleaned(item: Item) -> Item {
     Item {
         text: truncate(&one_line(&item.text), TEXT),
-        hover: item.hover.map(|text| hover_of(&text, HOVER)),
+        hover: item.hover.map(|text| truncate(&super::own_sections::lines_of(&text), HOVER)),
         open: item.open.filter(|open| crate::viewer::sound(open) || crate::calendar::joinable(open)),
         ..item
     }

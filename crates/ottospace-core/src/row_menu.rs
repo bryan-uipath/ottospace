@@ -18,6 +18,7 @@ use crate::layout::{Axis, Rect};
 use crate::links::Target;
 use crate::list::ListRow;
 use crate::model::city::At;
+use crate::model::config_ts::Step;
 use crate::model::rail_review::Page;
 use crate::model::start_picks::StartPick;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
@@ -139,6 +140,10 @@ pub enum Item {
     RunSlower,
     /// A row of a city's layers menu.
     CityLayer(crate::city_layers::Pick),
+    /// There, a layer of `config.ts`, by its number (`own_layers`).
+    OwnLayer(u16),
+    /// One of `MenuOf::CityPins`, by its place in the read.
+    CityPin(u16),
     /// A notice said before, by its number (`notice::Log`): ↵ copies its words.
     Notice(u32),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
@@ -311,6 +316,8 @@ impl Item {
             Item::FullSpeed(_) => "full_speed",
             Item::RunSlower => "run_slower",
             Item::CityLayer(_) => "city_layer",
+            Item::OwnLayer(_) => "own_layer",
+            Item::CityPin(_) => "city_pin",
             Item::Notice(_) => "notice",
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
@@ -415,6 +422,8 @@ impl Item {
             Item::FullSpeed(_) => "Full speed",
             Item::RunSlower => "Run slower",
             Item::CityLayer(_) => "Layer",
+            Item::OwnLayer(_) => "Layer of config.ts",
+            Item::CityPin(_) => "Pin",
             Item::Notice(_) => "Notice",
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
@@ -509,6 +518,15 @@ pub enum MenuOf {
     CallMode,
     /// The layers button of the city an empty place draws.
     CityLayers(crate::model::city::At),
+    /// The pins `pins` of the read `read` of a layer of `config.ts`, drawn as one there: a click on them.
+    CityPins {
+        at: At,
+        layer: u16,
+        read: u64,
+        pins: Vec<usize>,
+        /// ⌘ was held: a page opens in the browser.
+        browser: bool,
+    },
     /// The status bar's bell: the notices said before (`notice::Log`).
     Notices,
     /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
@@ -751,7 +769,11 @@ impl Model {
                 let works = self.full_speed.listed.iter().map(|id| Item::FullSpeed(*id));
                 return crate::call_mode::PICKS.into_iter().map(Item::CallMode).chain(works).collect();
             }
-            MenuOf::CityLayers(_) => return self.city_layers.picks().map(Item::CityLayer).collect(),
+            MenuOf::CityLayers(_) => {
+                let own = self.own_layers().into_iter().map(|own| Item::OwnLayer(own.id));
+                return self.city_layers.picks().map(Item::CityLayer).chain(own).collect();
+            }
+            MenuOf::CityPins { pins, .. } => return pins.iter().map(|pin| Item::CityPin(*pin as u16)).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
             MenuOf::DesktopApp(_) => return Level::ALL.map(Item::Grant).to_vec(),
@@ -958,6 +980,21 @@ impl Model {
                 format!("✓ {}", item.label())
             }
             Item::CityLayer(pick) => self.city_layers.label(pick),
+            // Under no heading here: whose it is, said.
+            Item::OwnLayer(id) => {
+                let MenuOf::CityLayers(at) = &menu.row else { return String::new() };
+                let on = self.empty_folder(*at).is_some_and(|dir| self.city_layer_on(dir, id).is_some());
+                let title = self.own_layer(id).map(|own| own.layer.title.as_str()).unwrap_or_default();
+                format!("{}config.ts: {title}", if on { "✓ " } else { "" })
+            }
+            Item::CityPin(at) => {
+                let MenuOf::CityPins { at: city, layer, pins, .. } = &menu.row else { return String::new() };
+                let on = self.empty_folder(*city).and_then(|dir| self.city_layer_on(dir, *layer));
+                let Some(on) = on else { return String::new() };
+                let pin = on.pins.get(usize::from(at));
+                let all = || pins.iter().filter_map(|pin| on.pins.get(*pin));
+                pin.map(|pin| crate::ax::truncate(&pin.told(all()), MENU_TITLE)).unwrap_or_default()
+            }
             Item::Notice(n) => self.notice_log.get(n).map(|past| past.line(&self.zone)).unwrap_or_default(),
             // Its name and level: `Slack · See`.
             Item::DesktopApp(at) => self
@@ -1096,6 +1133,12 @@ impl Model {
             // Not over the side rail's map.
             MenuOf::CityLayers(At::Rail) => self.rail_page() == Some(Page::City),
             MenuOf::CityLayers(at) => self.empty_places().contains(at) && self.city_at(*at).is_some(),
+            // Not once it was read again: its places are other pins'.
+            MenuOf::CityPins { at, layer, read, .. } => {
+                self.menu_there(&MenuOf::CityLayers(*at))
+                    && (self.empty_folder(*at).and_then(|dir| self.city_layer_on(dir, *layer)))
+                        .is_some_and(|on| on.read == *read)
+            }
             MenuOf::DesktopApps | MenuOf::DesktopApp(_) | MenuOf::Notices => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
@@ -1326,6 +1369,16 @@ impl Model {
             (MenuOf::CallMode, Item::CallMode(mode)) => return Some(Action::CallMode { mode: *mode }),
             (MenuOf::CityLayers(_), Item::CityLayer(pick)) => {
                 return Some(Action::CityLayers { layers: self.city_layers.picked(*pick) });
+            }
+            (MenuOf::CityLayers(at), Item::OwnLayer(layer)) => {
+                let folder = self.empty_folder(*at)?.to_string();
+                return Some(Action::ConfigTs(Step::Layer { folder, layer: *layer }));
+            }
+            (MenuOf::CityPins { at, layer, read, browser, .. }, Item::CityPin(pin)) => {
+                let (folder, pin) = (self.empty_folder(*at)?.to_string(), usize::from(*pin));
+                let beside = crate::model::own_layers::pane_of(*at);
+                let open = Step::PinOpen { folder, layer: *layer, read: *read, pin, browser: *browser, beside };
+                return Some(Action::ConfigTs(open));
             }
             // The app's levels, in the same place, the keys on them if they were here.
             (MenuOf::DesktopApps, Item::DesktopApp(at)) => {
@@ -1683,7 +1736,8 @@ impl Model {
             | Action::CallMode { .. }
             | Action::WorkPush { .. }
             | Action::TaskSlow { .. }
-            | Action::CityLayers { .. }) => self.act(action, effects),
+            | Action::CityLayers { .. }
+            | Action::ConfigTs(_)) => self.act(action, effects),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
@@ -1749,7 +1803,7 @@ mod tests {
     use super::*;
     use crate::Axis::Right;
     use crate::edit::Edit;
-    use crate::marks::MarkInput;
+    use crate::inline_input::InlineInput;
     use crate::model::{Kind, Origin, PickItem};
     use crate::workbook::USERS_ALONE;
 
@@ -1869,13 +1923,13 @@ mod tests {
         m.update(menu_key("enter"));
         assert_eq!((m.row_menu(), m.field().map(|(of, _)| of)), (None, Some("workbook")));
         m.update(Action::FieldEdit { edit: Edit::Insert("dri".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(names(&m), ["dri"]);
         // A click on an item takes it by its place; a place there is not closes the menu.
         let mut m = listed();
         m.update(open(row.clone(), false));
         m.update(Action::RowMenuChoose { index: Some(7) });
-        assert_eq!((m.row_menu(), m.mark_input.is_none()), (None, true));
+        assert_eq!((m.row_menu(), m.inline_input.is_none()), (None, true));
         m.update(open(row, false));
         m.update(Action::RowMenuChoose { index: Some(0) });
         assert_eq!(m.field().map(|(of, _)| of), Some("workbook"));
@@ -1888,7 +1942,7 @@ mod tests {
         for key in ["x", "r", "j", "k", "escape", "space", "a", "backspace"] {
             let mut m = opened();
             m.update(menu_key(key));
-            assert_eq!((m.row_menu(), m.mark_input.is_none()), (None, true), "{key}");
+            assert_eq!((m.row_menu(), m.inline_input.is_none()), (None, true), "{key}");
         }
     }
 
@@ -1928,7 +1982,7 @@ mod tests {
         // Moved: closed, and ↵ after it takes nothing.
         m.update(drawn(DOTS.map(|at| Rect { y: at.y - 30., ..at })));
         m.update(menu_key("enter"));
-        assert_eq!((m.row_menu(), names(&m), m.mark_input.is_none()), (None, vec!["Workspace 2"], true));
+        assert_eq!((m.row_menu(), names(&m), m.inline_input.is_none()), (None, vec!["Workspace 2"], true));
         // Not drawn any more: closed.
         let mut m = opened();
         m.update(drawn(None));
@@ -1961,7 +2015,7 @@ mod tests {
         for action in theirs {
             m.update(action.sent_by(Origin::Socket));
         }
-        assert_eq!((m.row_menu().map(|(menu, _)| menu.selected), m.mark_input.is_none()), (Some(Some(0)), true));
+        assert_eq!((m.row_menu().map(|(menu, _)| menu.selected), m.inline_input.is_none()), (Some(Some(0)), true));
     }
 
     /// Review: a client's `picker` opened over the user's menu, whose keys the menu still took.
@@ -2000,8 +2054,8 @@ mod tests {
         assert_eq!(items(&m), [Item::Rename]);
         // Rename types the name in the item on the top row.
         m.update(Action::RowMenuChoose { index: None });
-        assert!(matches!(m.mark_input, Some(MarkInput::Workbook { workbook: 1, .. })));
-        m.update(Action::MarkCancel);
+        assert!(matches!(m.inline_input, Some(InlineInput::Workbook { workbook: 1, .. })));
+        m.update(Action::InlineCancel);
         // Off the row (a client's × leaves it listed): no menu there.
         m.update(Action::WorkbookNew { uid: UID_2.into() });
         m.update(Action::SpaceHide { index: None }.sent_by(Origin::Socket));
@@ -2020,11 +2074,11 @@ mod tests {
         m.update(open(ListRow::Task(1).into(), true));
         assert_eq!(m.row_menu().map(|(_, items)| items.first().copied()), Some(Some(Item::Rename)));
         m.update(Action::RowMenuChoose { index: None });
-        assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
+        assert!(matches!(m.inline_input, Some(InlineInput::Task { task: 1, .. })));
 
         // Hover cards stay off while the menu or the name field is open.
         assert!(!m.task_hover());
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         assert!(m.task_hover());
         m.update(open(ListRow::Task(1).into(), false));
         assert!(!m.task_hover());
@@ -2180,8 +2234,8 @@ mod tests {
             m.update(open(row.clone(), false));
             assert!(m.row_menu().is_some(), "{row:?}: no menu");
             m.update(Action::RowMenuChoose { index: Some(0) });
-            assert!(m.mark_input.is_some(), "{row:?}: no name typed");
-            m.update(Action::MarkCancel);
+            assert!(m.inline_input.is_some(), "{row:?}: no name typed");
+            m.update(Action::InlineCancel);
             m.update(Action::OpenCompose { text: String::new() });
             assert_eq!(m.compose_line().map(String::as_str), Some("half"), "{row:?}: line kept");
             m.update(Action::CloseCompose);
@@ -2199,8 +2253,8 @@ mod tests {
         assert_eq!(items(&m), [Item::Rename, Item::Close]);
         assert_eq!(m.row_menu_action(Some(1)), Some(Action::CloseTab { index: Some(m.active) }));
         m.update(Action::RowMenuChoose { index: None });
-        assert!(matches!(m.mark_input, Some(MarkInput::Tab { tab, .. }) if tab == first));
-        m.update(Action::MarkCancel);
+        assert!(matches!(m.inline_input, Some(InlineInput::Tab { tab, .. }) if tab == first));
+        m.update(Action::InlineCancel);
         // Home's own tab, or one not on the row on show: none.
         m.update(Action::RowMenu { row: MenuOf::Tab(HOME_TAB), dots: DOTS, keys: false });
         assert!(m.row_menu().is_none());

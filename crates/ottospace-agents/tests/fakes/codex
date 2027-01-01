@@ -3,7 +3,7 @@
 # JSON-RPC line by replaying a fixture from $FAKE_FIXTURES. Starts no model session.
 printf '%s\n' "$@" >"$FAKE_DIR/argv"
 # A fixture's `{"id":3,"result":…}` takes the request's own id: a limits read may come between.
-replay() { grep -v '"_fixture"' "$FAKE_FIXTURES/$1" | sed "s/^{\"id\":[0-9]*,\"result\"/{\"id\":$id,\"result\"/"; }
+replay() { grep -v '"_fixture"' "$FAKE_FIXTURES/$1" | sed "s/^{\"id\":[0-9]*,\"result\"/{\"id\":$id,\"result\"/;s|\"CWD\"|\"$PWD\"|g"; }
 turn=0
 while IFS= read -r line; do
   printf '%s\n' "$line" >>"$FAKE_DIR/stdin"
