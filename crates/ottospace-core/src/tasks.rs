@@ -861,6 +861,8 @@ pub enum RefKind {
     Mark,
     /// An installed app that was not running.
     App,
+    /// A name a list of `config.ts` gave, e.g. a ticket: `Ref::of`.
+    Tag,
 }
 
 /// Something a task points at, as it was when the task was added. `title`, `cwd`, `program`
@@ -888,6 +890,9 @@ pub struct Ref {
     /// Where an app that was not running is installed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundle: Option<String>,
+    /// A tag's list, by title: it alone says what the name means.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 /// Who works a task, the paths it is about and the skills it loads.

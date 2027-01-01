@@ -1063,6 +1063,8 @@ pub struct Added {
     /// The skills its `$skill` tags asked for, in the first message.
     pub skills: Vec<String>,
     pub folder: Option<String>,
+    /// What its tags gave, in the first message: each name, and whether it gave some (`tag_context`).
+    pub context: Vec<(String, bool)>,
     /// It writes a new routine: told how in its instructions (`routines::authoring`).
     pub authoring: bool,
     /// It asks nothing (`Launch::bypass`). Not a row of the dot's list.
@@ -1070,8 +1072,8 @@ pub struct Added {
 }
 
 impl Added {
-    /// How many rows the dot's list has: the guidance, the server, the brief, the folder, how to
-    /// write a routine.
+    /// How many rows the dot's list has: the guidance, the server, the brief, the folder, what its
+    /// tags gave, how to write a routine.
     pub fn count(&self) -> usize {
         [
             self.guidance.is_some(),
@@ -1079,6 +1081,7 @@ impl Added {
             self.briefed,
             !self.skills.is_empty(),
             self.folder.is_some(),
+            !self.context.is_empty(),
             self.authoring,
         ]
         .into_iter()
@@ -1105,7 +1108,17 @@ pub fn added(launch: &Launch, served: bool, briefed: bool, folder: Option<String
         Via::Nowhere => None,
     };
     let (tools, skills): (&'static [&'static str], _) = (if tools { &MCP_TOOLS } else { &[] }, launch.skills.clone());
-    Added { guidance, via, tools, briefed, skills, folder, authoring: false, bypass: launch.bypass }
+    Added {
+        guidance,
+        via,
+        tools,
+        briefed,
+        skills,
+        folder,
+        context: Vec::new(),
+        authoring: false,
+        bypass: launch.bypass,
+    }
 }
 
 /// What ottospace adds to a task's agent's run (`Launch::command`, a native start): its guidance

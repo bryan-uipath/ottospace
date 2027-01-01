@@ -2734,8 +2734,10 @@ impl Model {
                 }
                 self.views.retain(|(of, _)| *of != subject);
                 self.views.push((subject.clone(), shows));
-                // The process in the other view ends first; the session goes on in this one after.
-                if self.agent_runs(&subject) && !self.switching.contains(&subject) {
+                // The process in the other view ends first; the session goes on in this one after. A start that still waits
+                // for its tags has none: it starts in this view.
+                let waits = self.contexts_awaited(&subject).is_some();
+                if self.agent_runs(&subject) && !waits && !self.switching.contains(&subject) {
                     self.switching.push(subject.clone());
                     effects.push(Effect::StopAgent { task: subject });
                 }

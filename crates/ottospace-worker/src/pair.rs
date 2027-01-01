@@ -146,10 +146,14 @@ fn talk(
                             return Err(format!("{e}; the code is spent"));
                         }
                         // Checked again under the lock: a main of this name paired meanwhile.
-                        let entry = Main { name: main_name.clone(), addr: addr.into(), pin };
+                        let mut entry = Main { name: main_name.clone(), addr: addr.into(), others: Vec::new(), pin };
                         let saved = home.edit_mains(|mains| {
                             if mains.iter().any(|m| m.name == entry.name && m.pin.peer != entry.pin.peer) {
                                 return Err(format!("a main named {} paired meanwhile", entry.name));
+                            }
+                            // Paired on another network: found on both.
+                            if let Some(was) = mains.iter().find(|m| m.pin.peer == entry.pin.peer) {
+                                entry.keep_addrs(was);
                             }
                             mains.retain(|m| m.pin.peer != entry.pin.peer);
                             mains.push(entry);

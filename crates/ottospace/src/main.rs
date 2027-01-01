@@ -3446,6 +3446,7 @@ impl Workspace {
                 | Effect::ConfigTsItem { .. }
                 | Effect::ConfigTsItems { .. }
                 | Effect::ConfigTsTagsRead { .. }
+                | Effect::ConfigTsContext { .. }
                 | Effect::ConfigTsTagsKeep { .. }
                 | Effect::ConfigTsPins { .. }
                 | Effect::ConfigTsKeyTaken { .. }
