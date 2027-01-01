@@ -239,7 +239,10 @@ mod tests {
     fn a_city_layer_is_listed_and_yours_takes_the_place_of_ours() {
         use crate::model::own_layers::OwnLayer;
         let mut m = model();
-        let layers = || Registered { layers: vec![OwnLayer { title: "Sentry".into() }], ..Registered::default() };
+        let layers = || Registered {
+            layers: vec![OwnLayer { title: "Sentry".into(), heat: false, actions: vec![] }],
+            ..Registered::default()
+        };
         step(&mut m, Step::BuiltIn { said: Ok(layers()) });
         step(&mut m, Step::Ran { hash: "a".into(), said: Ok(layers()), taken: vec![] });
         let what = What { of: Of::Layer, built_in: false, id: "Sentry".into() };

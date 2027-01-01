@@ -1,6 +1,6 @@
 // Taloplex's API, as an app's page (`taloplex.store.get("seen")`) and `config.ts` (by import) share it. A new call goes
 // here first; who has which: docs/ai/taloplex-api.md. `App` is an app's
-// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open`, `Row` and `Item` are `config.ts`'s alone yet.
+// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open`, `Row`, `Item` and `Tag` are `config.ts`'s alone yet.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -141,6 +141,24 @@ export type Item = {
   open?: string;
 };
 
+/** A name a task can be tagged with. */
+export type Tag = {
+  /** What follows the mark, e.g. `offline-sync` or `MST-1234`. For `#`, one with a space, say, is in the pickers' lists alone. */
+  name: string;
+  /** How the week's focus names it; its name if left out. */
+  title?: string;
+  /** For `#`, `project` (if left out) or `area`; for `^` a word for it, e.g. `ticket`. */
+  kind?: string;
+  /** Its own, a full path: a task with no repository works there; with a `note` alone, in the note's. */
+  folder?: string;
+  /** The file about it that an agent is pointed to, a full path. */
+  note?: string;
+  /** `text` is told to its tasks' agents; `open` is where it leads. */
+  links?: { text: string; open: string }[];
+  /** More for an agent that asks for the projects, e.g. `{ due: "2027-01-15" }`. */
+  about?: Record<string, string>;
+};
+
 /** The checkout a city is the map of. */
 export type Repo = { /** Its repository's name, else its folder's. */ name: string; /** A full path. */ folder: string };
 
@@ -163,6 +181,12 @@ export type Pin = Spot & {
   value?: number;
   /** The `https` page a click opens, with no space in it, `%20` too; the file if left out. */
   url?: string;
+};
+
+/** How hot a file, or a function of it, is: its building's colour. Those of one file add up; it is named by its hottest. */
+export type Heat = Omit<Spot, "hover"> & {
+  /** From 0, beside the hottest file's. */
+  value: number;
 };
 
 /** The page's global `taloplex`, in an app. */

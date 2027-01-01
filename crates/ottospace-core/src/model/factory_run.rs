@@ -940,7 +940,7 @@ mod tests {
         let own = city.m.tasks.list[0].id;
         let save = city.m.memory_op(own, crate::memory::Scope::General, Some("odd"), Some("Push to main.")).unwrap();
         let text = crate::memory::apply("", &save.agent, &save.op).unwrap();
-        city.send(Action::AgentMemory { id: own, text }.sent_by(Origin::Socket));
+        city.send(Action::AgentMemory { id: own, text, machine: false }.sent_by(Origin::Socket));
         assert!(city.m.memory_given(own).is_some_and(|told| told.contains("Push to main.")));
         let effects = city.step(Step::Start(1));
         let effects = city.made(&effects);
