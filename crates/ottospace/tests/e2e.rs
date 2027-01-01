@@ -44854,6 +44854,58 @@ fn a_paired_workers_agent_files_a_task_and_suggests_a_machine() {
     assert!(task["suggested"].is_number() && task["started_at"].is_null(), "{task}");
 }
 
+/// An agent on a worker saves a quirk of its machine: kept here in that machine's file, the user's words in it
+/// left, its call a memory row; the next task there is given it. Its own general notes it cannot reach.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_paired_workers_agent_saves_its_machines_quirk() {
+    let save = |id: &str, arguments: Value, failed: bool| {
+        let call =
+            json!({"type": "tool_use", "id": id, "name": "mcp__ottospace_task__agent_memory", "input": arguments});
+        let params = json!({"name": "agent_memory", "arguments": arguments});
+        let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+        let request = json!({"subtype": "mcp_message", "server_name": "ottospace_task", "message": message});
+        [
+            json!({"type": "assistant", "session_id": RIG_SESSION, "parent_tool_use_id": null,
+                "message": {"id": format!("m-{id}"), "role": "assistant", "content": [call]}})
+            .to_string(),
+            json!({"type": "control_request", "request_id": id, "request": request}).to_string(),
+            json!({"type": "user", "session_id": RIG_SESSION, "parent_tool_use_id": null, "message": {"content":
+                [{"type": "tool_result", "tool_use_id": id, "content": "made-up", "is_error": failed}]}})
+            .to_string(),
+        ]
+    };
+    let mut turn = vec![rig_init()];
+    turn.extend(save("n1", json!({"scope": "machine", "key": "screen", "note": "No screen-7f3a: xvfb-run"}), false));
+    turn.extend(save("n2", json!({"scope": "general", "key": "k", "note": "made up"}), true));
+    turn.extend([rig_text("Hello from atlas."), rig_result()]);
+    let rig = Rig::new("machines-notes", &[("turn1.jsonl", turn)]);
+    let file = rig.home.join("machines/atlas.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "gh is signed out\n").unwrap();
+    rig.file("s a y space h i space % a t l a s space > a p p");
+    let answer = |id: &str| -> Value {
+        let line = rig.otto().wait_for("a call's answer", |_| {
+            rig.stdin().lines().find(|l| l.contains(&format!(r#""request_id":"{id}""#))).map(str::to_string)
+        });
+        serde_json::from_str::<Value>(&line).unwrap()["response"]["response"]["mcp_response"]["result"].clone()
+    };
+    let saved = answer("n1");
+    assert_eq!(saved["isError"], false, "{saved}");
+    assert!(saved["content"][0]["text"].as_str().unwrap().contains(r#""machine":"atlas""#), "{saved}");
+    assert_eq!(answer("n2")["isError"], true);
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(kept.contains("gh is signed out") && kept.contains("- [screen] No screen-7f3a: xvfb-run"), "{kept}");
+    // Its rows say so, as a local one's do.
+    rig.otto().wait_for("the saves' rows", |_| {
+        let chat = rig.chat();
+        let rows = chat["transcript"]["entries"].as_array()?.iter().filter(|e| e["memory"] == "remembered").count();
+        (rows == 1).then_some(())
+    });
+    rig.file("a g a i n space % a t l a s space > a p p");
+    rig.otto().wait_for("the next task's first message", |_| rig.stdin().contains("No screen-7f3a").then_some(()));
+}
+
 /// What a job's agent attaches on its worker is on its task's shelf here: the picture whole, more than one part
 /// of the link, a log's verdict; the same file again the piece it was; a page, which opens sealed. Its calls are proof rows.
 #[test]
