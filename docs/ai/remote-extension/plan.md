@@ -52,7 +52,7 @@ export type Tasks = {
   /** What is said in one, without what you typed and did not send. */
   conversation(id: number): Promise<Conversation>;
   /** Permission `tasks: "start"`. `started: false`: filed, and it waits. `busy`: past a limit. `repo`: its folder. */
-  start(task: { title: string; body?: string; repo?: string }): Promise<{ id: number; started: boolean }>;
+  start(task: { title: string; body?: string; repo?: string; runner?: string; project?: string; priority?: number }): Promise<{ id: number; started: boolean }>;
   /** Permission `tasks: "steer"`, as are the two below. Queued if its agent works. */
   message(id: number, text: string): Promise<void>;
   /** Ends its turn. */
@@ -207,7 +207,7 @@ service("Phone", {
 });
 ```
 
-Ours adds what this leaves out: the page, and each client paired by a code with a credential of its own, kept in `store`. Removing one closes its connection, and nothing of it is done after. It is plain TypeScript, to copy.
+Ours adds what this leaves out: the page, and each client paired by a code with a credential of its own, kept in `store`. Removing one closes its connection and refuses what it asks after; a message Rust already took is still given to its agent, and the removal says so. It is plain TypeScript, to copy.
 
 **An act whose answer was lost is not sent again by itself**: it may have been done. The client says so and reads the task. The same message id sent twice while it runs is done once.
 
@@ -237,7 +237,7 @@ does to the phone today. The core is handed the hiding, as it has no access to t
 this Mac. Ours gives each client its own credential; someone else's may not.
 
 **Where it is hosted is part of that.** A tunnel or a relay that ends the encryption (Cloudflare's does) reads all that passes, the client's secret too, and could act as it. Tailscale's does not.
-Ours signs each message, so the secret never crosses: that stops a relay acting later as your phone, and no more. It still reads what passes, and if it serves the page it can change the page. A relay you do not trust needs encryption end to end and a
+Ours signs each message, with a number that only goes up and is kept in `store`, so the secret never crosses and an old message is refused: that stops a relay acting later as your phone, and no more. It still reads what passes, and if it serves the page it can change the page. A relay you do not trust needs encryption end to end and a
 client that came another way, an app. Ours has neither to start with, and its setup says so.
 
 **Steering is more than words.** A message directs an agent with its repository, its tools and your logins, and some of what it does asks nobody. So `steer` without `terminals: "type"` still makes commands run; its question says so.
@@ -256,10 +256,11 @@ it did not have still asks, and What Runs shows it and takes it back. Never for 
 
 | | |
 |---|---|
-| `tasks` | `read`: `list`, `brief`, and the lists of repositories, agents, machines, routines, projects and pull requests. `start`. `steer`: `message`, `stop`, `snooze`, the queue. `unasked`. `say` has none of its own: it gives back what it would do, and each act is a call, with its permission and limits |
+| `tasks` | `read`: `list`, `brief`, and the lists of repositories, agents, machines, routines, projects and pull requests. `start`. `steer`: `message`, `stop`, `snooze`, the queue. `unasked`. |
+| `say` | To have words, or a recording, read: it runs no tool and gives back what it would do. Each act is then a call, with its own permission and limits. It reads a conversation only with `conversations` |
 | `conversations` | `read`: `conversation`, `output`, and their events |
 | `cards`, `terminals` | `read`, and `answer` or `type` |
-| `changes` | `read`: `changes`, `diff`, `workspace`, `city` |
+| `changes` | `read`: `changes`, `diff`, `workspace` (its panes by name; a screen is `terminals`' alone), `city` |
 | `repos`, `machines` | `propose` |
 | `mac` | `read`: `mac.status` |
 | `alone` | To run as a service at all |
