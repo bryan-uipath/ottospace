@@ -5659,6 +5659,7 @@ impl Action {
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
                 | config_ts::Step::RowOpen { .. }
+                | config_ts::Step::Pressed { .. }
                 | config_ts::Step::ItemSaid { .. }
                 | config_ts::Step::TagsSaid { .. }
                 | config_ts::Step::Ended { .. }
@@ -6788,6 +6789,16 @@ pub enum Effect {
         ask: u64,
         /// The rows open in it, by key, else title.
         unfolded: Vec<String>,
+    },
+    /// Run `run` of its section `title`, given `with`, as the user pressed a row (`config_ts::Step::Pressed`). No `hash`:
+    /// as `ConfigTsRows`. `folder`: the workspace's as it was pressed. `first`: no press ran just before, so the card of an older one goes.
+    ConfigTsPress {
+        hash: Option<String>,
+        title: String,
+        run: String,
+        with: Vec<serde_json::Value>,
+        folder: Option<String>,
+        first: bool,
     },
     /// Read its status item `id` (`config_ts::Step::ItemSaid`), of the text kept of `hash`.
     ConfigTsItem {
@@ -11195,6 +11206,7 @@ impl Model {
         self.settle_brief();
         self.settle_branches(&mut effects);
         self.settle_project_name();
+        self.own_closed();
         // The name's typing ended another way (a click elsewhere): the keyboard is not given back.
         if self.inline_input.is_none() {
             self.rename_over_talk = None;

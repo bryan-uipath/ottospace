@@ -1,6 +1,6 @@
 // Taloplex's API, as an app's page (`taloplex.store.get("seen")`) and `config.ts` (by import) share it. A new call goes
 // here first; who has which: docs/ai/taloplex-api.md. `App` is an app's
-// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Tasks`, `Open`, `Projects`, `Settings`, `Row`, `Item` and `Tag` are `config.ts`'s alone yet.
+// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Tasks`, `Open`, `Files`, `Projects`, `Settings`, `Row`, `Item` and `Tag` are `config.ts`'s alone yet.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -12,6 +12,8 @@ export type Failure = Error & {
     | "unavailable" // It could not be read or written now; the host did not answer, or the user put the question off (ask again after their next click, not in a loop); in `config.ts`, or asked at its top level, not in a command.
     | "not_approved" // `fetch`: `app.json` does not list the host, or lists it only to read, or the user blocked it.
     | "busy" // `fetch`: too many at once.
+    | "changed" // `files.write` alone, in `config.ts`: the file is not as you read it.
+    | "unsaved" // `files.write` alone: the file has text in Taloplex that is not saved.
     | "failed" // `shell.cmd` alone, in `config.ts`: the line did not run, or ended with another exit code.
     | "timeout"; // `shell.cmd` alone: it took too long.
 };
@@ -158,6 +160,17 @@ export type Open = {
   file(path: string): Promise<void>;
 };
 
+export type Files = {
+  /**
+   * Writes a file whole or not at all (one with other hard links in place), its folders made, if its text still is `was` (null: it is not there yet). `in`: the folder
+   * it must be in, by full path, with no link on the way. Up to 1 MB. In a command or what a row's `press` runs, never as something is read.
+   */
+  write(path: string, text: string, how: { was: string | null; in: string }): Promise<void>;
+};
+
+/** What a press runs: a function of the section's `run`, by name, given `with` (4,000 characters of JSON at most). */
+export type Act = { run: string; with?: Json[] };
+
 /** What a row's end says, before its `detail`: some text, a pin or both. */
 export type Fact = { text?: string; icon?: "pin"; tone?: "warning" | "needs_you" | "error" };
 
@@ -183,8 +196,10 @@ export type Row = {
   check?: boolean;
   /** At the row's end, in order: 3 at most. */
   facts?: Fact[];
-  /** The file a click or ↵ opens in the viewer, by its full path. */
+  /** What a click or ↵ opens: a file in the viewer, by its full path; a terminal in a folder, by one that ends in `/` (a repository in Repos: its workspace); a page, `https://…`. */
   open?: string;
+  /** What a click or ↵ runs, in place of `open`. With `check`, the box, which has a `key` if another beside it has its title: it is ticked at once, and stays in the list, struck through, until the section closes. */
+  press?: Act;
   /** The `Runner.name` of each agent it is of: their icons, at the row's end. One Taloplex does not know is left out. None on a top heading. */
   runners?: string[];
   /**

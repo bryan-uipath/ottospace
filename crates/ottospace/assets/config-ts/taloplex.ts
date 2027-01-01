@@ -9,6 +9,7 @@ import type {
   Entry,
   Fact,
   Failure,
+  Files,
   Item,
   Model,
   Open,
@@ -80,14 +81,14 @@ export function command(title: string, run: () => unknown, { key }: CommandOptio
 }
 
 /** Where one is registered, for What Runs…: a status item by its id. */
-export type Placed = { of: "command" | "section" | "status" | "layer"; id: string; line: number };
+export type Placed = { of: "command" | "section" | "status" | "layer"; id: string; line: number; file?: string };
 
 export const lines: Placed[] = [];
 
 function placed(of: Placed["of"], id: string): void {
   // The innermost frame in the file: the line that calls `command`, `section` or `status`.
-  const line = /config\.ts:(\d+)/.exec(new Error().stack ?? "")?.[1];
-  if (line) lines.push({ of, id, line: Number(line) });
+  const [, file, line] = /(config|\w+\.builtins)\.ts:(\d+)/.exec(new Error().stack ?? "") ?? [];
+  if (line) lines.push({ of, id, line: Number(line), file: file === "config" ? undefined : `${file}.ts` });
 }
 
 /** What was thrown, and its line in the file: `host.ts` and `live-thread.ts` say it. */
@@ -111,6 +112,11 @@ export type SectionOptions = {
   rows: (now: { unfolded: string[] }) => Entry[] | Promise<Entry[]>;
   /** What it says while there is no row. */
   empty?: string;
+  /**
+   * What a row's `press` runs, by name: given its `with`, then for a box whether it is now ticked. You see the tick at once;
+   * it runs after, one press at a time, 60 seconds at most, and then the rows are read again. If it throws, the box is as it was and a card says why.
+   */
+  run?: Record<string, (...given: any[]) => unknown>;
 };
 
 export type Section = { title: string } & SectionOptions;
@@ -119,30 +125,39 @@ export type Section = { title: string } & SectionOptions;
 export const sections: Section[] = [];
 
 /** Adds a section: a button in the left rail that opens a list. 8 at most. Its rows are looked at here, before Taloplex draws them. */
-export function section(title: string, { icon, rows, empty }: SectionOptions): void {
+export function section(title: string, { icon, rows, empty, run }: SectionOptions): void {
   title = titled("section", title);
   if (!ICONS.includes(icon)) throw new Error(`section "${title}": its icon is none of ${ICONS.join(", ")}`);
   if (typeof rows !== "function") throw new Error(`section "${title}": its rows are not a function`);
   if (empty !== undefined && typeof empty !== "string") throw new Error(`section "${title}": its empty is no text`);
+  if (run !== undefined && !(run && Object.values(run).every((one) => typeof one === "function"))) throw new Error(`section "${title}": its run holds more than functions`);
   if (sections.some((known) => known.title === title)) throw new Error(`section "${title}" is there twice`);
   if (sections.length === 8) throw new Error(`section "${title}": there are 8 already`);
-  sections.push({ title, icon, rows, empty: empty?.toWellFormed() });
+  sections.push({ title, icon, rows, empty: empty?.toWellFormed(), run });
   placed("section", title);
 }
 
 const ROW_ICONS = ["link", "web", "folder", "robot"];
 const FACT_TONES = ["warning", "needs_you", "error"];
 
+/** JSON with no half emoji in it, which would fail the whole list. */
+const sound = (value: unknown) => JSON.parse(JSON.stringify(value ?? null, (_, of) => (typeof of === "string" ? of.toWellFormed() : of)));
+
 /** An entry as Taloplex reads it: rows to come are none, and `later`. */
 type Given = Omit<Row, "rows"> & { rows?: (Given | { task: number })[]; later?: true };
 
-/** What a section's `rows` gave, if it is right: `host.ts` asks. */
-export function checked(all: unknown): (Given | { task: number })[] {
+/** What a section's `rows` gave, if it is right, its presses in `run`: `host.ts` asks. */
+export function checked(all: unknown, run: SectionOptions["run"] = {}): (Given | { task: number })[] {
   let count = 0;
   const texts = ["key", "detail", "hover", "open"] as const;
   const look = (rows: unknown, depth: number): (Given | { task: number })[] => {
     if (!Array.isArray(rows)) throw new Error("rows: they are not a list");
     if (depth > 8) throw new Error("rows: a heading is more than eight deep");
+    // A tick stays with its box by this name.
+    const boxes = new Set<string>();
+    const twice = rows.filter((row) => row?.check != null && row.press != null).map((row) => row.key ?? row.title)
+      .find((name) => boxes.size === boxes.add(name).size);
+    if (twice !== undefined) throw new Error(`row "${twice}": another box beside it has its name: give each a key of its own`);
     return rows.map((row) => {
       if (++count > 3000) throw new Error("rows: more than 3,000");
       if (row?.task !== undefined) {
@@ -154,7 +169,13 @@ export function checked(all: unknown): (Given | { task: number })[] {
       for (const text of texts) {
         if (row[text] != null && typeof row[text] !== "string") throw wrong(`its ${text} is no text`);
       }
-      if (row.open != null && !row.open.startsWith("/")) throw wrong("its open is not a full path");
+      if (row.open != null && !/^(\/|https?:\/\/)/i.test(row.open)) throw wrong("its open is neither a full path nor a page");
+      if (row.press != null) {
+        const { run: name, with: given = [] } = row.press;
+        if (row.open != null || row.rows != null) throw wrong("it has a press, so no open and no rows");
+        if (typeof name !== "string" || !Object.hasOwn(run, name)) throw wrong("its press runs nothing of its section's run");
+        if (!Array.isArray(given) || JSON.stringify(given).length > 4000) throw wrong("its press's with is not a list of 4,000 characters of JSON at most");
+      }
       const { emoji, file } = row.icon ?? {};
       if (row.icon != null && !ROW_ICONS.includes(row.icon) && typeof (emoji ?? file) !== "string") {
         throw wrong(`its icon is none of ${ROW_ICONS.join(", ")}, { emoji } and { file }`);
@@ -173,12 +194,13 @@ export function checked(all: unknown): (Given | { task: number })[] {
       if (row.runners != null && !(Array.isArray(row.runners) && row.runners.every((name: unknown) => typeof name === "string"))) {
         throw wrong("its runners are not a list of names");
       }
-      const { title, key, detail, hover, icon, tone, open } = row;
+      const { title, key, detail, hover, icon, tone, open, press } = row;
       // Half an emoji, cut by the file, would fail the whole list.
       const whole = (text?: string | null) => text?.toWellFormed();
       const later = row.rows === "later";
       return {
         title: title.toWellFormed(), key: whole(key), detail: whole(detail), hover: whole(hover), tone, open: whole(open),
+        press: press ? { run: press.run, with: (press.with ?? []).map(sound) } : undefined,
         icon: typeof emoji === "string" ? { emoji: emoji.toWellFormed() } : typeof file === "string" ? { file: file.toWellFormed() } : icon,
         check: row.check ?? undefined, count: row.count ?? undefined,
         facts: row.facts?.map(({ text, icon, tone }: Fact) => ({ text: whole(text) ?? "", icon, tone })),
@@ -623,6 +645,21 @@ export const projects: Projects = { list: () => ask("projects.list", () => ({ op
 export const settings: Settings = { get: (key) => ask("settings.get", () => ({ op: "setting", key })) };
 
 export const workspace: Workspaces = { current: () => ask("workspace.current", () => ({ op: "workspace" })) };
+
+const WHY: Partial<Record<Failure["code"], string>> = {
+  changed: "the file changed since it was read: try again",
+  unsaved: "it has unsaved changes: save them first",
+  bad_input: "the file is a link, or not in that folder",
+  unavailable: "the file could not be written now",
+};
+
+export const files: Files = {
+  write: (path, text, { was, in: folder }) =>
+    ask<void>("files.write", () => ({ op: "write", path, text, was, in: folder })).catch((failure: Failure) => {
+      failure.message = WHY[failure.code] ?? failure.message;
+      throw failure;
+    }),
+};
 
 export const tasks: Tasks = { list: () => ask("tasks.list", () => ({ op: "tasks" })) };
 

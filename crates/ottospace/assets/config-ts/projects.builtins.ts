@@ -1,8 +1,10 @@
-// Your to-dos, projects, areas and resources, read from your notes folder. It only shows them yet: to add, tick, pin or
+// Your to-dos, projects, areas and resources, read from your notes folder. You tick and open here; to add, pin or
 // archive, use Projects, which it is to take the place of.
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { type Entry, type Fact, type Project, type Row, projects, section, settings } from "taloplex";
+import { dirname, resolve } from "node:path";
+import { type Entry, type Fact, type Project, type Row, files, projects, section, settings } from "taloplex";
 
 const DAY = 86_400_000;
 const NOTE_BYTES = 256 * 1024;
@@ -46,12 +48,12 @@ function start(path: string): string {
   }
 }
 
-/** A text's lines past its front matter and outside code blocks, and the front matter's own. */
-function parts(text: string): { front: string[]; lines: string[] } {
+/** A text's lines past its front matter and outside code blocks, each with its number from 0, and the front matter's own. */
+function parts(text: string): { front: string[]; lines: [number, string][] } {
   const all = text.split(/\r?\n/);
   const end = all[0].trimEnd() === "---" ? all.findIndex((line, at) => at > 0 && line.trimEnd() === "---") : -1;
   let fence = "";
-  const lines = all.slice(end + 1).filter((line) => {
+  const lines = [...all.entries()].slice(end + 1).filter(([, line]) => {
     const [, mark = "", rest = ""] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
     if (!fence) fence = mark;
     else if (mark.startsWith(fence) && !rest.trim()) fence = "";
@@ -78,6 +80,10 @@ type Note = {
   priority?: number;
   /** As its note has it: `2027-01-15`. */
   due?: string;
+  /** As its note has them: `~/code/app`, `../plan.md`, `https://…`; 20 at most. */
+  links: string[];
+  /** The folder they start from. */
+  from: string;
   /** The keys of its front matter that do not read. */
   unread: string[];
 };
@@ -96,13 +102,32 @@ function changed(path: string, folder: boolean): number {
   return last;
 }
 
+/** A value without its comment and quotes. */
+function plain(value: string): string {
+  const [, , quoted] = /^\s*(["'])(.*?)\1/.exec(value) ?? [];
+  return quoted ?? value.replace(/(^|\s)#.*$/, "").trim();
+}
+
+/** `links:` and what is on its line, `a` or `[a, "b,c"]`, or under it, `- a`. */
+function linksOf(lines: string[]): string[] {
+  const at = lines.findLastIndex((line) => line.startsWith("links:"));
+  if (at < 0) return [];
+  const own = lines[at].slice("links:".length).trim();
+  const [, list] = /^\[(.*?)(?:\]\s*(?:#.*)?|\s+#.*)?$/.exec(own) ?? [];
+  const under = lines.slice(at + 1).map((line) => line.trim());
+  // An empty item, a comment and a blank line end no list.
+  const end = under.findIndex((line) => line && line !== "-" && !/^(#|- )/.test(line));
+  const items = under.slice(0, end < 0 ? undefined : end).filter((line) => line.startsWith("- ")).map((line) => line.slice(2));
+  const first = list === undefined ? [own] : (list.match(/(?:"[^"]*"|'[^']*'|[^,"'])+/g) ?? []);
+  return [...first, ...items].map((value) => plain(value)).filter(Boolean).slice(0, 20);
+}
+
 /** What its front matter says: an icon, a priority and a due date. */
 function frontOf(lines: string[]): Pick<Note, "icon" | "priority" | "due" | "unread"> {
   const said = new Map<string, string>();
   for (const line of lines) {
     const [, key = "", value = ""] = /^(icon|priority|due):[ \t]*(.*?)[ \t]*$/.exec(line) ?? [];
-    const [, , quoted] = /^(["'])(.*?)\1/.exec(value) ?? [];
-    if (key) said.set(key, quoted ?? value.replace(/(^|\s)#.*$/, "").trim());
+    if (key) said.set(key, plain(value));
   }
   const [icon = "", priority = "", due = ""] = ["icon", "priority", "due"].map((key) => said.get(key) ?? "");
   const good = {
@@ -146,9 +171,9 @@ function notesIn(dir: string, any = false): Note[] {
     const note = folder ? last && `${path}/${last}` : md(e.name) ? path : undefined;
     const { front, lines } = parts(note ? tried(() => start(note), "") : "");
     const name = folder ? e.name : e.name.replace(/\.md$/i, "");
-    const title = !folder || own ? lines.map(heading).find((words) => words !== null) : undefined;
+    const title = !folder || own ? lines.map(([, line]) => heading(line)).find((words) => words !== null) : undefined;
     // A heading of any length is one row's.
-    return { path, name, folder, title: (title || name).slice(0, 120), changed: changed(path, folder), ...frontOf(any ? [] : front) };
+    return { path, name, folder, title: (title || name).slice(0, 120), changed: changed(path, folder), links: any ? [] : linksOf(front), from: dirname(note ?? path), ...frontOf(any ? [] : front) };
   });
 }
 
@@ -202,29 +227,99 @@ function todoNote(dir: string, pattern: string): string {
   return `${dir}/${name}`;
 }
 
-type Todo = { words: string; under: string };
+/** `id`: its heading and all its words, as `words` are cut. */
+type Todo = { id: string; words: string; under: string; line: number; done: boolean };
 
-/** The open to-dos of your to-do note, 500 at most, each with the heading it is under. */
-function todos(dir: string, pattern: string): Todo[] {
-  const note = todoNote(dir, pattern);
+/** The to-dos of a note's text, each with the heading it is under. */
+function todosIn(text: string): Todo[] {
+  let [under, over] = ["", ""];
+  return parts(text).lines.flatMap(([at, line]) => {
+    const head = heading(line);
+    if (head !== null) [under, over] = [/^todos?$/i.test(head.replace(/[^\p{L}\p{N}]/gu, "")) ? "" : head, head];
+    const [, mark, words] = BOX.exec(line) ?? [];
+    return words?.trim() ? [{ id: hashed(`${over}\n${words.trim()}`), words: words.trim().slice(0, 500), under, line: at, done: mark !== " " }] : [];
+  });
+}
+
+const BOX = /^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\][ \t]+(.+)$/;
+
+const hashed = (text: string) => createHash("sha1").update(text).digest("base64url");
+
+/** Where those of the same words are: the same as they were read, or not. */
+const places = (those: Todo[]) => hashed(String(those.map(({ line }) => line)));
+
+/** The text of a to-do note, by its real path; null: it is not there. */
+function noteText(dir: string, note: string): string | null {
   const is = stat(note);
-  if (!is) return [];
+  if (!is) return null;
   // A link could lead out of your notes.
   if (!is.isFile() || !realpathSync(note).startsWith(`${realpathSync(dir)}/`)) throw new Error("todo_note is a link, a folder or outside your notes");
   if (is.size > NOTE_BYTES) throw new Error("your to-do note is over 256 KB");
-  let under = "";
-  const all = parts(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(note))).lines.flatMap((line) => {
-    const head = heading(line);
-    if (head !== null) under = /^todos?$/i.test(head.replace(/[^\p{L}\p{N}]/gu, "")) ? "" : head;
-    const [, words] = /^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(.+)$/.exec(line) ?? [];
-    return words?.trim() ? [{ words: words.trim().slice(0, 500), under }] : [];
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(note));
+}
+
+/** The open to-dos of your to-do note, 500 at most, as rows by the heading they are under: a click ticks one. */
+function todos(dir: string, pattern: string): Map<string, Row[]> {
+  const note = todoNote(dir, pattern);
+  const text = noteText(dir, note);
+  const all = text === null ? [] : todosIn(text);
+  const alike = Map.groupBy(all, ({ id }) => id);
+  const seen = new Map<string, number>();
+  const rows = all.flatMap((todo) => {
+    const { id, words, under, line, done } = todo;
+    // One of several of its words is known by its turn, ticked ones too.
+    const name = `${under}\n${words}`;
+    const turn = (seen.get(name) ?? 0) + 1;
+    seen.set(name, turn);
+    const same = alike.get(id) ?? [];
+    const at: Ticked = { note, line, id, alike: same.length > 1 ? places(same) : null };
+    return done ? [] : [{ under, row: { title: words, key: `${name}\n${turn}`, check: false, press: { run: "tick", with: [at] } } }];
   });
-  return all.slice(0, 500);
+  const heads = new Map<string, Row[]>();
+  for (const { under, row } of rows.slice(0, 500)) heads.set(under, [...(heads.get(under) ?? []), row]);
+  return heads;
+}
+
+/** A to-do as it was read: its note, its line, and where others of its words were. */
+type Ticked = { note: string; line: number; id: string; alike: string | null };
+
+/** Ticks a to-do in its note, or unticks it. */
+async function tick({ note, line, id, alike }: Ticked, done: boolean): Promise<void> {
+  const dir = await settings.get("notes_dir");
+  const was = dir && noteText(dir, note);
+  if (!dir || was === null) throw new Error("your to-do note is not there");
+  const same = todosIn(was).filter((todo) => todo.id === id);
+  // Moved, but the only one of its words under its heading, then as now; else none of those alike moved.
+  const todo = alike === null ? same.length === 1 && same[0] : places(same) === alike && same.find((todo) => todo.line === line);
+  if (!todo) throw new Error("that to-do is not where it was in your note: try again");
+  if (todo.done === done) return;
+  const lines = was.split("\n");
+  lines[todo.line] = lines[todo.line].replace(/\[[ xX]\]/, done ? "[x]" : "[ ]");
+  await files.write(realpathSync(note), lines.join("\n"), { was, in: realpathSync(dir) });
+}
+
+/** A project's link: a page, a folder or a file; dimmed, nothing is there, and a click says so. */
+function linkRow(note: Note, link: string, at: number): Row {
+  const key = `${note.path} link ${at}`;
+  // One with no site is no page.
+  if (/^https?:\/\/[^\s/?#@\\]+(?:[/?#]|$)/i.test(link)) return { title: link.slice(link.indexOf("://") + 3), key, hover: link, icon: "web", detail: "↗", open: link };
+  // Its real path, as Repos and a viewer know it.
+  const path = tried(() => realpathSync(resolve(note.from, link.replace(/^~(?=\/|$)/, homedir()))), null);
+  const title = link.startsWith("..") ? (link.replace(/\/+$/, "").split("/").pop() ?? link) : link;
+  if (!path) return { title, key, hover: `${link} · nothing is there`, icon: { file: link }, detail: "↗", tone: "dim", press: { run: "gone" } };
+  const folder = stat(path)?.isDirectory();
+  return { title, key, hover: link, icon: folder ? "folder" : { file: path }, detail: "↗", open: folder ? `${path}/` : path };
 }
 
 section("Projects (config.ts)", {
   icon: "folder",
   empty: "No to-dos, projects, areas or resources yet: Projects adds them",
+  run: {
+    tick,
+    gone: () => {
+      throw new Error("Nothing is there: change it in the note");
+    },
+  },
   rows: async ({ unfolded }) => {
     const [dir, pattern, known] = [await settings.get("notes_dir"), await settings.get("todo_note"), await projects.list()];
     if (!dir || !stat(dir)) throw new Error("your notes folder is not there");
@@ -238,12 +333,11 @@ section("Projects (config.ts)", {
     const tasksOf = (note: Note) => (owners.get(note.name.toLowerCase()) === note ? (tags.get(note.name.toLowerCase())?.tasks ?? []) : []);
 
     const todo = (): Row[] => {
-      const heads = Map.groupBy(todos(dir, pattern ?? "todo.md"), ({ under }) => under);
-      const boxes = (those: Todo[] = []) => those.map(({ words }): Row => ({ title: words, check: false }));
-      const plain = boxes(heads.get(""));
+      const heads = todos(dir, pattern ?? "todo.md");
+      const first = heads.get("") ?? [];
       heads.delete("");
-      return [...plain, ...[...heads].map(([title, those]): Row => ({
-        title, key: `to do: ${title}`, folded: /backlog|someday|done/i.test(title), rows: boxes(those),
+      return [...first, ...[...heads].map(([title, rows]): Row => ({
+        title, key: `to do: ${title}`, folded: /backlog|someday|done/i.test(title), rows,
       }))];
     };
     // A to-do note that does not read hides no project.
@@ -257,6 +351,7 @@ section("Projects (config.ts)", {
     let left = 3000 - sum([
       ...dos.map(({ rows }) => 1 + (rows?.length ?? 0)), all.length, areas.length, resources.length, unfolded.length,
       ...known.map(({ tasks }) => tasks.length),
+      ...read.flat().filter(({ path }) => unfolded.includes(path)).map(({ links }) => links.length),
     ]);
     // What a folder holds, read once it is open; so are those in it. `deep`: the headings over it. `agents`: an agent wrote
     // it, as all in a project's folder `ai`; null: not said, of a resource.
@@ -282,7 +377,7 @@ section("Projects (config.ts)", {
     };
 
     const row = (note: Note, tasks: Project["tasks"], agents: false | null): Row => {
-      const { path, title, folder, icon, priority, due, unread } = note;
+      const { path, title, folder, icon, priority, due, links, unread } = note;
       const [date, pinned] = [due ? dueSays(due) : null, placed.includes(path)];
       const waiting = tasks.filter(({ needsYou }) => needsYou).length;
       const facts: (Fact | false)[] = [
@@ -298,6 +393,7 @@ section("Projects (config.ts)", {
         unread.length > 0 && `cannot read ${unread.join(", ")}`,
       ];
       const rows = (): Entry[] => [
+        ...links.map((link, at) => linkRow(note, link, at)),
         ...(folder ? inside(path, 2, agents) : [{ title: path.slice(path.lastIndexOf("/") + 1), key: `${path} note`, icon: { file: path }, open: path }]),
         ...tasks.map(({ id }) => ({ task: id })),
       ];
@@ -306,7 +402,7 @@ section("Projects (config.ts)", {
         hover: [about.filter(Boolean).join(" · "), short(path)].filter(Boolean).join("\n"),
         icon: icon ? { emoji: icon } : folder ? "folder" : { file: path },
         facts: facts.filter((fact) => fact !== false),
-        ...(folder || tasks.length ? { folded: true, rows: unfolded.includes(path) ? rows() : "later" } : { open: path }),
+        ...(folder || tasks.length || links.length ? { folded: true, rows: unfolded.includes(path) ? rows() : "later" } : { open: path }),
       };
     };
     const withTasks = (note: Note) => row(note, tasksOf(note), false);
