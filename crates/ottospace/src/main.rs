@@ -11115,8 +11115,9 @@ impl Workspace {
         let dragged = own.then(|| reorder::DraggedItem { item: ReorderItem::Repo { path: path.clone() }, place: 0 });
         let menu = MenuOf::Row(ottospace_core::list::ListRow::RepoHead(path.clone()));
         let dots = self.row_dots(("repo-menu", n), format!("repo-menu:{path}"), menu.clone(), cx);
-        // Its menu open, its ⋯ stays drawn: the menu hangs from it.
-        let shown = selected || self.model.row_menu_of() == Some(&menu);
+        // Its menu open, its ⋯ stays drawn: the menu hangs from it, and no path covers it.
+        let menu_open = self.model.row_menu_of() == Some(&menu);
+        let shown = selected || menu_open;
         let tip = path.clone();
         ui::section_heading(("repo-head", n), !folded, repo.name.clone(), count, dot, ui::State::focus(selected))
             .when_some(dragged, |d, dragged| {
@@ -11150,7 +11151,7 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             )
             .child(mark(&self.marks, Mark::Repo(n)))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .when(!menu_open, |d| d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into())))))
             .child(self.controls.mark(format!("repo-fold:{path}")))
             .on_mouse_down(MouseButton::Right, {
                 let menu = menu.clone();
