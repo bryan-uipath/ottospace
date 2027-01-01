@@ -42015,7 +42015,7 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     let now = otto.call(json!({"cmd": "state"}))["config_ts"].clone();
     assert_eq!(
         now,
-        json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": [], "items": [], "layers": []})
+        json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": [], "items": [], "tags": [], "layers": []})
     );
     let offer = otto.wait_for("the cards at rest", |o| {
         let toast = o.drawn()["toast"].clone();
