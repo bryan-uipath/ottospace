@@ -15,6 +15,7 @@ use ottospace_core::{Action, Axis, Origin, PaneId, PickItem, Picker, theme};
 use ottospace_mac::{ax, capture, recovery};
 use serde::Deserialize;
 
+use crate::apps::NOT_THIS_RUNS;
 use crate::look::rgb;
 use crate::{Hosted, Workspace, config, dialog, picker_title, with_facts};
 
@@ -117,7 +118,8 @@ impl Workspace {
                 Some(PickWindow { window, title, frame, subrole: w.subrole().unwrap_or_default() })
             };
             let mut skipped = Vec::new();
-            for w in ax::Window::all_of(pid) {
+            // Of each process, when the app runs twice.
+            for w in self.pids_of(app).into_iter().flat_map(ax::Window::all_of) {
                 // A window that closed while read has no id: said, not lost.
                 let why = unpickable(&w).or_else(|| w.id().is_none().then(|| "no_id".into()));
                 match why {
@@ -140,6 +142,11 @@ impl Workspace {
     /// The running app of that name, as the picker listed it.
     fn pid_of(&self, app: &str) -> Option<i32> {
         self.apps.iter().find(|running| running.name == app).map(|running| running.pid)
+    }
+
+    /// Every process of that name, as the picker listed it.
+    fn pids_of(&self, app: &str) -> Vec<i32> {
+        self.apps.iter().find(|running| running.name == app).map(|running| running.pids.clone()).unwrap_or_default()
     }
 
     /// Carries out `Effect::NewWindow`: asks `app` by `recipe`, then waits for the window
@@ -293,12 +300,16 @@ impl Workspace {
         if !self.hosting {
             return Err("window hosting is off in e2e runs".into());
         }
-        let pid = self.pid_of(app).ok_or_else(|| format!("{app} is not running"))?;
-        if self.host_only.is_some_and(|only| only != pid) {
-            return Err("this test run may host only the app it started".into());
+        let pids = self.pids_of(app);
+        if pids.is_empty() {
+            return Err(format!("{app} is not running"));
         }
-        let found = ax::Window::all_of(pid).into_iter().find(|w| w.id() == Some(id) && pickable(w));
-        let hosted = capture::target(found.ok_or("the window is gone")?).and_then(Hosted::new)?;
+        let mut windows = pids.into_iter().flat_map(ax::Window::all_of);
+        let found = windows.find(|w| w.id() == Some(id) && pickable(w)).ok_or("the window is gone")?;
+        if self.host_only.is_some_and(|only| only != found.pid()) {
+            return Err(NOT_THIS_RUNS.into());
+        }
+        let hosted = capture::target(found).and_then(Hosted::new)?;
         let opened = self.host_in_new_pane(hosted, axis, new_tab, window, cx);
         opened.map(drop).ok_or_else(|| format!("{app}: no pane could be opened for its window"))
     }

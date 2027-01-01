@@ -13284,8 +13284,13 @@ fn running_apps(hosting: bool, only: Option<i32>) -> Vec<capture::App> {
         (false, _) => Vec::new(),
         (true, Some(pid)) => {
             // One snapshot: with its real window count, or by name if no window of it counts yet.
-            let found: Vec<capture::App> = capture::apps().into_iter().filter(|app| app.pid == pid).collect();
-            let named = || capture::name_of(pid).map(|name| capture::App { name, pid, windows: 1 });
+            // Its `pid` that app's, whichever of its name came first; a second one only if the test named it.
+            let only = |mut app: capture::App| {
+                app.pids.retain(|p| *p == pid || Some(*p) == apps::host_beside());
+                app.pids.contains(&pid).then_some(capture::App { pid, ..app })
+            };
+            let found: Vec<capture::App> = capture::apps().into_iter().filter_map(only).collect();
+            let named = || capture::name_of(pid).map(|name| capture::App { name, pid, pids: vec![pid], windows: 1 });
             if found.is_empty() { named().into_iter().collect() } else { found }
         }
         (true, None) => capture::apps(),
