@@ -4852,9 +4852,12 @@ dependencies = [
  "ottospace-link",
  "ottospace-worker-core",
  "pollster 1.0.3",
+ "raw-window-handle",
  "rustybuzz 0.20.1",
  "serde_json",
  "wgpu",
+ "windows 0.62.2",
+ "windows-future 0.3.2",
  "windows-sys 0.61.2",
 ]
 

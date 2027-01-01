@@ -29,6 +29,8 @@ mod city;
 /// The worker's own: its home and socket, never a copy that drifts.
 #[path = "../../ottospace-worker/src/client.rs"]
 mod client;
+mod cover;
+mod curtain;
 mod dash;
 mod look;
 mod pairing;
@@ -923,9 +925,18 @@ impl Render for Panel {
         if let Some((ok, text)) = &self.said {
             root = root.child(look::said(if *ok { look::OK } else { look::ERROR }, text.clone()));
         }
-        root = root.child(row().pt_2().child(
-            look::button("dashboard", Kind::Primary, "Open dashboard", None).on_click(|_, _, cx| dash::open(cx)),
-        ));
+        root = root.child(
+            row()
+                .pt_2()
+                .child(
+                    look::button("dashboard", Kind::Primary, "Open dashboard", None)
+                        .on_click(|_, _, cx| dash::open(cx)),
+                )
+                .children(cover::CAN.then(|| {
+                    look::button("curtain", Kind::Ghost, "Draw the Curtain", None)
+                        .on_click(|_, window, cx| curtain::ask_draw(window, cx))
+                })),
+        );
         root = root.child(row().pt_2().child(button("pair-another", "Pair with another Mac…").on_click(cx.listener(
             |this, _, _, cx| {
                 // Not the Mac paired already: its address would pair it again.
@@ -1066,6 +1077,10 @@ pub(crate) fn main() {
         // `--dashboard`: this machine's dashboard alone, for a display of its own.
         if std::env::args().nth(1).as_deref() == Some("--dashboard") {
             return dash::open(cx);
+        }
+        // `--curtain-trial`: the Curtain for half a minute, to see it.
+        if std::env::args().nth(1).as_deref() == Some("--curtain-trial") {
+            return curtain::draw(true, cx);
         }
         let bounds = Bounds::centered(None, size(px(720.), px(760.)), cx);
         let options = WindowOptions {
