@@ -35,7 +35,15 @@ That was with its environment emptied by hand. What the build must do, as today'
   code asks and its answers, as it registers too. Nothing said in the box about itself is believed.
 - **Its answer comes by a pipe**, with a limit, and its folder is read-only. Today it writes `said.json`, which Taloplex then reads: a link there would have Taloplex read what the box cannot.
 - **Reading the repository is its source**: the files git tracks. Not `.git` (a remote's address may hold a password), nor what git ignores (`.env`, a build), nor a link that leads
-  out. Seatbelt's rules are by path, so how (a list of refused paths, or the files read through the pipe) is the first thing to settle in the build. The rest of the folder is a line.
+  out. Read through the pipe, not by Seatbelt: the box is given no file of the repository, and Taloplex reads the one asked for if git tracks it. The rest of the folder is a line.
+
+Why the pipe, tried on 2027-01-01 on this repository (5,508 tracked files and folders):
+
+| How | |
+|---|---|
+| Seatbelt allows each tracked file | does not start: "data object length 76581 exceeds maximum (65535)", after 7 s |
+| Seatbelt allows the folder, refuses `.git` and each file git does not track | starts in 0.02 s, but a file made during the run (a new `.env`) is read |
+| Through the pipe | refused unless tracked, as each is asked; `node:fs` does not read the repository, so the calls take many paths at once |
 
 Apple calls `sandbox-exec` deprecated, but it is what there is. If it cannot start, the code does not run: never without the box.
 
