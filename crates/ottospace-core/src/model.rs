@@ -1357,10 +1357,10 @@ pub enum Action {
         axis: Axis,
     },
     /// A repository's → in Repos: its workspace (as `RepoClick`), the new-task box open there for
-    /// that repository. Only the user's.
+    /// that repository. Its + (`axis`: none): the box alone, over the workspace on show. Only the user's.
     RepoNewTask {
         path: String,
-        axis: Axis,
+        axis: Option<Axis>,
     },
     /// A project's + in Projects: the new-task box, that project picked in it. Only the user's.
     ProjectNewTask {
@@ -1378,7 +1378,7 @@ pub enum Action {
         path: String,
         fold: Option<bool>,
     },
-    /// The user's + on a repository's name: a field in its rows for a new worktree's branch.
+    /// New worktree… in a repository's menu: a field in its rows for a new worktree's branch.
     /// `InlineSubmit` asks the shell to make it (`Effect::AddWorktree`).
     WorktreeEdit {
         repo: String,
@@ -4740,7 +4740,7 @@ impl Action {
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
-                | Action::RepoNewTask { .. }
+                | Action::RepoNewTask { axis: Some(_), .. }
                 | Action::ProjectNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
@@ -7919,7 +7919,7 @@ mod later_start;
 pub mod local_access;
 pub mod looks;
 mod lookups;
-mod memory;
+pub mod memory;
 pub mod mention;
 mod names;
 pub mod needs;
@@ -10824,20 +10824,21 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.inline_input.is_some();
-        // The open box takes the machine, or the group, itself.
-        let picks = matches!(action, Action::MachineNewTask { .. } | Action::GroupNewTask { .. });
+        // The open box takes the machine, the repository or the group itself.
+        let picks = matches!(
+            action,
+            Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. }
+        );
         let held = held && !(picks && self.composing());
-        if matches!(
+        let opens = matches!(
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
                 | Action::HostUnclone { .. }
-                | Action::MachineNewTask { .. }
-                | Action::GroupNewTask { .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
-        ) && held
-        {
+        );
+        if (picks || opens) && held {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
@@ -14321,9 +14322,17 @@ impl Model {
                         let cwd = cwd.or_else(|| self.tasks.get(task).and_then(|task| task.works_in().cloned()));
                         self.seeking.push(agents::Seek { task, runner, cwd, since: at });
                     }
-                    // Its session gone on with: the task runs, as for a new one, and follows it.
+                    // Its session gone on with: followed. Nothing sent, it waits for the user (`chat_state`): idle, it
+                    // holds no place of `max_running_tasks`. In a terminal, what it does is not seen yet: it runs.
+                    // One hidden (snoozed from its row, dismissed) stays so: a state set brings it back.
                     if runner.is_none() && self.tasks.get(task).is_some_and(|task| task.session.is_some()) {
-                        self.tasks.set_state(task, State::Running);
+                        if self.talk_view(&subject) == crate::transcript::View::Native {
+                            if self.tasks.get(task).is_some_and(|task| task.group().is_some()) {
+                                self.chat_state(&subject);
+                            }
+                        } else {
+                            self.tasks.set_state(task, State::Running);
+                        }
                         self.tasks.followed(task, State::Running);
                     }
                     // A new session: the task runs, and follows the session if its id is known.
@@ -15838,7 +15847,13 @@ impl Model {
                 let authoring =
                     task.and_then(|task| self.routine_authoring(task).or_else(|| self.agent_authoring(task))).is_some();
                 let dev_repo = self.bug_repo.as_deref();
-                Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone(), dev_repo) })
+                let reads = subject.task().is_some_and(|id| self.task_reads(id));
+                let mut added =
+                    agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone(), dev_repo) };
+                if reads {
+                    added.tools = &agents::READER_OWN;
+                }
+                Some(added)
             }
             _ => None,
         };
@@ -20132,9 +20147,9 @@ impl Model {
         self.repos.iter().find(of).map(|repo| repo.path.clone())
     }
 
-    /// The user's +: a field in the repository's rows for the branch of a new worktree. None
+    /// New worktree…: a field in the repository's rows for the branch of a new worktree. None
     /// while no folder is set for worktrees (a test run with no folder of its own).
-    fn worktree_edit(&mut self, repo: String, effects: &mut Vec<Effect>) {
+    pub(crate) fn worktree_edit(&mut self, repo: String, effects: &mut Vec<Effect>) {
         if !self.repos.iter().any(|r| r.path == repo) || !self.inline_may_start() {
             return;
         }
@@ -21696,7 +21711,7 @@ mod tests {
             Action::RepoRemove { path: text() },
             Action::OpenRepo { path: text(), axis: Right },
             Action::RepoClick { path: text(), axis: Right },
-            Action::RepoNewTask { path: text(), axis: Right },
+            Action::RepoNewTask { path: text(), axis: Some(Right) },
             Action::ProjectNewTask { path: text() },
             Action::GroupNewTask { view: TasksView::Project, group: None },
             Action::RepoFold { path: text(), fold: None },
@@ -26919,7 +26934,7 @@ mod tests {
     fn a_repos_arrow_opens_the_new_task_box_in_its_workspace_for_that_repository() {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
-        let arrow = |path: &str| Action::RepoNewTask { path: path.into(), axis: Right };
+        let arrow = |path: &str| Action::RepoNewTask { path: path.into(), axis: Some(Right) };
         // No workspace yet: one of its own, its terminal, the box over it.
         m.update(arrow("/code/app-2"));
         assert_eq!(
@@ -26949,6 +26964,33 @@ mod tests {
         assert_eq!(m.refusal(&arrow("/code/app"), Origin::Socket), Some(worktrees::NEW_TASK_USERS));
         m.update(arrow("/code/app").sent_by(Origin::Socket));
         assert_eq!((m.space(), m.compose.is_none()), (&Owner::Home, true));
+    }
+
+    /// The user's + on a repository: the new-task box for it over what is on show, its choice over
+    /// the draft's; its menu makes the worktree.
+    #[test]
+    fn a_repos_plus_opens_the_new_task_box_for_it_where_the_user_is() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
+        let plus = |path: &str| Action::RepoNewTask { path: path.into(), axis: None };
+        let shown =
+            |m: &Model| (m.space().clone(), m.workbooks.list.len(), m.mode(), m.compose_picked.repo.clone().unwrap());
+        m.update(plus("/code/zed"));
+        assert_eq!(shown(&m), (WORKSPACE, 1, Mode::Compose, "zed".into()));
+        // The box open with words in it: they stay, for the repository pressed last.
+        keys(&mut m, "mine");
+        m.update(plus("/code/app"));
+        assert_eq!((shown(&m), line(&m)), ((WORKSPACE, 1, Mode::Compose, "app".into()), "mine"));
+        m.update(Action::ComposeEscape);
+        assert_eq!(m.refusal(&plus("/code/app"), Origin::Socket), Some(worktrees::NEW_TASK_USERS));
+        // New worktree… is its menu's first, though the list is fixed: the field opens.
+        let dirs = repos::RepoDirs { worktrees: Some("/wt".into()), fixed: true, ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::ToggleSection { section: Section::Repos });
+        m.update(Action::RowMenu { row: ListRow::RepoHead("/code/zed".into()).into(), dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert!(matches!(&m.inline_input, Some(InlineInput::Worktree { repo, .. }) if repo == "/code/zed"));
     }
 
     /// The Repos list of `listed`, its worktree on branch `fix/login`, and a second repository.
@@ -31267,10 +31309,19 @@ mod tests {
         }
     }
 
-    /// An adopted session gone on with in the drawer: its task runs at once, as on a new start.
+    /// An adopted session gone on with in the drawer: in a terminal its task runs at once, as on a new start;
+    /// drawn here, it waits for the user's words and runs with them.
     #[test]
-    fn a_task_gone_on_with_runs_at_once() {
+    fn a_task_gone_on_with_runs_at_once_in_a_terminal_and_with_its_first_words_here() {
+        for shows in [crate::transcript::View::Terminal, crate::transcript::View::Native] {
+            gone_on_with(shows);
+        }
+    }
+
+    fn gone_on_with(shows: crate::transcript::View) {
+        let native = shows == crate::transcript::View::Native;
         let mut m = conversations();
+        m.conversation_view = shows;
         m.update(Action::SessionAdopt { runner: "claude".into(), id: IDLE.into() }.sent_by(Origin::Socket));
         assert_eq!(m.tasks.get(1).map(|task| task.state), Some(State::Captured));
         assert_eq!(started(&mut m, Action::TaskTalk { id: 1 }).len(), 1);
@@ -31278,8 +31329,14 @@ mod tests {
         let task = m.tasks.get(1).expect("the task");
         assert_eq!(
             (task.state, task.session.as_ref().and_then(|link| link.state)),
-            (State::Running, Some(State::Running))
+            (if native { State::NeedsYou } else { State::Running }, Some(State::Running))
         );
+        if native {
+            m.update(Action::TalkKeys { on: true }.sent_by(Origin::User));
+            crate::model::chat::tests::typed(&mut m, "go on");
+            m.update(Action::TalkSend.sent_by(Origin::User));
+            assert_eq!(m.tasks.get(1).map(|task| task.state), Some(State::Running));
+        }
         // Its agent gone: the user's to look at.
         m.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
         assert_eq!(m.tasks.get(1).map(|task| task.state), Some(State::NeedsYou));
@@ -31955,12 +32012,13 @@ mod tests {
     }
 
     /// Resumed by us, its session's file not yet written (a touch is no write): a listing read
-    /// meanwhile, quiet since long before, does not take the running task for one that needs you.
+    /// meanwhile, quiet since long before, does not take the task running in a terminal for one that needs you.
     #[test]
     fn a_resumed_task_runs_until_its_file_says_otherwise() {
         const MINUTE: u64 = 60_000;
         const ID: &str = "11111111-1111-4111-8111-111111111111";
         let mut m = Model::default();
+        m.conversation_view = crate::transcript::View::Terminal;
         m.update(Action::SetRepos { repos: listed() });
         let now = 300 * MINUTE;
         // Listed at `at`, its file last written two hours before.
@@ -33765,7 +33823,7 @@ mod tests {
     }
 
     #[test]
-    fn the_users_plus_takes_a_branch_and_asks_for_a_worktree_in_the_repositorys_folder() {
+    fn new_worktree_takes_a_branch_and_asks_for_a_worktree_in_the_repositorys_folder() {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
         let edit = Action::WorktreeEdit { repo: "/code/app".into() };

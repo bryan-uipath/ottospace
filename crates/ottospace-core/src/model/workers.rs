@@ -1162,12 +1162,17 @@ impl Model {
         self.workers.iter().any(|w| w.id == worker) && !self.leaving(worker)
     }
 
-    /// A machine's New task…: the box (`task_box`), that machine picked, whichever its line had.
+    /// A machine's New task…: the box, that machine picked (`box_picking`).
     fn machine_new_task(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
         let name = self.workers.iter().find(|w| w.id == worker).map(|w| w.name.clone());
         let Some(name) = name.filter(|_| self.takes_new_task(worker)) else { return };
+        self.box_picking('%', name, effects);
+    }
+
+    /// The task's box (`task_box`), `name` picked in its `mark` picker, whichever its line had.
+    pub(crate) fn box_picking(&mut self, mark: char, name: String, effects: &mut Vec<Effect>) {
         if self.task_box(effects) {
-            self.compose_pick('%', Some(name));
+            self.pick_over(mark, Some(name));
         }
     }
 
@@ -1209,7 +1214,7 @@ impl Model {
         if view == TasksView::Machine {
             match group {
                 Some(name) => self.group_worker(&name).into_iter().for_each(|id| self.machine_new_task(id, effects)),
-                None if self.task_box(effects) => self.group_pick('%', None),
+                None if self.task_box(effects) => self.pick_over('%', None),
                 None => {}
             }
             return;
@@ -1224,27 +1229,25 @@ impl Model {
             (picked.repo, picked.branch, picked.no_repo) = (None, None, false);
         }
         let Some(name) = group else {
-            self.group_pick('#', None);
-            return self.group_pick('>', None);
+            self.pick_over('#', None);
+            return self.pick_over('>', None);
         };
         let repo = self.repos.iter().find(|repo| repo.name.eq_ignore_ascii_case(&name)).map(|repo| repo.path.clone());
         if let Some(path) = repo {
-            // A folder taken from the dropdown would win over it.
-            self.compose_folder = None;
-            self.group_pick('#', None);
-            return self.group_pick('>', Some(self.place_key(&path)));
+            self.pick_over('#', None);
+            return self.repo_new_task(path, None, effects);
         }
         let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.eq_ignore_ascii_case(&name));
-        self.group_pick('#', listed);
+        self.pick_over('#', listed);
         if let Some(repo) =
             self.project_named(&name).and_then(|of| self.project_repo(&of.path)).filter(|_| !self.compose_place_said())
         {
-            self.group_pick('>', Some(repo));
+            self.pick_over('>', Some(repo));
         }
     }
 
     /// `compose_pick`, but only the line's read tags go: one that just looks it (`>results`, no repository) stays.
-    fn group_pick(&mut self, mark: char, name: Option<String>) {
+    pub(super) fn pick_over(&mut self, mark: char, name: Option<String>) {
         let mut text = self.compose_line().cloned().unwrap_or_default();
         for span in self.compose_spans().into_iter().rev().filter(|span| span.mark == mark) {
             let space = text[span.range.end..].starts_with(' ');
@@ -2345,6 +2348,11 @@ pub(super) mod tests {
         assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line"));
         m.limits.working = 2;
         assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Start here"));
+        // A P2 waits for the free place: a P1 would start here, a P3 would not.
+        let waits = m.tasks.add("waits".into(), 2, crate::tasks::State::Captured);
+        m.tasks.get_mut(waits).expect("filed").later = Some(crate::later::Later::room(None));
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line"));
+        assert!(m.no_room(Some("app"), None) && !m.no_room(Some("app"), Some(1)));
         let mut m = full();
         let there = m.tasks.list.iter_mut().find(|t| t.machine.is_some()).expect("filed");
         there.job.as_mut().expect("its job").branch = None;
@@ -4506,5 +4514,37 @@ pub(super) mod tests {
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((m.compose_line().map(String::as_str), m.compose_applet), (Some("a timer"), true));
+    }
+
+    /// A repository's + in an open box: its task is there, whatever the draft was for.
+    #[test]
+    fn a_repositorys_plus_wins_over_the_drafts_kind_folder_and_machine() {
+        let plus = || Action::RepoNewTask { path: "/code/only-here".into(), axis: None };
+        let mut m = paired();
+        m.repos.push(repo("only-here"));
+        let dir = |m: &Model| m.compose_plan().and_then(|plan| plan.dir);
+        // An app's draft: put aside, a task's box opened.
+        m.update(Action::OpenCompose { text: "a clock".into() });
+        m.compose_applet = true;
+        m.update(plus());
+        assert_eq!((m.compose_applet, m.compose_line().map(String::as_str)), (false, Some("")));
+        assert_eq!(dir(&m).as_deref(), Some("only-here"));
+        m.update(Action::ComposeEscape);
+        // A machine that does not share it: this Mac.
+        m.compose_kept = None;
+        m.update(Action::OpenCompose { text: "fix zoom %atlas >app".into() });
+        assert!(m.box_sends());
+        m.update(plus());
+        let draft = m.compose_draft().unwrap();
+        assert_eq!((draft.title.as_str(), draft.machine.as_deref()), ("fix zoom", None));
+        assert_eq!(dir(&m).as_deref(), Some("only-here"));
+        // A folder taken from the dropdown: its path stays as text.
+        m.update(Action::ComposeEscape);
+        (m.compose, m.compose_kept) = (None, None);
+        m.update(Action::OpenCompose { text: "plan ~/x/".into() });
+        m.compose_folder = Some(super::super::Taken { typed: "~/x/".into(), place: "/x".into(), repo: None });
+        assert_eq!(dir(&m).as_deref(), Some("~/x/"));
+        m.update(plus());
+        assert_eq!((m.compose_line().unwrap().as_str(), dir(&m).as_deref()), ("plan ~/x/", Some("only-here")));
     }
 }

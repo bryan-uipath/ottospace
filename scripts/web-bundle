@@ -55,6 +55,8 @@ cargo build --locked $([ $profile = release ] && echo --release) -p ottospace --
   --bin ottospace-web-helper
 # The Linux worker, static, and the Windows one, that Machines installs on an agent (`workers/hosts.rs`); a dev build's is found in the target dir.
 if [ $profile = release ]; then
+  # This Mac as a worker (`osi worker`).
+  cargo build --release --locked -p ottospace-worker --bin ottospace-worker -p ottospace-worker-window --bin ottospace-worker-window
   rustup target add x86_64-unknown-linux-musl >&2
   cargo build --release --locked -p ottospace-worker --bin ottospace-worker --target x86_64-unknown-linux-musl
   scripts/worker-windows
@@ -97,14 +99,15 @@ KEYS
 # LSUIElement on the app too: macOS brings a bundle without it to the front at launch, so every
 # test run of this bundle took the user's keyboard. GPUI makes the app regular after launch (Dock
 # icon, menu bar), and a hosting run comes forward by itself.
+# $3, $4: another identifier and name than the app's.
 plist() {
   cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>$1</string>
-  <key>CFBundleIdentifier</key><string>com.bryan-uipath.ottospace</string>
-  <key>CFBundleName</key><string>Taloplex</string>
+  <key>CFBundleIdentifier</key><string>${3:-com.bryan-uipath.ottospace}</string>
+  <key>CFBundleName</key><string>${4:-Taloplex}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
@@ -147,6 +150,15 @@ if [ "$(uname -m)" = arm64 ]; then
   cp scripts/bun-LICENSE.md "$app/Contents/Resources/"
   # Ours in place of its own signature: no entitlement, as without the hardened runtime its JIT needs none.
   codesign --force --sign - "$app/Contents/Helpers/bun"
+fi
+if [ $profile = release ]; then
+  # An app of its own inside: another identity than Taloplex's, and the two binaries side by side.
+  worker="$app/Contents/Helpers/Taloplex Worker.app"
+  mkdir -p "$worker/Contents/MacOS"
+  cp "$target/release/ottospace-worker" "$target/release/ottospace-worker-window" "$worker/Contents/MacOS/"
+  plist ottospace-worker-window 1 com.bryan-uipath.ottospace.worker "Taloplex Worker" >"$worker/Contents/Info.plist"
+  codesign --force --sign - "$worker/Contents/MacOS/ottospace-worker"
+  codesign --force --sign - "$worker"
 fi
 plist ottospace 0 >"$app/Contents/Info.plist"
 cp -R "$cef/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"

@@ -131,7 +131,7 @@ The dot at a checkout row's left says what happens in that checkout (`Model::che
 
 ## A new worktree (`WorktreeEdit`, `InlineSubmit`, `Effect::AddWorktree`, `WorktreeAdded`)
 
-1. The user's + on a name (or `a` in list mode) opens a one-line field under it, as a workbook's
+1. New worktree… in a name's menu (its ⋯ or a right click; or `a` in list mode) opens a one-line field under it, as a workbook's
    name is typed (`InlineInput::Worktree`). Only the user: the core refuses `WorktreeEdit`, and
    any edit, ↵ or Esc of the field, from any other origin. There is no socket request.
 2. ↵ checks the branch as `git check-ref-format --branch` would, and stricter (`check_branch`):
@@ -140,7 +140,7 @@ The dot at a checkout row's left says what happens in that checkout (`Model::che
    trailing `.`. A refused name is said in the status bar and the field stays.
 3. The folder: `<worktrees_dir>/<repo>/<branch>` (`worktree_dir`). `worktrees_dir` is the
    setting (a relative path is inside the ottospace folder), else `worktrees` in the ottospace folder (`OTTOSPACE_HOME` honoured; a test run
-   with no folder of its own has none, and the + says so). `<repo>` is the repository's folder
+   with no folder of its own has none, and New worktree… says so). `<repo>` is the repository's folder
    name, with `-<6 hex digits>` (FNV-1a of its path) when another listed repository has the same
    folder name. Slashes in the branch become `-`.
 4. The shell (`worktree.rs`), off the main thread: the folder must be two plain names under
