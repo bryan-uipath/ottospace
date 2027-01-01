@@ -894,7 +894,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file) and
   `effort:` (`high`; it wins over the model's `@high`), `icon:` (one character, `🦊`: on its ghost
   cursor in place of its runner's icon), its
-  body the agent's instructions. One named `briefer` runs Taloplex's unattended jobs (task
+  body the agent's instructions. Of a `model:` list it starts the first; a routine's run picks one, by the file's
+  `model_pick`, `model_low` and `model_cutoff` as a routine's own (one of them wrong: the file starts nothing). One named `briefer` runs Taloplex's unattended jobs (task
   names, needs lines, briefs) in place of `summarize.model`; one named `dispatcher` what you ask of
   Taloplex itself (a remote device's say, dictation's commands) in place of `summarize.model` and
   `dictation.translate_model` (no `dispatcher.md`: the briefer's), and Ask. The briefer only on `runner: claude`,
@@ -2471,7 +2472,8 @@ first of equals; `random` any with room, `first` the first with room. Under the 
 `model_low` (one, or a list: its most left), else the most left all the same. One `model` with a
 `model_low` steps down alone. Usage not known counts as room, behind any known. It is read before a
 scheduled run (which waits for it up to 40 seconds), again after 10 minutes or as a window starts again, and while the section is open, where ▶ goes by the last reading. Picked once a run, never mid-run; the run's first message says which and why
-(`codex/gpt-6.3-astra · effort high: most usage left (claude 12% left, codex 72% left)`), and the row's hover the rule (`agent picked at each run: most usage left; under 20% left, claude/claude-sonnet-5-6`). An `agent:` wins over all of it. Name models by
+(`codex/gpt-6.3-astra · effort high: most usage left (claude 12% left, codex 72% left)`), and the row's hover the rule (`agent picked at each run: most usage left; under 20% left, claude/claude-sonnet-5-6`). An `agent:` wins over all of it; a [saved agent](#tags)
+whose own file has these keys (`agent: investigate`) has its models picked from so, its instructions kept (a model with no `@level` runs at the agent's; an alias first in its list stays that alias). Name models by
 their full ids: `claude/opus` runs Claude's default model.
 
 Its effort is the first its model takes of its `effort:` (`high`), its agent's `@high` (`agent:
