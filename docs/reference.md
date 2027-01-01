@@ -2781,7 +2781,8 @@ section("Notes", {
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
 most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why; another workspace's open
 nothing, and go if it fails. It may ask what a command may
-(`skills.list()`, `tasks.list()`: your tasks as they are now, without those snoozed from their row or by a device; `workspace.current()`: the workspace's `{ name, folder }`, or null; `projects.list()`: each `#` name, with its open tasks;
+(`skills.list()`, `tasks.list()`: your tasks as they are now, without those snoozed from their row or by a device; `repos.list()`, with their worktrees; `agents.list()`: each
+session and what it does now; `cards.list()`: the questions that wait on you; `workspace.current()`: the workspace's `{ name, folder }`, or null; `projects.list()`: each `#` name, with its open tasks;
 `settings.get("notes_dir")` and `settings.get("todo_note")`), but not open a file: `await open.file(path)` is a
 command's, and opens nothing while a box, the palette or the key reference is up. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
 

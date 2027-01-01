@@ -42490,18 +42490,23 @@ fn config_ts_gives_a_section_whose_rows_open_files() {
     });
 }
 
-/// A section of `config.ts` reads the Tasks list (`tasks.list`), by the app's own bun: as it is at each read, and no title of it
-/// is in the state's `config_ts`.
+/// A section of `config.ts` reads the tasks, repositories, agents and questions, by the app's own bun: as they are at each read,
+/// and no title is in the state's `config_ts`.
 #[test]
 #[cfg(target_arch = "aarch64")]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn config_ts_lists_the_tasks_as_they_are() {
-    let home = user_folder("config-ts-tasks", r#"{"restore_layout": false}"#);
+    let home = user_folder("config-ts-tasks", "{}");
+    let app = home.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    std::fs::write(home.join("settings.json"), settings).unwrap();
     let seen = home.join("seen.json");
     let text = format!(
-        "import {{ renameSync, writeFileSync }} from \"node:fs\";\nimport {{ section, tasks }} from \"taloplex\";\n\
+        "import {{ renameSync, writeFileSync }} from \"node:fs\";\nimport {{ agents, cards, repos, section, tasks }} from \"taloplex\";\n\
          section(\"Waiting\", {{ icon: \"list\", rows: async () => {{\n  const all = await tasks.list();\n  \
-         writeFileSync(\"{seen}.new\", JSON.stringify(all));\n  renameSync(\"{seen}.new\", \"{seen}\");\n  \
+         writeFileSync(\"{seen}.new\", JSON.stringify({{ all, repos: await repos.list(), agents: await agents.list(), cards: await cards.list() }}));\n  renameSync(\"{seen}.new\", \"{seen}\");\n  \
          return all.map(({{ title }}) => ({{ title }}));\n}} }});\n",
         seen = seen.display()
     );
@@ -42517,9 +42522,9 @@ fn config_ts_lists_the_tasks_as_they_are() {
     let own = || otto.drawn()["config_ts"]["sections"][0].clone();
     otto.wait_for("the section", |_| own()["own"].is_u64().then_some(()));
     otto.call(json!({"cmd": "task_new", "line": "Made-up secret one"}));
+    let seen = || -> Option<Value> { serde_json::from_str(&std::fs::read_to_string(&seen).ok()?).ok() };
     let titles = || -> Option<Vec<String>> {
-        let all: Value = serde_json::from_str(&std::fs::read_to_string(&seen).ok()?).ok()?;
-        Some(all.as_array()?.iter().map(|task| task["title"].as_str().unwrap().to_string()).collect())
+        Some(seen()?["all"].as_array()?.iter().map(|task| task["title"].as_str().unwrap().to_string()).collect())
     };
     let rows = || own()["rows"].as_array().map_or(0, Vec::len);
     otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
@@ -42531,6 +42536,16 @@ fn config_ts_lists_the_tasks_as_they_are() {
     otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
     otto.wait_for("both", |_| (rows() == 2).then_some(()));
     assert_eq!(titles().map(|all| all.len()), Some(2));
+    let all = seen().unwrap();
+    let (repo, folder) = (&all["repos"][0], std::fs::canonicalize(&app).unwrap());
+    assert_eq!(
+        (&repo["name"], &repo["branch"], &repo["worktrees"]),
+        (&json!("app"), &json!("main"), &json!([])),
+        "{all}"
+    );
+    assert_eq!(std::fs::canonicalize(repo["folder"].as_str().unwrap()).unwrap(), folder);
+    // None at work, and none asks.
+    assert_eq!((&all["agents"], &all["cards"]), (&json!([]), &json!([])));
     assert!(!otto.drawn()["config_ts"].to_string().contains("secret"), "the user's words");
 }
 

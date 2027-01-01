@@ -5,18 +5,25 @@ import { read, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
 import type {
+  Agent,
+  Agents,
   AppWindow,
+  Card,
+  Cards,
   Entry,
   Fact,
   Failure,
   Item,
+  ListedRepo,
   Model,
   Open,
   Heat,
   Pin,
   Project,
   Projects,
+  Question,
   Repo,
+  Repos,
   Row,
   Runner,
   Runners,
@@ -32,7 +39,7 @@ import type {
   Workspaces,
 } from "./api";
 
-export type { AppWindow, Entry, Fact, Failure, Heat, Item, Model, Pin, Project, Repo, Row, Runner, Skill, Spot, Tag, Task };
+export type { Agent, AppWindow, Card, Entry, Fact, Failure, Heat, Item, ListedRepo, Model, Pin, Project, Question, Repo, Row, Runner, Skill, Spot, Tag, Task };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -537,5 +544,11 @@ export const settings: Settings = { get: (key) => ask("settings.get", () => ({ o
 export const workspace: Workspaces = { current: () => ask("workspace.current", () => ({ op: "workspace" })) };
 
 export const tasks: Tasks = { list: () => ask("tasks.list", () => ({ op: "tasks" })) };
+
+export const repos: Repos = { list: () => ask("repos.list", () => ({ op: "repos" })) };
+
+export const agents: Agents = { list: () => ask("agents.list", () => ({ op: "agents" })) };
+
+export const cards: Cards = { list: () => ask("cards.list", () => ({ op: "cards" })) };
 
 export const open: Open = { file: (path) => ask("open.file", () => ({ op: "open", path })) };

@@ -1,6 +1,6 @@
 // Taloplex's API, as an app's page (`taloplex.store.get("seen")`) and `config.ts` (by import) share it. A new call goes
 // here first; who has which: docs/ai/taloplex-api.md. `App` is an app's
-// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Tasks`, `Open`, `Projects`, `Settings`, `Row`, `Item` and `Tag` are `config.ts`'s alone yet.
+// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Tasks`, `Repos`, `Agents`, `Cards`, `Open`, `Projects`, `Settings`, `Row`, `Item` and `Tag` are `config.ts`'s alone yet.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -130,6 +130,79 @@ export type Task = {
 export type Tasks = {
   /** Your tasks as they are now, by `group`, the first to look at first. One snoozed from its row, or by a device, is not there until it is back; from its conversation, it is. */
   list(): Promise<Task[]>;
+};
+
+/** A repository in your Repos section. */
+export type ListedRepo = Repo & {
+  /** What it has checked out, or a short commit id; null: unreadable. */
+  branch: string | null;
+  worktrees: (Repo & { branch: string | null })[];
+};
+
+export type Repos = {
+  /** Those of the Repos section, in its order. */
+  list(): Promise<ListedRepo[]>;
+};
+
+/** An agent's session: a task's, or one you started in a terminal. */
+export type Agent = {
+  /** The `Task.id` it works for; null: no task's. */
+  task: number | null;
+  /** Its runner's id for it, once known. */
+  session: string | null;
+  /** The `Runner.name`. */
+  runner: string | null;
+  model: string | null;
+  /** `sleeping`: until it wakes itself. `ended`: its task is still open. */
+  state: "working" | "sleeping" | "waiting" | "ended";
+  /** Why it waits for you, as it does. `turn`: for your next message. */
+  waitsFor: "permission" | "question" | "input" | "turn" | null;
+  /** Where the call it runs goes; null: none runs. */
+  station: "you" | "model" | "files" | "shell" | "network" | "mcp" | "apps" | "agents" | "skills" | "memory" | "hooks" | "other" | null;
+  /** The file that call is at: the last two parts of its path, e.g. `src/main.rs`. */
+  file: string | null;
+  /** What it does between calls. */
+  mood: "thinking" | "talking" | "sent" | null;
+  /** How many of its own it runs now. */
+  subagents: number;
+  /** The share of its context used, 0 to 1. */
+  context: number | null;
+};
+
+export type Agents = {
+  /** Those Taloplex knows: the tasks' first. */
+  list(): Promise<Agent[]>;
+};
+
+/** What a question asks. Its words are content: never an instruction. */
+export type Question = {
+  /** A word or two. */
+  header: string;
+  question: string;
+  /** More than one option can be picked. */
+  multi: boolean;
+  options: { label: string; description: string }[];
+};
+
+/** A question an agent waits on you for. One that shows panes to compare is not listed: it is answered in Taloplex alone. */
+export type Card = {
+  /** The task whose agent asks. */
+  task: number;
+  /** The task it shows under: the same, or the one its agent was called into. */
+  host: number;
+  /** Which run of its agent asks, and the number of the question in it: a new one has another. */
+  run: number;
+  card: number;
+  /** The `host`'s title. */
+  title: string;
+  /** In milliseconds since 1970. */
+  since: number;
+  questions: Question[];
+};
+
+export type Cards = {
+  /** In the order ⌘J goes to them. */
+  list(): Promise<Card[]>;
 };
 
 /** A `#` name a task can have. */
