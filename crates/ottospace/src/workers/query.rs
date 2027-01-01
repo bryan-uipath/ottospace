@@ -1,7 +1,7 @@
 //! What a job's agent on a worker asks of this Mac (`docs/ai/remote-workers/plan.md` §14): the workers there are,
-//! an unstarted task to file, a machine suggested, and a note on its own machine to keep. As a local agent's, on narrower terms: a worker is untrusted.
+//! an unstarted task to file, a machine suggested, and a note on its own machine to keep. As a local agent's, on
+//! narrower terms: a worker is untrusted.
 
-use std::path::Path;
 use std::sync::mpsc::channel;
 
 use gpui::{Context, Window};
@@ -79,19 +79,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
         let save = self.model.memory_there(by, worker, key, note)?;
-        let text = crate::memory_write(Path::new(&save.path), &save.agent, &save.op).map_err(|why| unsaved(&why))?;
-        let said = json!({ "ok": true, "memory": { "machine": save.agent } }).to_string();
         // An agent's act, checked above: a worker itself may send none (`Origin::Worker`).
-        self.dispatch(Action::AgentMemory { id: by, text, machine: true }, Origin::Socket, window, cx);
-        Ok(said)
-    }
-}
-
-/// Why a note was not written, as the agent there is told: the notes' own rules; of this Mac's disk, nothing.
-fn unsaved(why: &str) -> String {
-    match memory::told_there(why) {
-        true => why.into(),
-        false => "not saved: the user's machine could not write it".into(),
+        self.memory_save(by, save, window, cx).map_err(|why| memory::told_there(&why).into())
     }
 }
 
@@ -134,7 +123,5 @@ mod tests {
         let why = told(&crate::control::error("atlas has no secret")).unwrap_err();
         assert!(why.contains("no task filed") && !why.contains("secret"), "{why}");
         assert_eq!(told(""), Err(why));
-        assert!(unsaved("no note with that key").contains("no note"));
-        assert!(!unsaved("/Users/me/x: Permission denied").contains("/Users"));
     }
 }

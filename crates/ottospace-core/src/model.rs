@@ -7886,7 +7886,7 @@ mod later_start;
 pub mod local_access;
 pub mod looks;
 mod lookups;
-mod memory;
+pub mod memory;
 pub mod mention;
 mod names;
 pub mod needs;

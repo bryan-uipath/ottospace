@@ -43,20 +43,25 @@ impl Queries {
         at: u64,
     ) -> Result<u64, String> {
         let link = link.ok_or("the user's machine is not connected now. Try again later, or go on")?;
+        // Bounded here for the link; the main has the exact rule.
+        let long = |texts: [Option<&String>; 3]| {
+            texts.into_iter().flatten().map(|text| text.chars().count()).sum::<usize>() > MAX_PROMPT
+        };
         let maybe = match query {
             msg::Query::Machines => "",
             msg::Query::TaskNew { line, body, machine } => {
-                // Bounded here for the link; the main has the exact rule.
-                let texts = [Some(line), body.as_ref(), machine.as_ref()];
-                if texts.into_iter().flatten().map(|text| text.chars().count()).sum::<usize>() > MAX_PROMPT {
+                if long([Some(line), body.as_ref(), machine.as_ref()]) {
                     return Err(format!("no task filed: longer than {MAX_PROMPT} characters"));
                 }
                 ". The task may be filed: do not file it again unasked"
             }
-            // The main's rule too: a long one never goes.
             msg::Query::Note { key, note } => {
+                // As sent: `checked` counts it without its spaces.
+                if long([Some(key), note.as_ref(), None]) {
+                    return Err(format!("not saved: longer than {MAX_PROMPT} characters"));
+                }
                 memory::checked(Some(key), note.as_deref())?;
-                ". The note may be saved: the same call again is safe"
+                ". It may be done all the same"
             }
         };
         if self.waiting.values().filter(|asked| asked.of == of).count() >= MOST {

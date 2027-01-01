@@ -32,9 +32,10 @@ const BAD_SCOPE: &str = "scope is general, repo or machine";
 const NO_KEY: &str = "no note with that key";
 const FULL: &str = "memory full: forget or shorten notes first";
 
-/// Whether a worker's agent may be told why its note was not written: the notes' own rules, never this Mac's.
-pub fn told_there(why: &str) -> bool {
-    [NO_KEY, FULL].contains(&why)
+/// Why a note was not written, as a worker's agent is told: the notes' own rules; of this Mac's disk, nothing.
+pub fn told_there(why: &str) -> &'static str {
+    let rule = [NO_KEY, FULL].into_iter().find(|rule| *rule == why);
+    rule.unwrap_or("not saved: the user's machine could not write it")
 }
 
 /// The call's tool, as each runner's transcript names it (`station::tool_label` of
@@ -370,6 +371,8 @@ mod tests {
         assert!(two.ends_with("- mine\n- [gh] signed out\n") && !two.contains("signed in"));
         assert!(given_there("atlas", &two).unwrap().contains("signed out"));
         let gone = apply(&two, "atlas", &op("", "gh", None)).unwrap();
+        let why = told_there("/Users/me/x: Permission denied");
+        assert!(told_there(NO_KEY) == NO_KEY && !why.contains("/Users"), "{why}");
         assert!(!gone.contains("[gh]") && apply(&gone, "atlas", &op("", "gh", None)) == Err(NO_KEY));
     }
 

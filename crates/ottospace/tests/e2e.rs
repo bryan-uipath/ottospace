@@ -44694,7 +44694,7 @@ fn a_paired_workers_agent_files_a_task_and_suggests_a_machine() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_paired_workers_agent_saves_its_machines_quirk() {
-    let save = |id: &str, arguments: Value| {
+    let save = |id: &str, arguments: Value, failed: bool| {
         let call =
             json!({"type": "tool_use", "id": id, "name": "mcp__ottospace_task__agent_memory", "input": arguments});
         let params = json!({"name": "agent_memory", "arguments": arguments});
@@ -44706,13 +44706,13 @@ fn a_paired_workers_agent_saves_its_machines_quirk() {
             .to_string(),
             json!({"type": "control_request", "request_id": id, "request": request}).to_string(),
             json!({"type": "user", "session_id": RIG_SESSION, "parent_tool_use_id": null, "message": {"content":
-                [{"type": "tool_result", "tool_use_id": id, "content": "made-up"}]}})
+                [{"type": "tool_result", "tool_use_id": id, "content": "made-up", "is_error": failed}]}})
             .to_string(),
         ]
     };
     let mut turn = vec![rig_init()];
-    turn.extend(save("n1", json!({"scope": "machine", "key": "screen", "note": "No screen-7f3a: xvfb-run"})));
-    turn.extend(save("n2", json!({"scope": "general", "key": "k", "note": "made up"})));
+    turn.extend(save("n1", json!({"scope": "machine", "key": "screen", "note": "No screen-7f3a: xvfb-run"}), false));
+    turn.extend(save("n2", json!({"scope": "general", "key": "k", "note": "made up"}), true));
     turn.extend([rig_text("Hello from atlas."), rig_result()]);
     let rig = Rig::new("machines-notes", &[("turn1.jsonl", turn)]);
     let file = rig.home.join("machines/atlas.md");
@@ -44731,6 +44731,12 @@ fn a_paired_workers_agent_saves_its_machines_quirk() {
     assert_eq!(answer("n2")["isError"], true);
     let kept = std::fs::read_to_string(&file).unwrap();
     assert!(kept.contains("gh is signed out") && kept.contains("- [screen] No screen-7f3a: xvfb-run"), "{kept}");
+    // Its rows say so, as a local one's do.
+    rig.otto().wait_for("the saves' rows", |_| {
+        let chat = rig.chat();
+        let rows = chat["transcript"]["entries"].as_array()?.iter().filter(|e| e["memory"] == "remembered").count();
+        (rows == 1).then_some(())
+    });
     rig.file("a g a i n space % a t l a s space > a p p");
     rig.otto().wait_for("the next task's first message", |_| rig.stdin().contains("No screen-7f3a").then_some(()));
 }
