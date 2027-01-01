@@ -710,6 +710,11 @@ impl Workspace {
                 None
             }
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
+            // A repository's ⋯: its limit.
+            ("repo-menu", _) => {
+                self.open_row_menu(ListRow::RepoHead(name.into()).into(), true, window, cx);
+                None
+            }
             ("agent-fold", _) => Some(Action::AgentFold { name: name.into(), fold: None }),
             // An agent's ⋯, by its row's key: its colours.
             ("agent-menu", _) => {
@@ -986,7 +991,7 @@ impl Workspace {
                 None
             }
             ("top", "fill") => Some(Action::FillDisplay),
-            ("zen", _) => Some(Action::Zen),
+            ("zen", _) => Some(Action::ZenLeave),
             // The bug button's label: a report starts as by its click (the core refuses one not the user's).
             ("top", "bug") => {
                 self.error = self.bug_start(self.input, window, cx).err();

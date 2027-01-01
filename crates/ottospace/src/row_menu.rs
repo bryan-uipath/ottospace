@@ -59,7 +59,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Permission(_) => Some("talk:talk-mode".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::HeadPriority(_) => Some("talk:talk-priority".into()),
-        MenuOf::Task(_) | MenuOf::HeadProject(_) => Some("talk:talk-more".into()),
+        MenuOf::Task(_) | MenuOf::HeadProject(_) | MenuOf::HeadRepo(_) => Some("talk:talk-more".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ReviewBase(at) => Some(crate::stack_strip::control(*at, "base")),
@@ -75,7 +75,8 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Back => Some("top:back".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
-        MenuOf::Row(ListRow::Task(id)) | MenuOf::TaskProject(id) => Some(format!("task:{id}")),
+        MenuOf::Row(ListRow::RepoHead(path)) => Some(format!("repo-menu:{path}")),
+        MenuOf::Row(ListRow::Task(id)) | MenuOf::TaskProject(id) | MenuOf::TaskRepo(id) => Some(format!("task:{id}")),
         MenuOf::Row(ListRow::Agent(key)) => Some(format!("agent-menu:{key}")),
         MenuOf::Row(ListRow::RoutineRun(id)) => Some(format!("routine-runmenu:{id}")),
         MenuOf::Pane(id) => Some(format!("slot-dots:{id}")),
@@ -140,6 +141,9 @@ impl Workspace {
 
     /// Where a right click opened `row`'s menu, when its … is not drawn: the item itself.
     fn clicked_control(&self, row: &MenuOf) -> Option<String> {
+        if let MenuOf::Row(ListRow::RepoHead(path)) = row {
+            return Some(format!("repo-fold:{path}"));
+        }
         if let MenuOf::Row(row) = row {
             return self.note_control(row);
         }
@@ -248,6 +252,13 @@ impl Workspace {
                 self.error = Some(why.into());
                 cx.notify();
             }
+            // Written to the settings, as the list's other changes are: from the file as it is now.
+            None if self.input == Origin::User && matches!(stood, Some(Action::RepoLimit { .. })) => {
+                self.dispatch(Action::RowMenuClose, self.input, window, cx);
+                if let Some(limit) = stood {
+                    self.change_repos(limit, self.input, window, cx);
+                }
+            }
             None => {
                 // An undo it offers counts its seconds from now.
                 self.tick_now();
@@ -262,6 +273,11 @@ impl Workspace {
                             crate::routines::discuss(&self.model, *task)
                         }
                         (MenuOf::Row(ListRow::Applet(id)), Some(Item::Discuss)) => self.applet_discuss(id),
+                        // The user's alone: it is the app's words.
+                        (of, Some(Item::AppletErrors)) if self.input == Origin::User => {
+                            let pane = if let MenuOf::Pane(pane) = of { Some(*pane) } else { None };
+                            self.model.menu_applet(of).and_then(|id| self.applet_errors(id, pane))
+                        }
                         _ => None,
                     }
                 });
@@ -633,6 +649,7 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
                 | ottospace_core::row_menu::Item::RunSlower
+                | ottospace_core::row_menu::Item::RepoLimit(_)
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::MoveTo(_)

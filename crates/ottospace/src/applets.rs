@@ -4,9 +4,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
+use ottospace_core::applets::log::{FILE, Failure, Said, Who};
 use ottospace_core::applets::{self, About, App, Ask, Call, MAX_STORE, Make, Refused, Start, Store};
 use ottospace_core::calendar::fetch::size;
 use ottospace_core::features::Feature;
@@ -14,12 +17,14 @@ use ottospace_core::inline_input::InlineInput;
 use ottospace_core::list::{ListGroup, ListRow};
 use ottospace_core::model::web::Page;
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, settings, theme};
+use ottospace_core::viewer::Lines;
+use ottospace_core::{Action, Axis, Origin, PaneId, Section, projects, settings, theme};
 
 use crate::look::rgb;
 use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, ui, web, well};
 
 mod design;
+mod log;
 mod network;
 
 /// What an app keeps, in its data folder.
@@ -73,6 +78,22 @@ impl Place {
         if asks && self.in_a_repo() { &self.alone } else { &self.shared }
     }
 
+    /// The newest errors file of its versions, each by whether it lists anything (`asks`): a page's is beside what
+    /// that version keeps (`Bound`), so a draft that adds or drops a host has its own.
+    fn newest_errors(&self, asks: impl IntoIterator<Item = bool>) -> Option<PathBuf> {
+        let files = asks.into_iter().map(|asks| self.apart(asks).join(FILE));
+        files.filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file))).max().map(|at| at.1)
+    }
+
+    /// App `id`'s errors file as its files are now: the kept app's or its draft's not kept. One that can't be read
+    /// may ask for anything, as in `Bound`.
+    fn errors(&self, id: &str) -> Option<PathBuf> {
+        let asks = |dir: &Path| ottospace_routines::applets::uses(dir) != Ok(Vec::new());
+        let unkept = design::Files::of(id, self).is_some_and(|files| files.unkept());
+        let draft = config::applet_draft(id).filter(|_| unkept).map(|dir| asks(&dir));
+        self.newest_errors([asks(&self.dir)].into_iter().chain(draft))
+    }
+
     /// An app that was here left data, for all checkouts or this one: a new one by its name would have it.
     fn keeps(&self) -> bool {
         there(&self.shared) || there(&self.alone)
@@ -90,10 +111,12 @@ impl Place {
 
 /// What the thread that answers pages does, in order: an ask, or something once those before it are answered.
 enum Work {
-    /// Its place, and in Design the `app.json` of the version loaded.
-    Ask(PaneId, Place, Option<Listed>, Ask),
+    /// Its place, and in Design the `app.json` of the version loaded. Whose it is: the log hears of one that fails.
+    Ask(PaneId, Who, Place, Option<Listed>, Ask),
     /// An app's files as its page asks for the network: its id, its place, the `app.json` as above, and the page itself.
     Look(String, Box<network::Call>, Place, Option<Listed>, Option<std::sync::Arc<[u8]>>),
+    /// A page's error, of its document (`doc`), into the errors file beside what that document keeps. `bool`: a draft's.
+    Erred(PaneId, String, Place, Option<Listed>, Box<Failure>, bool),
     Then(Box<dyn FnOnce() + Send>),
 }
 
@@ -152,16 +175,19 @@ pub struct Reader {
     last: Option<u64>,
     open: bool,
     calls: Sender<Work>,
-    answers: Receiver<(PaneId, String)>,
+    answers: Receiver<(PaneId, String, Option<(Who, Said)>)>,
     ready: BTreeSet<PaneId>,
     designs: design::Designs,
     looked: Receiver<network::Looked>,
     network: network::Network,
     fetched: (Sender<Fetched>, Receiver<Fetched>),
+    /// An errors file was written: the apps are read again, for their ⋯.
+    erred: Arc<AtomicBool>,
+    log: log::Told,
 }
 
 /// A request's number, and what came of it.
-type Fetched = (u64, Result<String, Refused>);
+type Fetched = (u64, network::Came);
 
 impl Reader {
     pub fn new() -> Self {
@@ -195,16 +221,18 @@ impl Reader {
             }
         });
         let (calls, called) = channel::<Work>();
+        let erred = Arc::new(AtomicBool::new(false));
+        let wrote = erred.clone();
         let (answer, answers) = channel();
         let (look, looked) = channel();
         // One at a time, in the order asked: a get after a set reads it.
         std::thread::spawn(move || {
             let mut bound = HashMap::new();
             while let Ok(work) = called.recv() {
-                let (pane, dir, ask) = match work {
-                    Work::Ask(pane, place, design, ask) => {
+                let (pane, who, dir, ask) = match work {
+                    Work::Ask(pane, who, place, design, ask) => {
                         let dir = Bound::of(&mut bound, pane, &ask.doc, &place, design.as_ref()).data.clone();
-                        (pane, dir, ask)
+                        (pane, who, dir, ask)
                     }
                     Work::Look(app, call, place, design, served) => {
                         let bound = Bound::of(&mut bound, call.pane, &call.ask.doc, &place, design.as_ref());
@@ -212,13 +240,22 @@ impl Reader {
                         web::PAINTED.ring();
                         continue;
                     }
+                    Work::Erred(pane, doc, place, design, failure, draft) => {
+                        let dir = &Bound::of(&mut bound, pane, &doc, &place, design.as_ref()).data;
+                        if log::kept(dir, &failure, draft) {
+                            wrote.store(true, SeqCst);
+                        }
+                        continue;
+                    }
                     Work::Then(then) => {
                         then();
                         continue;
                     }
                 };
-                let script = script(&ask, ask.call.clone().and_then(|call| answered(&dir, call)));
-                if answer.send((pane, script)).is_err() {
+                let came = ask.call.clone().and_then(|call| answered(&dir, call));
+                let failed =
+                    came.as_ref().err().zip(ask.op).and_then(|(why, op)| Some((who, Said::refused(op, *why)?)));
+                if answer.send((pane, script(&ask, came), failed)).is_err() {
                     return;
                 }
                 web::PAINTED.ring();
@@ -238,6 +275,8 @@ impl Reader {
             looked,
             network: Default::default(),
             fetched: channel(),
+            erred,
+            log: Default::default(),
         }
     }
 }
@@ -248,6 +287,7 @@ fn about(mut place: Place, mut app: App) -> (App, Place) {
     let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
     let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
     place.data = place.apart(asks).into();
+    app.about.errors = place.errors(&app.id).is_some();
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
     (app, place)
 }
@@ -274,7 +314,9 @@ impl Render for Card {
 /// `call` carried out in data folder `dir`: its value as JSON text. A set is on disk before it is answered.
 pub(crate) fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
     match call {
-        Call::Ready | Call::Broke { .. } | Call::Parts { .. } => Ok("null".into()),
+        Call::Ready | Call::Broke { .. } | Call::Error(_) | Call::Log(_) | Call::Unsent(_) | Call::Parts { .. } => {
+            Ok("null".into())
+        }
         // Made apart (`network`): never here.
         Call::Fetch(_) => Err(Refused::Unavailable),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
@@ -485,9 +527,18 @@ impl Workspace {
         Some(Action::AppletDiscuss { id: id.into(), dir: text(place.dir)?, page, data })
     }
 
+    /// Show errors in app `id`'s ⋯, its row's or its `pane`'s: its file of them, in a viewer beside that pane. At the
+    /// newest, the first line: a viewer of it there already is shown, as a routine's.
+    pub(crate) fn applet_errors(&self, id: &str, pane: Option<PaneId>) -> Option<Action> {
+        let path = self.applet_place(id)?.errors(id)?.to_str()?.to_string();
+        let at = Lines::new(1, 1);
+        Some(Action::OpenFile { path, axis: Axis::Right, beside: pane, reuse: false, at, owner: None, tab: false })
+    }
+
     /// The apps folders to the core, read as the workspace changes, and while the section is open: on its
     /// opening, then every 10 s (`projects::due`).
     pub(crate) fn tick_applets(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        self.applets_logged(false);
         let apps = config::applets_dir().filter(|_| self.model.features.on(Feature::Apps));
         let of = apps.map(|apps| {
             let repo = self.model.workspace_repo();
@@ -508,7 +559,8 @@ impl Workspace {
         let opened = open && !self.applets.open;
         self.applets.open = open;
         let now = now_ms();
-        if moved || projects::due(open, opened, self.applets.last, now) {
+        let erred = self.applets.erred.swap(false, SeqCst);
+        if moved || erred || projects::due(open, opened, self.applets.last, now) {
             self.applets.last = Some(now);
             self.applets_read();
         }
@@ -526,13 +578,9 @@ impl Workspace {
 
     /// What apps' pages asked since the last look, to the thread that answers, and its answers back.
     pub(crate) fn applets_heard(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
-        let app = |this: &Self, pane| match this.model.pane(pane).map(|p| &p.kind) {
-            Some(Kind::Page { page: Page::App { id } }) => Some(id.clone()),
-            _ => None,
-        };
         let mut loaded = Vec::new();
         for (pane, line) in self.web.applet_take() {
-            let Some((ask, id)) = applets::ask(&line).zip(app(self, pane)) else { continue };
+            let Some((ask, id)) = applets::ask(&line).zip(self.applet_in(pane)) else { continue };
             // Said by the page before this one (Design gave the pane another): it is nobody's, whatever it says it is.
             let Some(load) = self.web.applet_doc(pane, &ask.doc) else { continue };
             if ask.call == Ok(Call::Ready) {
@@ -547,9 +595,24 @@ impl Workspace {
                 (Ok(Call::Parts { parts }), _) => self.comment_parts(pane, parts, window, cx),
                 _ => {}
             }
+            let who = self.applet_who(&id, Some(pane));
+            match &ask.call {
+                Ok(Call::Error(failure)) => {
+                    // Each text once an hour, a few of them.
+                    let keep = self.applet_said(&who, &Said::Error(failure.clone()));
+                    if let Some(place) = self.applet_place(&id).filter(|_| keep) {
+                        let (design, failure) = (self.applet_listed(pane), Box::new(failure.clone()));
+                        let erred = Work::Erred(pane, ask.doc.clone(), place, design, failure, who.draft);
+                        let _ = self.applets.calls.send(erred);
+                    }
+                }
+                Ok(Call::Unsent(said)) => _ = self.applet_said(&who, said),
+                Ok(Call::Log(entry)) => _ = self.applet_said(&who, &Said::Entry(entry.clone())),
+                _ => {}
+            }
             let mut ask = ask;
             if let Ok(Call::Fetch(request)) = &ask.call {
-                match network::Call::new(pane, ask.clone(), request.clone()) {
+                match network::Call::new(who.clone(), pane, ask.clone(), request.clone()) {
                     Ok(call) => {
                         self.applet_fetch(&id, call);
                         continue;
@@ -558,7 +621,7 @@ impl Workspace {
                 }
             }
             if let Some(place) = self.applet_place(&id) {
-                let _ = self.applets.calls.send(Work::Ask(pane, place, self.applet_listed(pane), ask));
+                let _ = self.applets.calls.send(Work::Ask(pane, who, place, self.applet_listed(pane), ask));
             }
         }
         // After all the page there said: a save of its is no other version's to lose.
@@ -570,14 +633,18 @@ impl Workspace {
             self.applet_looked(looked, window, cx);
         }
         self.applets_fetched();
-        for (pane, script) in self.applets.answers.try_iter() {
+        while let Ok((pane, script, failed)) = self.applets.answers.try_recv() {
             self.web.applet_run(pane, &script);
+            if let Some((who, said)) = failed {
+                self.applet_said(&who, &said);
+            }
         }
     }
 
     /// Pane `pane`'s page is opened anew: what it said is another document's.
     pub(crate) fn applet_reopened(&mut self, pane: PaneId, window: &gpui::Window, cx: &mut Context<Self>) {
         self.applets.ready.remove(&pane);
+        self.applets.log.waits.remove(&pane);
         self.dispatch(Action::AppletGone { pane }, Origin::System, window, cx);
     }
 
@@ -719,6 +786,37 @@ mod tests {
         std::fs::write(temp.0.join(STORE), "not ours").unwrap();
         assert_eq!((get(), set("1")), (Err(Refused::Unavailable), Err(Refused::Unavailable)));
         assert_eq!(std::fs::read_to_string(temp.0.join(STORE)).unwrap(), "not ours");
+    }
+
+    /// A repository's app that lists nothing keeps its errors for all checkouts; its draft that adds a host, apart.
+    #[test]
+    fn show_errors_is_the_newer_of_the_kept_apps_and_its_drafts() {
+        let temp = Temp(std::env::temp_dir().join(format!("ottospace-applets-errors-{}", std::process::id())));
+        let at = |name: &str| temp.0.join(name);
+        let (shared, alone) = (at("shared"), at("alone"));
+        let repo = Place {
+            dir: at("app"),
+            data: shared.clone(),
+            versions: at("history"),
+            shared: shared.clone(),
+            alone: alone.clone(),
+            repo: Some("wheel".into()),
+        };
+        let wrote = |dir: &Path, secs: u64| {
+            std::fs::create_dir_all(dir).unwrap();
+            let file = std::fs::File::create(dir.join(FILE)).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        };
+        assert_eq!(repo.newest_errors([false, true]), None);
+        wrote(&shared, 10);
+        assert_eq!(repo.newest_errors([false, true]), Some(shared.join(FILE)), "the kept app's, though a draft asks");
+        assert_eq!(repo.newest_errors([true, true]), None, "what other checkouts keep is not this one's");
+        wrote(&alone, 20);
+        assert_eq!(repo.newest_errors([false, true]), Some(alone.join(FILE)));
+        assert_eq!(repo.newest_errors([false]), Some(shared.join(FILE)), "no draft");
+        assert_eq!(repo.newest_errors([true, false]), Some(alone.join(FILE)), "a draft that drops the host");
+        wrote(&shared, 30);
+        assert_eq!(repo.newest_errors([false, true]), Some(shared.join(FILE)));
     }
 
     /// A repository's page that lists nothing reads what all checkouts keep; one that lists a host after is another
@@ -878,7 +976,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_a_string_the_page_parses() {
-        let ask = Ask { token: "0123456789abcdef".into(), id: 7, doc: String::new(), call: Ok(Call::Ready) };
+        let ask = Ask { token: "0123456789abcdef".into(), id: 7, doc: String::new(), op: None, call: Ok(Call::Ready) };
         let value = r#"{"__proto__":"a"}"#;
         assert_eq!(
             script(&ask, Ok(value.into())),
