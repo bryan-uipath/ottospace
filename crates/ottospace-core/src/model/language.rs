@@ -516,6 +516,8 @@ impl Language {
         self.typescript = settings.editor.language_servers.typescript.clone().filter(|path| !path.is_empty());
         self.suggests = settings.editor.suggest_as_you_type.unwrap_or(true);
         self.hover.take_if(|hover| hover.quiet && !self.suggests);
+        // Its server may be another now.
+        self.hint = None;
         self.repos = settings.language_repos.iter().cloned().collect();
         if self.typescript != was {
             self.ended.clear();
@@ -614,7 +616,7 @@ impl Model {
             // One that came by itself goes as Esc leaves Insert; hidden with nothing to offer, Esc is the editor's.
             ("escape", Some(hover)) if !hover.quiet => Some(Step::Close),
             ("escape", _) => {
-                let call = self.language_call(pane).is_some();
+                let call = self.language.hint.is_some();
                 (vim.is_none() && (stops || call || self.hover_comes())).then_some(Step::Close)
             }
             ("tab", _) if stops => Some(Step::Stop { back: false }),
@@ -641,7 +643,7 @@ impl Model {
             Step::Definition => self.hover_ask(Want::Definition, effects),
             Step::References => self.hover_ask(Want::References, effects),
             Step::Rename => self.hover_ask(Want::Rename, effects),
-            Step::Call => self.hover_ask(Want::Call, effects),
+            Step::Call => self.hint_ask(effects),
             Step::Called { ask, said } => self.hint_told(ask, said),
             Step::Renames { ask, said } => self.rename_starts(ask, said),
             Step::Renamed { ask, said } => self.renamed(ask, said, effects),
@@ -664,7 +666,7 @@ impl Model {
             }
             Step::Close => {
                 let shows = self.hover_comes();
-                let hint = self.language.hint.take_if(|_| !shows);
+                let hint = self.language.hint.take_if(|hint| !shows || !hint.shown());
                 self.language.stops.take_if(|_| !shows && hint.is_none());
                 self.hover_close();
             }
@@ -2281,10 +2283,7 @@ mod tests {
     }
 
     fn call_asked(effects: &[Effect]) -> Option<(u64, usize)> {
-        effects.iter().find_map(|effect| match effect {
-            Effect::LanguageAsk { ask, want: Want::Call, byte, .. } => Some((*ask, *byte)),
-            _ => None,
-        })
+        ask_in(effects, Want::Call)
     }
 
     fn called(m: &mut Model, ask: u64, part: Option<&str>) -> Vec<Effect> {
@@ -2335,6 +2334,17 @@ mod tests {
         called(&mut m, ask, Some("from"));
         key(&mut m, "escape", Origin::User);
         assert!(part(&m).is_none() && says(&mut m, "b").is_none());
+        // Before it came, too.
+        let (ask, _) = says(&mut m, "(").unwrap();
+        key(&mut m, "escape", Origin::User);
+        assert!(called(&mut m, ask, Some("from")).is_empty() && part(&m).is_none());
+        // The key while it is on its way: one question, and it follows the caret after.
+        says(&mut m, "(").unwrap();
+        let (ask, _) = call_asked(&key(&mut m, "cmd-shift-space", Origin::User)).unwrap();
+        called(&mut m, ask, Some("from"));
+        assert_eq!(call_asked(&key(&mut m, "cmd-shift-space", Origin::User)), None, "on show");
+        assert!(says(&mut m, ",").is_some());
+        key(&mut m, "escape", Origin::User);
         // A client's typing, and the setting off: none.
         let input = crate::caret::Input::Type { text: "(".into(), over: None, mark: false };
         let typed = Action::ViewerInput { input, at: 0 };
@@ -2751,8 +2761,12 @@ mod tests {
 
     /// The model's next question of a word's uses: its number and byte.
     fn uses_asked(effects: &[Effect]) -> Option<(u64, usize)> {
+        ask_in(effects, Want::Uses)
+    }
+
+    fn ask_in(effects: &[Effect], of: Want) -> Option<(u64, usize)> {
         effects.iter().find_map(|effect| match effect {
-            Effect::LanguageAsk { ask, want: Want::Uses, byte, .. } => Some((*ask, *byte)),
+            Effect::LanguageAsk { ask, want, byte, .. } if *want == of => Some((*ask, *byte)),
             _ => None,
         })
     }

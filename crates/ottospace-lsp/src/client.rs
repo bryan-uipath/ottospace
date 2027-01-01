@@ -178,8 +178,10 @@ pub fn signature(answer: &Value) -> Option<Signature> {
     let label = chosen["label"].as_str()?;
     let at = chosen["activeParameter"].as_u64().or(answer["activeParameter"].as_u64()).map(|n| n as usize);
     let parameters = chosen["parameters"].as_array().map_or(&[][..], Vec::as_slice);
-    // Each is looked for after the one before: `a: A` is in `aa: A` too.
-    let mut from = 0;
+    // All of them together first, before what it returns: a type's own call may say the same. Then each after the one
+    // before it: `a: A` is in `aa: A` too.
+    let names: Vec<&str> = parameters.iter().filter_map(|parameter| parameter["label"].as_str()).collect();
+    let mut from = label.find(&format!("({}):", names.join(", "))).unwrap_or(0);
     let mut ranges = parameters.iter().map(|parameter| {
         let name = parameter["label"].as_str()?;
         let start = from + label[from..].find(name)?;
@@ -663,6 +665,9 @@ mod tests {
                 (["f(aa: A, a: A): A".into(), "".into(), "".into()], "All.")
             );
         }
+        let own = json!({ "label": "f<T extends (x: A) => B>(x: A): B", "parameters": [{ "label": "x: A" }], "activeParameter": 0 });
+        let own = signature(&json!({ "signatures": [own] })).unwrap();
+        assert_eq!(own.words, ["f<T extends (x: A) => B>(", "x: A", "): B"]);
         assert_eq!(signature(&Value::Null), None);
         assert_eq!(signature(&json!({ "signatures": [] })), None);
     }

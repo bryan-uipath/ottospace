@@ -2,7 +2,7 @@
 //! ready, or by ⇧⌘Space, and follow the caret until it is in no call. One question at a time: the caret may move on
 //! meanwhile, and is then asked about again.
 
-use super::language::{Hover, Place, Shows, Want};
+use super::language::{Hover, Place, Revision, Shows, Want};
 use super::{Effect, Model, PaneId};
 
 /// The call the caret is in, as its server says it: `label` is `before`, the parameter typed now, then `after`.
@@ -18,7 +18,7 @@ pub struct Call {
 }
 
 /// Where the caret is, in which text.
-type At = (u64, usize);
+type At = (Revision, usize);
 
 #[derive(Debug)]
 pub(super) struct Hint {
@@ -33,6 +33,12 @@ pub(super) struct Hint {
     call: Option<Call>,
 }
 
+impl Hint {
+    pub(super) fn shown(&self) -> bool {
+        self.call.is_some()
+    }
+}
+
 impl Model {
     /// The call typed in viewer `pane`, and the byte its card hangs at.
     pub fn language_call(&self, pane: PaneId) -> Option<(&Call, usize)> {
@@ -41,7 +47,7 @@ impl Model {
     }
 
     fn hint_at(&self, pane: PaneId) -> Option<At> {
-        Some((self.doc(pane)?.buffer.version(), self.viewer(pane)?.caret.as_ref()?.head))
+        Some((self.doc(pane)?.revision(), self.viewer(pane)?.caret.as_ref()?.head))
     }
 
     /// `text` was typed in viewer `pane`.
@@ -56,9 +62,17 @@ impl Model {
 
     fn hint_begins(&mut self, pane: PaneId, file: String) {
         let Some((_, from)) = self.hint_at(pane) else { return };
-        let was = self.language.hint.take().filter(|hint| hint.pane == pane);
-        let (asked, call) = was.map_or((None, None), |hint| (hint.asked, hint.call));
-        self.language.hint = Some(Hint { pane, file, from, asked, told: None, call });
+        // The new question takes the last one's place.
+        let call = self.language.hint.take().filter(|hint| hint.pane == pane).and_then(|hint| hint.call);
+        self.language.hint = Some(Hint { pane, file, from, asked: None, told: None, call });
+    }
+
+    /// ⇧⌘Space: asked as the hover is, which says why none comes. One on show follows the caret already.
+    pub(super) fn hint_ask(&mut self, effects: &mut Vec<Effect>) {
+        if self.language.hint.as_ref().is_none_or(|hint| !hint.shown()) {
+            self.language.hint = None;
+            self.hover_ask(Want::Call, effects);
+        }
     }
 
     /// The answer to a `Want::Call`: the key's, or the card's own.

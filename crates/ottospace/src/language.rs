@@ -7,8 +7,8 @@ use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use gpui::{
-    AnyElement, Context, Corner, Div, FontWeight, HighlightStyle, MouseDownEvent, StyledText, Window, anchored, div,
-    point, prelude::*, px,
+    AnyElement, Bounds, Context, Corner, Div, FontWeight, HighlightStyle, MouseDownEvent, Pixels, StyledText, Window,
+    anchored, div, point, prelude::*, px,
 };
 use ottospace_core::changes::short_path;
 use ottospace_core::complete::MAX_ROWS;
@@ -108,6 +108,16 @@ pub(crate) fn level_colour(level: Level) -> theme::Token {
         Level::Warning => theme::WARNING,
         Level::Hint => theme::MUTED,
     }
+}
+
+/// `card` over or under `caret`, from `left` on.
+fn hung(card: impl IntoElement, caret: Bounds<Pixels>, left: Pixels, over: bool) -> AnyElement {
+    let (corner, at) = match over {
+        true => (Corner::BottomLeft, point(left, caret.top() - px(4.))),
+        false => (Corner::TopLeft, point(left, caret.bottom() + px(4.))),
+    };
+    let card = anchored().anchor(corner).position(at).snap_to_window_with_margin(px(8.)).child(card);
+    gpui::deferred(card).with_priority(1).into_any_element()
 }
 
 fn problem_row(level: Level, text: &str) -> Div {
@@ -598,21 +608,13 @@ impl Workspace {
         let view = self.viewers.get(&id)?;
         let (caret, area) = (view.caret_at.get()?, view.handle().bounds());
         let [above, below] = [caret.top() - area.top(), area.bottom() - caret.bottom()].map(|room| room - px(4.));
+        // No room over the first line: under it, unless the list is there. Then it is over the pane's header.
         let listed = self.model.language_shown().is_some();
-        let over = caret.center().y <= area.center().y;
-        // No room over the first line: under it, unless the list is there.
-        let over = match over && above < px(HINT) {
-            true if listed => return None,
-            short => over && !short,
-        };
+        let over = caret.center().y <= area.center().y && (listed || above >= px(HINT));
         // It stays where it came while the arguments are typed.
         let head = self.model.viewer(id)?.caret.as_ref()?.head;
         let typed = self.model.viewer_buffer(id)?.text().get(from..head).filter(|typed| !typed.contains('\n'));
         let left = (caret.left() - px(typed.map_or(0., |typed| view.width_of(typed, cx)) + 9.)).max(area.left());
-        let (corner, at) = match over {
-            true => (Corner::BottomLeft, point(left, caret.top() - px(4.))),
-            false => (Corner::TopLeft, point(left, caret.bottom() + px(4.))),
-        };
         let text = format!("{}{}{}", call.before, call.part, call.after);
         let part = call.before.len()..call.before.len() + call.part.len();
         let lit = HighlightStyle {
@@ -630,15 +632,15 @@ impl Workspace {
             .relative()
             .max_w(px(WIDEST).min(area.size.width - px(16.)))
             .max_h(if over { above } else { below }.min(px(TALLEST)).max(px(HINT)))
-            .overflow_hidden()
+            .overflow_y_scroll()
             .p_2()
             .text_sm()
+            .occlude()
             .child(div().font_family(crate::terminal::font_family()).child(label))
             .children(about.map(muted))
             .children(others.map(muted))
             .child(crate::mark(&self.marks, crate::Mark::LanguageHint));
-        let card = anchored().anchor(corner).position(at).snap_to_window_with_margin(px(8.)).child(card);
-        Some(gpui::deferred(card).with_priority(1).into_any_element())
+        Some(hung(card, caret, left, over))
     }
 
     pub(crate) fn language_card(&self, id: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -715,10 +717,6 @@ impl Workspace {
         // The list's names hang under their word's start (9: their inset): it does not move as that is typed on.
         let inset = list.as_ref().map_or(0., |list| view.width_of(list.typed, cx) + 9.);
         let left = (caret.left() - px(inset)).max(area.left());
-        let (corner, at) = match over {
-            true => (Corner::BottomLeft, point(left, caret.top() - px(4.))),
-            false => (Corner::TopLeft, point(left, caret.bottom() + px(4.))),
-        };
         let close = cx.listener(|this: &mut Self, _: &MouseDownEvent, window, cx| {
             this.dispatch(Action::Language(Step::Close), this.input, window, cx);
             cx.notify();
@@ -735,8 +733,7 @@ impl Workspace {
             .on_mouse_down_out(close)
             .child(body)
             .child(crate::mark(&self.marks, crate::Mark::LanguageHover));
-        let card = anchored().anchor(corner).position(at).snap_to_window_with_margin(px(8.)).child(card);
-        Some(gpui::deferred(card).with_priority(1).into_any_element())
+        Some(hung(card, caret, left, over))
     }
 
     /// A test run's: what the hover shows, the uses lit, a snippet's stops and what is wrong (each its row and the bytes in it), and the repositories
@@ -788,7 +785,7 @@ impl Workspace {
             .collect();
         let call = shown.and_then(|id| self.model.language_call(id)).map(|(call, _)| {
             let rect = self.marks.borrow().get(&crate::Mark::LanguageHint).copied();
-            json!({ "words": [call.before, call.part, call.after], "about": call.about, "rect": rect })
+            json!({ "words": [call.before, call.part, call.after], "about": call.about, "rect": rect.map(crate::rect) })
         });
         let list = self.model.palette.as_ref().and_then(|palette| {
             let (rows, _) = palette.references.as_ref()?.matches(palette.query.text());
