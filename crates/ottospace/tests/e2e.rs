@@ -42403,6 +42403,11 @@ status(\"Secret loop\", { ...load, id: \"loop\", item: () => { while (true); } }
     let failed = otto.wait_for("the loop stopped", |_| Some(item(1)).filter(|own| own["failed"] == true));
     assert_eq!((&failed["dim"], &failed["off"]), (&json!(true), &json!(false)), "once is not too often");
     assert_eq!(item(0)["failed"], false, "the other goes on");
+    let log = || std::fs::read_to_string(home.join("log")).unwrap_or_default();
+    otto.wait_for("its start in the log", |_| {
+        (log().contains("live_start") && log().contains("live_up")).then_some(())
+    });
+    assert!(!log().contains("Secret") && !log().contains("loop"), "the user's words");
 }
 
 /// A city layer of `config.ts`: off until the user picks it in the layers menu, then its pins are over the city, one whose

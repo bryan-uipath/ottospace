@@ -3560,6 +3560,9 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `hidden_wait` | Something waited 750 ms to be drawn while macOS said the window was hidden (GPUI draws none then; Taloplex does not kick it): `key`, `n` as `stall`'s |
 | `stall` | The window had something to draw for `stalled_ms` and presented nothing (no frame handed to the GPU); Taloplex has it draw again. `n`: stalls in a row (a minute with none starts over), written the 1st, 2nd, 4th, 8th.. |
 | `redrawn` | Frames came again after a written stall: `kicks`, `lasted_ms`, its `n` |
+| `live_start`, `live_up` | The live items' process started, for `files` files; its first answer, `ms` after. None after the Mac wakes and is unlocked: it did not come back |
+| `live_end`, `live_gone` | It was ended (`locked`: as the screen was locked, 1 or 0), or ended by itself |
+| `live_froze`, `live_off` | An item of `file` (`ours`, `yours`) gave no answer in time, or did so three times in ten minutes and is off |
 | `resized` | The window's size changed after holding a second (a user's resize, the way out of a frozen window), as of that change: ms since our last render (`render_ms`), since a drawable was last handed to the GPU (`present_ms`), since the display link last stepped (`step_ms`), since a key down last reached GPUI's view (`key_ms`, an input method's too) and since the window received one (`app_key_ms`, a monitor ahead of it); `link` (a display link started), `visible`, `key`, 1 or 0. Keys came with no present since: drawing stopped (`step_ms` says whether the link still ticks); `app_key_ms` well under `key_ms`: keys never reached GPUI |
 | `main_stalled` | The main thread has not answered a ping (sent every 50 ms while the window shows, every 250 ms while it does not) for 750 ms: `ms` (750 and a little), `n` as `stall`'s |
 | `main_resumed` | That ping ran: `ms`, how long the main thread was held, its `n` |

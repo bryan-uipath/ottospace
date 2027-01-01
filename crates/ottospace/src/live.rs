@@ -75,6 +75,7 @@ impl Live {
                 keeper: Keeper::default(),
                 began: Instant::now(),
                 process: None,
+                started: None,
                 want: Vec::new(),
                 locked: false,
                 value: Value::Null,
@@ -128,6 +129,8 @@ struct Kept {
     keeper: Keeper,
     began: Instant,
     process: Option<Process>,
+    /// When it started, until its first answer.
+    started: Option<Instant>,
     want: Vec<File>,
     locked: bool,
     value: Value,
@@ -229,6 +232,7 @@ impl Kept {
                 Err(RecvTimeoutError::Timeout) => return,
                 Err(RecvTimeoutError::Disconnected) => {
                     self.process = None;
+                    self.log("live_gone", json!({}));
                     let all = self.keeper.heard(Heard::Gone, self.now());
                     return self.carry_out(all);
                 }
@@ -257,6 +261,9 @@ impl Kept {
                         (None, _) => Ok(item),
                     };
                     self.said(of, id, said);
+                    if let Some(at) = self.started.take() {
+                        self.log("live_up", json!({ "ms": at.elapsed().as_millis() as u64 }));
+                    }
                 }
                 Heard::Answered { n, froze }
             }
@@ -275,6 +282,13 @@ impl Kept {
         let last = self.last.insert((file.name.clone(), id.clone()), said.clone());
         if last.as_ref() != Some(&said) {
             (self.say)(Said::Item { file, id, said });
+        }
+    }
+
+    /// For the log, to tell later how a start, a lock or a sleep went: whose file, never an id or a word of it.
+    fn log(&self, event: &str, fields: Value) {
+        if !cfg!(test) {
+            crate::event_log::event(event, fields);
         }
     }
 
@@ -302,9 +316,16 @@ impl Kept {
     fn carry_out(&mut self, all: Vec<Do>) {
         for one in all {
             match one {
-                Do::Kill => self.process = None,
+                Do::Kill => {
+                    self.process = None;
+                    self.log("live_end", json!({ "locked": u8::from(self.locked) }));
+                }
                 Do::Start => match self.start() {
-                    Ok(process) => self.process = Some(process),
+                    Ok(process) => {
+                        self.process = Some(process);
+                        self.started = Some(Instant::now());
+                        self.log("live_start", json!({ "files": self.want.len() }));
+                    }
                     Err(why) => return self.cannot(&why),
                 },
                 Do::Load { file, hash } => {
@@ -327,11 +348,13 @@ impl Kept {
                     self.ask(json!({ "file": file, "n": n, "id": id, "now": { "load": self.value } }));
                 }
                 Do::Froze { file, id, why } => {
+                    self.log("live_froze", json!({ "file": file }));
                     if let Some(file) = self.file(&file) {
                         self.said(file, id, Err(why));
                     }
                 }
                 Do::Off { file, id } => {
+                    self.log("live_off", json!({ "file": file }));
                     if let Some(file) = self.file(&file) {
                         (self.say)(Said::Off { file, id });
                     }
