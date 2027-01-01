@@ -56,8 +56,8 @@ pub(super) struct Looked {
     found: Result<Found, Refused>,
 }
 
-/// An app's lines, its stamp and whether it keeps something.
-type Found = (Vec<Line>, String, bool);
+/// An app's lines, its stamp, whether it keeps something, and for a repository's which it is (`Place::repository`).
+type Found = (Vec<Line>, String, bool, Option<String>);
 
 /// One being made.
 struct Running {
@@ -219,7 +219,11 @@ fn found(place: &Place, design: Option<&Listed>, served: Option<&[u8]>, bound: &
     // All it may have read: the checkouts' too, by a page of it before it listed anything.
     let kept = |dir: &PathBuf| dir.join(STORE).symlink_metadata().is_ok_and(|meta| meta.len() > 2);
     let keeps = [&bound.data, &place.shared, &place.alone].into_iter().any(kept);
-    Some((uses, stamp, keeps))
+    let repository = place.repository();
+    if place.in_a_repo() && repository.is_none() {
+        return None;
+    }
+    Some((uses, stamp, keeps, repository))
 }
 
 /// App `app`'s files, for its `call` or as it opened (`found`). None: it opened and lists nothing.
@@ -368,15 +372,16 @@ impl Workspace {
         let Looked { app, pane, doc, call, draft, repo, found } = looked;
         // Its page is another meanwhile, or in Design or out of it: what was read is not of what it is now.
         let same = self.web.applet_doc(pane, &doc).is_some() && self.applet_draft_in(pane) == draft;
-        let (uses, stamp, keeps) = match found.and_then(|found| same.then_some(found).ok_or(Refused::Unavailable)) {
-            Ok(found) => found,
-            Err(why) => {
-                if let Some(call) = call {
-                    self.applet_refused(&call, why);
+        let (uses, stamp, keeps, repository) =
+            match found.and_then(|found| same.then_some(found).ok_or(Refused::Unavailable)) {
+                Ok(found) => found,
+                Err(why) => {
+                    if let Some(call) = call {
+                        self.applet_refused(&call, why);
+                    }
+                    return;
                 }
-                return;
-            }
-        };
+            };
         let network = &mut self.applets.network;
         let call = call.map(|call| {
             network.last += 1;
@@ -385,7 +390,7 @@ impl Workspace {
             network.waiting.insert(called.n, (app.clone(), *call));
             called
         });
-        let asks = Use { call, pane, app, uses, stamp, draft, keeps, repo };
+        let asks = Use { call, pane, app, uses, stamp, draft, keeps, repo, repository };
         self.dispatch(Action::AppletUse(asks), Origin::System, window, cx);
         cx.notify();
     }
@@ -615,7 +620,14 @@ impl Workspace {
         let foot = foot.child(muted(card.until())).child(lays(&laid, None));
         let body = div().min_h_0().child(rows).child(foot);
         let name = self.model.applets.name(&card.app);
-        let shown = ui::dialog::frame(ui::dialog::QUESTION, card.title(name), None, close, Some(body), actions);
+        let shown = ui::dialog::frame(
+            ui::dialog::QUESTION,
+            card.title(name),
+            card.why().map(Into::into),
+            close,
+            Some(body),
+            actions,
+        );
         let shown = shown.relative().max_w_full().max_h_full().child(lays(&laid, None));
         let shown = if fits == Fits::Yes { shown.occlude() } else { shown.invisible() };
         let small = (fits == Fits::No).then(|| {
@@ -659,7 +671,7 @@ pub(super) mod tests {
 
     /// Whether an app at `place`, its page `served`, may go on to be asked for: then whether it already keeps something.
     pub(crate) fn looked(place: &Place, design: Option<Listed>, served: Option<&[u8]>, bound: &Bound) -> Option<bool> {
-        found(place, design.as_ref(), served, bound).map(|(_, _, keeps)| keeps)
+        found(place, design.as_ref(), served, bound).map(|(_, _, keeps, _)| keeps)
     }
 
     #[test]

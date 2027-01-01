@@ -1151,7 +1151,8 @@ impl Model {
             // e.g. `Take back: read api.example.com`; one refused: `Ask again: …`.
             Item::AppletLine(at) => {
                 let Some(id) = self.menu_applet(&menu.row) else { return String::new() };
-                let Some(answer) = self.applets.answered(id).get(usize::from(at)) else { return String::new() };
+                let answers = self.applets.answered(id);
+                let Some(answer) = answers.get(usize::from(at)) else { return String::new() };
                 format!("{}: {}", if answer.allowed { "Take back" } else { "Ask again" }, answer.line.words())
             }
             // The space's name: `bug-we-should-consider`.

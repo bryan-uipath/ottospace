@@ -157,6 +157,8 @@ pub struct About {
     pub uses: Vec<grants::Line>,
     /// What an answer is for now (`grants::Answers.stamp`). None for a repository's that lists nothing, nor its draft.
     pub stamp: Option<String>,
+    /// As `grants::Use.repository`.
+    pub repository: Option<String>,
     /// Its page erred: there is a file of it (`log::FILE`).
     pub errors: bool,
     /// `app.json`'s `model`: the Claude model that builds it.
@@ -223,6 +225,8 @@ pub struct Apps {
     pub(crate) making: Option<Make>,
     /// The user's answers to what apps ask to do (`<home>/apps.json`).
     pub kept: grants::Kept,
+    /// Each repository's app listed or opened so far, by id: as `grants::Use.repository`, one for all its worktrees.
+    pub(crate) repositories: BTreeMap<String, String>,
     /// What is asked of them now, oldest first.
     pub cards: Vec<grants::Card>,
     /// The last dialog's number (`grants::Card.n`).
@@ -249,6 +253,9 @@ impl Apps {
             *seen <= MAX_APPS
         });
         self.names.extend(listed.iter().map(|app| (app.id.clone(), app.name.clone())));
+        for app in &listed {
+            self.is_in(&app.id, app.about.repository.as_deref());
+        }
         self.models.extend(listed.iter().map(|app| (app.id.clone(), app.about.model.clone())));
         self.making = self.making.take().filter(|_| on);
         (self.on, self.listed) = (on, listed);
@@ -259,16 +266,32 @@ impl Apps {
         self.listed.iter().any(|app| app.id == id && app.about.repo.is_none())
     }
 
-    /// The user's answers for app `id`, as its row's ⋯ lists them.
-    pub fn answered(&self, id: &str) -> &[grants::Answer] {
-        self.kept.grants.get(id).map_or(&[], |answers| answers.lines())
+    /// App `id` is in `repository` now.
+    fn is_in(&mut self, id: &str, repository: Option<&str>) {
+        match repository {
+            Some(of) => drop(self.repositories.insert(id.into(), of.into())),
+            None => drop(self.repositories.remove(id)),
+        }
+    }
+
+    /// The user's answers for app `id`, as its row's ⋯ lists them: a repository's for any of its files, a yes before a no.
+    pub fn answered(&self, id: &str) -> Vec<grants::Answer> {
+        let mut all: Vec<grants::Answer> = Vec::new();
+        let versions = self.kept.versions(id, self.repositories.get(id).map(String::as_str));
+        for answer in versions.iter().rev().flat_map(grants::Answers::lines) {
+            match all.iter_mut().find(|had| had.line == answer.line) {
+                Some(had) => had.allowed |= answer.allowed,
+                None => all.push(answer.clone()),
+            }
+        }
+        all
     }
 
     /// Each line `app` lists, in its dialog's order, with the user's answer to it. None: not asked yet, or an answer
     /// for other files.
     pub fn may<'a>(&'a self, app: &'a App) -> Vec<(&'a grants::Line, Option<bool>)> {
-        let of = |answers: &&grants::Answers| app.about.stamp.as_deref().is_some_and(|now| answers.is_for(now));
-        let answers = self.kept.grants.get(&app.id).filter(of).map_or(&[][..], |answers| answers.lines());
+        let of = app.about.repository.as_deref();
+        let answers = app.about.stamp.as_deref().map_or(&[][..], |now| self.kept.lines(&app.id, of, now));
         let answer = |line: &grants::Line| answers.iter().find(|said| said.line == *line).map(|said| said.allowed);
         let mut may: Vec<_> = app.about.uses.iter().map(|line| (line, answer(line))).collect();
         may.sort_by_key(|(line, _)| line.later());

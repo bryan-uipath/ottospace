@@ -1982,6 +1982,7 @@ const MAKERS: &[Make] = &[
             draft: g.rng.coin(),
             keeps: g.rng.coin(),
             repo: g.rng.coin().then(|| "a".to_string()),
+            repository: g.rng.coin().then(|| "a".to_string()),
         })
     },
     |g| {
@@ -4513,6 +4514,7 @@ const MAKERS: &[Make] = &[
                 repo: g.rng.coin().then(|| g.text()),
                 uses: g.applet_uses(),
                 stamp: g.rng.coin().then(|| g.name(&["one", "two"])),
+                repository: g.rng.coin().then(|| "a".to_string()),
                 ..Default::default()
             },
         };
@@ -11574,7 +11576,7 @@ impl Run {
                             let call = asks.call.as_ref();
                             let line = asks.uses.iter().find(|line| call.is_some_and(|call| line.host == call.host));
                             let read = line.is_some_and(|line| line.access == crate::applets::grants::Access::Read);
-                            let kept = m.applets.answered(&asks.app);
+                            let kept = m.applets.kept.lines(&asks.app, asks.repository.as_deref(), &asks.stamp);
                             let yes = kept.iter().any(|answer| answer.allowed && Some(&answer.line) == line);
                             let fits = |call: &crate::applets::grants::Called| {
                                 *n == call.n && !(call.writes && (read || asks.draft))

@@ -119,6 +119,38 @@ fn git_dir(dir: &Path) -> Option<PathBuf> {
     dir.join(pointer.trim().strip_prefix("gitdir: ")?).canonicalize().ok()
 }
 
+/// The git folder all worktrees of `checkout`'s repository share, resolved. A `.git` file is a claim: git's own record
+/// of that worktree, in the repository it names, must name this checkout back. `None`: it does not, or the checkout is a
+/// submodule or has its git folder elsewhere by a link. No git runs, nor a hook or setting of the checkout's.
+pub fn shared_git(checkout: &Path) -> Option<PathBuf> {
+    let dot_git = checkout.join(".git");
+    let kind = dot_git.symlink_metadata().ok()?.file_type();
+    let whole = |common: &Path| common.join("HEAD").is_file() && !common.join("commondir").exists();
+    if kind.is_dir() {
+        return dot_git.canonicalize().ok().filter(|common| whole(common));
+    }
+    if !kind.is_file() {
+        return None;
+    }
+    let record = git_dir(checkout)?;
+    let common = record.parent().filter(|of| of.ends_with("worktrees"))?.parent()?;
+    let named = |file: &str| record.join(text(&record.join(file))?.trim()).canonicalize().ok();
+    let back = named("gitdir")? == dot_git.canonicalize().ok()? && named("commondir")? == common;
+    (back && whole(common)).then(|| common.to_path_buf())
+}
+
+/// The app in `folder` of `checkout`, the same in every worktree of its repository (`shared_git`) and nowhere else: by
+/// that git folder's place and which one it is, so one moved, or another made at its path, is another. A checkout that
+/// shows no such folder is a repository alone.
+pub fn app_in(checkout: &Path, folder: &str) -> Option<String> {
+    let (kind, of) = match shared_git(checkout) {
+        Some(common) => ("repository", common),
+        None => ("checkout", checkout.canonicalize().ok()?),
+    };
+    let which = ottospace_routines::applets::which(&of)?;
+    Some(ottospace_routines::hash(&[kind, of.to_str()?, &which, folder].join("\n")))
+}
+
 /// The branch checked out, or a short commit id, as `HEAD` in `git_dir` says.
 fn branch(git_dir: &Path) -> Option<String> {
     text(&git_dir.join("HEAD")).and_then(|head| branch_of(&head))
@@ -133,4 +165,72 @@ fn text(file: &Path) -> Option<String> {
 pub(crate) fn small_text(file: &Path, most: u64) -> Option<String> {
     let meta = fs::metadata(file).ok()?;
     (meta.is_file() && meta.len() < most).then(|| fs::read_to_string(file).ok()).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A made-up repository at `at`, as git lays one out.
+    fn clone(at: &Path) {
+        fs::create_dir_all(at.join(".git")).unwrap();
+        fs::write(at.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    }
+
+    /// A worktree of `main` at `at`.
+    fn worktree(main: &Path, at: &Path) {
+        let record = main.join(".git/worktrees").join(at.file_name().unwrap());
+        fs::create_dir_all(&record).unwrap();
+        fs::create_dir_all(at).unwrap();
+        fs::write(record.join("HEAD"), "ref: refs/heads/fix\n").unwrap();
+        fs::write(record.join("commondir"), "../..\n").unwrap();
+        fs::write(record.join("gitdir"), format!("{}\n", at.join(".git").display())).unwrap();
+        fs::write(at.join(".git"), format!("gitdir: {}\n", record.display())).unwrap();
+    }
+
+    #[test]
+    fn worktrees_are_of_one_repository_and_nothing_else_is() {
+        let root = std::env::temp_dir().join(format!("ottospace-shared-git-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let at = |name: &str| root.join(name);
+        let app = |name: &str| app_in(&at(name), "bench");
+        clone(&at("app"));
+        clone(&at("clone"));
+        worktree(&at("app"), &at("fix"));
+        worktree(&at("app"), &at("map"));
+        let ours = app("app");
+        assert!(ours.is_some());
+        assert_eq!((app("fix"), app("map")), (ours.clone(), ours.clone()));
+        assert_ne!(app_in(&at("app"), "other"), ours);
+        assert_ne!(app("clone"), ours, "a separate clone");
+
+        // It says it is ours; git's record there names another checkout, or none.
+        let alone = |name: &str| {
+            assert_eq!(shared_git(&at(name)), None, "{name}");
+            assert!(app(name).is_some_and(|of| Some(&of) != ours.as_ref()), "{name}");
+        };
+        fs::create_dir_all(at("claims")).unwrap();
+        fs::copy(at("fix/.git"), at("claims/.git")).unwrap();
+        alone("claims");
+        fs::write(at("claims/.git"), format!("gitdir: {}\n", at("app/.git").display())).unwrap();
+        alone("claims");
+        fs::create_dir_all(at("linked")).unwrap();
+        std::os::unix::fs::symlink(at("app/.git"), at("linked/.git")).unwrap();
+        alone("linked");
+        // A `.git` folder that hands on to ours.
+        clone(&at("hands-on"));
+        fs::write(at("hands-on/.git/commondir"), format!("{}\n", at("app/.git").display())).unwrap();
+        alone("hands-on");
+
+        // Moved, and another clone made where it was: neither is the one answered for.
+        fs::rename(at("app"), at("moved")).unwrap();
+        assert!(app("moved").is_some() && app("moved") != ours);
+        alone("fix");
+        assert_eq!(app("app"), None, "gone");
+        clone(&at("app"));
+        assert!(app("app").is_some() && app("app") != ours);
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

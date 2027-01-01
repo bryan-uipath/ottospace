@@ -72,6 +72,14 @@ impl Place {
         self.repo.is_some()
     }
 
+    /// For a repository's: the app in that repository, whichever worktree (`grants::Use.repository`), as its checkout's
+    /// git folder is now. None: it can't be told, and nothing is asked or allowed.
+    fn repository(&self) -> Option<String> {
+        // `<checkout>/.ottospace/apps/<folder>`.
+        let checkout = self.dir.ancestors().nth(3).filter(|_| self.in_a_repo())?;
+        crate::repos::app_in(checkout, self.dir.file_name()?.to_str()?)
+    }
+
     /// A repository's app that lists anything in `uses` (`asks`) keeps its data by checkout: a branch the user
     /// allowed nothing would read what another read with their leave.
     fn apart(&self, asks: bool) -> &Path {
@@ -313,7 +321,8 @@ fn about(mut place: Place, mut app: App) -> (App, Place) {
     let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
     let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
     place.data = place.apart(asks).into();
-    app.about.stamp = stamp(&place, asks);
+    app.about.repository = place.repository();
+    app.about.stamp = stamp(&place, asks).filter(|_| !place.in_a_repo() || app.about.repository.is_some());
     app.about.errors = place.errors(&app.id).is_some();
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
     (app, place)
