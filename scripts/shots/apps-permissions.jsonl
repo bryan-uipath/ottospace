@@ -8,8 +8,7 @@
 {"section":"apps"}
 {"until":"apps_bar.rows","len":1}
 {"cmd":"key","keys":"enter","as":"user"}
-{"until":"apps_bar.ready","len":1}
-{"sleep_ms":1500}
+{"sleep_ms":3000}
 {"shot":"asks"}
 {"click":"applet-allow:1"}
 {"sleep_ms":800}

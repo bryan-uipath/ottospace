@@ -6,10 +6,9 @@
 {"section":"apps"}
 {"until":"apps_bar.rows","len":1}
 {"cmd":"key","keys":"enter","as":"user"}
-{"until":"apps_bar.ready","len":1}
-{"sleep_ms":1500}
+{"sleep_ms":3000}
 {"shot":"more"}
-{"wheel":{"rect":"apps_bar.cards.0.allow"},"at":[0.5,-3],"dy":-40}
+{"wheel":{"rect":"apps_bar.cards.0.allow"},"at":[0.5,-12],"dy":-40}
 {"sleep_ms":1200}
 {"shot":"scrolled"}
 {"cmd":"split","axis":"down","kind":"empty"}

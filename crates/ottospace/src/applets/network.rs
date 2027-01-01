@@ -605,10 +605,11 @@ impl Workspace {
             row.on_click(click(Press::Switch(at))).into_any_element()
         };
         let rows = div().id("applet-lines").min_h_0().flex().flex_col().gap(px(theme::SPACE_1)).overflow_y_scroll();
-        // As wide as its rows, which reach past the text: it clips.
-        let rows = rows.mx(px(-theme::SPACE_1_5)).px(px(theme::SPACE_1_5));
+        // As wide as the dialog: it clips, its rows reach past the text, and its bar is beside their switches.
+        let rows = rows.px(px(theme::SPACE_4));
         let rows = rows.track_scroll(&lines).children(card.lines.iter().enumerate().map(row));
         let rows = self.bars.tracked(&format!("applet-lines:{pane}"), rows, &lines, theme::RAISED);
+        let rows = rows.mx(px(-theme::SPACE_4));
         // Never under a fold: where it could go is read before a yes.
         let foot = div().flex_none().relative().flex().flex_col().gap(px(theme::SPACE_1_5)).child(goes);
         let foot = foot.child(muted(card.until())).child(lays(&laid, None));
