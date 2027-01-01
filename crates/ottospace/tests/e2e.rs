@@ -29566,7 +29566,7 @@ fn ctrl_g_edits_the_draft_in_the_editor_and_sends_nothing() {
 
     // The user's: the draft in the editor, its caret drawn, the drawer wide enough.
     let reply = otto.user_key("ctrl-g");
-    assert_eq!(reply["editor"], json!({"target": "1", "keys": true, "shown": true}), "{reply}");
+    assert_eq!(reply["editor"], json!({"target": "1", "keys": true, "shown": true, "zen": false}), "{reply}");
     assert_eq!(reply["drawer"]["native"]["chats"]["1"]["editing"], true);
     let view = |o: &Otto| state(o)["viewers"][DRAFT].clone();
     let text = otto.control("talk:editor-text");
@@ -29580,6 +29580,11 @@ fn ctrl_g_edits_the_draft_in_the_editor_and_sends_nothing() {
         otto.wait_for("the caret a line down", |o| rect_opt(&view(o)["caret_rect"]).filter(|now| now[1] > caret[1]));
     assert!(lower[0] > caret[0], "{lower:?} after {caret:?}");
     assert_eq!(chat(&otto)["draft_chars"], 6, "the draft waits");
+    // Alone on the display by its button, and back by the way out's.
+    let on = otto.user_click(at(otto.control("talk:editor-zen"), 0.5, 0.5));
+    assert_eq!((&on["editor"]["zen"], &on["editor"]["keys"]), (&json!(true), &json!(true)), "{on}");
+    let off = otto.user_click(at(otto.control("zen:leave"), 0.5, 0.5));
+    assert_eq!((&off["editor"]["zen"], &off["editor"]["keys"]), (&json!(false), &json!(true)), "{off}");
     // Back in the composer, which has the keyboard; nothing sent.
     let back = otto.user_key("ctrl-g");
     let chat_now = &back["drawer"]["native"]["chats"]["1"];
@@ -29630,7 +29635,7 @@ fn ctrl_g_edits_the_new_task_line_in_the_editor() {
     otto.call(json!({"cmd": "key", "keys": "ctrl-g"}));
     assert_eq!(state(&otto)["editor"], Value::Null, "a client's ⌃G opens nothing");
     let reply = otto.user_key("ctrl-g");
-    assert_eq!(reply["editor"], json!({"target": "compose", "keys": true, "shown": true}));
+    assert_eq!(reply["editor"], json!({"target": "compose", "keys": true, "shown": true, "zen": false}));
     assert_eq!(reply["field"], Value::Null, "nothing types in the box");
     otto.wait_for("the caret drawn", |o| rect_opt(&state(o)["viewers"][DRAFT]["caret_rect"]));
     // `0 d w`, then a line under it.
@@ -29664,6 +29669,49 @@ fn ctrl_g_edits_the_new_task_line_in_the_editor() {
         let top = state(o)["state"]["viewers"][DRAFT]["top"].as_u64()?;
         (top > 0 && caret[1] >= lines[1] && caret[1] + caret[3] <= lines[1] + lines[3]).then_some(())
     });
+}
+
+/// ⌘⇧↵ in ⌃G's editor on a new task: the editor alone over the whole window, typed in; the key again puts it
+/// back in its box, and ⌃G puts the text back from either.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn zen_shows_the_new_tasks_editor_alone() {
+    let otto = Otto::launch_paged("editor-zen", &[]);
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-n");
+    otto.user_key("f i x");
+    otto.user_key("ctrl-g");
+    let lines = |what: &str, fits: &dyn Fn([f64; 4]) -> bool| {
+        otto.wait_for(what, |o| rect_opt(&o.drawn()["viewers"][DRAFT]["lines_rect"]).filter(|at| fits(*at)))
+    };
+    let boxed = lines("the text in its box", &|_| true);
+    let zen = |reply: &Value| (reply["editor"]["zen"].clone(), reply["state"]["fill_display"].clone());
+    assert_eq!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-enter"}"#)["ok"], false, "not a client's");
+    let on = otto.user_key("cmd-shift-enter");
+    assert_eq!(zen(&on), (json!(true), json!(true)), "{on}");
+    let height = on["window"][3].as_f64().unwrap();
+    lines("the text over the window", &|at| at[1] < boxed[1] && at[2] > boxed[2] && at[1] + at[3] >= height - 4.);
+    let drawn = otto.drawn();
+    assert_eq!((&drawn["frames"], &drawn["overlays"]["box"]), (&json!({}), &Value::Null), "nothing beside it");
+    // The wheel in the margin beside the column scrolls the text, the caret's line with it.
+    let column = lines("the text's column", &|_| true);
+    let caret = |o: &Otto| o.drawn()["viewers"][DRAFT]["drawn_caret_rect"][1].as_f64();
+    otto.user_key(&["enter"; 80].join(" "));
+    let foot = otto.wait_for("the caret at the foot", |o| caret(o).filter(|y| *y > column[1] + column[3] / 2.));
+    let wheel = json!({"cmd": "mouse", "action": "wheel", "x": column[0] / 2., "y": height / 2., "dy": 100, "precise": true, "as": "user"});
+    otto.call(wheel);
+    otto.wait_for("the text scrolled from the margin", |o| caret(o).filter(|y| (y - foot - 100.).abs() < 2.));
+    otto.user_key(&["backspace"; 80].join(" "));
+    otto.user_key("enter m o r e");
+    // Out: the box again, still being written.
+    assert_eq!(zen(&otto.user_key("cmd-shift-enter")), (json!(false), json!(false)));
+    lines("the text in its box again", &|at| at == boxed);
+    // In, and out by ⌃G: the text in the box, nothing filed.
+    assert_eq!(zen(&otto.user_key("cmd-shift-enter")).0, true);
+    let back = otto.user_key("ctrl-g");
+    assert_eq!((&back["editor"], &back["state"]["compose"]), (&Value::Null, &json!("fix\nmore")));
+    assert_eq!(back["state"]["fill_display"], false);
+    assert_eq!(back["state"]["tasks"]["list"].as_array().map(Vec::len), Some(0));
 }
 
 /// The check the native view passed to be the default again (2026-11-14): the real `claude`, on
