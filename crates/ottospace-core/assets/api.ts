@@ -199,10 +199,19 @@ export type Row = {
   folded?: boolean;
 };
 
+/** A piece of an item's text. */
+export type TextPart = {
+  text: string;
+  /** None: the item's. */
+  tone?: "dim" | "warning" | "error";
+  /** Numbers from 0 to 100, each a dot after the text, coloured by how high, e.g. each core's load. 64 at most. */
+  dots?: number[];
+};
+
 /** What an item of the status bar shows. */
 export type Item = {
-  /** One line, cut to its place's width. */
-  text: string;
+  /** One line, cut to its place's width; or parts of one, a dot between, 8 at most. */
+  text: string | TextPart[];
   icon?: "check" | "x" | "warning" | "clock" | "robot" | "web";
   /** None: the bar's own grey. */
   tone?: "dim" | "warning" | "error";

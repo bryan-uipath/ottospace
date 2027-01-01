@@ -4,8 +4,10 @@ const load = { live: true, on: ["mac.load"] } as const;
 
 status("Load", {
   ...load,
-  chars: 20,
-  item: ({ load: { cpu, gpu, memory } }) => ({ text: `CPU ${cpu} GPU ${gpu} MEM ${memory}`, icon: "clock" }),
+  chars: 36,
+  item: ({ load: { cpu, cores, gpu, memory } }) => ({
+    text: [{ text: `CPU ${cpu}%`, dots: cores }, { text: `GPU ${gpu}%`, tone: "dim" }, { text: `Mem ${memory}%`, tone: "warning" }],
+  }),
 });
 
 status("Busiest core", {
