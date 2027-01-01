@@ -671,7 +671,7 @@ int main(int argc, char **argv) {
     if (at("worker-breaks", "r")) return puts("no key"), 2;
     return at(getenv("FAKE_LOCK") ? getenv("FAKE_LOCK") : ".ottospace/worker/lock", "w") ? sleep(60) : 1;
   }
-  if (!strcmp(cmd, "status")) return show("worker-status"), 0;
+  if (!strcmp(cmd, "status")) return show("worker-status"), at("worker-mute", "r") ? 2 : 0;
   printf("worker got %s %s\n", cmd, argc > 2 ? argv[2] : "");
   return 0;
 }
@@ -715,10 +715,18 @@ printf 'job 8: exited\n' >"$HOME/worker-status"
 run "$osi" worker restart
 check "restart with no task running" says "Restarted the worker."
 printf 'not running\n' >"$HOME/worker-status"
-run env OSI_WORKER_WAIT=0 "$osi" worker restart
-check "one that does not answer is not called restarted" says "does not answer yet"
-touch "$HOME/worker-breaks"
 run "$osi" worker restart
+check "restart of one whose socket is gone: refused" says "did not say what it runs"
+run env OSI_WORKER_WAIT=0 "$osi" worker restart --force
+check "one that does not answer is not called restarted" says "does not answer yet"
+echo >"$HOME/worker-status"
+touch "$HOME/worker-mute"
+run env OTTOSPACE_HOME= OSI_WORKER_WAIT=0 "$osi" worker restart --force
+check "nor one that refuses" says "does not answer yet"
+rm "$HOME/worker-mute"
+echo "not running" >"$HOME/worker-status"
+touch "$HOME/worker-breaks"
+run "$osi" worker restart --force
 check "one that exits: its log's last line" says "the worker did not start: no key"
 rm "$HOME/worker-breaks"
 "$worker" run &
@@ -729,7 +737,8 @@ make_build "$main_dir" W9 "$(commit 9)"
 run "$osi" update
 agent="$HOME/Library/LaunchAgents/com.ottospace.worker.plist"
 mkdir -p "$(dirname "$agent")"
-echo "<string>$worker</string>" >"$agent"
+plutil -create xml1 "$agent"
+plutil -insert ProgramArguments -json "[\"$worker\", \"run\"]" "$agent"
 
 echo "# uninstall"
 echo '{}' >"$HOME/.ottospace/settings.json"

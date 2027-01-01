@@ -1085,6 +1085,21 @@ cmd_uninstall() {
   [ -f "$state_dir/current" ] || [ -f "$state_dir/web" ] || die "nothing is installed by osi"
   was_running=0
   if is_running; then was_running=1; fi
+  # The worker first: nothing may go on, or start at login, from an app that is gone. By its files, not
+  # its own commands: a build rolled back to may have none.
+  if app_owned; then
+    pids="$(worker_pids)"
+    if [ -n "$pids" ]; then
+      worker_stop "$pids" || die "the worker did not stop. Nothing was removed. Try again in a minute."
+      say "Stopped the worker"
+    fi
+    agent="$HOME/Library/LaunchAgents/com.ottospace.worker.plist"
+    if [ "$(plutil -extract ProgramArguments.0 raw -o - "$agent" 2>/dev/null)" = "$worker_dir/ottospace-worker" ]; then
+      rm -f "$agent"
+      printf off >"$worker_home/start-at-login"
+      say "Removed $agent"
+    fi
+  fi
   # Only the places osi would install to, and only when its record names them.
   web_places
   if web_owned; then
@@ -1111,18 +1126,6 @@ cmd_uninstall() {
     fi
   fi
   if app_owned && [ -d "$app" ]; then
-    # Its worker first: nothing may start at login, or go on, from an app that is gone.
-    # By its files, not its own commands: a build rolled back to may have none.
-    agent="$HOME/Library/LaunchAgents/com.ottospace.worker.plist"
-    if grep -qF "<string>$worker_dir/ottospace-worker</string>" "$agent" 2>/dev/null; then
-      rm -f "$agent"
-      printf off >"$worker_home/start-at-login"
-      say "Removed $agent"
-    fi
-    pids="$(worker_pids)"
-    if [ -n "$pids" ]; then
-      if worker_stop "$pids"; then say "Stopped the worker"; else say "The worker is still running."; fi
-    fi
     rm -rf "$app"
     say "Removed $app"
   fi
@@ -1142,6 +1145,8 @@ cmd_uninstall() {
 # the caller's PATH: the worker finds `claude` and `codex` on it, and keeps it for start at login.
 cmd_worker() {
   setup
+  # Empty is unset to osi, and a folder here to the worker.
+  [ -n "${OTTOSPACE_HOME:-}" ] || unset OTTOSPACE_HOME
   worker="$worker_dir/ottospace-worker"
   if [ ! -x "$worker" ]; then
     [ -d "$app" ] || die "Taloplex is not installed: osi install main, then osi worker"
@@ -1149,7 +1154,7 @@ cmd_worker() {
   fi
   case "${1:-}" in
     "")
-      PATH="$user_path" nohup "$worker-window" </dev/null >/dev/null 2>&1 &
+      PATH="$user_path" /usr/bin/nohup "$worker-window" </dev/null >/dev/null 2>&1 &
       say "Opened the worker's window. On the other Mac: Machines, Pair a worker…"
       ;;
     restart)
@@ -1168,17 +1173,18 @@ worker_restart() {
   pids="$(worker_pids)"
   [ -n "$pids" ] || die "the worker is not running: osi worker"
   if [ "${1:-}" != --force ]; then
-    jobs="$("$worker" status)" || die "the worker did not say what it runs. Nothing was changed. (--force restarts it anyway)"
-    jobs="$(printf '%s\n' "$jobs" | grep -c '^job .*: running')" || true
+    # Not answering, what it runs is not known.
+    worker_answers || die "the worker did not say what it runs. Nothing was changed. (--force restarts it anyway)"
+    jobs="$(printf '%s\n' "$answer" | grep -c '^job .*: running')" || true
     [ "$jobs" = 0 ] || die "$jobs task(s) run on it and would end. Nothing was changed. (--force restarts it anyway)"
   fi
   worker_stop "$pids" || die "the worker did not stop. Try again in a minute."
   log="$worker_home/worker.log"
-  PATH="$user_path" nohup "$worker" run </dev/null >>"$log" 2>&1 &
+  PATH="$user_path" /usr/bin/nohup "$worker" run </dev/null >>"$log" 2>&1 &
   started=$!
   # Up once it answers: a Keychain prompt holds it before that.
   i=0
-  while [ "$("$worker" status 2>/dev/null | head -n 1)" = "not running" ]; do
+  until worker_answers; do
     kill -0 "$started" 2>/dev/null || die "the worker did not start: $(tail -n 1 "$log")"
     [ "$i" -lt "${OSI_WORKER_WAIT:-30}" ] ||
       die "the worker started but does not answer yet: macOS may be asking for its Keychain item. Then: osi worker status"
@@ -1186,6 +1192,10 @@ worker_restart() {
     i=$((i + 1))
   done
   say "Restarted the worker."
+}
+
+worker_answers() {
+  answer="$("$worker" status 2>/dev/null)" && [ "$(printf '%s\n' "$answer" | head -n 1)" != "not running" ]
 }
 
 # Ends the pids $1 and waits for them, 10 s at most. Its tasks end with it.
