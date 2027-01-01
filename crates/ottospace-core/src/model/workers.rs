@@ -1220,7 +1220,11 @@ impl Model {
             return;
         }
         // What the last group's + brought goes, with what was read there; the user's own pick stays.
-        let place = |m: &Model| (m.compose_picked.repo.clone(), m.compose_picked.no_repo);
+        // Typed, or picked by its path, it is the same repository.
+        let place = |m: &Model| {
+            let repo = m.compose_draft().and_then(|draft| draft.repo);
+            (repo.map(|repo| m.repo_named(&repo).unwrap_or(repo)), m.compose_picked.no_repo)
+        };
         let users = (!self.compose_picked.grouped).then(|| place(self));
         if users.is_none() {
             let picked = &mut self.compose_picked;
@@ -4583,6 +4587,17 @@ pub(super) mod tests {
         m.update(plus(Some("zed")));
         m.update(plus(Some("beta")));
         assert_eq!(of(&m), is("beta", "zed"), "still theirs, its group's + pressed too");
+        // Typed, or picked by its path.
+        for (text, path) in [("fix zoom >zed", None), ("fix zoom", Some("/code/zed"))] {
+            (m.compose, m.compose_kept) = (None, None);
+            m.update(Action::OpenCompose { text: text.into() });
+            if let Some(path) = path {
+                m.update(Action::ComposePick { mark: '>', name: Some(path.into()) });
+            }
+            m.update(plus(Some("zed")));
+            m.update(plus(Some("beta")));
+            assert_eq!(of(&m), is("beta", "zed"), "{text} {path:?}");
+        }
     }
 
     /// No project: nor the one folder a kept machine would give it, which is a group's.

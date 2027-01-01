@@ -14780,6 +14780,23 @@ fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
     .unwrap();
 }
 
+/// An agent that ends at the clock's last moment while others it called work (seed 127).
+#[test]
+fn an_agent_ends_at_the_clocks_last_moment_beside_a_call() {
+    replay(&[
+        restore_tasks("[{\"agent\":null,\"colour\":0,\"created\":null,\"dismissed\":false,\"id\":1,\"materials\":[],\"paths\":[],\"priority\":2,\"project\":null,\"refs\":[],\"repo\":\"/code/app\",\"resolved\":[],\"session\":null,\"skills\":[],\"state\":\"triaged\",\"title\":\"host\",\"title_generated\":false}]", 0).sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnFinished { outcome: Outcome::Completed }], at: 2 }.sent_by(Origin::System),
+        Action::FieldEdit { edit: Edit::Insert("@claude @codex look".into()) }.sent_by(Origin::User),
+        Action::TalkSend.sent_by(Origin::User),
+        Action::Tick { now: 18446744073709551615 }.sent_by(Origin::User),
+        Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 /// Without the `workers` flag, Machines does not open beside a capture's draft (seed 37).
 #[test]
 fn machines_stays_shut_without_its_flag_beside_a_draft() {
