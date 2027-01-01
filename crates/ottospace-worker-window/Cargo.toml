@@ -13,7 +13,7 @@ workspace = true
 # folder, where machete does not look.
 [package.metadata.cargo-machete]
 # The rest is used by the renderer's copy (`build.rs`).
-ignored = ["serde_json", "bytemuck", "pollster", "rustybuzz"]
+ignored = ["serde_json", "bytemuck", "pollster", "rustybuzz", "wgpu"]
 
 # The remote worker's local window (`docs/ai/remote-workers/plan.md` slice 4a): pairing, the policy,
 # jobs, Remove, the lock. It speaks to `ottospace-worker` over its control socket and runs its
