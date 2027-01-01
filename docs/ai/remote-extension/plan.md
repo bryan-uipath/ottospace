@@ -257,7 +257,7 @@ it did not have still asks, and What Runs shows it and takes it back. Never for 
 | | |
 |---|---|
 | `tasks` | `read`: `list`, `brief`, and the lists of repositories, agents, machines, routines, projects and pull requests. `start`. `steer`: `message`, `stop`, `snooze`, the queue. `unasked`. |
-| `say` | To have words, or a recording, read: it runs no tool and gives back what it would do. Each act is then a call, with its own permission and limits. It is told of your tasks, repositories and agents only with `tasks: read`, and of a conversation only with `conversations` |
+| `say` | To have words, or a recording, read: it runs no tool and gives back what it would do. Each act is then a call, with its own permission and limits. It is told of your tasks, projects, repositories and agents only with `tasks: read`, and of a conversation only with `conversations` |
 | `conversations` | `read`: `conversation`, `output`, and their events |
 | `cards`, `terminals` | `read`, and `answer` or `type` |
 | `changes` | `read`: `changes`, `diff`, `workspace` (its panes by name; a screen is `terminals`' alone), `city` |
