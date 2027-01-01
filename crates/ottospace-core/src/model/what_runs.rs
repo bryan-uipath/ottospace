@@ -157,7 +157,9 @@ impl Model {
         let file = if row.what.built_in { "node_modules/taloplex/config.builtins.ts" } else { "config.ts" };
         // A save that failed left the file another text than the one on: its lines are not these.
         let same = row.what.built_in || self.config_ts_reloads().1;
-        let at = row.line.filter(|_| same).and_then(|line| Lines::new(line, line));
+        // As it is now: a reload while the list was open may have moved it.
+        let line = self.what_runs().into_iter().find(|now| now.what == row.what).and_then(|now| now.line);
+        let at = line.filter(|_| same).and_then(|line| Lines::new(line, line));
         self.open_file(format!("{folder}/{file}"), Axis::Right, None, false, at, false, effects);
     }
 }
@@ -261,6 +263,21 @@ mod tests {
         open(&mut m, Origin::User);
         m.update(Action::PaletteChoose { index: Some(1) }.sent_by(Origin::User));
         assert_eq!((m.viewers.len(), at_line(&m)), (2, 1), "at no line");
+    }
+
+    #[test]
+    fn a_reload_while_the_list_is_open_moves_its_line() {
+        let mut m = model();
+        open(&mut m, Origin::User);
+        let (file, on) = (Some("b".to_string()), Some("a".to_string()));
+        step(&mut m, Step::Read { file, on, reloads: true, saved: true, items: Allowed::default() });
+        let ci = OwnStatus { title: "CI".into(), id: "ci".into(), every: 300_000, chars: 12, workspace: false };
+        let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 30 }];
+        let commands = vec![command("One", None)];
+        let said = Ok(Registered { commands, statuses: vec![ci], lines, ..Registered::default() });
+        step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });
+        m.update(Action::PaletteChoose { index: Some(1) }.sent_by(Origin::User));
+        assert!(m.viewers.values().any(|view| view.marked == Lines::new(30, 30)));
     }
 
     #[test]
