@@ -3748,13 +3748,13 @@ pub(in crate::model) mod tests {
         if let Some(chat) = m.chat_mut(&one) {
             (chat.held, chat.transcript.watched) = (true, true);
         }
-        assert_eq!(when(&m), Some("waiting for you: take over here first"));
+        assert_eq!(when(&m), Some("waiting for you: take over here first".into()));
         assert_eq!(m.update(Action::TalkSend), []);
         assert_eq!(texts(&m, &one), ["yes"]);
         if let Some(chat) = m.chat_mut(&one) {
             chat.transcript.watched = false;
         }
-        assert_eq!(when(&m), Some("waiting for you: ↵ on an empty box sends the next"));
+        assert_eq!(when(&m), Some("waiting for you: ↵ on an empty box sends the next".into()));
         // An image pasted: the box is not empty, and the queue stays.
         let image = crate::tasks::Pasted::new("0123456789abcdef", "png").unwrap();
         m.chat_mut(&one).unwrap().images.push(image);

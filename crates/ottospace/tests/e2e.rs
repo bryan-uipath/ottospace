@@ -12897,9 +12897,11 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
         assert_eq!(task(&otto, id)["later"]["when"], "room", "{}", task(&otto, id));
     }
     let notice = otto.call(json!({"cmd": "state"}))["notice"].clone();
-    assert_eq!(notice, "Later · starts when there's room · 1 running");
+    assert_eq!(notice, "Queued · 1 of 1 running");
     otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "needs_you"}));
     otto.wait_for("the next in line at work", |o| runs(o, 2));
+    let card = otto.call(json!({"cmd": "state"}))["tasks_progress"]["cards"]["3"]["line"].clone();
+    assert_eq!((&card["running"], &card["waiting"]), (&json!(["two"]), &json!(["three"])), "{card}");
     assert_eq!(task(&otto, 3)["later"]["when"], "room");
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let p = at(otto.control("task:3"), 0.3, 0.5);
@@ -24331,7 +24333,8 @@ fn a_reply_over_the_most_that_run_waits_for_room_and_command_enter_does_not() {
     assert!(!stdin().contains("alpha"));
     let sections = state["tasks_bar"]["sections"].as_array().unwrap();
     let later = sections.iter().find(|section| section["heading"] == "later").expect("under Later");
-    assert_eq!(later["rows"][0]["fact"], "next in line");
+    assert_eq!(later["rows"][0]["live"], "next in line · 1 of 1 running");
+    assert!(state["notice"].is_null(), "its queue says it: {}", state["notice"]);
     otto.wait_for("sent once there is room", |o| {
         (stdin().contains("alpha") && chat(o, 1)["lined"] == false && !idle(o, 1)).then_some(())
     });
