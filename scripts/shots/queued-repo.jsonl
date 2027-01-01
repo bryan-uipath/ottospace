@@ -1,0 +1,54 @@
+# A task waiting in line (`max_running_tasks`, 1 here): the repository it starts in, changed from its menu (⋯) as from its chip.
+# Needs the web bundle's app.
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1"}}
+{"cmd": "split", "kind": "empty"}
+{"write": "repos/app/README.md", "text": "made up\n"}
+{"commit": "repos/app"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"write": "repos/web/README.md", "text": "made up\n"}
+{"commit": "repos/web"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/web"}
+{"write": "repos/service-01/README.md", "text": "made up\n"}
+{"commit": "repos/service-01"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/service-01"}
+{"write": "repos/service-02/README.md", "text": "made up\n"}
+{"commit": "repos/service-02"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/service-02"}
+{"write": "repos/service-03/README.md", "text": "made up\n"}
+{"commit": "repos/service-03"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/service-03"}
+{"write": "repos/service-04/README.md", "text": "made up\n"}
+{"commit": "repos/service-04"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/service-04"}
+{"write": "repos/service-05/README.md", "text": "made up\n"}
+{"commit": "repos/service-05"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/service-05"}
+{"write": "repos/service-06/README.md", "text": "made up\n"}
+{"commit": "repos/service-06"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/service-06"}
+{"write": "repos/service-07/README.md", "text": "made up\n"}
+{"commit": "repos/service-07"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/service-07"}
+{"write": "repos/service-08/README.md", "text": "made up\n"}
+{"commit": "repos/service-08"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/service-08"}
+{"write": "repos/service-09/README.md", "text": "made up\n"}
+{"commit": "repos/service-09"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/service-09"}
+{"write": "repos/service-10/README.md", "text": "made up\n"}
+{"commit": "repos/service-10"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/service-10"}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"cmd": "key", "keys": "f i x space t h e space r e t r y space l o o p cmd-enter", "as": "user"}
+{"settle": 800}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"cmd": "key", "keys": "t i d y space t h e space c h a n g e l o g space > a p p space enter", "as": "user"}
+{"settle": 800}
+{"section": "tasks"}
+{"click": "task:2", "at": [0.3, 0.3]}
+{"until": "drawer.page.ready", "is": true}
+{"settle": 1000}
+{"click": "talk:talk-more"}
+{"until": "row_menu.items", "exists": true}
+{"settle": 500}
+{"shot": "menu"}

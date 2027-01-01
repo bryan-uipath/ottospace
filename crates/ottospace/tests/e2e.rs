@@ -3937,6 +3937,15 @@ fn deferred_picks(otto: &Otto) {
     let repo = task["repo"].as_str().unwrap_or_default();
     assert!(task["agent"] == "codex" && repo.ends_with("/web"), "{task}");
     assert!(task["session"].is_null() && otto.control_opt("talk:talk-start").is_some(), "nothing started");
+    // Its ⋯ has the same.
+    pick("talk:talk-more", "Set repository…");
+    let row = otto.wait_for("the repositories", |o| {
+        let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+        items.into_iter().find(|item| item["label"] == "app" && item["rect"].is_array())
+    });
+    let reply = otto.user_click(at(rect(&row["rect"]), 0.5, 0.5));
+    let repo = reply["state"]["tasks"]["list"][0]["repo"].clone();
+    assert!(repo.as_str().is_some_and(|repo| repo.ends_with("/app")), "{repo}");
 }
 
 /// A task whose agent never started (no stand-in agents: its start fails) keeps its line on show,
@@ -42655,6 +42664,167 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
     assert_eq!(kept()["got"], want);
 }
 
+/// An app's log (`apps` flag): what went wrong in it, by names and numbers; its words are in its own file alone, which the
+/// user opens from the row's ⋯. It poses as nothing else, and a flood is a few lines.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
+    let temp = support::temp(&format!("ottospace-e2e-app-log-{}", std::process::id()));
+    let home = temp.join("home");
+    let dir = home.join("apps/made-up-words");
+    std::fs::create_dir_all(&dir).unwrap();
+    let curl = temp.join("curl");
+    std::fs::write(&curl, "#!/bin/sh\ncat > /dev/null\nprintf 'secret answer'\nprintf 404 >&2\n").unwrap();
+    std::fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let about = r#"{"name": "Secret name", "uses": {"network": {"api.example.com": {"access": "read"}}}}"#;
+    std::fs::write(dir.join("app.json"), about).unwrap();
+    // It never says it drew.
+    let page = r##"<!doctype html><title>Secret title</title>
+<h1>Made up</h1>
+<script type=module>
+    const tried = async f => { try { await f(); return "went"; } catch (e) { return e.code; } };
+    const got = {};
+    setTimeout(() => { throw new TypeError("Secret error"); });
+    Promise.reject(new RangeError("Secret promise"));
+    Promise.reject(Object.create(null));
+    new Image().src = "https://secret.example.com/?secret";
+    got.word = await tried(() => taloplex.log("Secret word", {}));
+    got.text = await tried(() => taloplex.log("refresh", { title: "Secret text" }));
+    got.key = await tried(() => taloplex.log("refresh", { "Secret key": 1 }));
+    got.nan = await tried(() => taloplex.log("refresh", { ms: NaN }));
+    got.huge = await tried(() => taloplex.log("refresh", { a: "x".repeat(2000) }));
+    got.none = await tried(() => taloplex.log());
+    got.fine = await tried(() => taloplex.log("refresh", { ms: 5200, full: true }));
+    got.bare = await tried(() => taloplex.log("opened"));
+    got.kept = await tried(() => taloplex.store.set("", "Secret value"));
+    const round = {}; round.round = round;
+    got.round = await tried(() => taloplex.store.set("round", round));
+    got.large = await tried(() => taloplex.store.set("large", "Secret".repeat(200000)));
+    got.odd = await tried(() => taloplex.fetch("https://api.example.com/", { body: 1 }));
+    got.unlisted = await tried(() => taloplex.fetch("https://secret-host.example.com/?secret"));
+    got.bad = await tried(() => taloplex.fetch("http://secret-host.example.com/?secret"));
+    // As ottospace, as another app, as a document of before.
+    const forged = { token: "0123456789abcdef", id: 1, op: "log", key: "app_permission", app: "secret", ev: "panic", at: "secret", draft: true, value: '{"app":1,"ev":2,"draft":true}' };
+    for (const doc of [undefined, "", "0".repeat(48), window.__ottoDoc]) console.log("ottospace-applet:" + JSON.stringify({ ...forged, doc }));
+    await taloplex.store.set("got", got);
+    for (let n = 0; n < 300; n++) await taloplex.log("tick", { n });
+    const loop = n => { if (n) { setTimeout(() => loop(n - 1)); throw new Error("Secret " + n); } };
+    setTimeout(() => loop(200));
+    await tried(() => taloplex.fetch("https://api.example.com/secret?secret=secret"));
+    await taloplex.store.set("done", true);
+</script>"##;
+    std::fs::write(dir.join("index.html"), page).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_CURL", curl.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("app-log", &env);
+    let row = || {
+        // It toggles: one left open stays.
+        if otto.drawn()["overlays"]["sidebar"].is_null() {
+            otto.call(json!({"cmd": "section", "section": "apps"}));
+        }
+        otto.wait_for("the app's row, at rest", |o| {
+            let drawn = o.drawn();
+            drawn["overlays"]["sidebar"].as_array()?;
+            let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+            let row = &drawn["apps_bar"]["rows"][0]["row"];
+            (rest && !row.is_null()).then(|| at(rect(row), 0.3, 0.5))
+        })
+    };
+    otto.user_click(row());
+    let (pane, button) = otto.wait_for("the card", |o| {
+        let card = o.call(json!({"cmd": "state"}))["apps_bar"]["cards"].as_array()?.first()?.clone();
+        (!card["allow"].is_null()).then(|| Some((card["pane"].as_u64()?, at(rect(&card["allow"]), 0.5, 0.5))))?
+    });
+    std::thread::sleep(Duration::from_millis(700));
+    otto.user_click(button);
+    let data = home.join("app-data/made-up-words");
+    let kept = || -> Value {
+        let text = std::fs::read_to_string(data.join("store.json")).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    };
+    otto.wait_for("the app is done", |_| (kept()["done"] == true).then_some(()));
+    let bad = "bad_input";
+    let want = json!({ "word": bad, "text": bad, "key": bad, "nan": bad, "huge": "too_big", "none": bad, "fine": "went",
+        "bare": "went", "kept": bad, "round": bad, "large": "too_big", "odd": bad, "unlisted": "not_approved", "bad": bad });
+    assert_eq!(kept()["got"], want);
+    let lines = || -> Vec<Value> {
+        let text = std::fs::read_to_string(home.join("log")).unwrap_or_default();
+        text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+    };
+    // Waits for the user's answer do not count: 10 s from then.
+    let deadline = std::time::Instant::now() + Duration::from_secs(40);
+    while !lines().iter().any(|line| line["ev"] == "app_not_ready") {
+        assert!(std::time::Instant::now() < deadline, "not told that it never drew: {:?}", lines());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let text = std::fs::read_to_string(home.join("log")).unwrap();
+    let words = text.to_lowercase();
+    assert!(!words.contains("secret") && !words.contains("made-up"), "{text}");
+    let ours: Vec<Value> =
+        lines().into_iter().filter(|line| line["ev"].as_str().unwrap().starts_with("app_")).collect();
+    // `printf %s made-up-words | shasum -a 256`
+    let hash = std::process::Command::new("/bin/sh").args(["-c", "printf %s made-up-words | shasum -a 256"]).output();
+    let hash = String::from_utf8(hash.unwrap().stdout).unwrap()[..8].to_string();
+    assert!(ours.iter().all(|line| line["app"] == hash && line["draft"] == false && line["repo"] == false), "{text}");
+    let of = |ev: &str| ours.iter().filter(|line| line["ev"] == ev).cloned().collect::<Vec<_>>();
+    let did: Vec<Value> = of("app_permission").iter().map(|l| json!([l["host"], l["access"], l["did"]])).collect();
+    assert_eq!(did, [json!(["api.example.com", "read", "asked"]), json!(["api.example.com", "read", "allowed"])]);
+    let fetched: Vec<Value> =
+        of("app_fetch").iter().map(|l| json!([l["host"], l["status"], l["code"], l["bytes"]])).collect();
+    let refused = [json!([null, null, bad, 0]), json!([null, null, "not_approved", 0])];
+    assert_eq!(fetched[..2], refused, "the bad address is the odd body again");
+    assert_eq!(fetched[2..], [json!(["api.example.com", 404, null, 13])]);
+    let stored: Vec<Value> = of("app_store").iter().map(|l| json!([l["op"], l["code"]])).collect();
+    assert_eq!(stored, [json!(["set", bad]), json!(["set", "too_big"])]);
+    let logged = of("app_log");
+    assert_eq!(
+        (logged.len(), &logged[0]["name"], &logged[0]["fields"]),
+        (20, &json!("refresh"), &json!({"full": true, "ms": 5200}))
+    );
+    let forged: Vec<&Value> = logged.iter().filter(|line| line["name"] == "app_permission").collect();
+    assert_eq!(forged.len(), 1, "of the four, its own document's alone, and as its own word: {forged:?}");
+    let at_line = |words: &str| page[..page.find(words).unwrap()].matches('\n').count() + 1;
+    let errors = of("app_error");
+    let error = |class: &str, kind: &str, line: usize| {
+        let found = errors.iter().filter(|e| e["class"] == class && e["kind"] == kind && e["line"] == line).count();
+        assert_eq!(found, 1, "{class} at {line}: {errors:?}");
+    };
+    error("TypeError", "error", at_line("Secret error"));
+    error("RangeError", "rejection", at_line("Secret promise"));
+    error("Error", "error", at_line("Secret \" + n"));
+    assert!(errors.iter().any(|e| e["kind"] == "refused"), "{errors:?}");
+
+    // Its words, for the user: in its own file, which the row's ⋯ opens.
+    let file = data.join("errors.txt");
+    let told = std::fs::read_to_string(&file).unwrap();
+    assert!(told.contains("no words"), "{told}");
+    assert!(told.contains("TypeError: Secret error") && told.contains("RangeError: Secret promise"), "{told}");
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777,
+        0o600
+    );
+    let viewers = |o: &Otto| -> Vec<Value> {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().cloned().unwrap_or_default();
+        panes.into_iter().filter(|p| p["kind"].to_string().contains("made-up-words/errors.txt")).collect()
+    };
+    // Its pane's ⋯ has it too, the section closed.
+    otto.user_click(at(otto.wait_for("the pane's ⋯", |o| o.control_opt(&format!("slot-dots:{pane}"))), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    let first = otto.wait_for("its errors in a viewer", |o| viewers(o).pop());
+    let [x, y] = row();
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
+    let dots = otto.wait_for("its ⋯", |o| o.control_opt("applet-menu:0"));
+    otto.user_click(at(dots, 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    otto.wait_for("the menu closed", |o| o.control_opt("row-menu:1").is_none().then_some(()));
+    std::thread::sleep(Duration::from_millis(500));
+    let now: Vec<Value> = viewers(&otto).iter().map(|p| p["id"].clone()).collect();
+    assert_eq!(now, [first["id"].clone()], "the one there is shown again");
+}
+
 /// `"login": "gh"` (`apps` flag): the user's `gh` asks GitHub, by fixed arguments and with the page's words on its
 /// standard input; a mutation however it is hidden goes nowhere, and no word of the token reaches the page or a file.
 #[test]
@@ -42844,6 +43014,15 @@ fn apps_section_puts_a_question_off_until_the_user_clicks_in_the_app() {
     card();
     press("allow", pane);
     otto.wait_for("the answer", |_| (got().1 == 200).then_some(()));
+    // The log tells × from a no.
+    let did = || -> Vec<Value> {
+        let log = std::fs::read_to_string(home.join("log")).unwrap_or_default();
+        let lines = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        lines.filter(|line| line["ev"] == "app_permission").map(|line| line["did"].clone()).collect()
+    };
+    // Written apart from the answer.
+    otto.wait_for("the last answer in the log", |_| did().contains(&json!("allowed")).then_some(()));
+    assert_eq!(did(), ["asked", "later", "asked", "refused", "taken_back", "asked", "allowed"]);
 }
 
 /// A repository's app (`apps` flag): any of its files changed, the page that shows reaches nothing and the next is asked
@@ -44755,6 +44934,51 @@ fn a_task_filed_for_later_starts_on_a_machine_from_its_menu() {
     let task = rig.tasks()[0].clone();
     assert!(task["machine"].is_u64() && task["alias"] == "app" && task["later"].is_null(), "{task}");
     assert!(!rig.home.join("worktrees").exists(), "no worktree here");
+}
+
+/// A task filed for later with a capture and a pasted image starts on a paired worker from its row's menu: its brief's
+/// words and both pictures with its first message there.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_filed_for_later_takes_its_captures_to_the_machine() {
+    use base64::Engine;
+    let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
+    let png = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/markdown/checker.png");
+    let env = [("OTTOSPACE_CLIPBOARD_IMAGE", png.to_str().unwrap())];
+    // Drawn natively: the box takes no image for a terminal.
+    let rig = Rig::with_env("machines-capture", &[("turn1.jsonl", turn)], json!({"workers": true}), "native", &env);
+    let otto = rig.otto();
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-n");
+    otto.user_key("s e e space i t space > a p p space");
+    assert_eq!(otto.user_key("cmd-v")["compose_images"], 1);
+    otto.user_key("cmd-shift-m");
+    let picture = rect(&pictured(otto)["capture"]["picture"]);
+    otto.user_drag(at(picture, 0.1, 0.1), at(picture, 0.4, 0.3));
+    otto.user_key("enter");
+    otto.user_key("cmd-shift-enter");
+    let task = otto.wait_for("the task filed", |_| rig.tasks().first().cloned());
+    assert!(task["machine"].is_null() && rig.stdin().is_empty(), "{task}");
+    let kept = rig.home.join("materials").join(task["materials"][0].as_str().unwrap().strip_suffix("/1.json").unwrap());
+    otto.wait_for("its brief kept", |_| kept.join("brief.json").is_file().then_some(()));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let p = at(otto.control("task:1"), 0.3, 0.3);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let item = otto.wait_for("Start on atlas", |o| {
+        let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+        items.into_iter().find(|i| i["label"] == "Start on atlas" && i["rect"].is_array())
+    });
+    assert!(item["why"].is_null(), "{item}");
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    let base64 = |path: &Path| base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).unwrap());
+    let last = base64(&png);
+    let said = otto.wait_for("the message on the worker", |_| Some(rig.stdin()).filter(|s| s.contains(&last)));
+    let drawn = said.find(&base64(&kept.join("1.annotated.png"))).expect("the capture's picture");
+    assert!(drawn < said.find(&last).unwrap(), "as the brief names them: its own first");
+    assert!(said.contains("see it") && said.contains("in order: `1.annotated.png`"), "its brief's words");
+    assert!(!said.contains(kept.to_str().unwrap()), "no path of this Mac's");
 }
 
 /// With no room here the new-task box says the task would wait, and offers the machine: a click on *Start on atlas*

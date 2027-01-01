@@ -320,7 +320,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
 3. **Selecting shows; starting is a button.** A click or ↵ on a task, or on its space on the
    top row, shows its space and conversation and starts nothing. Not running, the drawer offers Start agent (it
    never ran: its task is sent once; the chips at its foot change its agent, its repository, and this
-   checkout or a new worktree first) or Resume session (it has a session: gone on with, nothing
+   checkout or a new worktree first; its menu, ⋯ or a right click on its row, has Set repository… too) or Resume session (it has a session: gone on with, nothing
    sent again; a session never written starts afresh). ↵ in an ended conversation's composer
    resumes it and sends the message. A session is gone on with in the folder it started in, which may be below the repository; with the Tasks
    section closed that one session is read first. One at work in another terminal, or held
@@ -894,7 +894,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file) and
   `effort:` (`high`; it wins over the model's `@high`), `icon:` (one character, `🦊`: on its ghost
   cursor in place of its runner's icon), its
-  body the agent's instructions. One named `briefer` runs Taloplex's unattended jobs (task
+  body the agent's instructions. Of a `model:` list it starts the first; a routine's run picks one, by the file's
+  `model_pick`, `model_low` and `model_cutoff` as a routine's own (one of them wrong: the file starts nothing). One named `briefer` runs Taloplex's unattended jobs (task
   names, needs lines, briefs) in place of `summarize.model`; one named `dispatcher` what you ask of
   Taloplex itself (a remote device's say, dictation's commands) in place of `summarize.model` and
   `dictation.translate_model` (no `dispatcher.md`: the briefer's), and Ask. The briefer only on `runner: claude`,
@@ -2471,7 +2472,8 @@ first of equals; `random` any with room, `first` the first with room. Under the 
 `model_low` (one, or a list: its most left), else the most left all the same. One `model` with a
 `model_low` steps down alone. Usage not known counts as room, behind any known. It is read before a
 scheduled run (which waits for it up to 40 seconds), again after 10 minutes or as a window starts again, and while the section is open, where ▶ goes by the last reading. Picked once a run, never mid-run; the run's first message says which and why
-(`codex/gpt-6.3-astra · effort high: most usage left (claude 12% left, codex 72% left)`), and the row's hover the rule (`agent picked at each run: most usage left; under 20% left, claude/claude-sonnet-5-6`). An `agent:` wins over all of it. Name models by
+(`codex/gpt-6.3-astra · effort high: most usage left (claude 12% left, codex 72% left)`), and the row's hover the rule (`agent picked at each run: most usage left; under 20% left, claude/claude-sonnet-5-6`). An `agent:` wins over all of it; a [saved agent](#tags)
+whose own file has these keys (`agent: investigate`) has its models picked from so, its instructions kept (a model with no `@level` runs at the agent's; an alias first in its list stays that alias). Name models by
 their full ids: `claude/opus` runs Claude's default model.
 
 Its effort is the first its model takes of its `effort:` (`high`), its agent's `@high` (`agent:
@@ -2613,6 +2615,7 @@ file but one you pick or drop in it, no network but the hosts you allow it (belo
 | `await taloplex.store.get(key)` | What it kept at `key`, else `null` |
 | `await taloplex.store.set(key, value)` | Keeps a JSON value (at most 1 MB, 16 MB an app), on disk once it answers; `null` takes it out |
 | `await taloplex.fetch(url, { method, headers, body })` | `{ status, body }` from a host you allowed: [the network](#an-apps-network) |
+| `await taloplex.log(name, fields)` | A line in [the log](#an-apps-log): `taloplex.log("refresh", { ms: 5200, full: true })` |
 | `taloplex.theme.kind`, `taloplex.on("theme", fn)` | `dark`; `fn` runs when the theme changes |
 
 A refusal rejects with a `code`: `bad_input`, `too_big`, `unavailable`, `not_approved` or `busy`. The theme's colours are CSS
@@ -2664,6 +2667,20 @@ redirects, and looks its host up itself.
 Taloplex makes any other call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the card
 names each other one it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
 looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
+
+<a id="an-apps-log"></a>**An app's log.** Taloplex's own [log](#the-log) says what went wrong in an app, with no code of the app's: its errors, a
+request that failed, was refused or took 5 s, a permission asked, answered, put off or taken back, what it could not keep, and one that
+showed 10 s without `taloplex.ready()`. An app adds lines with `taloplex.log`: `name` and each key a word (`a-z`, `0-9`, `_`, at most 32), values
+numbers, `true` or `false`, at most 8 (else `bad_input`; over 1 KB `too_big`), and 32 words in all while Taloplex runs (a draft's apart). No words of its page, and no address, go in.
+
+| | |
+|---|---|
+| `app` | The first 8 digits of its id's SHA-256, as an id may be your words: `printf %s stand-up \| shasum -a 256` |
+| `draft` | It is the draft in Design, with limits of its own |
+| Limits | 20 lines an hour for each app and event, your own answers to its cards apart; the rest are counted (`app_dropped`), and the app is not told. The same error, failure or refusal again is one more line once the hour is over, with `n`: how many in all |
+
+An error's message and stack are the app's words, so they are kept apart, up to 20 different ones an hour: the newest 64 KB in `errors.txt`, beside what the app keeps (0600).
+**Show errors**, in the ⋯ of its row and of its pane, opens them, for you alone; Delete app… takes them too.
 
 **Make one.** + in the section's header (with none yet, its one row, + New app, by a click or ↵) opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
 
@@ -3020,8 +3037,9 @@ worktree has none of the first agent's changes that are not committed.
 
 **Start a waiting task on a machine.** **Start on atlas** in the menu of a task not started yet (in line, at a time, or filed
 for later) starts it there now, in the shared folder of its repository, on a branch of its own (below). One that cannot go is dimmed and says why (`atlas
-has no web`), and stays in line: so is one with captures or a permission mode of its own, which would not go
-along. A new worktree chosen for this Mac is not made. Only you do it.
+has no web`), and stays in line: so is a quick note, or one with a permission mode of its own, which would not go
+along. Its captures and pasted images go with its first message (a worker an older Taloplex installed gets the words
+alone), not what else was open here. A new worktree chosen for this Mac is not made. Only you do it.
 
 **Each task there has its own branch.** A task started on a machine works in a new worktree of the repository shared
 there, `.ottospace/worktrees/<title>`, on the branch `ottospace/<title>`, so two tasks in one repository never share
@@ -3440,6 +3458,13 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `listen_quiet` | No sound 10 s after a start, from an app that was playing: `bundle`, `pids`, `buffers` (none: SCK sent nothing) |
 | `city_gpu_failed` | The code city's GPU did not open: `stage` (`adapter`, `device`, `panic`), wgpu's `error`, the adapter found (`adapter`, `backend`, `device_type`, `driver`), `tries` (failed opens in a row, written the 1st, 2nd, 4th..) and `display_ms` (since the displays last changed) |
 | `city_gpu_lost` | The code city's GPU device was lost: wgpu's `error`. The next picture opens a new one |
+| `app_error` | An error in one of [your apps](#an-apps-log): `kind` (`error`, `rejection`: a promise's nobody caught, `load`: a part that did not, `refused`: one its policy stopped), `class` (JavaScript's own, `TypeError`; else `other`), `code` (a refusal of Taloplex's), `line` and `col` in its file (0: not known). As each of these: `app`, `draft`, `repo` (a repository's), and `n` on a second line, once the hour is over: how many in all |
+| `app_fetch` | An app's request that failed (`status` 400 or more), was refused or did not go through (`code`; `unavailable` also when the app was hidden, or closed after 5 s of it) or took 5 s: `host` (null: none its `app.json` lists), `gh` (with your login), `ms`, `bytes` of its answer. Never the rest of its address, or a word sent or read |
+| `app_permission` | A card was shown, you answered, or took an answer back: `host`, `access` (`read`, `write`), `gh`, `did` (`asked`, `allowed`, `refused`, `later`: its ×, `taken_back`) |
+| `app_store` | A `get` or `set` (`op`) refused: `code`. Never its key |
+| `app_not_ready` | An app showed for `ms` and did not call `taloplex.ready()` |
+| `app_log` | The app's own (`taloplex.log`): its `name`, and its `fields`, kept inside that one |
+| `app_dropped` | Lines `of` an event past an app's 20 in an hour: `dropped`, how many |
 
 Never in it: terminal or transcript text, titles, meetings, passes, paths or file contents. Each event
 keeps only the fields listed here.

@@ -465,7 +465,10 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
-            0 if self.rng.coin() => MenuOf::TaskProject(self.task()),
+            0 if self.rng.coin() => {
+                let id = self.task();
+                self.rng.pick(&[MenuOf::TaskProject(id), MenuOf::TaskRepo(id), MenuOf::HeadRepo(id)])
+            }
             2 if self.rng.one_in(3) => MenuOf::ProjectPriority(self.project_path()),
             1 if self.rng.one_in(3) => MenuOf::Task(self.task()),
             1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
@@ -4350,7 +4353,8 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
-        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo")];
+        let two = "claude/claude-opus-5-6@high | codex/gpt-6-astra";
+        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo"), Some(two)];
         let saved = (0..g.rng.below(3))
             .map(|_| {
                 let (name, runner, model) =
@@ -6930,10 +6934,12 @@ fn check(m: &Model) -> Result<(), String> {
     // A row's menu is of a row the open section lists, on one of its items.
     if let Some((menu, items)) = m.row_menu() {
         let listed = match &menu.row {
-            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.task_listed(*id),
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) | MenuOf::TaskRepo(id) => {
+                m.task_listed(*id)
+            }
             MenuOf::Row(row) => m.list_rows().contains(row),
             // The header's ⋯ and `P3 ▾`: of the conversation on show.
-            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadPriority(id) => {
+            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadRepo(id) | MenuOf::HeadPriority(id) => {
                 m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
             }
             MenuOf::ProjectPriority(path) => m.list_rows().contains(&ListRow::ProjectEntry(path.clone())),

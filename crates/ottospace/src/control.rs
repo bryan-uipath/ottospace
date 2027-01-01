@@ -86,8 +86,12 @@ pub enum Request {
         #[serde(default)]
         pane: Option<PaneId>,
     },
+    /// Hosts a running app's main window in a pane, or `window` (an id from `windows`), which an app that runs
+    /// twice needs: by name alone it is refused, the choices listed.
     OpenApp {
         name: String,
+        #[serde(default)]
+        window: Option<u32>,
         #[serde(default)]
         axis: Axis,
     },
