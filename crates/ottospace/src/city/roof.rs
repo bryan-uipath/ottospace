@@ -703,6 +703,17 @@ pub(super) fn state(place: &Place, made: &Made) -> Option<serde_json::Value> {
     Some(serde_json::json!({ "parts": roof.parts.len(), "shown": f64::from((shown * 100.).floor()) / 100. }))
 }
 
+/// Where line `line` (from 0) of the open roof on box `i` is, from the picture's corner; none: another's is open.
+pub(super) fn line_at(place: &Place, made: &Made, i: usize, line: usize) -> Option<[f32; 2]> {
+    let (roof, s, b) = (place.roof.as_ref()?, &made.scene, place.bounds);
+    roof.block(made).filter(|on| *on == i && roof.whole(made, b))?;
+    let text = roof.page.as_ref()?;
+    let down = text.line(line, text.headed(line));
+    let [x, z] = s.on_page(s.page(i)?, GUTTER[1], down);
+    let (x, y) = s.camera?.project([x, crate::city_gpu::roof_top(&s.blocks[i]), z])?;
+    Some([f32::from(b.size.width) * x, f32::from(b.size.height) * y])
+}
+
 pub(super) fn paint(
     place: &Place,
     made: &Made,

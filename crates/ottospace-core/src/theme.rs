@@ -368,7 +368,7 @@ pub fn accent(mode: Mode) -> Token {
         Mode::Compose => COMPOSE,
         Mode::Sneak => SNEAK,
         Mode::Confirm => CONFIRM,
-        Mode::Mark => MARK,
+        Mode::Inline => MARK,
         // The amber of what is drawn. Sneak mode, the other amber, is never on with it.
         Mode::Annotate => SNEAK,
         // Keys go to another program, as in an app pane.

@@ -19,8 +19,8 @@ use crate::spoken::one_line;
 /// The most sections and rows kept, and the longest texts: what a run says is input.
 const MOST: usize = 8;
 pub const MOST_ROWS: usize = 2000;
-const TITLE: usize = 80;
-const TEXT: usize = 300;
+pub(super) const TITLE: usize = 80;
+pub(super) const TEXT: usize = 300;
 /// Two full paths and a description, as a linked skill's.
 const HOVER: usize = 4000;
 
@@ -159,6 +159,35 @@ pub(super) fn registered(all: Vec<OwnSection>) -> Vec<OwnSection> {
     all.into_iter().take(MOST).map(kept).collect()
 }
 
+/// Those that come with Taloplex (`ours`), one of the user's of the same title in its place, then the user's others; each
+/// with whether it is built in.
+pub(super) fn placed<'a, T>(
+    theirs: &'a [T],
+    ours: &'a [T],
+    same: impl Fn(&T, &T) -> bool + Copy + 'a,
+) -> impl Iterator<Item = (&'a T, bool)> {
+    let placed = ours.iter().map(move |our| match theirs.iter().find(|own| same(own, our)) {
+        Some(own) => (own, false),
+        None => (our, true),
+    });
+    placed.chain(theirs.iter().filter(move |own| !ours.iter().any(|our| same(own, our))).map(|own| (own, false)))
+}
+
+/// A number, its place in `titles`, for each of `new` that has none.
+pub(super) fn number(titles: &mut Vec<String>, new: Vec<String>) {
+    for title in new {
+        if !titles.contains(&title) && titles.len() <= u16::MAX as usize {
+            titles.push(title);
+        }
+    }
+}
+
+/// A hover's `text` cut to 12 lines and `HOVER`, each cleaned.
+pub(super) fn lines_of(text: &str) -> String {
+    let all: Vec<String> = text.lines().take(12).map(one_line).collect();
+    truncate(&all.join("\n"), HOVER)
+}
+
 /// `rows` flat; a heading too deep is left out (`taloplex.ts` refuses it).
 fn flat(rows: Vec<Row>) -> Vec<Line> {
     fn add(rows: Vec<Row>, over: &[&str], lines: &mut Vec<Line>, keys: &mut std::collections::HashMap<String, usize>) {
@@ -185,10 +214,7 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
                 folded: row.folded,
                 title,
                 detail: row.detail.map(|text| truncate(&one_line(&text), TITLE)),
-                hover: row.hover.map(|text| {
-                    let all: Vec<String> = text.lines().take(12).map(one_line).collect();
-                    truncate(&all.join("\n"), HOVER)
-                }),
+                hover: row.hover.map(|text| lines_of(&text)),
                 icon: row.icon,
                 tone: row.tone,
                 open: row.open.filter(|path| crate::viewer::sound(path)),
@@ -213,17 +239,11 @@ impl Model {
     /// the user's others.
     pub fn own_sections<'a>(&'a self) -> Vec<Shown<'a>> {
         let (theirs, ours) = (self.config_ts_sections(), self.config_ts_sections_built_in());
-        let same = |a: &OwnSection, b: &OwnSection| a.title == b.title;
-        let placed = ours.iter().map(|our| match theirs.iter().find(|own| same(own, our)) {
-            Some(own) => (own, false),
-            None => (our, true),
-        });
-        let others = theirs.iter().filter(|own| !ours.iter().any(|our| same(own, our))).map(|own| (own, false));
         let id = |title: &str| self.own.titles.iter().position(|known| known == title);
         let shown = |(section, built_in): (&'a OwnSection, bool)| {
             Some(Shown { id: u16::try_from(id(&section.title)?).ok()?, section, built_in })
         };
-        placed.chain(others).filter_map(shown).collect()
+        placed(theirs, ours, |a, b| a.title == b.title).filter_map(shown).collect()
     }
 
     pub fn own_section(&self, id: u16) -> Option<Shown<'_>> {
@@ -372,11 +392,7 @@ impl Model {
     pub(super) fn own_settle(&mut self) {
         let all = self.config_ts_sections().iter().chain(self.config_ts_sections_built_in());
         let new: Vec<String> = all.map(|own| own.title.clone()).collect();
-        for title in new {
-            if !self.own.titles.contains(&title) && self.own.titles.len() <= u16::MAX as usize {
-                self.own.titles.push(title);
-            }
-        }
+        number(&mut self.own.titles, new);
         let live: Vec<u16> = self.own_sections().iter().map(|own| own.id).collect();
         let whose: Vec<(u16, bool)> = self.own_sections().iter().map(|own| (own.id, own.built_in)).collect();
         self.own.held.retain(|id, held| whose.contains(&(*id, held.built_in)));
@@ -406,7 +422,7 @@ mod tests {
     fn on(m: &mut Model, hash: &str, titles: &[&str]) {
         step(m, Step::Read { file: Some(hash.into()), on: Some(hash.into()), reloads: false, saved: true });
         let sections = titles.iter().map(|title| own(title)).collect();
-        let said = Ok(Registered { commands: vec![], sections });
+        let said = Ok(Registered { commands: vec![], sections, ..Registered::default() });
         step(m, Step::Ran { hash: hash.into(), said, taken: vec![] });
     }
 
@@ -429,7 +445,12 @@ mod tests {
     #[test]
     fn a_section_is_there_while_its_file_is_on_and_the_users_takes_a_built_in_ones_place() {
         let mut m = Model::default();
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
+            },
+        );
         on(&mut m, "a", &["Mine", "Skills"]);
         let all = |m: &Model| m.own_sections().iter().map(|own| (own.section.title.clone(), own.built_in)).collect();
         let now: Vec<(String, bool)> = all(&m);
@@ -463,7 +484,7 @@ mod tests {
         assert_eq!(step(&mut m, Step::SectionRead), read(2));
         assert!(!m.own_due(false, 60_000) && m.own_due(true, 60_000), "it still runs; opened again, anew");
         step(&mut m, Step::Read { file: Some("b".into()), on: Some("a".into()), reloads: true, saved: true });
-        let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")] });
+        let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")], ..Registered::default() });
         step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });
         assert!(m.sidebar() == Some(Section::Own(0)) && m.own_due(false, 1_001), "a reload keeps it open");
         step(&mut m, Step::SectionRead);
@@ -553,7 +574,7 @@ mod tests {
         step(&mut m, Step::Read { file: Some("b".into()), on: Some("b".into()), reloads: false, saved: true });
         assert_eq!((m.sidebar(), m.own_lines(0).len()), (Some(Section::Own(0)), 5));
         assert!(!m.own_due(true, 60_000), "nothing to ask yet");
-        let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")] });
+        let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")], ..Registered::default() });
         step(&mut m, Step::Ran { hash: "b".into(), said, taken: vec![] });
         assert!(m.own_due(false, 0));
         // One without it closes it.
@@ -582,7 +603,12 @@ mod tests {
         features(&mut m, &[]);
         assert_eq!(m.sidebar(), None);
         // The flag is of the user's own file: Taloplex's section is there, and read, with it off.
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
+            },
+        );
         assert!(m.own_due(false, 0));
         let id = m.own_sections()[0].id;
         assert!(matches!(&step(&mut m, Step::SectionRead)[..], [Effect::ConfigTsRows { hash: None, .. }]));
@@ -597,7 +623,12 @@ mod tests {
     #[test]
     fn taloplexs_own_is_read_once_before_it_opens() {
         let mut m = Model::default();
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
+            },
+        );
         assert!(m.own_due(false, 0));
         step(&mut m, Step::SectionRead);
         open(&mut m, 0);
@@ -612,7 +643,12 @@ mod tests {
     #[test]
     fn one_of_the_users_in_the_place_of_a_built_in_has_none_of_its_rows_nor_the_other_way_round() {
         let mut m = Model::default();
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands: vec![], sections: vec![own("Skills")] }) });
+        step(
+            &mut m,
+            Step::BuiltIn {
+                said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
+            },
+        );
         step(&mut m, Step::SectionRead);
         answer(&mut m, 1, 0, Ok(SKILLS));
         on(&mut m, "a", &["Skills"]);
@@ -649,7 +685,7 @@ mod tests {
         assert_eq!(step(&mut m, asks("One")), []);
         assert!(m.panes.is_empty());
         let commands = vec![Own { title: "One".into(), key: None }];
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands, sections: vec![] }) });
+        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands, sections: vec![], ..Registered::default() }) });
         m.update(Action::ConfigTs(Step::Key { title: "One".into(), built_in: true }).sent_by(Origin::User));
         m.keys = true;
         let told = step(&mut m, asks("One"));

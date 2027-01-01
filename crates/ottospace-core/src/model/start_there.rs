@@ -29,8 +29,8 @@ impl Model {
         if task.member_of.is_some() || task.board.is_some() {
             return Err("it is in a call".into());
         }
-        if task.materials_dir().is_some() || !task.images.is_empty() {
-            return Err("its captures and images stay on this Mac".into());
+        if task.materials_dir().is_some() {
+            return Err("its captures stay on this Mac".into());
         }
         if let Some(mode) = task.permission {
             return Err(format!("{} has its own permission mode, not {}", w.name, mode.label()));
@@ -179,7 +179,7 @@ mod tests {
             (|t| t.alias = Some("api".into()), "atlas has no api"),
             (|t| t.folder = Some("/tmp/x".into()), "it works in a folder of this Mac's"),
             (|t| t.permission = Some(Permission::Plan), "atlas has its own permission mode, not plan"),
-            (|t| t.note = Some(format!("{}-k3f9a2c41b7d", t.id)), "its captures and images stay on this Mac"),
+            (|t| t.note = Some(format!("{}-k3f9a2c41b7d", t.id)), "its captures stay on this Mac"),
             (|t| t.agent = Some("gone-agent".into()), "its agent cannot start"),
             (
                 |t| {

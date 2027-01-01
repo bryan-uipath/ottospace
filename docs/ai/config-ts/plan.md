@@ -167,7 +167,7 @@ runner and the trust with the least.
 12. **`when()`**, and hearing of events (an app in front), only once something needs it that a click cannot do: the file would have to stay running.
 13. **`status(title, { every, item })`**: an item in the status bar, read again on a timer. Proposed: [status.md](status.md).
 14. **A process that stays**, for what is live, and a project's own `config.ts`, turned on in Repos. Proposed: [live.md](live.md).
-15. **`cityLayer(title, { pins | heat | road })`**: a layer of the code city. Proposed, and with it a repository's own
+15. **`cityLayer(title, { pins | heat | road })`**: a layer of the code city. `pins` is built, the rest proposed, and with it a repository's own
     `.ottospace/config.ts`: [code-city/layers/plan.md](../code-city/layers/plan.md).
 
 ## Other ways

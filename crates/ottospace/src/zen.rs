@@ -1,8 +1,8 @@
-//! Zen's drawing (`ottospace_core::model::zen`): the focused pane alone under one row, which holds
-//! the window's lights and the way out. Design: `docs/ai/zen.md`.
+//! Zen's drawing (`ottospace_core::model::zen`): the focused pane, or the ⌃G editor, alone under one
+//! row, which holds the window's lights and the way out. Design: `docs/ai/zen.md`.
 
 use gpui::{
-    AnyView, AppContext, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyView, AppContext, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, div, px, svg,
 };
 use ottospace_core::ax::Shortcut;
@@ -25,6 +25,14 @@ impl Workspace {
         Some(div().size_full().flex().flex_col().children(strip).child(body))
     }
 
+    /// The editor on a message alone over the whole window, its text in a column a page wide.
+    pub(crate) fn render_editor_zen(&self, cx: &mut Context<Self>) -> Option<Div> {
+        self.model.editor_zen.then(|| {
+            let editor = self.editor_body(cx);
+            div().size_full().flex().flex_col().bg(rgb(theme::BACKGROUND)).child(editor)
+        })
+    }
+
     /// Zen draws a row of its own over pane `id`, not in its header.
     fn zen_strip(&self, id: PaneId) -> bool {
         self.hosted.get(&id).is_some_and(|hosted| hosted.bar > 0.)
@@ -37,10 +45,23 @@ impl Workspace {
 
     /// The way out, beside ⌘⇧↵.
     pub(crate) fn zen_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        self.zen_icon("zen:leave", FILL_ICONS[1], "Leave zen · ⌘⇧↵", cx).on_click(cx.listener(|this, _, window, cx| {
+            this.dispatch(Action::ZenLeave, this.input, window, cx);
+        }))
+    }
+
+    /// Zen's icon button, in or out.
+    pub(crate) fn zen_icon(
+        &self,
+        control: &'static str,
+        icon: &'static str,
+        tip: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         // Sneak mode shows the key, not letters.
         let key = commands::action_key(&cx.key_bindings().borrow(), &Zen).map(Shortcut::Key);
         div()
-            .id("zen")
+            .id(control)
             .relative()
             .flex_none()
             .w(px(28.))
@@ -51,12 +72,9 @@ impl Workspace {
             .justify_center()
             .cursor_pointer()
             .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .child(svg().path(FILL_ICONS[1]).size(px(16.)).text_color(rgb(theme::MUTED)))
-            .child(self.controls.mark_key("zen:leave", key))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Leave zen · ⌘⇧↵".into()))))
+            .child(svg().path(icon).size(px(16.)).text_color(rgb(theme::MUTED)))
+            .child(self.controls.mark_key(control, key))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.dispatch(Action::Zen, this.input, window, cx);
-            }))
     }
 }
