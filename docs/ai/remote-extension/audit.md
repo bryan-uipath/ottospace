@@ -17,7 +17,7 @@ An agent, by MCP, sees more of your tasks than your own `config.ts` does.
 | Does | `shell.cmd`, `open.file` (in a command) | `fetch`, by host, with your `gh` if allowed |
 | Keeps | `store` | `store` |
 | Else | | `ready`, `theme`, `on("theme")`, `log` |
-| Runs | bun, once for each press or read, 5 to 60 s, then gone | while its pane is open |
+| Runs | bun, once for each press or read, 5 to 120 s, then gone | while its pane is open |
 | Held by | one yes to the whole file, which then runs as you | a box; a yes for each host |
 
 ## What can reach each primitive
@@ -26,17 +26,17 @@ An agent, by MCP, sees more of your tasks than your own `config.ts` does.
 |---|---|---|---|---|
 | Tasks: list | **no** | **no** | yes | yes |
 | Tasks: new | **no** | **no** | files one | files and starts |
-| A task's conversation | **no** | **no** | its brief; past sessions, by search | read, message, stop |
-| Cards | **no** | **no** | **no** | read, answer |
+| A task's conversation | **no** | **no** | its brief; past sessions, by search; drafts a message you send | read, message, stop |
+| Cards | **no** | **no** | asks one of its own (`task_decision`) | read, answer |
 | Agents at work | **no** | **no** | **no** | yes |
 | Repositories | **no** | **no** | **no** | names |
 | Machines | **no** | **no** | yes | **no** |
-| Routines | **no** | **no** | **no** | yes |
+| Routines | **no** | **no** | notes of its own run | yes |
 | Projects | gives names; reads none | **no** | yes | **no** |
 | Panes | the workspace's folder | **no** | its own workspace | a task's |
 | Anything as it happens | **no** | theme | `wait`, on a terminal | names of what changed |
 
-So steps 1 to 3 of the plan fill a gap every extension has, not only remote's.
+So the first steps of the plan fill a gap every extension has, not only remote's.
 
 ## What is coming
 
@@ -87,6 +87,6 @@ Every new extension point edits the same four files. **Land the three `config.ts
 2. **`projects.list`** (#2014) uses step 1's path to the model.
 3. **Three processes are now planned**: a run for each press, #2031's live one, and a service. They should share one keeper (memory, restart, three failures and off) and one numbered pipe. #2031 is the
    place to make both general, before it lands.
-4. **`tool` and `service` overlap**: both let something outside call the file. Same rule for both, #2014's: read or offer, never act. The one exception is `tasks.start`, by its own permission.
+4. **`tool` and `service` overlap**: both let something outside call the file. `tool` keeps #2014's rule: read or offer, never act. A service does each act it has a permission for.
 
 Not checked: whether each open pull request works; the older control-socket requests, one by one.
