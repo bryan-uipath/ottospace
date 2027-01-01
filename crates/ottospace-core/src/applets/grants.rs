@@ -480,25 +480,34 @@ impl Model {
         }
     }
 
-    /// The folder was read: a line an app no longer lists ends its answer, and leaves its dialog. Not while its draft
-    /// waits, which may list it; nor a draft's own dialog.
+    /// The folder was read: a line an app no longer lists ends its answer. Not while its draft waits, which may.
     pub(crate) fn applet_uses_read(&mut self, effects: &mut Vec<Effect>) {
-        for app in self.applets.listed.clone() {
-            if app.why.is_none() && !app.about.draft {
+        for app in self.applets.listed.clone().into_iter().filter(|app| app.why.is_none()) {
+            if !app.about.draft {
                 let listed = |answer: &Answer| app.about.uses.contains(&answer.line);
                 self.applet_lines_end(&app.id, |answers| answers.lines.retain(listed), effects);
-                self.applet_lines_gone(&app.id, &app.about.uses, effects);
             }
+            self.applet_cards_read(&app, effects);
         }
     }
 
-    /// App `id` lists `uses` alone now: what its dialogs ask besides goes, and each is then another.
-    fn applet_lines_gone(&mut self, id: &str, uses: &[Line], effects: &mut Vec<Effect>) {
+    /// `app`'s dialogs, as its files are now. One for other files ends. A line it lists no more goes, and a draft's
+    /// names the hosts it lists now: each is then another dialog.
+    fn applet_cards_read(&mut self, app: &super::App, effects: &mut Vec<Effect>) {
+        let other = |card: &Card| card.app == app.id && app.about.stamp.as_ref() != Some(&card.stamp);
+        self.applet_cards_end(other, effects);
+        let uses = &app.about.uses;
         let mut cards = std::mem::take(&mut self.applets.cards);
-        for card in cards.iter_mut().filter(|card| card.app == id && !card.draft) {
-            let gone: Vec<Asked> = card.lines.extract_if(.., |asked| !uses.contains(&asked.line)).collect();
-            if !gone.is_empty() {
-                gone.iter().for_each(|asked| asked.refuse(Refused::NotApproved, effects));
+        for card in cards.iter_mut().filter(|card| card.app == app.id) {
+            let was = card.clone();
+            if card.draft {
+                card.apps = uses.iter().map(|line| line.host.clone()).collect();
+            } else {
+                card.lines.extract_if(.., |asked| !uses.contains(&asked.line)).for_each(|asked| {
+                    asked.refuse(Refused::NotApproved, effects);
+                });
+            }
+            if !was.says(card) {
                 card.lines.iter_mut().for_each(|asked| asked.seen = false);
                 card.n = self.applet_card_n();
             }
@@ -576,7 +585,7 @@ mod tests {
     }
 
     fn listed(m: &mut Model, uses: Vec<Line>) -> Vec<Effect> {
-        let about = About { uses, ..Default::default() };
+        let about = About { uses, stamp: Some("one".into()), ..Default::default() };
         let app = App { id: "wheel".into(), name: "Wheel".into(), why: None, about };
         m.update(Action::SetApplets { on: true, listed: vec![app] }.sent_by(Origin::System))
     }
@@ -920,6 +929,29 @@ mod tests {
         listed(&mut m, vec![]);
         assert!(m.applets.cards.is_empty());
 
+        // Other files: the dialog ends, whatever they list. Not for its draft's dialog, nor one its draft waits beside.
+        let folder = |m: &mut Model, uses: &[Line], stamp: &str, draft: bool| {
+            let about = About { uses: uses.to_vec(), stamp: Some(stamp.into()), draft, ..Default::default() };
+            let app = App { id: "wheel".into(), name: "Wheel".into(), why: None, about };
+            may(&m.update(Action::SetApplets { on: true, listed: vec![app] }.sent_by(Origin::System)))
+        };
+        ask(&mut m, asks(pane, 4, both.clone()));
+        assert_eq!(folder(&mut m, &both, "two", false), [(4, NOT_HERE)]);
+        assert!(m.applets.cards.is_empty());
+        ask(&mut m, asks(pane, 5, both.clone()));
+        assert_eq!(
+            folder(&mut m, &[b.clone()], "one", true),
+            [(5, NO)],
+            "a draft that waits keeps no line of its app's"
+        );
+        m.update(Action::AppletGone { pane }.sent_by(Origin::System));
+        ask(&mut m, Use { draft: true, ..asks(pane, 6, vec![a.clone()]) });
+        let was = m.applets.cards[0].n;
+        assert_eq!(folder(&mut m, &read("c.example.com"), "one", true), []);
+        assert!(m.applets.cards[0].goes().ends_with("; the app itself also lists c.example.com."));
+        assert_ne!(m.applets.cards[0].n, was);
+        m.update(Action::AppletGone { pane }.sent_by(Origin::System));
+
         // A call from before the files were others is not let go by a yes to these.
         listed(&mut m, both.clone());
         ask(&mut m, asks(pane, 2, both.clone()));
@@ -943,7 +975,7 @@ mod tests {
             m.applets.may(&app).iter().map(|(line, answer)| (line.host.clone(), *answer)).collect::<Vec<_>>()
         };
         let of = |gh| [("api.github.com".to_string(), gh), ("a.example.com".to_string(), None)];
-        assert_eq!(says(&m, None), of(Some(true)));
+        assert_eq!(says(&m, None), of(None));
         assert_eq!(says(&m, Some("one")), of(Some(true)));
         assert_eq!(says(&m, Some("two")), of(None));
     }

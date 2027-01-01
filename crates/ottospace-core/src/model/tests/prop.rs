@@ -4512,6 +4512,7 @@ const MAKERS: &[Make] = &[
             about: crate::applets::About {
                 repo: g.rng.coin().then(|| g.text()),
                 uses: g.applet_uses(),
+                stamp: g.rng.coin().then(|| g.name(&["one", "two"])),
                 ..Default::default()
             },
         };

@@ -155,7 +155,7 @@ pub struct About {
     pub repo: Option<String>,
     /// What it lists in `uses`, asked of the user as it opens (`grants`).
     pub uses: Vec<grants::Line>,
-    /// A repository's that lists any: its files now, which an answer is for (`grants::Answers.stamp`).
+    /// One that lists any, or its draft: its files now, which an answer is for (`grants::Answers.stamp`).
     pub stamp: Option<String>,
     /// Its page erred: there is a file of it (`log::FILE`).
     pub errors: bool,
@@ -267,7 +267,7 @@ impl Apps {
     /// Each line `app` lists, in its dialog's order, with the user's answer to it. None: not asked yet, or an answer
     /// for other files.
     pub fn may<'a>(&'a self, app: &'a App) -> Vec<(&'a grants::Line, Option<bool>)> {
-        let of = |answers: &&grants::Answers| app.about.stamp.as_deref().is_none_or(|now| answers.is_for(now));
+        let of = |answers: &&grants::Answers| app.about.stamp.as_deref().is_some_and(|now| answers.is_for(now));
         let answers = self.kept.grants.get(&app.id).filter(of).map_or(&[][..], |answers| answers.lines());
         let answer = |line: &grants::Line| answers.iter().find(|said| said.line == *line).map(|said| said.allowed);
         let mut may: Vec<_> = app.about.uses.iter().map(|line| (line, answer(line))).collect();

@@ -298,15 +298,19 @@ impl Reader {
     }
 }
 
+/// What an answer for the app at `place` is for: a repository's files as they are, or which folder the user's own is.
+fn stamp(place: &Place) -> Option<String> {
+    let of = if place.in_a_repo() { ottospace_routines::applets::contents } else { ottospace_routines::applets::which };
+    of(&place.dir)
+}
+
 /// The rest of what `app`'s hover says: what it keeps, and whether a draft waits.
 fn about(mut place: Place, mut app: App) -> (App, Place) {
     app.about.draft = design::Files::of(&app.id, &place).is_some_and(|files| files.unkept());
     let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
     let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
     place.data = place.apart(asks).into();
-    if place.in_a_repo() && !app.about.uses.is_empty() {
-        app.about.stamp = ottospace_routines::applets::contents(&place.dir);
-    }
+    app.about.stamp = asks.then(|| stamp(&place)).flatten();
     app.about.errors = place.errors(&app.id).is_some();
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
     (app, place)
