@@ -2359,6 +2359,7 @@ const MAKERS: &[Make] = &[
     |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
     |_| Action::CurtainFrontLost,
+    |g| Action::SetHosted { jobs: vec![crate::curtain::Hosted { dir: g.name(DIRS), asks: g.rng.coin() }] },
     |g| Action::SetPower {
         power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
         battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),

@@ -15409,6 +15409,53 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// What this Mac's own worker runs for another Mac is on the Curtain, read from the worker's socket: its
+/// repository's city and row, with no agent of ours.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_curtain_shows_what_this_macs_worker_runs() {
+    use std::io::{BufRead, BufReader, Write};
+    let root = support::temp(&format!("ottospace-e2e-curtain-hosted-{}", std::process::id()));
+    let repo = root.join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["remote", "add", "origin", "git@github.com:Made-Up/app.git"]);
+    let repo = repo.canonicalize().unwrap();
+    let home = user_folder("curtain-hosted", &json!({"repos": [repo], "restore_layout": false}).to_string());
+    std::fs::create_dir_all(home.join("worker")).unwrap();
+    // The worker's half: one job, in a turn.
+    let listener = std::os::unix::net::UnixListener::bind(home.join("worker/control.sock")).unwrap();
+    let job = json!({"id": "1", "main": "studio", "main_key": "00", "alias": "app", "running": true,
+        "lease_left": null, "cwd": repo, "turn": true, "waiting": 0});
+    let policy = serde_json::to_value(ottospace_worker_core::policy::Policy::default()).unwrap();
+    let state = json!({"mains": [], "jobs": [job], "policy": policy, "locked": false});
+    let reply = json!({"ok": true, "text": "", "state": state}).to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let mut asked = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut asked);
+            let _ = writeln!(&stream, "{reply}");
+        }
+    });
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("OTTOSPACE_CURTAIN_BOARD", "1"),
+    ];
+    let otto = Otto::launch_with("curtain-hosted", &env);
+    otto.wait_for("the repository is listed", |o| {
+        o.call(json!({"cmd": "state"}))["repos_bar"][0].is_object().then_some(())
+    });
+    otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    let rows = json!([{"name": "Made-Up/app", "working": 1, "waiting": 0, "needs_you": 0, "here": true}]);
+    otto.wait_for("its repository's row, its city showing", |o| {
+        (o.call(json!({"cmd": "state"}))["curtain_drawn"]["board"]["rows"] == rows).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// An agent's question, written beside it on its city, is nowhere on the Curtain's.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

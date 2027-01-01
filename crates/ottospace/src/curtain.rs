@@ -14,6 +14,7 @@
 //! wink, or its city, fades over the workspace, letting input through.
 
 mod board;
+mod hosted;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -83,6 +84,8 @@ pub struct Answers {
     spun: Cell<(u64, f32, Option<Instant>)>,
     /// Every repository with an agent, for the other displays.
     board: board::Board,
+    /// This Mac's worker, asked what it runs.
+    hosted: hosted::Reader,
     /// Its steps drawn (`counts.curtain_steps`).
     pub steps: Cell<u64>,
     /// Its next step is on a timer.
@@ -131,6 +134,7 @@ impl Default for Answers {
             names: HashMap::new(),
             spun: Cell::default(),
             board: board::Board::default(),
+            hosted: hosted::Reader::default(),
             steps: Cell::new(0),
             spinning: Cell::new(false),
             asks: 0,

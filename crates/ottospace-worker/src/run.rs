@@ -203,6 +203,8 @@ struct Live {
     /// The link's tickets: the runner's own, and what the main was sent.
     tickets: BTreeMap<Ticket, (agents::Ticket, msg::Pending)>,
     last_text: String,
+    /// Its agent is in a turn, as its events say.
+    turn: bool,
     exit: Option<(Option<i32>, Option<i32>)>,
     /// Its usage windows as last said, for a main that asks later.
     limits: Vec<msg::Window>,
@@ -218,6 +220,7 @@ impl Live {
             acked: 0,
             tickets: BTreeMap::new(),
             last_text: String::new(),
+            turn: false,
             exit: None,
             limits: Vec::new(),
         }
@@ -1846,6 +1849,11 @@ impl Worker<'_> {
         if let msg::Event::Text { text } = &event {
             live.last_text = text.clone();
         }
+        match event {
+            msg::Event::TurnStarted | msg::Event::TextDelta { .. } | msg::Event::ToolStart { .. } => live.turn = true,
+            msg::Event::TurnFinished { .. } => live.turn = false,
+            _ => {}
+        }
         live.ring.push_back((live.seq, event.clone()));
         if live.ring.len() > RING {
             live.ring.pop_front();
@@ -2278,6 +2286,9 @@ impl Worker<'_> {
                     .live
                     .iter()
                     .map(|((main, job), live)| JobRow {
+                        cwd: self.jobs.get(main, job).map(|j| j.cwd()).unwrap_or_default(),
+                        waiting: live.tickets.len(),
+                        turn: live.turn,
                         id: job.0.clone(),
                         main: s.mains.get(main).map_or_else(|| "?".into(), |m| m.name.clone()),
                         main_key: hex(main),
