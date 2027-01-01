@@ -711,10 +711,10 @@ impl Model {
         let Some(axis) = axis else {
             if self.repo_listed(&path) && self.capture.is_none() {
                 let name = self.place_key(&path);
-                self.box_picking('>', name.clone(), effects);
+                let picked = self.box_picking('>', name.clone(), effects);
                 // A folder taken would win over it; a machine that does not share it refused it.
                 self.compose_folder = None;
-                if self.compose_picked.repo.as_ref() != Some(&name) {
+                if !picked {
                     self.pick_over('%', None);
                     self.pick_over('>', Some(name));
                 }

@@ -979,11 +979,9 @@ impl crate::model::Model {
     /// A project's +: the box as ⌘N opens it, with that project picked unless a line kept in it has one, and
     /// the first listed repository it links, unless that line says where.
     pub(crate) fn project_new_task(&mut self, path: &str, effects: &mut Vec<crate::Effect>) {
-        let open = crate::Action::OpenCompose { text: String::new() };
-        if self.projects.entry(path).is_none() || self.capture.is_some() || self.waits(&open).is_some() {
+        if self.projects.entry(path).is_none() || !self.task_box(effects) {
             return;
         }
-        self.act(open, effects);
         let Some(choices) = self.compose_choices() else { return };
         // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
         let name = crate::focus::project_name(path).to_lowercase();

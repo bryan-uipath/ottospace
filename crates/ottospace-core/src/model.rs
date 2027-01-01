@@ -545,6 +545,8 @@ pub(crate) struct Picked {
     pub(crate) access: Option<crate::workers::Access>,
     /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
     pub(crate) no_repo: bool,
+    /// Where came with a group's + (`group_new_task`), not the user's pick: the next group's takes it away.
+    pub(crate) grouped: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
     pub(crate) when: crate::later::Clock,
     /// A client made one of them: none goes to a worker so (`box_refused`).
@@ -16077,13 +16079,18 @@ impl Model {
             (std::mem::take(&mut self.compose_refs), self.compose_folder.take(), self.quick.take());
         // An empty line takes no kept line's place, nor a client's line the user's.
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
-        if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
+        // A named app, routine or agent is no empty one: it goes under the kept line.
+        let beneath = users && named && line.as_ref().is_some_and(|line| line.text().is_empty());
+        if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty() && !named))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
             let (applet, name) = (self.compose_applet, std::mem::take(&mut self.compose_name));
             let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
-            let was = self.compose_kept.take().filter(|kept| (brief.is_some() || kept.own()) && !kept.theirs);
-            let under = was.and_then(|kept| if kept.brief.is_some() { kept.under } else { Some(Box::new(kept)) });
-            self.compose_kept = Some(KeptDraft {
+            let over = self.compose_kept.take_if(|_| beneath);
+            // One that gives its place up leaves what is under it.
+            let stays = |kept: &KeptDraft| (brief.is_some() || kept.own()) && !kept.theirs && kept.brief.is_none();
+            let was = self.compose_kept.take();
+            let under = was.and_then(|kept| if stays(&kept) { Some(Box::new(kept)) } else { kept.under });
+            let kept = KeptDraft {
                 line,
                 refs,
                 folder,
@@ -16098,6 +16105,14 @@ impl Model {
                 comments,
                 brief,
                 under,
+            };
+            self.compose_kept = Some(match over {
+                Some(mut over) => {
+                    let under = over.under.take();
+                    over.under = Some(Box::new(KeptDraft { under, ..kept }));
+                    over
+                }
+                None => kept,
             });
         }
         self.compose_reset();
@@ -16502,20 +16517,19 @@ impl Model {
         Picks { wheres, whos }
     }
 
-    /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
-    /// that mark go. Another repository: what was read for the line is read again for it.
-    pub(crate) fn compose_pick(&mut self, mark: char, name: Option<String>) {
+    /// Whether `compose_pick` would do nothing: no such picker in the box, a name its list does not offer, or a client's.
+    pub(crate) fn pick_refused(&self, mark: char, name: Option<&String>) -> bool {
         if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '?' | '~') || !self.compose_pickers().contains(&mark) {
-            return;
+            return true;
         }
         // Only the user sends work to another machine, and says which folder, agent and effort it has there.
         if !self.by_user && (mark == '%' || self.box_sends()) {
-            return;
+            return true;
         }
         // Which checkout an agent works in is the user's too, also while "no repository" hides where's tabs.
         let existing = !self.compose_worktree && self.repo_dirs.worktrees.is_some();
         if !self.by_user && mark == '>' && existing {
-            return;
+            return true;
         }
         let tab = self.where_tab().filter(|_| mark == '>');
         // Only a name its picker lists; under where's tabs, a repository's.
@@ -16530,7 +16544,13 @@ impl Model {
         };
         // Or a checkout by its path (its row in where's list): a worktree's name may be another's too.
         let checkout = |name: &str| mark == '>' && self.by_user && self.repo_listed(name);
-        if name.as_ref().is_some_and(|name| !checkout(name) && !listed(name)) {
+        name.is_some_and(|name| !checkout(name) && !listed(name))
+    }
+
+    /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
+    /// that mark go. Another repository: what was read for the line is read again for it.
+    pub(crate) fn compose_pick(&mut self, mark: char, name: Option<String>) {
+        if self.pick_refused(mark, name.as_ref()) {
             return;
         }
         (self.compose_picker, self.compose_repos, self.compose_note) = (None, false, None);
@@ -16566,6 +16586,7 @@ impl Model {
             ('>', _) => {
                 self.compose_picked.branch = None;
                 self.compose_picked.no_repo = name.is_none();
+                self.compose_picked.grouped = false;
                 // "no repository" is the home folder: a folder taken from the dropdown goes too.
                 if name.is_none() {
                     self.compose_folder = None;
