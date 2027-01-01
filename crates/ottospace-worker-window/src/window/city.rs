@@ -87,7 +87,8 @@ fn lay(ask: &Ask) -> Laid {
     let mut scene = layout.scene(&View::default());
     scene.tints = city_colours::tints(&ask.plan, &layout.blocks, &FolderColours::built_in());
     scene.caps = city_kinds::caps(&ask.plan, &scene.blocks);
-    let boxes = Boxes::for_city(&scene, (true, Rest::Glass), &ask.plan, &Default::default(), &layout.blocks, true);
+    let boxes =
+        Boxes::for_city(&scene, (true, Rest::Glass, false), &ask.plan, &Default::default(), &layout.blocks, true);
     let tree = lod::Tree::new(&ask.plan, &layout.blocks).with_files(&ask.plan, &layout.blocks, &[]);
     Laid { of: ask.clone(), layout, boxes, tree, detail: None }
 }

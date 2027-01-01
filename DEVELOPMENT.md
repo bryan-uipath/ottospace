@@ -390,7 +390,10 @@ A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust
    show the same six digits, Allow on the PC, then Pair on the Mac
    ([the reference](docs/reference.md#machines)).
 4. Once paired the worker starts, and starts at each login (the window's box). Add folder… grants a
-   folder the Mac's tasks may work in.
+   folder the Mac's tasks may work in. Each agent there asks first until you pick Auto (or, under Grants,
+   Full access).
+5. On another network too (home, work): there, Copy the Mac's address again, then Add address… beside the Mac
+   on the PC. The worker tries each.
 
 **Draw the Curtain** (the window's, the dashboard's) covers every display with the city at work and its agents counted; Windows Hello lifts it, or
 signing in after a lock. `--curtain-trial` draws it for 30 seconds. `OTTOSPACE_WORKER_WINDOW_CURTAIN=behind` with it draws it under every window,

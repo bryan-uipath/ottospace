@@ -1162,11 +1162,19 @@ impl Model {
         self.workers.iter().any(|w| w.id == worker) && !self.leaving(worker)
     }
 
-    /// A machine's New task…: the box as ⌘N opens it, or the open one brought here, that machine picked,
-    /// whichever its line had.
+    /// A machine's New task…: the box, that machine picked (`box_picking`).
     fn machine_new_task(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
         let name = self.workers.iter().find(|w| w.id == worker).map(|w| w.name.clone());
-        let Some(name) = name.filter(|_| self.takes_new_task(worker) && self.capture.is_none()) else { return };
+        let Some(name) = name.filter(|_| self.takes_new_task(worker)) else { return };
+        self.box_picking('%', name, effects);
+    }
+
+    /// The box as ⌘N opens it, or the open one brought here, `name` picked in its `mark` picker,
+    /// whichever its line had. A capture's draft keeps the box.
+    pub(crate) fn box_picking(&mut self, mark: char, name: String, effects: &mut Vec<Effect>) {
+        if self.capture.is_some() {
+            return;
+        }
         if self.compose.is_none() {
             let open = Action::OpenCompose { text: String::new() };
             if self.waits(&open).is_some() {
@@ -1176,31 +1184,53 @@ impl Model {
         } else if self.compose_elsewhere() {
             self.compose_here();
         }
-        // A routine's, an agent's or a quick note's draft runs on no machine: kept, for a box of its own.
-        if !self.compose_pickers().contains(&'%') {
+        // A routine's, an agent's, an app's or a quick note's draft: kept, for a box of its own.
+        if self.quick.is_some() || !self.box_tasks() {
             self.put_compose_aside();
             self.open_box(String::new(), false, effects);
         }
-        self.compose_pick('%', Some(name));
+        self.compose_pick(mark, Some(name));
     }
 
     /// `worker`'s tasks not done, as the Tasks section draws and orders them: what its row shows open.
     pub fn tasks_there(&self, worker: WorkerId, now: u64) -> Vec<TaskRow> {
         let lines = self.room_lines();
-        // No machine: under its own already.
-        self.places_there(worker).map(|at| TaskRow { machine: None, ..self.place_row(&at, &lines, now) }).collect()
+        self.places_there(worker)
+            .map(|at| {
+                // No machine: under its own already.
+                let mut row = TaskRow { machine: None, ..self.place_row(&at, &lines, now) };
+                // Still on this Mac: its agent saves a handoff, or its work is on its way.
+                if at.task.machine.is_none() {
+                    (row.fact, row.worktree) = (Some("moving here".into()), None);
+                }
+                row
+            })
+            .collect()
     }
 
     fn places_there(&self, worker: WorkerId) -> impl Iterator<Item = super::TaskPlace<'_>> {
-        self.task_places().into_iter().filter(move |place| place.task.machine == Some(worker) && place.task.undone())
+        self.task_places()
+            .into_iter()
+            .filter(move |place| self.on_or_moving(place.task) == Some(worker) && place.task.undone())
     }
 
-    /// What a closed row says of its tasks: `1 needs you · 2 running · 1 later`. None: it has none.
+    /// The machine whose row lists `task`: the one it is on, else the one it moves to, from the user's Move
+    /// until it is there or the move fails.
+    fn on_or_moving(&self, task: &crate::tasks::Task) -> Option<WorkerId> {
+        let sending = || self.sending.iter().find(|m| m.task == task.id).map(|m| m.worker);
+        // Only picked, nothing sent: not moving yet.
+        let asked = || self.handing(task.id).filter(|handing| handing.armed).and_then(|h| self.mover(&h.to.key));
+        task.machine.or_else(sending).or_else(asked)
+    }
+
+    /// What a closed row says of its tasks: `1 needs you · 2 running · 1 moving here`. None: it has none.
     pub fn machine_counts(&self, worker: WorkerId) -> Option<String> {
-        let places: Vec<_> = self.places_there(worker).collect();
+        let (places, moving): (Vec<_>, Vec<_>) = self.places_there(worker).partition(|at| at.task.machine.is_some());
         let runs = places.chunk_by(|a, b| a.heading == b.heading);
         let said = runs.map(|run| format!("{} {}", run.len(), run[0].heading.title().to_lowercase()));
-        (!places.is_empty()).then(|| said.collect::<Vec<_>>().join(" · "))
+        let moving = (!moving.is_empty()).then(|| format!("{} moving here", moving.len()));
+        let said: Vec<_> = said.chain(moving).collect();
+        (!said.is_empty()).then(|| said.join(" · "))
     }
 
     /// Whether task `id`'s row is on show: in the open section's list, or under its machine's open row.
@@ -1208,7 +1238,7 @@ impl Model {
         if self.sidebar() != Some(super::Section::Machines) {
             return self.list_rows().contains(&crate::list::ListRow::Task(id));
         }
-        let of = self.tasks.get(id).filter(|task| task.undone()).and_then(|task| task.machine);
+        let of = self.tasks.get(id).filter(|task| task.undone()).and_then(|task| self.on_or_moving(task));
         of.is_some_and(|of| self.machines_open.contains(&of))
     }
 
@@ -2250,6 +2280,11 @@ pub(super) mod tests {
         assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line"));
         m.limits.working = 2;
         assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Start here"));
+        // A P2 waits for the free place: a P1 would start here, a P3 would not.
+        let waits = m.tasks.add("waits".into(), 2, crate::tasks::State::Captured);
+        m.tasks.get_mut(waits).expect("filed").later = Some(crate::later::Later::room(None));
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line"));
+        assert!(m.no_room(Some("app"), None) && !m.no_room(Some("app"), Some(1)));
         let mut m = full();
         let there = m.tasks.list.iter_mut().find(|t| t.machine.is_some()).expect("filed");
         there.job.as_mut().expect("its job").branch = None;
@@ -3119,11 +3154,12 @@ pub(super) mod tests {
             Item::MachineTask,
             Item::Terminal,
             Item::Variables,
+            Item::MachineMemory,
             Item::SetUpAgain,
             Item::RemoveMachine,
             Item::DeleteMachine,
         ];
-        assert_eq!(menu(&m), all[..5], "deleted once listed alone");
+        assert_eq!(menu(&m), all[..6], "deleted once listed alone");
         assert_eq!(m.host_rows(), [id("up")]);
         // Its question outlives settings saved meanwhile, unless they change its provider.
         for (ask, text, stays) in [
@@ -3157,12 +3193,16 @@ pub(super) mod tests {
         assert_eq!(menu(&m), all, "its link is up: it runs");
         assert_eq!(m.host_known(&id("up")).map(|h| h.name), Some("atlas".into()), "as its row names it");
         m.workers[0].link = Link::Lost { since: 0 };
-        assert_eq!(menu(&m), [Item::MachineTask, Item::RemoveMachine, Item::DeleteMachine], "down");
+        assert_eq!(
+            menu(&m),
+            [Item::MachineTask, Item::MachineMemory, Item::RemoveMachine, Item::DeleteMachine],
+            "down"
+        );
         m.update(Action::HostAsk { ask: Some(HostAsk::Delete(id("up"))) }.sent_by(Origin::User));
         assert!(m.hosts.asked.is_some());
         list(&mut m, &[("new", true)]);
         assert_eq!(m.hosts.asked, None, "its yes would do nothing");
-        assert_eq!(menu(&m), [Item::MachineTask, Item::RemoveMachine], "gone");
+        assert_eq!(menu(&m), [Item::MachineTask, Item::MachineMemory, Item::RemoveMachine], "gone");
         // Its provider gone from the settings: a worker as any other.
         m.update(Action::SettingsRead { text: "{}".into(), written: false });
         assert!(m.host_rows().is_empty() && m.host_known(&id("up")).is_none());
@@ -3586,7 +3626,14 @@ pub(super) mod tests {
         let menu = |m: &Model| m.menu_items(&MenuOf::Host(id.clone()));
         assert_eq!(
             menu(&m),
-            [Item::MachineTask, Item::Terminal, Item::Variables, Item::SetUpAgain, Item::RemoveMachine]
+            [
+                Item::MachineTask,
+                Item::Terminal,
+                Item::Variables,
+                Item::MachineMemory,
+                Item::SetUpAgain,
+                Item::RemoveMachine
+            ]
         );
         let to = |access| HostAsk::Access(id.clone(), RunnerId::Claude, access);
         let full = to(Access::Full);
@@ -3666,7 +3713,17 @@ pub(super) mod tests {
         assert_eq!((w.full(), w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
         assert_eq!(
             (unfit(&m), menu(&m)),
-            (Ok(()), vec![Item::MachineTask, Item::Terminal, Item::Variables, Item::SetUpAgain, Item::RemoveMachine])
+            (
+                Ok(()),
+                vec![
+                    Item::MachineTask,
+                    Item::Terminal,
+                    Item::Variables,
+                    Item::MachineMemory,
+                    Item::SetUpAgain,
+                    Item::RemoveMachine
+                ]
+            )
         );
         for (line, alias) in [("look around %atlas", "~"), ("fix it %atlas >app", "app")] {
             m.update(Action::OpenCompose { text: line.into() });
@@ -3875,6 +3932,23 @@ pub(super) mod tests {
         assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None), "this Mac, as the user picked");
     }
 
+    /// Memory in a machine's menu opens its notes, made first with their heading: the user's alone.
+    #[test]
+    fn a_machines_memory_opens_for_the_user_alone() {
+        let mut m = paired();
+        m.update(Action::SetSavedAgents { saved: Vec::new(), dir: Some("/h/agents".into()) }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        let row = MenuOf::Machine(WorkerId(9));
+        m.update(Action::RowMenu { row, dots: None, keys: false }.sent_by(Origin::User));
+        assert_eq!(m.row_menu().unwrap().1[1], Item::MachineMemory);
+        let path = "/h/machines/atlas.md".to_string();
+        let seed = Effect::AgentSeed { path: path.clone(), text: crate::memory::seed("atlas") };
+        let pick = Action::RowMenuChoose { index: Some(1) };
+        assert!(!m.update(pick.clone().sent_by(Origin::Socket)).contains(&seed), "a client's pick opens none");
+        assert!(m.update(pick.sent_by(Origin::User)).contains(&seed));
+        assert!(m.panes.iter().any(|pane| pane.kind == crate::Kind::File { path: path.clone() }));
+    }
+
     /// ⋯ on a machine's row is a menu as every row's: Unpair… and Delete machine… ask, and only their yes does it.
     #[test]
     fn a_machines_menu_asks_before_it_removes_or_deletes() {
@@ -3887,8 +3961,11 @@ pub(super) mod tests {
         assert_eq!(menu(&mut m, &of, Origin::User), None, "Machines is not on show");
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
         assert_eq!(menu(&mut m, &of, Origin::Socket), None, "the user's alone");
-        assert_eq!(menu(&mut m, &of, Origin::User), Some(vec![Item::MachineTask, Item::RemoveMachine]));
-        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert_eq!(
+            menu(&mut m, &of, Origin::User),
+            Some(vec![Item::MachineTask, Item::MachineMemory, Item::RemoveMachine])
+        );
+        m.update(Action::RowMenuChoose { index: Some(2) });
         let asked = Some(HostAsk::Remove(WorkerId(9)));
         assert_eq!((&m.hosts.asked, m.workers.len()), (&asked, 1), "asked");
         assert_eq!(menu(&mut m, &of, Origin::User), None, "its question shows: no menu over it");
@@ -4233,6 +4310,7 @@ pub(super) mod tests {
             seed: 0,
             refused: Vec::new(),
             from: None,
+            with: Vec::new(),
             tail: String::new(),
             why: None,
             there: false,
@@ -4330,5 +4408,37 @@ pub(super) mod tests {
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((m.compose_line(), m.compose_routine), (Some(&line), true));
+    }
+
+    /// A repository's + in an open box: its task is there, whatever the draft was for.
+    #[test]
+    fn a_repositorys_plus_wins_over_the_drafts_kind_folder_and_machine() {
+        let plus = || Action::RepoNewTask { path: "/code/only-here".into(), axis: None };
+        let mut m = paired();
+        m.repos.push(repo("only-here"));
+        let dir = |m: &Model| m.compose_plan().and_then(|plan| plan.dir);
+        // An app's draft: put aside, a task's box opened.
+        m.update(Action::OpenCompose { text: "a clock".into() });
+        m.compose_applet = true;
+        m.update(plus());
+        assert_eq!((m.compose_applet, m.compose_line().map(String::as_str)), (false, Some("")));
+        assert_eq!(dir(&m).as_deref(), Some("only-here"));
+        m.update(Action::ComposeEscape);
+        // A machine that does not share it: this Mac.
+        m.compose_kept = None;
+        m.update(Action::OpenCompose { text: "fix zoom %atlas >app".into() });
+        assert!(m.box_sends());
+        m.update(plus());
+        let draft = m.compose_draft().unwrap();
+        assert_eq!((draft.title.as_str(), draft.machine.as_deref()), ("fix zoom", None));
+        assert_eq!(dir(&m).as_deref(), Some("only-here"));
+        // A folder taken from the dropdown: its path stays as text.
+        m.update(Action::ComposeEscape);
+        (m.compose, m.compose_kept) = (None, None);
+        m.update(Action::OpenCompose { text: "plan ~/x/".into() });
+        m.compose_folder = Some(super::super::Taken { typed: "~/x/".into(), place: "/x".into(), repo: None });
+        assert_eq!(dir(&m).as_deref(), Some("~/x/"));
+        m.update(plus());
+        assert_eq!((m.compose_line().unwrap().as_str(), dir(&m).as_deref()), ("plan ~/x/", Some("only-here")));
     }
 }
