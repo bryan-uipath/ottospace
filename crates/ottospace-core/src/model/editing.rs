@@ -680,7 +680,7 @@ impl Model {
 
     /// What the shell's write `save` of file `file` did.
     pub(super) fn viewer_saved(&mut self, file: &str, save: u64, saved: Saved, effects: &mut Vec<Effect>) {
-        if self.rename_written(save, &saved, effects) {
+        if self.rename_written(&file, save, &saved, effects) {
             return;
         }
         let Some(doc) = self.buffers.get_mut(file) else { return };

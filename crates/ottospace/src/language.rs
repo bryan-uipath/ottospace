@@ -104,6 +104,11 @@ pub(crate) fn level_colour(level: Level) -> theme::Token {
     }
 }
 
+fn problem_row(level: Level, text: &str) -> Div {
+    let label = div().flex_none().text_color(rgb(level_colour(level))).child(format!("{level:?}"));
+    div().flex().gap_2().child(label).child(div().min_w_0().child(clean(text)))
+}
+
 impl Default for Languages {
     fn default() -> Self {
         Self { running: HashMap::new(), held: Vec::new(), offered: None, blocks: None, placed: mpsc::channel() }
@@ -598,12 +603,12 @@ impl Workspace {
             Shows::Nothing => words("Nothing is known here.".into()),
             Shows::Offers(_) => self.completion_rows(list.as_ref()?, f32::from(tallest) - 10., cx),
             Shows::Failed(why) => words(format!("TypeScript's server: {}", clean(why))),
-            Shows::Said(text) => words(text.clone()),
+            Shows::Said(Ok(text)) => words(text.clone()),
+            Shows::Said(Err(why)) => problem_row(Level::Error, why),
             Shows::Naming { wrong, .. } => {
-                let field = div().flex().w(px(LIST)).px_2().py_1().rounded(px(theme::RADIUS_SM)).border_1();
-                let field = field.border_color(rgb(theme::MARK)).font_family(crate::terminal::font_family());
+                let field = div().flex().w(px(LIST)).font_family(crate::terminal::font_family());
                 let wrong = wrong.map(|why| div().text_xs().text_color(rgb(theme::ERROR)).child(why));
-                div().flex().flex_col().gap_1().child(field.child(self.render_field("A new name", cx))).children(wrong)
+                div().flex().flex_col().gap_1().child(field.child(self.render_field("name", cx))).children(wrong)
             }
             Shows::Trust { repo } => {
                 let name = Path::new(repo).file_name().unwrap_or_default().to_string_lossy();
@@ -640,14 +645,8 @@ impl Workspace {
         let problems = self.model.hover_problems();
         // With nothing more to say of the word, they are all there is.
         let body = (problems.is_empty() || !matches!(hover.shows, Shows::Nothing)).then_some(body);
-        let problems: Vec<Div> = problems
-            .into_iter()
-            .map(|problem| {
-                let (level, colour) = (format!("{:?}", problem.level), level_colour(problem.level));
-                let level = div().flex_none().text_color(rgb(colour)).child(level);
-                div().flex().gap_2().child(level).child(div().min_w_0().child(clean(&problem.text)))
-            })
-            .collect();
+        let problems: Vec<Div> =
+            problems.into_iter().map(|problem| problem_row(problem.level, &problem.text)).collect();
         let body = div().flex().flex_col().gap_2().children(problems).children(body);
         // The list's names hang under their word's start (9: their inset): it does not move as that is typed on.
         let inset = list.as_ref().map_or(0., |list| view.width_of(list.typed, cx) + 9.);
@@ -681,7 +680,7 @@ impl Workspace {
     pub(crate) fn language_json(&self) -> Option<serde_json::Value> {
         std::env::var_os("OTTOSPACE_E2E")?;
         let shows = self.model.language_shown().map(|hover| match &hover.shows {
-            Shows::Text(text) | Shows::Said(text) => json!({ "text": text }),
+            Shows::Text(text) | Shows::Said(Ok(text) | Err(text)) => json!({ "text": text }),
             Shows::Naming { was, wrong } => json!({ "naming": { "was": was, "wrong": wrong } }),
             Shows::Failed(why) => json!({ "failed": why }),
             Shows::Trust { repo } => json!({ "trust": repo }),

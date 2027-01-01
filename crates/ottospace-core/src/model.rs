@@ -6808,6 +6808,11 @@ pub enum Effect {
         repo: String,
         file: String,
     },
+    /// Write each of these files, which no viewer has open, if it is still as `expect` says: one written meanwhile is
+    /// left as it is then (`ViewerSaved` for each, `Changed`).
+    SaveClosed {
+        writes: Vec<rename::Write>,
+    },
     /// Ask `repo`'s server to name what is at `byte` of `file` `to`, and read each file it changes that is not open
     /// (`language::Step::Renamed`).
     LanguageRename {

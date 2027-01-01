@@ -16,6 +16,7 @@ use std::time::UNIX_EPOCH;
 
 use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
 use ottospace_core::caret::{self, Choice, Conflict, Input, Saved};
+use ottospace_core::model::rename::Write;
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -91,6 +92,19 @@ pub(crate) fn write_safely(
     in_place: bool,
     between: impl FnOnce(),
 ) -> Saved {
+    write(path, text, expect, in_place, false, between)
+}
+
+/// As `write_safely`. `theirs_stays`: with nobody to ask, a write that landed after the check is put back, and a file
+/// with other hard links is not written.
+fn write(
+    path: &str,
+    text: &str,
+    expect: caret::Stamp,
+    in_place: bool,
+    theirs_stays: bool,
+    between: impl FnOnce(),
+) -> Saved {
     let failed = |err: io::Error| Saved::Failed { why: err.to_string() };
     let real = match fs::canonicalize(path) {
         Ok(real) => real,
@@ -115,6 +129,9 @@ pub(crate) fn write_safely(
     let now = stamp_of(&meta);
     if now != expect {
         return Saved::Changed { stamp: now };
+    }
+    if theirs_stays && meta.nlink() > 1 {
+        return Saved::Failed { why: "it has a second name on disk".into() };
     }
     if in_place || meta.nlink() > 1 {
         between();
@@ -149,12 +166,12 @@ pub(crate) fn write_safely(
                 let _ = fs::remove_file(&temp);
                 return Saved::Written { stamp };
             }
-            match read_text(&temp) {
+            match read_text(&temp).filter(|_| !theirs_stays) {
                 Some(theirs) => {
                     let _ = fs::remove_file(&temp);
                     Saved::Displaced { theirs: Arc::from(theirs), stamp }
                 }
-                // Not text the viewer can hold: theirs put back, ours dropped, as if found changed.
+                // Not text the viewer can hold, or nobody is asked: theirs put back, ours dropped, as if found changed.
                 None => match swap(&temp, &real) {
                     Ok(true) if fs::symlink_metadata(&temp).ok().and_then(|meta| stamp_of(&meta)) == stamp => {
                         let _ = fs::remove_file(&temp);
@@ -208,9 +225,11 @@ fn written(mut file: fs::File, text: &str) -> io::Result<caret::Stamp> {
     Ok(stamp_of(&file.metadata()?))
 }
 
-/// A file's text, whole, and the stamp it had all along; none as `read_text`, or if it changed meanwhile.
+/// A file's text, whole, and the stamp it had all along; none as `read_text`, if it changed meanwhile, or with other hard
+/// links: a write could reach out of its checkout.
 pub(crate) fn text_and_stamp(path: &Path) -> Option<(Arc<str>, caret::Stamp)> {
-    let stamp = || fs::metadata(path).ok().filter(fs::Metadata::is_file).and_then(|meta| stamp_of(&meta));
+    let stamp =
+        || fs::metadata(path).ok().filter(|meta| meta.is_file() && meta.nlink() == 1).and_then(|meta| stamp_of(&meta));
     let was = stamp()?;
     let text = read_text(path)?;
     (stamp() == Some(was)).then(|| (text.into(), Some(was)))
@@ -246,6 +265,23 @@ impl Workspace {
             ottospace_mac::wake::post();
         });
         self.saves.push((file.to_string(), save, saving));
+    }
+
+    /// `Effect::SaveClosed`: one after another on a thread, each said as `save_file`'s.
+    pub(crate) fn save_closed(&mut self, writes: Vec<Write>) {
+        let (sends, saves): (Vec<_>, Vec<_>) = (writes.iter())
+            .map(|write| {
+                let (send, saving) = channel();
+                (send, (write.file.clone(), write.save, saving))
+            })
+            .unzip();
+        self.saves.extend(saves);
+        std::thread::spawn(move || {
+            for (Write { file, text, expect, .. }, send) in writes.iter().zip(sends) {
+                let _ = send.send(write(file, text, *expect, false, true, || {}));
+            }
+            ottospace_mac::wake::post();
+        });
     }
 
     /// Each tick: the saves done, said to the core. One that found the file changed reads it again.
@@ -518,6 +554,24 @@ mod tests {
         assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o7777, 0o664);
         // Nothing left beside it.
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_closed_files_write_leaves_one_that_came_between_and_a_second_name() {
+        let dir = dir("closed");
+        let (file, second) = (dir.0.join("a.ts"), dir.0.join("b.ts"));
+        let path = file.to_str().unwrap();
+        fs::write(&file, "tide\n").unwrap();
+        let (_, stamp) = text_and_stamp(&file).unwrap();
+        let saved = write(path, "swell\n", stamp, false, true, || fs::write(&file, "theirs\n").unwrap());
+        assert!(matches!(saved, Saved::Changed { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "theirs\n");
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1, "nothing left beside it");
+        fs::hard_link(&file, &second).unwrap();
+        assert!(text_and_stamp(&file).is_none());
+        let saved = write(path, "swell\n", stamp_now(&file), false, true, || {});
+        assert!(matches!(saved, Saved::Failed { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "theirs\n");
     }
 
     #[test]

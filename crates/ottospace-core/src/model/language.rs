@@ -430,8 +430,8 @@ pub enum Shows {
         was: String,
         wrong: Option<&'static str>,
     },
-    /// What a rename did.
-    Said(String),
+    /// What a rename did, or why it did nothing.
+    Said(Result<String, String>),
 }
 
 /// A server to run, as the shell is to have it.
@@ -486,9 +486,9 @@ pub(crate) struct Language {
     uses: Option<Uses>,
     pub(super) problems: Problems,
     adds: Vec<Adds>,
-    pub(super) renaming: Option<Renaming>,
-    /// The files no viewer has open that a rename writes, by their save.
-    pub(super) writes: BTreeMap<u64, String>,
+    pub(super) renaming: Vec<Renaming>,
+    /// The saves of files no viewer has open, a rename's.
+    pub(super) writes: BTreeSet<u64>,
     /// Those of the snippet taken last.
     pub(super) stops: Option<Stops>,
     pub(super) asks: u64,
@@ -655,7 +655,7 @@ impl Model {
             }
             Step::Read { read, file, text, line } => self.after_read(read, file, text, line, effects),
             Step::Ended { repo, why } => {
-                let Language { servers, ended, places, hover, adds, .. } = &mut self.language;
+                let Language { servers, places, hover, adds, .. } = &mut self.language;
                 let Some(at) = servers.iter().position(|server| server.repo == repo) else { return };
                 servers.remove(at);
                 let of = |file: &String| matches!(places.get(file), Some(Some(Some(place))) if place.repo == repo);
@@ -667,8 +667,8 @@ impl Model {
                     effects.extend(gone.then(|| adds.failed(&why)));
                     !gone
                 });
-                ended.insert(repo.clone(), why);
                 self.rename_ended(&repo, effects);
+                self.language.ended.insert(repo, why);
             }
             Step::At { repo, at } => {
                 let server = self.language.servers.iter_mut().find(|server| server.repo == repo);
@@ -1269,7 +1269,10 @@ impl Model {
             // Typed on, not moved within the word, nor the file read again.
             let typed = now.0.0 == hover.at.0.0 && now.0 != hover.at.0;
             let types = hover.word.is_none() || self.completes(hover.pane);
-            (types && (now == hover.at || typed && self.word_goes_on(hover))).then_some(now)
+            // What a rename did stays as its files are saved.
+            let saved = matches!(hover.shows, Shows::Said(_))
+                && (now.0.1, now.1, now.2) == (hover.at.0.1, hover.at.1, hover.at.2);
+            (types && (now == hover.at || saved || typed && self.word_goes_on(hover))).then_some(now)
         };
         match self.language.hover.as_ref().and_then(stays) {
             Some(now) => self.language.hover.iter_mut().for_each(|hover| hover.at = now),
@@ -2099,17 +2102,17 @@ mod tests {
     }
 
     fn saved(effects: &[Effect]) -> Vec<(&str, &str)> {
-        let save = |effect: &'_ Effect| matches!(effect, Effect::SaveFile { .. });
         let of = |effect| match effect {
-            &Effect::SaveFile { ref file, ref text, .. } => (file.as_str(), &**text),
-            _ => unreachable!(),
+            &Effect::SaveFile { ref file, ref text, .. } => vec![(file.as_str(), &**text)],
+            Effect::SaveClosed { writes } => writes.iter().map(|write| (write.file.as_str(), &*write.text)).collect(),
+            _ => Vec::new(),
         };
-        effects.iter().filter(|effect| save(effect)).map(of).collect()
+        effects.iter().flat_map(of).collect()
     }
 
     fn said(m: &Model) -> &str {
         let Some(Shows::Said(text)) = shows(m) else { panic!("{:?}", shows(m)) };
-        text
+        text.as_ref().unwrap_or_else(|why| why)
     }
 
     #[test]
@@ -2121,7 +2124,7 @@ mod tests {
         step(&mut m, Step::Renames { ask, said: Ok("tide".into()) }, Origin::System);
         let Some(InlineInput::Rename { text, .. }) = &m.inline_input else { panic!() };
         assert_eq!(text.text(), "tide");
-        for wrong in ["1 bad", "class", "a-b", "#x"] {
+        for wrong in ["1 bad", "class", "a-b", "#x", "a²"] {
             assert_eq!(rename_to(&mut m, pane, wrong), None);
             assert!(matches!(shows(&m), Some(Shows::Naming { wrong: Some(_), .. })), "{wrong}");
             assert!(m.inline_input.is_some(), "{wrong}");
@@ -2152,13 +2155,23 @@ mod tests {
         let (pane, ask) = named(&mut m, "swell");
         let changed = vec![changes(A, &[2, 0], None), changes(FAR, &[0], Some("tide()\n"))];
         let effects = renamed(&mut m, ask, changed.clone());
+        let save = m.saves;
         let both = [(A, "swell;\nlet b\nswell;\n"), (FAR, "swell()\n")];
         assert_eq!(saved(&effects), both, "the open one saved, as it was");
-        assert!(
-            effects.iter().any(|e| matches!(e, Effect::SaveFile { expect: Some([7, 7, 7]), file, .. } if file == FAR))
-        );
+        let closed = |e: &Effect| matches!(e, Effect::SaveClosed { writes } if writes[0].expect == Some([7, 7, 7]));
+        assert!(effects.iter().any(closed));
         assert_eq!(said(&m), "Renamed to swell in 3 places of 2 files.");
         assert!(saved(&renamed(&mut m, ask, changed)).is_empty(), "once");
+        // It stays as they are saved.
+        let own = effects.iter().find_map(|effect| match effect {
+            Effect::SaveFile { save, .. } => Some(*save),
+            _ => None,
+        });
+        for (file, save) in [(A, own.unwrap()), (FAR, save)] {
+            let written = crate::caret::Saved::Written { stamp: Some([9, 9, 9]) };
+            m.update(Action::ViewerSaved { file: file.into(), save, saved: written }.sent_by(Origin::System));
+        }
+        assert_eq!(said(&m), "Renamed to swell in 3 places of 2 files.");
         // One undo takes back all of a file's.
         assert!(m.keyboard_viewer() == Some(pane));
         key(&mut m, "cmd-z", Origin::User);
@@ -2166,17 +2179,18 @@ mod tests {
     }
 
     #[test]
-    fn an_unsaved_file_stays_so_and_one_alone_says_nothing() {
+    fn an_unsaved_file_stays_so() {
         let mut m = with(&[APP]);
         let (pane, ask) = named(&mut m, "swell");
         let effects = renamed(&mut m, ask, vec![changes(A, &[0, 2], None)]);
-        assert!(saved(&effects).len() == 1 && m.language_hover().is_none());
+        assert_eq!((saved(&effects).len(), said(&m)), (1, "Renamed to swell in 2 places of 1 file."));
         let mut m = with(&[APP]);
         let (_, ask) = named(&mut m, "swell");
         m.text_added(A, vec![(5..5, " //".into())], pane, None, &mut Vec::new());
         let effects = renamed(&mut m, ask, vec![changes(A, &[0, 2], None)]);
         assert!(saved(&effects).is_empty());
         assert_eq!(m.language_text(A), Some("swell; //\nlet b\nswell;\n"));
+        assert!(effects.iter().all(|effect| !matches!(effect, Effect::Failed { .. })));
     }
 
     #[test]
@@ -2187,6 +2201,7 @@ mod tests {
             vec![],
             vec![own(), changes(A, &[1], None)],
             vec![own(), changes(FAR, &[0], Some("other\n"))],
+            vec![own(), changes(FAR, &[0], Some("tidePool\n"))],
             vec![own(), changes(FAR, &[0], None)],
             vec![own(), changes(outside, &[0], Some("tide\n"))],
             vec![own(), changes(module, &[0], Some("tide\n"))],
@@ -2202,18 +2217,29 @@ mod tests {
     }
 
     #[test]
-    fn a_write_meanwhile_is_kept_and_a_server_that_ends_says_so() {
+    fn a_write_that_failed_and_a_server_that_ended_are_said() {
         let mut m = with(&[APP]);
         let (_, ask) = named(&mut m, "swell");
         renamed(&mut m, ask, vec![changes(A, &[0], None), changes(FAR, &[0], Some("tide()\n"))]);
-        let save = *m.language.writes.keys().next().unwrap();
+        let save = *m.language.writes.first().unwrap();
         let saved_as = |m: &mut Model, save, saved| {
             m.update(Action::ViewerSaved { file: FAR.into(), save, saved }.sent_by(Origin::System))
         };
-        let displaced = crate::caret::Saved::Displaced { theirs: "theirs".into(), stamp: Some([8, 8, 8]) };
-        let effects = saved_as(&mut m, save, displaced);
-        assert_eq!(saved(&effects), [(FAR, "theirs")]);
+        let effects = saved_as(&mut m, save, crate::caret::Saved::Changed { stamp: Some([8, 8, 8]) });
         assert!(effects.iter().any(|effect| matches!(effect, Effect::Failed { text } if text.contains("b.ts"))));
+        assert!(m.language_hover().is_none(), "nor does the card say all were");
+        // One file named twice, and two renames on their way.
+        let mut m = with(&[APP]);
+        let (_, first) = named(&mut m, "swell");
+        let mut other = Vec::new();
+        m.rename_ended("/code/other", &mut other);
+        assert!(other.is_empty());
+        let (_, second) = named(&mut m, "swell");
+        let effects = renamed(&mut m, first, vec![changes(A, &[0], None), changes(A, &[2, 0], None)]);
+        assert_eq!(saved(&effects), [(A, "swell;\nlet b\nswell;\n")]);
+        let effects = renamed(&mut m, second, vec![changes(A, &[0], None)]);
+        let why = |effect: &Effect| matches!(effect, Effect::Failed { text } if text.contains("changed meanwhile"));
+        assert!(saved(&effects).is_empty() && effects.iter().any(why), "{effects:?}");
         // The caret moved on: still said.
         let mut m = with(&[APP]);
         let (_, _) = named(&mut m, "swell");

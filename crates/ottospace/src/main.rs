@@ -3857,6 +3857,7 @@ impl Workspace {
                 Effect::SaveFile { file, text, save, expect, in_place } => {
                     self.save_file(file, text.clone(), *save, *expect, *in_place)
                 }
+                Effect::SaveClosed { writes } => self.save_closed(writes.clone()),
                 Effect::ProgramEdited { ticket, end } => self.program_edited(*ticket, *end),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),

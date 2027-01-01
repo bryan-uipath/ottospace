@@ -10229,17 +10229,8 @@ impl Run {
                     // What a ⌘S on its way at ⌘↵ had missed.
                     let again = matches!(action, Action::ViewerSaved { .. })
                         && m.program_edits.iter().any(|w| m.file_viewers(file).contains(&w.pane));
-                    // A rename's: a file open here, or one no viewer has, whose write put another's aside.
-                    let step = |action: &Action| {
-                        matches!(action, Action::Language(crate::model::language::Step::Renamed { .. }))
-                    };
-                    let closed = !m.buffers.contains_key(file);
-                    let renames = step(&action) && (same || closed)
-                        || closed
-                            && matches!(
-                                &action,
-                                Action::ViewerSaved { saved: crate::caret::Saved::Displaced { .. }, .. }
-                            );
+                    let renames =
+                        same && matches!(action, Action::Language(crate::model::language::Step::Renamed { .. }));
                     ensure!(
                         renames || same && (idea || again || user && asked && shows),
                         "{origin:?}'s {action:?} wrote {file:?}"
@@ -11366,6 +11357,11 @@ impl Run {
                 }
                 Effect::LanguageAsk { repo, .. } => {
                     ensure!(m.language_on(repo), "{action:?} asked a server of {repo}, not turned on")
+                }
+                Effect::SaveClosed { writes } => {
+                    let renames = matches!(action, Action::Language(crate::model::language::Step::Renamed { .. }));
+                    let closed = writes.iter().all(|write| !m.buffers.contains_key(&write.file));
+                    ensure!(renames && closed, "{action:?} wrote a file, or one that is open: {writes:?}")
                 }
                 Effect::LanguageRename { repo, .. } => {
                     let typed = matches!(action, Action::InlineSubmit);
