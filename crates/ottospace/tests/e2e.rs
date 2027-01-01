@@ -16756,9 +16756,10 @@ fn the_calendar_section_draws_the_day_to_scale_with_overlaps_side_by_side_and_no
     // No title or place reaches a client.
     let said = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!said.contains("Running") && !said.contains("example.zoom.us") && !said.contains("s3cret"), "{said}");
-    // At rest, no frame: now moves on the minute's redraw (a 20-second redraw may fall between).
+    // At rest, no frame: now moves on the minute's redraw (a 20-second redraw may fall between). Ten
+    // seconds to get there: for its first few an app on a slow runner still draws (#1914).
     let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["calendar_frames"].as_u64().unwrap();
-    let still = (0..3).any(|_| {
+    let still = (0..14).any(|_| {
         let before = frames(&otto);
         std::thread::sleep(Duration::from_millis(700));
         frames(&otto) == before
