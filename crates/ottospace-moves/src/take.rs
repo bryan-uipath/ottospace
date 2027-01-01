@@ -102,13 +102,23 @@ fn object(said: &str) -> Option<String> {
 /// unreferenced until a commit, and git's own gc removes them. Each git at most `within`. `None`: no commit,
 /// or git cannot say.
 pub fn tree(checkout: &Path, add: &str, within: Duration) -> Option<String> {
+    tree_with(checkout, add, &[], within)
+}
+
+/// `tree`, and the new files `with`, each by its path from the checkout's top.
+pub fn tree_with(checkout: &Path, add: &str, with: &[String], within: Duration) -> Option<String> {
     let git = Git::of(checkout, within);
     git.head()?;
     let index = git.folder(&["--git-path", "index"]).ok()?;
     let scratch = Scratch::new("tree").ok()?;
     let copy = scratch.0.join("index");
     copied(&index, &copy)?;
-    added(&git, &[add], Some(&copy))
+    let tree = added(&git, &[add], Some(&copy))?;
+    if with.is_empty() {
+        return Some(tree);
+    }
+    let with: Vec<String> = with.iter().map(|path| format!(":(top,literal){path}")).collect();
+    added(&git, &["--"].into_iter().chain(with.iter().map(String::as_str)).collect::<Vec<_>>(), Some(&copy))
 }
 
 /// The index at `from` in a new file, its time with it. `None`: none there, or not a plain file of a sane size.

@@ -5864,6 +5864,99 @@ mod tests {
         assert!(matches!(read("words.rs"), (Read::Diff { added: 1, .. }, Some(Loaded::Diff(..)))));
     }
 
+    /// An agent's checkout asked whether all is committed (`child::git_dirty`): its own filter never runs.
+    #[test]
+    fn a_checkout_is_asked_what_is_not_committed_with_no_filter_of_its_own() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("its path");
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            assert!(git.status().is_ok_and(|s| s.success()), "git {args:?}");
+        };
+        let ran = dir.0.join(".git/ran");
+        fs::write(top.join("a.txt"), "one\n").expect("a file");
+        fs::write(top.join(".gitattributes"), "a.txt filter=own\n").expect("a file");
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        assert!(!crate::child::git_dirty(&top));
+        git(&["config", "filter.own.clean", &format!("touch '{}'; cat", ran.display())]);
+        git(&["config", "status.showUntrackedFiles", "no"]);
+        fs::write(top.join("a.txt"), "two\n").expect("a file");
+        assert!(crate::child::git_dirty(&top) && !ran.exists());
+        git(&["checkout", "-q", "--", "a.txt"]);
+        fs::write(top.join("new.txt"), "").expect("a file");
+        assert!(crate::child::git_dirty(&top), "one never added");
+        assert!(crate::child::git_dirty(&top.join("none")), "git could not say");
+    }
+
+    /// The git of an agent that only reads: a filter or a signature's program never runs, a diff driver is refused.
+    #[test]
+    fn a_readers_git_runs_no_program_its_repository_names() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("its path");
+        let ran = dir.0.join(".git/ran");
+        let touch = format!("touch '{}'; cat", ran.display());
+        let git = |args: &[&str], reads: bool| {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            if reads {
+                crate::child::git_only_reads(&mut git, &top)?;
+            }
+            Ok::<_, String>(git.status().is_ok_and(|s| s.success()))
+        };
+        fs::write(top.join("a.txt"), "one\n").expect("a file");
+        fs::write(top.join(".gitattributes"), "a.txt filter=own diff=own\n").expect("a file");
+        for args in [&["init", "-q"][..], &["add", "."], &["commit", "-q", "-m", "one"]] {
+            assert_eq!(git(args, false), Ok(true));
+        }
+        for key in ["filter.own.clean", "core.fsmonitor", "gpg.program"] {
+            assert_eq!(git(&["config", key, &touch], false), Ok(true));
+        }
+        fs::write(top.join("a.txt"), "two\n").expect("a file");
+        for args in [&["status"][..], &["diff"], &["log", "--show-signature"]] {
+            assert_eq!(git(args, true), Ok(true), "{args:?}");
+        }
+        assert!(!ran.exists());
+        // A hook the config names, run as `status` writes the index.
+        assert_eq!(git(&["config", "hook.own.command", &touch], false), Ok(true));
+        assert_eq!(git(&["config", "hook.own.event", "post-index-change"], false), Ok(true));
+        assert_eq!(git(&["add", "--refresh", "."], true), Ok(true));
+        assert!(!ran.exists());
+        // A merge's driver, run to show one again.
+        assert_eq!(git(&["config", "--remove-section", "hook.own"], false), Ok(true));
+        assert_eq!(git(&["config", "--unset", "filter.own.clean"], false), Ok(true));
+        assert_eq!(git(&["config", "core.fsmonitor", "false"], false), Ok(true));
+        fs::write(top.join(".gitattributes"), "a.txt merge=own\n").expect("a file");
+        assert_eq!(git(&["checkout", "-q", "-b", "side"], false), Ok(true));
+        assert_eq!(git(&["commit", "-qam", "two"], false), Ok(true));
+        assert_eq!(git(&["checkout", "-q", "-"], false), Ok(true));
+        fs::write(top.join("a.txt"), "three\n").expect("a file");
+        fs::write(top.join(".gitattributes"), "a.txt merge=own\n").expect("a file");
+        assert_eq!(git(&["commit", "-qam", "three"], false), Ok(true));
+        assert_eq!(git(&["merge", "-q", "-s", "ours", "-m", "both", "side"], false), Ok(true));
+        assert_eq!(git(&["config", "merge.own.driver", &touch], false), Ok(true));
+        assert_eq!(git(&["show", "--remerge-diff"], true), Ok(true));
+        assert!(!ran.exists());
+        assert_eq!(git(&["show", "--remerge-diff"], false), Ok(true));
+        assert!(ran.exists(), "it runs where nothing stops it");
+        let remote = top.to_string_lossy();
+        assert_eq!(git(&["ls-remote", &remote], true), Ok(false), "nothing is fetched");
+        for key in ["diff.external", "diff.own.textconv", "diff.own.command"] {
+            assert_eq!(git(&["config", key, &touch], false), Ok(true));
+            assert!(git(&["diff"], true).unwrap_err().contains(key));
+            assert_eq!(git(&["config", "--unset", key], false), Ok(true));
+        }
+        // Its config is read there alone.
+        assert_eq!(git(&["init", "-q", "sub"], false), Ok(true));
+        assert_eq!(git(&["-C", "sub", "commit", "-q", "--allow-empty", "-m", "one"], false), Ok(true));
+        assert_eq!(git(&["add", "sub"], false), Ok(true));
+        assert!(git(&["status"], true).unwrap_err().contains("submodule"));
+    }
+
     /// A function moved to another file, its first line edited: each file's diff says where the other half
     /// is, and an edited line has what it was over it.
     #[test]

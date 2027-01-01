@@ -5,6 +5,7 @@
 #   osi install pr 30        the build of a pull request (needs gh, signed in)
 #   osi install v0.1.0       a release; `osi install stable` is the latest release
 #   osi current | update | rollback | uninstall | self-update
+#   osi worker               make this Mac a worker: another Mac's Taloplex runs tasks here
 # Design and trade-offs: docs/ai/install-and-update.md
 set -eu
 
@@ -32,7 +33,7 @@ has_label='([.labels[].name] | index("'"$build_label"'") != null | tostring)'
 marker="# ottospace-installer"
 # Bump on every change to this file: an install replaces an older installed osi with the one
 # its build carries, never with an older or equal one.
-OSI_VERSION=11
+OSI_VERSION=12
 # The oldest macOS the app runs on (LSMinimumSystemVersion).
 min_macos=15
 
@@ -65,12 +66,16 @@ usage: osi <command>
   current                    what is installed: channel, version, commit, date
   update [--check]           install the channel's newer build, if there is one (--no-wait, --force too)
   rollback                   put the previous build back (again: undo the rollback)
+  worker                     make this Mac a worker another Mac's Taloplex runs tasks on: opens its window
+  worker restart             move a running worker to the installed build (--force ends its tasks)
+  worker <command>           ottospace-worker's own, e.g. status, or pair <address> over SSH
   uninstall                  remove Taloplex and osi; settings and tasks are kept
   self-update                replace osi with the one on main
   --version                  osi's version, and the build it installed
 
   A build is ottospace.app in ~/Applications, and the command taloplex that runs it (ottospace
-  too). `taloplex install`, `update`, `rollback` and `uninstall` are osi's.
+  too). `taloplex install`, `update`, `rollback`, `uninstall` and `worker`
+  are osi's.
   --force        replace an `ottospace` command or app that osi did not install
   --allow-fork   allow a pull request from a fork (asks you to type its commit)
   --no-wait      do not wait for a pull request build (a missing one is still requested)
@@ -162,7 +167,10 @@ setup() {
   self_url="${OSI_SELF_URL:-https://raw.githubusercontent.com/$repo/main/scripts/osi}"
   cmd="$bin_dir/ottospace"
   new_cmd="$bin_dir/taloplex"
+  worker_cmd="$bin_dir/taloplex-worker"
   app="$app_dir/ottospace.app"
+  worker_dir="$app/Contents/Helpers/Taloplex Worker.app/Contents/MacOS"
+  worker_home="$(dirname "$state_dir")/worker"
   trap cleanup EXIT
   trap 'spin_clear; exit 1' HUP INT TERM
   tmp="$(mktemp -d)"
@@ -474,6 +482,16 @@ resolved() { printf '%s/%s' "$(cd -P "$(dirname "$1")" 2>/dev/null && pwd)" "$(b
 # After a swap: $was_running, asked before it.
 note_running() {
   if [ "$was_running" = 1 ]; then say "Taloplex is running the old build: quit it and start it again."; fi
+  if [ -n "$(worker_pids)" ]; then say "The worker still runs the build it started with: osi worker restart"; fi
+}
+
+# The pid of the worker of this home that runs from the installed app's path (which stays the same over
+# a swap): it holds the home's lock. Another home's, or one built by hand, is not osi's.
+worker_pids() {
+  [ -f "$worker_home/lock" ] || return 0
+  worker_re="$(printf '%s' "$worker_dir/ottospace-worker run" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
+  worker_found="$(pgrep -U "$(id -u)" -fx "$worker_re")" || return 0
+  lsof -t -- "$worker_home/lock" 2>/dev/null | grep -Fx -- "$worker_found" || true
 }
 
 # Writes $1 to stdout, asked for as $2 (an Accept type), within 5 seconds: for a lookup that never
@@ -685,6 +703,7 @@ install_build() {
   write_state "$state_dir/current" "channel=$channel" "ref=$ref" "kind=web" "version=$b_version" "commit=$b_commit" \
     "date=$b_date" "binary_sha256=$(sha256_of "$cmd")" "installed=$(now)"
   place_new_cmd
+  place_worker_cmd
   # The web build used to be its own app beside this one: ottospace now is.
   web_places
   if web_owned; then
@@ -727,13 +746,30 @@ place_new_cmd() {
   fi
   staged="$bin_dir/.taloplex.new.$$"
   # shellcheck disable=SC2016 # the written script expands these, not osi
-  body='case "${1:-}" in install | update | rollback | uninstall) exec '"'%s'"' "$@" ;; esac\nexec '"'%s'"' "$@"\n'
+  body='case "${1:-}" in install | update | rollback | uninstall | worker) exec '"'%s'"' "$@" ;; esac\nexec '"'%s'"' "$@"\n'
   # shellcheck disable=SC2059 # the format is the line above
   if ! { printf "#!/bin/sh\n$new_marker\n$body" "$(quote "$bin_dir/osi")" "$(quote "$cmd")" >"$staged" &&
     chmod 755 "$staged" && mv -f "$staged" "$new_cmd"; }; then
     # The build is installed all the same.
     rm -f "$staged"
     say "could not write $new_cmd: run \`ottospace\`."
+  fi
+  staged=""
+}
+
+# `taloplex-worker`: `osi worker` by a name of its own.
+worker_marker="# taloplex-worker: makes this Mac a worker (osi installs it)."
+worker_cmd_owned() { [ -f "$worker_cmd" ] && [ ! -L "$worker_cmd" ] && [ "$(sed -n 2p "$worker_cmd")" = "$worker_marker" ]; }
+place_worker_cmd() {
+  if { [ -e "$worker_cmd" ] || [ -L "$worker_cmd" ]; } && ! worker_cmd_owned; then
+    say "$worker_cmd exists and osi did not install it: left as it is. Run \`osi worker\`."
+    return 0
+  fi
+  staged="$bin_dir/.taloplex-worker.new.$$"
+  if ! { printf '#!/bin/sh\n%s\nexec '"'%s'"' worker "$@"\n' "$worker_marker" "$(quote "$bin_dir/osi")" >"$staged" &&
+    chmod 755 "$staged" && mv -f "$staged" "$worker_cmd"; }; then
+    rm -f "$staged"
+    say "could not write $worker_cmd: run \`osi worker\`."
   fi
   staged=""
 }
@@ -983,6 +1019,8 @@ cmd_update() {
     say "Up to date: $(state_line "$state_dir/current")"
     # osi 9 installed this build, and then this osi: it knew no `taloplex`.
     if [ "$check" = 0 ] && [ ! -e "$new_cmd" ] && [ ! -L "$new_cmd" ]; then place_new_cmd; fi
+    # The same for osi 11 and `taloplex-worker`.
+    if [ "$check" = 0 ] && [ ! -e "$worker_cmd" ] && [ ! -L "$worker_cmd" ]; then place_worker_cmd; fi
     if [ "$channel" = main ]; then note_behind "$have"; fi
     return 0
   fi
@@ -1069,6 +1107,21 @@ cmd_uninstall() {
   [ -f "$state_dir/current" ] || [ -f "$state_dir/web" ] || die "nothing is installed by osi"
   was_running=0
   if is_running; then was_running=1; fi
+  # The worker first: nothing may go on, or start at login, from an app that is gone. By its files, not
+  # its own commands: a build rolled back to may have none.
+  if app_owned; then
+    pids="$(worker_pids)"
+    if [ -n "$pids" ]; then
+      worker_stop "$pids" || die "the worker did not stop. Nothing was removed. Try again in a minute."
+      say "Stopped the worker"
+    fi
+    agent="$HOME/Library/LaunchAgents/com.ottospace.worker.plist"
+    if [ "$(plutil -extract ProgramArguments.0 raw -o - "$agent" 2>/dev/null)" = "$worker_dir/ottospace-worker" ]; then
+      rm -f "$agent"
+      printf off >"$worker_home/start-at-login"
+      say "Removed $agent"
+    fi
+  fi
   # Only the places osi would install to, and only when its record names them.
   web_places
   if web_owned; then
@@ -1093,6 +1146,10 @@ cmd_uninstall() {
       rm -f "$new_cmd"
       say "Removed $new_cmd"
     fi
+    if worker_cmd_owned; then
+      rm -f "$worker_cmd"
+      say "Removed $worker_cmd"
+    fi
   fi
   if app_owned && [ -d "$app" ]; then
     rm -rf "$app"
@@ -1108,6 +1165,75 @@ cmd_uninstall() {
   if [ "$was_running" = 1 ]; then
     say "Taloplex is still running. Quit it: use its window, or the control socket request {\"cmd\":\"quit\"}."
   fi
+}
+
+# This Mac as a worker. The worker and its window are inside the app, so an update brings both. Run with
+# the caller's PATH: the worker finds `claude` and `codex` on it, and keeps it for start at login.
+cmd_worker() {
+  setup
+  # Empty is unset to osi, and a folder here to the worker.
+  [ -n "${OTTOSPACE_HOME:-}" ] || unset OTTOSPACE_HOME
+  worker="$worker_dir/ottospace-worker"
+  if [ ! -x "$worker" ]; then
+    [ -d "$app" ] || die "Taloplex is not installed: osi install main, then osi worker"
+    die "the installed build has no worker for a Mac: osi update, then osi worker"
+  fi
+  case "${1:-}" in
+    "")
+      PATH="$user_path" /usr/bin/nohup "$worker-window" </dev/null >/dev/null 2>&1 &
+      say "Opened the worker's window. On the other Mac: Machines, Pair a worker…"
+      ;;
+    restart)
+      shift
+      worker_restart "$@"
+      ;;
+    *) PATH="$user_path" "$worker" "$@" ;;
+  esac
+}
+
+worker_restart() {
+  case "${1:-}" in
+    "" | --force) ;;
+    *) die "unknown option: $1" ;;
+  esac
+  pids="$(worker_pids)"
+  [ -n "$pids" ] || die "the worker is not running: osi worker"
+  if [ "${1:-}" != --force ]; then
+    # Not answering, what it runs is not known.
+    worker_answers || die "the worker did not say what it runs. Nothing was changed. (--force restarts it anyway)"
+    jobs="$(printf '%s\n' "$answer" | grep -c '^job .*: running')" || true
+    [ "$jobs" = 0 ] || die "$jobs task(s) run on it and would end. Nothing was changed. (--force restarts it anyway)"
+  fi
+  worker_stop "$pids" || die "the worker did not stop. Try again in a minute."
+  log="$worker_home/worker.log"
+  PATH="$user_path" /usr/bin/nohup "$worker" run </dev/null >>"$log" 2>&1 &
+  started=$!
+  # Up once it answers: a Keychain prompt holds it before that.
+  i=0
+  until worker_answers; do
+    kill -0 "$started" 2>/dev/null || die "the worker did not start: $(tail -n 1 "$log")"
+    [ "$i" -lt "${OSI_WORKER_WAIT:-30}" ] ||
+      die "the worker started but does not answer yet: macOS may be asking for its Keychain item. Then: osi worker status"
+    sleep 1
+    i=$((i + 1))
+  done
+  say "Restarted the worker."
+}
+
+worker_answers() {
+  answer="$("$worker" status 2>/dev/null)" && [ "$(printf '%s\n' "$answer" | head -n 1)" != "not running" ]
+}
+
+# Ends the pids $1 and waits for them, 10 s at most. Its tasks end with it.
+worker_stop() {
+  # shellcheck disable=SC2086 # one pid per word
+  kill $1 2>/dev/null || true
+  i=0
+  while [ -n "$(worker_pids)" ]; do
+    [ "$i" -lt 100 ] || return 1
+    sleep 0.1
+    i=$((i + 1))
+  done
 }
 
 cmd_self_update() {
@@ -1139,6 +1265,7 @@ main() {
     update) cmd_update "$@" ;;
     rollback) cmd_rollback ;;
     uninstall) cmd_uninstall ;;
+    worker) cmd_worker "$@" ;;
     self-update) cmd_self_update ;;
     help | -h | --help) usage ;;
     --version | version) cmd_version ;;

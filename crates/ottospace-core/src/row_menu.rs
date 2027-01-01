@@ -41,6 +41,8 @@ pub enum Item {
     /// A linked worktree `git worktree lock`ed, or unlocked: a locked one is never deleted.
     LockWorktree,
     UnlockWorktree,
+    /// A repository's name: a worktree of it, its branch typed in its rows.
+    NewWorktree,
     /// A repository's name: at most this many of its tasks at once on this Mac; 0, no limit (`Model::repo_most`).
     RepoLimit(usize),
     /// The Repos section's +: the folder picker, as before; or a repository cloned from GitHub.
@@ -199,6 +201,8 @@ pub enum Item {
     MachineTask,
     /// What every task on a machine gets in its environment.
     Variables,
+    /// A machine's notes, in a viewer: what every task there is told of it.
+    MachineMemory,
     /// A machine's desktop, in a pane.
     Desktop,
     /// A login shell on a machine.
@@ -257,12 +261,14 @@ impl Item {
             Item::DeleteMachine => "delete_machine",
             Item::MachineTask => "machine_task",
             Item::Variables => "variables",
+            Item::MachineMemory => "machine_memory",
             Item::Desktop => "desktop",
             Item::Terminal => "terminal",
             Item::Editor => "editor",
             Item::Level(_) => "level",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
+            Item::NewWorktree => "new_worktree",
             Item::RepoLimit(_) => "repo_limit",
             Item::LocalFolder => "local_folder",
             Item::FromGitHub => "from_github",
@@ -366,12 +372,14 @@ impl Item {
             Item::DeleteMachine => "Delete machine…",
             Item::MachineTask => "New task…",
             Item::Variables => "Variables…",
+            Item::MachineMemory => "Memory",
             Item::Desktop => "Open desktop",
             Item::Terminal => "Open terminal",
             Item::Editor => "Open editor",
             Item::Level(access) => access.title(),
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
+            Item::NewWorktree => "New worktree…",
             Item::RepoLimit(_) => "Tasks at once",
             Item::LocalFolder => "Local folder…",
             Item::FromGitHub => "From GitHub…",
@@ -649,12 +657,13 @@ impl Model {
                 }
                 return items;
             }
-            // One the settings name as itself: a group's, and `OTTOSPACE_REPOS`', have no entry to keep it in.
+            // Its limit only for one the settings name as itself: a group's, and `OTTOSPACE_REPOS`', have no entry to keep it in.
             MenuOf::Row(ListRow::RepoHead(path)) => {
                 let own = !self.repo_dirs.fixed && self.repo_dirs.dirs.iter().any(|dir| dir.path == *path);
                 // One written by hand past them, too.
                 let past = Some(self.repo_most(path)).filter(|most| *most > 5);
-                return (0..=5).chain(past).filter(|_| own).map(Item::RepoLimit).collect();
+                let limits = (0..=5).chain(past).filter(|_| own).map(Item::RepoLimit);
+                return std::iter::once(Item::NewWorktree).chain(limits).collect();
             }
             // A folder; a file; a link (shown, never read through).
             MenuOf::Explorer(pane, path) => {
@@ -741,8 +750,8 @@ impl Model {
             }
             // None over a question its row asks: its ⋯ is not drawn then.
             MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => match self.takes_new_task(*id) {
-                true => &[Item::MachineTask, Item::RemoveMachine],
-                false => &[Item::RemoveMachine],
+                true => &[Item::MachineTask, Item::MachineMemory, Item::RemoveMachine],
+                false => &[Item::MachineMemory, Item::RemoveMachine],
             },
             MenuOf::Host(id) if !self.hosts.asks_of(id) => {
                 let worker = self.host_worker(id).map(|w| w.id);
@@ -761,6 +770,7 @@ impl Model {
                     self.host_runs(id).then_some(Item::Terminal),
                     self.host_may(&Ask::Editor(id.clone())).then_some(Item::Editor),
                     self.host_varies(id).then_some(Item::Variables),
+                    worker.map(|_| Item::MachineMemory),
                 ];
                 return first.into_iter().flatten().chain(acts).collect();
             }
@@ -806,8 +816,14 @@ impl Model {
                 return crate::call_mode::PICKS.into_iter().map(Item::CallMode).chain(works).collect();
             }
             MenuOf::CityLayers(_) => {
+                // Under heat the files a change leaves alone are solid: it is their colour.
+                let heated = self.menu_heated(of);
+                let picks = self
+                    .city_layers
+                    .picks()
+                    .filter(|pick| !heated || !matches!(pick, crate::city_layers::Pick::Rest(_)));
                 let own = self.own_layers().into_iter().map(|own| Item::OwnLayer(own.id));
-                return self.city_layers.picks().map(Item::CityLayer).chain(own).collect();
+                return picks.map(Item::CityLayer).chain(own).collect();
             }
             MenuOf::CityPins { pins, .. } => return pins.iter().map(|pin| Item::CityPin(*pin as u16)).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
@@ -1014,13 +1030,18 @@ impl Model {
                 let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
-            Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
+            Item::Awake(pick) => {
+                let agents = self.agents();
+                self.awake.label(pick, self.now, (agents.working, agents.background), self.awake_due())
+            }
             Item::CallMode(pick) => self.call_mode.label(pick),
             // By name where it stands beside others.
             Item::FullSpeed(id) => self.pace_label(id, menu.row == MenuOf::CallMode),
             Item::RunSlower if Self::menu_task(&menu.row).is_some_and(|id| self.slower(id)) => {
                 format!("✓ {}", item.label())
             }
+            // A layer's heat is that city's ground: none of these is.
+            Item::CityLayer(pick) if pick.ground() && self.menu_heated(&menu.row) => pick.name().into(),
             Item::CityLayer(pick) => self.city_layers.label(pick),
             // Under no heading here: whose it is, said.
             Item::OwnLayer(id) => {
@@ -1453,6 +1474,14 @@ impl Model {
             (MenuOf::Host(id), Item::MachineTask) => {
                 return Some(Action::MachineNewTask { worker: self.host_worker(id)?.id });
             }
+            (MenuOf::Machine(_) | MenuOf::Host(_), Item::MachineMemory) => {
+                let w = match &menu.row {
+                    MenuOf::Machine(id) => self.workers.iter().find(|w| w.id == *id),
+                    MenuOf::Host(id) => self.host_worker(id),
+                    _ => None,
+                }?;
+                return Some(Action::AgentOpen { name: format!("%{}", w.name), memory: true });
+            }
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
             (MenuOf::Host(id), Item::Desktop) => {
                 return Some(Action::PageOpen { page: crate::model::web::Page::Desktop { host: id.clone() } });
@@ -1496,6 +1525,9 @@ impl Model {
             (MenuOf::Link(..), _) => return Some(Action::RowMenuClose),
             // A title's acts: done as the menu closes (`title_act`), none to wait for.
             (MenuOf::Title(_) | MenuOf::Crumb(..), _) => return Some(Action::RowMenuClose),
+            (MenuOf::Row(ListRow::RepoHead(path)), Item::NewWorktree) => {
+                return Some(Action::WorktreeEdit { repo: path.clone() });
+            }
             (MenuOf::Row(ListRow::RepoHead(path)), Item::RepoLimit(most)) => {
                 return Some(Action::RepoLimit { path: path.clone(), most: *most });
             }
@@ -1619,6 +1651,11 @@ impl Model {
         })
     }
 
+    /// `row` is the layers menu of a city a layer's heat colours.
+    fn menu_heated(&self, row: &MenuOf) -> bool {
+        matches!(row, MenuOf::CityLayers(at) if self.empty_folder(*at).is_some_and(|dir| self.city_heated(dir)))
+    }
+
     /// Takes an item: the menu closes, and the row is renamed (its name typed in place) or
     /// deleted. ↵ with the keys on no item: nothing, the menu stays.
     pub(crate) fn row_menu_choose(&mut self, index: Option<usize>, effects: &mut Vec<crate::model::Effect>) {
@@ -1645,6 +1682,13 @@ impl Model {
                 self.title_act(*pane, *item, effects);
             }
             return;
+        }
+        if let Some(RowMenu { row: MenuOf::CityLayers(at), selected, items, .. }) = &menu
+            && let Some(Item::CityLayer(pick)) = index.or(*selected).and_then(|at| items.get(at))
+            && pick.ground()
+            && let Some(folder) = self.empty_folder(*at).map(String::from)
+        {
+            self.city_heat_off(&folder);
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Routine(name)), selected, items, .. }) = &menu
             && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
@@ -1744,9 +1788,15 @@ impl Model {
             }
         }
         // A name typed from the menu takes the keyboard from the new task: its line goes aside,
-        // as for the same act by a click (`beside_box`). A project's name and an idea's page too: other items stay as they were.
-        let renames =
-            matches!(action, Action::TaskRename { .. } | Action::TabEdit { .. } | Action::WorkbookEdit { .. });
+        // as for the same act by a click (`beside_box`). A new worktree's branch, a project's name and an idea's page too:
+        // other items stay as they were.
+        let renames = matches!(
+            action,
+            Action::TaskRename { .. }
+                | Action::TabEdit { .. }
+                | Action::WorkbookEdit { .. }
+                | Action::WorktreeEdit { .. }
+        );
         let makes = matches!(action, Action::ProjectAdd { add: Add::Project | Add::Area | Add::Idea | Add::Todo });
         if (renames || makes) && self.beside_box(&action) == Some(true) {
             self.put_compose_aside();
@@ -1765,6 +1815,7 @@ impl Model {
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
             action @ Action::ListenShow { .. } => self.listen_act(action, effects),
+            Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoLimit { path, most } => self.repo_limit(&path, most, effects),
@@ -1826,6 +1877,8 @@ impl Model {
             | Action::HostClone { .. }
             | Action::HostVars { .. }
             | Action::MachineNewTask { .. }) => self.worker_act(action, effects),
+            // A machine's notes: the user's alone, as the click on an agent's Memory.
+            action @ Action::AgentOpen { .. } if self.by_user => self.act(action, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
             Action::SideRail(act) => self.side_rail_act(act, effects),
             // A past notice's words, whole.

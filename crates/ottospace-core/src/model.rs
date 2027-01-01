@@ -621,9 +621,17 @@ fn short(home: Option<&str>, path: &str) -> String {
     }
 }
 
-/// True if two references are to one thing: the same tab, pane, mark or app.
+/// The reference to `tag` of the list `of`. Not its title: that is the list's to say.
+fn given_ref(of: &str, tag: &own_tags::Tag) -> Ref {
+    let (name, of) = (tag.name.clone(), Some(of.to_string()));
+    Ref { kind: RefKind::Tag, name, of, id: None, title: None, app: None, cwd: None, program: None, bundle: None }
+}
+
+/// True if two references are to one thing: the same tab, pane, mark, app or tag.
 fn same_target(a: &Ref, b: &Ref) -> bool {
-    (a.kind, a.id, &a.bundle) == (b.kind, b.id, &b.bundle)
+    // A tag has no id: its name in its list.
+    let named = |r: &Ref| (r.kind == RefKind::Tag).then(|| (r.of.clone(), r.name.clone()));
+    (a.kind, a.id, &a.bundle, named(a)) == (b.kind, b.id, &b.bundle, named(b))
 }
 
 /// A terminal pane as the shell last saw it, for a `^reference` to tell panes apart.
@@ -1178,6 +1186,10 @@ pub enum Action {
     PaletteFeatures,
     /// Color Theme…: the palette, listing the themes; the highlighted one is drawn. Only the user's.
     PaletteThemes,
+    /// What Runs…: the palette, listing what `config.ts` and ours give. `folder`: Taloplex's own, where the files are. Only the user's.
+    PaletteRuns {
+        folder: String,
+    },
     /// Go to (⌘P): the palette, listing tasks and other places; again: the files of the checkout
     /// on show. Only the user's.
     PaletteGoTo,
@@ -1345,10 +1357,10 @@ pub enum Action {
         axis: Axis,
     },
     /// A repository's → in Repos: its workspace (as `RepoClick`), the new-task box open there for
-    /// that repository. Only the user's.
+    /// that repository. Its + (`axis`: none): the box alone, over the workspace on show. Only the user's.
     RepoNewTask {
         path: String,
-        axis: Axis,
+        axis: Option<Axis>,
     },
     /// A project's + in Projects: the new-task box, that project picked in it. Only the user's.
     ProjectNewTask {
@@ -1360,7 +1372,7 @@ pub enum Action {
         path: String,
         fold: Option<bool>,
     },
-    /// The user's + on a repository's name: a field in its rows for a new worktree's branch.
+    /// New worktree… in a repository's menu: a field in its rows for a new worktree's branch.
     /// `InlineSubmit` asks the shell to make it (`Effect::AddWorktree`).
     WorktreeEdit {
         repo: String,
@@ -1699,10 +1711,11 @@ pub enum Action {
         read: bool,
     },
     /// Task `id`'s agent saved to its memory (`agent_memory`, checked by `Model::memory_op`):
-    /// `text`, its file as written. Only a client's, with the task's pass.
+    /// `text`, its file as written; with `machine`, its machine's. Only a client's, with the task's pass.
     AgentMemory {
         id: TaskId,
         text: String,
+        machine: bool,
     },
     /// The shell writes `layout.json`, or does not (nothing is kept, or the last write failed).
     LayoutSaved {
@@ -1849,6 +1862,10 @@ pub enum Action {
     /// Another app came to the front, or another Space shows, while the Curtain is up: the
     /// shell's alone.
     CurtainFrontLost,
+    /// What this Mac's own worker runs for other Macs, read while the Curtain is up. The shell's alone.
+    SetHosted {
+        jobs: Vec<crate::curtain::Hosted>,
+    },
     /// The power source and the battery's charge (percent; None with no battery), at launch and
     /// on each change. The shell's alone.
     SetPower {
@@ -3881,6 +3898,8 @@ pub enum Action {
     /// name and its file's text. The shell's alone; never in the state.
     SetAgentMemories {
         memories: Vec<(String, String)>,
+        /// Each machine's notes, the same way (`machines/<name>.md`).
+        machines: Vec<(String, String)>,
     },
     /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
     /// (`Model::routine_run`). One already running is shown instead. Only the user's.
@@ -4007,7 +4026,8 @@ pub enum Action {
     /// pane, to comment on (⌘↵ files the comments as its draft) or edit. A built-in with no file
     /// gets one first, written as it runs now (`Effect::AgentSeed`); the worker with no saved
     /// default, the box for a draft (`AgentDraft`). Only the user's. `memory`: its memory's file
-    /// instead (`<name>.memory.md`), written first as a new one's (`memory::seed`) if none.
+    /// instead (`<name>.memory.md`), written first as a new one's (`memory::seed`) if none; of `%atlas`,
+    /// that machine's notes.
     AgentOpen {
         name: String,
         memory: bool,
@@ -4718,7 +4738,7 @@ impl Action {
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
-                | Action::RepoNewTask { .. }
+                | Action::RepoNewTask { axis: Some(_), .. }
                 | Action::ProjectNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
@@ -4835,6 +4855,7 @@ impl Action {
             | Action::PaletteGoTo
             | Action::PaletteFeatures
             | Action::PaletteThemes
+            | Action::PaletteRuns { .. }
             | Action::InspectorFilter { on: true }
             | Action::OpenCompose { .. }
             | Action::RoutineNew
@@ -5193,6 +5214,7 @@ impl Action {
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
+            | Action::SetHosted { .. }
             | Action::SetPower { .. }
             | Action::LimitsAsk { .. }
             | Action::WorkerPaired { .. }
@@ -5620,6 +5642,7 @@ impl Action {
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
+            Action::PaletteRuns { .. } => Some(Feature::ConfigTs),
             Action::FactoryStep { .. } => Some(Feature::Factories),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
@@ -5629,8 +5652,11 @@ impl Action {
                 | config_ts::Step::BuiltIn { .. }
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
+                | config_ts::Step::RowOpen { .. }
                 | config_ts::Step::ItemSaid { .. }
-                | config_ts::Step::TagsSaid { .. },
+                | config_ts::Step::TagsSaid { .. }
+                | config_ts::Step::Ended { .. }
+                | config_ts::Step::ContextSaid { .. },
             ) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
@@ -5715,6 +5741,7 @@ impl Action {
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
+            | Action::SetHosted { .. }
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. }
             | Action::AgentOpen { .. }
@@ -6494,6 +6521,9 @@ pub struct Card {
     /// Tokens in the context window of its newest session, and the window, when known.
     pub context: Option<u64>,
     pub window: Option<u64>,
+    /// While it waits in line: for whom, and with whom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<room::InLine>,
 }
 
 /// What the shell must do after an update.
@@ -6749,6 +6779,8 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
         ask: u64,
+        /// The rows open in it, by key, else title.
+        unfolded: Vec<String>,
     },
     /// Read its status item `id` (`config_ts::Step::ItemSaid`), of the text kept of `hash`.
     ConfigTsItem {
@@ -6763,19 +6795,27 @@ pub enum Effect {
     /// Keep what its lists of tags gave, by title, for the next start.
     ConfigTsTagsKeep {
         hash: String,
-        lists: Vec<(String, Vec<own_tags::Tag>)>,
+        lists: Vec<own_tags::Kept>,
+    },
+    /// Run `context` of the lists named, each for its tag, of the text kept of `hash`; the start `ask` waits for
+    /// `config_ts::Step::ContextSaid`, 5 s at most.
+    ConfigTsContext {
+        hash: String,
+        ask: u64,
+        asked: Vec<(String, own_tags::Tag)>,
     },
     /// Keep the ids of the status items and lists of tags that may run by themselves.
     ConfigTsItems {
         ids: Vec<String>,
     },
-    /// Run `pins` of its city layer `title` for the checkout at `folder` (`config_ts::Step::LayerPins`). No `hash`: one of
-    /// `config.builtins.ts`.
+    /// Run `pins` of its city layer `title`, its button `action` before if one is named, for the checkout at `folder`
+    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`.
     ConfigTsPins {
         hash: Option<String>,
         title: String,
         folder: String,
         ask: u64,
+        action: Option<String>,
     },
     /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
     ConfigTsKeyTaken {
@@ -6983,6 +7023,10 @@ pub enum Effect {
     SpeechCompare(crate::speech_compare::Do),
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
+        text: String,
+    },
+    /// `Told`'s `text`, if it still shows, is over.
+    Untold {
         text: String,
     },
     /// Quote viewer `pane`'s `rows` as drawn: `Action::DiffCommentQuote`.
@@ -7797,6 +7841,7 @@ mod cursors;
 pub mod desktop;
 mod diff_caret;
 pub mod displays;
+pub mod doing;
 pub mod drafts;
 mod evidence;
 pub mod focus;
@@ -7842,6 +7887,7 @@ pub mod talk_panes;
 mod task_name;
 pub mod trees;
 pub mod web;
+pub mod what_runs;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
 mod act;
@@ -7883,7 +7929,7 @@ mod later_start;
 pub mod local_access;
 pub mod looks;
 mod lookups;
-mod memory;
+pub mod memory;
 pub mod mention;
 mod names;
 pub mod needs;
@@ -7912,6 +7958,7 @@ mod sending;
 pub mod slots;
 mod speech_compare;
 pub mod stage;
+pub mod tag_context;
 pub mod themes;
 pub mod threads;
 pub mod tour;
@@ -7988,6 +8035,11 @@ pub struct Model {
     own_statuses: own_status::OwnStatuses,
     #[serde(skip)]
     own_tags: own_tags::OwnTagLists,
+    /// How the last run of each that `config.ts` and ours give went.
+    #[serde(skip)]
+    config_ts_ends: what_runs::Ends,
+    #[serde(skip)]
+    tag_contexts: tag_context::Starts,
     /// The city layers of both, those picked and their pins.
     #[serde(skip)]
     own_layers: own_layers::OwnLayers,
@@ -8659,6 +8711,9 @@ pub struct Model {
     /// state: its words are the agent's and the user's.
     #[serde(skip)]
     pub(crate) agent_memories: Vec<(String, String)>,
+    /// Each machine's notes, by its name: never in the state either.
+    #[serde(skip)]
+    pub(crate) machine_memories: Vec<(String, String)>,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -8734,6 +8789,8 @@ pub struct Model {
     /// The action being run is the box's ⌘↵: its task starts over the limit (`hold_for_room`).
     #[serde(skip)]
     start_past_limit: bool,
+    /// The task last said to wait in line, and the words, while they may show (`room`).
+    queued_told: Option<(TaskId, String)>,
     /// The divider the user holds (`DividerHold`): its split at the press, and as the drag last left it.
     #[serde(skip)]
     divider: Option<(PaneId, Axis, (Node, Node))>,
@@ -8793,6 +8850,10 @@ pub struct Model {
     /// The repository whose city the Curtain shows, by its folder (`curtain_pick`). Not in the state: a path.
     #[serde(skip)]
     pub(crate) curtain_city: Option<String>,
+    /// What this Mac's worker runs for other Macs (`SetHosted`): the Curtain alone counts it. Not in the
+    /// state: paths.
+    #[serde(skip)]
+    pub(crate) hosted: Vec<crate::curtain::Hosted>,
     /// The Factories section's list. Not in the state: names and paths are the user's (`factories_bar`).
     #[serde(skip)]
     pub factories: crate::factories::Factories,
@@ -9061,6 +9122,8 @@ impl Default for Model {
             own: Default::default(),
             own_statuses: Default::default(),
             own_tags: Default::default(),
+            config_ts_ends: Default::default(),
+            tag_contexts: Default::default(),
             own_layers: Default::default(),
             ask_bar: None,
             ask_away: false,
@@ -9277,6 +9340,7 @@ impl Default for Model {
             models_told: None,
             saved_agents: Vec::new(),
             agent_memories: Vec::new(),
+            machine_memories: Vec::new(),
             agents_dir: None,
             agent_commands: Default::default(),
             account_switch: Default::default(),
@@ -9302,6 +9366,7 @@ impl Default for Model {
             ending: Vec::new(),
             by_user: false,
             start_past_limit: false,
+            queued_told: None,
             divider: None,
             reorder: None,
             next_id: 0,
@@ -9336,6 +9401,7 @@ impl Default for Model {
             curtain: None,
             curtain_noted: false,
             curtain_city: None,
+            hosted: Vec::new(),
             factories: Default::default(),
             applets: Default::default(),
             history: crate::history::History::default(),
@@ -9928,6 +9994,7 @@ impl Model {
             }
             Action::CurtainAnswer { .. } if origin != Origin::System => Some(crate::curtain::SYSTEMS_ALONE),
             Action::CurtainFrontLost if origin != Origin::System => Some(crate::curtain::FRONT_SHELLS),
+            Action::SetHosted { .. } if origin != Origin::System => Some(crate::curtain::HOSTED_SHELLS),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
@@ -10624,6 +10691,7 @@ impl Model {
             | Action::PaletteGoTo
             | Action::PaletteFeatures
             | Action::PaletteThemes
+            | Action::PaletteRuns { .. }
             | Action::PaletteMove { .. }
             | Action::GoToDrill
             | Action::GoToSplit
@@ -10763,6 +10831,7 @@ impl Model {
                 | Action::PaletteGoTo
                 | Action::PaletteFeatures
                 | Action::PaletteThemes
+                | Action::PaletteRuns { .. }
                 | Action::InspectorFilter { on: true }
                 | Action::InspectorOpen { .. }
         );
@@ -10773,18 +10842,18 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.inline_input.is_some();
-        // The open box takes the machine itself.
-        let held = held && !(matches!(action, Action::MachineNewTask { .. }) && self.composing());
-        if matches!(
+        // The open box takes the machine, or a repository's +, itself.
+        let picks = matches!(action, Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. });
+        let held = held && !(picks && self.composing());
+        let opens = matches!(
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
                 | Action::HostUnclone { .. }
-                | Action::MachineNewTask { .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
-        ) && held
-        {
+        );
+        if (picks || opens) && held {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
@@ -11017,6 +11086,7 @@ impl Model {
         self.tasks.finished(&states, self.now);
         self.settle_finish();
         self.settle_replies();
+        self.untell_queued(&mut effects);
         self.repo_unhold();
         // Only the user's own undo links a dismissed task's tabs again.
         let was_done = |id: &TaskId| states.iter().any(|(task, state)| task == id && *state == State::Done);
@@ -11388,6 +11458,7 @@ impl Model {
                     | Action::PaletteGoTo
                     | Action::PaletteFeatures
                     | Action::PaletteThemes
+                    | Action::PaletteRuns { .. }
                     | Action::OpenCompose { .. }
                     | Action::RoutineNew
                     | Action::AppletNew
@@ -12055,7 +12126,7 @@ impl Model {
                 }
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
-            Action::AgentMemory { id, text } => self.agent_memory(id, text),
+            Action::AgentMemory { id, text, machine } => self.agent_memory(id, text, machine),
             Action::TaskPrs { id, links, read } => self.link_prs(id, links, read),
             Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
@@ -13331,7 +13402,11 @@ impl Model {
                 }
             }
             Action::ClosePicker => self.picker = None,
-            Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures | Action::PaletteThemes => {
+            Action::PaletteOpen
+            | Action::PaletteTasks
+            | Action::PaletteFeatures
+            | Action::PaletteThemes
+            | Action::PaletteRuns { .. } => {
                 self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
                 self.over_card = self.city_card_keys();
                 self.leave(effects);
@@ -13351,6 +13426,10 @@ impl Model {
                 });
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
+                let runs = match action {
+                    Action::PaletteRuns { folder } => Some((folder, self.what_runs())),
+                    _ => None,
+                };
                 let own = self.config_ts_commands().iter().map(|own| own.title.clone()).collect();
                 let built_in = self.config_ts_built_in().map(|own| own.title.clone()).collect();
                 // The theme in use: opening the list changes nothing.
@@ -13361,6 +13440,7 @@ impl Model {
                     tasks,
                     features,
                     themes,
+                    runs,
                     goto: None,
                     references: None,
                     own,
@@ -13439,6 +13519,17 @@ impl Model {
                             self.theme_choose(choice, effects);
                         }
                         _ => self.palette = Some(palette),
+                    }
+                    return;
+                }
+                // Listing what runs: the chosen one's source opens.
+                if let Some((folder, _)) = &palette.runs {
+                    match palette.run_matches().get(at) {
+                        Some(row) => {
+                            self.palette_closed(effects);
+                            self.what_open(row, folder, effects);
+                        }
+                        None => self.palette = Some(palette),
                     }
                     return;
                 }
@@ -14261,9 +14352,17 @@ impl Model {
                         let cwd = cwd.or_else(|| self.tasks.get(task).and_then(|task| task.works_in().cloned()));
                         self.seeking.push(agents::Seek { task, runner, cwd, since: at });
                     }
-                    // Its session gone on with: the task runs, as for a new one, and follows it.
+                    // Its session gone on with: followed. Nothing sent, it waits for the user (`chat_state`): idle, it
+                    // holds no place of `max_running_tasks`. In a terminal, what it does is not seen yet: it runs.
+                    // One hidden (snoozed from its row, dismissed) stays so: a state set brings it back.
                     if runner.is_none() && self.tasks.get(task).is_some_and(|task| task.session.is_some()) {
-                        self.tasks.set_state(task, State::Running);
+                        if self.talk_view(&subject) == crate::transcript::View::Native {
+                            if self.tasks.get(task).is_some_and(|task| task.group().is_some()) {
+                                self.chat_state(&subject);
+                            }
+                        } else {
+                            self.tasks.set_state(task, State::Running);
+                        }
                         self.tasks.followed(task, State::Running);
                     }
                     // A new session: the task runs, and follows the session if its id is known.
@@ -14613,7 +14712,9 @@ impl Model {
                 }
             }
             Action::SetSavedAgents { saved, dir } => (self.saved_agents, self.agents_dir) = (saved, dir),
-            Action::SetAgentMemories { memories } => self.agent_memories = memories,
+            Action::SetAgentMemories { memories, machines } => {
+                (self.agent_memories, self.machine_memories) = (memories, machines)
+            }
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::IdeasSave => self.ideas_now(),
@@ -14683,6 +14784,8 @@ impl Model {
             Action::CurtainAnswer { .. } => {}
             Action::CurtainFrontLost if !self.by_user => self.curtain_front_lost(effects),
             Action::CurtainFrontLost => {}
+            Action::SetHosted { jobs } if !self.by_user => self.hosted = jobs,
+            Action::SetHosted { .. } => {}
             Action::SetPower { power, battery } if !self.by_user => {
                 self.awake.power = power;
                 self.awake.battery = battery;
@@ -14921,9 +15024,13 @@ impl Model {
         self.features = features;
         if !self.features.on(Feature::ConfigTs) {
             self.config_ts = Default::default();
+            if self.palette.take_if(|palette| palette.runs.is_some()).is_some() {
+                self.palette_closed(effects);
+            }
         }
         self.own_settle();
         self.items_settle();
+        self.what_settle();
         self.own_layers_settle(effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
@@ -15212,6 +15319,12 @@ impl Model {
         start.or_else(|| self.session_unread(subject).then_some(true))
     }
 
+    /// `talk_note` says what its agent's start waits for, not what is wrong.
+    pub fn talk_comes(&self) -> bool {
+        let Some(subject) = self.talk.as_ref().map(|talk| self.lane(&talk.task)) else { return false };
+        self.contexts_awaited(&subject).is_some() || subject.task().is_some_and(|id| self.worktree_making(id))
+    }
+
     /// Why the drawer has no agent for the conversation it is on, if that is so: for the shell to say.
     pub fn talk_note(&self) -> Option<String> {
         let subject = &self.lane(&self.talk.as_ref()?.task);
@@ -15219,6 +15332,9 @@ impl Model {
         let over = |id| self.tasks.host(id) != id && self.member_settled(self.tasks.host(id), id);
         if subject.task().is_some_and(|id| self.call_waits(id) || over(id)) {
             return None;
+        }
+        if let Some(names) = self.contexts_awaited(subject) {
+            return Some(format!("reading {names} for its agent…"));
         }
         if self.agent_runs(subject) || self.agent_would(subject).is_some() || self.session_unread(subject) {
             return None;
@@ -15707,7 +15823,12 @@ impl Model {
         if let Some(task) = id.task() {
             self.move_drop(task);
             self.back_drop(task, effects);
+            // A round's Stop stops its members: the task's own agent, asked nothing by it, stays.
+            let stays = self.call_waits(task) && self.round_holds(task);
             self.call_stop(task, effects);
+            if stays {
+                return;
+            }
         }
         // A resume waiting on its read is asked for no more, nor a switch of view.
         self.awaiting.retain(|subject| *subject != id);
@@ -15763,7 +15884,13 @@ impl Model {
                 let authoring =
                     task.and_then(|task| self.routine_authoring(task).or_else(|| self.agent_authoring(task))).is_some();
                 let dev_repo = self.bug_repo.as_deref();
-                Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone(), dev_repo) })
+                let reads = subject.task().is_some_and(|id| self.task_reads(id));
+                let mut added =
+                    agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone(), dev_repo) };
+                if reads {
+                    added.tools = &agents::READER_OWN;
+                }
+                Some(added)
             }
             _ => None,
         };
@@ -15774,7 +15901,7 @@ impl Model {
         self.adding.retain(|(of, _)| *of != subject);
         self.adding.extend(added.map(|added| (subject.clone(), added)));
         self.starting.push((subject.clone(), runner));
-        effects.push(self.start_effect(subject, start, cwd, brief));
+        self.start_told(subject, start, cwd, brief, effects);
     }
 
     /// `StartAgent`, with what the user's shell runs for its runner: `account_switch` before its
@@ -16017,6 +16144,7 @@ impl Model {
         if let Some(talk) = &mut self.talk {
             talk.keys = talk.keys && talk.open && runs && !elsewhere;
         }
+        self.contexts_settle();
     }
 
     /// What `line` would file. A tag counts only if its name is known: `>name` a listed
@@ -16228,7 +16356,19 @@ impl Model {
     /// every pane that shows something, and the installed apps that are not
     /// running. What the line already points at keeps the name it has there.
     pub fn ref_candidates(&self) -> Vec<(Ref, String)> {
-        self.named_refs(&self.compose_refs)
+        let mut all = self.named_refs(&self.compose_refs);
+        // Then the names `config.ts` gives: none that is taken, and none for a line a client wrote.
+        let taken = all.iter().map(|(r, _)| r).chain(self.compose_refs.iter().filter(|r| r.kind != RefKind::Tag));
+        let mut taken: std::collections::HashSet<String> = taken.map(|r| r.name.clone()).collect();
+        for (of, tag) in self.tags_of(own_tags::Mark::PointsAt).filter(|_| self.names_notes()) {
+            // The one the line points at is the one offered, where two lists have the name.
+            let reference = given_ref(of, tag);
+            let other = self.compose_refs.iter().any(|kept| kept.name == tag.name && !same_target(kept, &reference));
+            if !other && compose::writable(&tag.name) && taken.insert(tag.name.clone()) {
+                all.push((reference, tag.title.as_deref().or(tag.kind.as_deref()).unwrap_or(of).to_string()));
+            }
+        }
+        all
     }
 
     /// As `ref_candidates`, with `kept` the references whose names are taken. Two things of one
@@ -16244,6 +16384,7 @@ impl Model {
             cwd: None,
             program: None,
             bundle: None,
+            of: None,
         };
         let mut found: Vec<(Ref, String)> = Vec::new();
         let panes = self.tab_panes();
@@ -16658,6 +16799,7 @@ impl Model {
                     RefKind::Pane => "pane",
                     RefKind::Mark => "mark",
                     RefKind::App => "app",
+                    RefKind::Tag => crate::projects::TAG,
                 };
                 let refs = self.ref_candidates();
                 return refs.into_iter().map(|(r, detail)| of(kind(r.kind), &r.name, detail)).collect();
@@ -18314,8 +18456,15 @@ impl Model {
             // Captured and on hold keep their age: the heading says they wait.
             row.fact = Some(tasks::when(self.back_at(task), now));
         }
-        row.fact = Self::line_fact(lines, task.id).or(row.fact);
+        self.say_queued(&mut row, lines);
         row
+    }
+
+    /// In line: why it waits, on a line of its own, in place of an age. In every view.
+    fn say_queued(&self, row: &mut TaskRow, lines: &[room::Line]) {
+        if let Some(queued) = self.queued_said(lines, row.id) {
+            (row.live, row.fact) = (Some(queued), None);
+        }
     }
 
     /// The Tasks section's State view as drawn: Needs you, Running, Sleeping, Later (captured and
@@ -18409,9 +18558,10 @@ impl Model {
     fn drawn_groups(&self, view: TasksView, now: u64) -> Vec<ProjectGroup> {
         let groups = self.named_groups(view);
         let (folded_groups, open_done) = self.named_folds(view);
-        let folds = self.project_folds(&groups);
+        let (folds, lines) = (self.project_folds(&groups), self.room_lines());
         let row = |(group, task): &(tasks::Group, &Task)| {
             let mut row = self.task_row(task, *group, now);
+            self.say_queued(&mut row, &lines);
             row.fold = folds.fold(task.id);
             // Its heading names the machine: its rows need not.
             row.machine = row.machine.filter(|_| view != TasksView::Machine);
@@ -18507,6 +18657,7 @@ impl Model {
             tokens: progress::merged(task.work.iter().flat_map(|w| &w.tokens)),
             context: last.and_then(|w| w.context),
             window: last.and_then(|w| w.window),
+            line: self.in_line_with(id),
         })
     }
 
@@ -20042,9 +20193,9 @@ impl Model {
         self.repos.iter().find(of).map(|repo| repo.path.clone())
     }
 
-    /// The user's +: a field in the repository's rows for the branch of a new worktree. None
+    /// New worktree…: a field in the repository's rows for the branch of a new worktree. None
     /// while no folder is set for worktrees (a test run with no folder of its own).
-    fn worktree_edit(&mut self, repo: String, effects: &mut Vec<Effect>) {
+    pub(crate) fn worktree_edit(&mut self, repo: String, effects: &mut Vec<Effect>) {
         if !self.repos.iter().any(|r| r.path == repo) || !self.inline_may_start() {
             return;
         }
@@ -20778,6 +20929,7 @@ mod tests {
         Action::PaletteGoTo,
         Action::PaletteFeatures,
         Action::PaletteThemes,
+        Action::PaletteRuns { .. },
         Action::PaletteMove { .. },
         Action::GoToDrill,
         Action::GoToSplit,
@@ -21258,6 +21410,7 @@ mod tests {
         Action::CurtainPoint { .. },
         Action::CurtainAnswer { .. },
         Action::CurtainFrontLost,
+        Action::SetHosted { .. },
         Action::SetPower { .. },
         Action::LimitsAsk { .. },
         Action::WorkerPaired { .. },
@@ -21556,6 +21709,7 @@ mod tests {
             Action::PaletteGoTo,
             Action::PaletteFeatures,
             Action::PaletteThemes,
+            Action::PaletteRuns { folder: "/h".into() },
             Action::GoToDrill,
             Action::GoToSplit,
             Action::GoToBack,
@@ -21603,7 +21757,7 @@ mod tests {
             Action::RepoRemove { path: text() },
             Action::OpenRepo { path: text(), axis: Right },
             Action::RepoClick { path: text(), axis: Right },
-            Action::RepoNewTask { path: text(), axis: Right },
+            Action::RepoNewTask { path: text(), axis: Some(Right) },
             Action::ProjectNewTask { path: text() },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
@@ -21720,7 +21874,7 @@ mod tests {
                 at: 1,
             },
             Action::TaskPrs { id: 1, links: Vec::new(), read: false },
-            Action::AgentMemory { id: 1, text: String::new() },
+            Action::AgentMemory { id: 1, text: String::new(), machine: false },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
             Action::TourOffered { task: 1, checkout: String::new(), stops: Vec::new() },
             Action::LayoutSaved { on: true },
@@ -22090,7 +22244,7 @@ mod tests {
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
             Action::HistoryUsage { runner: "claude".into(), id: "h".into(), usage: Default::default() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
-            Action::SetAgentMemories { memories: Vec::new() },
+            Action::SetAgentMemories { memories: Vec::new(), machines: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
             Action::RoutineDiscuss { task: 1, notes: None, reports: Vec::new() },
@@ -22134,6 +22288,7 @@ mod tests {
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
+            Action::SetHosted { jobs: Vec::new() },
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
             Action::NoticeSaid {
                 notice: crate::notice::Notice { kind: crate::notice::Kind::Told, text: text() },
@@ -23610,6 +23765,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
+                    Action::SetHosted { .. } if origin == Origin::Socket => Some(crate::curtain::HOSTED_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
@@ -26824,7 +26980,7 @@ mod tests {
     fn a_repos_arrow_opens_the_new_task_box_in_its_workspace_for_that_repository() {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
-        let arrow = |path: &str| Action::RepoNewTask { path: path.into(), axis: Right };
+        let arrow = |path: &str| Action::RepoNewTask { path: path.into(), axis: Some(Right) };
         // No workspace yet: one of its own, its terminal, the box over it.
         m.update(arrow("/code/app-2"));
         assert_eq!(
@@ -26854,6 +27010,33 @@ mod tests {
         assert_eq!(m.refusal(&arrow("/code/app"), Origin::Socket), Some(worktrees::NEW_TASK_USERS));
         m.update(arrow("/code/app").sent_by(Origin::Socket));
         assert_eq!((m.space(), m.compose.is_none()), (&Owner::Home, true));
+    }
+
+    /// The user's + on a repository: the new-task box for it over what is on show, its choice over
+    /// the draft's; its menu makes the worktree.
+    #[test]
+    fn a_repos_plus_opens_the_new_task_box_for_it_where_the_user_is() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
+        let plus = |path: &str| Action::RepoNewTask { path: path.into(), axis: None };
+        let shown =
+            |m: &Model| (m.space().clone(), m.workbooks.list.len(), m.mode(), m.compose_picked.repo.clone().unwrap());
+        m.update(plus("/code/zed"));
+        assert_eq!(shown(&m), (WORKSPACE, 1, Mode::Compose, "zed".into()));
+        // The box open with words in it: they stay, for the repository pressed last.
+        keys(&mut m, "mine");
+        m.update(plus("/code/app"));
+        assert_eq!((shown(&m), line(&m)), ((WORKSPACE, 1, Mode::Compose, "app".into()), "mine"));
+        m.update(Action::ComposeEscape);
+        assert_eq!(m.refusal(&plus("/code/app"), Origin::Socket), Some(worktrees::NEW_TASK_USERS));
+        // New worktree… is its menu's first, though the list is fixed: the field opens.
+        let dirs = repos::RepoDirs { worktrees: Some("/wt".into()), fixed: true, ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::ToggleSection { section: Section::Repos });
+        m.update(Action::RowMenu { row: ListRow::RepoHead("/code/zed".into()).into(), dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert!(matches!(&m.inline_input, Some(InlineInput::Worktree { repo, .. }) if repo == "/code/zed"));
     }
 
     /// The Repos list of `listed`, its worktree on branch `fix/login`, and a second repository.
@@ -31133,10 +31316,19 @@ mod tests {
         }
     }
 
-    /// An adopted session gone on with in the drawer: its task runs at once, as on a new start.
+    /// An adopted session gone on with in the drawer: in a terminal its task runs at once, as on a new start;
+    /// drawn here, it waits for the user's words and runs with them.
     #[test]
-    fn a_task_gone_on_with_runs_at_once() {
+    fn a_task_gone_on_with_runs_at_once_in_a_terminal_and_with_its_first_words_here() {
+        for shows in [crate::transcript::View::Terminal, crate::transcript::View::Native] {
+            gone_on_with(shows);
+        }
+    }
+
+    fn gone_on_with(shows: crate::transcript::View) {
+        let native = shows == crate::transcript::View::Native;
         let mut m = conversations();
+        m.conversation_view = shows;
         m.update(Action::SessionAdopt { runner: "claude".into(), id: IDLE.into() }.sent_by(Origin::Socket));
         assert_eq!(m.tasks.get(1).map(|task| task.state), Some(State::Captured));
         assert_eq!(started(&mut m, Action::TaskTalk { id: 1 }).len(), 1);
@@ -31144,8 +31336,14 @@ mod tests {
         let task = m.tasks.get(1).expect("the task");
         assert_eq!(
             (task.state, task.session.as_ref().and_then(|link| link.state)),
-            (State::Running, Some(State::Running))
+            (if native { State::NeedsYou } else { State::Running }, Some(State::Running))
         );
+        if native {
+            m.update(Action::TalkKeys { on: true }.sent_by(Origin::User));
+            crate::model::chat::tests::typed(&mut m, "go on");
+            m.update(Action::TalkSend.sent_by(Origin::User));
+            assert_eq!(m.tasks.get(1).map(|task| task.state), Some(State::Running));
+        }
         // Its agent gone: the user's to look at.
         m.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
         assert_eq!(m.tasks.get(1).map(|task| task.state), Some(State::NeedsYou));
@@ -31821,12 +32019,13 @@ mod tests {
     }
 
     /// Resumed by us, its session's file not yet written (a touch is no write): a listing read
-    /// meanwhile, quiet since long before, does not take the running task for one that needs you.
+    /// meanwhile, quiet since long before, does not take the task running in a terminal for one that needs you.
     #[test]
     fn a_resumed_task_runs_until_its_file_says_otherwise() {
         const MINUTE: u64 = 60_000;
         const ID: &str = "11111111-1111-4111-8111-111111111111";
         let mut m = Model::default();
+        m.conversation_view = crate::transcript::View::Terminal;
         m.update(Action::SetRepos { repos: listed() });
         let now = 300 * MINUTE;
         // Listed at `at`, its file last written two hours before.
@@ -33631,7 +33830,7 @@ mod tests {
     }
 
     #[test]
-    fn the_users_plus_takes_a_branch_and_asks_for_a_worktree_in_the_repositorys_folder() {
+    fn new_worktree_takes_a_branch_and_asks_for_a_worktree_in_the_repositorys_folder() {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
         let edit = Action::WorktreeEdit { repo: "/code/app".into() };
@@ -35391,6 +35590,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
+                    Action::SetHosted { .. } if origin == Origin::Socket => Some(crate::curtain::HOSTED_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }

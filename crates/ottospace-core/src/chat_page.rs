@@ -690,7 +690,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         Entry::User { text, images } => {
             Row::You { id, born: item.born, text: clean(text.text()), images: pasted(images) }
         }
-        Entry::Peer { name, text, msg } => Row::Message(peer_row(item, name, text, msg.is_some())),
+        Entry::Peer { name, text, msg, ours } => Row::Message(peer_row(item, name, text, msg.is_some(), *ours)),
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: settled(text.text(), *streaming).to_string(), streaming: *streaming }
         }
@@ -1608,11 +1608,13 @@ pub fn from_session(name: &str) -> String {
 }
 
 /// A message another session sent by the runner's own tool: no task's colour, no status here.
-fn peer_row(item: &Item, name: &transcript::Text, text: &transcript::Text, goes: bool) -> MessageRow {
-    let who = from_session(name.text());
+fn peer_row(item: &Item, name: &transcript::Text, text: &transcript::Text, goes: bool, ours: bool) -> MessageRow {
+    let who = if ours { "From Taloplex: the answers, to sum up".into() } else { from_session(name.text()) };
     let colour = crate::theme::identity(None);
     let (id, born) = (item.id, item.born);
-    MessageRow { id, born, goes, who, colour, reply: None, text: clean(text.text()), status: None }
+    // Its words are the answers again, drawn on the board over it.
+    let text = if ours { String::new() } else { clean(text.text()) };
+    MessageRow { id, born, goes, who, colour, reply: None, text, status: None }
 }
 
 /// A picture under a message's words: one it carried, or a capture its task was filed with (💬, ✎,
@@ -1665,7 +1667,7 @@ pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item
             let (colour, reply) = (task_colour(m, Some(read.from)), read.answers.map(drafts::in_reply_to));
             Some(MessageRow { id, born, goes, who, colour, reply, text: clean(&read.text), status: None })
         }
-        Entry::Peer { name, text, .. } => Some(peer_row(item, name, text, goes)),
+        Entry::Peer { name, text, ours, .. } => Some(peer_row(item, name, text, goes, *ours)),
         Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
             let draft = drafted(m, subject, output)?;
             let (who, colour, reply, text) = draft_words(m, draft);
@@ -1969,7 +1971,9 @@ pub struct Chip {
 /// The queue docked in the composer: "Send now" (`now`, its tooltip) only while it sends.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Queue {
-    pub when: Option<&'static str>,
+    pub when: Option<String>,
+    /// Who runs and who waits with it, in line (`InLine::text`).
+    pub tip: Option<String>,
     pub now: Option<&'static str>,
     pub rows: Vec<Queued>,
 }
@@ -2229,17 +2233,27 @@ pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Hand
 }
 
 /// When the queue goes, said only when not simply once the agent is done.
-fn queue_when(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option<&'static str> {
-    match () {
+fn queue_when(
+    m: &crate::model::Model,
+    chat: &crate::model::chat::Chat,
+    line: Option<&crate::model::room::InLine>,
+    sends: bool,
+) -> Option<String> {
+    let said = match () {
         _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
         // Another program's session: ↵ cannot send here until Take over.
         _ if m.held_away(chat) => Some("waiting for you: take over here first"),
-        _ if chat.lined => Some("once there's room, by priority: ⌘↵ sends now"),
+        _ if let Some(line) = line => {
+            // Its Send now says the key.
+            let now = if sends { "" } else { ": ⌘↵ sends now" };
+            return Some(format!("{} · {}{now}", line.place, line.full));
+        }
         _ if chat.held && m.reply_waits(&chat.subject) => Some("waiting for you: ↵ waits for room"),
         _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
         _ if !chat.transcript.live => Some("once the agent runs again"),
         _ => None,
-    }
+    };
+    said.map(String::from)
 }
 
 /// What the queue's Send now does: stop the turn first (`stops`), or go into it.
@@ -2258,7 +2272,10 @@ pub fn queue(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option
     }
     let now = send_now_tip(m.send_now_stops(&chat.subject));
     let rows = queue.iter().map(|q| Queued { id: q.id, text: m.queued_line(q), edit: q.draft.is_none() });
-    Some(Queue { when: queue_when(m, chat), now: m.queue_sends(&chat.subject).then_some(now), rows: rows.collect() })
+    let line = chat.lined.then(|| chat.subject.task().and_then(|id| m.in_line_with(id))).flatten();
+    let sends = m.queue_sends(&chat.subject);
+    let (when, tip) = (queue_when(m, chat, line.as_ref(), sends), line.map(|line| line.text()));
+    Some(Queue { when, tip, now: sends.then_some(now), rows: rows.collect() })
 }
 
 /// Task `id`'s brief readout, while it has a row (`Model::brief_row`); `open` only by the user's click.
@@ -4363,6 +4380,7 @@ mod tests {
             chips: vec![Chip { text: "Yes".into(), lit: true }],
             queue: Some(Queue {
                 when: None,
+                tip: None,
                 now: Some("tip"),
                 rows: vec![Queued { id: 7, text: "q".into(), edit: true }],
             }),

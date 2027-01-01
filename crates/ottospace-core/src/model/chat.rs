@@ -150,7 +150,7 @@ impl Chat {
             self.device = Some(text.into());
         }
         if let Some(sent) = &mut self.unheard {
-            sent.push(Queued { id: 0, text: text.into(), images: images.to_vec(), device, draft });
+            sent.push(Queued { id: 0, text: text.into(), images: images.to_vec(), device, draft, calls: Vec::new() });
         }
     }
 
@@ -573,7 +573,14 @@ impl Model {
     /// ottospace's jobs. Its own runner's models are `talk_models`: those switch in place.
     pub fn talk_agents(&self, subject: &Subject) -> Vec<Handover> {
         // A call's agents are its own: none is handed to another while it goes on.
-        let Some(_) = subject.task().filter(|id| !self.call_draws(*id)) else { return Vec::new() };
+        match subject.task().filter(|id| !self.call_draws(*id)) {
+            Some(_) => self.every_agent(subject),
+            None => Vec::new(),
+        }
+    }
+
+    /// `talk_agents`, in a call too.
+    pub(super) fn every_agent(&self, subject: &Subject) -> Vec<Handover> {
         // Its own runner's never: those switch in place, or not at all (Codex).
         let here = self.runner_of(subject);
         let models = RunnerId::ALL.into_iter().filter(|runner| Some(*runner) != here).flat_map(|runner| {
@@ -880,12 +887,14 @@ impl Model {
     }
 
     /// True if `subject`'s agent can go on in another permission mode now (`structured.set_mode`): it
-    /// runs in a native view here and is not on its way out. Never a worker's: its policy says what it may do.
+    /// runs in a native view here and is not on its way out. Never a worker's: its policy says what it may do; nor one
+    /// that only reads (`agents::reader_args`).
     pub fn talk_modes(&self, subject: &Subject) -> bool {
         let live = self.chat(subject).is_some_and(|chat| chat.transcript.live) && self.agent_runs(subject);
         let live = live && !self.is_ending(subject) && !self.is_switching(subject);
         let runner = self.runner_of(subject).filter(|_| live && !self.on_worker(subject));
-        runner.is_some_and(|runner| runner.spec().structured.set_mode)
+        let reads = subject.task().is_some_and(|id| self.task_reads(id));
+        !reads && runner.is_some_and(|runner| runner.spec().structured.set_mode)
     }
 
     /// The permission mode `subject`'s agent is in, as its CLI names it; not said yet, the one picked.
@@ -1026,7 +1035,8 @@ impl Model {
         let picked = self.views.iter().find(|(of, _)| of == subject).map(|(_, view)| *view);
         let native = self.drawable(subject);
         // A worker's task is drawn from its events: it has no terminal here.
-        if self.on_worker(subject) {
+        // Nor does one that only reads: its flags are the structured run's.
+        if self.on_worker(subject) || subject.task().is_some_and(|id| self.task_reads(id)) {
             return View::Native;
         }
         picked.filter(|_| native).unwrap_or(if native { self.conversation_view } else { View::Terminal })
@@ -1322,6 +1332,10 @@ impl Model {
         let (now, ending, waiting) = (self.now, self.is_ending(subject), !self.queue_of(subject).is_empty());
         // A move needs no message to go on.
         let moving = subject.task().and_then(|id| self.handing(id)).is_some_and(|h| h.armed && h.moves());
+        // Agents it called have the task: the next goes once their answers are in and summed up.
+        if subject.task().is_some_and(|id| self.round_holds(id)) {
+            return;
+        }
         let Some(chat) = self.chat_mut(subject) else { return };
         if ending || chat.held || chat.lined || !chat.transcript.live || chat.transcript.busy() || !(waiting || moving)
         {
@@ -1345,6 +1359,9 @@ impl Model {
             return;
         }
         let Some(next) = self.queue_mut(subject).map(|queue| queue.remove(0)) else { return };
+        if !next.calls.is_empty() {
+            return self.round_start(subject, next, effects);
+        }
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.send_with(&next.text, next.images.clone(), now);
             chat.sending(&next.text, &next.images, next.device, next.draft);
@@ -1433,14 +1450,14 @@ impl Model {
     }
 
     /// The composer emptied: what it held, its images too, was queued.
-    fn clear_draft(&mut self, subject: &Subject) {
+    pub(super) fn clear_draft(&mut self, subject: &Subject) {
         if let Some(chat) = self.chat_mut(subject) {
             (chat.draft, chat.images) = (Field::lines(MAX_DRAFT), Vec::new());
         }
     }
 
     /// The images pasted in `subject`'s composer, for the message it sends.
-    fn draft_images(&self, subject: &Subject) -> Vec<Pasted> {
+    pub(super) fn draft_images(&self, subject: &Subject) -> Vec<Pasted> {
         self.chat(subject).map(|chat| chat.images.clone()).unwrap_or_default()
     }
 
@@ -1500,7 +1517,7 @@ impl Model {
     }
 
     /// Messages wait that the user's stop held: only their empty ↵ lets them go.
-    fn stopped(&self, subject: &Subject) -> bool {
+    pub(super) fn stopped(&self, subject: &Subject) -> bool {
         self.chat(subject).is_some_and(|chat| chat.held) && !self.queue_of(subject).is_empty()
     }
 
@@ -1524,7 +1541,13 @@ impl Model {
 
     /// Queues `text` in `subject`'s conversation, last. False: no task to keep it, or no room
     /// (the box says so); the words stay where they are.
-    fn enqueue(&mut self, subject: &Subject, text: String, images: Vec<Pasted>, effects: &mut Vec<Effect>) -> bool {
+    pub(super) fn enqueue(
+        &mut self,
+        subject: &Subject,
+        text: String,
+        images: Vec<Pasted>,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
         if !self.queue_room(subject, &text) {
             effects.push(Effect::Notice { text: QUEUE_FULL.into() });
             return false;
@@ -1546,14 +1569,16 @@ impl Model {
         let kept = self.tasks.all().flat_map(|task| task.queued.iter().map(|queued| queued.id)).max();
         let id = self.queue_next.max(kept.map_or(1, |id| id + 1));
         self.queue_next = id + 1;
-        Queued { id, text, images, device: false, draft: None }
+        Queued { id, text, images, device: false, draft: None, calls: Vec::new() }
     }
 
     /// The queue's Send now sends now: its agent runs, no card waits and it does not end. Else
     /// the rows would only merge, queued again unsent.
     pub(crate) fn queue_sends(&self, subject: &Subject) -> bool {
         let ready = self.chat(subject).is_some_and(|chat| chat.transcript.live && chat.transcript.cards.is_empty());
-        ready && !self.is_ending(subject) && !self.queue_of(subject).is_empty() && !self.handover_holds(subject)
+        // One that calls agents goes alone, at the turn's end.
+        let first = self.queue_of(subject).first().is_some_and(|queued| queued.calls.is_empty());
+        ready && first && !self.is_ending(subject) && !self.handover_holds(subject)
     }
 
     /// ↑ in the shown composer while it is empty: the last queued message of the user's back
@@ -1612,7 +1637,7 @@ impl Model {
         }
         let (mut taken, mut pictures) = (0, 0);
         for queued in self.queue_of(subject) {
-            let agents = queued.draft.is_some();
+            let agents = queued.draft.is_some() || !queued.calls.is_empty();
             if taken > 0 && (agents || pictures + queued.images.len() > MAX_IMAGES) {
                 break;
             }
@@ -1682,7 +1707,7 @@ impl Model {
         // Written as it stopped: after those.
         if let Some(text) = chat.queued.take() {
             let images = std::mem::take(&mut chat.images);
-            lost.push(Queued { id: 0, text, images, device: false, draft: None });
+            lost.push(Queued { id: 0, text, images, device: false, draft: None, calls: Vec::new() });
         }
         for (at, Queued { text, images, device, draft, .. }) in lost.into_iter().enumerate() {
             self.draft_set(draft, DraftStatus::Failed, effects);
@@ -2236,6 +2261,9 @@ impl Model {
                 if answered && let Some(id) = subject.task() {
                     self.call_answered(id);
                 }
+                if ended && let Some(id) = subject.task() {
+                    self.round_ends(id);
+                }
                 if well && let Some(id) = subject.task() {
                     self.acts_cheer(id, at);
                 }
@@ -2430,7 +2458,7 @@ impl Model {
                 let pictures = images.len() + queue.iter().map(|queued| queued.images.len()).sum::<usize>();
                 let chars =
                     text.chars().count() + queue.iter().map(|queued| queued.text.chars().count() + 2).sum::<usize>();
-                let own = queue.iter().all(|queued| queued.draft.is_none());
+                let own = queue.iter().all(|queued| queued.draft.is_none() && queued.calls.is_empty());
                 if own && self.queue_sends(&subject) && pictures <= MAX_IMAGES && chars <= MAX_QUEUE {
                     let queued = self.queued(text, images);
                     if let Some(queue) = self.queue_mut(&subject) {
@@ -2490,6 +2518,11 @@ impl Model {
             // (its row says so; no notice: the shell's news interrupts nobody).
             Action::AgentSendFailed { .. } if self.by_user => {}
             Action::AgentSendFailed { task: subject, text, images } => {
+                let (text, calls) = match subject.task().map_or(Ok(false), |id| self.round_unsent(id, &text)) {
+                    Ok(true) => return,
+                    Ok(false) => (text, Vec::new()),
+                    Err((message, calls)) => (message, calls),
+                };
                 let draft = self.draft_failed(&subject, &text, effects);
                 // Back in the queue here, so not again as its agent ends (`requeue_unheard`).
                 if let Some(sent) = self.chat_mut(&subject).and_then(|chat| chat.unheard.as_mut())
@@ -2499,7 +2532,7 @@ impl Model {
                 }
                 if subject.task().is_some() {
                     let device = self.chat(&subject).is_some_and(|chat| chat.device.as_ref() == Some(&text));
-                    let queued = Queued { draft, device, ..self.queued(text, images) };
+                    let queued = Queued { draft, device, calls, ..self.queued(text, images) };
                     if let Some(queue) = self.queue_mut(&subject) {
                         queue.insert(0, queued);
                     }
@@ -2704,8 +2737,10 @@ impl Model {
                 }
                 self.views.retain(|(of, _)| *of != subject);
                 self.views.push((subject.clone(), shows));
-                // The process in the other view ends first; the session goes on in this one after.
-                if self.agent_runs(&subject) && !self.switching.contains(&subject) {
+                // The process in the other view ends first; the session goes on in this one after. A start that still waits
+                // for its tags has none: it starts in this view.
+                let waits = self.contexts_awaited(&subject).is_some();
+                if self.agent_runs(&subject) && !waits && !self.switching.contains(&subject) {
                     self.switching.push(subject.clone());
                     effects.push(Effect::StopAgent { task: subject });
                 }
@@ -3713,13 +3748,13 @@ pub(in crate::model) mod tests {
         if let Some(chat) = m.chat_mut(&one) {
             (chat.held, chat.transcript.watched) = (true, true);
         }
-        assert_eq!(when(&m), Some("waiting for you: take over here first"));
+        assert_eq!(when(&m), Some("waiting for you: take over here first".into()));
         assert_eq!(m.update(Action::TalkSend), []);
         assert_eq!(texts(&m, &one), ["yes"]);
         if let Some(chat) = m.chat_mut(&one) {
             chat.transcript.watched = false;
         }
-        assert_eq!(when(&m), Some("waiting for you: ↵ on an empty box sends the next"));
+        assert_eq!(when(&m), Some("waiting for you: ↵ on an empty box sends the next".into()));
         // An image pasted: the box is not empty, and the queue stays.
         let image = crate::tasks::Pasted::new("0123456789abcdef", "png").unwrap();
         m.chat_mut(&one).unwrap().images.push(image);
@@ -3893,8 +3928,14 @@ pub(in crate::model) mod tests {
         let one = first(&m);
         let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
         if let Some(queue) = m.queue_mut(&one) {
-            *queue =
-                vec![Queued { id: 1, text: "a".into(), images: vec![image(1), image(2)], device: false, draft: None }];
+            *queue = vec![Queued {
+                id: 1,
+                text: "a".into(),
+                images: vec![image(1), image(2)],
+                device: false,
+                draft: None,
+                calls: Vec::new(),
+            }];
         }
         m.update(Action::Tick { now: 10 }.sent_by(Origin::System));
         assert!(m.holds_image(&image(1)));
@@ -3948,6 +3989,7 @@ pub(in crate::model) mod tests {
             images,
             device: false,
             draft: None,
+            calls: Vec::new(),
         };
         let three = |from: u8| (from..from + 3).map(image).collect::<Vec<_>>();
         if let Some(queue) = m.queue_mut(&one) {
@@ -3970,7 +4012,14 @@ pub(in crate::model) mod tests {
             *queue = ["a", "b"]
                 .iter()
                 .zip(1..)
-                .map(|(text, id)| Queued { id, text: (*text).into(), images: vec![], device: false, draft: None })
+                .map(|(text, id)| Queued {
+                    id,
+                    text: (*text).into(),
+                    images: vec![],
+                    device: false,
+                    draft: None,
+                    calls: Vec::new(),
+                })
                 .collect();
         }
         assert!(m.talk_sends(), "an empty box with a queue: ⌘↵ sends it");
@@ -3980,7 +4029,8 @@ pub(in crate::model) mod tests {
         assert_eq!(texts(&m, &one), ["a", "b"], "not merged while a card waits");
         let mut gone = two_live();
         if let Some(queue) = gone.queue_mut(&one) {
-            *queue = vec![Queued { id: 1, text: "a".into(), images: vec![], device: false, draft: None }];
+            *queue =
+                vec![Queued { id: 1, text: "a".into(), images: vec![], device: false, draft: None, calls: Vec::new() }];
         }
         gone.chat_exited(&one);
         assert!(!gone.talk_sends());
@@ -3993,8 +4043,14 @@ pub(in crate::model) mod tests {
     fn send_now_with_words_takes_the_queue_while_all_fit() {
         use crate::tasks::{Pasted, Queued};
         let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
-        let queued =
-            |text: &str, images: Vec<Pasted>| Queued { id: 1, text: text.into(), images, device: false, draft: None };
+        let queued = |text: &str, images: Vec<Pasted>| Queued {
+            id: 1,
+            text: text.into(),
+            images,
+            device: false,
+            draft: None,
+            calls: Vec::new(),
+        };
         let three = |from: u8| (from..from + 3).map(image).collect::<Vec<_>>();
         let setup = |text: &str, images: Vec<Pasted>| {
             let mut m = two_live();
@@ -4074,7 +4130,7 @@ pub(in crate::model) mod tests {
 
     /// A task whose own agent runs follows its events, not its session's file: a long quiet run
     /// stays Running, a question keeps it under Needs you while the file is written (task 151).
-    /// Only an idle one, gone on with and nothing sent, needs you once its file is quiet.
+    /// An idle one, gone on with and nothing sent, needs you at once.
     #[test]
     fn a_running_agents_session_file_moves_its_task_only_when_idle_and_quiet() {
         const MINUTE: u64 = 60_000;
@@ -4098,12 +4154,12 @@ pub(in crate::model) mod tests {
         events(&mut m, &one, vec![ask(1)]);
         seen(&mut m, 11 * MINUTE, 0);
         assert_eq!(state(&m), Some(State::NeedsYou));
-        // Gone on with, nothing sent: it runs at once, and is the user's once its file is quiet.
+        // Gone on with, nothing sent: the user's, also while the file is written.
         m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         m.starting.push((one.clone(), None));
         m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
         seen(&mut m, 12 * MINUTE, 0);
-        assert_eq!(state(&m), Some(State::Running));
+        assert_eq!(state(&m), Some(State::NeedsYou));
         seen(&mut m, 16 * MINUTE, 4 * MINUTE);
         assert_eq!(state(&m), Some(State::NeedsYou));
     }

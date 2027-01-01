@@ -17,7 +17,7 @@ pub const MACHINES: &str = "machines --all";
 /// The rows on a display: more are in pages, the page of the city's repository shown.
 pub const ROWS: usize = 8;
 /// The most agents a row draws a block each for.
-pub const BLOCKS: usize = 12;
+pub const BLOCKS: usize = 10;
 /// The rows of both lists that fit a display, and the machines' share when both are long.
 const BOTH: usize = 9;
 const MACHINES_LEAST: usize = 4;
@@ -45,7 +45,9 @@ impl Row {
     pub fn blocks(&self) -> Count {
         let needs_you = self.count.needs_you.min(BLOCKS);
         let working = self.count.working.min(BLOCKS - needs_you);
-        Count { working, waiting: self.count.waiting.min(BLOCKS - needs_you - working), needs_you }
+        let background = self.count.background.min(BLOCKS - needs_you - working);
+        // One in line has no agent: a number alone.
+        Count { working, background, queued: 0, needs_you }
     }
 }
 
@@ -184,7 +186,7 @@ impl Model {
         let row = |(repo, count): (&Repo, Count)| Row { dir: Some(repo.path.clone()), count, here: repo.path == city };
         let rows = self.repos.iter().zip(tally.repos).map(row);
         let rows = rows.chain([Row { dir: None, count: tally.elsewhere, here: false }]);
-        rows.filter(|row| row.here || row.count != Count::default()).collect()
+        rows.filter(|row| row.here || row.count.agents() > 0).collect()
     }
 
     /// This Mac, its load `here` as the status bar read it, then each paired machine in Machines' order. None
@@ -210,7 +212,7 @@ impl Model {
                 agents: away(Some(w.id)),
             }
         });
-        let all: usize = rows.iter().map(|row| row.count.working + row.count.waiting + row.count.needs_you).sum();
+        let all: usize = rows.iter().map(|row| row.count.agents()).sum();
         let mac = Machine {
             name: "this Mac".into(),
             away: None,
@@ -228,8 +230,8 @@ impl Model {
 mod tests {
     use super::*;
 
-    fn count(working: usize, waiting: usize, needs_you: usize) -> Count {
-        Count { working, waiting, needs_you }
+    fn count(working: usize, background: usize, needs_you: usize) -> Count {
+        Count { working, background, queued: 0, needs_you }
     }
 
     fn row(at: usize, here: bool) -> Row {

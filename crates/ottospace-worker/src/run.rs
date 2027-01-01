@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
@@ -189,6 +189,8 @@ struct Conn {
     evidence: bool,
     /// It said it answers `Query`.
     queries: bool,
+    /// It said it keeps notes on this machine.
+    notes: bool,
     /// The user's images, until their message.
     pictures: Pictures,
 }
@@ -203,6 +205,8 @@ struct Live {
     /// The link's tickets: the runner's own, and what the main was sent.
     tickets: BTreeMap<Ticket, (agents::Ticket, msg::Pending)>,
     last_text: String,
+    /// Its agent is in a turn, as its events say.
+    turn: bool,
     exit: Option<(Option<i32>, Option<i32>)>,
     /// Its usage windows as last said, for a main that asks later.
     limits: Vec<msg::Window>,
@@ -218,6 +222,7 @@ impl Live {
             acked: 0,
             tickets: BTreeMap::new(),
             last_text: String::new(),
+            turn: false,
             exit: None,
             limits: Vec::new(),
         }
@@ -438,6 +443,8 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
     let mut wait = 500;
     // The pairing dialed, and how many dials in a row its main refused: a new pairing counts anew.
     let mut refusals = (Key::default(), 0);
+    // The address it was last reached at: tried first.
+    let mut last = None;
     loop {
         let Some((keys, entry, hello)) = ({
             let mut s = lock(shared);
@@ -453,7 +460,7 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
         };
         let hello = Hello { pairing: entry.pin.pairing, pin: entry.pin.state, ..hello };
         let link = LINKS.fetch_add(1, Ordering::Relaxed) + 1;
-        match connect(&keys, &entry, &hello) {
+        match connect_any(&keys, &entry, &hello, &mut last) {
             Ok(Some((session, stream, frames, decoder))) => {
                 wait = 500;
                 refusals.1 = 0;
@@ -483,13 +490,16 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
         }
         // A new address (`carry`: another SSH forward) is dialed at once.
         let until = Instant::now() + Duration::from_millis(wait);
-        let moved = || lock(shared).mains.get(&main).is_some_and(|m| m.addr != entry.addr);
+        let moved = || lock(shared).mains.get(&main).is_some_and(|m| !m.addrs().eq(entry.addrs()));
         while Instant::now() < until && !moved() {
             std::thread::sleep(Duration::from_millis(100));
         }
         wait = if moved() { 500 } else { (wait * 2).min(30_000) };
     }
 }
+
+/// An address of another network answers nothing: not waited for long, the next may be the one.
+const CONNECT: Duration = Duration::from_secs(5);
 
 type Connected = (Session, TcpStream, Vec<Vec<u8>>, Decoder);
 
@@ -507,12 +517,48 @@ impl From<String> for Failed {
     }
 }
 
+/// `connect` at each of the main's addresses until one is it, `last` first. Another machine may have its address
+/// on this network: only the main's key passes, so the next is tried.
+fn connect_any(
+    keys: &Keypair,
+    main: &home::Main,
+    hello: &Hello,
+    last: &mut Option<String>,
+) -> Result<Option<Connected>, Failed> {
+    let mut addrs: Vec<&String> = main.addrs().collect();
+    addrs.sort_by_key(|a| last.as_ref() != Some(*a));
+    let mut failed = Failed::Other;
+    for addr in addrs {
+        match connect(keys, main, addr, hello) {
+            Err(Failed::Refused) => failed = Failed::Refused,
+            Err(Failed::Other) => {}
+            done => {
+                *last = Some(addr.clone());
+                return done;
+            }
+        }
+    }
+    Err(failed)
+}
+
+/// A connection to `addr`: each address its name has, `CONNECT` long.
+fn reach(addr: &str) -> std::io::Result<TcpStream> {
+    let mut failed = std::io::ErrorKind::AddrNotAvailable.into();
+    for at in addr.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&at, CONNECT) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
+}
+
 /// `Ok(None)`: the main has another pairing, or the pin lapsed unconfirmed.
-fn connect(keys: &Keypair, main: &home::Main, hello: &Hello) -> Result<Option<Connected>, Failed> {
+fn connect(keys: &Keypair, main: &home::Main, addr: &str, hello: &Hello) -> Result<Option<Connected>, Failed> {
     if main.pin.lapsed(home::now()) {
         return Ok(None);
     }
-    let mut stream = TcpStream::connect(&main.addr).map_err(|e| e.to_string())?;
+    let mut stream = reach(addr).map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
     let (dial, msg1) = Dial::start(keys, &main.pin, home::random(), home::now()).map_err(|e| format!("{e:?}"))?;
@@ -629,6 +675,7 @@ impl Worker<'_> {
                         limits: false,
                         evidence: false,
                         queries: false,
+                        notes: false,
                         pictures: Pictures::default(),
                     },
                 ) {
@@ -692,9 +739,14 @@ impl Worker<'_> {
             pending.map(|m| m.pin.state = PinState::Active).is_some()
         };
         if changed {
-            let entry = lock(&self.shared).mains.get(&main).cloned();
-            let pairing = entry.as_ref().map(|m| m.pin.pairing).unwrap_or_default();
-            if let Err(e) = self.home.update_main(&main, &pairing, entry) {
+            let pairing = lock(&self.shared).mains.get(&main).map(|m| m.pin.pairing).unwrap_or_default();
+            // Its state alone, on the entry as on disk: an address added meanwhile stays.
+            let activated = self.home.edit_mains(|mains| {
+                let this = |m: &&mut home::Main| m.pin.peer == main && m.pin.pairing == pairing;
+                mains.iter_mut().filter(this).for_each(|m| m.pin.state = PinState::Active);
+                Ok(())
+            });
+            if let Err(e) = activated {
                 eprintln!("mains.json: {e}");
             }
         }
@@ -835,6 +887,11 @@ impl Worker<'_> {
             ToWorker::TakesQueries => {
                 if let Some(conn) = self.conns.get_mut(&main) {
                     conn.queries = true;
+                }
+            }
+            ToWorker::TakesNotes => {
+                if let Some(conn) = self.conns.get_mut(&main) {
+                    conn.notes = true;
                 }
             }
             ToWorker::Queried { job, n, said, failed } => {
@@ -1389,7 +1446,11 @@ impl Worker<'_> {
 
     /// A job's agent asks something of its main: refused at once with none to answer.
     fn query(&mut self, main: Key, job: JobId, call: Call, query: msg::Query) {
-        let link = self.conns.get(&main).filter(|conn| conn.queries).map(|conn| conn.link);
+        let takes = |conn: &&Conn| match query {
+            msg::Query::Note { .. } => conn.notes,
+            msg::Query::Machines | msg::Query::TaskNew { .. } => conn.queries,
+        };
+        let link = self.conns.get(&main).filter(takes).map(|conn| conn.link);
         match self.queries.asked((main, job.clone()), &query, call.clone(), link, home::now()) {
             Ok(n) => self.send(main, &ToMain::Query { job, n, query }),
             Err(why) => self.input(main, &job, Input::Attached { call, said: Err(why) }),
@@ -1602,6 +1663,7 @@ impl Worker<'_> {
                     // Only where a file may go and there is a main to take it (§12).
                     evidence: j.dir.is_some() && conn.is_some_and(|conn| conn.evidence),
                     queries: conn.is_some_and(|conn| conn.queries),
+                    notes: conn.is_some_and(|conn| conn.notes),
                 };
                 agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args, tools)
             })
@@ -1799,6 +1861,11 @@ impl Worker<'_> {
         live.seq += 1;
         if let msg::Event::Text { text } = &event {
             live.last_text = text.clone();
+        }
+        match event {
+            msg::Event::TurnStarted | msg::Event::TextDelta { .. } | msg::Event::ToolStart { .. } => live.turn = true,
+            msg::Event::TurnFinished { .. } => live.turn = false,
+            _ => {}
         }
         live.ring.push_back((live.seq, event.clone()));
         if live.ring.len() > RING {
@@ -2128,7 +2195,7 @@ impl Worker<'_> {
         drop(s);
         self.forgotten.insert(main, pairing);
         journalled?;
-        self.home.update_main(&main, &pairing, None)?;
+        self.home.remove_main(&main, &pairing)?;
         Ok(survivors)
     }
 
@@ -2195,7 +2262,7 @@ impl Worker<'_> {
                             "main {} [fp:{}] ({}): {up}, pin {:?}",
                             m.name,
                             home::fingerprint(&m.pin.peer),
-                            m.addr,
+                            m.listed(),
                             m.pin.state
                         )
                     })
@@ -2221,6 +2288,7 @@ impl Worker<'_> {
                         fingerprint: home::fingerprint(k),
                         key: hex(k),
                         addr: m.addr.clone(),
+                        others: m.others.clone(),
                         connected: self.conns.contains_key(k),
                         refused: s.refused.get(k) == Some(&m.pin.pairing),
                         pending: m.pin.state == PinState::Pending,
@@ -2231,6 +2299,9 @@ impl Worker<'_> {
                     .live
                     .iter()
                     .map(|((main, job), live)| JobRow {
+                        cwd: self.jobs.get(main, job).map(|j| j.cwd()).unwrap_or_default(),
+                        waiting: live.tickets.len(),
+                        turn: live.turn,
                         id: job.0.clone(),
                         main: s.mains.get(main).map_or_else(|| "?".into(), |m| m.name.clone()),
                         main_key: hex(main),
@@ -2239,7 +2310,8 @@ impl Worker<'_> {
                         lease_left: live.driver.is_some().then(|| live.lease.left(now, self.policy.offline_limit)),
                     })
                     .collect();
-                let state = Shown { mains, jobs, policy: self.policy.clone(), locked: self.host.locked };
+                let runners = s.hello.runners.clone();
+                let state = Shown { mains, jobs, policy: self.policy.clone(), locked: self.host.locked, runners };
                 Reply { state: Some(Box::new(state)), ..Reply::ok("") }
             }
             Req::Stop { job, main } => {
