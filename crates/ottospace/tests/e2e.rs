@@ -12913,6 +12913,37 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
     otto.wait_for("the third at work, over the limit", |o| runs(o, 3).and_then(|()| runs(o, 2)));
 }
 
+/// The status bar's `1 queued`: a click lists every limit; one more at once, picked there, is written to the settings
+/// and starts the next in line.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_status_bars_queued_opens_the_task_limits() {
+    let root = support::temp(&format!("ottospace-e2e-task-limits-{}", std::process::id()));
+    let (bin, sessions) = (root.join("bin"), root.join("sessions"));
+    fake_agents(&bin, &sessions);
+    let settings = json!({"repos": [], "conversation_view": "terminal", "max_running_tasks": {"working": 1}});
+    let home = user_folder("task-limits", &settings.to_string());
+    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("task-limits", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let waits =
+        |o: &Otto, id: usize| !o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][id - 1]["later"].is_null();
+    for name in ["o n e", "t w o"] {
+        otto.user_key("cmd-n");
+        otto.user_key(&format!("{name} enter"));
+    }
+    otto.wait_for("the second in line", |o| waits(o, 2).then_some(()));
+    otto.user_click(at(otto.control("status:queued"), 0.5, 0.5));
+    let items = otto.drawn()["row_menu"]["items"].clone();
+    let labels: Vec<&str> = items.as_array().unwrap().iter().filter_map(|item| item["label"].as_str()).collect();
+    assert_eq!(labels[..3], ["No task limit", "✓ 1 task at once", "2 tasks at once"], "{items}");
+    assert_eq!(labels.last(), Some(&"Under the Curtain 10: in settings…"));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
+    otto.wait_for("the second at work", |o| (!waits(o, 2)).then_some(()));
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(kept["max_running_tasks"], json!({"working": 2}));
+}
+
 /// A repository's limit, picked in its name's menu: written to the settings, its next task waits, another's starts.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -34506,6 +34537,10 @@ fn several_cursors_type_together_and_are_undone_together() {
     assert_eq!(others(&otto.user_key("ctrl-n ctrl-x")), json!([0]));
     let reply = otto.user_key("ctrl-n c o escape");
     assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([0, 6]), json!(4)));
+    // ⌃A and ⌃X with none of ⌃N's: the number up and down.
+    let reply = otto.user_key("escape g g d G i 9 escape ctrl-a");
+    assert_eq!(view(&reply, 2)["cursor"], 1, "10, on its last digit");
+    assert_eq!(view(&otto.user_key("ctrl-x"), 2)["cursor"], 0, "9");
     // An ⌥-drag is a column; ⌃V a block.
     otto.user_key("escape g g d G i e b b enter f l o w enter n e a p escape g g");
     let drag = |action: &str, column: f64, row: f64| {
@@ -42725,6 +42760,45 @@ fn config_ts_tells_an_agent_of_its_ticket_and_one_that_hangs_holds_no_start() {
     });
 }
 
+/// A live item of `config.ts`, by the app's own bun: given the Mac's load (a test run's stand-in), in a process that stays
+/// up; one that loops is stopped and says so, while the other stays.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_puts_the_macs_load_in_the_status_bar_and_stops_what_loops() {
+    let home = user_folder("config-ts-live", r#"{"restore_layout": false}"#);
+    let text = "import { status } from \"taloplex\";
+const load = { live: true, on: [\"mac.load\"] } as const;
+status(\"Secret load\", { ...load, id: \"load\", item: ({ load }) => ({ text: `Secret ${load.cpu}% of ${load.cores.length}`, open: \"/\" }) });
+status(\"Secret loop\", { ...load, id: \"loop\", item: () => { while (true); } });
+";
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), text).unwrap();
+    }
+    std::fs::write(home.join("config-on/items.json"), r#"["load","loop"]"#).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_SYSTEM_USAGE", r#"{"cpu":41,"cores":[10,72]}"#),
+    ];
+    let otto = Otto::launch_with("config-ts-live", &env);
+    let item = |at: usize| {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state["config_ts"]["items"][at].clone()
+    };
+    let own = otto.wait_for("the load", |_| Some(item(0)).filter(|own| own["read"] == true));
+    assert_eq!((&own["live"], &own["failed"], &own["opens"]), (&json!(true), &json!(false), &json!(true)));
+    let failed = otto.wait_for("the loop stopped", |_| Some(item(1)).filter(|own| own["failed"] == true));
+    assert_eq!((&failed["dim"], &failed["off"]), (&json!(true), &json!(false)), "once is not too often");
+    assert_eq!(item(0)["failed"], false, "the other goes on");
+    let log = || std::fs::read_to_string(home.join("log")).unwrap_or_default();
+    otto.wait_for("its start in the log", |_| {
+        (log().contains("live_start") && log().contains("live_up")).then_some(())
+    });
+    assert!(!log().contains("Secret") && !log().contains("loop"), "the user's words");
+}
+
 /// A city layer of `config.ts`: off until the user picks it in the layers menu, then its pins are over the city, one whose
 /// file is not there counted; a failure keeps them, a client may not pick, and no word of it is in the state. A stand-in for bun.
 #[test]
@@ -42747,11 +42821,11 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         {"path": "gone.rs", "title": "Secret miss"},
     ]});
     std::fs::write(home.join("pins.json"), pins.to_string()).unwrap();
-    // `$3`: the title asked for; `$4`: `pins`; `$5`: the checkout; `$7`: its button's name, if one was pressed.
+    // `$3`: the title asked for; `$4`: `pins`; `$5`: the checkout; `$7`: the one repository it is for; `$8`: its button's name, if one was pressed.
     let script = format!(
-        "#!/bin/sh\nhome='{home}'\n[ -n \"$7\" ] && echo \"$7\" >> \"$home/acts\" && cp \"$home/after.json\" \"$home/pins.json\"\n\
+        "#!/bin/sh\nhome='{home}'\n[ -n \"$8\" ] && echo \"$8\" >> \"$home/acts\" && cp \"$home/after.json\" \"$home/pins.json\"\n\
          [ \"$4\" = pins ] && echo \"$5\" >> \"$home/reads\" && cp \"$home/pins.json\" said.json && exit\n\
-         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\",\"actions\":[\"Secret one\",\"Secret two\"]}}]}}' > said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\",\"actions\":[\"Secret one\",\"Secret two\"]}},{{\"title\":\"Secret apart\",\"repo\":\"/nowhere\"}}]}}' > said.json && exit\n\
          echo '{{\"commands\":[]}}' > said.json\n",
         home = home.display()
     );
@@ -42773,7 +42847,9 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         assert!(!state.to_string().contains("Secret") && !state.to_string().contains("secret"), "the user's words");
         state
     };
-    otto.wait_for("the layer", |_| (state()["config_ts"]["layers"].as_array()?.len() == 1).then_some(()));
+    otto.wait_for("the layers, one for a repository that is not here", |_| {
+        (state()["config_ts"]["layers"].as_array()?.len() == 2).then_some(())
+    });
     otto.call(json!({"cmd": "open_repo", "path": app}));
     otto.call(json!({"cmd": "close"}));
     otto.wait_for("the city", |_| state()["city"]["picture"].is_array().then_some(()));
@@ -42782,7 +42858,9 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         otto.user_click(at(otto.control("city:layers:tab"), 0.5, 0.5));
         let row = otto.wait_for("its row", |_| {
             let items = state()["row_menu"]["items"].as_array()?.clone();
-            items.iter().position(|item| item["label"] == "Layer of config.ts")
+            let own = |item: &&Value| item["label"] == "Layer of config.ts";
+            assert_eq!(items.iter().filter(own).count(), 1, "not the one for another repository");
+            items.iter().position(|item| own(&item))
         });
         otto.control(&format!("row-menu:{row}"))
     };

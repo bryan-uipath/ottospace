@@ -675,6 +675,11 @@ pub fn save_desktop_grant(app: &str, level: ottospace_core::agent_mode::Level) -
     save_settings(|text| ottospace_core::settings::with_desktop_grant(text, app, level))
 }
 
+/// Sets `max_running_tasks.working` in `settings.json` as the file is now.
+pub fn save_here_limit(most: usize) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_here_limit(text, most))
+}
+
 /// Adds `repo` to `language_repos` in `settings.json` as the file is now.
 pub fn save_language_repo(repo: &str) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_language_repo(text, repo))

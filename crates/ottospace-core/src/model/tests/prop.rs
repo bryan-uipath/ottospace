@@ -115,6 +115,7 @@ const VIM_KEYS: &[&str] = &[
     "I",
     "A",
     "ctrl-x",
+    "ctrl-a",
     "R",
     "d",
     "c",
@@ -500,6 +501,8 @@ impl Gen<'_> {
             9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
             7 if self.rng.coin() => MenuOf::CallMode,
+            7 if self.rng.one_in(4) => MenuOf::Limits,
+            7 if self.rng.one_in(4) => MenuOf::RepoLimits(self.name(DIRS)),
             7 if self.rng.coin() => {
                 let places = self.m.empty_places();
                 MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
@@ -3730,6 +3733,7 @@ const MAKERS: &[Make] = &[
     |_| Action::WorktreesDelete,
     |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
     |g| Action::RepoLimit { path: g.name(DIRS), most: g.rng.below(3) },
+    |g| Action::HereLimit { most: g.rng.below(3) },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
@@ -3975,11 +3979,17 @@ const MAKERS: &[Make] = &[
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
             let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
-            let status =
-                |id: &str| OwnStatus { title: "It".into(), id: id.into(), every: 10_000, chars: 12, workspace: true };
-            let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
+            let status = |id: &str| OwnStatus {
+                title: "It".into(),
+                id: id.into(),
+                every: 10_000,
+                live: id == "live",
+                chars: 12,
+                workspace: true,
+            };
+            let statuses = if g.rng.coin() { vec![status("one"), status("two"), status("live")] } else { vec![] };
             let layers = if g.rng.coin() {
-                vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()] }]
+                vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()], repo: None }]
             } else {
                 vec![]
             };
@@ -3995,7 +4005,7 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(37) {
+        Action::ConfigTs(match g.rng.below(40) {
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -4008,6 +4018,12 @@ const MAKERS: &[Make] = &[
                 Step::ContextSaid { ask: g.rng.below(40) as u64, said }
             }
             30 | 31 => Step::TagsSaid { now: g.m.now, said: if g.rng.coin() { Ok(tags(g)) } else { Err(g.text()) } },
+            36 | 37 => {
+                let said =
+                    if g.rng.coin() { Ok(Some(Item { text: g.text(), ..Item::default() })) } else { Err(g.text()) };
+                Step::ItemLive { hash: hash(g), id: "live".into(), now: g.m.now, said }
+            }
+            38 => Step::ItemOff { hash: hash(g), id: "live".into() },
             17 | 18 => Step::Layer { folder, layer },
             19 => Step::LayerRefresh { folder, layer },
             20 => {
@@ -4041,12 +4057,12 @@ const MAKERS: &[Make] = &[
                 };
                 Step::ItemSaid { now: g.m.now, said }
             }
-            36 => {
+            39 => {
                 let keys: Vec<_> = (0..2).flat_map(|id| g.m.own_lines(id)).map(|line| line.key.clone()).collect();
                 let key = if keys.is_empty() { g.text() } else { keys[g.rng.below(keys.len())].clone() };
                 Step::RowOpen { key, axis: Axis::Right }
             }
-            26 => Step::ItemClick { id: g.name(&["one", "two"]).into(), axis: Axis::Down },
+            26 => Step::ItemClick { id: g.name(&["one", "two", "live"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
@@ -7078,7 +7094,8 @@ fn check(m: &Model) -> Result<(), String> {
                 m.shown_panes().contains(id) && m.review(*id).is_some()
             }
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
-            MenuOf::Awake | MenuOf::CallMode => true,
+            MenuOf::Awake | MenuOf::CallMode | MenuOf::Limits => true,
+            MenuOf::RepoLimits(_) => !items.is_empty(),
             MenuOf::CityLayers(at) | MenuOf::CityPins { at, .. } => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
@@ -8659,6 +8676,9 @@ impl Run {
         if let Some((sidebar, field)) = beside {
             let asked = match &action {
                 Action::ToggleSection { section: Section::Calendar } if !m.calendar.on => Some(sidebar),
+                Action::ToggleSection { section: Section::Machines } if !m.features.on(Feature::Workers) => {
+                    Some(sidebar)
+                }
                 Action::ToggleSection { section: Section::Own(id) } if m.own_section(*id).is_none() => Some(sidebar),
                 Action::ToggleSection { section } => Some((sidebar != Some(*section)).then_some(*section)),
                 Action::CloseSidebar => Some(None),
@@ -11497,6 +11517,9 @@ impl Run {
                     });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
                 }
+                Effect::ConfigTsAgain { .. } => {
+                    ensure!(matches!(origin, Origin::User), "{origin:?}'s {action:?} calls again what froze")
+                }
                 // One the user lets run by itself, of the text turned on.
                 Effect::ConfigTsItem { hash, id, .. } => ensure!(
                     m.features.on(Feature::ConfigTs)
@@ -11594,6 +11617,14 @@ impl Run {
                 }
                 // So is the file panel, from the box's + menu.
                 Effect::ComposeFiles => ensure!(user, "{origin:?}'s {action:?} opened the file panel"),
+                // Only the user's pick writes this Mac's limit, as it holds then.
+                Effect::SaveHereLimit { most, was } => {
+                    let acts = matches!(action, Action::HereLimit { .. } | Action::RowMenuChoose { .. });
+                    ensure!(
+                        user && acts && *most == m.limits.working && most != was,
+                        "{origin:?}'s {action:?} wrote the limit {most}"
+                    )
+                }
                 // Only the user's check of a network writes the interfaces, one changed from those held.
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     let one = interfaces.len().abs_diff(m.workers_reach.interfaces.len()) == 1;

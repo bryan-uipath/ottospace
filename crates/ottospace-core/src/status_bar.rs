@@ -135,8 +135,10 @@ pub enum Part {
     Working,
     /// Agents in a terminal: a click goes to the first one.
     Terminal,
-    /// At rest while a command of theirs runs, or in line: nothing for the user.
+    /// At rest while a command of theirs runs: nothing for the user.
     Quiet,
+    /// In line: a click opens the task limits (`row_menu::MenuOf::Limits`).
+    Queued,
     NeedsYou,
     /// `No agents`.
     None,
@@ -201,8 +203,9 @@ impl Agents {
             .then(|| (format!("{} in a terminal", self.in_terminal), Part::Terminal));
         // Short, only where nothing else is: `● 2 ● 1` are those at work and those that need the user.
         let told = !short || self.working + self.needs_you == 0;
-        let quiet = |n: usize, word: &str| (told && n > 0).then(|| (format!("{n} {word}"), Part::Quiet));
-        let (background, queued) = (quiet(self.background, "in background"), quiet(self.queued, "queued"));
+        let quiet = |n: usize, word: &str, part: Part| (told && n > 0).then(|| (format!("{n} {word}"), part));
+        let background = quiet(self.background, "in background", Part::Quiet);
+        let queued = quiet(self.queued, "queued", Part::Queued);
         let needs_you = part(self.needs_you, "needs you", Part::NeedsYou);
         let parts: Vec<_> = [working, terminal, background, queued, needs_you].into_iter().flatten().collect();
         match parts.is_empty() {
@@ -401,6 +404,18 @@ impl Model {
     /// The hover's lines under CPU, each a share of the whole Mac's: `Fix the form 34% · tsc ×5`.
     pub fn busy_lines(&self, busy: &[Heavy]) -> Vec<String> {
         self.use_lines(busy, |millionths| format!("{}%", percent(millionths)))
+    }
+
+    /// The Mac's load as a live item of `config.ts` is given it: `Load` in `taloplex.ts`. What is not read is null.
+    pub fn load_json(&self, usage: &Usage, busy: &[Heavy]) -> serde_json::Value {
+        let pair = |of: Option<(u64, u64)>, a: &str, b: &str| of.map(|(x, y)| serde_json::json!({ a: x, b: y }));
+        let busiest = busy.iter().map(|h| (self.space_title(&h.space), percent(h.amount)));
+        let busiest: Vec<_> = busiest.map(|(name, cpu)| serde_json::json!({ "name": name, "cpu": cpu })).collect();
+        serde_json::json!({
+            "cpu": usage.cpu, "cores": usage.cores, "gpu": usage.gpu, "memory": usage.memory,
+            "ram": pair(usage.ram, "used", "size"), "disk": pair(usage.disk, "free", "size"),
+            "network": pair(usage.network, "down", "up"), "busiest": busiest,
+        })
     }
 
     /// The hover's lines under Network, received and sent together: `Fix the form 1.5 MB/s · claude`.

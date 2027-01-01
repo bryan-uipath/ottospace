@@ -17,6 +17,7 @@ import {
   checkedItem,
   checkedTags,
   contextOf,
+  failed,
   idle,
   layers,
   lines,
@@ -33,7 +34,7 @@ type Said =
       commands: Command[];
       sections: Section[];
       statuses: Status[];
-      layers: { title: string; heat: boolean; actions: string[] }[];
+      layers: { title: string; heat: boolean; actions: string[]; repo?: string }[];
       tags: Tags[];
       lines: Placed[];
     }
@@ -49,19 +50,15 @@ function end(said: Said): never {
   process.exit(0);
 }
 
-function fail(thrown: any): never {
-  // A file that does not parse throws its messages together, each with its place.
-  const first = thrown instanceof AggregateError ? thrown.errors[0] : thrown;
-  // Where it threw: the innermost frame in config.ts.
-  const frame = /config\.ts:(\d+)/.exec(String(first?.stack))?.[1];
-  end({ error: String(first?.message ?? first), line: first?.position?.line ?? (frame && Number(frame)) });
+function fail(thrown: unknown): never {
+  end(failed(thrown));
 }
 
 // What nothing awaits fails the command too.
 process.on("unhandledRejection", fail);
 process.on("uncaughtException", fail);
 
-const [title, reads, folder = "", name = "", button] = process.argv.slice(2);
+const [title, reads, folder = "", name = "", only = "", button] = process.argv.slice(2);
 try {
   await import("./config.ts");
   if (reads === "item") {
@@ -94,7 +91,8 @@ try {
     if (!contexts.some((context) => context.error)) await idle();
     end({ contexts });
   } else if (reads === "pins") {
-    const chosen = layers.find((layer) => layer.title === title);
+    // For the same repository as when it was picked: a link `forRepo` names may lead to another now.
+    const chosen = layers.find((layer) => layer.title === title && (layer.repo ?? "") === only);
     if (!chosen) throw new Error("config.ts did not register it this time");
     begin();
     // An object for each: what an action does to its own is not the read's.
@@ -120,4 +118,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections, statuses, layers: layers.map(({ title, heat, actions }) => ({ title, heat: !!heat, actions: Object.keys(actions ?? {}) })), tags: tagLists, lines });
+end({ commands: registered, sections, statuses, layers: layers.map(({ title, heat, actions, repo }) => ({ title, repo, heat: !!heat, actions: Object.keys(actions ?? {}) })), tags: tagLists, lines });
