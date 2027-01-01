@@ -15457,7 +15457,8 @@ fn the_curtain_shows_what_this_macs_worker_runs() {
         o.call(json!({"cmd": "state"}))["repos_bar"][0].is_object().then_some(())
     });
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
-    let rows = json!([{"name": "Made-Up/app", "working": 1, "waiting": 0, "needs_you": 0, "here": true}]);
+    let rows =
+        json!([{"name": "Made-Up/app", "working": 1, "background": 0, "queued": 0, "needs_you": 0, "here": true}]);
     otto.wait_for("its repository's row, its city showing", |o| {
         (o.call(json!({"cmd": "state"}))["curtain_drawn"]["board"]["rows"] == rows).then_some(())
     });

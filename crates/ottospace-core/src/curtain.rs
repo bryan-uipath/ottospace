@@ -426,8 +426,8 @@ mod tests {
         );
         assert_eq!(m.agents().text(false), "No agents", "not the status bar's");
         m.update(Action::Tick { now: 1_000 + PICK_MS }.sent_by(Origin::System));
-        let count = Count { working: 1, waiting: 0, needs_you: 1 };
-        assert_eq!(m.curtain_shown(), Some(Shown { dir: "/code/web", count }));
+        let count = Count { working: 1, needs_you: 1, ..Count::default() };
+        assert_eq!(m.curtain_shown(), Some(Shown { dir: "/code/web", count, others: 1 }));
         let rows: Vec<_> = m.curtain_board("/code/web").into_iter().map(|row| (row.dir, row.count)).collect();
         let none = Count { working: 1, ..Count::default() };
         assert_eq!(rows, [(Some("/code/web".to_string()), count), (None, none)]);
