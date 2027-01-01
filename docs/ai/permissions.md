@@ -1,0 +1,77 @@
+# One permission model for everything that extends Taloplex
+
+Proposed 2027-01-01; nothing here is built but the apps' `network`. Bryan: "ideally all our extensibility points would have the same model as apps - we allow
+certain permissions for it and once approved those stick. if it changes and needs a _new_ permission than we'd prompt".
+
+**You approve what code may do, not the code.** An app, your `config.ts` and a repository's are the same in this: each lists what it needs, you answer each line once, and
+the answer stays as the code changes. A line it did not have before is asked, that line alone.
+
+| | Today | Here |
+|---|---|---|
+| Your app | asks line by line; an edit never asks again | the same |
+| A repository's app | the same, but any changed file, by a pull too, asks it all again | only a new line asks |
+| Your `config.ts` | runs as you, whole, once turned on: this text, or each save | runs in a box; asks line by line |
+| A repository's `config.ts` | not built | runs in a box; asks line by line |
+
+## The box
+
+A yes to "may run `gh`" means nothing while the code can start any program by itself, as `config.ts` can now. So its bun runs in macOS's sandbox (`sandbox-exec`, as Codex's
+commands do), which refuses all but what it needs to start. What is beyond it goes through the pipe there is to Taloplex, which checks the answer and does it: one
+place, as for an app's page.
+
+Tried on 2027-01-01 with the app's own bun (1.4.5), `host.ts` and a city layer:
+
+| In the box | |
+|---|---|
+| Reads the repository it is for; gives its pins | works |
+| Writes there; reads the home folder, `~/.ssh`, `~/.ottospace` | refused |
+| Starts a program; the network; a server on this Mac; a Unix socket | refused |
+| The environment (tokens) | only what Taloplex gives it |
+
+Apple calls `sandbox-exec` deprecated, but it is what there is. If it cannot start, the code does not run: never without the box.
+
+## What it asks
+
+`config.ts` says it in the file, in the shape of `app.json`'s `uses`, with the kinds of [apps/api.md](apps/api.md) ("Permissions"):
+
+```ts
+uses({
+  network: { "sentry.io": "read" },
+  run: { issues: ["sentry", "api", "{path}"] },     // shell.run("issues", { path }): one argument, never a shell's text
+});
+```
+
+- **With no yes at all** it may read its own repository, keep things in its own `store`, and register. So the file can be run to hear what it asks, at each save and pull, with no question:
+  Reload on save and This version only go away.
+- **Asked as you first use it** (a layer picked, a command run, a section opened), all its lines in the apps' one dialog. Never by itself.
+- **Kept outside the repository**, by extension: a repository's are for it and all its worktrees. The dialog and the row say whose it is: "from flow-workbench".
+- **Taken back** in the same place as an app's, and in the repository's menu in Repos (What It May Run…, [config-ts/live.md](config-ts/live.md)).
+- **Only you answer**, by a click: no client, no agent.
+
+## What a kept yes still lets through
+
+The price of not asking again, to be said in the dialog:
+
+- **New code may use an old yes for something else**: with `sentry.io` allowed, a later version can send it what it reads in the repository.
+- **`run` is as wide as the command.** `gh` can write as well as read. A script of the repository's own (`scripts/…`) is whatever the last pull made it, and runs outside
+  the box: the line says "runs code from this repository, as it is then". It is never on by default.
+- **`run` names a program and its arguments**, not a shell line: `sh -c` and the like are refused in a repository's.
+
+## What this changes
+
+- [apps/api.md](apps/api.md): "Changed files ask again", and `sources` and `run` ending at each commit, both decided 2026-12-31, go.
+- [taloplex-api.md](taloplex-api.md): "Trust stays apart" goes. `shell.cmd` takes a shell line, so it stays only under the line in the question below.
+- [config-ts/live.md](config-ts/live.md): a repository's yes is to lines, for all its worktrees, not to one text in one checkout. The live process is in the box too.
+- [code-city/layers/plan.md](code-city/layers/plan.md): a repository's layers need no yes to draw from its own files.
+
+## Steps
+
+1. **The box, and a repository's `config.ts` in it**, `cityLayer` alone, with no kinds: pins, heat and roads from the repository's own files. No question is needed, as it can reach nothing.
+2. **`uses`, its dialog and its record**, shared with apps: `network`, then `run`. A repository's Sentry layer works.
+3. **Your own `config.ts`** moves into the box, and its question goes.
+4. **A repository's app** keeps its answers as its files change.
+
+## Open
+
+**Your own `config.ts` and `shell.cmd`.** Today it runs any shell line. Recommended: a line of its own, "Run any command as you", for your own file alone, never a repository's. One yes keeps
+what you have working; without the line, a file is held to what it lists.
