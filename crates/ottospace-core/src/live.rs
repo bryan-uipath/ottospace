@@ -216,15 +216,14 @@ impl Keeper {
         out
     }
 
-    /// The files to blame for what ended the process, for `why`: those with a call out, else the user's, as what ours hold is
-    /// known, else all.
+    /// The files to blame for what ended the process, for `why`: the user's if there, as what ours hold is known; of those, the ones
+    /// with a call out, else all.
     fn running(&self, why: &str) -> Vec<(String, String)> {
-        let asked = self.threads.values().any(|thread| thread.asked.is_some());
         let theirs = self.threads.keys().any(|name| name != OURS);
-        let blamed =
-            |thread: &&Thread| if asked { thread.asked.is_some() } else { !theirs || thread.file.name != OURS };
-        let all = self.threads.values().filter(blamed);
-        all.map(|thread| (thread.file.name.clone(), why.to_string())).collect()
+        let may = || self.threads.values().filter(|thread| !theirs || thread.file.name != OURS);
+        let asked = may().any(|thread| thread.asked.is_some());
+        let blamed = may().filter(|thread| !asked || thread.asked.is_some());
+        blamed.map(|thread| (thread.file.name.clone(), why.to_string())).collect()
     }
 
     /// The process is no more, by the fault of `blamed`, each with why.
@@ -288,7 +287,9 @@ impl Keeper {
             }
             return out;
         }
-        let stays = |thread: &Thread| want.iter().any(|f| f.name == thread.file.name && f.hash == thread.file.hash);
+        // Ours stays with no calls while the user's runs: to end it, as a narrow window hides it, would start theirs again.
+        let wanted = |thread: &Thread| want.iter().any(|f| f.name == thread.file.name && f.hash == thread.file.hash);
+        let stays = |thread: &Thread| thread.file.name == OURS || wanted(thread);
         if self.runs && !self.threads.values().all(stays) {
             out.push(Do::Kill);
             self.runs = false;
@@ -304,6 +305,9 @@ impl Keeper {
                 thread.due.extend(new);
                 thread.due.retain(|id| file.ids.contains(id));
                 thread.file = file.clone();
+            } else {
+                thread.file.ids.clear();
+                thread.due.clear();
             }
         }
         for file in want {
@@ -459,6 +463,24 @@ mod tests {
         assert!(k.heard(Heard::Gone, 0).contains(&Do::Start) && k.heard(Heard::Gone, 0).contains(&Do::Start));
         assert!(!k.heard(Heard::Gone, 0).contains(&Do::Start), "not for good");
         assert_eq!(k.want(vec![file("yours", "b", &["x"])], 1), [Do::Start, load("yours", "b")], "a save");
+    }
+
+    #[test]
+    fn ours_hidden_leaves_the_users_running_and_is_not_blamed_for_it() {
+        let mut k = both();
+        let (yours, ours) = (k.want[0].clone(), k.want[1].clone());
+        assert_eq!((yours.name.as_str(), ours.name.as_str()), ("yours", OURS));
+        assert_eq!(k.changed(0), [ask("ours", 3, "load"), ask("yours", 4, "x")]);
+        assert_eq!(k.want(vec![yours.clone()], 1), [], "its call goes on");
+        assert_eq!((k.heard(answered(3), 1), k.heard(answered(4), 1)), (vec![], vec![]));
+        assert_eq!(k.changed(1), [ask("yours", 5, "x")]);
+        let back = k.want(vec![yours, ours.clone()], 2);
+        assert!(matches!(&back[..], [Do::Ask { file, .. }] if file == OURS), "{back:?}");
+        // Both have a call out, or ours alone: it is the user's that grew.
+        let grew = k.tick(MOST_BYTES + 1, 3);
+        let froze = |file: &str| grew.iter().any(|done| matches!(done, Do::Froze { file: of, .. } if of == file));
+        assert!(froze("yours") && !froze(OURS), "{grew:?}");
+        assert_eq!(k.want(vec![], 4), [Do::Kill]);
     }
 
     #[test]

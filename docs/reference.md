@@ -2802,7 +2802,7 @@ that looks: it cannot call `shell.cmd` or anything else of Taloplex. One that ru
 minutes it is off, until you click it or save the file. The process takes some 80 to 95 MB, and runs only while a live item is on show and the screen is not locked.
 
 One comes with Taloplex, **Mac load**: the CPU with a dot for each core, the GPU, memory and the disk's room, just left of the load the bar draws itself, to compare
-the two. It is of `config.builtins.ts`, needs no turning on, only the flag, and is the first to go in a narrow window. An item of yours called `Mac load` is in its stead: copy it from
+the two. It is of `config.builtins.ts`, needs no turning on, only the flag, and is the first to go in a narrow window, before the load it copies. An item of yours called `Mac load` is in its stead: copy it from
 `~/.ottospace/node_modules/taloplex/config.builtins.ts`. It is beside your four.
 
 It only shows: no notice, sound or badge. One is read at a time, for 15 s at most, and only while the bar is on show and the screen is not locked; on battery each at most every five minutes, but for a switch of workspace or a save.

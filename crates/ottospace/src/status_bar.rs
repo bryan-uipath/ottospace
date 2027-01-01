@@ -446,6 +446,7 @@ impl Workspace {
             cores: cores_width,
             network: network_width,
             items: self.item_widths(window),
+            built_in: self.model.status_items(now_ms()).last().is_some_and(|place| place.built_in),
             folder: place_width(false),
             folder_name: place_width(true),
             meeting: meeting_width(false),
