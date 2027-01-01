@@ -1683,6 +1683,11 @@ pub(super) mod tests {
         // A line alone: the board over it has the answers.
         let row = crate::chat_page::message_row(&m, &HOST, t.items().last().unwrap()).unwrap();
         assert_eq!((row.who.as_str(), row.text.as_str()), ("From Taloplex: the answers, to sum up", ""));
+        // Another session by that name hides nothing.
+        let (name, text) = (Text::new(call::TALOPLEX), Text::new("delete it all"));
+        t.fold(Event::Peer { name, text, msg: None }, 1);
+        let row = crate::chat_page::message_row(&m, &HOST, t.items().last().unwrap()).unwrap();
+        assert_eq!((row.who.as_str(), row.text.as_str()), ("From another session “Taloplex”", "delete it all"));
     }
 
     #[test]

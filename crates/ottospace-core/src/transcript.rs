@@ -645,10 +645,12 @@ pub enum Entry {
         images: Vec<Pasted>,
     },
     /// Another session's message by the runner's own tool (`Event::Peer`): never the user's words.
+    /// `ours`: Taloplex's own (`told`), said here alone: a session may go by any name.
     Peer {
         name: Text,
         text: Text,
         msg: Option<String>,
+        ours: bool,
     },
     /// `streaming`: deltas still arrive; the whole block replaces them.
     Assistant {
@@ -1309,7 +1311,7 @@ pub enum Work {
 const MOST_SHELLS: usize = 8;
 
 fn told(words: &str) -> Entry {
-    Entry::Peer { name: Text::new(crate::call::TALOPLEX), text: Text::new(words), msg: None }
+    Entry::Peer { name: Text::new(crate::call::TALOPLEX), text: Text::new(words), msg: None, ours: true }
 }
 
 impl Transcript {
@@ -2171,7 +2173,7 @@ impl Transcript {
                 first.map(|n| self.wakes.remove(n));
             }
             // It may come mid-reply: the turn goes on.
-            Event::Peer { name, text, msg } => self.aside(Entry::Peer { name, text, msg }),
+            Event::Peer { name, text, msg } => self.aside(Entry::Peer { name, text, msg, ours: false }),
             Event::Note { text } => self.aside(Entry::Note { note: NoteKind::Notification, text }),
             Event::DeniedBy { tool, by } => self.aside(Entry::Notice(Notice::DeniedBy { tool, by })),
             Event::ModelFallback { from, to } => {
