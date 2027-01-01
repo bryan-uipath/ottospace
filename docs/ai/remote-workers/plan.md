@@ -317,8 +317,8 @@ Measured on a cloud Linux VM (NixOS, 2026-12-22; an echo server for the listener
   its `SKILL.md` alone goes as words in `told` (24 KB in all: one argument, and a Windows command line is short); its
   `allowed-tools` do not. One with more files, or that runs a command as it loads, stays, and the chat says which.
 - **The machine's notes** (`~/.ottospace/machines/<name>.md`, on the main): its quirks, fenced as data in the first
-  message, so kept in `Start.prompt` there. An agent's own notes stay on this Mac. Left: a job's agent saving one, a
-  query as `task_new` is (§14), its words untrusted.
+  message, so kept in `Start.prompt` there. An agent's own notes stay on this Mac. A job's agent saves
+  one on its machine as it files a task (§14).
 
 Proposed, not built:
 
@@ -490,6 +490,14 @@ version 12; there `query.rs`, here `workers/query.rs`).
 - **The call answers once the task is filed,** or why not, within a minute. No main connected, or the link lost: it
   fails and nothing is asked again by itself; the agent is told the task may be filed all the same.
 - **Versions:** as evidence: the main says `TakesQueries` on each connection to a worker that knows it.
+
+**A note on its machine** (`agent_memory`, `scope` `machine` alone; a worker of version 14, `TakesNotes`): asked and
+answered the same way. Kept on the main in `machines/<name>.md`, by `agent_memory`'s rules, so the file's size is
+bounded. Its words are untrusted, and reach only later tasks on that machine, as data.
+
+- **That machine's alone** (`memory_there`): a job whose task has moved writes neither another machine's nor this Mac's.
+- **No run nobody attends** saves one, as on this Mac.
+- **A failed write** is told in fixed words, never this Mac's paths.
 
 ## Tests
 

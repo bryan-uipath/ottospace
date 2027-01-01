@@ -1,10 +1,12 @@
-//! What a job's agent on a worker asks of this Mac (`docs/ai/remote-workers/plan.md` §14): the workers there are, and
-//! an unstarted task to file, a machine suggested. As a local agent's, on narrower terms: a worker is untrusted.
+//! What a job's agent on a worker asks of this Mac (`docs/ai/remote-workers/plan.md` §14): the workers there are,
+//! an unstarted task to file, a machine suggested, and a note on its own machine to keep. As a local agent's, on narrower terms: a worker is untrusted.
 
+use std::path::Path;
 use std::sync::mpsc::channel;
 
 use gpui::{Context, Window};
-use ottospace_core::tasks::{MAX_PROMPT, MAX_TITLE};
+use ottospace_core::memory;
+use ottospace_core::tasks::{MAX_PROMPT, MAX_TITLE, TaskId};
 use ottospace_core::workers::WorkerId;
 use ottospace_core::{Action, Origin};
 use ottospace_link::msg::{JobId, Query, ToWorker};
@@ -38,6 +40,10 @@ impl Workspace {
                 let said = told.map(|machines| json!({ "ok": true, "machines": machines }).to_string());
                 return self.send_to(worker, answer(said.map_err(String::from)));
             }
+            Query::Note { key, note } => {
+                let said = self.note_there((by, worker), &key, note.as_deref(), window, cx);
+                return self.send_to(worker, answer(said));
+            }
             Query::TaskNew { line, body, machine } => (line, body, machine),
         };
         let may = fits(&line, body.as_deref())
@@ -61,6 +67,30 @@ impl Workspace {
             })
         })
         .detach();
+    }
+
+    /// Saves the note of task `by`'s agent on `worker` in that machine's file, as `agent_memory` does a local one's.
+    fn note_there(
+        &mut self,
+        (by, worker): (TaskId, WorkerId),
+        key: &str,
+        note: Option<&str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let save = self.model.memory_there(by, worker, key, note)?;
+        let text = crate::memory_write(Path::new(&save.path), &save.agent, &save.op).map_err(|why| unsaved(&why))?;
+        let said = json!({ "ok": true, "memory": { "machine": save.agent } }).to_string();
+        self.dispatch(Action::AgentMemory { id: by, text, machine: true }, Origin::Worker(worker), window, cx);
+        Ok(said)
+    }
+}
+
+/// Why a note was not written, as the agent there is told: the notes' own rules; of this Mac's disk, nothing.
+fn unsaved(why: &str) -> String {
+    match memory::told_there(why) {
+        true => why.into(),
+        false => "not saved: the user's machine could not write it".into(),
     }
 }
 
@@ -103,5 +133,7 @@ mod tests {
         let why = told(&crate::control::error("atlas has no secret")).unwrap_err();
         assert!(why.contains("no task filed") && !why.contains("secret"), "{why}");
         assert_eq!(told(""), Err(why));
+        assert!(unsaved("no note with that key").contains("no note"));
+        assert!(!unsaved("/Users/me/x: Permission denied").contains("/Users"));
     }
 }

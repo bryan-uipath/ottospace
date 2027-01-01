@@ -949,8 +949,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   `~/.ottospace/machines/<name>.md` on this Mac, one file per machine, shared by every agent (this Mac's:
   `this Mac.md`). **Memory** in a machine's menu (⋯ in Machines) opens it: write a line each, under any heading or
   none. A new session there is given the newest 8 KB, fenced in `<memory>` as above; an agent's own notes never
-  leave this Mac. An agent on this Mac saves one for this Mac (`agent_memory` with `scope` `machine`); one on another
-  machine cannot save yet. No secrets: every task there reads it, and it is kept there with the job (a token goes in
+  leave this Mac. An agent saves one for the machine it runs on, this Mac or another (`agent_memory` with
+  `scope` `machine`): `Remembered · this machine`. One on another machine needs its worker updated first. No secrets: every task there reads it, and it is kept there with the job (a token goes in
   **Variables…**). A machine removed keeps its file, and one paired again under that name has it.
 - **What they do today.** `#project` and `>repo` are used: the home screen groups by project, and
   a task's agent runs in its repository, or in the folder taken from a path's dropdown.

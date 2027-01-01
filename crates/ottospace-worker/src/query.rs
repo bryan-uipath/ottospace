@@ -1,9 +1,10 @@
 //! What a job's agent asks of its main (`docs/ai/remote-workers/plan.md` §14), until it is answered: which machines
-//! there are, or a task to file. The main decides; nothing is asked twice.
+//! there are, a task to file, or a note on this one to keep. The main decides; nothing is asked twice.
 
 use std::collections::BTreeMap;
 
 use ottospace_agents::attach::Call;
+use ottospace_core::memory;
 use ottospace_core::tasks::MAX_PROMPT;
 use ottospace_link::Key;
 use ottospace_link::msg::{self, JobId};
@@ -21,8 +22,8 @@ struct Asked {
     /// The connection it went on: no other answers it.
     link: u64,
     at: u64,
-    /// It may be done though no answer came.
-    files: bool,
+    /// What the agent is told of it when no answer came: it may be done.
+    maybe: &'static str,
 }
 
 #[derive(Default)]
@@ -42,22 +43,27 @@ impl Queries {
         at: u64,
     ) -> Result<u64, String> {
         let link = link.ok_or("the user's machine is not connected now. Try again later, or go on")?;
-        let files = match query {
-            msg::Query::Machines => false,
+        let maybe = match query {
+            msg::Query::Machines => "",
             msg::Query::TaskNew { line, body, machine } => {
                 // Bounded here for the link; the main has the exact rule.
                 let texts = [Some(line), body.as_ref(), machine.as_ref()];
                 if texts.into_iter().flatten().map(|text| text.chars().count()).sum::<usize>() > MAX_PROMPT {
                     return Err(format!("no task filed: longer than {MAX_PROMPT} characters"));
                 }
-                true
+                ". The task may be filed: do not file it again unasked"
+            }
+            // The main's rule too: a long one never goes.
+            msg::Query::Note { key, note } => {
+                memory::checked(Some(key), note.as_deref())?;
+                ". The note may be saved: the same call again is safe"
             }
         };
         if self.waiting.values().filter(|asked| asked.of == of).count() >= MOST {
             return Err("too many at once: wait for the others' answers".into());
         }
         self.count += 1;
-        self.waiting.insert(self.count, Asked { of, call, link, at, files });
+        self.waiting.insert(self.count, Asked { of, call, link, at, maybe });
         Ok(self.count)
     }
 
@@ -76,8 +82,7 @@ impl Queries {
                 true => "the user's machine did not answer",
                 false => "the user's machine went away meanwhile",
             };
-            let maybe = if asked.files { ". The task may be filed: do not file it again unasked" } else { "" };
-            due.push((asked.of.clone(), asked.call.clone(), format!("{why}{maybe}")));
+            due.push((asked.of.clone(), asked.call.clone(), format!("{why}{}", asked.maybe)));
             false
         });
         due
