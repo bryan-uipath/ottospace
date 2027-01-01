@@ -223,6 +223,12 @@ impl Pr {
         Summary { number: self.number, draft: self.is_draft, look, checks, failed, review, merge }
     }
 
+    /// The names of its checks that failed.
+    pub fn failed(&self) -> Vec<String> {
+        let failed = self.outcomes().filter(|(_, outcome)| *outcome == Outcome::Fail);
+        failed.map(|(check, _)| shown(check.name(), 80)).collect()
+    }
+
     /// Its checks in a word beside a change that is read; none to say, or not read: nothing.
     pub fn checks_word(&self) -> Option<&'static str> {
         match self.summary().checks {

@@ -236,13 +236,16 @@ impl Station {
 }
 
 impl Factory {
-    /// The ways work goes by itself: from a queue that releases, and to each agent no queue is before: `fix → review`.
+    /// The ways work goes by itself: from a queue that releases, to each agent no queue is before: `fix → review`, and
+    /// from a gate that does: `land → merged`.
     pub fn releases(&self) -> Vec<String> {
         // `starts`: only to an agent.
         let goes = |from: &Station| matches!(from.kind, Kind::Queue { auto: true } | Kind::Agent(_));
         let ways = self.stations.iter().flat_map(|from| from.to.iter().map(move |(_, to)| (from, to)));
         let ways = ways.filter(|(from, to)| goes(from) && self.station(to).is_some_and(|to| self.starts(to).is_ok()));
-        ways.map(|(from, to)| format!("{} → {to}", from.id)).collect()
+        let ways = ways.map(|(from, to)| format!("{} → {to}", from.id));
+        let gates = self.stations.iter().filter(|station| matches!(station.kind, Kind::Gate { auto: true }));
+        ways.chain(gates.map(|gate| format!("{} → merged", gate.id))).collect()
     }
 
     /// The queues that release by themselves.
@@ -475,6 +478,8 @@ pub struct Factories {
     pub(crate) at_work: BTreeMap<crate::tasks::TaskId, u64>,
     /// The last entry each file's log was asked for by itself, and when: one not written is not asked for at once again.
     pub(crate) asked: BTreeMap<String, (u64, u64)>,
+    /// The last look at each packet's pull request, by file (`model::factory_land`).
+    pub(crate) looks: BTreeMap<(String, u64), Result<crate::model::factory_land::Look, String>>,
 }
 
 impl Factories {

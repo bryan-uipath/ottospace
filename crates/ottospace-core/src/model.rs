@@ -3861,6 +3861,12 @@ pub enum Action {
         file: String,
         entry: crate::factory_log::Entry,
     },
+    /// What GitHub says of packet `packet`'s pull request (`Model::lands`), or why it is not known. The shell's alone.
+    FactoryLooked {
+        file: String,
+        packet: u64,
+        look: Result<crate::model::factory_land::Look, String>,
+    },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
         on: bool,
@@ -5336,6 +5342,7 @@ impl Action {
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
             | Action::FactoryResult { .. }
+            | Action::FactoryLooked { .. }
             | Action::SetApplets { .. }
             | Action::SetHistory { .. }
             | Action::HistoryOpen { .. }
@@ -6306,6 +6313,7 @@ impl Action {
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
             | Action::FactoryResult { .. }
+            | Action::FactoryLooked { .. }
             | Action::SetApplets { .. }
             | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
@@ -6873,6 +6881,13 @@ pub enum Effect {
     FactoryLog {
         file: String,
         entry: crate::factory_log::Entry,
+    },
+    /// Make this pull request ready and label it `factory_land::LABEL`, or (`on` false) take both back, while `head`
+    /// is its last commit; then look again (`Action::FactoryLooked`).
+    FactoryTag {
+        watched: crate::model::factory_land::Watched,
+        head: String,
+        on: bool,
     },
     /// The Projects order or an open time changed: write `projects.json` (`projects::Kept`).
     SaveProjects {
@@ -7902,6 +7917,7 @@ pub mod dispatch_rows;
 pub mod editing;
 pub mod editor;
 mod explorer;
+pub mod factory_land;
 pub mod factory_run;
 pub mod finish;
 pub mod goto;
@@ -14644,6 +14660,7 @@ impl Model {
             }
             Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry, effects),
             Action::FactoryResult { task, given } => self.packet_result(task, given, effects),
+            Action::FactoryLooked { file, packet, look } => self.factory_looked(&file, packet, look, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.nothing_listed();
@@ -21295,6 +21312,7 @@ mod tests {
         Action::SetFactoryLog { .. },
         Action::FactoryLogged { .. },
         Action::FactoryResult { .. },
+        Action::FactoryLooked { .. },
         Action::SetApplets { .. },
         Action::SetHistory { .. },
         Action::HistoryOpen { .. },
@@ -22175,6 +22193,7 @@ mod tests {
             Action::SetFactories { on: true, listed: Vec::new() },
             Action::SetFactoryLog { file: "/f/a.yml".into(), log: Ok(Vec::new()) },
             Action::FactoryResult { task: 1, given: Default::default() },
+            Action::FactoryLooked { file: "/f/a.yml".into(), packet: 1, look: Err(text()) },
             Action::FactoryLogged {
                 file: "/f/a.yml".into(),
                 entry: crate::factory_log::State::default().add("todo", "a", 1).unwrap(),

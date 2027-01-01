@@ -130,6 +130,7 @@ mod evidence;
 mod explorer_pane;
 mod factories;
 mod factory_floor;
+mod factory_land;
 mod factory_store;
 mod features;
 mod field;
@@ -1640,6 +1641,7 @@ struct Workspace {
     routines: routines::Reader,
     /// Reads `<home>/factories` and the repositories' own while the Factories section is open.
     factories: factories::Reader,
+    lander: factory_land::Lander,
     /// The factories' cities on show (`factory_floor`).
     floors: factory_floor::Floors,
     /// Reads `<home>/apps` while the Apps section is open, and answers apps' pages.
@@ -2337,6 +2339,7 @@ impl Workspace {
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_factories(window, cx);
+                        this.tick_lands(window, cx);
                         this.tick_applets(window, cx);
                         this.tick_own_section(window, cx);
                         this.tick_status_items(window, cx);
@@ -2656,6 +2659,7 @@ impl Workspace {
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             factories: factories::Reader::new(),
+            lander: factory_land::Lander::new(),
             applets: applets::Reader::new(),
             workers: workers::Link::default(),
             history: history::Reader::new(),
@@ -3561,6 +3565,7 @@ impl Workspace {
                 Effect::LocalForget { pane } => self.web.local_forget(*pane),
                 Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
                 Effect::FactoryLog { file, entry } => self.factory_append(file, entry, window, cx),
+                Effect::FactoryTag { watched, head, on } => self.land_tag(watched, head, *on),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));
@@ -12763,6 +12768,7 @@ impl Workspace {
                 Some(InlineInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(InlineInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(InlineInput::Packet { back: Some(_), .. }) => ("", "↵ send back · esc cancels"),
                 Some(InlineInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Board { .. }) => ("", "↵ leave it, then the next · ⇧↵ new line · esc ends"),
                 Some(InlineInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
