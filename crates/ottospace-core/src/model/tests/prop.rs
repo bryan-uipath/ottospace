@@ -4342,7 +4342,8 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
-        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo")];
+        let two = "claude/claude-opus-5-6@high | codex/gpt-6-astra";
+        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo"), Some(two)];
         let saved = (0..g.rng.below(3))
             .map(|_| {
                 let (name, runner, model) =
