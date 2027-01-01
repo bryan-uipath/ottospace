@@ -958,6 +958,7 @@ mod tests {
         ask(&mut m, asks(pane, 1, uses.clone()));
         answer(&mut m, pane, true);
         m.update(Action::ToggleSection { section: crate::model::Section::Apps }.sent_by(Origin::User));
+        assert_eq!(m.selected_applet().as_deref(), Some("wheel"));
         let row = MenuOf::Row(ListRow::Applet("wheel".into()));
         m.update(Action::RowMenu { row, dots: None, keys: false }.sent_by(Origin::User));
         let menu = m.row_menu.clone().unwrap();

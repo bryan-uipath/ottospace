@@ -196,8 +196,8 @@ pub struct Reader {
     /// An errors file was written: the apps are read again, for their ⋯.
     erred: Arc<AtomicBool>,
     log: log::Told,
-    /// The app whose hover `i` shows, in list mode (`applet_about`).
-    about: Option<String>,
+    /// The app whose hover `i` shows, in list mode, and where its row was (`applet_about`).
+    about: Option<(String, gpui::Bounds<gpui::Pixels>)>,
 }
 
 /// A request's number, and what came of it.
@@ -711,20 +711,25 @@ impl Workspace {
 
     /// `i` in list mode: the selected app's hover, beside its row, until the next key.
     pub(crate) fn applet_about(&mut self, was: Option<String>, cx: &mut Context<Self>) {
-        self.applets.about = self.model.selected_applet().filter(|id| was.as_ref() != Some(id));
+        let id = self.model.selected_applet().filter(|id| was.as_ref() != Some(id));
+        let row = |id: &String| {
+            let at = self.model.applets.listed.iter().position(|app| app.id == *id)?;
+            self.marks.borrow().get(&Mark::Applet(at)).copied()
+        };
+        self.applets.about = id.and_then(|id| Some((id.clone(), row(&id)?)));
         cx.notify();
     }
 
     /// What `i` shows, gone: whose it was.
     pub(crate) fn applet_about_end(&mut self) -> Option<String> {
-        self.applets.about.take()
+        self.applets.about.take().map(|(id, _)| id)
     }
 
     pub(crate) fn render_applet_about(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let id = self.applets.about.as_ref().filter(|id| self.model.selected_applet().as_ref() == Some(id))?;
-        let at = self.model.applets.listed.iter().position(|app| app.id == *id)?;
-        let row = *self.marks.borrow().get(&Mark::Applet(at))?;
-        let card = self.applet_hover(&self.model.applets.listed[at]);
+        let (id, row) = self.applets.about.as_ref()?;
+        let app = self.model.applets.listed.iter().find(|app| app.id == *id)?;
+        let card = self.applet_hover(app);
+        self.model.selected_applet().filter(|of| of == id)?;
         let card = div().occlude().child(cx.new(|_| card));
         let beside = gpui::anchored().position(row.bottom_left()).snap_to_window_with_margin(px(8.));
         Some(gpui::deferred(beside.child(card)))

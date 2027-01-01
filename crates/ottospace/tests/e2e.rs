@@ -43012,7 +43012,6 @@ fn apps_section_allows_nothing_until_every_line_was_on_show() {
         })
     };
     let pane = card()["pane"].as_u64().unwrap();
-    otto.call(json!({"cmd": "split", "axis": "down", "kind": "empty"}));
     std::thread::sleep(Duration::from_millis(1_000));
     let record = home.join("apps.json");
     let allow = || {
@@ -43096,6 +43095,9 @@ fn apps_section_asks_for_all_an_app_lists_in_one_dialog_as_it_opens() {
     assert_eq!(bar()["cards"], json!([]));
 
     // Its hover by a key, until the next one.
+    if otto.drawn()["overlays"]["sidebar"].is_null() {
+        otto.call(json!({"cmd": "section", "section": "apps"}));
+    }
     if otto.call(json!({"cmd": "state"}))["mode"] != "list" {
         otto.user_key("cmd-ctrl-e");
     }

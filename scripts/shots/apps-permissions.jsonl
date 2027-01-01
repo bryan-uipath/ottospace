@@ -4,7 +4,7 @@
 {"write":"bin/curl","text":"#!/bin/sh\ncat > /dev/null\nprintf 'made up'\nprintf 200 >&2\n","executable":true,"first":true}
 {"write":"bin/gh","text":"#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n{}'\n","executable":true,"first":true}
 {"write":"home/apps/board/app.json","text":"{\"name\": \"Review board\", \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"read\"}, \"api.github.com\": {\"login\": \"gh\", \"access\": \"write\"}}}}","first":true}
-{"write":"home/apps/board/index.html","text":"<body style='padding:320px 32px 0'><h1>Review board</h1><p>Three to read.</p><script type=module>taloplex.ready(); for (const url of ['https://api.example.com/', 'https://api.github.com/user']) taloplex.fetch(url).catch(() => {})</script>","first":true}
+{"write":"home/apps/board/index.html","text":"<body style='padding:400px 32px 0'><h1>Review board</h1><p>Three to read.</p><script type=module>taloplex.ready(); for (const url of ['https://api.example.com/', 'https://api.github.com/user']) taloplex.fetch(url).catch(() => {})</script>","first":true}
 {"section":"apps"}
 {"until":"apps_bar.rows","len":1}
 {"cmd":"key","keys":"enter","as":"user"}
