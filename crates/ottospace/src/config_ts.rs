@@ -1111,11 +1111,11 @@ mod tests {
         let gave = |text: &str| TagContext { text: Some(text.into()), error: None };
         let failed = |why: &str| TagContext { text: None, error: Some(why.into()) };
         let said = contexts(&bun, text, &asked, Answers::kept_in(dir.join("data")), &quits).unwrap();
-        let late = failed("context: it took too long");
+        let late = failed("it took too long");
         let nothing = TagContext::default();
         assert_eq!(
             said,
-            [gave("T-1 Export"), late, failed("no such ticket"), nothing, failed("context: it gave no text")]
+            [gave("T-1 Export"), late, failed("no such ticket"), nothing, failed("it gave no text")]
         );
         // One that never gives the turn back ends with the run.
         let text = "import { tags } from \"taloplex\";\ntags(\"A\", { mark: \"#\", list: () => [], context: () => { for (;;); } });";

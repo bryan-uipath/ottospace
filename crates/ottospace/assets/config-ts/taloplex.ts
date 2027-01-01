@@ -271,14 +271,14 @@ export function checkedTags(all: unknown, mark: "#" | "^"): Tag[] {
 /** What the list `title` tells an agent about `tag`, or why not: `host.ts` asks. The run ends 5 s after it began. */
 export async function contextOf(title: string, tag: Tag): Promise<{ text?: string; error?: string }> {
   const late = new Promise<never>((_, no) => {
-    setTimeout(() => no(new Error("context: it took too long")), Math.max(0, 4_300 - performance.now()));
+    setTimeout(() => no(new Error("it took too long")), Math.max(0, 4_300 - performance.now()));
   });
   try {
     const list = tagLists.find((list) => list.title === title);
     if (!list) throw new Error("config.ts did not register it this time");
     const text = await Promise.race([list.about?.(tag), late]);
     if (text == null) return {};
-    if (typeof text !== "string") throw new Error("context: it gave no text");
+    if (typeof text !== "string") throw new Error("it gave no text");
     // Taloplex cuts it to what is told.
     return { text: text.slice(0, 20_000).toWellFormed() };
   } catch (thrown: any) {
