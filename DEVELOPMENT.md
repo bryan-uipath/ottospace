@@ -392,6 +392,8 @@ A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust
 4. Once paired the worker starts, and starts at each login (the window's box). Add folder… grants a
    folder the Mac's tasks may work in. Each agent there asks first until you pick Auto (or, under Grants,
    Full access).
+5. On another network too (home, work): there, Copy the Mac's address again, then Add address… beside the Mac
+   on the PC. The worker tries each.
 
 A branch's build: `gh workflow run windows.yml --ref <branch>`, then its run's
 `ottospace-worker-windows` artifact. The worker alone, built on a Mac or Linux (what the app carries for Connect…): `scripts/worker-windows`.
