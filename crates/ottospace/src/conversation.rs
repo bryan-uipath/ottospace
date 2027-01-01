@@ -1507,12 +1507,20 @@ impl Workspace {
             let sent =
                 crate::ui::dialog::row("Sent", small("`Task: ` before your words, the tags read out of them".into()));
             let folder = added.folder.clone().map(|folder| crate::ui::dialog::row("Folder", small(folder)));
+            let context = (!added.context.is_empty()).then(|| {
+                let said = |(name, gave): &(String, bool)| {
+                    if *gave { name.clone() } else { format!("{name} (nothing given)") }
+                };
+                let all: Vec<String> = added.context.iter().map(said).collect();
+                crate::ui::dialog::row("Tags", small(format!("what config.ts gave of {}", all.join(", "))))
+            });
             let routine = added
                 .authoring
                 .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
             // Past its room it scrolls: it never covers the message box.
             let rows = div().id("chat-context-rows").max_h(px(room.clamp(0., 240.))).overflow_y_scroll();
-            let rows = rows.flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
+            let rows =
+                rows.flex().flex_col().gap_1().pl_3().child(sent).children(context).children(guidance).children(tools);
             let rows = rows.children(brief).children(skills).children(folder).children(routine);
             let id = format!("chat-context-list:{key}");
             // Marked only in a test run: a mark is a sneak target, and the list does nothing.
@@ -2554,6 +2562,7 @@ impl Workspace {
                     "context": chat.added.as_ref().map(|added| serde_json::json!({
                         "items": added.count(), "via": added.via, "tools": added.tools.len(),
                         "briefed": added.briefed, "folder": added.folder.is_some(),
+                        "tags": added.context.iter().map(|(_, gave)| gave).collect::<Vec<_>>(),
                         "open": look.is_some_and(|look| look.context),
                     })),
                 }),

@@ -45,23 +45,44 @@ impl Workspace {
     /// Reads the item due next, while the bar is on show and the Mac is neither locked nor just awake.
     pub(crate) fn tick_status_items(&mut self, window: &Window, cx: &mut Context<Self>) {
         let now = now_ms();
-        let from = self.config_ts.looks.look(now, loop_ms());
-        self.config_ts.items_at = None;
-        let Some((at, id)) = self.model.item_next(self.status_fit.get().items_hidden, now) else { return };
-        let (at, id) = (at.max(from), id.to_string());
-        // SAFETY: GPUI's own view, on the main thread.
-        if !crate::ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) }) {
-            // The frame that shows it again wakes the loop.
-            return;
-        }
-        if at > now {
-            self.config_ts.items_at = Some(at);
-        } else if ottospace_mac::window::screen_locked() {
-            self.config_ts.looks.wait(now + LOCKED_MS);
-            self.config_ts.items_at = Some(now + LOCKED_MS);
-        } else {
+        // Each tick: it finds a sleep by what passed since the last look.
+        self.config_ts.looks.look(now, loop_ms());
+        let next = self.model.item_next(self.status_fit.get().items_hidden, now).map(|(at, id)| (at, id.to_string()));
+        let due = next.as_ref().map_or(Err(None), |(at, _)| self.reads_at(*at, now, false, window));
+        self.config_ts.items_at = due.err().flatten();
+        if let (Ok(()), Some((_, id))) = (due, next) {
             self.dispatch(Action::ConfigTs(Step::ItemRead { id }), Origin::System, window, cx);
         }
+    }
+
+    /// Reads the list of tags due next, on the same terms, but the first of a text with the window out of sight too:
+    /// a task may start of its own.
+    pub(crate) fn tick_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let next = self.model.tags_next(now).map(|(at, title)| (at, title.to_string()));
+        let due = next.as_ref().map_or(Err(None), |(at, _)| self.reads_at(*at, now, *at == 0, window));
+        self.config_ts.tags_at = due.err().flatten();
+        if let (Ok(()), Some((_, title))) = (due, next) {
+            self.dispatch(Action::ConfigTs(Step::TagsRead { title }), Origin::System, window, cx);
+        }
+    }
+
+    /// Whether what is due `at` may run now, `unseen` also with the window out of sight; `Err`: when to look again, none
+    /// where the frame that shows it wakes the loop.
+    fn reads_at(&mut self, at: u64, now: u64, unseen: bool, window: &Window) -> Result<(), Option<u64>> {
+        let at = at.max(self.config_ts.looks.look(now, loop_ms()));
+        // SAFETY: GPUI's own view, on the main thread.
+        if !unseen && !crate::ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) }) {
+            return Err(None);
+        }
+        if at > now {
+            return Err(Some(at));
+        }
+        if ottospace_mac::window::screen_locked() {
+            self.config_ts.looks.wait(now + LOCKED_MS);
+            return Err(Some(now + LOCKED_MS));
+        }
+        Ok(())
     }
 
     /// Tells the live process what is live now, and the Mac's load.
@@ -164,6 +185,12 @@ impl Workspace {
         if let Some(id) = id {
             self.dispatch(Action::ConfigTs(Step::ItemClick { id, axis: Axis::Right }), self.input, window, cx);
         }
+    }
+
+    /// The lists of tags as the state gives them: no title and no name.
+    pub(crate) fn tag_lists_json(&self) -> serde_json::Value {
+        let list = |(waits, read, failed)| serde_json::json!({ "waits": waits, "read": read, "failed": failed });
+        self.model.tag_lists().into_iter().map(list).collect()
     }
 
     /// The items as the state gives them, never a word of theirs: how often each is read (0: live), whether it froze too often (`off`), waits for the user,

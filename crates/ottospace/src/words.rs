@@ -72,7 +72,7 @@ impl Workspace {
     }
 
     /// What a word and an icon share: its id and sneak mark, the hover, the tooltip and the click.
-    fn row_button(
+    pub(crate) fn row_button(
         &self,
         control: String,
         tip: &'static str,

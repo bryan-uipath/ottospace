@@ -313,17 +313,21 @@ impl Model {
 
     /// `AgentOpen`: the file of the agent whose row is `key` in a viewer, as its source (one of it
     /// in the tab already, focused); a built-in with no file has one written first. `memory`: its
-    /// memory's file, a new one's heading written first if none.
+    /// memory's file, a new one's heading written first if none; `%atlas`, that machine's notes.
     pub(super) fn agent_open(&mut self, key: &str, memory: bool, effects: &mut Vec<Effect>) {
         let Some(dir) = self.agents_dir.clone() else { return };
-        let found = match memory {
-            true => {
-                self.memory_of_row(key).map(|name| (crate::memory::file_of(&name), Some(crate::memory::seed(&name))))
+        let machine = key.strip_prefix('%').filter(|_| memory);
+        let found = match (machine, memory) {
+            (Some(name), _) => {
+                let paired = self.worker_named(name).and_then(|w| Some((self.machine_path(&w.name)?, &w.name)));
+                paired.map(|(path, name)| (path, Some(crate::memory::seed(name))))
             }
-            false => self.agent_file(key),
+            (None, true) => self
+                .memory_of_row(key)
+                .map(|name| (format!("{dir}/{}", crate::memory::file_of(&name)), Some(crate::memory::seed(&name)))),
+            (None, false) => self.agent_file(key).map(|(file, seed)| (format!("{dir}/{file}"), seed)),
         };
-        let Some((file, seed)) = found else { return };
-        let path = format!("{dir}/{file}");
+        let Some((path, seed)) = found else { return };
         if let Some(text) = seed {
             effects.push(Effect::AgentSeed { path: path.clone(), text });
         }
