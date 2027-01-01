@@ -325,7 +325,7 @@ mod tests {
         let save = note(&m, 9).unwrap();
         assert_eq!((save.path.as_str(), save.machine), ("/machines/atlas.md", true));
         let text = crate::memory::apply("", &save.agent, &save.op).unwrap();
-        m.update(Action::AgentMemory { id, text, machine: true }.sent_by(Origin::Worker(WorkerId(9))));
+        m.update(Action::AgentMemory { id, text, machine: true }.sent_by(Origin::Socket));
         let told = m.memory_given(id).unwrap();
         assert!(told.contains("- [screen] xvfb-run") && told.contains("agent_memory"), "{told}");
         m.tasks.get_mut(id).unwrap().routine = Some("nightly".into());

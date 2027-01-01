@@ -81,7 +81,8 @@ impl Workspace {
         let save = self.model.memory_there(by, worker, key, note)?;
         let text = crate::memory_write(Path::new(&save.path), &save.agent, &save.op).map_err(|why| unsaved(&why))?;
         let said = json!({ "ok": true, "memory": { "machine": save.agent } }).to_string();
-        self.dispatch(Action::AgentMemory { id: by, text, machine: true }, Origin::Worker(worker), window, cx);
+        // An agent's act, checked above: a worker itself may send none (`Origin::Worker`).
+        self.dispatch(Action::AgentMemory { id: by, text, machine: true }, Origin::Socket, window, cx);
         Ok(said)
     }
 }
