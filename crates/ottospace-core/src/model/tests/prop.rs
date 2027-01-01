@@ -3926,6 +3926,7 @@ const MAKERS: &[Make] = &[
         use crate::model::config_ts::{Own, Registered, Step};
         use crate::model::own_layers::{OwnLayer, Pin};
         use crate::model::own_sections::{Icon, OwnSection, Row};
+        use crate::model::own_status::{Allowed, Item, OwnStatus};
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
@@ -3933,12 +3934,16 @@ const MAKERS: &[Make] = &[
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
             let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
+            let status =
+                |id: &str| OwnStatus { title: "It".into(), id: id.into(), every: 10_000, chars: 12, workspace: true };
+            let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
             let layers = if g.rng.coin() { vec![OwnLayer { title: "Sentry".into() }] } else { vec![] };
-            Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] }, layers }
+            let sections = if g.rng.coin() { vec![section] } else { vec![] };
+            Registered { commands: vec![own(g)], sections, statuses, layers }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
         let (folder, layer) = (g.repo_path(), g.rng.below(2) as u16);
-        Action::ConfigTs(match g.rng.below(22) {
+        Action::ConfigTs(match g.rng.below(27) {
             17 | 18 => Step::Layer { folder, layer },
             19 => Step::LayerRefresh { folder, layer },
             20 => {
@@ -3953,6 +3958,17 @@ const MAKERS: &[Make] = &[
                 let beside = g.rng.coin().then(|| g.pane());
                 Step::PinOpen { folder, layer, read, pin, browser: g.rng.coin(), beside }
             }
+            22 | 23 => Step::ItemRead { id: g.name(&["one", "two"]).into() },
+            24 | 25 => {
+                let open = Some(g.name(&["https://example.com/", "/s/a.md", "file:///s"]).to_string());
+                let said = if g.rng.coin() {
+                    Ok(Some(Item { text: g.text(), open, ..Item::default() }))
+                } else {
+                    Err(g.text())
+                };
+                Step::ItemSaid { now: g.m.now, said }
+            }
+            26 => Step::ItemClick { id: g.name(&["one", "two"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
@@ -3984,7 +4000,9 @@ const MAKERS: &[Make] = &[
             4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => {
                 let (file, on) = (g.rng.coin().then(|| hash(g)), g.rng.coin().then(|| hash(g)));
-                Step::Read { file, on, reloads: g.rng.coin(), saved: g.rng.coin() }
+                let one = || Allowed::These(vec!["one".into()]);
+                let items = if g.rng.coin() { one() } else { Allowed::All };
+                Step::Read { file, on, reloads: g.rng.coin(), saved: g.rng.coin(), items }
             }
         })
     },
@@ -6705,6 +6723,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if let Some(id) = confirm.audit => m.audited(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
+            None if let Some(ids) = &confirm.config_ts_items => !ids.is_empty() && m.items_ask(ids),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
@@ -11346,6 +11365,17 @@ impl Run {
                     });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
                 }
+                // One the user lets run by itself, of the text turned on.
+                Effect::ConfigTsItem { hash, id, .. } => ensure!(
+                    m.features.on(Feature::ConfigTs)
+                        && m.config_ts.on.as_ref() == Some(hash)
+                        && m.config_ts.items.lets(id),
+                    "{action:?} reads an item the user did not let run"
+                ),
+                Effect::ConfigTsItems { .. } => ensure!(
+                    user || matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Ran { .. })),
+                    "{origin:?}'s {action:?} lets items run"
+                ),
                 // Of a layer that is on alone, of the text turned on or Taloplex's own; picked by the user alone.
                 Effect::ConfigTsPins { hash, title, folder, ask: _ } => {
                     let all = m.city_layers_on(folder);
@@ -12748,6 +12778,9 @@ fn code(sent: &Envelope) -> String {
             }
             _ if matches!(token.as_str(), "Own" | "Registered") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::model::config_ts::{token}")
+            }
+            _ if matches!(token.as_str(), "OwnStatus" | "Item") && text.get(end + 1) == Some(&'{') => {
+                out += &format!("crate::model::own_status::{token}")
             }
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",

@@ -39,7 +39,7 @@ The file's top level has `command`, `section`, `cityLayer` and `shell.cmd` alone
 | `ai.ask` | once allowed | yes | no |
 | `editor.open`, `files.read`, `on("ran")` | the app's own files | no: it has your files, and `shell.cmd` | no |
 | `section` | no: its place is its pane, and its page would have to run while it is closed | yes | `config.ts` |
-| `status`, on a timer or live ([proposed](config-ts/status.md)) | no: it shows only in its pane | yes | no |
+| `status`, on a timer ([status.md](config-ts/status.md)); live: a plan | no: it shows only in its pane | yes | no |
 | `cityLayer` ([design](code-city/layers/plan.md)) | no: as `section` | yes | `pins` |
 | `review.tour(folder)` (proposed there) | not yet: once allowed, as its paths and words are yours | yes | no |
 | `open.file` | not yet: `editor.open` has its own files | yes, in a command alone | `config.ts` |
