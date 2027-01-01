@@ -328,7 +328,8 @@ impl RunDir {
     fn write(&self, folder: &str, text: &str) -> std::io::Result<()> {
         let dir = self.0.join(folder);
         config::write_private(&dir, FILE, text.as_bytes())?;
-        if text == BUILT_INS {
+        // A test puts lines before ours, e.g. a PATH of its own.
+        if text.ends_with(BUILT_INS) {
             config::write_private(&dir, PROJECTS.0, PROJECTS.1.as_bytes())?;
         }
         Ok(())
