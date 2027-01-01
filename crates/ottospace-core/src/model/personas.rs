@@ -825,7 +825,7 @@ mod tests {
             m.update(Action::ViewerKey { key: key.into() });
         }
         m.update(Action::FieldEdit { edit: Edit::Insert("terser".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         m.update(Action::DiffCommentsSend);
         assert_eq!(m.compose_agent.as_deref(), Some("bob"));
         assert!(m.compose.as_ref().is_some_and(|line| line.text().contains("terser")));

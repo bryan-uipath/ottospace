@@ -892,6 +892,11 @@ impl Workspace {
                 let project = Some(name.to_string()).filter(|name| !name.is_empty());
                 Some(Action::ToggleProject { project, done: kind == "project-done" })
             }
+            // With no name: this Mac.
+            ("task-machine" | "task-machine-done", _) => {
+                let machine = Some(name.to_string()).filter(|name| !name.is_empty());
+                Some(Action::ToggleMachine { machine, done: kind == "task-machine-done" })
+            }
             ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
             // A Routines group's heading, by its repository (none: global).
             ("routine-group", _) => {
@@ -982,7 +987,7 @@ impl Workspace {
                 None
             }
             ("top", "fill") => Some(Action::FillDisplay),
-            ("zen", _) => Some(Action::Zen),
+            ("zen", _) => Some(Action::ZenLeave),
             // The bug button's label: a report starts as by its click (the core refuses one not the user's).
             ("top", "bug") => {
                 self.error = self.bug_start(self.input, window, cx).err();

@@ -157,6 +157,7 @@ impl Workspace {
                 role,
                 verdict: copied.verdict,
                 text,
+                there: None,
             };
             let answer = this.update_in(cx, |this, window, cx| match this.add_proof(proof, window, cx) {
                 Ok((n, replaced)) => {
@@ -201,8 +202,12 @@ impl Workspace {
         let newest = evidence::replaces(&old, &proof).into_iter().max();
         let page = proof.kind == Kind::Html;
         // A page of this Mac's own is not sealed: never taken for a machine's.
-        let same = |p: &Proof| p.name == proof.name && p.tree.is_none() && web::sealed(&p.file) == page;
-        let newest = old.into_iter().find(|p| Some(p.n) == newest && same(p));
+        let same = |p: &Proof| {
+            p.name == proof.name && p.there == proof.there && p.tree.is_none() && web::sealed(&p.file) == page
+        };
+        // Another attached by its path since: a reply names this one by a number of its own.
+        let since = |p: &Proof| p.there.is_some() && old.iter().any(|later| later.n > p.n && later.there == p.there);
+        let newest = old.iter().find(|p| Some(p.n) == newest && same(p) && !since(p)).cloned();
         let (kind, kept) = (proof.kind, copy_name(&proof.name, at));
         let kept = if page { web::seal(&kept) } else { kept };
         let work = cx.background_executor().spawn(async move {
@@ -500,6 +505,13 @@ fn commit(checkout: &Path) -> (Option<String>, bool) {
 /// then committed: still current). `None`: no commit, or git cannot say.
 pub(crate) fn tree(checkout: &Path) -> Option<String> {
     ottospace_moves::take::tree(checkout, "--update", std::time::Duration::from_secs(30))
+}
+
+/// `path` is a kept copy of a piece still kept.
+pub(crate) fn keeps(model: &ottospace_core::Model, path: &str) -> bool {
+    let path = Path::new(path);
+    let task = path.parent().and_then(|dir| dir.file_name()?.to_str()?.parse().ok());
+    task.is_some_and(|task: TaskId| model.evidence.of(task).any(|p| path.ends_with(&p.file)))
 }
 
 /// Where piece `n` of task `task`'s kept copy is.

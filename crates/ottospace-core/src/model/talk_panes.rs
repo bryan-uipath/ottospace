@@ -106,7 +106,7 @@ impl Model {
         let empty = |id: &PaneId| {
             self.pane(*id).is_some_and(|p| p.kind == Kind::Empty)
                 && !self.offer_waits(*id)
-                && !self.marks.unfilled().iter().any(|waiting| waiting.pane == *id)
+                && !self.unfilled.iter().any(|waiting| waiting.pane == *id)
                 && self.stack_of(*id).is_none()
         };
         let empty = at.filter(empty).or_else(|| shown.iter().copied().find(empty));

@@ -20,6 +20,15 @@ pub(crate) struct Asked {
     pub(crate) id: Value,
 }
 
+/// How a call's answer goes back.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Back {
+    /// In the control line that asked (Claude Code).
+    Control { request: Value, id: Value },
+    /// As its JSON-RPC request's result (Codex).
+    Rpc { id: Value },
+}
+
 /// `argv` with a server of ours named `server`, and its `tools` allowed.
 pub(crate) fn allow(mut argv: crate::Argv, server: &str, tools: &[&str]) -> crate::Argv {
     let config = json!({ "mcpServers": { server: { "type": "sdk", "name": server } } }).to_string();
@@ -58,10 +67,18 @@ pub(crate) fn serve(request: &Value, message: &Value, server: &str, tools: Value
 }
 
 /// The line that gives a call its answer, or why it failed.
-pub(crate) fn told(request: &Value, id: &Value, said: &Result<String, String>) -> String {
+pub(crate) fn told(back: &Back, said: &Result<String, String>) -> String {
     let (Ok(text) | Err(text)) = said;
-    let result = json!({ "content": [{ "type": "text", "text": text }], "isError": said.is_err() });
-    answer(request, id, "result", result)
+    match back {
+        Back::Control { request, id } => {
+            let result = json!({ "content": [{ "type": "text", "text": text }], "isError": said.is_err() });
+            answer(request, id, "result", result)
+        }
+        Back::Rpc { id } => {
+            let content = json!([{ "type": "inputText", "text": text }]);
+            json!({ "id": id, "result": { "contentItems": content, "success": said.is_ok() } }).to_string()
+        }
+    }
 }
 
 /// A JSON-RPC answer (`part`: `result` or `error`) in the control line that carries it. A notification

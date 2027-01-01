@@ -1,10 +1,10 @@
-//! Rebuilt tabs in the shell: hosting the app window an empty pane waits for, and the keys of a name
-//! being typed. The rules are the core's (`ottospace_core::marks`).
+//! Rebuilt tabs in the shell: hosting the app window an empty pane waits for. The rules are the core's
+//! (`ottospace_core::records`).
 
 use std::hash::{BuildHasher, Hasher};
 
-use gpui::{Context, KeyDownEvent, Window};
-use ottospace_core::marks::{self, MarkInput, Pick};
+use gpui::{Context, Window};
+use ottospace_core::records::{self, Pick};
 use ottospace_core::settings::Installed;
 use ottospace_core::{Action, Axis, Kind, Origin, PaneId};
 use ottospace_mac::{ax, capture, icon};
@@ -34,60 +34,6 @@ impl Workspace {
         self.terminals.iter().filter_map(|(id, terminal)| Some((*id, terminal.cwd()?))).collect()
     }
 
-    /// While a name is typed it takes every key: its text, ⌫, ↵ and Esc.
-    pub(crate) fn mark_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
-        let key = &event.keystroke;
-        // A comment's ⇥: who sees it; ⌃G: a bigger field, or back.
-        let tall = key.key == "g" && key.modifiers.control;
-        if (key.key == "tab" || tall)
-            && let Some(MarkInput::Comment { pane, .. }) = self.model.mark_input
-            && let Some(typed) = self.model.typed_comment(pane)
-        {
-            cx.stop_propagation();
-            use ottospace_core::model::threads::ThreadAct;
-            let next = self.model.seen_next(pane, typed.id, typed.to, typed.pr);
-            let act = if tall { ThreadAct::Tall } else { next };
-            self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
-            return cx.notify();
-        }
-        // The box's name: ⇥ and ⇧⇥ go to its next picker, as from the line.
-        if key.key == "tab" && matches!(self.model.mark_input, Some(MarkInput::Name { .. })) {
-            cx.stop_propagation();
-            let delta = if key.modifiers.shift { -1 } else { 1 };
-            self.dispatch(Action::ComposePickerStep { delta }, self.input, window, cx);
-            return cx.notify();
-        }
-        // A name is a text field: it edits as the others do, and what types text is left to
-        // the input method.
-        if !matches!(key.key.as_str(), "escape" | "enter") {
-            if self.field_key(event, window, cx) {
-                cx.stop_propagation();
-            }
-            return;
-        }
-        cx.stop_propagation();
-        let action = match key.key.as_str() {
-            "escape" => Action::MarkCancel,
-            "enter"
-                if key.modifiers.shift
-                    && matches!(self.model.mark_input, Some(MarkInput::Comment { .. } | MarkInput::Board { .. })) =>
-            {
-                Action::FieldEdit { edit: ottospace_core::edit::Edit::Insert("\n".into()) }
-            }
-            "enter" if !event.is_held => Action::MarkSubmit,
-            _ => return,
-        };
-        self.dispatch(action, self.input, window, cx);
-        // The key that ended the wait is still down: its repeats are for nothing else. A held ↵
-        // after a rename must not run what sits at the shell's prompt.
-        self.sneak_spent = self.model.mark_input.is_none();
-        // From a moved page's window its address is still to be sent.
-        if self.stage_window(window) {
-            let ws = cx.entity();
-            cx.defer(move |cx| ws.update(cx, |ws, _| ws.sneak_spent = ws.model.mark_input.is_none()));
-        }
-    }
-
     /// Carries out `Effect::HostWindow`: hosts the app's window, or starts the app first.
     pub(crate) fn host_window(
         &mut self,
@@ -101,7 +47,7 @@ impl Workspace {
         let app = (wanted.bundle.as_deref(), wanted.name.as_str());
         let same = |running: &capture::App| {
             let (bundle, _) = ax::app_identity(running.pid);
-            marks::same_app(app, (bundle.as_deref(), &running.name))
+            records::same_app(app, (bundle.as_deref(), &running.name))
         };
         let only = |pid: i32| self.host_only.is_none_or(|only| only == pid);
         // Apps with a window on screen; a test run's as the user's, with no stand-in by name.
@@ -112,13 +58,13 @@ impl Workspace {
         let pid = ax::running()
             .into_iter()
             .filter(|(pid, ..)| only(*pid))
-            .find_map(|(pid, bundle, name)| marks::same_app(app, (bundle.as_deref(), &name)).then_some(pid));
+            .find_map(|(pid, bundle, name)| records::same_app(app, (bundle.as_deref(), &name)).then_some(pid));
         let shown = |pid: i32| ax::Window::all_of(pid).iter().any(hostable);
         if let Some(pid) = pid.filter(|pid| shown(*pid)) {
             return self.host_window_of(pid, &wanted, window, cx);
         }
         // A restored pane waits for the user's "Open": no app is started at start by itself.
-        if let Some(why) = marks::without_window(&wanted.name, pid.is_some(), wanted.launch) {
+        if let Some(why) = records::without_window(&wanted.name, pid.is_some(), wanted.launch) {
             return Err(why);
         }
         if self.host_only.is_some() {
@@ -147,10 +93,16 @@ impl Workspace {
         let fact = |window: &ax::Window| {
             let id = window.id()?;
             let title = window.title().unwrap_or_default();
-            Some(marks::Window { id, title, main: Some(id) == main, pane: held(id), slot: self.model.slot_selects(id) })
+            Some(records::Window {
+                id,
+                title,
+                main: Some(id) == main,
+                pane: held(id),
+                slot: self.model.slot_selects(id),
+            })
         };
-        let facts: Vec<marks::Window> = windows.iter().filter_map(fact).collect();
-        match marks::pick_window(&wanted.title, &facts) {
+        let facts: Vec<records::Window> = windows.iter().filter_map(fact).collect();
+        match records::pick_window(&wanted.title, &facts) {
             Pick::Host(id) => {
                 // The pane to fill was closed while the app started: nothing to do.
                 let pane = wanted.into;
@@ -172,16 +124,16 @@ impl Workspace {
 
     /// The app a waiting pane names, for its "Open <App>".
     pub(crate) fn unfilled_app(&self, pane: PaneId) -> Option<String> {
-        let empty = self.model.marks.unfilled().iter().find(|empty| empty.pane == pane)?;
+        let empty = self.model.unfilled.iter().find(|empty| empty.pane == pane)?;
         match &empty.record.kind {
-            marks::RecordKind::App { name, .. } => Some(name.clone()),
+            records::RecordKind::App { name, .. } => Some(name.clone()),
             _ => None,
         }
     }
 
     /// Why an empty pane is empty, if a rebuilt tab left it so: drawn in the pane.
     pub(crate) fn unfilled_why(&self, pane: PaneId) -> Option<String> {
-        let empty = self.model.marks.unfilled().iter().find(|empty| empty.pane == pane)?;
+        let empty = self.model.unfilled.iter().find(|empty| empty.pane == pane)?;
         Some(empty.why.clone())
     }
 }

@@ -747,6 +747,8 @@ pub struct Item {
     /// The revision it was added at: a later one under the same id is another entry (a watched
     /// file read anew).
     pub born: u64,
+    /// `Transcript::there` as it was added.
+    pub there: Option<u32>,
     pub entry: Entry,
 }
 
@@ -1142,6 +1144,8 @@ pub enum Mood {
 pub struct Transcript {
     items: VecDeque<Item>,
     next: u64,
+    /// Its process was started on a machine: the number of the newest piece its agent attached (0: none).
+    pub(crate) there: Option<u32>,
     /// Bumped by every change to an entry's content; kept when a watched file is read anew, so a
     /// replaced file's rows never pass for the old ones (ids start again, revisions do not).
     revision: u64,
@@ -1347,7 +1351,7 @@ impl Transcript {
     fn push(&mut self, entry: Entry) {
         self.bytes += entry.bytes();
         let rev = self.stamp();
-        self.items.push_back(Item { id: self.next, rev, born: rev, entry });
+        self.items.push_back(Item { id: self.next, rev, born: rev, there: self.there, entry });
         self.next += 1;
         self.trim();
     }
@@ -2559,7 +2563,10 @@ mod tests {
             'o' => call(n, Some("gone"), Call::Done),
             _ => Entry::Assistant { text: Text::new("said"), streaming: false },
         };
-        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, entry: entry((n, c)) }).collect()
+        of.chars()
+            .enumerate()
+            .map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, there: None, entry: entry((n, c)) })
+            .collect()
     }
 
     fn grouped(of: &str) -> Vec<(std::ops::Range<usize>, usize)> {
@@ -2595,8 +2602,11 @@ mod tests {
             said,
             used(Read, 4, None),
         ];
-        let items: Vec<Item> =
-            entries.into_iter().enumerate().map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, entry }).collect();
+        let items: Vec<Item> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, there: None, entry })
+            .collect();
         let runs = uses(&items.iter().collect::<Vec<_>>());
         let drawn: Vec<_> = runs
             .iter()
