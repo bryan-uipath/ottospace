@@ -514,11 +514,11 @@ impl Model {
         }
     }
 
-    /// What its row says of a task in line: `Queued · 2nd in line · 5 of 5 running`; of one its repository's limit
-    /// holds, `Queued · next in line · 3 of 3 running in app`.
+    /// What its row says of a task in line: `2nd in line · 5 of 5 running`; of one its repository's limit
+    /// holds, `next in line · 3 of 3 running in app`.
     pub(super) fn queued_said(&self, lines: &[Line], id: TaskId) -> Option<String> {
         let (line, at) = Self::place_in(lines, id)?;
-        Some(format!("Queued · {} · {}", Self::nth_in_line(at + 1), self.line_full(line)))
+        Some(format!("{} · {}", Self::nth_in_line(at + 1), self.line_full(line)))
     }
 
     fn place_in(lines: &[Line], id: TaskId) -> Option<(&Line, usize)> {
@@ -663,7 +663,7 @@ pub(super) mod tests {
         let sections = m.task_sections(1_000);
         let later = sections.iter().find(|s| s.heading == Heading::Later).unwrap();
         let rows: Vec<_> = later.rows.iter().map(|row| (row.id, row.live.clone().unwrap())).collect();
-        let said = |place: &str| format!("Queued · {place} · 2 of 2 running");
+        let said = |place: &str| format!("{place} · 2 of 2 running");
         assert_eq!(rows, [(high, said("next in line")), (low, said("2nd in line"))]);
         // One waits for the user: its place is free.
         ends(&mut m, ids[0]);
@@ -709,9 +709,9 @@ pub(super) mod tests {
         assert_eq!(
             [high, low, waits].map(|id| fact(id).unwrap()),
             [
-                "Queued · next in line · 1 of 1 running on atlas",
-                "Queued · 2nd in line · 1 of 1 running on atlas",
-                "Queued · next in line · 1 of 1 running",
+                "next in line · 1 of 1 running on atlas",
+                "2nd in line · 1 of 1 running on atlas",
+                "next in line · 1 of 1 running",
             ]
         );
         ends(&mut m, first);
@@ -778,7 +778,7 @@ pub(super) mod tests {
             assert_eq!(started, [id], "{line}");
         }
         let fact = |m: &Model, id| m.queued_said(&m.room_lines(), id).unwrap();
-        assert_eq!(fact(&m, waits), "Queued · next in line · 2 of 2 running in app");
+        assert_eq!(fact(&m, waits), "next in line · 2 of 2 running in app");
         assert!(!m.due(1_100));
         ends(&mut m, first);
         let effects = tick(&mut m, 1_100);
@@ -799,7 +799,7 @@ pub(super) mod tests {
         let fact = |m: &Model, id| m.queued_said(&m.room_lines(), id).unwrap();
         assert_eq!(
             [app, next].map(|id| fact(&m, id)),
-            ["Queued · next in line · 1 of 1 running in app", "Queued · next in line · 2 of 2 running"]
+            ["next in line · 1 of 1 running in app", "next in line · 2 of 2 running"]
         );
         ends(&mut m, web);
         let effects = tick(&mut m, 1_100);
@@ -814,7 +814,7 @@ pub(super) mod tests {
         enter(&mut m, "one >web");
         let waits = ["two >app", "three >app"].map(|line| enter(&mut m, line).0);
         let fact = |m: &Model, id| m.queued_said(&m.room_lines(), id).unwrap();
-        let said = |place: &str| format!("Queued · {place} · 1 of 1 running");
+        let said = |place: &str| format!("{place} · 1 of 1 running");
         assert_eq!(waits.map(|id| fact(&m, id)), [said("next in line"), said("2nd in line")]);
         let with = m.in_line_with(waits[1]).unwrap();
         assert_eq!((with.running.len(), with.waiting.len(), with.at), (1, 2, 1));
@@ -1278,7 +1278,7 @@ pub(super) mod tests {
         let sections = m.task_sections(1_000);
         let later = sections.iter().find(|s| s.heading == Heading::Later).unwrap();
         let facts: Vec<_> = later.rows.iter().map(|row| (row.id, row.live.clone().unwrap())).collect();
-        let said = |place: &str| format!("Queued · {place} · 1 of 1 running");
+        let said = |place: &str| format!("{place} · 1 of 1 running");
         assert_eq!(facts, [(urgent, said("next in line")), (asks, said("2nd in line"))]);
         // A second one joins it.
         assert!(!sent(&says(&mut m, asks, "and this", false), asks));
