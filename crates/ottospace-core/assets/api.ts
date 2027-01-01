@@ -143,7 +143,7 @@ export type Item = {
 
 /** A name a task can be tagged with. */
 export type Tag = {
-  /** What follows the mark, e.g. `offline-sync` or `MST-1234`. One with a space, say, is in the pickers' lists alone. */
+  /** What follows the mark, e.g. `offline-sync` or `MST-1234`. For `#`, one with a space, say, is in the pickers' lists alone. */
   name: string;
   /** How the week's focus names it; its name if left out. */
   title?: string;

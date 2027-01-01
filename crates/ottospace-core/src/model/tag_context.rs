@@ -124,15 +124,15 @@ impl Model {
             Ok(said) => said,
             Err(why) => vec![Context { text: None, error: Some(why) }; asked],
         };
-        let failed: Vec<(&Told, String)> = (waits.told.iter().filter(|told| told.asked).zip(&said))
-            .filter_map(|(told, said)| Some((told, truncate(&one_line(said.error.as_deref()?), ERROR))))
-            .collect();
         // One card a list, as it says what to mend; a name is enough to find the task.
         let mut lists: Vec<&str> = Vec::new();
-        for (told, why) in &failed {
-            if !lists.contains(&told.of.as_str()) {
+        for (told, said) in waits.told.iter().filter(|told| told.asked).zip(&said) {
+            if let Some(why) = &said.error
+                && !lists.contains(&told.of.as_str())
+            {
                 lists.push(&told.of);
-                let text = format!("{}: its agent started without its “{}” context: {why}", told.name(), told.of);
+                let why = truncate(&one_line(why), ERROR);
+                let text = format!("No “{}” context for {}: {why}", told.of, told.name());
                 effects.push(Effect::ConfigTsFailed { title: Some(context_title(&told.of)), text });
             }
         }
@@ -209,6 +209,7 @@ mod tests {
     use crate::model::own_status::Allowed;
     use crate::model::own_tags::OwnTags;
     use crate::model::{Action, Origin};
+    use crate::transcript::View;
 
     fn step(m: &mut Model, step: Step) -> Vec<Effect> {
         m.update(Action::ConfigTs(step).sent_by(Origin::System))
@@ -221,7 +222,6 @@ mod tests {
     /// On: `#` of Work and `^` of Tickets, each with its tags and a context if `context`.
     fn on(context: bool, items: Allowed) -> Model {
         let mut m = Model::default();
-        m.features = m.features.with(Feature::ConfigTs, true);
         let hash = Some("a".to_string());
         step(&mut m, Step::Read { file: hash.clone(), on: hash, reloads: true, saved: false, items });
         let list = |title: &str, mark| OwnTags { title: title.into(), mark, context, every: 10_000 };
@@ -314,7 +314,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(cards, ["^MST-1: its agent started without its “Tickets” context: it took too long"]);
+        assert_eq!(cards, ["No “Tickets” context for ^MST-1: it took too long"]);
         assert!(m.adding[0].1.context.iter().all(|(_, gave)| !gave));
     }
 
@@ -349,6 +349,21 @@ mod tests {
         m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
         assert_eq!(step(&mut m, Step::ContextSaid { ask, said: Ok(vec![gives("late")]) }), []);
         assert!(!m.agent_runs(&Subject::Task(id)));
+    }
+
+    #[test]
+    fn another_view_picked_while_it_waits_ends_nothing() {
+        let mut m = on(true, Allowed::All);
+        let (effects, id) = start(&mut m, "Fix it ^MST-1");
+        let (ask, subject) = (asked(&effects).unwrap().0, Subject::Task(id));
+        let other = match m.talk_view(&subject) {
+            View::Native => View::Terminal,
+            View::Terminal => View::Native,
+        };
+        let effects = m.update(Action::TalkView { shows: other });
+        assert_eq!((m.talk_view(&subject), effects), (other, vec![]));
+        let effects = step(&mut m, Step::ContextSaid { ask, said: Ok(vec![gives("It fails")]) });
+        assert!(body(&effects).is_some_and(|told| told.contains("It fails")));
     }
 
     /// `^MST-1` is a ticket, or a tab of that name: whichever it was taken as, it stays.

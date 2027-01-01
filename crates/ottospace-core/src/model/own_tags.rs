@@ -281,15 +281,10 @@ impl Model {
             Step::TagsSaid { now, said } => {
                 let Some((title, hash)) = self.own_tags.asked.take() else { return };
                 // Of another text by now, or no longer there: dropped, and read again.
-                let there = self.config_ts_tags().iter().any(|own| own.title == title);
-                if !there || self.config_ts.on.as_ref() != Some(&hash) {
+                let there = self.config_ts_tags().iter().find(|own| own.title == title);
+                let Some(mark) = there.filter(|_| self.config_ts.on.as_ref() == Some(&hash)).map(|own| own.mark) else {
                     return;
-                }
-                let mark = self
-                    .config_ts_tags()
-                    .iter()
-                    .find(|own| own.title == title)
-                    .map_or_else(Mark::default, |own| own.mark);
+                };
                 let at = self.own_tags.held.iter().position(|held| held.title == title).unwrap_or_else(|| {
                     let none = Held {
                         title: title.clone(),
@@ -304,7 +299,7 @@ impl Model {
                     self.own_tags.held.len() - 1
                 });
                 let held = &mut self.own_tags.held[at];
-                (held.hash, held.ended, held.mark) = (hash.clone(), now, mark);
+                (held.hash, held.ended) = (hash.clone(), now);
                 match said {
                     Ok(tags) => {
                         let tags = cleaned(tags);
@@ -328,13 +323,14 @@ impl Model {
         }
     }
 
-    /// After what is registered changed: the lists no longer there go, the rest are in the file's order.
+    /// After what is registered changed: the lists no longer there, or for another mark now, go; the rest are in the file's
+    /// order.
     pub(super) fn tags_settle(&mut self) {
         if self.config_ts_pending() {
             return;
         }
-        let titles: Vec<String> = self.config_ts_tags().iter().map(|own| own.title.clone()).collect();
-        let at = |held: &Held| titles.iter().position(|title| *title == held.title);
+        let all: Vec<(String, Mark)> = self.config_ts_tags().iter().map(|own| (own.title.clone(), own.mark)).collect();
+        let at = |held: &Held| all.iter().position(|(title, mark)| *title == held.title && *mark == held.mark);
         self.own_tags.held.retain(|held| at(held).is_some());
         self.own_tags.held.sort_by_key(at);
     }
@@ -410,6 +406,20 @@ mod tests {
         let path = format!("/notes/{kind}/{name}");
         let front = Front { due: Some(20_834), ..Front::default() };
         Project { front, note: Some(format!("{path}/README.md")), title: title.into(), modified: 0, path }
+    }
+
+    #[test]
+    fn a_list_for_another_mark_now_keeps_none_of_its_names() {
+        let mut m = on(&["Work"]);
+        says(&mut m, 1, Ok(vec![tag("atlas")]));
+        read(&mut m, "b", Allowed::All);
+        let tags = vec![OwnTags { mark: Mark::PointsAt, ..list("Work") }];
+        step(
+            &mut m,
+            Step::Ran { hash: "b".into(), said: Ok(Registered { tags, ..Registered::default() }), taken: vec![] },
+        );
+        says(&mut m, 2, Err("no answer"));
+        assert_eq!((m.tags_of(Mark::PartOf).count(), m.tags_of(Mark::PointsAt).count()), (0, 0));
     }
 
     fn write_task(m: &mut Model, line: &str) -> crate::tasks::TaskId {

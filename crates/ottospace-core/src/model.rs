@@ -16227,15 +16227,7 @@ impl Model {
             let all = if captures { self.ref_candidates() } else { self.named_refs(&[]) };
             all.into_iter().map(|(r, _)| r).find(|r| r.name == name)
         };
-        // A tag for `^`, after all that is open.
-        let given = || {
-            let (of, tag) = self
-                .tags_of(own_tags::Mark::PointsAt)
-                .filter(|_| captures && self.names_notes())
-                .find(|(_, tag)| tag.name == name)?;
-            Some(given_ref(of, tag))
-        };
-        kept.or_else(open).or_else(given)
+        kept.or_else(open)
     }
 
     /// Keeps what a reference points at, as it is now. One thing is kept once, under the name
