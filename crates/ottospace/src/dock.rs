@@ -290,7 +290,8 @@ esac
             "process.env.PATH = '{}:/bin:/usr/bin';\nprocess.env.OTTOSPACE_HOME = '{}';\n{}",
             bin.display(),
             home.display(),
-            crate::config_ts::BUILT_INS
+            // Without Projects: its file is beside the text as it is alone.
+            crate::config_ts::BUILT_INS.replace("await import(\"./projects.builtins.ts\");", "")
         );
         let put = |key: &str, value: Option<&str>| match value {
             Some(value) => fs::write(bin.join(key), value).unwrap(),
