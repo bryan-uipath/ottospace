@@ -11339,6 +11339,8 @@ impl Run {
                         "{origin:?}'s {action:?} sealed {task}"
                     )
                 }
+                // It waits no more, whoever's step that was.
+                Effect::Untold { .. } => ensure!(m.queued_told.is_none(), "still said to wait"),
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
                     let back = origin != Origin::Socket && matches!(action, Action::ViewerRecovered { .. });
@@ -11377,6 +11379,8 @@ impl Run {
                             || cloned
                             || back
                             || asked
+                            // A start or reply of theirs that waits for room.
+                            || (origin != Origin::Socket && m.queued_told.as_ref().is_some_and(|(_, said)| said == text))
                             || signs_in(&action, origin)
                             // The user's config.ts is on, or off as it changed.
                             || (origin != Origin::Socket && matches!(action, Action::ConfigTs(_)))
