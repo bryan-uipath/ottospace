@@ -597,15 +597,19 @@ pub struct Lately {
     pub task: Option<std::time::Duration>,
 }
 
+/// Whether the user's click or ↵ in a page, `input` ago, still speaks for what it asks: lately, and after the task's
+/// last act there.
+pub fn users_click(input: std::time::Duration, task: Option<std::time::Duration>) -> bool {
+    input <= USERS_HOP && task.is_none_or(|task| input < task)
+}
+
 /// Whether a step of a main frame's navigation is the user's, never checked: a redirect is its
 /// navigation's (`was`). A new one is theirs after their address or ‹ › ↻, or a click or key the
 /// page turned into a navigation (`gesture`, Chromium's word), within `USERS_HOP` and after the
 /// task's last act. e.g. a link the user clicked 0.3 s ago, the task idle: theirs; a page's timer
 /// after their click (no gesture), or a frame's step: checked.
 pub fn users_hop(redirect: bool, was: bool, gesture: bool, lately: Lately) -> bool {
-    let recent = |ago: Option<std::time::Duration>| {
-        ago.is_some_and(|ago| ago <= USERS_HOP && lately.task.is_none_or(|task| ago < task))
-    };
+    let recent = |ago: Option<std::time::Duration>| ago.is_some_and(|ago| users_click(ago, lately.task));
     match redirect {
         true => was,
         false => recent(lately.ui) || (gesture && recent(lately.input)),
@@ -1780,6 +1784,9 @@ mod tests {
     fn a_navigation_is_the_users_only_just_after_their_own_input() {
         let s = |ms| Some(std::time::Duration::from_millis(ms));
         let input = |ago, task| Lately { input: ago, task, ..Lately::default() };
+        let ms = std::time::Duration::from_millis;
+        assert!(users_click(ms(300), None) && !users_click(ms(2500), None), "lately");
+        assert!(users_click(ms(300), s(5000)) && !users_click(ms(300), s(100)), "the task acted since");
         assert!(users_hop(false, false, true, input(s(300), None)), "their click, the task idle");
         assert!(users_hop(false, false, true, input(s(300), s(5000))), "the task acted before");
         assert!(!users_hop(false, false, true, input(s(300), s(100))), "the task acted since");

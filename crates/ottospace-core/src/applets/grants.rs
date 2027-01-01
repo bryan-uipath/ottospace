@@ -2,7 +2,7 @@
 //! `uses`, and the user's answer to each, asked as it opens, all in one dialog over it. Listing asks, never grants.
 //! The answers are ottospace's own record (`Kept`, `<home>/apps.json`): no app's page or builder writes it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +27,8 @@ pub enum Access {
     Read,
     /// It reads too.
     Write,
+    /// A site's page, as the user clicks (`links`, `taloplex.open`): nothing is asked of the host by the app itself.
+    Open,
 }
 
 /// Whose login a request carries.
@@ -37,7 +39,8 @@ pub enum Login {
     Gh,
 }
 
-/// One line of `uses`: a host, and what may be done there. Another access is another line, asked anew.
+/// One line of `uses`: a host (`network`) or a site (`links`), and what may be done there. Another access is another
+/// line, asked anew.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     #[serde(rename = "network")]
@@ -50,7 +53,11 @@ pub struct Line {
 impl Line {
     /// e.g. `read api.example.com`, `read api.github.com as you`.
     pub fn words(&self) -> String {
-        let access = if self.access == Access::Read { "read" } else { "read and write" };
+        let access = match self.access {
+            Access::Read => "read",
+            Access::Write => "read and write",
+            Access::Open => "open",
+        };
         format!("{access} {}{}", self.host, if self.login.is_some() { " as you" } else { "" })
     }
 
@@ -61,6 +68,7 @@ impl Line {
             (Some(Login::Gh), Access::Write) => "change things on GitHub as you".into(),
             (None, Access::Read) => format!("read from {}", self.host),
             (None, Access::Write) => format!("read and change things on {}", self.host),
+            (_, Access::Open) => format!("open {}", self.host),
         }
     }
 
@@ -81,6 +89,7 @@ impl Line {
             }
             (None, Access::Read) => "It gets no login of yours there.",
             (None, Access::Write) => "It can post, change and delete there. It gets no login of yours.",
+            (_, Access::Open) => "Only as you click. The address can carry what the app has; it can't see the page.",
         }
     }
 
@@ -91,7 +100,7 @@ impl Line {
 
     /// Its switch as it is first asked: off for what changes things as the user.
     fn starts_on(&self) -> bool {
-        self.login.is_none() || self.access == Access::Read
+        self.login.is_none() || self.access != Access::Write
     }
 }
 
@@ -103,6 +112,8 @@ pub fn uses(text: &str) -> Result<Vec<Line>, String> {
     struct Uses {
         #[serde(default)]
         network: BTreeMap<String, Host>,
+        #[serde(default)]
+        links: BTreeSet<String>,
     }
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -116,17 +127,22 @@ pub fn uses(text: &str) -> Result<Vec<Line>, String> {
         Some(listed @ Value::Object(_)) => Uses::deserialize(listed).map_err(|e| format!("uses: {e}"))?,
         Some(_) => return Err("uses: not an object".into()),
     };
-    if listed.network.len() > MAX_LINES {
-        return Err(format!("uses: more than {MAX_LINES} hosts"));
+    if listed.network.len() + listed.links.len() > MAX_LINES {
+        return Err(format!("uses: more than {MAX_LINES} hosts and sites"));
     }
     let line = |(host, of): (String, Host)| match is_host(&host) {
         true if of.login.is_some() && host != super::gh::HOST => {
             Err(format!("uses: the gh login is for {} alone", super::gh::HOST))
         }
+        true if of.access == Access::Open => Err("uses: network is to read or write; links opens".to_string()),
         true => Ok(Line { host, login: of.login, access: of.access }),
         false => Err("uses: network names a host on the internet, whole and in lower case".to_string()),
     };
-    listed.network.into_iter().map(line).collect()
+    let link = |site: String| match is_host(&site) {
+        true => Ok(Line { host: site, login: None, access: Access::Open }),
+        false => Err("uses: links names a site on the internet, whole and in lower case".to_string()),
+    };
+    listed.network.into_iter().map(line).chain(listed.links.into_iter().map(link)).collect()
 }
 
 /// A public host's whole name, as an address is parsed to it: no port, `*`, address or name of this network.
@@ -235,8 +251,15 @@ pub struct Called {
     /// The shell's number for the call, which waits for `Effect::AppletMay`.
     pub n: u64,
     pub host: String,
-    /// The call is no read (`fetch::Method::reads`).
-    pub writes: bool,
+    /// What it does there: a fetch that is no read writes (`fetch::Method::reads`).
+    pub does: Access,
+}
+
+impl Called {
+    /// `line` is the one it goes by, whatever that allows: `network`'s for a fetch, `links`' to open a page.
+    fn is_by(&self, line: &Line) -> bool {
+        line.host == self.host && (line.access == Access::Open) == (self.does == Access::Open)
+    }
 }
 
 /// One line of a dialog.
@@ -311,9 +334,16 @@ impl Card {
 
     /// Where what it has could go, by every line together, the first few of each by name.
     pub fn goes(&self) -> String {
-        let hosts: Vec<&str> = self.lines.iter().map(|asked| asked.line.host.as_str()).collect();
-        let had = self.allowed.iter().map(|line| line.host.as_str()).filter(|host| !hosts.contains(host));
-        let had: Vec<&str> = had.collect();
+        // A host to ask and a site to open may be the same one.
+        let once = |all: &mut Vec<_>, host| {
+            if !all.contains(&host) {
+                all.push(host)
+            }
+        };
+        let (mut hosts, mut had) = (Vec::new(), Vec::new());
+        self.lines.iter().for_each(|asked| once(&mut hosts, asked.line.host.as_str()));
+        let others = self.allowed.iter().map(|line| line.host.as_str()).filter(|host| !hosts.contains(host));
+        others.for_each(|host| once(&mut had, host));
         let has = if self.keeps { "what it has and already keeps" } else { "what it has" };
         let any = if hosts.len() > 1 { "any of these you allow: " } else { "" };
         let some = |hosts: &[&str]| match hosts.get(NAMED..).map_or(0, <[&str]>::len) {
@@ -324,8 +354,9 @@ impl Card {
         if !had.is_empty() {
             said += &format!("; and to {}, which you already allowed", some(&had));
         }
-        let apps = self.apps.iter().map(String::as_str).filter(|host| !hosts.contains(host) && !had.contains(host));
-        let apps: Vec<&str> = apps.collect();
+        let mut apps = Vec::new();
+        let others = self.apps.iter().map(String::as_str).filter(|host| !hosts.contains(host) && !had.contains(host));
+        others.for_each(|host| once(&mut apps, host));
         if !apps.is_empty() {
             said += &format!("; the app itself also lists {}", some(&apps));
         }
@@ -377,11 +408,11 @@ impl Model {
             return;
         };
         let answers = self.applets.kept.lines(&asks.app, asks.repository.as_deref(), &asks.stamp);
-        let may = match asks.uses.iter().find(|line| line.host == call.host) {
+        let may = match asks.uses.iter().find(|line| call.is_by(line)) {
             _ if !shows => Err(Refused::Unavailable),
             None => Err(Refused::NotApproved),
-            Some(_) if call.writes && asks.draft => Err(Refused::Unavailable),
-            Some(line) if call.writes && line.access == Access::Read => Err(Refused::NotApproved),
+            Some(_) if call.does != Access::Read && asks.draft => Err(Refused::Unavailable),
+            Some(line) if call.does == Access::Write && line.access == Access::Read => Err(Refused::NotApproved),
             Some(line) => match answers.iter().find(|answer| answer.line == *line) {
                 Some(answer) if answer.allowed => Ok(()),
                 Some(_) => Err(Refused::NotApproved),
@@ -451,7 +482,7 @@ impl Model {
             }
         }
         if let Some(call) = asks.call
-            && let Some(asked) = card.lines.iter_mut().find(|asked| asked.line.host == call.host)
+            && let Some(asked) = card.lines.iter_mut().find(|asked| call.is_by(&asked.line))
         {
             asked.calls.push(call.n);
         }
@@ -607,7 +638,7 @@ impl Model {
             versions.iter_mut().for_each(|answers| answers.lines.retain(|answer| answer.line != line));
         };
         self.applet_answers_change(id, repository.as_deref(), change, effects);
-        effects.push(Effect::AppletStop { app: id.into(), repository, host: line.host });
+        effects.push(Effect::AppletStop { app: id.into(), repository, line });
     }
 
     /// App `id` of the user's is another now, or gone: it starts with no answer. A repository's are by its files.
@@ -680,7 +711,7 @@ mod tests {
     }
 
     fn asks(pane: PaneId, n: u64, uses: Vec<Line>) -> Use {
-        let call = Called { n, host: "a.example.com".into(), writes: false };
+        let call = Called { n, host: "a.example.com".into(), does: Access::Read };
         let (app, stamp) = ("wheel".into(), "one".into());
         Use { call: Some(call), pane, app, uses, stamp, draft: false, keeps: false, repo: None, repository: None }
     }
@@ -692,7 +723,7 @@ mod tests {
     }
 
     fn writing(mut asks: Use) -> Use {
-        asks.call.as_mut().unwrap().writes = true;
+        asks.call.as_mut().unwrap().does = Access::Write;
         asks
     }
 
@@ -731,6 +762,55 @@ mod tests {
 
     const NO: Result<(), Refused> = Err(Refused::NotApproved);
     const NOT_HERE: Result<(), Refused> = Err(Refused::Unavailable);
+
+    /// `links`: a second kind in the same dialog, answered and taken back apart from a fetch of the same host.
+    #[test]
+    fn a_site_is_opened_by_its_own_line() {
+        let links = |sites: &str| uses(&format!(r#"{{"uses":{{"links":{sites}}}}}"#));
+        let site = line("a.example.com", Access::Open);
+        assert_eq!(links(r#"["a.example.com"]"#), Ok(vec![site.clone()]));
+        for bad in
+            [r#"["*.example.com"]"#, r#"["https://a.example.com"]"#, r#"["localhost"]"#, r#"{"a.example.com":1}"#]
+        {
+            assert!(links(bad).is_err(), "{bad}");
+        }
+        assert!(uses(r#"{"uses":{"network":{"a.example.com":{"access":"open"}}}}"#).is_err());
+        let many = (0..=MAX_LINES).map(|n| format!("a{n}.example.com")).collect::<Vec<_>>();
+        assert!(links(&serde_json::to_string(&many).unwrap()).is_err());
+
+        let both = vec![line("a.example.com", Access::Write), site.clone()];
+        let opening = |mut asks: Use| {
+            asks.call.as_mut().unwrap().does = Access::Open;
+            asks
+        };
+        let (mut m, pane) = open(both.clone());
+        opens(&mut m, pane, &both);
+        let on = |words: &str| (words.to_string(), true);
+        assert_eq!(up(&m, pane), [on("read and write a.example.com"), on("open a.example.com")]);
+        assert_eq!(m.applets.cards[0].goes(), "It can send what it has to a.example.com.");
+        // Yes to opening alone: a fetch is refused all the same, and the waiting click opens its page.
+        assert_eq!(ask(&mut m, opening(asks(pane, 1, both.clone()))), []);
+        switch(&mut m, pane, 0);
+        assert_eq!(answer(&mut m, pane, true), [(1, Ok(()))]);
+        assert_eq!(ask(&mut m, opening(asks(pane, 2, both.clone()))), [(2, Ok(()))]);
+        assert_eq!(ask(&mut m, asks(pane, 3, both.clone())), [(3, NO)]);
+        assert_eq!(ask(&mut m, to("b.example.com", opening(asks(pane, 4, both.clone())))), [(4, NO)]);
+        // Never from a draft, and never by a fetch's line.
+        let draft = Use { draft: true, ..opening(asks(pane, 5, both.clone())) };
+        assert_eq!(ask(&mut m, draft), [(5, NOT_HERE)]);
+        assert_eq!(ask(&mut m, opening(asks(pane, 6, read("a.example.com")))), [(6, NO)]);
+
+        let (mut m, pane) = open(vec![site.clone()]);
+        opens(&mut m, pane, &[site.clone()]);
+        assert_eq!(m.applets.cards[0].title("Wheel"), "Let “Wheel” open a.example.com?");
+        answer(&mut m, pane, true);
+        let kept = serde_json::to_string(&m.applets.kept).unwrap();
+        assert_eq!(serde_json::from_str::<Kept>(&kept).unwrap(), m.applets.kept);
+        let mut effects = Vec::new();
+        m.applet_take_back("wheel", 0, &mut effects);
+        assert!(effects.contains(&Effect::AppletStop { app: "wheel".into(), repository: None, line: site }));
+        assert!(m.applets.answered("wheel").is_empty());
+    }
 
     #[test]
     fn a_list_is_read_whole_or_not_at_all() {
@@ -1217,8 +1297,11 @@ mod tests {
         assert_eq!(said, [Answer { line: line("a.example.com", Access::Read), allowed: true }]);
         let mut effects = Vec::new();
         m.applet_take_back(THERE, 0, &mut effects);
-        let stop =
-            Effect::AppletStop { app: THERE.into(), repository: Some("canvas".into()), host: "a.example.com".into() };
+        let stop = Effect::AppletStop {
+            app: THERE.into(),
+            repository: Some("canvas".into()),
+            line: line("a.example.com", Access::Read),
+        };
         assert_eq!(effects.last(), Some(&stop), "what either has on its way");
         assert!(m.applets.kept == Kept::default() && m.applets.answered(HERE).is_empty());
         assert_eq!(ask(&mut m, of(here, HERE, 4, "one", "canvas")), []);
@@ -1327,7 +1410,8 @@ mod tests {
         let take = Action::RowMenuChoose { index: Some(at) };
         assert_eq!(m.refusal(&take, Origin::Socket), Some(USERS_ALONE));
         let effects = m.update(take.sent_by(Origin::User));
-        let stop = Effect::AppletStop { app: "wheel".into(), repository: None, host: "a.example.com".into() };
+        let stop =
+            Effect::AppletStop { app: "wheel".into(), repository: None, line: line("a.example.com", Access::Read) };
         assert!(effects.contains(&stop), "what is on its way stops: {effects:?}");
         assert_eq!(ask(&mut m, asks(pane, 2, uses.clone())), [], "asked again");
         // The same line in its pane's own ⋯; of a no, it asks again.

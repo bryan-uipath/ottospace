@@ -1,6 +1,7 @@
-//! `taloplex.fetch` in the shell: an app's request looked at against its files as they are now, asked of the core
-//! (`Action::AppletUse`), then made by `/usr/bin/curl`, or by the user's `gh` for a line with its login; and the dialog
-//! the user answers, asked as an app opens. The page never connects, and ottospace holds no token.
+//! `taloplex.fetch` and `taloplex.open` in the shell: an app's request looked at against its files as they are now,
+//! asked of the core (`Action::AppletUse`), then made by `/usr/bin/curl`, or by the user's `gh` for a line with its
+//! login, or its page opened; and the dialog the user answers, asked as an app opens. The page never connects, and
+//! ottospace holds no token.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use ottospace_core::applets::fetch::{self, Request};
 use ottospace_core::applets::gh::{self, Asked};
-use ottospace_core::applets::grants::{Called, Card, Line, Use};
+use ottospace_core::applets::grants::{Access, Called, Card, Line, Use};
 use ottospace_core::applets::log::{Did, SLOW_MS, Said, Who};
 use ottospace_core::applets::{Ask, Refused};
 use ottospace_core::{Action, Origin, PaneId, calendar, theme};
@@ -31,17 +32,23 @@ const ARMED: Duration = Duration::from_millis(ottospace_core::model::ask_bar::AR
 pub(super) struct Call {
     pub(super) pane: PaneId,
     pub(super) ask: Ask,
-    pub(super) request: Request,
+    what: What,
     /// Its address as parsed, and that one's host.
     url: String,
     host: String,
-    /// As its line says, `gh` makes it.
-    gh: Option<Asked>,
     /// Whose it is, for the log; and its app.json lists `host`: else that is the page's words.
     who: Who,
     listed: bool,
     /// By whose answers it is made (`Place::repository`).
     repository: Option<String>,
+}
+
+/// What a call is for.
+pub(super) enum What {
+    /// `gh`: as its line says, that makes it.
+    Fetch { request: Request, gh: Option<Asked> },
+    /// Its page opened, in the user's browser or a pane beside: as their click says, never the app.
+    Open { browser: bool },
 }
 
 /// What an app's files said as it opened, or its page asked.
@@ -165,29 +172,55 @@ fn lays(laid: &Rc<RefCell<Laid>>, at: Option<usize>) -> impl IntoElement + use<>
     gpui::canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
 }
 
-/// An address and its host, as it is asked for: `https:`, a name, no port or login of its own. No fragment.
+/// An address and its host, as it is asked for: `https:`, a name, no port or login of its own.
 fn target(url: &str) -> Option<(String, String)> {
-    let mut url = url::Url::parse(url).ok()?;
+    let url = url::Url::parse(url).ok()?;
     let plain =
         url.scheme() == "https" && url.port().is_none() && url.username().is_empty() && url.password().is_none();
     let Some(url::Host::Domain(host)) = url.host().filter(|_| plain) else { return None };
     let host = host.to_string();
-    url.set_fragment(None);
     Some((url.into(), host))
 }
 
 impl Call {
-    pub(super) fn new(who: Who, pane: PaneId, ask: Ask, request: Request) -> Result<Self, Refused> {
-        let (url, host) = target(&request.url).ok_or(Refused::BadInput)?;
-        Ok(Self { pane, ask, request, url, host, gh: None, who, listed: false, repository: None })
+    pub(super) fn fetch(who: Who, pane: PaneId, ask: Ask, request: Request) -> Result<Self, Refused> {
+        let (mut url, host) = target(&request.url).ok_or(Refused::BadInput)?;
+        // A fragment is the page's own: no host is sent one.
+        url.truncate(url.find('#').unwrap_or(url.len()));
+        let what = What::Fetch { request, gh: None };
+        Ok(Self { pane, ask, what, url, host, who, listed: false, repository: None })
+    }
+
+    /// `click`: whether the user's click that asks for it had ⌘. None: they made none, or it opened a page already.
+    pub(super) fn open(who: Who, pane: PaneId, ask: Ask, url: &str, click: Option<bool>) -> Result<Self, Refused> {
+        let (url, host) = target(url).ok_or(Refused::BadInput)?;
+        // As `Action::LinkOpen` reads it.
+        ottospace_core::links::target(&url, None).ok_or(Refused::BadInput)?;
+        let what = What::Open { browser: click.ok_or(Refused::Unavailable)? };
+        Ok(Self { pane, ask, what, url, host, who, listed: false, repository: None })
+    }
+
+    fn does(&self) -> Access {
+        match &self.what {
+            What::Open { .. } => Access::Open,
+            What::Fetch { request, gh } => {
+                let writes = gh.as_ref().map_or(!request.method.reads(), |gh| gh.writes);
+                if writes { Access::Write } else { Access::Read }
+            }
+        }
     }
 
     /// Whether it may be asked of the core, by what was `found`; and who makes it.
     fn fits(&mut self, found: Found) -> Result<Found, Refused> {
-        self.listed = found.0.iter().any(|line| line.host == self.host);
+        let opens = matches!(self.what, What::Open { .. });
+        let its = |line: &&Line| line.host == self.host && (line.access == Access::Open) == opens;
+        let line = found.0.iter().find(its);
+        self.listed = line.is_some();
         // Parsed before it is asked: whether it writes is in its document.
-        if found.0.iter().any(|line| line.host == self.host && line.login.is_some()) {
-            self.gh = Some(gh::asked(&self.request, &self.url)?);
+        if let What::Fetch { request, gh } = &mut self.what
+            && line.is_some_and(|line| line.login.is_some())
+        {
+            *gh = Some(gh::asked(request, &self.url)?);
         }
         Ok(found)
     }
@@ -341,7 +374,7 @@ fn by_gh(asked: Asked, stop: &AtomicBool) -> Result<Answer, Refused> {
 
 impl Workspace {
     /// A page's request, to be looked at on the thread that answers pages.
-    pub(super) fn applet_fetch(&mut self, app: &str, call: Call) {
+    pub(super) fn applet_call(&mut self, app: &str, call: Call) {
         self.applet_look(app, call.pane, call.ask.doc.clone(), Some(Box::new(call)));
     }
 
@@ -388,8 +421,7 @@ impl Workspace {
         let call = call.map(|mut call| {
             network.last += 1;
             call.repository.clone_from(&repository);
-            let writes = call.gh.as_ref().map_or(!call.request.method.reads(), |gh| gh.writes);
-            let called = Called { n: network.last, host: call.host.clone(), writes };
+            let called = Called { n: network.last, host: call.host.clone(), does: call.does() };
             network.waiting.insert(called.n, (app.clone(), *call));
             called
         });
@@ -419,7 +451,7 @@ impl Workspace {
 
     fn applet_line_said(&mut self, app: &str, pane: PaneId, line: Line, did: Did) {
         let who = self.applet_who(app, Some(pane));
-        self.applet_said(&who, &Said::Permission { host: line.host.clone(), line: Some(line), did });
+        self.applet_said(&who, &Said::Permission { line, did });
     }
 
     fn applet_refused(&mut self, call: &Call, why: Refused) {
@@ -430,14 +462,35 @@ impl Workspace {
     /// A call is over: the log is told of one that failed, was refused or was slow.
     fn applet_fetched(&mut self, call: &Call, came: Result<u16, Refused>, ms: u64, bytes: usize) {
         let host = call.listed.then(|| call.host.clone());
-        if let Some(said) = Said::fetch(host, call.gh.is_some(), came, ms, bytes) {
+        let said = match &call.what {
+            What::Fetch { gh, .. } => Said::fetch(host, gh.is_some(), came, ms, bytes),
+            What::Open { .. } => came.err().map(|code| Said::Open { host, code }),
+        };
+        if let Some(said) = said {
             self.applet_said(&call.who, &said);
         }
     }
 
+    /// A page opens as the user's click on a link of ottospace's own does: `browser`, or a pane beside the app's.
+    fn applet_open(&mut self, call: &Call, browser: bool, window: &Window, cx: &mut Context<Self>) {
+        let open = Action::LinkOpen { url: call.url.clone(), pane: Some(call.pane), browser };
+        // The click was theirs (`Pages::applet_clicked`).
+        self.dispatch(open, Origin::User, window, cx);
+        self.web.applet_run(call.pane, &script(&call.ask, Ok("null".into())));
+    }
+
     /// `Effect::AppletMay`: the request is made, or its page told why not.
-    pub(crate) fn applet_may(&mut self, n: u64, may: Result<(), Refused>) {
+    pub(crate) fn applet_may(&mut self, n: u64, may: Result<(), Refused>, window: &Window, cx: &mut Context<Self>) {
         let Some((app, call)) = self.applets.network.waiting.remove(&n) else { return };
+        let (request, gh) = match &call.what {
+            What::Fetch { request, gh } => (request.clone(), gh.clone()),
+            What::Open { browser } => {
+                return match may {
+                    Ok(()) => self.applet_open(&call, *browser, window, cx),
+                    Err(why) => self.applet_refused(&call, why),
+                };
+            }
+        };
         self.applets_fetched();
         let running = &mut self.applets.network.running;
         let full = running.values().filter(|one| one.app == app).count() >= fetch::AT_ONCE;
@@ -445,7 +498,7 @@ impl Workspace {
             return self.applet_refused(&call, why);
         }
         let stop = Arc::new(AtomicBool::new(false));
-        let (request, url, host, gh) = (call.request.clone(), call.url.clone(), call.host.clone(), call.gh.clone());
+        let (url, host) = (call.url.clone(), call.host.clone());
         running.insert(n, Running { app, call, since: Instant::now(), stop: stop.clone() });
         let done = self.applets.fetched.0.clone();
         std::thread::spawn(move || {
@@ -488,15 +541,19 @@ impl Workspace {
         self.applets_asked();
     }
 
-    /// `Effect::AppletStop`: `app`'s requests to `host` end now, unanswered by it; a repository's in all its worktrees.
-    pub(crate) fn applet_stop(&mut self, app: &str, repository: Option<&str>, host: &str) {
-        let taken = Said::Permission { host: host.into(), line: None, did: Did::TakenBack };
+    /// `Effect::AppletStop`: `app`'s requests to `line`'s host end now, unanswered by it; a repository's in all its
+    /// worktrees. Pages open at once: none is on its way.
+    pub(crate) fn applet_stop(&mut self, app: &str, repository: Option<&str>, line: &Line) {
+        let taken = Said::Permission { line: line.clone(), did: Did::TakenBack };
         self.applet_said(&self.applet_who(app, None), &taken);
+        if line.access == Access::Open {
+            return;
+        }
         let its = |one: &Running| match repository {
             Some(of) => one.call.repository.as_deref() == Some(of),
             None => one.app == app,
         };
-        let ended = self.applets.network.running.extract_if(|_, one| its(one) && one.call.host == host);
+        let ended = self.applets.network.running.extract_if(|_, one| its(one) && one.call.host == line.host);
         let ended: Vec<Running> = ended.map(|(_, one)| one).collect();
         for Running { call, stop, .. } in ended {
             stop.store(true, SeqCst);
@@ -685,7 +742,7 @@ pub(super) mod tests {
     fn an_address_is_https_to_a_named_host_and_nothing_else() {
         let host = |url: &str| target(url).map(|(_, host)| host);
         assert_eq!(host("https://API.example.com/a?b#c").as_deref(), Some("api.example.com"));
-        assert_eq!(target("https://api.example.com/a/../b?q=\"#c").unwrap().0, "https://api.example.com/b?q=%22");
+        assert_eq!(target("https://api.example.com/a/../b?q=\"#c").unwrap().0, "https://api.example.com/b?q=%22#c");
         // Read as a browser does: what looks like one host and is another is that other.
         assert_eq!(host("https://api.example.com\\@evil.example/").as_deref(), Some("api.example.com"));
         assert_eq!(host("https://evil.example/\\api.example.com").as_deref(), Some("evil.example"));

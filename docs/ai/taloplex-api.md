@@ -30,7 +30,7 @@ The file's top level has `command`, `section`, `cityLayer` and `shell.cmd` alone
 | `view` | yes | no: it has no page | no |
 | `store` | yes, the app's own | yes, `config.ts`'s own | both |
 | `fetch` | a host you allowed, to read or to write | any host; `login: "gh"` for `api.github.com` alone, as in apps | no: apps' in #1888, #1889 |
-| `open` | a site you allowed, as you click | any `https:` site | no |
+| `open` | a site you allowed, as you click | any `https:` site | apps |
 | `windows.list` | the apps you allowed | any app | `config.ts` |
 | `runners.list`, with their models | not yet: names alone, so no yes would be asked | yes | `config.ts` |
 | `skills.list` | not yet: once allowed, as names and paths are yours | yes | `config.ts` |

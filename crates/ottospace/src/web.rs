@@ -438,6 +438,15 @@ mod cef_pages {
         }
     }
 
+    /// A click or ↵ of the user's in an app's page, as ottospace handed it over.
+    struct Clicked {
+        at: std::time::Instant,
+        /// The document it was in.
+        doc: String,
+        /// With ⌘.
+        cmd: bool,
+    }
+
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
         /// The address its pane was last sent to (the user's, `web_go`'s, `web_open`'s): a certificate
@@ -517,6 +526,8 @@ mod cef_pages {
         held: bool,
         /// Whose right-click a menu is (`Menus`): a task's is refused, the user's opens.
         presses: ottospace_core::web_steps::RightPresses,
+        /// The user's last click or ↵ in an app's page, until it opens something (`Pages::applet_clicked`).
+        clicked: Option<Clicked>,
         /// A task's hold on it: each step of a navigation checked at its profile's reach.
         guard: Guard,
     }
@@ -2692,8 +2703,32 @@ mod cef_pages {
             let Pages::Running(pages) = self else { return };
             // Another version loads under the last picture: a click on what is seen is not for it.
             if let Some(page) = pages.get(&pane).filter(|page| !page.frame.borrow().held) {
+                let left = matches!(pointer, Pointer::Release { button: MouseButton::Left, .. }) && !modifiers.control;
+                if left && inside(&page.frame.borrow(), at) {
+                    self.applet_click(pane, modifiers.platform);
+                }
                 press(page, at, pointer, modifiers);
             }
+        }
+
+        /// The user clicked, or pressed ↵, in pane `pane`'s page: an app's may open one page by it.
+        fn applet_click(&self, pane: PaneId, cmd: bool) {
+            if let Some(doc) = self.applet_doc_of(pane)
+                && let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane)
+            {
+                page.frame.borrow_mut().clicked = Some(Clicked { at: std::time::Instant::now(), doc, cmd });
+            }
+        }
+
+        /// The user's click in document `doc` of app pane `pane`, taken: whether it had ⌘. None: none lately
+        /// (`ax_web::users_click`), or it was taken already.
+        pub(crate) fn applet_clicked(&self, pane: PaneId, doc: &str) -> Option<bool> {
+            let Pages::Running(pages) = self else { return None };
+            let mut frame = pages.get(&pane)?.frame.borrow_mut();
+            let click = frame.clicked.take()?;
+            let task = frame.guard.task_at.map(|at| at.elapsed());
+            (click.doc == doc && ottospace_core::ax_web::users_click(click.at.elapsed(), task)).then_some(click.cmd)
         }
 
         /// The conversation page at `host` (`chat_page`): opened once `open` (the flag on; the shown
@@ -3250,6 +3285,13 @@ mod cef_pages {
         }
     }
 
+    /// Whether `at`, in the window, is over the page.
+    fn inside(frame: &Frame, at: Point<Pixels>) -> bool {
+        let at = at - frame.origin;
+        let within = |at: Pixels, size: i32| (0. ..size as f32).contains(&f32::from(at));
+        within(at.x, frame.size.0) && within(at.y, frame.size.1)
+    }
+
     /// The pointer at `at` in the window, to `page`.
     fn press(page: &Page, at: Point<Pixels>, pointer: Pointer, modifiers: Modifiers) {
         let Some(host) = page.browser.host() else { return };
@@ -3770,6 +3812,9 @@ mod cef_pages {
                 return true;
             }
             let Some((host, event)) = self.key_event(pane, key) else { return false };
+            if key.key == "enter" && !held && !key.modifiers.modified() {
+                self.applet_click(pane, false);
+            }
             let repeat = if held { sys::cef_event_flags_t::EVENTFLAG_IS_REPEAT.0 } else { 0 };
             let press = KeyEvent {
                 type_: KeyEventType::from(sys::cef_key_event_type_t::KEYEVENT_RAWKEYDOWN),
@@ -4515,6 +4560,7 @@ mod cef_pages {
             stopped: None,
             held: false,
             presses: Default::default(),
+            clicked: None,
             guard: Guard {
                 fresh: true,
                 cleared: Some(url.to_string()),

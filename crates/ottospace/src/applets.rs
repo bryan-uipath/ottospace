@@ -383,7 +383,7 @@ pub(crate) fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
             Ok("null".into())
         }
         // Made apart (`network`): never here.
-        Call::Fetch(_) => Err(Refused::Unavailable),
+        Call::Fetch(_) | Call::Open { .. } => Err(Refused::Unavailable),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
         Call::Set { key, value } => {
             if let Some(store) = kept(dir)?.with(key, value)? {
@@ -678,14 +678,22 @@ impl Workspace {
                 _ => {}
             }
             let mut ask = ask;
-            if let Ok(Call::Fetch(request)) = &ask.call {
-                match network::Call::new(who.clone(), pane, ask.clone(), request.clone()) {
-                    Ok(call) => {
-                        self.applet_fetch(&id, call);
-                        continue;
-                    }
-                    Err(why) => ask.call = Err(why),
+            let (of, at) = (who.clone(), ask.clone());
+            let call = match &ask.call {
+                Ok(Call::Fetch(request)) => Some(network::Call::fetch(of, pane, at, request.clone())),
+                Ok(Call::Open { url }) => {
+                    let click = self.web.applet_clicked(pane, &ask.doc);
+                    Some(network::Call::open(of, pane, at, url, click))
                 }
+                _ => None,
+            };
+            match call {
+                Some(Ok(call)) => {
+                    self.applet_call(&id, call);
+                    continue;
+                }
+                Some(Err(why)) => ask.call = Err(why),
+                None => {}
             }
             if let Some(place) = self.applet_place(&id) {
                 let _ = self.applets.calls.send(Work::Ask(pane, who, place, self.applet_listed(pane), ask));

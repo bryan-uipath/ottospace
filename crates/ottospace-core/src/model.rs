@@ -7042,12 +7042,12 @@ pub enum Effect {
         n: u64,
         may: Result<(), crate::applets::Refused>,
     },
-    /// What app `app` has on its way to `host` stops: the user took that back. With a `repository`
+    /// What app `app` has on its way by `line` stops: the user took that back. With a `repository`
     /// (`grants::Use.repository`), what the app has in any of its worktrees.
     AppletStop {
         app: String,
         repository: Option<String>,
-        host: String,
+        line: crate::applets::grants::Line,
     },
     /// Write the user's answers to `apps.json`, replacing it.
     SaveAppletGrants {
@@ -21647,7 +21647,7 @@ mod tests {
             },
             Action::AppletMade { app: None, make: crate::applets::Start::Words { words: text() }.into() },
             Action::AppletUse(crate::applets::grants::Use {
-                call: Some(crate::applets::grants::Called { n: 1, host: "api.example.com".into(), writes: false }),
+                call: Some(crate::applets::grants::Called { n: 1, host: "api.example.com".into(), does: crate::applets::grants::Access::Read }),
                 pane: 1,
                 app: "wheel".into(),
                 uses: Vec::new(),

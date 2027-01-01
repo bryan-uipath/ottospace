@@ -1,7 +1,7 @@
 # What an app can call: `taloplex`
 
-A proposal, 2026-12-24; built: `ready`, `store`, `theme.kind` and `on("theme")`. Bryan: "we'll need to define the apis (like otto.ai.ask,
-otto.windows or something, etc)". Permissions, `fetch`, `open`, a pull request to `propose` and the widget's view: 2026-12-29,
+A proposal, 2026-12-24; built: `ready`, `store`, `theme.kind`, `on("theme")`, `fetch`, `open` and their permissions. Bryan: "we'll need to define the apis (like otto.ai.ask,
+otto.windows or something, etc)". A pull request to `propose` and the widget's view: 2026-12-29,
 not built. The rest of the design is in [plan.md](plan.md).
 
 **The name** (decided 2026-12-29; the code follows): `taloplex`. It was `otto`: that global, and the twelve colour variables that shipped
@@ -48,7 +48,7 @@ Bryan, 2026-12-29: "a set of permissions for apps too (network, agent, etc)".
 | `windows` | `taloplex.windows` | by app, read only |
 
 **One mechanism for every kind** (Bryan, 2026-12-30: "a general permission mechanism … is it ok that it: fetches, uses gh,
-can read app windows or web panes, can read tasks, etc"). Built today for `network` alone, its login too:
+can read app windows or web panes, can read tasks, etc"). Built today for `network`, its login too, and `links`:
 the list in `app.json`, the dialog, the answers in `apps.json`, the row's hover, Take back. A kind adds a line to those, never
 a dialog or a file of its own.
 
@@ -180,11 +180,12 @@ call that would write over the network, open a link, propose a task or raise a p
   not reach it.
 - 1 MB out, 5 MB back, 30 s, 4 at a time; only while the app shows.
 
-**`taloplex.open`.** An app's links open nothing today. This opens a site listed in `links`, `https:` only: a click in a web
-pane beside the app, a ⌘click in your browser (decided 2026-12-30), as links in a conversation do.
+**`taloplex.open`** (built). Opens a site listed in `links`, `https:` only: a click in a web
+pane beside the app, a ⌘click in your browser (decided 2026-12-30), as links in a conversation do (`Action::LinkOpen`): a pane
+already on that address is shown, any other page gets its own, in your default profile.
 
 - Only as you click or press ↵ in the page, by ottospace's own record of your input, never the page's word nor an
-  agent's click. One opening a click.
+  agent's click. One opening a click, within 2 s of it (`Pages::applet_clicked`). Never in a draft.
 - An `<a href>` to a listed site does the same. Any other link still opens nothing.
 - ottospace reads ⌘ from its own record of the click too. The app does not choose where it opens.
 - An address can carry data out, and the site may send your browser on to another. The list holds the first step alone.

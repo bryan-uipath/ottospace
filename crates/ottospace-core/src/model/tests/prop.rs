@@ -1025,7 +1025,11 @@ impl Gen<'_> {
         let hosts: Vec<_> = hosts.collect();
         let access = [Access::Read, Access::Write][self.rng.below(2)];
         let login = self.rng.coin().then_some(crate::applets::grants::Login::Gh);
-        hosts.into_iter().map(|host| Line { host: host.into(), login, access }).collect()
+        let mut lines: Vec<_> = hosts.into_iter().map(|host| Line { host: host.into(), login, access }).collect();
+        if self.rng.coin() {
+            lines.push(Line { host: "a.example.com".into(), login: None, access: Access::Open });
+        }
+        lines
     }
 
     /// A plain name from `pool`, else hostile text.
@@ -1973,7 +1977,10 @@ const MAKERS: &[Make] = &[
             call: g.rng.coin().then(|| crate::applets::grants::Called {
                 n: g.rng.below(1000) as u64,
                 host: g.name(&["a.example.com", "b.example.com", "c.example.com"]),
-                writes: g.rng.coin(),
+                does: {
+                    use crate::applets::grants::Access;
+                    g.rng.pick(&[Access::Read, Access::Write, Access::Open])
+                },
             }),
             pane,
             app,
@@ -11574,12 +11581,19 @@ impl Run {
                         Action::AppletAnswer { allowed, .. } => user && *allowed == Some(true),
                         Action::AppletUse(asks) => {
                             let call = asks.call.as_ref();
-                            let line = asks.uses.iter().find(|line| call.is_some_and(|call| line.host == call.host));
-                            let read = line.is_some_and(|line| line.access == crate::applets::grants::Access::Read);
+                            use crate::applets::grants::Access;
+                            let opens = |access| access == Access::Open;
+                            let by = |call: &crate::applets::grants::Called, line: &crate::applets::grants::Line| {
+                                line.host == call.host && opens(line.access) == opens(call.does)
+                            };
+                            let line = asks.uses.iter().find(|line| call.is_some_and(|call| by(call, line)));
+                            let read = line.is_some_and(|line| line.access == Access::Read);
                             let kept = m.applets.kept.lines(&asks.app, asks.repository.as_deref(), &asks.stamp);
                             let yes = kept.iter().any(|answer| answer.allowed && Some(&answer.line) == line);
                             let fits = |call: &crate::applets::grants::Called| {
-                                *n == call.n && !(call.writes && (read || asks.draft))
+                                let (writes, draft) =
+                                    (call.does == Access::Write, asks.draft && call.does != Access::Read);
+                                *n == call.n && !(writes && read || draft)
                             };
                             origin == Origin::System && yes && call.is_some_and(fits)
                         }
