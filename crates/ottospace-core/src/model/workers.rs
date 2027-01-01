@@ -1221,6 +1221,8 @@ impl Model {
         }
         // What the last group's + brought goes, with what was read there; the user's own choice stays.
         let users = self.place_chosen();
+        let read_for = |m: &Model| (m.compose_repo(), m.compose_line().cloned());
+        let (read, paths, line) = (read_for(self), self.known.paths.clone(), self.known_line.clone());
         let picked = &mut self.compose_picked;
         if picked.grouped {
             (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
@@ -1228,6 +1230,10 @@ impl Model {
         }
         self.group_project(group, effects);
         self.compose_picked.grouped = self.place_chosen() != users;
+        // The same line in the same checkout: the shell does not read it again.
+        if read_for(self) == read {
+            (self.known.paths, self.known_line) = (paths, line);
+        }
     }
 
     /// Where the user said the box's task goes: the repository typed, else picked (its path: the same however it is
@@ -4653,6 +4659,11 @@ pub(super) mod tests {
         m.known_line = Some("fix ./README.md".into());
         m.update(group_plus(TasksView::Project, Some("gamma")));
         assert_eq!(m.known_line, None);
+        // Another group of the same repository: as read, for the shell does not read it again.
+        m.update(group_plus(TasksView::Project, Some("app")));
+        m.known_line = Some("fix ./README.md".into());
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        assert_eq!((m.compose_repo().as_deref(), m.known_line.is_some()), (Some("/code/app"), true));
     }
 
     /// A pick the machine refuses takes no tag off: the repository's + comes to this Mac for it.
