@@ -45406,6 +45406,7 @@ fn the_tasks_section_groups_by_machine_once_one_is_paired() {
     let plus = at(otto.control("group-new:atlas"), 0.5, 0.5);
     assert!(otto.click(plus, 1)["compose"].is_null(), "a client's");
     assert_eq!(otto.user_click(plus)["compose_choices"]["machine"], "atlas");
+    otto.user_key("escape");
     assert_eq!(otto.user_click(at(otto.control("group-new:"), 0.5, 0.5))["compose_choices"]["machine"], "this Mac");
 }
 
