@@ -652,7 +652,7 @@ impl Workspace {
             let color = match part {
                 Part::NeedsYou => theme::task(Group::NeedsYou),
                 Part::Working | Part::Terminal => theme::task(Group::Running),
-                Part::Quiet | Part::None => theme::MUTED,
+                Part::Quiet | Part::Queued | Part::None => theme::MUTED,
             };
             let div = div().flex_none().text_color(rgb(color)).child(text);
             match part {
@@ -674,6 +674,17 @@ impl Workspace {
                         )
                         .into_any_element()
                 }
+                Part::Queued => div
+                    .id("status-queued")
+                    .relative()
+                    .child(self.controls.mark("status:queued"))
+                    .hover(|d| d.text_color(rgb(theme::TEXT)))
+                    .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Task limits: how many run at once".into()))))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.click_status("queued", window, cx)
+                    }))
+                    .into_any_element(),
                 _ => div.into_any_element(),
             }
         });
@@ -683,7 +694,12 @@ impl Workspace {
                 .then(|| div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("·").into_any_element());
             dot.into_iter().chain([part])
         });
-        let tip = format!("{} · ⌘J goes to the next that needs you", agents.text(false));
+        let tip = match agents == Agents::default() {
+            true => "Task limits: how many run at once".to_string(),
+            false => {
+                format!("{} · ⌘J goes to the next that needs you · right-click: task limits", agents.text(false))
+            }
+        };
         let segment = div()
             .id("status-agents")
             .relative()
@@ -694,14 +710,17 @@ impl Workspace {
             .children(parts)
             .child(mark(&self.marks, Mark::StatusAgents))
             .children(self.all_clear_words());
-        match agents == Agents::default() {
-            true => segment,
-            false => segment
-                .child(self.controls.mark("status:agents"))
-                .cursor_pointer()
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-                .on_click(cx.listener(|this, _, window, cx| this.click_status("agents", window, cx))),
-        }
+        // With none at all there is no next to go to: a click opens the limits, as the right one does.
+        let click = if agents == Agents::default() { "queued" } else { "agents" };
+        segment
+            .child(self.controls.mark("status:agents"))
+            .cursor_pointer()
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .on_click(cx.listener(move |this, _, window, cx| this.click_status(click, window, cx)))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|this, _, window, cx| this.click_status("queued", window, cx)),
+            )
     }
 
     /// How many pages agents use off show: `1 page behind`.
@@ -866,6 +885,7 @@ impl Workspace {
                 self.open_row_menu(MenuOf::Awake, false, window, cx)
             }
             "call" => self.open_row_menu(MenuOf::CallMode, false, window, cx),
+            "queued" => self.open_row_menu(MenuOf::Limits, false, window, cx),
             "notices" => self.show_notices(false, window, cx),
             "apps" => self.open_row_menu(MenuOf::DesktopApps, false, window, cx),
             _ if let Some(at) = name.strip_prefix("item-").and_then(|at| at.parse().ok()) => {

@@ -3512,6 +3512,13 @@ impl Workspace {
                     Ok(()) => self.read_settings_now(true, window, cx),
                     Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
                 },
+                Effect::SaveHereLimit { most, was } => {
+                    if let Err(why) = config::save_here_limit(*most) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                        let limits = ottospace_core::model::room::Limits { working: *was, ..self.model.limits };
+                        self.model.update(Action::MaxRunning { limits }.sent_by(Origin::System));
+                    }
+                }
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     if let Err(why) = config::save_workers_interfaces(interfaces) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));

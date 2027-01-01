@@ -12913,6 +12913,37 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
     otto.wait_for("the third at work, over the limit", |o| runs(o, 3).and_then(|()| runs(o, 2)));
 }
 
+/// The status bar's `1 queued`: a click lists every limit; one more at once, picked there, is written to the settings
+/// and starts the next in line.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_status_bars_queued_opens_the_task_limits() {
+    let root = support::temp(&format!("ottospace-e2e-task-limits-{}", std::process::id()));
+    let (bin, sessions) = (root.join("bin"), root.join("sessions"));
+    fake_agents(&bin, &sessions);
+    let settings = json!({"repos": [], "conversation_view": "terminal", "max_running_tasks": {"working": 1}});
+    let home = user_folder("task-limits", &settings.to_string());
+    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("task-limits", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let waits =
+        |o: &Otto, id: usize| !o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][id - 1]["later"].is_null();
+    for name in ["o n e", "t w o"] {
+        otto.user_key("cmd-n");
+        otto.user_key(&format!("{name} enter"));
+    }
+    otto.wait_for("the second in line", |o| waits(o, 2).then_some(()));
+    otto.user_click(at(otto.control("status:queued"), 0.5, 0.5));
+    let items = otto.drawn()["row_menu"]["items"].clone();
+    let labels: Vec<&str> = items.as_array().unwrap().iter().filter_map(|item| item["label"].as_str()).collect();
+    assert_eq!(labels[..3], ["No task limit", "✓ 1 task at once", "2 tasks at once"], "{items}");
+    assert_eq!(labels.last(), Some(&"Under the Curtain 10: in settings…"));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
+    otto.wait_for("the second at work", |o| (!waits(o, 2)).then_some(()));
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(kept["max_running_tasks"], json!({"working": 2}));
+}
+
 /// A repository's limit, picked in its name's menu: written to the settings, its next task waits, another's starts.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

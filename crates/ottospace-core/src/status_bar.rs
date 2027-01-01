@@ -135,8 +135,10 @@ pub enum Part {
     Working,
     /// Agents in a terminal: a click goes to the first one.
     Terminal,
-    /// At rest while a command of theirs runs, or in line: nothing for the user.
+    /// At rest while a command of theirs runs: nothing for the user.
     Quiet,
+    /// In line: a click opens the task limits (`row_menu::MenuOf::Limits`).
+    Queued,
     NeedsYou,
     /// `No agents`.
     None,
@@ -201,8 +203,9 @@ impl Agents {
             .then(|| (format!("{} in a terminal", self.in_terminal), Part::Terminal));
         // Short, only where nothing else is: `● 2 ● 1` are those at work and those that need the user.
         let told = !short || self.working + self.needs_you == 0;
-        let quiet = |n: usize, word: &str| (told && n > 0).then(|| (format!("{n} {word}"), Part::Quiet));
-        let (background, queued) = (quiet(self.background, "in background"), quiet(self.queued, "queued"));
+        let quiet = |n: usize, word: &str, part: Part| (told && n > 0).then(|| (format!("{n} {word}"), part));
+        let background = quiet(self.background, "in background", Part::Quiet);
+        let queued = quiet(self.queued, "queued", Part::Queued);
         let needs_you = part(self.needs_you, "needs you", Part::NeedsYou);
         let parts: Vec<_> = [working, terminal, background, queued, needs_you].into_iter().flatten().collect();
         match parts.is_empty() {
