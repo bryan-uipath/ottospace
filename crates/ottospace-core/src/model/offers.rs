@@ -14,7 +14,7 @@ use crate::layout::Axis;
 /// Only the user puts a window an app opened by itself into a pane, or waves the offer away.
 pub const USERS_ALONE: &str = "an offered window is the user's: only they put it in a pane or dismiss the offer";
 /// Only ottospace says a window opened or closed.
-pub const SHELLS_ALONE: &str = "only ottospace reports a new window";
+pub const SHELLS_ALONE: &str = "only Taloplex reports a new window";
 
 /// A window offered by its app's pane. In the state: the pane and the window id, never its title.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -180,7 +180,6 @@ impl Model {
     /// holds another app now, moves to another pane of its app; with none left, it goes (the
     /// window floats on). A waiting pane is one while it is empty and offers something.
     pub(super) fn settle_offers(&mut self) {
-        let waited = self.offer_panes.clone();
         let panes = &self.panes;
         self.offer_panes.retain(|id| panes.iter().any(|p| p.id == *id && p.kind == Kind::Empty));
         let held = |w: u32| panes.iter().any(|p| matches!(p.kind, Kind::App { window, .. } if window == w));
@@ -188,7 +187,7 @@ impl Model {
             panes.iter().any(|p| {
                 p.id == id
                     && matches!(&p.kind, Kind::App { bundle, name, .. }
-                        if crate::marks::same_app((bundle.as_deref(), name), (app.0.as_deref(), &app.1)))
+                        if crate::records::same_app((bundle.as_deref(), name), (app.0.as_deref(), &app.1)))
             })
         };
         let waiting = &self.offer_panes;
@@ -207,13 +206,6 @@ impl Model {
         self.offers = offers;
         let offers = &self.offers;
         self.offer_panes.retain(|id| offers.iter().any(|offer| offer.pane == *id));
-        // A mark kept its place while the pane waited: it follows its app's window back in, and
-        // stands for none if the wait ended any other way (dismissed, or filled with something else).
-        for id in waited.difference(&self.offer_panes) {
-            if let Some(pane) = self.panes.iter().find(|p| p.id == *id) {
-                self.marks.forget_unlike(pane);
-            }
-        }
         // A list lasts while its chip groups offers, and its pane's window is not over it.
         self.offer_list = self.offer_list.filter(|id| self.offer_groups(*id) && self.live != Some(*id));
     }
@@ -327,34 +319,6 @@ mod tests {
         assert_eq!(said, [None, Some("small · 320×240".into()), Some("large · 1280×800".into())]);
         let state = serde_json::to_string(&m).unwrap_or_default();
         assert!(!state.contains("SECRET") && !state.contains("320") && !state.contains("AXStandard"), "{state}");
-    }
-
-    /// A mark of a pane whose window went while it offers another: it keeps the place while the
-    /// pane waits, follows the offered window in, and stands for none once the wait ends without it.
-    #[test]
-    fn a_mark_waits_with_its_pane_and_follows_the_window_brought_in() {
-        let marked = || {
-            let mut m = offered_by(Origin::Socket);
-            m.update(Action::MarkToggle { of: crate::marks::MarkOf::Pane(None), uid: "u1".into(), cwds: vec![] });
-            m.update(Action::WindowGone { pane: 1, app_running: true, at: 0, was: None }.sent_by(Origin::System));
-            assert!(m.offer_waits(1));
-            m
-        };
-        let open = |m: &Model| m.marks.list.first().and_then(|mark| m.mark_pane(mark));
-        let mut m = marked();
-        assert_eq!(open(&m), None, "an empty pane shows no app");
-        let Kind::App { bundle, name, .. } = app(9) else { unreachable!() };
-        let meeting = Kind::App { window: 9, title: "Meeting".into(), bundle, name };
-        m.update(Action::Fill { pane: 1, kind: meeting }.sent_by(Origin::System));
-        assert_eq!(open(&m), Some(1), "its app's window, though of another title");
-        let live = |m: &Model| m.marks.list.first().and_then(|mark| mark.live);
-        let mut m = marked();
-        assert_eq!(live(&m), Some(1));
-        m.update(Action::OfferDismiss { window: 9 });
-        assert_eq!(live(&m), None, "dismissed: the place is no longer kept");
-        let mut m = marked();
-        m.update(Action::Fill { pane: 1, kind: Kind::Terminal }.sent_by(Origin::System));
-        assert_eq!(live(&m), None, "filled with something else");
     }
 
     #[test]

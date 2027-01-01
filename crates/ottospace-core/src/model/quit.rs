@@ -89,8 +89,13 @@ impl Confirm {
             && self.discard.is_none()
             && self.done.is_none()
             && self.routine.is_none()
+            && self.board.is_none()
+            && self.audit.is_none()
             && self.note.is_none()
-            && self.review.is_none()
+            && self.applet.is_none()
+            && !self.runs_config_ts()
+            && self.factory.is_none()
+            && self.review.is_empty()
     }
 }
 
@@ -294,7 +299,7 @@ mod tests {
         let (mut m, _) = live();
         assert_eq!(ask(&mut m), []);
         assert_eq!(sections(&m), [(ENDS, vec!["agent · fix login".to_string()])]);
-        assert_eq!(m.confirm.as_ref().map(Confirm::title).as_deref(), Some("Quit ottospace?"));
+        assert_eq!(m.confirm.as_ref().map(Confirm::title).as_deref(), Some("Quit Taloplex?"));
     }
 
     /// A task with a short name (`task_names`): its row says the name, not the long title; the setting

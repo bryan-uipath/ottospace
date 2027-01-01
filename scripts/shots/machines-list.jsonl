@@ -1,6 +1,6 @@
 {"env": {"OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]"}}
 # Machines (`workers` flag) with two made-up paired workers, neither dialing in: each a dot, its
-# state word, what it is; then atlas's ⋯: Remove asks to confirm.
+# state word, what it is; then atlas's ⋯: Memory opens its notes, Remove asks to confirm.
 {"cmd": "split", "kind": "empty"}
 {"section": "machines"}
 {"until": "machines.workers", "len": 2}
@@ -9,6 +9,13 @@
 {"click": "machine-more:0"}
 {"settle": 300}
 {"shot": "menu"}
-{"click": "row-menu:0"}
+{"click": "row-menu:1"}
+{"settle": 1200}
+{"shot": "memory"}
+{"section": "machines"}
+{"settle": 300}
+{"click": "machine-more:0"}
+{"settle": 300}
+{"click": "row-menu:2"}
 {"settle": 300}
 {"shot": "remove-confirm"}

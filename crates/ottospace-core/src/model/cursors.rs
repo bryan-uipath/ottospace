@@ -1253,7 +1253,7 @@ mod tests {
         let (mut m, id) = at("a\nb\nc\nd\n", &[[2, 0]]);
         m.update(Action::ViewerComment { pane: id, line: 2 });
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let kept = |m: &Model| m.diff_comments.iter().map(|c| (c.rows, c.outdated)).collect::<Vec<_>>();
         assert_eq!(kept(&m), [([2, 2], false)]);
         click(&mut m, id, [0, 0], Pointer::Down { clicks: 1, shift: false });
@@ -1369,6 +1369,14 @@ mod tests {
         let (mut m, id) = at("ab 5 7\n", &[[0, 0], [0, 1]]);
         keys(&mut m, "3 ctrl-x");
         assert_eq!(shown(&m, id).replace(['|', '¦'], ""), "ab 2 7\n");
+        // Beside one another, whichever is the main one.
+        for cursors in [[[0, 0], [0, 2]], [[0, 2], [0, 0]]] {
+            let (mut m, id) = at("1-1\n", &cursors);
+            keys(&mut m, "ctrl-a");
+            assert_eq!(shown(&m, id).replace('¦', "|"), "|2|0\n");
+            keys(&mut m, "u");
+            assert_eq!(shown(&m, id).replace(['|', '¦'], ""), "1-1\n");
+        }
         // A block's column.
         let (mut m, id) = at("1 1\n1 1\n", &[[0, 2]]);
         keys(&mut m, "ctrl-v j ctrl-a");

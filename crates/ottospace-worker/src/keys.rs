@@ -1,5 +1,4 @@
-//! The worker's static key (plan §2, "Keys"): the Keychain, `WhenUnlockedThisDeviceOnly`, in the
-//! data protection keychain; on Windows DPAPI, user scope (`key.dpapi` in the home holds only the
+//! The worker's static key (plan §2, "Keys"): the login Keychain; on Windows DPAPI (`key.dpapi` in the home holds only the
 //! sealed blob); on Linux `systemd-creds --user` (`key.cred`, sealed the same way). A test run keeps it in a file of its own `OTTOSPACE_HOME`. No secure store: the
 //! worker stays offline and says why (no 0600 file in production). The variables tasks here get are kept the same way.
 
@@ -9,9 +8,9 @@ use crate::home::{self, Home};
 
 /// Where one secret is kept: the static key, or the variables tasks here get (`variables.rs`).
 pub(crate) enum Store {
-    /// The Keychain item of this account, and whether it is read while the screen is locked too.
+    /// The Keychain item of this account.
     #[cfg(target_os = "macos")]
-    Keychain(&'static str, bool),
+    Keychain(&'static str),
     /// DPAPI's sealed blob, at this path.
     #[cfg(windows)]
     Dpapi(std::path::PathBuf),
@@ -28,7 +27,7 @@ impl Store {
             return Self::File(home.path("test-key"));
         }
         #[cfg(target_os = "macos")]
-        let store = Self::Keychain("static-key", false);
+        let store = Self::Keychain("static-key");
         #[cfg(windows)]
         let store = Self::Dpapi(home.path("key.dpapi"));
         #[cfg(target_os = "linux")]
@@ -40,9 +39,8 @@ impl Store {
         if Home::test_run() {
             return Self::File(home.path("test-variables"));
         }
-        // Read at each start, a locked screen's too.
         #[cfg(target_os = "macos")]
-        let store = Self::Keychain("variables", true);
+        let store = Self::Keychain("variables");
         #[cfg(windows)]
         let store = Self::Dpapi(home.path("variables.dpapi"));
         #[cfg(target_os = "linux")]
@@ -54,7 +52,7 @@ impl Store {
         match self {
             Self::File(path) => home::read(path),
             #[cfg(target_os = "macos")]
-            Self::Keychain(account, _) => keychain::get(account),
+            Self::Keychain(account) => keychain::get(account),
             #[cfg(windows)]
             Self::Dpapi(path) => dpapi::get(path),
             #[cfg(target_os = "linux")]
@@ -66,7 +64,7 @@ impl Store {
         match self {
             Self::File(path) => home::write_private(path, secret).map_err(|e| e.to_string()),
             #[cfg(target_os = "macos")]
-            Self::Keychain(account, locked) => keychain::set(account, *locked, secret),
+            Self::Keychain(account) => keychain::set(account, secret),
             #[cfg(windows)]
             Self::Dpapi(path) => dpapi::set(path, secret),
             #[cfg(target_os = "linux")]
@@ -90,47 +88,49 @@ impl Store {
     }
 }
 
+/// The login Keychain, as the main app's own key (`ottospace-main`). Not the data protection one: it
+/// refuses (-34018) a binary no Apple team signed, and ours is self-signed.
 #[cfg(target_os = "macos")]
 mod keychain {
-    use security_framework::access_control::{ProtectionMode, SecAccessControl};
-    use security_framework::passwords::{self, PasswordOptions};
+    use security_framework::passwords;
 
     const SERVICE: &str = "ottospace-worker";
     /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
-
-    fn options(account: &str) -> PasswordOptions {
-        let mut options = PasswordOptions::new_generic_password(SERVICE, account);
-        options.use_protected_keychain();
-        options
-    }
 
     fn offline(e: security_framework::base::Error) -> String {
         format!("no secure store: the Keychain refused ({}, code {})", e, e.code())
     }
 
     pub(super) fn get(account: &str) -> Result<Option<Vec<u8>>, String> {
-        match passwords::generic_password(options(account)) {
+        match passwords::get_generic_password(SERVICE, account) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.code() == NOT_FOUND => Ok(None),
             Err(e) => Err(offline(e)),
         }
     }
 
-    pub(super) fn set(account: &str, locked: bool, key: &[u8]) -> Result<(), String> {
-        // One there goes first: made again, never changed in place.
-        match passwords::delete_generic_password_options(options(account)) {
-            Err(e) if e.code() != NOT_FOUND => return Err(offline(e)),
-            _ => {}
+    pub(super) fn set(account: &str, key: &[u8]) -> Result<(), String> {
+        passwords::set_generic_password(SERVICE, account, key).map_err(offline)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Run by hand (`--ignored`): it writes to your login Keychain, and removes what it wrote.
+        #[test]
+        #[ignore = "uses the login Keychain"]
+        fn an_unsigned_build_keeps_a_secret() {
+            let account = format!("test-{}", std::process::id());
+            let none = get(&account);
+            let kept = set(&account, &[1; 32]).and_then(|()| set(&account, &[2; 32]));
+            let got = get(&account);
+            let _ = passwords::delete_generic_password(SERVICE, &account);
+            assert_eq!(none, Ok(None));
+            assert_eq!(kept, Ok(()));
+            assert_eq!(got, Ok(Some(vec![2; 32])));
         }
-        let mut options = options(account);
-        let when = match locked {
-            true => ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly,
-            false => ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly,
-        };
-        let access = SecAccessControl::create_with_protection(Some(when), 0).map_err(offline)?;
-        options.set_access_control(access);
-        passwords::set_generic_password_options(key, options).map_err(offline)
     }
 }
 
@@ -185,15 +185,15 @@ mod creds {
     }
 }
 
-/// DPAPI, user scope: the blob opens only for this Windows account (on this machine, or where its
-/// roaming profile goes), never prompting. It hides nothing from another process of this account.
+/// DPAPI, never prompting: the blob opens only for this Windows account (on this machine, or where its
+/// roaming profile goes), or, made over SSH, on this machine (`set`). It hides nothing from another process of this account.
 #[cfg(windows)]
 mod dpapi {
     use std::path::Path;
 
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
-        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_LOCAL_MACHINE, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
     };
 
     use crate::home;
@@ -209,11 +209,11 @@ mod dpapi {
         format!("no secure store: DPAPI refused to {what} ({})", std::io::Error::last_os_error())
     }
 
-    /// `seal` true: protect; false: unprotect. The output copied, then freed.
-    fn call(bytes: &[u8], seal: bool) -> Option<Vec<u8>> {
+    /// `seal` true: protect; false: unprotect, whatever its scope. The output copied, then freed.
+    fn call(bytes: &[u8], seal: bool, scope: u32) -> Option<Vec<u8>> {
         let (input, entropy) = (blob(bytes), blob(ENTROPY));
         let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
-        let (none, flags) = (std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN);
+        let (none, flags) = (std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN | scope);
         // SAFETY: the blobs point at live slices; the output is allocated by DPAPI, freed below.
         let ok = unsafe {
             if seal {
@@ -233,11 +233,14 @@ mod dpapi {
     }
 
     pub(super) fn get(path: &Path) -> Result<Option<Vec<u8>>, String> {
-        home::read(path)?.map(|sealed| call(&sealed, false).ok_or_else(|| offline("open it"))).transpose()
+        home::read(path)?.map(|sealed| call(&sealed, false, 0).ok_or_else(|| offline("open it"))).transpose()
     }
 
     pub(super) fn set(path: &Path, key: &[u8]) -> Result<(), String> {
-        let sealed = call(key, true).ok_or_else(|| offline("seal it"))?;
+        // Over SSH with a key, Windows has no password to open the user's scope with: the machine's then,
+        // the home's DACL (this user and SYSTEM) alone keeping it from the machine's other users.
+        let machine = || crate::win::over_network().then(|| call(key, true, CRYPTPROTECT_LOCAL_MACHINE)).flatten();
+        let sealed = call(key, true, 0).or_else(machine).ok_or_else(|| offline("seal it"))?;
         home::write_private(path, &sealed).map_err(|e| format!("{}: {e}", path.display()))
     }
 

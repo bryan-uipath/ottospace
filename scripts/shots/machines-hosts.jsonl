@@ -1,6 +1,6 @@
 # Machines (`workers` flag) with a made-up provider: its machines before they are listed, listed (one
-# set up already, its SSH down; then Claude signed in there), its menu, Add repo…'s list, the confirms before one is set up,
-# made and deleted (none is), and GitHub's code while signing in there.
+# set up already, its SSH down; then Claude signed in there, Codex and GitHub not), its menu, Add repo…'s list, the confirms before one is set up,
+# made and deleted (none is), GitHub's code while signing in there, a terminal there, and an editor being opened.
 {"write": "repos/web/README.md", "text": "Made up\n"}
 {"commit": "repos/web", "remote": "git@github.com:octo/web.git"}
 {"write": "repos/app/README.md", "text": "Made up\n"}
@@ -25,6 +25,17 @@
 {"shot": "menu"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"settle": 300}
+{"hover": "machine-task:0"}
+{"click": "machine-task:0"}
+{"settle": 600}
+{"shot": "new-task"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"section": "machines"}
+{"settle": 300}
+{"click": "machine:0"}
+{"settle": 300}
+{"shot": "open"}
+{"hover": "host-clone:0"}
 {"click": "host-clone:0"}
 {"settle": 600}
 {"shot": "add-repo"}
@@ -47,8 +58,25 @@
 {"shot": "delete"}
 {"click": "host-cancel:1"}
 {"settle": 300}
+{"write": "codex-in", "text": ""}
+{"click": "host-list:0"}
+{"settle": 1500}
 {"click": "host-sign-in:0"}
 {"until": "machines.hosts.signing", "is": true}
 {"section": "machines"}
 {"settle": 600}
 {"shot": "signing"}
+{"section": "machines"}
+{"settle": 300}
+{"click": "host-more:0"}
+{"settle": 300}
+{"click": "row-menu:1"}
+{"settle": 1200}
+{"shot": "terminal"}
+{"section": "machines"}
+{"settle": 300}
+{"click": "host-more:0"}
+{"settle": 300}
+{"click": "row-menu:2"}
+{"settle": 600}
+{"shot": "editor"}

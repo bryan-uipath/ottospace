@@ -1,12 +1,13 @@
 //! The app's code city on a page's canvas: its layout, levels of detail and shaders are the
-//! app's own (`ottospace-core`, `city_gpu.rs`, `city_text.rs`); this file does what `city.rs` does.
+//! app's own (`ottospace-core`, `boxes_gpu.rs`, `city_gpu.rs`, `city_text.rs`); this file does what `city.rs` does.
 #![allow(dead_code, unused_unsafe, clippy::all)]
 
 use ottospace_core::atlas::{self, Atlas};
 use ottospace_core::city_colours::{self, FolderColours};
 use ottospace_core::city_layers::Rest;
 use ottospace_core::city_walls;
-use ottospace_core::scene::{self, Kind, Layout, Scene, View};
+use ottospace_core::scene::{self, Kind, Layout, Scene};
+use ottospace_core::space::{self, View};
 use ottospace_core::theme::{self, Token};
 use ottospace_core::{city_kinds, lod, strata};
 use wasm_bindgen::prelude::*;
@@ -14,6 +15,9 @@ use wasm_bindgen::prelude::*;
 /// Inter, semibold, ASCII: the app reads macOS's own font, which a page may not carry.
 static FONT: &[u8] = include_bytes!("../font/inter-600.ttf");
 
+mod boxes_gpu {
+    include!(concat!(env!("OUT_DIR"), "/boxes_gpu.rs"));
+}
 mod city_gpu {
     include!(concat!(env!("OUT_DIR"), "/city_gpu.rs"));
 }
@@ -72,7 +76,8 @@ mod city {
     }
 }
 
-use city_gpu::{Boxes, Gpu, rgb};
+use boxes_gpu::{Gpu, rgb};
+use city_gpu::Boxes;
 use city_text::Label;
 
 #[wasm_bindgen]
@@ -254,11 +259,11 @@ impl City {
             return;
         }
         let lit: Vec<(&str, u32)> = self.lit.iter().map(|(path, colour)| (path.as_str(), *colour)).collect();
-        let layout = scene::layout(&self.plan, &lit, self.size.0 as f32 / self.size.1 as f32, scene::LOWER);
+        let layout = scene::layout(&self.plan, &lit, self.size.0 as f32 / self.size.1 as f32, space::LOWER);
         let mut scene = layout.scene(&View::default());
         scene.tints = city_colours::tints(&self.plan, &layout.blocks, &FolderColours::built_in());
         scene.caps = city_kinds::caps(&self.plan, &scene.blocks);
-        let boxes = Boxes::for_city(&scene, (true, Rest::Glass), &self.plan, &Default::default(), &layout.blocks, true);
+        let boxes = Boxes::for_city(&scene, (true, Rest::Glass, false), &self.plan, &Default::default(), &layout.blocks, true);
         let tree = lod::Tree::new(&self.plan, &layout.blocks).with_files(&self.plan, &layout.blocks, &[]);
         self.laid = Some(Laid { layout, boxes, tree });
     }

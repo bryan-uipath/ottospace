@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use ottospace_core::model::PaneId;
+use ottospace_core::pr_links::Link;
 use ottospace_core::progress::{Clock, Tokens, Work};
 use ottospace_core::repos::Repo;
 use ottospace_core::runner::RunnerId;
@@ -61,8 +62,7 @@ enum Ask {
 pub enum Read {
     Found(Vec<Found>),
     Seen(Vec<Seen>),
-    /// Each with the folder its records last said the agent works in.
-    Work(Vec<(Work, Option<String>)>),
+    Work(Vec<Worked>),
     /// The sessions whose runners run in terminal panes (`session_waits`).
     InPanes(Vec<InPane>),
 }
@@ -76,6 +76,17 @@ const FOLLOWED: usize = 8;
 /// The most sessions whose title and model are read: the most recently active. More than the
 /// rows listed, since a session that is a task's or hidden is no row.
 const TITLED: usize = 2 * ottospace_core::sessions::MAX_FOUND;
+
+/// What a task's session did, read to its end.
+pub struct Worked {
+    pub work: Work,
+    /// The folder its records last said the agent works in.
+    pub cwd: Option<String>,
+    /// The pull requests its commands named and opened.
+    pub prs: Vec<Link>,
+    /// It has no file that reads: there is nothing else here.
+    pub gone: bool,
+}
 
 /// How far a session's transcript has been read, and what it added up to.
 #[derive(Default)]
@@ -192,7 +203,7 @@ impl Poller {
         &mut self,
         open: bool,
         adopted: impl FnOnce() -> Vec<Key>,
-        work: Vec<WorkKey>,
+        work: impl FnOnce() -> Vec<WorkKey>,
         panes: impl FnOnce() -> Vec<PaneProc>,
         now: u64,
         day: u64,
@@ -203,7 +214,7 @@ impl Poller {
         let every = if open { EVERY_MS } else { SLOW_MS };
         let due = self.asked.is_none_or(|at| now.saturating_sub(at) >= every);
         if due && !self.waiting && !self.stopped {
-            let ask = if open { Ask::All(now, work, day) } else { Ask::Adopted(now, adopted(), work, day) };
+            let ask = if open { Ask::All(now, work(), day) } else { Ask::Adopted(now, adopted(), work(), day) };
             match self.ask.send((ask, panes())) {
                 Ok(()) => (self.waiting, self.asked) = (true, Some(now)),
                 Err(_) => self.stopped = true,
@@ -470,13 +481,25 @@ pub fn hidden_write(hidden: &[ottospace_core::sessions::Hidden]) {
     }
 }
 
+/// Session `id`, if it started in `dir` itself: one below it, in no listed checkout, is not
+/// given. The runner records the folder with its links resolved; given back as `dir` names it.
+fn started_in(runner: &dyn SessionReader, dir: &std::path::Path, id: &str) -> Option<SessionRef> {
+    let real = dir.canonicalize().ok()?;
+    let sessions = runner.sessions(std::slice::from_ref(&real)).ok()?;
+    let session = sessions.into_iter().find(|s| s.id == id && s.cwd == real && s.parent.is_none())?;
+    Some(SessionRef { cwd: dir.to_path_buf(), ..session })
+}
+
 /// One session, read for a resume the user asked for: where it started, if it is at work or a
 /// process holds it, its title. One listing of the listed checkouts' session folders, as a round
-/// makes. Called off the window's thread. `None`: no checkout has it. With `past`, its file's
+/// makes; else `own`'s, the folder its task works in (a routine's run: the routines folder); else the
+/// home folder's, where a task of no repository runs. Called off the window's
+/// thread. `None`: none has it. With `past`, its file's
 /// events too (`conversation::past_of`): its earlier turns, for a chat that shows none.
 pub fn read_one(
     runner: &str,
     id: &str,
+    own: Option<&std::path::Path>,
     now: u64,
     past: bool,
 ) -> (Option<Found>, Vec<ottospace_core::transcript::Event>) {
@@ -487,15 +510,17 @@ pub fn read_one(
     };
     let read = || {
         let (checkouts, sessions) = list(&[only.as_ref()], &repos::scan());
-        let (reader, session) = sessions.iter().find(|(_, s)| s.id == id)?;
-        let repo = repo_of(&checkouts, session)?;
-        Some((Found { title: reader.title(session), ..as_found(session, repo, now) }, *reader, session.clone()))
+        let listed = sessions.into_iter().map(|(_, session)| session).find(|s| s.id == id);
+        let started = |dir: &std::path::Path| started_in(only.as_ref(), dir, id);
+        let session = listed.or_else(|| own.and_then(started)).or_else(|| started(config::user_home().as_ref()))?;
+        let repo = repo_of(&checkouts, &session).unwrap_or(&session.cwd);
+        Some((Found { title: only.title(&session), ..as_found(&session, repo, now) }, session))
     };
-    let Some((found, reader, session)) = read() else { return (None, Vec::new()) };
+    let Some((found, session)) = read() else { return (None, Vec::new()) };
     if !past {
         return (Some(found), Vec::new());
     }
-    let events = crate::conversation::past_of(reader, &session);
+    let events = crate::conversation::past_of(only.as_ref(), &session);
     // Listed again after a long read: another terminal may have taken it meanwhile.
     (read().map(|(found, ..)| found), events)
 }
@@ -515,17 +540,22 @@ fn works(
     files: &HashMap<Key, PathBuf>,
     tallies: &mut HashMap<Key, (tally::Reader, Clock, Vec<u64>)>,
     day: u64,
-) -> Vec<(Work, Option<String>)> {
+) -> Vec<Worked> {
     tallies.retain(|key, _| keys.iter().any(|(runner, id, _)| (runner, id) == (&key.0, &key.1)));
     let mut out = Vec::new();
     for (runner_name, id, repo) in keys {
         let key = (runner_name.clone(), id.clone());
-        let Some(named) = RunnerId::named(runner_name) else { continue };
-        let Some(runner) = runners.iter().find(|r| r.runner() == named) else { continue };
+        let named = RunnerId::named(runner_name);
+        let runner = runners.iter().find(|r| Some(r.runner()) == named);
         // Where a listing found it; else where the runner keeps the sessions of the task's folder (Claude).
         let cwd = repo.clone().or_else(|| std::env::var("HOME").ok()).map(PathBuf::from).unwrap_or_default();
-        let path = files.get(&key).cloned().or_else(|| runner.path_of(&cwd, id));
-        let Some(path) = path else { continue };
+        let path = files.get(&key).cloned().or_else(|| runner?.path_of(&cwd, id));
+        let none = Work { runner: key.0.clone(), session: key.1.clone(), ..Work::default() };
+        let gone = Worked { work: none, cwd: None, prs: Vec::new(), gone: true };
+        let Some((runner, path)) = runner.zip(path) else {
+            out.push(gone);
+            continue;
+        };
         let session = SessionRef {
             runner: runner.runner(),
             id: id.clone(),
@@ -543,7 +573,10 @@ fn works(
         // Times wait until every file is read to its end: a long transcript takes several rounds,
         // and a sub-agent's later times must not come before the main loop's earlier ones.
         let (reader, clock, waiting) = tallies.entry(key).or_default();
-        let Ok(read) = reader.advance(*runner, &session, BUDGET) else { continue };
+        let Ok(read) = reader.advance(*runner, &session, BUDGET) else {
+            out.push(gone);
+            continue;
+        };
         if read.restarted {
             (*clock, *waiting) = (Clock::default(), Vec::new());
         }
@@ -569,7 +602,8 @@ fn works(
             context: tally.context,
             window: tally.window,
         };
-        out.push((work, tally.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned())));
+        let cwd = tally.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned());
+        out.push(Worked { work, cwd, prs: tally.prs.clone(), gone: false });
     }
     out
 }
@@ -605,6 +639,8 @@ mod tests {
         assert!(holds(&record(own, Some(now))) && holds(&record(own, None)));
         // A record written a day before this process started: the pid is used again. Not held.
         assert!(!holds(&record(own, Some(now - 86_400_000))));
+        // Root's process with that pid (`login`, launchd): its start is read too.
+        assert!(!holds(&record(1, Some(1_000_000_000_000))));
         // A process that is gone holds nothing.
         assert!(!holds(&record(i32::MAX as u32, Some(now))));
     }
@@ -646,6 +682,30 @@ mod tests {
         std::fs::File::options().write(true).open(&file).unwrap().set_modified(now_time).unwrap();
         let touched = look(&all);
         assert_eq!((touched[0].active, now - touched[0].last_activity), (false, 120_000));
+    }
+
+    /// A task of no repository runs in the home folder: its session is found there, not one below it.
+    #[test]
+    fn a_session_of_the_home_folder_itself_is_found() {
+        let root = crate::scratch::Scratch::dir(&format!("ottospace-at-home-{}", std::process::id()));
+        let (config, home) = (root.as_ref().join("claude"), root.as_ref().join("me"));
+        std::fs::create_dir_all(&home).unwrap();
+        let home = home.canonicalize().unwrap();
+        let (own, below) = ("77777777-7777-4777-8777-777777777771", "77777777-7777-4777-8777-777777777772");
+        for (id, cwd) in [(own, home.clone()), (below, home.join("app"))] {
+            let project = config.join("projects").join(ottospace_sessions::claude::slug(&cwd));
+            std::fs::create_dir_all(&project).unwrap();
+            let record = serde_json::json!({"type": "user", "cwd": cwd, "sessionId": id,
+                "timestamp": "2026-11-12T09:00:00.000Z", "message": {"role": "user", "content": "made-up"}});
+            std::fs::write(project.join(format!("{id}.jsonl")), format!("{record}\n")).unwrap();
+        }
+        let claude = ottospace_sessions::claude::Claude::new(vec![config]);
+        assert_eq!(started_in(&claude, &home, own).map(|s| s.cwd), Some(home.clone()));
+        // A home that is a link: found by where it leads, named as the user's.
+        let link = root.as_ref().join("link");
+        std::os::unix::fs::symlink(&home, &link).unwrap();
+        assert_eq!(started_in(&claude, &link, own).map(|s| s.cwd), Some(link));
+        assert!(started_in(&claude, &home, below).is_none());
     }
 
     /// The owner's case: a `claude` in another terminal, its own file quiet for minutes while its

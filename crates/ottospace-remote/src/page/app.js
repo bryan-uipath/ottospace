@@ -378,7 +378,8 @@ function sectionBar(title) {
 
 function counts() {
   const st = S.status;
-  return st ? [st.needs_you ? [h('b', null, `${st.needs_you} ${st.needs_you === 1 ? 'needs' : 'need'} you`), ' · '] : null, `${st.working} working`] : null;
+  return st ? [st.needs_you ? [h('b', null, `${st.needs_you} ${st.needs_you === 1 ? 'needs' : 'need'} you`), ' · '] : null, `${st.working} working`,
+    st.background ? ` · ${st.background} in background` : null, st.queued ? ` · ${st.queued} queued` : null] : null;
 }
 
 // The drawer: the sections, the live status, a new task.
@@ -388,7 +389,7 @@ function side() {
     class: 'item', 'aria-current': route.view === view ? 'page' : null, onclick: () => { menu(false); go(hash); },
   }, icon(name), h('span', null, label), count ? h('small', { class: hot ? 'n' : null }, count) : null);
   return [
-    h('div', { class: 'name' }, 'ottospace'),
+    h('div', { class: 'name' }, 'Taloplex'),
     h('div', { class: 'status' }, live(), h('span', { class: 'livetext' }, S.live ? 'live' : 'offline'), st ? h('span', null, '· ', counts()) : null),
     S.grants.start ? h('button', { class: 'start', onclick: () => { menu(false); go('#/new'); } }, icon('pen', 18), 'New task') : null,
     item('home', '#/', 'tasks', 'Tasks', st?.needs_you, true),
@@ -471,7 +472,7 @@ function home() {
 // A pull request: its task's chat on a tap, GitHub by the arrow.
 function prRow(pr) {
   const state = pr.state === 'open' && pr.draft ? 'draft' : pr.state;
-  const checks = new Map([['pending', ['Checks running', 't-warn']], ['success', ['Checks passed', 't-ok']], ['failure', ['Checks failed', 't-err']]]).get(pr.checks);
+  const checks = new Map([['pending', ['Checks running', 't-warn']], ['passing', ['Checks passed', 't-ok']], ['failing', ['Checks failed', 't-err']]]).get(pr.checks);
   const said = new Map([['draft', 'Draft'], ['merged', 'Merged'], ['closed', 'Closed']]).get(state);
   const inside = [
     h('span', { class: `pr ${['open', 'draft', 'merged', 'closed'].includes(state) ? state : ''}` }, icon(state === 'merged' ? 'merged' : 'pr', 18)),

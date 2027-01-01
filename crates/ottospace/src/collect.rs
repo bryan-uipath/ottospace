@@ -40,7 +40,7 @@ const SETTLE: Duration = Duration::from_millis(90);
 const SETTLE_MOST: Duration = Duration::from_millis(1200);
 /// A window whose stream has said nothing for this long is not being drawn: minimised, or on
 /// another Space. Its last frame may be old.
-const STALE_MS: u64 = 3_000;
+pub(crate) const STALE_MS: u64 = 3_000;
 
 /// A pane's picture as it was when it was taken.
 pub enum Frozen {
@@ -558,6 +558,7 @@ impl Workspace {
         }
         let shown = Shown { brief: Filed::Capture(brief.clone()), name: name.to_string(), dir: dir.clone() };
         self.briefs.insert(task, shown);
+        self.workers.jobs.wait(task, true);
         // What each picture is drawn from: its PNG if it is encoded, else what was frozen.
         let jobs: Vec<Job> = brief
             .materials
@@ -615,6 +616,7 @@ impl Workspace {
                 if let Some(shown) = this.briefs.get_mut(&task).filter(|shown| shown.name == name) {
                     shown.brief = Filed::Capture(brief);
                 }
+                this.captures_kept(task);
                 cx.notify();
             });
         })

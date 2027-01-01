@@ -70,7 +70,16 @@ pub fn read_window(pid: i32, window: u32) -> Result<(Frame, Tree), String> {
 /// For `app_read`: a hosted pane's window and tree, within the reader's limits (at most its own),
 /// and how long it took. Blocking: for a thread of its own.
 pub fn read_hosted(hosted: Hosted, depth: Option<usize>, nodes: Option<usize>) -> Result<(Frame, f64, Tree), String> {
-    let Hosted { pid, window, .. } = hosted;
+    read_within(hosted.pid, hosted.window, depth, nodes)
+}
+
+/// As `read_hosted`, for window `window` of `pid`, in a pane or not (`window_read`).
+pub fn read_within(
+    pid: i32,
+    window: u32,
+    depth: Option<usize>,
+    nodes: Option<usize>,
+) -> Result<(Frame, f64, Tree), String> {
     let defaults = Limits::default();
     let limits = Limits {
         depth: depth.map_or(defaults.depth, |d| d.min(defaults.depth)),

@@ -12,7 +12,7 @@ use ottospace_core::web_steps::{FAILED_NODES, NAMED_MOST, READ_NODES, Step, TIME
 use ottospace_core::{Action, Origin, PaneId};
 use serde_json::{Value, json};
 
-use super::{NO_PAGE, STEPPING, Tells, WebAct, ghost, keep_ghost, web_act, web_read};
+use super::{NO_PAGE, STEPPING, Tells, WebAct, ghost, keep_ghost, picture_page, web_act, web_read};
 use crate::pass::Pass;
 use crate::{Workspace, control, now_ms};
 
@@ -62,6 +62,11 @@ impl Miss {
     fn never(why: impl Into<String>) -> Self {
         Self { again: false, ..Self::again(why) }
     }
+}
+
+/// Whether a list's one picture may be this step's: a snapshot has its own.
+fn pictured(step: &Step) -> bool {
+    step.used().pictured() && step.used() != AppUse::Look
 }
 
 /// A node as a step's result names it, by the keys `app_read` uses.
@@ -135,10 +140,12 @@ impl Run {
         (until, limit): (Instant, u64),
     ) -> String {
         let (mut done, mut left, mut failed) = (Vec::new(), READ_NODES, None);
-        for step in steps {
+        let mut last = None;
+        for (n, step) in steps.iter().enumerate() {
             let started = Instant::now();
+            let at = this.update(cx, |this, _| this.looks.used_at()).unwrap_or_default();
             let ran = match started < until {
-                true => self.step(this, cx, step, until, &mut left).await,
+                true => self.step(this, cx, (step, at), until, &mut left).await,
                 false => Err(Miss::never(format!("the list's {limit} ms were up before it"))),
             };
             match ran {
@@ -146,6 +153,13 @@ impl Run {
                     said["do"] = step.word().into();
                     said["ms"] = (started.elapsed().as_millis() as u64).into();
                     done.push(said);
+                    if pictured(step) {
+                        last = Some((at, step.used() != AppUse::Read));
+                        // The list's last: now, before a wait after it lets the page change.
+                        if !steps[n + 1..].iter().any(pictured) {
+                            self.picture_last(this, cx, last.take());
+                        }
+                    }
                 }
                 Err(miss) => {
                     failed = Some((step, miss));
@@ -153,6 +167,8 @@ impl Run {
                 }
             }
         }
+        // It ended before another: the last one done.
+        self.picture_last(this, cx, last);
         // What the page looks like now, for the step that failed.
         let page = match failed {
             Some(_) => self.look(this, cx, Instant::now() + FAILED_READ).await.ok(),
@@ -161,7 +177,7 @@ impl Run {
         let ran = done.len();
         // Asked again of every step before anything read is given: gone meanwhile, none of it is.
         let may = this.update(cx, |this, _| steps.iter().try_for_each(|step| this.step_may(self, step.used())));
-        if let Err(why) = may.unwrap_or_else(|_| Err("ottospace is closing".into())) {
+        if let Err(why) = may.unwrap_or_else(|_| Err("Taloplex is closing".into())) {
             return control::error(&format!("stopped after {ran} of {} steps: {why}", steps.len()));
         }
         let mut captured = json!({ "untrusted": true, "warning": ottospace_core::capture::WARNING, "steps": done });
@@ -190,17 +206,24 @@ impl Run {
         answer.to_string()
     }
 
+    /// The one picture a list leaves the user, on its last read's or act's row (its time, and whether an act).
+    fn picture_last(&self, this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, last: Option<(u64, bool)>) {
+        let Some((at, acted)) = last else { return };
+        let (of, row) = (this.clone(), (self.task, self.pane, at));
+        cx.spawn(async move |cx| picture_page(&of, cx, row, acted).await).detach();
+    }
+
     /// One step: its row in the task's conversation, then it, tried until it is done or its time is up.
-    /// `left`: the nodes the list's reads may still give.
+    /// `at`: that row's time. `left`: the nodes the list's reads may still give.
     async fn step(
         &self,
         this: &WeakEntity<Workspace>,
         cx: &mut AsyncWindowContext,
-        step: &Step,
+        (step, at): (&Step, u64),
         until: Instant,
         left: &mut usize,
     ) -> Result<Value, Miss> {
-        let (what, at) = (step.used(), now_ms());
+        let what = step.used();
         let begun = this.update_in(cx, |this, window, cx| {
             let may = this.step_may(self, what);
             let refused = may.as_ref().err().cloned();
@@ -226,7 +249,11 @@ impl Run {
                 let listed =
                     this.update(cx, |this, _| this.listed_requests(self.pane, pattern.as_deref(), None, false));
                 let (requests, total) = closing(listed)?.ok_or_else(|| Miss::never(NO_PAGE))?;
-                return Ok(json!({ "total": total, "requests": requests }));
+                let mut listed = json!({ "total": total, "requests": requests });
+                if let Some(why) = closing(this.read_with(cx, |this, _| this.crashed(self.pane)))? {
+                    listed["crashed"] = why.into();
+                }
+                return Ok(listed);
             }
             Step::Click { .. } | Step::Type { .. } | Step::Wait { .. } | Step::Read { .. } => {}
         }
@@ -388,5 +415,5 @@ impl Run {
 }
 
 fn closing<T>(asked: gpui::Result<T>) -> Result<T, Miss> {
-    asked.map_err(|_| Miss::never("ottospace is closing"))
+    asked.map_err(|_| Miss::never("Taloplex is closing"))
 }

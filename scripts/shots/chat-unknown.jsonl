@@ -1,0 +1,12 @@
+# Lines no rule reads, a row a kind where it first came (again: × 2), and a call's
+# 30 s heartbeats, which show nothing. The web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`.
+# The stand-in `claude` replays chat-unknown/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the login redirect >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":1500}
+{"shot":"rows"}

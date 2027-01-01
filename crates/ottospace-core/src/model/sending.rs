@@ -43,10 +43,6 @@ impl Stage {
 /// The most moves agents propose in an hour, taken or refused.
 const PROPOSALS_PER_HOUR: usize = 6;
 
-fn within_hour(at: u64, now: u64) -> bool {
-    at.saturating_add(crate::sessions::HOUR_MS) > now
-}
-
 /// A move its task's agent proposes, waiting for the user.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MoveAsk {
@@ -66,14 +62,35 @@ pub(crate) struct MoveAsks {
 }
 
 /// A worker as what a task may go on with: `%atlas`.
-fn as_target(w: &Worker) -> Handover {
+pub(super) fn as_target(w: &Worker) -> Handover {
     Handover { key: format!("%{}", w.name), tag: String::new(), name: w.name.clone(), colour: None }
 }
 
 impl Model {
-    /// What a running task's composer may tag: its agents (`@bob`), and the machines (`%atlas`).
+    /// The model `subject`'s own agent goes on with for alias `to`: `@fable` in a Claude task.
+    pub(super) fn alias_switch(&self, subject: &Subject, to: &Handover) -> Option<String> {
+        // `talk_models` lists its own runner's alone.
+        let (_, id) = self.alias(&to.key)?;
+        self.talk_models(subject).contains(&id).then_some(id)
+    }
+
+    /// What a running task's composer may tag: its agents (`@bob`), the aliases (`@astra`), another
+    /// runner's models, and the machines (`%atlas`).
     pub(crate) fn talk_targets(&self, subject: &Subject) -> Vec<Handover> {
         let mut all = self.talk_agents(subject);
+        let aliases = self.models.aliases().into_iter().filter(|(name, ..)| self.alias(name).is_some());
+        let aliases: Vec<Handover> = aliases
+            .map(|(name, runner, id)| Handover {
+                key: name,
+                tag: crate::agents::tag(runner, &id),
+                name: self.model_label(Some(runner), &id),
+                colour: None,
+            })
+            // Another runner's is handed the task; its own runner's switches the model in place.
+            .filter(|alias| all.iter().any(|to| to.key == alias.tag) || self.alias_switch(subject, alias).is_some())
+            .collect();
+        let models = all.iter().position(|to| to.colour.is_none()).unwrap_or(all.len());
+        all.splice(models..models, aliases);
         all.extend(subject.task().map(|id| self.movers(id)).unwrap_or_default().into_iter().map(as_target));
         all
     }
@@ -100,7 +117,7 @@ impl Model {
         if task.routine_draft || task.agent_draft.is_some() {
             return Err("it writes a file of this Mac's".into());
         }
-        if task.member_of.is_some() || self.call_waits(id) {
+        if task.member_of.is_some() || self.call_goes(id) {
             return Err("it is in a call".into());
         }
         let named = |path: Option<&str>| path.and_then(|path| self.repo_name(path));
@@ -110,7 +127,7 @@ impl Model {
         };
         self.worker_takes(w, Some(&repo), task.agent.as_deref().or(task.persona.as_deref()))?;
         if !w.moves {
-            return Err(format!("{} runs an older ottospace: set it up again in Machines", w.name));
+            return Err(format!("{} runs an older Taloplex: set it up again in Machines", w.name));
         }
         // A worker takes one at a time.
         let back = self.returning.iter().any(|r| r.worker == worker);
@@ -158,9 +175,9 @@ impl Model {
         }
         self.move_row(&subject, &to.name, MoveStage::Asking);
         self.handing.push(Handing { task: id, to, armed: true, from: 0, asked: None, again: false });
-        // The user's hold on the queue is not one on this.
+        // The user's hold on the queue is not one on this, nor its wait for room.
         if let Some(chat) = self.chat_mut(&subject) {
-            chat.held = false;
+            (chat.lined, chat.held) = (false, false);
         }
         self.send_queued(&subject, effects);
         true
@@ -168,7 +185,9 @@ impl Model {
 
     /// The machine named `name` for a move of `task` its agent proposes, or why it is refused.
     pub fn move_proposable(&self, task: TaskId, name: &str, why: &str, now: u64) -> Result<WorkerId, String> {
-        if self.move_asks.recent.iter().filter(|at| within_hour(**at, now)).count() >= PROPOSALS_PER_HOUR {
+        if self.move_asks.recent.iter().filter(|at| crate::sessions::within_hour(**at, now)).count()
+            >= PROPOSALS_PER_HOUR
+        {
             return Err(format!("{PROPOSALS_PER_HOUR} proposals in the last hour: wait"));
         }
         if crate::capture::plain(why, crate::setting_ask::MAX_WHY).is_empty() {
@@ -186,7 +205,7 @@ impl Model {
     pub(super) fn move_propose(&mut self, task: TaskId, name: &str, why: &str, now: u64) {
         let to = self.move_proposable(task, name, why, now);
         let asks = &mut self.move_asks;
-        asks.recent.retain(|at| within_hour(*at, now));
+        asks.recent.retain(|at| crate::sessions::within_hour(*at, now));
         if asks.recent.len() < PROPOSALS_PER_HOUR {
             asks.recent.push(now);
         }
@@ -330,7 +349,7 @@ impl Model {
             Stage::Landing(moved, _) => Some((m.name.clone(), moved.commits, moved.files)),
             _ => None,
         });
-        let branch = job.and_then(|job| job.branch.clone());
+        let branch = job.filter(|job| job.work.is_some()).and_then(|job| job.branch.clone());
         match (landing, job) {
             (Some((name, commits, files)), Some(job)) if job.stage == crate::workers::JobState::Running => {
                 self.sending.retain(|m| m.task != id);
@@ -479,7 +498,9 @@ pub(super) mod tests {
             host: None,
             moves: true,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
         };
         m.update(Action::WorkerPaired { worker }.sent_by(Origin::User));
         let path = "/code/app".to_string();
@@ -563,6 +584,37 @@ pub(super) mod tests {
         }
     }
 
+    /// Its machine lists it from the user's Move on, not only once its work is there; a failed one leaves.
+    #[test]
+    fn a_moving_task_is_listed_under_its_machine() {
+        let (mut m, two, id) = live();
+        let there = |m: &Model| {
+            let rows = m.tasks_there(ATLAS, 1);
+            (
+                rows.iter().map(|row| (row.id, row.fact.as_deref() == Some("moving here"))).collect(),
+                m.machine_counts(ATLAS),
+            )
+        };
+        let moving = (vec![(id, true)], Some("1 moving here".to_string()));
+        assert_eq!(there(&m), (vec![], None));
+        m.update(Action::TaskMove { task: id, to: ATLAS });
+        assert_eq!(there(&m), moving, "its agent saves a handoff");
+        m.open_section(crate::model::Section::Machines, &mut Vec::new());
+        m.update(Action::MachineOpen { worker: ATLAS });
+        assert!(m.task_listed(id), "its menu opens there");
+        handoff(&mut m, &two);
+        assert_eq!(there(&m), moving, "its agent ends");
+        m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert_eq!(there(&m), moving, "its work goes");
+        m.update(Action::WorkSent { task: id, sent: Ok(moved()) }.sent_by(Origin::System));
+        assert_eq!(there(&m).0, [(id, false)], "there");
+        // One stopped before it went is this Mac's alone again.
+        let (mut m, _, id) = live();
+        m.update(Action::TaskMove { task: id, to: ATLAS });
+        m.move_drop(id);
+        assert_eq!(there(&m), (vec![], None));
+    }
+
     pub(in crate::model) fn job(stage: JobState, branch: Option<&str>) -> crate::workers::Job {
         crate::workers::Job {
             id: "j".into(),
@@ -575,6 +627,8 @@ pub(super) mod tests {
             effort: None,
             told: None,
             work: Some(moved().work),
+            own: None,
+            access: None,
             branch: branch.map(String::from),
             stage,
             stopped: false,
@@ -604,6 +658,17 @@ pub(super) mod tests {
             Some(MoveStage::Failed { why }) => why.clone(),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Its reply waits in line for room: the handoff is asked for at once all the same.
+    #[test]
+    fn a_move_waits_for_no_room() {
+        let (mut m, two, id) = live();
+        let queued = m.queued("go on".into(), Vec::new());
+        m.queue_mut(&two).unwrap().push(queued);
+        m.chat_mut(&two).unwrap().lined = true;
+        assert!(asked(&m.update(Action::TaskMove { task: id, to: ATLAS })));
+        assert!(m.chat(&two).is_some_and(|chat| !chat.lined));
     }
 
     /// Refused once its worker is asked to start: here again, its session its own.
@@ -722,7 +787,7 @@ pub(super) mod tests {
                 other => panic!("{other:?}"),
             }
         };
-        assert!(why(&|w| w.moves = false).contains("older ottospace"));
+        assert!(why(&|w| w.moves = false).contains("older Taloplex"));
         assert!(why(&|w| w.aliases = vec!["web".into()]).contains("app"));
         assert!(why(&|w| w.runners = vec![RunnerId::Codex]).contains("claude"));
         assert!(why(&|w| w.link = Link::Lost { since: 0 }).contains("atlas"));
@@ -832,7 +897,7 @@ pub(super) mod tests {
             let at = items.iter().position(|i| *i == Item::MoveTo(0)).expect("offered");
             assert_eq!((m.menu_label(items[at]), m.row_menu_why(at)), ("Move to atlas".into(), None));
             m.workers[0].moves = false;
-            assert!(m.row_menu_why(at).is_some_and(|why| why.contains("older ottospace")));
+            assert!(m.row_menu_why(at).is_some_and(|why| why.contains("older Taloplex")));
             m.workers[0].moves = true;
             assert_eq!(m.row_menu_action(Some(at)), Some(Action::TaskMove { task: id, to: ATLAS }));
             m.update(Action::RowMenuClose);

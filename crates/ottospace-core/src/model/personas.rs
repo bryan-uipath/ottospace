@@ -7,7 +7,8 @@ use serde::Serialize;
 
 use super::{Action, Effect, Model};
 use crate::agents::{self, BRIEFER, DISPATCHER};
-use crate::list::ListRow;
+use crate::list::{ListGroup, ListRow};
+use crate::runner::RunnerId;
 use crate::tasks::TaskId;
 
 /// The most of the dispatcher's jobs its row lists.
@@ -46,10 +47,15 @@ pub struct Persona {
 
 impl Persona {
     /// Its row, then one per task shown.
-    pub fn rows(self) -> Vec<ListRow> {
+    pub fn rows(&self) -> Vec<ListRow> {
         let head = ListRow::Agent(self.key());
-        let tasks = if self.folded { Vec::new() } else { self.tasks };
-        std::iter::once(head).chain(tasks.into_iter().map(ListRow::Task)).collect()
+        let tasks = self.tasks.iter().filter(|_| !self.folded);
+        std::iter::once(head).chain(tasks.map(|id| ListRow::Task(*id))).collect()
+    }
+
+    /// The heading it is under.
+    pub fn group(&self) -> ListGroup {
+        if self.kind == Kind::Saved { ListGroup::Saved } else { ListGroup::BuiltIn }
     }
 
     /// Its own among the rows, its fold's too: a built-in's name, a saved agent's as tagged
@@ -60,7 +66,40 @@ impl Persona {
     }
 }
 
+/// A model family's tag and what it runs now: `opus`, `claude · opus-5.6 · high`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Alias {
+    pub name: String,
+    pub detail: String,
+}
+
 impl Model {
+    /// The families `@` names the newest model of (`agents::Models::aliases`), for the Agents
+    /// section. One a saved agent has the name of is that agent.
+    pub fn aliases(&self) -> Vec<Alias> {
+        let names = self.models.aliases().into_iter().map(|(name, ..)| name);
+        names.filter_map(|name| Some(Alias { detail: self.alias_detail(&name)?, name })).collect()
+    }
+
+    /// What alias `name` runs now, its effort last. None: it is no alias.
+    pub(super) fn alias_detail(&self, name: &str) -> Option<String> {
+        let (runner, model) = self.alias(name)?;
+        let (default, effort) = (self.default_agent(), self.default_effort.as_deref());
+        let level = agents::effort(name, None, default, effort, &self.models, &self.saved_agents);
+        let level = level.map(|level| format!(" · {level}")).unwrap_or_default();
+        Some(format!("{}{level}", self.model_label(Some(runner), &model)))
+    }
+
+    /// The runner and model alias `name` stands for now, unless a saved agent has the name.
+    pub(super) fn alias(&self, name: &str) -> Option<(crate::runner::RunnerId, String)> {
+        if self.is_saved(name) { None } else { self.models.alias(name) }
+    }
+
+    /// `tag` as it is filed: an alias as the model it stands for now, so a newer one changes nothing filed.
+    pub(super) fn filed_tag(&self, tag: String) -> String {
+        self.alias(&tag).map_or(tag, |(runner, model)| agents::tag(runner, &model))
+    }
+
     /// The Agents section's personas: the worker, the dispatcher, the briefer, then each saved agent by name.
     /// A task belongs to the saved agent its `@agent` names, else to the worker.
     pub fn personas(&self) -> Vec<Persona> {
@@ -103,12 +142,17 @@ impl Model {
         {
             dispatcher.detail = format!("{} · dictation {}", dispatcher.detail, dictation.model);
         }
-        // A mode looser than its default said: `· acceptEdits`, `· your Claude mode`.
+        // What holds its jobs, where not Claude's rules by default: `codex gpt-6.1-terra · low · sandboxed` (its floor,
+        // `thread::job`); a looser `dispatcher.permission_mode` (Claude's alone): `· acceptEdits`.
         use crate::settings::PermissionMode;
-        match self.dispatcher_mode {
-            PermissionMode::Default => {}
-            PermissionMode::AcceptEdits => dispatcher.detail.push_str(" · acceptEdits"),
-            PermissionMode::Inherit => dispatcher.detail.push_str(" · your Claude mode"),
+        match (self.dispatcher(false), self.dispatcher_mode) {
+            (Ok(one), _) if one.runner.spec().asked.is_some() => {
+                let effort = one.effort.map(|effort| format!(" · {effort}")).unwrap_or_default();
+                dispatcher.detail.push_str(&format!("{effort} · sandboxed"));
+            }
+            (_, PermissionMode::Default) => {}
+            (_, PermissionMode::AcceptEdits) => dispatcher.detail.push_str(" · acceptEdits"),
+            (_, PermissionMode::Inherit) => dispatcher.detail.push_str(" · your Claude mode"),
         }
         let briefer = one_shot(BRIEFER, Kind::Briefer, self.briefer());
         // `dispatcher.md` and `briefer.md` are theirs; a `worker.md` is a saved agent of its own.
@@ -269,27 +313,34 @@ impl Model {
 
     /// `AgentOpen`: the file of the agent whose row is `key` in a viewer, as its source (one of it
     /// in the tab already, focused); a built-in with no file has one written first. `memory`: its
-    /// memory's file, a new one's heading written first if none.
+    /// memory's file, a new one's heading written first if none; `%atlas`, that machine's notes.
     pub(super) fn agent_open(&mut self, key: &str, memory: bool, effects: &mut Vec<Effect>) {
         let Some(dir) = self.agents_dir.clone() else { return };
-        let found = match memory {
-            true => {
-                self.memory_of_row(key).map(|name| (crate::memory::file_of(&name), Some(crate::memory::seed(&name))))
+        let machine = key.strip_prefix('%').filter(|_| memory);
+        let found = match (machine, memory) {
+            (Some(name), _) => {
+                let paired = self.worker_named(name).and_then(|w| Some((self.machine_path(&w.name)?, &w.name)));
+                paired.map(|(path, name)| (path, Some(crate::memory::seed(name))))
             }
-            false => self.agent_file(key),
+            (None, true) => self
+                .memory_of_row(key)
+                .map(|name| (format!("{dir}/{}", crate::memory::file_of(&name)), Some(crate::memory::seed(&name)))),
+            (None, false) => self.agent_file(key).map(|(file, seed)| (format!("{dir}/{file}"), seed)),
         };
-        let Some((file, seed)) = found else { return };
-        let path = format!("{dir}/{file}");
+        let Some((path, seed)) = found else { return };
         if let Some(text) = seed {
             effects.push(Effect::AgentSeed { path: path.clone(), text });
         }
         let kind = crate::Kind::File { path: path.clone() };
         let tab = self.tabs[self.active].id;
         let shown = self.panes.iter().find(|pane| pane.kind == kind && self.tab_of(pane.id) == Some(tab));
-        let id = match shown.map(|pane| pane.id) {
+        match shown.map(|pane| pane.id) {
             Some(id) => {
                 self.focus(id, effects);
-                id
+                // Its Preview on show: its source, as the frontmatter is what it runs.
+                if self.viewers.get(&id).is_some_and(crate::viewer::Viewer::drawn) {
+                    self.viewer_turn(id, crate::viewer::Shows::Code, effects);
+                }
             }
             None => {
                 let axis = crate::layout::Axis::Right;
@@ -297,18 +348,7 @@ impl Model {
                     Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
                     effects,
                 );
-                let Some(id) = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == kind)) else {
-                    return;
-                };
-                id
             }
-        };
-        // Its source, never markdown drawn: the frontmatter is what it runs, and lines take comments.
-        if let Some(view) = self.viewers.get_mut(&id)
-            && view.shows != crate::viewer::Shows::Code
-        {
-            view.shows = crate::viewer::Shows::Code;
-            effects.push(Effect::ViewFile { pane: id });
         }
     }
 
@@ -328,9 +368,9 @@ impl Model {
         Some(format!("---\nrunner: {}\n{model}---\n", one.runner.name()))
     }
 
-    /// `DispatcherJob`: a done task in the Dispatcher group, Claude's session `session` in `folder`
+    /// `DispatcherJob`: a done task in the Dispatcher group, `runner`'s session `session` in `folder`
     /// its conversation, filed for the dispatcher. A session or folder that is no id or path: none.
-    pub(super) fn dispatcher_job(&mut self, title: String, session: String, folder: String) {
+    pub(super) fn dispatcher_job(&mut self, runner: RunnerId, title: String, session: String, folder: String) {
         if !crate::agents::is_uuid(&session) || !crate::viewer::sound(&folder) {
             return;
         }
@@ -338,26 +378,29 @@ impl Model {
         let title = if title.is_empty() { "Dispatcher job".to_string() } else { title };
         let task = self.file(title, 3, crate::tasks::State::Done);
         self.tasks.set_folder(task, Some(folder));
-        // Gone on with, Claude's own default: the job's model was for a quick answer.
-        self.tasks.assign(task, crate::tasks::Assign { agent: Some("claude".into()), ..Default::default() });
-        self.tasks.link(task, crate::sessions::Link { runner: "claude".into(), id: session, state: None });
+        // Gone on with, the runner's own default: the job's model was for a quick answer.
+        let runner = runner.name().to_string();
+        self.tasks.assign(task, crate::tasks::Assign { agent: Some(runner.clone()), ..Default::default() });
+        self.tasks.link(task, crate::sessions::Link { runner, id: session, state: None });
         self.tasks.set_dispatched(task, self.now);
     }
 
     /// The agent of list mode's selected row in Agents (its `key`): its heading's, or the one whose task it is.
     pub fn selected_agent(&self) -> Option<String> {
         let at = self.list.filter(|_| self.sidebar() == Some(crate::model::Section::Agents))?;
-        let mut rows = 0;
-        self.personas().into_iter().find_map(|persona| {
-            let key = persona.key();
-            rows += persona.rows().len();
-            (at < rows).then_some(key)
-        })
+        let rows = self.list_rows();
+        // Up from it to its agent's row; a group's heading is no agent's.
+        match rows.get(..=at)?.iter().rev().find(|row| !matches!(row, ListRow::Task(_)))? {
+            ListRow::Agent(key) => Some(key.clone()),
+            _ => None,
+        }
     }
 
     /// Files `assign` on task `id`, and as its persona the saved agent its `@agent` names, else the
     /// default if that is one: a resume, or a new default, keeps who it was filed for.
-    pub(super) fn assign(&mut self, id: TaskId, assign: crate::tasks::Assign) {
+    /// An alias is filed as the model it stands for now: a resume stays on it when a newer one is out.
+    pub(super) fn assign(&mut self, id: TaskId, mut assign: crate::tasks::Assign) {
+        assign.agent = assign.agent.map(|tag| self.filed_tag(tag));
         self.tasks.assign(id, assign);
         // The tag as kept: one too long to keep names no persona either.
         let tag = self.tasks.get(id).map(|task| task.agent.clone());
@@ -375,8 +418,13 @@ impl Model {
 
     /// `name` is a saved agent's, as a tag reads it: a runner or its model never is.
     pub(super) fn is_saved(&self, name: &str) -> bool {
-        agents::read(name, &self.models).runner.is_none()
-            && self.saved_agents.iter().any(|saved| saved.name.eq_ignore_ascii_case(name))
+        self.saved_named(name).is_some()
+    }
+
+    /// The saved agent a tag of `name` starts.
+    pub(super) fn saved_named(&self, name: &str) -> Option<&agents::Saved> {
+        let mut saved = self.saved_agents.iter().filter(|_| agents::read(name, &self.models).runner.is_none());
+        saved.find(|saved| saved.name.eq_ignore_ascii_case(name))
     }
 }
 
@@ -432,6 +480,73 @@ mod tests {
         assert!(m.personas().iter().all(|p| !p.tasks.contains(&2)));
     }
 
+    /// The owner: "@astra for latest codex astra, @opus for latest claude opus … not baked in", and what
+    /// each runs shown. A release moves the alias; a task filed keeps its model; a saved agent keeps its name.
+    /// The new-app box takes an alias of its builder's runner alone.
+    #[test]
+    fn an_alias_builds_an_app_if_its_model_can() {
+        let m = Model::default();
+        assert!(m.builds_apps("opus") && m.builds_apps("fable") && !m.builds_apps("astra"));
+        assert_eq!(m.builder("opus").model, m.alias("opus").map(|(_, id)| id));
+    }
+
+    #[test]
+    fn an_alias_is_its_familys_newest_listed_model() {
+        use crate::agents::Found;
+        use crate::runner::RunnerId::{Claude, Codex};
+        let mut m = Model::default();
+        let read = |m: &mut Model, claude: &[&str], codex: &[&str]| {
+            let list = |ids: &[&str]| ids.iter().map(|id| Found::from(*id)).collect::<Vec<_>>();
+            m.update(Action::RecheckModels { told: false }.sent_by(Origin::System));
+            let models = vec![(Claude, list(claude)), (Codex, list(codex))];
+            m.update(Action::ModelsRead { asked: m.models_asked, models }.sent_by(Origin::System));
+        };
+        let shown = |m: &Model| m.aliases().into_iter().map(|a| (a.name, a.detail)).collect::<Vec<_>>();
+        let names = crate::compose::Names { agents: agents::names(&m.models, Vec::new()), skills: vec![] };
+        let line = String::new();
+        m.update(Action::SetKnown { line, typing: None, names: Some(names), paths: vec![], entries: vec![] });
+        assert!(m.known.names.agents.contains(&"luna".to_string()), "the built-in list's");
+        // The newest by version, wherever it is listed; no family, or one a tag reads otherwise: no alias.
+        let codex = ["gpt-6-astra", "gpt-6.10-astra", "gpt-6.3-astra", "gpt-6", "gpt-6-codex-mini"];
+        read(&mut m, &["claude-opus-5-6", "claude-opus-5-20251101", "claude-fable-5-2"], &codex);
+        let want =
+            [("opus", "claude · opus-5.6"), ("fable", "claude · fable-5.2"), ("astra", "codex · gpt-6.10-astra")];
+        assert_eq!(shown(&m), want.map(|(name, detail)| (name.to_string(), detail.to_string())));
+        assert!(!m.known.names.agents.contains(&"luna".to_string()), "gone with its list");
+        assert_eq!(m.agent_kind("Astra"), "codex · gpt-6.10-astra");
+        // A client's line, its names as the shell reads them: the built-in lists' alone.
+        let agents = agents::names(&agents::Models::default(), Vec::new());
+        let names = crate::compose::Names { agents, skills: vec![] };
+        let known = crate::compose::Known { names, ..Default::default() };
+        m.update(Action::TaskFromLine { line: "fix it @opus".into(), known, open: false, body: None, by: None });
+        read(&mut m, &["claude-opus-5-7", "claude-opus-5-6"], &codex);
+        assert_eq!(m.agent("opus").model.as_deref(), Some("claude-opus-5-7"));
+        let task = m.tasks.get(1).unwrap();
+        assert_eq!(task.agent.as_deref(), Some("claude-opus-5-6"), "filed as what it stood for");
+        let pill = crate::compose::Part::Tag { mark: '@', word: "@opus".into() };
+        assert!(crate::compose::parts(task.line.as_deref().unwrap(), task).contains(&pill));
+        // The user's own `opus.md` is theirs.
+        let saved = vec![Saved::new("opus".into(), Some("codex"), Some("gpt-6-astra"), "Mine.")];
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
+        assert_eq!(m.agent("opus").runner, Some(Codex));
+        assert!(m.is_saved("opus") && !shown(&m).iter().any(|(name, _)| name == "opus"));
+    }
+
+    /// A window left open asks the CLIs again; never before the start's own ask.
+    #[test]
+    fn the_models_are_asked_again_on_the_clock() {
+        let mut m = Model::default();
+        let mut asks = |action: Action| {
+            let effects = m.update(action.sent_by(Origin::System));
+            effects.iter().any(|e| matches!(e, Effect::ReadModels { .. }))
+        };
+        let day = 24 * 60 * 60_000;
+        assert!(!asks(Action::Tick { now: day }) && !asks(Action::Tick { now: 2 * day }));
+        assert!(asks(Action::RecheckModels { told: false }));
+        assert!(!asks(Action::Tick { now: 3 * day }) && !asks(Action::Tick { now: 3 * day + 60_000 }));
+        assert!(asks(Action::Tick { now: 4 * day }) && !asks(Action::Tick { now: 4 * day + 60_000 }));
+    }
+
     /// The owner: the worker's effort beside its model, one place for every untagged task (and
     /// routine); a saved agent's own `effort:` on its row.
     #[test]
@@ -468,6 +583,11 @@ mod tests {
         // A looser permission mode is said.
         m.dispatcher_mode = crate::settings::PermissionMode::Inherit;
         assert_eq!(detail(&m).as_deref(), Some("claude opus · your Claude mode"));
+        // On Codex its jobs are held by a sandbox: Claude's mode is not its.
+        let file = vec![Saved::new("dispatcher".into(), Some("codex"), None, "")];
+        m.update(Action::SetSavedAgents { saved: file, dir: None }.sent_by(Origin::System));
+        assert_eq!(detail(&m).as_deref(), Some("codex gpt-6.1-terra · low · sandboxed"));
+        assert!(m.personas().iter().all(|p| p.kind != Kind::Dispatcher || !p.broken));
     }
 
     /// `default_agent` may name a saved agent: a task with no `@agent` starts it, with its
@@ -545,7 +665,7 @@ mod tests {
         let (target, told) = file(&mut m, None, "a reviewer that reads PRs in depth");
         assert_eq!(target.as_deref(), Some(""));
         assert!(
-            told.contains("a new ottospace saved agent") && told.contains("/a/<name>.md") && told.contains("bob"),
+            told.contains("a new Taloplex saved agent") && told.contains("/a/<name>.md") && told.contains("bob"),
             "{told}"
         );
         // ✎ on Bob: his own file, changed only as asked.
@@ -584,7 +704,7 @@ mod tests {
         m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
         m.known.names.agents = vec!["bob".into()];
         let names: Vec<String> = m.picker_rows('@').into_iter().map(|row| row.name).collect();
-        assert_eq!(names[..3], ["claude", "bob", "claude-fable-5-2"]);
+        assert_eq!(names[..3], ["claude", "bob", "fable"]);
     }
 
     #[test]
@@ -598,7 +718,9 @@ mod tests {
         assert_eq!(m.sidebar(), Some(Section::Agents));
         let rows = m.list_rows();
         let agent = |name: &str| ListRow::Agent(name.into());
-        assert_eq!(rows, [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer")]);
+        let built_in = ListRow::Group(ListGroup::BuiltIn);
+        let latest = ListRow::Group(ListGroup::Latest);
+        assert_eq!(rows, [built_in, agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer"), latest]);
 
         // A task's dismiss from the section is taken back there.
         m.update(Action::TaskDismiss { id: 1 });
@@ -640,15 +762,24 @@ mod tests {
         add(&mut m, "two", None);
         m.update(Action::ToggleSection { section: Section::Agents });
         m.update(Action::ListMove { delta: 2 }); // the worker's second task
-        assert_eq!((m.list, m.selected_agent().as_deref()), (Some(2), Some("worker")));
+        assert_eq!((m.list, m.selected_agent().as_deref()), (Some(3), Some("worker")));
         m.update(Action::AgentFold { name: "worker".into(), fold: Some(true) });
         let agent = |name: &str| ListRow::Agent(name.into());
-        assert_eq!(m.list_rows(), [agent("worker"), agent("dispatcher"), agent("briefer")]);
-        assert_eq!((m.list, m.personas()[0].tasks.len(), m.agents_folded.clone()), (Some(0), 2, vec!["worker".into()]));
+        let built_in = ListRow::Group(ListGroup::BuiltIn);
+        let latest = ListRow::Group(ListGroup::Latest);
+        assert_eq!(
+            m.list_rows(),
+            [built_in.clone(), agent("worker"), agent("dispatcher"), agent("briefer"), latest.clone()]
+        );
+        assert_eq!((m.list, m.personas()[0].tasks.len(), m.agents_folded.clone()), (Some(1), 2, vec!["worker".into()]));
         // ↵ on its heading unfolds; the selection stays there.
         m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
-        assert_eq!((m.list_rows().len(), m.list), (5, Some(0)));
+        assert_eq!((m.list_rows().len(), m.list), (7, Some(1)));
         assert!(m.agents_folded.is_empty());
+        // The group's heading folds them all, and is no agent's.
+        m.update(Action::GroupFold { group: ListGroup::BuiltIn });
+        assert_eq!((m.list_rows(), m.list, m.selected_agent()), (vec![built_in, latest], Some(0), None));
+        m.update(Action::GroupFold { group: ListGroup::BuiltIn });
         // No such agent: nothing.
         m.update(Action::AgentFold { name: "nobody".into(), fold: Some(true) });
         assert!(m.agents_folded.is_empty());
@@ -666,7 +797,16 @@ mod tests {
         let agent = |key: &str| ListRow::Agent(key.into());
         assert_eq!(
             m.list_rows(),
-            [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer"), agent("@worker")]
+            [
+                ListRow::Group(ListGroup::BuiltIn),
+                agent("worker"),
+                ListRow::Task(1),
+                agent("dispatcher"),
+                agent("briefer"),
+                ListRow::Group(ListGroup::Saved),
+                agent("@worker"),
+                ListRow::Group(ListGroup::Latest),
+            ]
         );
         assert_eq!(m.agents_folded, ["@worker"]);
     }
@@ -694,7 +834,7 @@ mod tests {
             m.update(Action::ViewerKey { key: key.into() });
         }
         m.update(Action::FieldEdit { edit: Edit::Insert("terser".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         m.update(Action::DiffCommentsSend);
         assert_eq!(m.compose_agent.as_deref(), Some("bob"));
         assert!(m.compose.as_ref().is_some_and(|line| line.text().contains("terser")));
@@ -778,6 +918,7 @@ mod tests {
     fn a_dispatcher_job_is_a_done_task_of_its_own_group_and_the_dispatchers_row() {
         let mut m = Model::default();
         let job = |title: &str| Action::DispatcherJob {
+            runner: RunnerId::Claude,
             title: title.into(),
             session: "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab".into(),
             folder: "/h/dispatcher/job".into(),
@@ -803,13 +944,35 @@ mod tests {
         assert_eq!(m.personas()[1].tasks, [] as [TaskId; 0]);
         // No session id, or no path: nothing filed.
         m.update(
-            Action::DispatcherJob { title: "x".into(), session: "../x".into(), folder: "/h/d".into() }
-                .sent_by(Origin::System),
+            Action::DispatcherJob {
+                runner: RunnerId::Claude,
+                title: "x".into(),
+                session: "../x".into(),
+                folder: "/h/d".into(),
+            }
+            .sent_by(Origin::System),
         );
         m.update(
-            Action::DispatcherJob { title: "x".into(), session: "abc".into(), folder: "/h/d".into() }
-                .sent_by(Origin::System),
+            Action::DispatcherJob {
+                runner: RunnerId::Claude,
+                title: "x".into(),
+                session: "abc".into(),
+                folder: "/h/d".into(),
+            }
+            .sent_by(Origin::System),
         );
         assert_eq!(m.tasks.list.len(), 1);
+        // Codex's goes on as Codex's.
+        let session = "0f1e2d3c-aaaa-bbbb-cccc-1234567890ac".to_string();
+        let codex = Action::DispatcherJob {
+            runner: RunnerId::Codex,
+            title: "x".into(),
+            session: session.clone(),
+            folder: "/h/d".into(),
+        };
+        m.update(codex.sent_by(Origin::System));
+        let task = &m.tasks.list[1];
+        assert_eq!(task.agent.as_deref(), Some("codex"));
+        assert_eq!(task.session.as_ref().map(|s| (s.runner.as_str(), s.id.clone())), Some(("codex", session)));
     }
 }

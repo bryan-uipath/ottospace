@@ -21,7 +21,7 @@ use crate::vim_op::Region;
 /// Why a client may not type in, save or answer for a file the user edits.
 pub(crate) const USERS_ALONE: &str = "only the user edits and saves a file in a viewer";
 /// Why a client may not say what a save did.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what a save wrote";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what a save wrote";
 /// Why a tab or a routine's other tab is not shown over unsaved text.
 pub(crate) const KEEP_FIRST: &str = "Unsaved changes: save them (⌘S) or close their pane (⌘W) first";
 /// Why a client may not close a viewer's unsaved text.
@@ -95,6 +95,11 @@ impl Doc {
             due: None,
             failed: None,
         }
+    }
+
+    /// Which text it has: another after each change, and after the file is read again.
+    pub(super) fn revision(&self) -> super::language::Revision {
+        (self.base, self.buffer.version())
     }
 
     /// Its text is the file's as last read or saved, with nothing asked or on its way.
@@ -172,6 +177,10 @@ impl Model {
     /// True if `key` changes the focused viewer's text or saves it, or is vim's there (`editor.vim`):
     /// the user's alone.
     pub(super) fn edit_keyed(&self, key: &str) -> bool {
+        // In a diff too.
+        if self.language_key(key).is_some() {
+            return true;
+        }
         let Some(id) = self.keyboard_editor() else { return false };
         caret::edit_key(key).is_some()
             || super::cursors::adds(key).is_some()
@@ -188,7 +197,7 @@ impl Model {
     /// Closing `panes` ends what the user types in them: a file's text not saved, a comment in the
     /// editor, or a file a program waits for.
     pub(super) fn closes_typed(&self, panes: &[PaneId]) -> bool {
-        let comment = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. })
+        let comment = matches!(&self.inline_input, Some(crate::inline_input::InlineInput::Comment { pane, .. })
             if self.edits_comment() && panes.contains(pane));
         let waits = panes.iter().any(|pane| self.program_edit(*pane).is_some());
         comment || waits || !self.losing(panes).is_empty()
@@ -207,11 +216,14 @@ impl Model {
                 continue;
             }
             files.push(file);
-            // Another pane keeps it while it can hold a caret and is not in a closing workspace.
+            // Another pane keeps it while it can hold a caret, or is its Preview, and is not in a closing workspace.
             let keeps = |id: &PaneId| {
                 !panes.contains(id)
                     && !closing.contains(id)
-                    && self.viewers.get(id).is_some_and(|v| v.caret.is_some() || super::caret::takes_caret(v))
+                    && self
+                        .viewers
+                        .get(id)
+                        .is_some_and(|v| v.caret.is_some() || v.drawn() || super::caret::takes_caret(v))
             };
             if !self.file_viewers(file).iter().any(keeps) {
                 lost.push(*pane);
@@ -328,6 +340,9 @@ impl Model {
                 let run = if text.contains('\n') { Run::Alone } else { Run::Typing { at } };
                 let over = self.vim_composed(id, over, &text, mark, caret.marked.is_some());
                 self.change(id, over, &text, run, mark, effects);
+                if !mark {
+                    self.completion_typed(id, &text, effects);
+                }
             }
             Input::Unmark => {
                 let kept = caret.marked.clone().and_then(|marked| doc.buffer.text().get(marked)).map(String::from);
@@ -530,14 +545,84 @@ impl Model {
     /// Viewer `id`'s caret is `now` after its file's text changed: its view on it. Every pane on
     /// the file has its lines counted again; the others' carets shift with the change.
     fn caret_after(&mut self, id: PaneId, now: Caret, effects: &mut Vec<Effect>) {
-        let clear = self.viewer_clear(id);
         let Some(file) = self.viewers.get(&id).and_then(|view| view.file.clone()) else { return };
-        let Some(doc) = self.buffers.get_mut(&file) else { return };
+        self.text_moved(&file, Some((id, now)), effects);
+    }
+
+    /// `edits` made in `file` beside what is typed there, as an import is: each caret stays on its text, and the rows
+    /// on show where they are. `with`: pane `by`'s caret before the last undo step and where that leaves it, to be one
+    /// with it.
+    pub(super) fn text_added(
+        &mut self,
+        file: &str,
+        edits: Vec<(Range<usize>, String)>,
+        by: PaneId,
+        with: Option<(usize, usize)>,
+        effects: &mut Vec<Effect>,
+    ) {
+        // The pane being typed in.
+        let typing = self.file_viewers(file).into_iter().find(|id| self.typed_here(*id));
+        let head = |m: &Self, id| m.viewer(id).and_then(|view| view.caret.as_ref()).map(|c| c.head);
+        let vim = self.viewer(by).is_some_and(|view| view.vim.is_some());
+        let was = head(self, by);
+        let Some(doc) = self.buffers.get_mut(file) else { return };
+        // Vim's Insert is one step until Esc.
+        let goes_on = doc.run == Run::Change && typing.is_some();
+        let last = doc.buffer.top();
+        let breaks = |text: &str| text.matches('\n').count();
+        let lines = |(range, text): &(Range<usize>, String)| {
+            let (line, gone) = (doc.buffer.line_of(range.start), &doc.buffer.text()[range.clone()]);
+            // Put in right before a line, it is above it.
+            let above = range.is_empty() && doc.buffer.line_start(line) == range.start;
+            (line, above, breaks(text) as i64 - breaks(gone) as i64)
+        };
+        let lines: Vec<_> = edits.iter().map(lines).collect();
+        let end = with.map(|(_, end)| {
+            edits
+                .iter()
+                .filter(|(range, _)| range.end <= end)
+                .fold(end, |end, (range, text)| end + text.len() - range.len())
+        });
+        if !goes_on {
+            doc.buffer.seal();
+            doc.run = Run::Alone;
+        }
+        doc.buffer.replace_all(edits);
+        if !goes_on {
+            doc.buffer.seal();
+        }
+        for (id, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_deref() == Some(file)) {
+            let top = view.insets.row(view.top) as usize;
+            let above = lines.iter().filter(|(line, above, _)| *line < top || *line == top && *above && top > 0);
+            let more = above.map(|(.., more)| more).sum::<i64>();
+            if more != 0 {
+                view.top = u32::try_from(i64::from(view.top) + more).unwrap_or(0);
+                effects.push(Effect::ViewerScroll { pane: *id, top: view.top });
+            }
+        }
+        self.text_moved(file, None, effects);
+        let (after, now) = (typing.and_then(|id| head(self, id)), head(self, by));
+        let Some(doc) = self.buffers.get_mut(file) else { return };
+        doc.after = after;
+        // Undone or done again, the caret is where it was typed, not at the import. A step of vim's Insert began
+        // elsewhere: undone, it is where that is.
+        let before = with.map_or(was, |(head, _)| Some(head)).filter(|_| !goes_on && !(vim && with.is_some()));
+        let heads = [before, end.or(now)].map(|head| head.into_iter().collect());
+        doc.buffer.join(if with.is_some() && !goes_on { last.saturating_sub(1) } else { last }, by, heads);
+    }
+
+    /// `file`'s text changed: that viewer's caret is `now`; with none, what came beside each caret is before it.
+    fn text_moved(&mut self, file: &str, now: Option<(PaneId, Caret)>, effects: &mut Vec<Effect>) {
+        let clear = now.as_ref().map(|(id, _)| self.viewer_clear(*id)).unwrap_or_default();
+        let Some(doc) = self.buffers.get_mut(file) else { return };
         let (splices, steps) = (doc.buffer.take_splices(), [doc.step, doc.buffer.top()]);
-        self.comments_moved(&file, &splices);
-        let Some(doc) = self.buffers.get(&file) else { return };
+        self.comments_moved(file, &splices);
+        self.additions_moved(file, &splices);
+        self.stops_moved(file, &splices, now.is_none());
+        self.problems_moved(file, &splices);
+        let Some(doc) = self.buffers.get(file) else { return };
         let buffer = &doc.buffer;
-        for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_ref() == Some(&file)) {
+        for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_deref() == Some(file)) {
             recounted(view, buffer);
             if !splices.is_empty() {
                 view.wraps.edited();
@@ -547,14 +632,15 @@ impl Model {
             }
             view.dirty = buffer.dirty();
             view.cursors.shifted(&splices, buffer);
-            if *pane != id {
+            let Some((id, now)) = now.as_ref().filter(|(id, _)| pane == id) else {
                 // What was being typed there is not what comes next to it now.
-                if let Some(repeat) = self.repeat.as_mut() {
+                if let Some(repeat) = self.repeat.as_mut().filter(|_| now.is_some()) {
                     repeat.elsewhere(*pane);
                 }
-                view.caret = view.caret.as_ref().map(|c| c.shifted(&splices, buffer));
+                let shift = crate::caret::shift_past(&splices, buffer, now.is_none());
+                view.caret = view.caret.as_ref().map(|c| c.shifted_by(&shift));
                 continue;
-            }
+            };
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
             // The next `x` is the text's, though the caret is still on a thread's byte.
             view.thread = None;
@@ -563,7 +649,7 @@ impl Model {
                 vim.mode = crate::vim_edit::Mode::Normal;
             }
             if let Some(top) = view.follow_caret(buffer, clear) {
-                effects.push(Effect::ViewerScroll { pane: id, top });
+                effects.push(Effect::ViewerScroll { pane: *id, top });
             }
         }
     }
@@ -688,12 +774,11 @@ impl Model {
                 open(self)?
             }
         };
-        let Some(view) = self.viewers.get_mut(&id).filter(|view| view.caret.is_none()) else { return Some(id) };
         // Drawn markdown until now: read again, as text.
-        if std::mem::replace(&mut view.shows, Shows::Code) != Shows::Code {
-            effects.push(Effect::ViewFile { pane: id });
-            view.read = Read::Reading;
+        if self.viewers.get(&id).is_some_and(Viewer::drawn) {
+            self.viewer_turn(id, Shows::Code, effects);
         }
+        let Some(view) = self.viewers.get_mut(&id).filter(|view| view.caret.is_none()) else { return Some(id) };
         if let Some(doc) = self.buffers.get(&path) {
             view.read = Read::Shown { lines: counted(&doc.buffer) };
             (view.file, view.caret) = (Some(path), Some(Caret::default()));
@@ -720,6 +805,8 @@ impl Model {
                 view.file = Some(to.to_string());
                 view.caret = view.caret.as_ref().map(|c| c.within(&doc.buffer));
                 recounted(view, &doc.buffer);
+                // `text` may be shorter than what was on show: no further than its end.
+                view.top = view.top.min(view.most.unwrap_or(view.top));
             }
         }
         self.buffers.insert(to.to_string(), doc);
@@ -846,9 +933,9 @@ impl Model {
             }
             return;
         }
-        let Some(view) = self.viewers.get_mut(&pane).filter(|view| shows && super::caret::takes_caret(view)) else {
-            return;
-        };
+        // A Preview's too, of the text it keeps: a change on disk is asked about there as well.
+        let takes = |view: &&mut Viewer| super::caret::takes_caret(view) || (view.drawn() && view.file.is_some());
+        let Some(view) = self.viewers.get_mut(&pane).filter(|view| shows && takes(view)) else { return };
         let joins = view.file.as_deref() != Some(file);
         view.file = Some(file.to_string());
         let (doc, fresh) = match self.buffers.remove(file) {
@@ -892,10 +979,14 @@ impl Model {
             view.dirty = doc.buffer.dirty();
         }
         // The pane that read it: a caret, kept within.
-        if let Some(view) = self.viewers.get_mut(&pane) {
+        if let Some(view) = self.viewers.get_mut(&pane).filter(|view| !view.drawn()) {
             view.caret = Some(view.caret.as_ref().map_or_else(Caret::default, |c| c.within(&doc.buffer)));
         }
         self.buffers.insert(file.to_string(), doc);
+        if fresh {
+            self.stops_reread(file);
+            self.language.problems.reread(file);
+        }
     }
 
     /// Each file with unsaved text, for the shell to keep in case this run ends without a quit: its
@@ -954,8 +1045,8 @@ impl Model {
     /// The file under viewer `pane`'s unsaved changes is gone or no longer text: they are kept,
     /// with its read as it was, and the foot asks. True: so kept.
     pub(super) fn viewer_lost(&mut self, pane: PaneId, read: &Read) -> bool {
-        let Some((view, doc)) = self.view_doc(pane) else { return false };
-        if matches!(read, Read::Shown { .. }) || !doc.buffer.dirty() || view.caret.is_none() {
+        let Some((_, doc)) = self.view_doc(pane) else { return false };
+        if matches!(read, Read::Shown { .. }) || !doc.buffer.dirty() {
             return false;
         }
         // Gone: Keep mine makes it again. Else its stamp is learnt from Keep mine's first try.
@@ -980,9 +1071,12 @@ impl Model {
         let shown = selection.map(|sel| crate::caret::Caret::span(sel.start, sel.end, None));
         let [first, last] = shown.as_ref().unwrap_or(caret).lines(&doc.buffer);
         let picked = if (first..=last).contains(&line) { [first, last.min(view.rows() - 1)] } else { [line, line] };
-        view.select = Some(picked);
-        // Vim's Visual ends as a command takes its lines, the caret where it was.
-        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
+        // A diff's from its anchor to its caret, which stays there.
+        let up = view.diff && caret.head < caret.anchor;
+        view.select = Some(if up { [picked[1], picked[0]] } else { picked });
+        // Vim's Visual ends as a command takes its lines, the caret where it was; a diff's is the rows picked
+        // (`settle_diff_carets`), and ends as the comment is kept.
+        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual() && !view.diff) {
             vim.mode = crate::vim_edit::Mode::Normal;
             view.caret = Some(Caret::at(caret.head));
         }
@@ -1040,6 +1134,16 @@ mod tests {
 
     fn keys(m: &mut Model, keys: &[&str]) -> Vec<Effect> {
         keys.iter().flat_map(|key| m.update(Action::ViewerKey { key: key.to_string() })).collect()
+    }
+
+    #[test]
+    fn a_page_moved_with_a_shorter_text_scrolls_no_further_than_its_end() {
+        let long: String = (0..100).map(|n| format!("line {n}\n")).collect();
+        let (mut m, id) = opened(&long);
+        m.update(Action::ViewerScrolled { pane: id, top: 90, most: 90, page: 10 }.sent_by(Origin::System));
+        let file = m.viewers[&id].file.clone().unwrap();
+        m.page_moved(&file, "/p/README.md", "one\ntwo\n", None, &mut Vec::new());
+        assert_eq!((m.viewers[&id].top, m.viewers[&id].most), (0, Some(0)));
     }
 
     /// Undo takes back lines the view was scrolled to: the shell is told where the caret is, as its own
@@ -1363,7 +1467,7 @@ mod tests {
         keys(&mut m, &["shift-down", "shift-down"]);
         m.update(Action::ViewerComment { pane: id, line: 1 });
         assert_eq!(m.viewer(id).and_then(|v| v.select), Some([0, 1]), "line 2's start ends it: lines 1 and 2");
-        assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Comment { .. })));
+        assert!(matches!(m.inline_input, Some(crate::inline_input::InlineInput::Comment { .. })));
         let (mut m, id) = opened("a\nb\nc\n");
         m.update(Action::ViewerComment { pane: id, line: 2 });
         assert_eq!(m.viewer(id).and_then(|v| v.select), Some([2, 2]));
@@ -1509,7 +1613,7 @@ mod tests {
         };
         m.update(quote([2, 2], &["three"]).sent_by(Origin::System));
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let on = |m: &Model| {
             let c = &m.diff_comments[0];
             (c.rows, c.lines, c.quote.join("|"), c.outdated)
@@ -1701,7 +1805,7 @@ mod tests {
             front: Default::default(),
         };
         let ideas = Some(("/n/raw/ideas".to_string(), vec![page]));
-        let set = Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas };
+        let set = Action::SetProjects { unread: false, on: true, listed: vec![], areas: vec![], ideas };
         m.update(set.sent_by(Origin::System));
         let open = Action::ProjectOpen { path: IDEA.into(), axis: Axis::Right };
         m.update(open.clone());
@@ -1799,6 +1903,7 @@ mod tests {
         let mut m = Model::default();
         m.update(
             Action::SetProjects {
+                unread: false,
                 on: true,
                 listed: vec![],
                 areas: vec![],
@@ -1821,7 +1926,7 @@ mod tests {
         typed(&mut m, "Words", 1_000);
         assert!(!m.viewer_unsaved(id));
         assert!(written(m.update(Action::IdeasSave.sent_by(Origin::System))).is_some(), "at once");
-        // Drawn by another way in, a click on its row still opens it to type in.
+        // Its Preview on show, a click on its row still opens it to type in.
         let mut m = Model::default();
         m.projects.ideas_dir = Some("/n/raw/ideas".into());
         m.projects.idea_saved(IDEA, Some("City".into()), 1);
@@ -1834,6 +1939,7 @@ mod tests {
             owner: None,
             tab: false,
         });
+        m.update(Action::ViewerEdit { pane: None });
         assert_eq!(m.viewers[&m.focused.unwrap()].shows, Shows::Markdown);
         let effects = m.update(Action::ProjectOpen { path: IDEA.into(), axis: Axis::Right });
         let id = m.focused.unwrap();

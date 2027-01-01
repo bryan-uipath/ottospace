@@ -1,0 +1,27 @@
+# What the search finds before the dispatcher is asked (the web bundle): a question answered from a done task's
+# brief (`answer`), the brief opened (`found`); one with no answer, which starts nothing (`none`); a
+# message after a brief was found, held (`held`).
+{"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_SAY": "/usr/bin/false", "OTTOSPACE_SAY_WARM": "{ROOT}/kept.sh"}}
+{"write": "home/settings.json", "first": true, "text": "{\"theme\": \"ottospace\", \"restore_layout\": false}"}
+{"write": "home/tasks/1.json", "first": true, "text": "{\"id\": 1, \"title\": \"Database backup job\", \"state\": \"done\", \"priority\": 3, \"body\": \"Back the database up each night.\", \"handoff\": {\"at\": 1797695292918, \"runner\": \"claude\", \"replaced\": 0, \"summary\": \"It runs at 02:30 each night and keeps 14 days.\", \"decisions\": [], \"open\": [], \"verify\": [], \"files\": []}}"}
+{"write": "home/tasks/2.json", "first": true, "text": "{\"id\": 2, \"title\": \"Bump the made-up auth crate\", \"state\": \"captured\", \"priority\": 3, \"body\": \"Move it to 3.1. The token cache still writes the v1 key format.\"}"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "ask_bar", "text": "what time does the database backup run"}
+{"until": "ask_bar.waiting", "is": true}
+{"until": "ask_bar.waiting", "is": false}
+{"settle": 900}
+{"shot": "answer"}
+{"click": {"rect": "ask_rects.slip.line:1"}}
+{"settle": 500}
+{"shot": "found"}
+{"click": {"rect": "ask_rects.slip.close"}}
+{"cmd": "ask_bar", "text": "why did the build machine restart"}
+{"until": "ask_bar.waiting", "is": true}
+{"until": "ask_bar.waiting", "is": false}
+{"settle": 900}
+{"shot": "none"}
+{"click": {"rect": "ask_rects.slip.close"}}
+{"cmd": "ask_bar", "text": "tell the one about the token cache to use the v2 key format"}
+{"until": "ask_rects.slip.step", "is": "held"}
+{"settle": 900}
+{"shot": "held"}

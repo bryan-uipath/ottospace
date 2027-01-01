@@ -15,7 +15,7 @@ use ottospace_core::review::commit_id;
 use ottospace_link::msg::{MAX_OFFER, MAX_PACK, PART};
 
 use crate::Scratch;
-use crate::disk::real;
+use crate::disk::{open, real};
 use crate::git::{ask, end, git, programs, run, said};
 use crate::land::{known, whole};
 
@@ -102,13 +102,23 @@ fn object(said: &str) -> Option<String> {
 /// unreferenced until a commit, and git's own gc removes them. Each git at most `within`. `None`: no commit,
 /// or git cannot say.
 pub fn tree(checkout: &Path, add: &str, within: Duration) -> Option<String> {
+    tree_with(checkout, add, &[], within)
+}
+
+/// `tree`, and the new files `with`, each by its path from the checkout's top.
+pub fn tree_with(checkout: &Path, add: &str, with: &[String], within: Duration) -> Option<String> {
     let git = Git::of(checkout, within);
     git.head()?;
     let index = git.folder(&["--git-path", "index"]).ok()?;
     let scratch = Scratch::new("tree").ok()?;
     let copy = scratch.0.join("index");
     copied(&index, &copy)?;
-    added(&git, add, Some(&copy))
+    let tree = added(&git, &[add], Some(&copy))?;
+    if with.is_empty() {
+        return Some(tree);
+    }
+    let with: Vec<String> = with.iter().map(|path| format!(":(top,literal){path}")).collect();
+    added(&git, &["--"].into_iter().chain(with.iter().map(String::as_str)).collect::<Vec<_>>(), Some(&copy))
 }
 
 /// The index at `from` in a new file, its time with it. `None`: none there, or not a plain file of a sane size.
@@ -116,8 +126,12 @@ fn copied(from: &Path, to: &Path) -> Option<()> {
     /// Past any real index (a million files is ~100 MB).
     const MAX_INDEX: u64 = 512 << 20;
     // A repository's own index could be a link to anything.
-    let meta = std::fs::symlink_metadata(from).ok().filter(|m| m.is_file() && m.len() <= MAX_INDEX)?;
-    let mut from = File::open(from).ok()?.take(meta.len());
+    let sane = |m: &std::fs::Metadata| m.is_file() && m.len() <= MAX_INDEX;
+    std::fs::symlink_metadata(from).ok().filter(sane)?;
+    let from = open(from, false).ok()?;
+    // Asked of what is open: another may be in its place since.
+    let meta = from.metadata().ok().filter(sane)?;
+    let mut from = from.take(meta.len());
     let mut to = File::create(to).ok()?;
     std::io::copy(&mut from, &mut to).ok()?;
     // The index's own time: git rechecks entries as new as it (a same-size edit in the tick of a
@@ -126,7 +140,7 @@ fn copied(from: &Path, to: &Path) -> Option<()> {
 }
 
 /// The tree once `git add <add>` ran in `index` (none: the repository's own).
-fn added(git: &Git, add: &str, index: Option<&Path>) -> Option<String> {
+fn added(git: &Git, add: &[&str], index: Option<&Path>) -> Option<String> {
     let ask = |args: &[&str]| {
         // No warning a file (line endings); one whole index, in our folder.
         let mut command = git.command(&["-c", "core.safecrlf=false", "-c", "core.splitIndex=false"]);
@@ -136,8 +150,15 @@ fn added(git: &Git, add: &str, index: Option<&Path>) -> Option<String> {
         }
         run(command, None, git.within).ok()
     };
-    ask(&["add", add])?;
+    ask(&[&["add"], add].concat())?;
     object(&ask(&["write-tree"])?)
+}
+
+/// The tree of all its files, those in the submodules `links` never looked at.
+fn past(git: &Git, links: &[String]) -> Option<String> {
+    let links: Vec<String> = links.iter().map(|name| format!(":(top,exclude,literal){name}")).collect();
+    let all: Vec<&str> = ["--all", "--", ":(top)"].into_iter().chain(links.iter().map(String::as_str)).collect();
+    added(git, if links.is_empty() { &all[..1] } else { &all }, None)
 }
 
 /// `dir`'s checkout in one commit, made through an index of its own (`tree`).
@@ -174,11 +195,15 @@ fn over(git: &Git, head: String, tree: &str, offer: Vec<String>) -> Result<Snaps
     }
     let changed = git.ask(&["diff-tree", "-r", "-z", "--no-renames", "--name-only", &was, tree])?;
     let files = changed.split('\0').filter(|name| !name.is_empty()).count();
+    // The same files are the same commit: looked at again, nothing changed.
+    let date = git.ask(&["rev-list", "-1", "--format=%ct", &head])?;
+    let date = format!("{} +0000", date.lines().last().unwrap_or_default());
     let mut made = git.command(&["commit-tree", tree, "-p", &head, "-m", "Work in progress"]);
     // Never the user's name or address: it is no commit of theirs.
     for who in ["AUTHOR", "COMMITTER"] {
         made.env(format!("GIT_{who}_NAME"), "ottospace");
         made.env(format!("GIT_{who}_EMAIL"), "ottospace@localhost");
+        made.env(format!("GIT_{who}_DATE"), &date);
     }
     let commit = run(made, None, WITHIN)?.trim().to_string();
     Ok(Snapshot { commit, head, files, offer })
@@ -189,25 +214,35 @@ fn absent(e: &std::io::Error) -> bool {
 }
 
 /// What a job's index may not say, read before any file is: a conflict; a change hidden from git; a submodule
-/// checked out there, where `git add` runs git, whose own config may name a filter.
-fn sound(git: &Git) -> Result<(), String> {
+/// checked out there, where `git add` runs git, whose own config may name a filter. Its submodules' names.
+fn sound(git: &Git) -> Result<Vec<String>, String> {
     let all = git.ask(&["ls-files", "-z", "-v", "--stage"])?;
+    if all.split('\0').filter_map(|line| line.split_once('\t')).any(|(said, _)| !said.ends_with(" 0")) {
+        return Err(UNMERGED.into());
+    }
+    hidden(&all, &git.dir)?;
+    let links =
+        all.split('\0').filter_map(|line| line.split_once('\t')).filter(|(said, _)| said.starts_with("H 160000 "));
+    Ok(links.map(|(_, name)| name.to_string()).collect())
+}
+
+/// Refused of an index's files (`ls-files -v --stage`): changes `git status` would not show, or only by a program.
+pub(crate) fn hidden(all: &str, dir: &Path) -> Result<(), String> {
     // Only one surely not there passes, or its empty folder: git says nothing of files in one. A name not in
     // UTF-8 is not the one read here.
-    let there = |name: &str| match std::fs::read_dir(git.dir.join(name)) {
+    let there = |name: &str| match std::fs::read_dir(dir.join(name)) {
         _ if name.contains(char::REPLACEMENT_CHARACTER) => true,
         Ok(mut files) => files.next().is_some(),
         Err(e) => !absent(&e),
     };
     // `H 100644 <object> 0\t<name>`: its tag in lower case is assume-unchanged, `S` skip-worktree.
     for (said, name) in all.split('\0').filter_map(|line| line.split_once('\t')) {
-        if !said.ends_with(" 0") {
-            return Err(UNMERGED.into());
-        }
-        if !said.starts_with("H ") {
+        // In conflict (not ` 0`): git shows it.
+        if said.ends_with(" 0") && !said.starts_with("H ") {
             return Err(format!("{name} is marked there so that git does not see its changes"));
         }
-        if said.starts_with("H 160000 ") && there(name) {
+        // In conflict too: `git status` runs in it, by its own config.
+        if said.split(' ').nth(1) == Some("160000") && there(name) {
             return Err(format!("{name} is a submodule checked out there: its files would stay"));
         }
     }
@@ -256,6 +291,19 @@ fn fits(git: &Git) -> Result<(), String> {
     }
     match all > MOST_BYTES {
         true => Err(format!("its changed files are over 512 MB ({} is the largest)", most.1)),
+        false => Ok(()),
+    }
+}
+
+/// Refused once read: the files `work` changed are too large to go.
+fn small(git: &Git, work: &Snapshot) -> Result<(), String> {
+    let changed = git.ask(&["diff-tree", "-r", "--no-renames", "--no-abbrev", &work.head, &work.commit])?;
+    // `:100644 100644 <old> <new> M<tab>name`.
+    let new = changed.lines().filter_map(|line| line.split(' ').nth(3)).collect::<Vec<_>>().join("\n");
+    let sizes = run(git.command(&["cat-file", "--batch-check=%(objectsize)"]), Some(new + "\n"), WITHIN)?;
+    // One removed, or a submodule's, is `missing`.
+    match sizes.lines().filter_map(|size| size.parse::<u64>().ok()).sum::<u64>() > MOST_BYTES {
+        true => Err("its changed files are over 512 MB".into()),
         false => Ok(()),
     }
 }
@@ -360,14 +408,24 @@ pub fn give(folder: &Path, cwd: &Path, commits: &[String]) -> Result<(Snapshot, 
     }
     let scratch = Scratch::new("give")?;
     let git = ours(&scratch.0, &git_dir, cwd, &head)?;
-    sound(&git)?;
+    // Its agent may still run: a submodule checked out from here on is never looked in.
+    let links = sound(&git)?;
     fits(&git)?;
-    let tree = added(&git, "--all", None).ok_or("git could not read its changes")?;
+    let tree = past(&git, &links).ok_or("git could not read its changes")?;
     let work = over(&git, head, &tree, known)?;
+    // Said again of what was read: a file may have grown since, or a filter been set.
+    small(&git, &work)?;
     filtered(&git, &work, &filters)?;
+    filtered(&git, &work, &programs(cwd, WITHIN)?)?;
     reaches(&git, &work)?;
     let (pack, commits) = packed(&git, &work, &work.offer)?;
     Ok((work, pack, commits))
+}
+
+/// The commit `head`, a job's, left its repository's default branch at: what its change is told from. None: not said.
+pub fn base(cwd: &Path, head: &str) -> Option<String> {
+    let from = |base: &str| object(&ask(cwd, &["merge-base", base, head]).ok()?);
+    ottospace_core::review::bases(None).iter().find_map(|base| from(base))
 }
 
 /// Whether its history goes back to commits the main has: a shallow one may end before, and would not land.
@@ -410,10 +468,13 @@ fn ours<'a>(at: &Path, git_dir: &Path, cwd: &'a Path, head: &str) -> Result<Git<
         let Ok(meta) = from.symlink_metadata() else { continue };
         // Patterns may be a link to the user's own; git says a bad line of `shallow` aloud, so never another file's.
         let meta = if name == "shallow" { Ok(meta) } else { std::fs::metadata(&from) };
-        if !meta.is_ok_and(|m| m.is_file() && m.len() <= 1 << 20) {
+        let sane = |m: &std::fs::Metadata| m.is_file() && m.len() <= 1 << 20;
+        let file = meta.is_ok_and(|m| sane(&m)).then(|| open(&from, name != "shallow").ok()).flatten();
+        // Asked of what is open: another may be in its place since.
+        let Some(file) = file.filter(|file| file.metadata().is_ok_and(|m| sane(&m))) else {
             return Err(format!("its .git/{name} there could not be read"));
-        }
-        std::fs::copy(from, dir.join(name)).map_err(wrote)?;
+        };
+        std::io::copy(&mut file.take(1 << 20), &mut File::create(dir.join(name)).map_err(wrote)?).map_err(wrote)?;
     }
     // How its files are read: each a word or a file's name, naming no program.
     for key in [
@@ -524,6 +585,26 @@ mod tests {
         git(&app.join("sub"), &["commit", "-q", "--allow-empty", "-m", "sub"]);
         git(&app, &["add", "sub"]);
         assert!(give(&app, &app, &base).unwrap_err().contains("submodule"));
+        // One checked out once that was asked, by an agent still at work: never looked in.
+        let sub = app.join("sub");
+        std::fs::write(sub.join(".gitattributes"), "* filter=up\n").unwrap();
+        std::fs::write(sub.join("c"), "c\n").unwrap();
+        git(&sub, &["add", "."]);
+        git(&sub, &["commit", "-q", "-m", "c"]);
+        git(&sub, &["config", "filter.up.clean", &format!("{touch}; cat")]);
+        git(&app, &["add", "sub"]);
+        std::fs::rename(&sub, scratch.0.join("sub")).unwrap();
+        let (kept, head) = (Scratch::new("race").unwrap(), base[0].clone());
+        let ours = ours(&kept.0, &app.join(".git"), &app, &head).unwrap();
+        let links = sound(&ours).unwrap();
+        assert_eq!(links, ["sub"]);
+        std::fs::rename(scratch.0.join("sub"), &sub).unwrap();
+        std::fs::write(sub.join("c"), "d\n").unwrap();
+        let _ = std::fs::remove_file(&ran);
+        past(&ours, &links).unwrap();
+        assert!(!ran.exists(), "git ran in the submodule");
+        past(&ours, &[]).unwrap();
+        assert!(ran.exists(), "it would have");
         // Named in the index alone, not in UTF-8: its folder cannot be looked for.
         git(&app, &["rm", "-q", "-f", "--cached", "sub"]);
         std::fs::remove_dir_all(app.join("sub")).unwrap();
@@ -762,6 +843,9 @@ mod tests {
             Some("ottospace")
         );
         assert_eq!(before, (git(&app, &["status", "--porcelain"]), git(&app, &["log", "--all", "--format=%H"])));
+        // git's clock is in seconds.
+        std::thread::sleep(Duration::from_millis(1_100));
+        assert_eq!(snapshot(&app).unwrap().commit, work.commit, "the same files, the same commit");
     }
 
     /// Only what is past the worker's commits goes; a repository with none of them takes nothing.

@@ -86,6 +86,7 @@ mod tests {
             last_due: None,
             next_fire,
             model: Some("codex/gpt-6-astra".into()),
+            pick: Default::default(),
             agent: None,
             effort: None,
             permission: None,
@@ -115,19 +116,19 @@ mod tests {
         assert!(view.on && !view.paused && view.broken == 1);
         let names: Vec<(&str, Option<&str>)> =
             view.routines.iter().map(|r| (r.name.as_str(), r.repo.as_deref())).collect();
-        // Global ones first (by next fire, events after), then each repository's, named by its label.
-        assert_eq!(names, [("digest", None), ("inbox", None), ("ci", Some("app"))]);
-        let digest = &view.routines[0];
+        // Each repository's first, named by its label, then global ones (by next fire, events after).
+        assert_eq!(names, [("ci", Some("app")), ("digest", None), ("inbox", None)]);
+        let digest = &view.routines[1];
         assert_eq!(
             (digest.row.kind, digest.schedule.as_deref(), digest.row.armed),
             ("cron", Some("30 7 * * *"), Armed::On)
         );
-        assert_eq!((view.routines[1].row.kind, view.routines[1].schedule.as_deref()), ("watch", None));
-        assert_eq!(view.routines[2].row.armed, Armed::Off);
-        assert_eq!(view.routines.iter().map(|r| r.group).collect::<Vec<_>>(), [0, 0, 1]);
+        assert_eq!((view.routines[2].row.kind, view.routines[2].schedule.as_deref()), ("watch", None));
+        assert_eq!(view.routines[0].row.armed, Armed::Off);
+        assert_eq!(view.routines.iter().map(|r| r.group).collect::<Vec<_>>(), [0, 1, 1]);
         // Its latest run, once one is filed.
         m.update(Action::RoutineRun { name: "digest".into() }.sent_by(Origin::User));
-        let run = m.remote_routines().routines[0].row.run.clone().expect("a run");
+        let run = m.remote_routines().routines[1].row.run.clone().expect("a run");
         assert_eq!((run.state, run.level), (State::Captured, None));
         // Never the file, its model or its body.
         let json = serde_json::to_string(&m.remote_routines()).unwrap();

@@ -1,6 +1,7 @@
 # Changes (⌘⇧G): the workspace checkout's staged, unstaged and untracked files, then
 # what its branch adds to main, +n −m each; a click opens a file's diff beside; Space marks one done. store.rs is
 # staged and changed again: its staged row's diff, then its unstaged row's.
+{"env": {"OTTOSPACE_FEATURES": "-side_rail"}}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}
@@ -21,7 +22,7 @@
 {"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
 {"until": "repos_bar.0"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
-{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"cmd": "section", "section": "changes", "as": "user"}
 {"until": "changes_bar.branch", "is": "read"}
 {"until": "changes_bar.rows", "len": 8}
 {"settle": 400}
@@ -29,13 +30,13 @@
 {"shot": "list"}
 {"click": {"rect": "changes_bar.rows.0.row"}}
 {"until": "viewers.2.body", "is": "diff"}
-{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"cmd": "section", "section": "changes", "as": "user"}
 {"settle": 600}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"shot": "diff"}
 {"click": {"rect": "changes_bar.rows.1.row"}}
 {"settle": 600}
-{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"cmd": "section", "section": "changes", "as": "user"}
 {"settle": 600}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"shot": "unstaged"}

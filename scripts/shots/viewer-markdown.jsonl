@@ -1,6 +1,9 @@
 # The markdown fixture in a file viewer, at several places: what the renderer draws of every kind
 # of block (`crates/ottospace/tests/fixtures/markdown/fixture.md`). Before/after for a renderer change.
 {"cmd":"open_file","path":"{REPO}/crates/ottospace/tests/fixtures/markdown/fixture.md"}
+{"until":"viewers.1.body","is":"lines"}
+{"cmd":"key","keys":"ctrl-g","as":"user"}
+{"until":"viewers.1.body","is":"markdown"}
 {"until":"state.viewers.1.most","exists":true}
 {"shot":"top"}
 {"cmd":"key","keys":"4 0 j"}

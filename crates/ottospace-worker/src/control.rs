@@ -88,7 +88,7 @@ pub(crate) fn status(home: &Home) -> Result<(), String> {
     }
     println!("not running");
     for m in home.mains()? {
-        println!("main {} [fp:{}] ({}): pin {:?}", m.name, home::fingerprint(&m.pin.peer), m.addr, m.pin.state);
+        println!("main {} [fp:{}] ({}): pin {:?}", m.name, home::fingerprint(&m.pin.peer), m.listed(), m.pin.state);
     }
     Ok(())
 }
@@ -130,8 +130,19 @@ pub(crate) fn forget(home: &Home, main: &str) -> Result<(), String> {
     }
     let (_, record) = jobs.forget(key, home::now());
     journal.append(&record).map_err(|e| e.to_string())?;
-    home.update_main(&key, &pairing, None)?;
+    home.remove_main(&key, &pairing)?;
     print(Reply::ended(&survivors))
+}
+
+/// `address add|remove <main> <host:port>`: where a main is dialed. A running worker takes it up within a second.
+pub(crate) fn address(home: &Home, main: &str, addr: &str, add: bool) -> Result<(), String> {
+    home.edit_mains(|mains| {
+        let key = home::find_main(mains.iter(), main)?;
+        let main = mains.iter_mut().find(|m| m.pin.peer == key).ok_or("this main is not paired here")?;
+        if add { main.add_addr(addr) } else { main.drop_addr(addr) }
+    })?;
+    println!("{addr}: {}", if add { "added" } else { "removed" });
+    Ok(())
 }
 
 /// Shows the policy, or replaces it from a JSON file: this machine's user's change (`Local`),
@@ -172,8 +183,9 @@ pub(crate) fn checked(home: &Home, mut new: Policy, was: &Policy) -> Result<Poli
             .filter(|p| std::path::Path::new(p).is_dir() && home.may_grant(p))
             .ok_or_else(|| format!("{}: not a folder a job may have (or the worker's home is in it)", f.path))?;
     }
-    if new.full.is_some() {
-        new.full = Some(crate::join::whole()?);
+    match new.gives_all() {
+        true => new.give_home(crate::join::whole()?),
+        false => (new.full, new.home) = (None, None),
     }
     Ok(new)
 }

@@ -21,6 +21,8 @@ doc = false
 # A remote worker (`docs/ai/remote-workers/plan.md`): dials a paired main, runs its jobs under the
 # worker's policy. macOS, Windows and Linux.
 [dependencies]
+# Files and packs in the link's JSON.
+base64 = "0.23"
 ottospace-agents = { path = "../ottospace-agents" }
 ottospace-core = { path = "../ottospace-core" }
 ottospace-link = { path = "../ottospace-link" }
@@ -36,8 +38,8 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 # The screen's lock state (`screen.rs`): the same version security-framework uses.
 core-foundation = "0.10"
-# The worker's key in the Keychain (`WhenUnlockedThisDeviceOnly`, the data protection keychain).
-security-framework = { version = "3", features = ["OSX_10_15"] }
+# The worker's key in the login Keychain.
+security-framework = "3"
 
 # Windows: DPAPI (the key), the control pipe and its DACL, the home's DACL, the input desktop and
 # session (the lock), vitals, the system's generator, the Run value (start at login). Already in the lock file.
@@ -58,7 +60,3 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
 ] }
-
-[dev-dependencies]
-# A pack in the link's JSON.
-base64 = "0.23"

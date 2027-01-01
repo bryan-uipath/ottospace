@@ -36,9 +36,11 @@ pub fn tag_color(mark: char) -> theme::Token {
 
 /// Over a new routine's line (the Routines section's +).
 const ROUTINE_SAYS: &str = "New routine: an agent writes its file. Nothing fires until you arm it.";
+/// Over a new app's line (the Apps section's +).
+const APP_SAYS: &str = "New app: an agent makes its first version. Or an HTML file: drop it here, or its path.";
 impl Workspace {
     /// The box's keys. ↵ takes the dropdown's highlighted row, else adds the task and starts
-    /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌥⌘N switches between this checkout
+    /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it, over the limit too; ⌃↵, while it would wait here, starts it on the machine offered; ⌥⌘N switches between this checkout
     /// and a new worktree, where offered; Tab takes a row; ↑ ↓ (⌃P ⌃N) move over a list's rows while one shows, else a
     /// row of the text; ⌃G edits the line in the user's editor; Esc closes the dropdown,
     /// then the box. The rest edit the line. ⌘ shortcuts the line does not use
@@ -61,6 +63,8 @@ impl Workspace {
                 let edit = ottospace_core::edit::Edit::Replace { range: None, text: "\n".into() };
                 Action::FieldEdit { edit }
             }
+            // No room here: on the machine the box offers. Else as ↵.
+            "enter" if m.control => Action::ComposeThere,
             "enter" => Action::ComposeEnter,
             // Held down, Esc is one press: its repeat must not answer the draft's "Discard?".
             "escape" if event.is_held => return cx.stop_propagation(),
@@ -450,7 +454,11 @@ impl Workspace {
     /// agent's, at the edge's right) opens leftward. Over the centred box, low in the window, it
     /// opens upward: below there may be no room.
     pub(crate) fn picker_list(&self, menu: &Dropdown, right: bool, cx: &mut Context<Self>) -> gpui::Deferred {
-        let list = self.menu_list(menu, cx).w(px(PICKER_WIDTH));
+        self.over_box(self.menu_list(menu, cx).w(px(PICKER_WIDTH)), right)
+    }
+
+    /// `picker_list`'s place, for what a picker opens.
+    pub(crate) fn over_box<T: Styled + IntoElement>(&self, list: T, right: bool) -> gpui::Deferred {
         let list = if self.model.compose_centred() { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
         gpui::deferred(if right { list.right_0() } else { list.left_0() })
     }
@@ -459,6 +467,7 @@ impl Workspace {
     pub(crate) fn compose_placeholder(&self, quick: bool) -> &'static str {
         match (quick, self.model.compose_routine, self.model.compose_agent.as_deref()) {
             (true, ..) => "Jot it down",
+            _ if self.model.compose_applet => "What should it do? e.g. a tea timer",
             (_, true, _) => "When, and what? e.g. weekdays 9am: check CI on main",
             (_, _, Some("")) => "Who, and on what? e.g. reviews pull requests in depth, on sonnet",
             (_, _, Some(_)) => "What should change? e.g. terser replies, on sonnet",
@@ -469,6 +478,7 @@ impl Workspace {
     /// The line over an open box that is not a task's: who writes the routine's or agent's file.
     pub(crate) fn box_says(&self) -> Option<String> {
         match self.model.compose_agent.as_deref() {
+            _ if self.model.compose_applet => Some(APP_SAYS.into()),
             _ if self.model.compose_routine => Some(ROUTINE_SAYS.into()),
             Some("") => Some("New agent: an agent writes its file.".into()),
             Some(name) => Some(format!("Customize {name}: an agent changes its file.")),
@@ -503,11 +513,13 @@ fn snapshot_text(material: &ottospace_core::capture::Material) -> String {
     format!("{} · {marks} mark{}", material.source.label(), if marks == 1 { "" } else { "s" })
 }
 
-/// The new-task box's button: Start, or Later once the clock has a time (`when`, its words).
-pub(crate) fn start_label(when: Option<&str>, call: bool) -> &'static str {
-    match when.is_some_and(|when| when != "now") {
-        true => "Later ↵",
-        false if call => "Start call ↵",
-        false => "Start ↵",
-    }
+/// The new-task box's button: Start, or what it makes (`does`, e.g. `Create routine`), or Later once the clock has a
+/// time (`when`, its words).
+pub(crate) fn start_label(when: Option<&str>, call: bool, does: Option<&str>) -> String {
+    let label = match when.is_some_and(|when| when != "now") {
+        true => "Later",
+        false if call => "Start call",
+        false => does.unwrap_or("Start"),
+    };
+    format!("{label} ↵")
 }

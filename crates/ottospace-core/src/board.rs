@@ -53,11 +53,11 @@ pub struct Held {
     pub task: crate::tasks::TaskId,
 }
 
-/// One thing that happened, opening to its exact text. Its words may be a model's or another
-/// person's: drawn as text alone.
+/// One thing that happened, opening to its exact text, or to plain words with that beside them (`raw`).
+/// Its words may be a model's or another person's: drawn as text alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct Line {
-    /// The page's icon: `you`, `robot`, `editor`.
+    /// The page's icon: `you`, `robot`, `read`, `editor`.
     pub icon: &'static str,
     pub text: String,
     /// Said after it, dimmer: `your words, unchanged`.
@@ -67,8 +67,14 @@ pub struct Line {
     pub look: LineLook,
     /// Opened: names and values, then the exact text, then what is not in it.
     pub facts: Vec<(&'static str, String)>,
+    /// Tasks: how each stands, its title, its repository. Apart, so a title cannot pass for either.
+    pub tasks: Vec<[String; 3]>,
     pub body: Option<String>,
     pub left: Option<String>,
+    /// The words the dispatcher was given, exactly, where `facts` or `body` tell them plainly: opened apart.
+    pub raw: Option<String>,
+    /// What it is called where others may join above it, so it stays open as it moves; none: its place.
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]

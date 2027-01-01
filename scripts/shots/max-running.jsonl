@@ -1,0 +1,28 @@
+# At most so many tasks at once (`max_running_tasks`, 2 here): two at work, three more started wait under Later for
+# room, the most urgent next; Start now in one's menu.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space r e t r y space l o o p cmd-enter","as":"user"}
+{"settle":800}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"c a c h e space t h e space s e a r c h space p a g e cmd-enter","as":"user"}
+{"settle":800}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"t i d y space t h e space c h a n g e l o g space p 4 enter","as":"user"}
+{"settle":300}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"s p e e d space u p space t h e space t e s t s enter","as":"user"}
+{"settle":300}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"s t o p space t h e space c r a s h space p 1 enter","as":"user"}
+{"settle":500}
+{"section":"tasks"}
+{"settle":500}
+{"shot":"waiting"}
+{"hover":"task:3","at":[0.3,0.3]}
+{"sleep_ms":1500}
+{"shot":"hover"}
+{"click":"task:5","button":"right"}
+{"until":"row_menu.items","exists":true}
+{"shot":"menu"}

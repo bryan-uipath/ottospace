@@ -3,48 +3,47 @@
 
 use super::Model;
 use crate::edit::{Edit, Field};
-use crate::list::ListRow;
-use crate::marks::{self, MAX_NAME, MarkInput};
+use crate::inline_input::{self, InlineInput, MAX_NAME};
 use crate::tasks::TaskId;
 
 impl Model {
     /// Task rows' hover cards and buttons, off while a row menu or a task's name field is open:
     /// a card drawn below the pointer would cover them.
     pub fn task_hover(&self) -> bool {
-        self.row_menu.is_none() && !matches!(self.mark_input, Some(MarkInput::Task { .. }))
+        self.row_menu.is_none() && !matches!(self.inline_input, Some(InlineInput::Task { .. }))
     }
 
     /// Starts typing task `id`'s name in its row, as drawn, all selected.
     pub(crate) fn task_rename_edit(&mut self, id: TaskId) {
         let named = self.briefing.names;
         let Some(shown) = self.tasks.get(id).map(|task| task.shown_name(named).to_string()) else { return };
-        if !self.mark_input_may_start() {
+        if !self.inline_may_start() {
             return;
         }
         let mut text = Field::new(&shown, MAX_NAME);
         text.apply(Edit::SelectAll);
-        self.mark_input = Some(MarkInput::Task { task: id, text });
+        self.inline_input = Some(InlineInput::Task { task: id, text });
     }
 
     /// A name typed for a task whose row went meanwhile (gone, dismissed, folded away, the bar
     /// closed): the typing ends, never typed into a field nobody sees.
     pub(crate) fn settle_task_name(&mut self) {
-        if let Some(MarkInput::Task { task, .. }) = &self.mark_input
-            && !self.list_rows().contains(&ListRow::Task(*task))
+        if let Some(InlineInput::Task { task, .. }) = &self.inline_input
+            && !self.task_listed(*task)
         {
-            self.mark_input = None;
+            self.inline_input = None;
         }
     }
 
-    /// Keeps a typed name for task `id`, cleaned (`marks::clean`). Empty, or its title: the title,
+    /// Keeps a typed name for task `id`, cleaned (`inline_input::clean`). Empty, or its title: the title,
     /// the user's choice, never named by the summarizer. The name drawn, unchanged: nothing. Both
     /// compared as the field holds them: one line, at most `MAX_NAME` characters.
     pub(crate) fn task_rename(&mut self, id: TaskId, name: &str) {
         let named = self.briefing.names;
-        let name = marks::clean(name);
+        let name = inline_input::clean(name);
         let Some(task) = self.tasks.get_mut(id) else { return };
-        let title = marks::clean(&task.title);
-        if name == marks::clean(task.shown_name(named)) && name != title {
+        let title = inline_input::clean(&task.title);
+        if name == inline_input::clean(task.shown_name(named)) && name != title {
             return;
         }
         if name.is_empty() || name == title {
@@ -84,7 +83,7 @@ mod tests {
         m.update(Action::TaskRename { id: 1 });
         m.update(Action::FieldEdit { edit: Edit::SelectAll });
         m.update(Action::FieldEdit { edit: Edit::Insert(text.into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
     }
 
     fn shown(m: &Model, named: bool) -> String {
@@ -97,9 +96,9 @@ mod tests {
         m.update(Action::TaskRename { id: 1 });
         assert_eq!(
             (m.mode(), m.field().map(|(of, f)| (of, f.text().to_string()))),
-            (Mode::Mark, Some(("task", LONG.chars().take(crate::marks::MAX_NAME).collect())))
+            (Mode::Inline, Some(("task", LONG.chars().take(crate::inline_input::MAX_NAME).collect())))
         );
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         rename(&mut m, "  Agent presence PRs\n ");
         assert_eq!((shown(&m, false), m.mode()), ("Agent presence PRs".into(), Mode::List));
         // Its hover card: the name over the prompt.
@@ -119,7 +118,7 @@ mod tests {
         for title in [LONG, "fix\nthe login"] {
             let mut m = model(title);
             m.update(Action::TaskRename { id: 1 });
-            m.update(Action::MarkSubmit);
+            m.update(Action::InlineSubmit);
             let task = m.tasks.get(1).unwrap();
             assert_eq!((task.name.as_deref(), task.renamed), (None, false), "{title:?}");
             // Its whole title typed back: the title, not a cut name.
@@ -137,7 +136,7 @@ mod tests {
         m.update(Action::TaskName { id: 1, name: " Snooze\nfocus ".into() }.sent_by(Origin::Socket));
         assert_eq!((shown(&m, false), m.field().is_none()), ("Snoozefocus".into(), true));
         m.update(Action::TaskName { id: 1, name: "x".repeat(99) }.sent_by(Origin::Socket));
-        assert_eq!(shown(&m, false).chars().count(), crate::marks::MAX_NAME);
+        assert_eq!(shown(&m, false).chars().count(), crate::inline_input::MAX_NAME);
         m.update(Action::TaskName { id: 1, name: String::new() }.sent_by(Origin::Socket));
         assert_eq!((shown(&m, true), m.tasks.get(1).map(|t| t.renamed)), (LONG.into(), Some(true)));
     }
@@ -159,19 +158,19 @@ mod tests {
     fn only_the_user_renames_a_task_and_a_task_gone_ends_the_typing() {
         let mut m = model("Fix login");
         m.update(Action::TaskRename { id: 1 }.sent_by(Origin::Socket));
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         m.update(Action::TaskRename { id: 1 });
         m.update(Action::FieldEdit { edit: Edit::Insert("x".into()) });
-        m.update(Action::MarkSubmit.sent_by(Origin::Socket));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineSubmit.sent_by(Origin::Socket));
+        m.update(Action::InlineCancel);
         assert_eq!(shown(&m, true), "Fix login");
         // No such task: nothing typed.
         m.update(Action::TaskRename { id: 9 });
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         m.update(Action::TaskRename { id: 1 });
         // Dismissed meanwhile, by a client: its row goes, and so does the typing.
         m.update(Action::TaskDismiss { id: 1 }.sent_by(Origin::Socket));
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
     }
 
     /// Review: New project did the same from a conversation. Esc gives the keys back; the note made takes them.
@@ -179,16 +178,16 @@ mod tests {
     fn a_new_projects_name_takes_the_keys_from_the_conversation() {
         use crate::projects::{Add, Project};
         let mut m = super::super::chat::tests::two_live();
-        let set = Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: None };
+        let set = Action::SetProjects { unread: false, on: true, listed: vec![], areas: vec![], ideas: None };
         m.update(set.sent_by(Origin::System));
         m.update(Action::TalkKeys { on: true });
         m.update(Action::ProjectAdd { add: Add::Project });
         assert_eq!(m.field().map(|(of, _)| of), Some("project"));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         assert_eq!(m.mode(), Mode::Talk);
         m.update(Action::ProjectAdd { add: Add::Project });
         m.update(Action::FieldEdit { edit: Edit::Insert("Atlas".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let (path, note) = ("/n/projects/atlas".to_string(), Some("/n/projects/atlas/README.md".to_string()));
         let project = Project { path, title: "Atlas".into(), note, modified: 1, front: Default::default() };
         m.update(Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) });
@@ -201,6 +200,7 @@ mod tests {
     #[test]
     fn rename_from_a_menu_takes_the_keys_from_the_conversation() {
         use crate::list::ListRow;
+        use crate::repos::{Repo, RepoDirs};
         use crate::row_menu::MenuOf;
         let mut m = super::super::chat::tests::two_live();
         m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
@@ -214,7 +214,7 @@ mod tests {
                 keys: false,
             });
             m.update(Action::RowMenuChoose { index: Some(0) });
-            assert_eq!(m.mode(), Mode::Mark, "{row:?}: no name typed");
+            assert_eq!(m.mode(), Mode::Inline, "{row:?}: no name typed");
             // ⌘↵ and the message's keys are not the conversation's meanwhile.
             assert!(m.talk.as_ref().is_some_and(|talk| talk.open && !talk.keys));
             m.update(Action::TalkKeys { on: true }.sent_by(Origin::Socket));
@@ -222,21 +222,31 @@ mod tests {
         };
         rename(&mut m, ListRow::Task(id).into());
         m.update(Action::FieldEdit { edit: Edit::Insert("Snooze focus".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(m.tasks.get(id).and_then(|task| task.name.as_deref()), Some("Snooze focus"));
         rename(&mut m, ListRow::Task(id).into());
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         assert_eq!(m.mode(), Mode::Talk);
         let tab = m.tabs[m.active].id;
         rename(&mut m, MenuOf::Tab(tab));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
+        // So does a repository's New worktree….
+        let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![app] });
+        m.update(Action::SetRepoDirs { dirs: RepoDirs { worktrees: Some("/wt".into()), ..Default::default() } });
+        m.update(Action::ToggleSection { section: crate::model::Section::Repos });
+        m.update(Action::TalkKeys { on: true });
+        rename(&mut m, ListRow::RepoHead("/code/app".into()).into());
+        m.update(Action::InlineCancel);
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        m.update(Action::TalkKeys { on: true });
         rename(&mut m, ListRow::Task(id).into());
-        m.update(Action::MarkLeave);
-        assert!(m.mark_input.is_none());
+        m.update(Action::InlineLeave);
+        assert!(m.inline_input.is_none());
         assert_ne!(m.mode(), Mode::Talk);
         // Nor does another name's Esc, later.
         m.update(Action::TaskRename { id });
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         assert_ne!(m.mode(), Mode::Talk);
         // The user's own ⌘L ends the typing and goes to the conversation.
         m.update(Action::TalkKeys { on: true });

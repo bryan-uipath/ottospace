@@ -59,6 +59,7 @@ impl Workspace {
             action,
             Action::ComposeSubmit { .. }
                 | Action::ComposeEnter
+                | Action::ComposeThere
                 | Action::ComposeComplete
                 | Action::ComposeAccept { .. }
                 | Action::ComposeMove { .. }
@@ -87,7 +88,9 @@ impl Workspace {
         let asked = m.capture.as_ref().is_some_and(|draft| draft.asked);
         match action {
             Action::ComposeEscape | Action::CloseCompose => Action::ComposeAside,
-            Action::ComposeEnter | Action::ComposeSubmit { .. } if asked => Action::CaptureDiscard { yes: false },
+            Action::ComposeEnter | Action::ComposeThere | Action::ComposeSubmit { .. } if asked => {
+                Action::CaptureDiscard { yes: false }
+            }
             action => action,
         }
     }
@@ -161,9 +164,12 @@ impl Workspace {
             caret: u(field.cursor()),
             marked: field.marked().map(|r| [u(r.start), u(r.end)]),
             keys,
+            said: self.dictate_said(Spot::Compose),
         });
         let quick = m.quick_pills().is_some();
-        let picks = m.compose_shown().into_iter().map(|shown| BoxPick {
+        // The line read once for all of these.
+        let read = m.box_read();
+        let picks = read.compose_shown().into_iter().map(|shown| BoxPick {
             mark: shown.mark,
             label: shown.label,
             set: shown.set,
@@ -172,19 +178,21 @@ impl Workspace {
             colour: shown.colour.map(|c| chat_page::css(ottospace_core::theme::identity(Some(c)))),
         });
         // Pasted images are `images`, each with its thumbnail.
-        let attached = m.compose_attached().into_iter().filter(|a| !matches!(a, Attached::Image(_)));
+        let attached = read.compose_attached().into_iter().filter(|a| !matches!(a, Attached::Image(_)));
         let chips = attached.map(|attached| BoxChip {
             id: attached.id(),
             text: self.attached_text(&attached),
             crop: if let Attached::Snapshot(n) = attached { self.snapshot_crop(n) } else { None },
         });
-        let goes = m.compose_space().filter(|_| m.compose_elsewhere()).map(|of| {
-            let name = m.compose_joined().map_or_else(|| "a new workspace".into(), |_| m.space_title(&of));
+        // A new app is made in no workspace, and no picture goes to it.
+        let applet = m.compose_applet;
+        let goes = m.compose_space().filter(|_| m.compose_elsewhere() && !applet).map(|of| {
+            let name = read.compose_joined().map_or_else(|| "a new workspace".into(), |_| m.space_title(&of));
             (format!("This task goes to {name}"), format!("Switch to {}", m.space_title(m.space())))
         });
-        let when = m.compose_choices().and_then(|c| c.when);
+        let when = read.compose_choices().and_then(|c| c.when);
         let images = m.compose_images();
-        let call = m.compose_call();
+        let (call, waits) = (read.compose_call(), read.waits());
         // How a brief comes is news, a line of the box's; the note is what it could not do.
         let briefs = m.brief_says();
         // Said in the note: the hint goes where there is no room.
@@ -192,14 +200,18 @@ impl Workspace {
         Foot {
             draft,
             placeholder: self.compose_placeholder(quick).into(),
-            hint: m.compose_tip().filter(|_| asks.is_none()).unwrap_or_default(),
+            hint: read.compose_tip().filter(|_| asks.is_none()).unwrap_or_default(),
             images: images.iter().map(|image| image.id().to_string()).collect(),
             comments: images.iter().filter(|image| image.is_comment()).map(|image| image.id().to_string()).collect(),
             mic: self.dictate_mic_state(Spot::Compose),
-            comment: true,
-            start: Some(
-                if quick { "File ↵" } else { crate::new_task::start_label(when.as_deref(), call.is_some()) }.into(),
-            ),
+            comment: !applet,
+            start: Some(if quick {
+                "File ↵".to_string()
+            } else if waits.is_some() {
+                "Wait in line ↵".to_string()
+            } else {
+                crate::new_task::start_label(when.as_deref(), call.is_some(), m.box_does())
+            }),
             task: Some(TaskBox {
                 idle: false,
                 native_height: native.then(|| self.drawer.task_field_height.get().max(LINE)),
@@ -209,6 +221,8 @@ impl Workspace {
                     .chain(m.compose_note().filter(|_| briefs).map(String::from))
                     .collect(),
                 picks: picks.collect(),
+                flips: m.compose_where().is_some(),
+                naming: matches!(m.inline_input, Some(ottospace_core::inline_input::InlineInput::Name { .. })),
                 chips: chips.collect(),
                 caps: if m.compose_hint().is_some() { m.tag_keys().collect() } else { Vec::new() },
                 goes,
@@ -219,6 +233,7 @@ impl Workspace {
                     m.compose_spans().into_iter().map(|s| (u(s.range.start), u(s.range.end), s.mark)).collect()
                 },
                 call,
+                waits,
             }),
             ..Default::default()
         }
@@ -398,6 +413,8 @@ impl Workspace {
             Ask::Sheet => act(self, Action::ComposeSheet, window, cx),
             Ask::Tag(mark) => act(self, Action::ComposeTag { mark }, window, cx),
             Ask::Switch => act(self, Action::ComposeHere, window, cx),
+            Ask::There => drop(self.activate_drawer("compose-there", "", window, cx)),
+            Ask::Now => drop(self.activate_drawer("compose-now", "", window, cx)),
             Ask::Comment => {
                 if let Err(why) = self.comment_start(Origin::User, false, window, cx) {
                     self.broke(why);
@@ -465,6 +482,9 @@ impl Workspace {
         // The lists are native, over the page: the tag's dropdown at the field, a
         // picker's at its dropdown, or (none drawn) the field.
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
+        // Rightward from its picker, else leftward, clear of the box's edge.
+        let right =
+            |anchor: [f32; 4]| whole.is_some_and(|[x, _, w, _]| anchor[0] + crate::new_task::PICKER_WIDTH > x + w);
         let dropdown = (self.model.dropdown().zip(field)).map(|(menu, r)| at(r).child(self.render_dropdown(&menu, cx)));
         let picker = self.model.picker_menu().and_then(|menu| {
             let own = match menu.mark {
@@ -475,10 +495,10 @@ impl Workspace {
             let other =
                 if menu.mark == ATTACHED_MENU { "compose-attach".into() } else { format!("picker:{MORE_MENU}") };
             let anchor = own.or_else(|| rect(&other)).or(field)?;
-            // Rightward from its picker, else leftward, clear of the box's edge.
-            let right = whole.is_some_and(|[x, _, w, _]| anchor[0] + crate::new_task::PICKER_WIDTH > x + w);
-            Some(at(anchor).child(self.picker_list(&menu, right, cx)))
+            Some(at(anchor).child(self.picker_list(&menu, right(anchor), cx)))
         });
+        let named = rect("picker:=").or_else(|| rect(&format!("picker:{MORE_MENU}"))).or(field);
+        let named = named.and_then(|r| Some(at(r).child(self.render_box_name(right(r), cx)?)));
         // Dictation's ring round the field, and its strip over the row under it.
         // The field's border: its text, out by the padding its bottom row says, and that row.
         let edge = rect("compose-edge");
@@ -487,7 +507,7 @@ impl Workspace {
             [left, y, w, top + h - y]
         });
         let ring = bordered.zip(self.dictate_ring(Spot::Compose)).map(|(r, ring)| at(r).child(ring));
-        let strip = edge.zip(self.dictate_strip(Spot::Compose, cx));
+        let strip = edge.zip(self.dictate_strip(Spot::Compose, slot.is_none(), cx));
         let strip = strip.map(|(r, strip)| at(r).flex().occlude().bg(rgb(theme::BACKGROUND)).child(strip));
         let body = if let Some([x, y, w, h]) = slot {
             let panel = self.field.clone();
@@ -536,6 +556,7 @@ impl Workspace {
                 .children(ring)
                 .children(dropdown)
                 .children(picker)
+                .children(named)
                 .into_any_element()
         } else {
             body.child(self.page_input("compose", field, caret, true, cx))
@@ -543,6 +564,7 @@ impl Workspace {
                 .children(ring)
                 .children(dropdown)
                 .children(picker)
+                .children(named)
                 .into_any_element()
         };
         // Painted: as tall as the page's box. Before: laid out unseen (a frame or two), never its last picture.
@@ -576,7 +598,7 @@ impl Workspace {
         let kept = self.model.compose_line().is_some_and(|line| !line.trim().is_empty());
         // A Relaunch quits: the line is in memory alone.
         let kept = kept.then(|| match self.web.off() {
-            Some(_) => "What you wrote is kept until ottospace quits.".to_string(),
+            Some(_) => "What you wrote is kept until Taloplex quits.".to_string(),
             None => "What you wrote is kept.".to_string(),
         });
         let summary = [Some(says.to_string()), kept, self.model.compose_asks()];

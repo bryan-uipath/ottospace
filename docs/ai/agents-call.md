@@ -22,6 +22,8 @@ designs. Built: the member, kept apart, the apart round's rules (`call`, `model/
   the posts. Over, it folds to one row above the answer.
 - A tab per agent under the header (the mediator, then each member) with what it does now; the tabs stay
   after the call. No Board tab. A pane at full width has the board at its right.
+- The header is the task's on every tab: its number, state, place, Done and Snooze. Stop, Chat | Terminal
+  and, under the tabs, the sub-agents' faces are the tab's.
 - Each agent's name is in its own colour: tags, the box, posts. The header drops its prompt line while a call shows.
 - Posts are numbered (`#3`); an agreement names the post it agrees with.
 - A member's post shows to the user at once, though it is sealed from the other members until all are through:
@@ -50,12 +52,12 @@ the reply says why (`Model::apart`, `model/apart.rs`):
 - listed: `workspace` leaves them out, the state gives their id and `withheld`;
 - told: `session_search` finds nothing of a session run in one, the state leaves out heavy and busy programs, the toast
   and the last copy, and its `notice` says only what the request it answers did;
-- a file or page another member has open opens again in a pane of the asker's own.
+- a file or page another member has open opens again in a pane of the asker's own; an app's window is in one pane
+  alone, so `open_app` of one another member has is refused.
 
 Nor does a member act on what is on show (`key`, `sneak`, the picker, `new_tab`, `cycle_tab`, `equalize`, a request that
 names no pane) or on the last act of someone else (`layout_undo`; `task_undo` of another's task): they land wherever
-the user or another member is. A mark is its pane's: one of another member's pane, or of a pane not open now, is
-neither listed nor used. It names, holds, snoozes, opens or dismisses no other agent of its call, the mediator
+the user or another member is. It names, holds, snoozes, opens or dismisses no other agent of its call, the mediator
 included. Every request is in one of the groups of `control::apart`, which has no catch-all: a new one does not
 compile until it is put in one. The mediator's access is any task's, and once it starts the members' panes are open to
 all, as their posts are.
@@ -175,7 +177,7 @@ the call began, so another's note does not reach it.
    cross-talk, judged blind. No difference: stop at 3.
 5. The board drawn as itself.
 6. Notes, Finish now, resume after a restart.
-7. A call in a running conversation.
+7. A call in a running conversation ([group-review.md](group-review.md)): built: the task's agent sums up, recommends and changes nothing until the user says what to take.
 8. The board beside a wide pane.
 
 Not verified: that both runners report tokens through a turn, and that agents call `board_read` when told to.

@@ -278,19 +278,14 @@ impl Model {
 
     /// A bare `#N` pull request of a task with no repository (a routine's folder): the one pull
     /// request of that number gh read in the listed repositories. Two or none: no link.
-    fn known_pr<'a>(&'a self, artifact: &crate::summary::Artifact) -> Option<String> {
+    fn known_pr(&self, artifact: &crate::summary::Artifact) -> Option<String> {
         let digits = artifact.label.strip_prefix('#')?;
         let bare = !digits.is_empty() && !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit());
         if artifact.kind != crate::summary::Kind::Pr || !bare {
             return None;
         }
         let number: u32 = digits.parse().ok()?;
-        let read = |branch: &'a crate::prs::Branch| branch.prs.as_deref().unwrap_or_default();
-        // Only repositories listed now: an unlisted one's read is kept until its next.
-        let listed = |repo: &&String| self.repos.iter().any(|listed| listed.path == **repo);
-        let mut urls: Vec<&str> = (self.prs.iter())
-            .filter(|(repo, ..)| listed(&repo))
-            .flat_map(|(_, open, branches)| open.iter().chain(branches.iter().flat_map(read)))
+        let mut urls: Vec<&str> = (self.read_prs())
             .filter(|pr| pr.number == number)
             .filter_map(crate::prs::Pr::link)
             .filter(|url| url.rsplit('/').next() == Some(digits))
@@ -362,7 +357,8 @@ impl Model {
     }
 
     /// What task `id`'s brief suggests the user answer (`suggested_reply`), while its composer is
-    /// the one on show, empty and free to write in. Model text: drawn only, never in the state.
+    /// the one on show, empty and free to write in, and no answer of theirs is queued. Model text:
+    /// drawn only, never in the state.
     pub fn suggestion(&self, id: TaskId) -> Option<crate::summary::Suggestion<'_>> {
         if !self.briefing.suggest {
             return None;
@@ -371,7 +367,9 @@ impl Model {
         let btw = chat.btw.as_ref().is_some_and(|btw| btw.keys);
         let free = chat.transcript.cards.is_empty() && !chat.deny && !btw && !self.edits(&chat.subject);
         let empty = chat.draft.text().is_empty() && chat.images.is_empty() && chat.queued.is_none();
-        self.brief(id).filter(|_| free && empty)?.suggestion()
+        // Theirs only: another task's message in the queue does not answer it.
+        let answered = self.queue_of(&chat.subject).iter().any(|queued| queued.draft.is_none());
+        self.brief(id).filter(|_| free && empty && !answered)?.suggestion()
     }
 
     /// The suggestion's key in the shown composer, if one shows: ⇥ takes the free reply, ⌥1–3 a
@@ -1116,6 +1114,29 @@ pub(in crate::model) mod tests {
         let other = m.tasks.list[1].id;
         m.update(Action::Brief { id: other, does: Act::Take(Some(0)) });
         assert_eq!(m.chat(&crate::talk::Subject::Task(other)).map(|c| c.draft.text()), Some(""));
+    }
+
+    /// The user's answer queued (no room for a turn), nothing is suggested, by key or click; taken
+    /// back out, it is again. Another task's message there is no answer.
+    #[test]
+    fn a_queued_answer_hides_the_suggestion() {
+        use crate::summary::Act;
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        let of = crate::talk::Subject::Task(id);
+        briefed(&mut m, id, CHOOSES);
+        let mine = m.queued("Both, focus first".into(), Vec::new());
+        let theirs = crate::tasks::Queued { draft: Some(9), ..mine.clone() };
+        let (key, mods) = alt('1');
+        for (queue, shows) in [(vec![theirs.clone()], true), (vec![theirs, mine], false), (vec![], true)] {
+            m.tasks.get_mut(id).unwrap().queued = queue;
+            assert_eq!(m.suggestion(id).is_some(), shows);
+            assert_eq!(m.suggestion_key(&key, mods).is_some(), shows);
+            if !shows {
+                m.update(Action::Brief { id, does: Act::Take(Some(0)) });
+                assert_eq!(m.chat(&of).map(|c| c.draft.text()), Some(""), "taken twice");
+            }
+        }
     }
 
     /// `suggested_reply` off: not asked for, dropped if it came, no take; on, with `task_summaries` off: none.

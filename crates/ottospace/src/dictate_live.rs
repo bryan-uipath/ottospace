@@ -10,6 +10,7 @@ use ottospace_mac::mic::Mic;
 use ottospace_mac::speech;
 use serde_json::json;
 
+use crate::dictate_media::Paused;
 use crate::ear::{Ear, Recogniser};
 use crate::{listen_live, listen_meter};
 
@@ -21,7 +22,7 @@ const INSTALL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 pub(crate) const LOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Kept, the mic hears this long past the release: a word's end is said as the key goes up, and
 /// the last buffer (about 100 ms) is not in yet. Cut by 200 ms, "ls" comes back another word.
-const TAIL: std::time::Duration = std::time::Duration::from_millis(150);
+pub(crate) const TAIL: std::time::Duration = std::time::Duration::from_millis(150);
 /// Why an open let go of before it finished says nothing: the user's own stop.
 pub(crate) const STOPPED: &str = "stopped while opening";
 
@@ -79,6 +80,8 @@ pub(crate) struct LiveMic {
     pub(crate) id: String,
     taken: Shared,
     mic: Mic,
+    /// Dropped after the mic: what played plays again.
+    paused: Option<Paused>,
     fed: Arc<Mutex<Fed>>,
     /// Set, under `fed`'s lock, when the mic closes: a recogniser made after it ends at once.
     closed: Arc<AtomicBool>,
@@ -180,6 +183,8 @@ impl LiveMic {
         })?;
         let ms = asked.elapsed().as_millis() as u64;
         mic_event(json!({ "step": "open", "rate": mic.rate as u64, "ms": ms }));
+        // Let go while macOS asked for the mic: nothing to pause for.
+        let paused = if stop.load(Ordering::Relaxed) { None } else { Paused::start() };
         // After the mic: it hears while the model is checked.
         model_in(&stop, ear)?;
         let into = taken.clone();
@@ -214,7 +219,7 @@ impl LiveMic {
                 ottospace_mac::wake::post();
             })
             .map_err(|why| format!("the recogniser's thread did not start: {why}"))?;
-        Ok(LiveMic { id, taken, mic, fed, closed, making })
+        Ok(LiveMic { id, taken, mic, paused, fed, closed, making })
     }
 
     pub(crate) fn take(&self) -> Taken {
@@ -225,13 +230,14 @@ impl LiveMic {
     /// then `finished`.
     /// Off the main thread: both wait on the system.
     pub(crate) fn close(self, kept: bool, cx: &gpui::App) -> Closing {
-        let LiveMic { id, taken, mic, fed, closed, making } = self;
+        let LiveMic { id, taken, mic, paused, fed, closed, making } = self;
         cx.background_executor()
             .spawn(async move {
                 if kept {
                     std::thread::sleep(TAIL);
                 }
                 drop(mic);
+                drop(paused);
                 // The recogniser let go: its input ends.
                 let recogniser = fed.lock().ok().and_then(|mut fed| {
                     closed.store(true, Ordering::Relaxed);

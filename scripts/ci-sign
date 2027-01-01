@@ -35,8 +35,9 @@ security list-keychains -d user -s "$keychain" $searched
 id="$(security find-identity "$keychain" | awk '/^ *1\)/ { print $2; exit }')"
 [ -n "$id" ] || { echo "ci-sign: no identity in the certificate" >&2; exit 1; }
 
-# Inside out, as scripts/web-bundle: helpers and Chromium's framework, then the app.
-for nested in "$app"/Contents/Frameworks/*.app "$app"/Contents/Frameworks/*.framework; do
+# Inside out, as scripts/web-bundle: bun, the worker, helpers and Chromium's framework, then the app.
+worker="$app/Contents/Helpers/Taloplex Worker.app"
+for nested in "$app/Contents/Helpers/bun" "$worker/Contents/MacOS/ottospace-worker" "$worker" "$app"/Contents/Frameworks/*.app "$app"/Contents/Frameworks/*.framework; do
   [ -e "$nested" ] && codesign --force --sign "$id" "$nested"
 done
 codesign --force --sign "$id" "$app"

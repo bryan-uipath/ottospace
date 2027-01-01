@@ -1,6 +1,6 @@
 # A review's tour with a city of its checkout beside: its camera goes to each stop's building, its number on it, and
 # back once the tour ends. Made-up files. With --record: the glides.
-{"env": {"FAKE_SAY_PASS": "1"}}
+{"env": {"OTTOSPACE_FEATURES": "-side_rail", "FAKE_SAY_PASS": "1"}}
 {"tree": "repos/app", "files": 400}
 {"write": "repos/app/m0/part0/f0.rs", "text": "// made up, before\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}
 {"write": "repos/app/m2/part2/f2.rs", "text": "// made up, before\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n"}

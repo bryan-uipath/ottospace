@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agents;
+use crate::routine_board::Stage;
 use crate::theme::{self, Theme, Token};
 
 /// The most routines listed, and the most files that did not read: a folder is input.
@@ -72,6 +73,8 @@ pub struct Routine {
     pub next_fire: Option<u64>,
     /// `model`, as written: one or a list, `runner/model@effort` or an alias. Not resolved yet.
     pub model: Option<String>,
+    /// `model_pick`, `model_low` and `model_cutoff`: which of `model`'s its run starts on.
+    pub pick: crate::model_pick::Rule,
     /// `agent`: a saved agent (`~/.ottospace/agents/<name>.md`) or any `@agent` tag its run starts,
     /// over `model`; `claude-opus-5-6@high` its effort too.
     pub agent: Option<String>,
@@ -103,7 +106,7 @@ pub struct Arm {
     pub file: Option<String>,
 }
 
-/// `routines.json`: the arms and the pause. A plain list of arms (before the pause) reads as not paused.
+/// `routines.json`: the arms, the pause and the board. A plain list of arms (before the pause) reads as not paused.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Kept {
     #[serde(default)]
@@ -115,6 +118,12 @@ pub struct Kept {
     /// Each routine's notes as the user last saw them (`Notes::modified`), by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub seen: BTreeMap<String, u64>,
+    /// The notes left for routines' next runs (`routine_board`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board: Vec<crate::routine_board::Note>,
+    /// The next note's number: never one used before.
+    #[serde(default)]
+    pub board_next: u64,
 }
 
 /// The most a routine's notes should be, as its run is told.
@@ -174,6 +183,21 @@ pub fn repo_folder(repo: &str) -> String {
     if dashed.starts_with('-') { dashed } else { format!("-{dashed}") }
 }
 
+/// What a run was asked as it was filed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filed {
+    /// Its routine's file's words (`Routine::instructions`).
+    pub own: String,
+    /// Those, then perhaps where its findings go.
+    pub body: String,
+    /// The agent and level it was filed with: a model picked by usage would not be picked again.
+    pub who: (Option<String>, Option<String>),
+    /// The saved agent whose model was picked (`Task::persona`).
+    pub persona: Option<String>,
+    /// Its routine's file then (`Routine::hash`).
+    pub hash: String,
+}
+
 /// The section's list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Routines {
@@ -186,7 +210,7 @@ pub struct Routines {
     pub arms: Vec<Arm>,
     /// The runs ottospace filed this session (`Model::routine_file`), never kept: only these may
     /// bypass permissions, so a task file edited to name a routine never does.
-    pub filed: Vec<crate::tasks::TaskId>,
+    pub filed: BTreeMap<crate::tasks::TaskId, Filed>,
     /// Pause all: no routine fires; runs at work go on. Kept in `routines.json`.
     pub paused: bool,
     /// When the user last resumed: a time passed while paused never fires. Kept with the pause.
@@ -199,6 +223,10 @@ pub struct Routines {
     pub notes: Vec<Notes>,
     /// Each routine's notes as the user last saw them, by name. Kept in `routines.json`.
     pub seen: BTreeMap<String, u64>,
+    /// The notes left for routines' next runs (`routine_board`), oldest first. Kept in `routines.json`.
+    pub board: Vec<crate::routine_board::Note>,
+    /// The next note's number.
+    pub(crate) board_next: u64,
 }
 
 /// A row of the section, in its order.
@@ -222,6 +250,9 @@ pub struct Row {
     pub missed: bool,
     /// Its latest run's task, if it has one: `task` (its id) and `state`.
     pub run: Option<Run>,
+    /// How many notes on its board wait for the user's word, and for its next run.
+    pub asked: usize,
+    pub queued: usize,
 }
 
 /// A routine's latest run, as its row gives it.
@@ -425,11 +456,21 @@ pub fn qualified(routine: &Routine) -> String {
 /// Why a client's Run now, open or arming is refused.
 pub const USERS_ALONE: &str = "only the user runs a routine";
 
+/// What an agent told to write a new routine or saved agent in `dir` is told of the name the user gave it.
+pub(crate) fn named(dir: &str, name: &str) -> String {
+    format!(
+        " The user named it {name}: write {dir}/{name}.md, and use that name in it (of several, for the main one). \
+         If that file is there already, ask the user for another name."
+    )
+}
+
 /// What the agent of a routine's draft (the Routines section's +) is told, in its instructions:
 /// the files to write in `dir`, past the names `taken`, at most `room` more, the skills the user named
 /// for them, and that only the user arms one. e.g. `weekdays 9am: check CI on main, open an issue if red`.
-pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[String]) -> String {
+/// `name`: what the user called it, if anything.
+pub(crate) fn authoring(dir: &str, name: Option<&str>, taken: &[String], room: usize, skills: &[String]) -> String {
     let taken = if taken.is_empty() { "none yet".to_string() } else { taken.join(", ") };
+    let named = name.map(|name| named(dir, name)).unwrap_or_default();
     let skills = match skills {
         [] => String::new(),
         named => {
@@ -440,21 +481,24 @@ pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[Stri
         }
     };
     format!(
-        "Your task is to write new ottospace routines from the user's request: one, or as many as it asks \
+        "Your task is to write new Taloplex routines from the user's request: one, or as many as it asks \
          for (e.g. port each of a folder of routines). A routine is a Markdown \
-         file in {dir} that ottospace runs on a schedule as an unattended agent task.\n\n\
+         file in {dir} that Taloplex runs on a schedule as an unattended agent task.\n\n\
          Write one new file per routine, {dir}/<name>.md, <name> lowercase words joined by hyphens, each \
          its own, not one of: \
-         {taken}. At most {room} more fit (ottospace lists {MAX_ROUTINES}): if the request needs more, ask \
-         first. Check that no file has that path first: never overwrite one. Write nothing else: never edit an existing routine, routines.json or settings, and never \
+         {taken}. At most {room} more fit (Taloplex lists {MAX_ROUTINES}): if the request needs more, ask \
+         first. Check that no file has that path first: never overwrite one.{named} Write nothing else: never edit an existing routine, routines.json or settings, and never \
          arm or run it (only the user arms it, with the circle on its row in Routines).\n\n\
          Each one's frontmatter, YAML between --- lines:\n\
          - name: <name>\n\
          - description: one line, what it watches for and why\n\
          - trigger: with cron: \"m h dom mon dow\", five fields, local time (\"30 7 * * 1-5\": weekdays at \
-         07:30). ottospace fires only cron triggers.\n\
+         07:30). Taloplex fires only cron triggers.\n\
          - model: only if the user named one, as runner/model (claude/claude-opus-5-5, \
-         codex/gpt-6.2-astra@high); else leave it out for the default agent.\n\
+         codex/gpt-6.2-astra@high); else leave it out for the default agent. A list ([a, b]) where the user \
+         wants one picked at each run: by the usage left, or with model_pick: random or first.\n\
+         - model_low: only if the user named a model for when the others are nearly out of usage; \
+         model_cutoff: with it, the percent left they gave, e.g. 20.\n\
          - agent: only if the user named one: a saved agent (bob), or a runner and model as a tag \
          (claude-opus-5-6, codex-gpt-6-astra); else leave it out: its runs follow the worker, the default \
          agent, wherever it is set.\n\
@@ -464,7 +508,7 @@ pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[Stri
          it out (a run asks for permission and waits).\n\n\
          Its body is what the run's agent follows alone, with no one to ask: what to check, where \
          (absolute paths, repositories, commands), what counts as normal, critical (a human should act \
-         soon) and immediate (harm is ongoing), and what its report shows. ottospace tells each run how \
+         soon) and immediate (harm is ongoing), and what its report shows. Taloplex tells each run how \
          to write its verdict and report: do not repeat that.{skills}\n\n\
          If the schedule or what to check is unclear, ask the user one question with your recommendation \
          before writing. Once written, read each file back, then reply with each one's path and schedule in \
@@ -473,9 +517,9 @@ pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[Stri
     )
 }
 /// The task filed when `routines.json` was written by something other than ottospace.
-pub const CHANGED: &str = "routines.json was changed outside ottospace";
-pub const CHANGED_WHY: &str = "Something other than ottospace wrote ~/.ottospace/routines.json, the list of \
-    armed routines: a run's agent, a script, or an edit by hand. ottospace kept the routines armed as you \
+pub const CHANGED: &str = "routines.json was changed outside Taloplex";
+pub const CHANGED_WHY: &str = "Something other than Taloplex wrote ~/.ottospace/routines.json, the list of \
+    armed routines: a run's agent, a script, or an edit by hand. Taloplex kept the routines armed as you \
     set them and wrote the file back. If you did not make the change, look at what your routines' runs did \
     lately: one may have tried to arm a routine of its own.";
 
@@ -483,7 +527,7 @@ pub const CHANGED_WHY: &str = "Something other than ottospace wrote ~/.ottospace
 /// Who started a run, as its instructions say: the user (Run) or its schedule (a fire).
 pub const FILED_BY: [&str; 2] = ["the user", "its schedule"];
 
-pub const SHELLS_ALONE: &str = "only ottospace reads its files";
+pub const SHELLS_ALONE: &str = "only Taloplex reads its files";
 
 /// The mode that asks nothing: shown on its row.
 pub(crate) const BYPASS: &str = "bypassPermissions";
@@ -530,7 +574,7 @@ impl Routines {
         (self.listed, self.broken) = (listed, broken);
     }
 
-    /// The section's rows, by group (`Entry::repo`: global first, then each repository by name),
+    /// The section's rows, by group (`Entry::repo`: each repository by name, then global),
     /// and in each files that did not read first (they need the user), then the soonest to fire;
     /// event triggers and patterns that never fire again last. By name on a tie.
     pub fn ordered(&self) -> Vec<Entry<'_>> {
@@ -543,10 +587,10 @@ impl Routines {
         let mut entries: Vec<Entry> = self.broken.iter().map(Entry::Broken).collect();
         entries.extend(self.listed.iter().map(Entry::Routine));
         entries.sort_by_key(|entry| {
-            let group = entry.repo().map(|repo| (crate::repos::name_of(repo).to_lowercase(), repo.to_string()));
+            let group = entry.repo().map(crate::repos::by_name);
             match entry {
-                Entry::Broken(b) => (group, (0, 0), None, b.file.clone()),
-                Entry::Routine(r) => (group, rank(r), r.next_fire, r.name.to_lowercase()),
+                Entry::Broken(b) => (group.is_none(), group, (0, 0), None, b.file.clone()),
+                Entry::Routine(r) => (group.is_none(), group, rank(r), r.next_fire, r.name.to_lowercase()),
             }
         });
         entries
@@ -563,6 +607,21 @@ impl Routines {
             }
         }
         groups
+    }
+
+    /// Whether the group of `repo` (None: global) has a routine, or a file that did not read, named `name`.
+    pub(crate) fn has(&self, repo: Option<&str>, name: &str) -> bool {
+        self.names().any(|(of, taken)| of == repo && same(taken, name))
+    }
+
+    /// The names taken, each with its group's repository: `ci-check.md` named `ci` takes both, a broken file its own.
+    pub(crate) fn names(&self) -> impl Iterator<Item = (Option<&str>, &str)> {
+        fn stem(file: &str) -> &str {
+            let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+            crate::projects::md_stem(name).unwrap_or(name)
+        }
+        let listed = self.listed.iter().flat_map(|r| [r.label(), stem(&r.file)].map(|name| (r.repo.as_deref(), name)));
+        listed.chain(self.broken.iter().map(|b| (b.repo.as_deref(), stem(&b.file))))
     }
 
     /// Whether the group of `repo` (None: global) is folded.
@@ -604,9 +663,16 @@ impl Routines {
     /// The rows, each routine's latest run as `run` says it.
     pub fn rows(&self, run: impl Fn(&str) -> Option<Run>) -> Vec<Row> {
         let row = |entry: Entry| match entry {
-            Entry::Broken(_) => {
-                Row { kind: "broken", next_fire: None, bypass: false, armed: Armed::Off, missed: false, run: None }
-            }
+            Entry::Broken(_) => Row {
+                kind: "broken",
+                next_fire: None,
+                bypass: false,
+                armed: Armed::Off,
+                missed: false,
+                run: None,
+                asked: 0,
+                queued: 0,
+            },
             Entry::Routine(r) => Row {
                 kind: r.trigger.kind(),
                 next_fire: r.next_fire,
@@ -614,6 +680,8 @@ impl Routines {
                 armed: self.armed(r),
                 missed: self.missed(r),
                 run: run(&r.name),
+                asked: self.board_count(&r.name, Stage::Asked),
+                queued: self.board_count(&r.name, Stage::Queued),
             },
         };
         self.ordered().into_iter().map(row).collect()
@@ -702,9 +770,9 @@ impl Routines {
         self.listed.iter().filter_map(due).collect()
     }
 
-    /// The soonest time a routine comes due, of those the reads gave.
-    pub fn next_due(&self) -> Option<u64> {
-        self.listed.iter().filter_map(|routine| self.fresh(routine)).min()
+    /// Each routine with a scheduled time not used yet, of those the reads gave, and that time.
+    pub(crate) fn pending(&self) -> impl Iterator<Item = (&Routine, u64)> {
+        self.listed.iter().filter_map(|routine| Some((routine, self.fresh(routine)?)))
     }
 
     /// The soonest next fire, after `now`, of an armed, unchanged routine. None while paused. One
@@ -724,11 +792,13 @@ impl Routines {
 
     /// `routines.json` as held.
     pub fn kept(&self) -> Kept {
-        Kept { paused: self.paused, resumed: self.resumed, arms: self.arms.clone(), seen: self.seen.clone() }
+        let (arms, seen, board) = (self.arms.clone(), self.seen.clone(), self.board.clone());
+        Kept { paused: self.paused, resumed: self.resumed, arms, seen, board, board_next: self.board_next }
     }
 
     /// `routines.json` as read at start.
     pub fn restore(&mut self, kept: Kept) {
+        self.board_restore(kept.board, kept.board_next);
         self.set_arms(kept.arms);
         (self.paused, self.resumed, self.seen) = (kept.paused, kept.resumed, kept.seen);
     }
@@ -843,6 +913,11 @@ impl Routine {
         }
     }
 
+    /// Its model is picked at each run: several, or one with a `model_low`, and no `agent` over them.
+    pub fn chooses(&self) -> bool {
+        self.agent.is_none() && self.pick.chooses(self.model.as_deref())
+    }
+
     pub fn bypasses(&self) -> bool {
         self.permission.as_deref() == Some(BYPASS)
     }
@@ -872,11 +947,11 @@ impl Routine {
             other => other.kind().into(),
         };
         format!(
-            "You are running the routine `{}` (its file: {}, trigger: {trigger}) in ottospace, started by \
+            "You are running the routine `{}` (its file: {}, trigger: {trigger}) in Taloplex, started by \
              {by}. Its instructions follow. Never push to a protected branch. Every run ends with a report: \
              a single self-contained HTML file at the path in $OTTO_REPORT, or, if the routine does not call \
              for HTML, a short markdown summary at the path in $OTTO_REPORT_MD. An HTML report is drawn dark, \
-             as ottospace is: its <style> starts with this stylesheet, and any colour of its own uses its \
+             as Taloplex is: its <style> starts with this stylesheet, and any colour of its own uses its \
              variables and classes (card, chip, with err, warn, ok, info; muted), never a light background: \
              {REPORT_CSS}\n\nAlso write $OTTO_VERDICT as \
              JSON: {{\"level\":\"normal|critical|immediate\",\"incident_key\":\"stable id for this issue\",\
@@ -910,7 +985,7 @@ impl Routine {
         let others: Vec<String> = others.map(|(id, path)| format!("  - run #{id}: {path}")).collect();
         let others = if others.is_empty() { " none".to_string() } else { format!("\n{}", others.join("\n")) };
         format!(
-            "The user wants to ask about run #{run} of the ottospace routine `{}`. This is a talk about that \
+            "The user wants to ask about run #{run} of the Taloplex routine `{}`. This is a talk about that \
              run, not a run of the routine: do not carry out its instructions, and change neither its file, \
              its notes nor a report unless the user asks.\n\n\
              Read first:\n\
@@ -951,7 +1026,7 @@ pub fn shown(name: &str) -> String {
 }
 
 /// One routine's name, in any case: the list keeps one routine a name so (`Routines::set`).
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
@@ -991,6 +1066,7 @@ pub(crate) mod tests {
             last_due: None,
             next_fire,
             model,
+            pick: Default::default(),
             agent: None,
             effort: None,
             permission,
@@ -1023,6 +1099,10 @@ pub(crate) mod tests {
         for name in root.split("--").skip(2).filter_map(|var| var.split(':').next()).filter(|name| *name != "raised") {
             assert!(vars.contains(&format!("--{name}:")), "--{name}");
         }
+    }
+
+    fn soonest(routines: &Routines) -> Option<u64> {
+        routines.pending().map(|(_, at)| at).min()
     }
 
     fn event(name: &str) -> Routine {
@@ -1077,7 +1157,16 @@ pub(crate) mod tests {
         let routines = Routines { dir: Some("/r".into()), listed: vec![routine], ..Routines::default() };
         let run = Some(Run { task: 4, state: crate::tasks::State::Running, level: None, report: None });
         let (armed, missed) = (Armed::Off, false);
-        let row = Row { kind: "cron", next_fire: Some(3 * 3_600_000), bypass: true, armed, missed, run: run.clone() };
+        let row = Row {
+            kind: "cron",
+            next_fire: Some(3 * 3_600_000),
+            bypass: true,
+            armed,
+            missed,
+            run: run.clone(),
+            asked: 0,
+            queued: 0,
+        };
         assert_eq!(routines.rows(|name| run.clone().filter(|_| name == "ci")), [row]);
     }
 
@@ -1213,6 +1302,197 @@ pub(crate) mod tests {
         assert_eq!(m.routine_runner(&bob), "agent bob · effort medium");
     }
 
+    /// "which ever has the most usage remaining": a due run waits for the reading, then starts on the
+    /// model picked, keeps `bypassPermissions` as the usage moves on, and says why.
+    #[test]
+    fn a_routine_with_two_models_reads_the_usage_and_starts_the_one_with_most_left() {
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::runner::RunnerId::{Claude, Codex};
+        const T: u64 = 1_000_000;
+        let mut m = Model::default();
+        let ci = Routine {
+            model: Some("claude/claude-opus-5-6@high | codex/gpt-6-astra@low".into()),
+            permission: Some(BYPASS.into()),
+            last_due: Some(T),
+            ..cron("ci", Some(T * 9))
+        };
+        let plain = Routine { last_due: Some(T), ..cron("plain", Some(T * 9)) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci.clone(), plain], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        let tick = |m: &mut Model, now| m.update(Action::Tick { now }.sent_by(Origin::System));
+        tick(&mut m, T - 1);
+        for name in ["ci", "plain"] {
+            m.update(Action::RoutineArm { name: name.into(), on: true });
+        }
+        let asks = |effects: &[Effect]| {
+            effects.iter().find_map(|e| match e {
+                Effect::ReadUsage { asked, runners } => Some((*asked, runners.iter().map(|r| r.0).collect::<Vec<_>>())),
+                _ => None,
+            })
+        };
+        let (asked, runners) = asks(&tick(&mut m, T + 1)).expect("asked");
+        assert_eq!(runners, [Claude, Codex]);
+        assert!(m.routine_last("ci").is_none() && m.routine_last("plain").is_some(), "it alone waits");
+        assert!(asks(&tick(&mut m, T + 2)).is_none(), "asked once");
+        let read = |asked, claude, codex| Action::UsageRead {
+            asked,
+            left: vec![(Claude, claude, None), (Codex, codex, None)],
+        };
+        assert_eq!(m.refusal(&read(asked, 1, 1), Origin::Socket), Some(crate::model_pick::SHELLS));
+        m.update(read(asked, 12, 72).sent_by(Origin::System));
+        tick(&mut m, T + 3);
+        let run = m.routine_last("ci").cloned().expect("a run");
+        assert_eq!((run.agent.as_deref(), run.effort.as_deref()), (Some("codex-gpt-6-astra"), Some("low")));
+        let body = run.body.clone().unwrap_or_default();
+        let why = "picked this run's model, codex/gpt-6-astra · effort low: most usage left (claude 12% left, codex 72% left).";
+        assert!(body.ends_with(why), "{body}");
+        let ask = m.usage.asking(&[Claude, Codex], T + 4);
+        m.usage.answered(ask, vec![(Claude, 99, None), (Codex, 1, None)], T + 4);
+        assert!(m.routine_bypasses(&run), "picked once");
+        let other = crate::tasks::Task { agent: Some("claude-opus-5-6".into()), ..run };
+        assert!(!m.routine_bypasses(&other), "another agent than it was filed with asks");
+        assert_eq!(m.routine_runner(&ci), "agent picked at each run: most usage left");
+        // The file names another model since, and is armed again: a run of the old one asks.
+        let run = m.routine_last("ci").cloned().expect("a run");
+        let changed = Routine { model: Some("claude/claude-opus-5-6".into()), hash: "h2".into(), ..ci };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![changed], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        assert!(!m.routine_bypasses(&run), "filed of another version of the file");
+    }
+
+    /// `agent: investigate` picks from that agent's file: the run keeps its instructions and its row in Agents,
+    /// asks nothing as filed, and steps down under the cutoff.
+    #[test]
+    fn a_routine_picks_from_the_models_of_the_saved_agent_it_names() {
+        use crate::agents::{Saved, Start};
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::runner::RunnerId::{Claude, Codex};
+        let mut m = Model::default();
+        let agent = |runner, models: &str, low: Option<&str>| Saved {
+            pick: crate::model_pick::Rule { low: low.map(String::from), ..Default::default() },
+            ..Saved::new("investigate".into(), runner, Some(models), "Look closely.")
+        };
+        let ci = Routine { agent: Some("investigate".into()), permission: Some(BYPASS.into()), ..cron("ci", None) };
+        let run = |m: &mut Model, saved: Saved, claude: u8, codex: u8| {
+            *m = Model::default();
+            m.update(Action::SetSavedAgents { saved: vec![saved], dir: None }.sent_by(Origin::System));
+            let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci.clone()], broken: Vec::new() };
+            m.update(set.sent_by(Origin::System));
+            m.update(Action::RoutineArm { name: "ci".into(), on: true });
+            let ask = m.usage.asking(&[Claude, Codex], m.now);
+            m.usage.answered(ask, vec![(Claude, claude, None), (Codex, codex, None)], m.now);
+            let effects = m.update(Action::RoutineRun { name: "ci".into() });
+            let launch = effects.iter().find_map(|effect| match effect {
+                Effect::StartAgent { start: Start::New(launch), .. } => Some(launch.clone()),
+                _ => None,
+            });
+            let launch = launch.expect("a run started");
+            assert_eq!(launch.instructions.as_deref(), Some("Look closely."));
+            assert!(launch.bypass, "as filed, it asks nothing");
+            assert_eq!(m.routine_last("ci").and_then(|task| task.who()), Some("investigate"));
+            (launch.runner, launch.model.unwrap_or_default(), launch.effort.unwrap_or_default())
+        };
+        let two = "claude/opus@high | codex/gpt-6-astra@low";
+        assert_eq!(run(&mut m, agent(None, two, None), 12, 72), (Codex, "gpt-6-astra".into(), "low".into()));
+        let task = m.routine_last("ci").cloned().expect("a run");
+        let body = task.body.clone().unwrap_or_default();
+        assert!(
+            body.ends_with("codex/gpt-6-astra · effort low: most usage left (claude 12% left, codex 72% left)."),
+            "{body}"
+        );
+        let other = crate::tasks::Task { persona: Some("bob".into()), ..task };
+        assert!(!m.routine_bypasses(&other), "for another agent than it was filed for, it asks");
+        // Its first keeps its alias, as `@investigate` starts it.
+        assert_eq!(run(&mut m, agent(None, two, None), 72, 12), (Claude, "opus".into(), "high".into()));
+        // Each level the routine asks for, before the model's own: `ultra` it lacks, then its agent's tag's.
+        let tagged = Routine { agent: Some("investigate@medium".into()), effort: Some("ultra".into()), ..ci.clone() };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![tagged.clone()], broken: Vec::new() };
+        run(&mut m, agent(None, two, None), 12, 72);
+        m.update(set.sent_by(Origin::System));
+        let who = m.routine_picked(&tagged).who;
+        assert_eq!(who, (Some("codex-gpt-6-astra".into()), Some("medium".into())));
+        // One model, no choice: as filed, it still asks nothing.
+        assert_eq!(run(&mut m, agent(None, "claude/claude-opus-5-6", None), 9, 9).1, "claude-opus-5-6");
+        // A first that names no runner is passed over; one of another runner than the file's starts on its own.
+        assert_eq!(run(&mut m, agent(None, "investigate | codex/gpt-6-astra", None), 72, 9).0, Codex);
+        let odd = agent(Some("claude"), "codex/gpt-6-astra | claude/claude-opus-5-6", None);
+        assert_eq!(run(&mut m, odd, 20, 80).0, Codex);
+        // One model with a `model_low`; `runner:` names a bare id's.
+        let low = agent(Some("claude"), "claude-opus-5-6", Some("claude-haiku-5-5"));
+        assert_eq!(run(&mut m, low, 9, 72).1, "claude-haiku-5-5");
+        let bare = agent(Some("codex"), "gpt-6-astra", Some("gpt-6-luna"));
+        assert_eq!(run(&mut m, bare, 72, 9).1, "gpt-6-luna");
+        assert_eq!(
+            m.routine_runner(&ci),
+            "agent investigate, its model codex/gpt-6-astra; under 15% left, codex/gpt-6-luna"
+        );
+    }
+
+    /// A routine of `agent: opus`, or of a default that is a saved agent: filed as `assign` keeps it.
+    #[test]
+    fn an_armed_run_of_an_alias_or_a_saved_default_asks_nothing() {
+        use crate::model::{Action, Model, Origin};
+        for (agent, default) in [(Some("opus"), None), (None, Some("bob"))] {
+            let mut m = Model::default();
+            m.models.claude = vec!["claude-opus-5-6".into()];
+            let (default_to, shows) = (default.map(String::from), crate::transcript::View::Native);
+            m.update(Action::SetAgents { claude: None, codex: None, default: default_to, effort: None, shows });
+            let bob = agents::Saved::new("bob".into(), Some("claude"), None, "Be Bob.");
+            m.update(Action::SetSavedAgents { saved: vec![bob], dir: None }.sent_by(Origin::System));
+            let ci = Routine { agent: agent.map(String::from), permission: Some(BYPASS.into()), ..cron("ci", None) };
+            let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+            m.update(set.sent_by(Origin::System));
+            m.update(Action::RoutineArm { name: "ci".into(), on: true });
+            m.update(Action::RoutineRun { name: "ci".into() });
+            let run = m.routine_last("ci").expect("a run");
+            assert!(m.routine_bypasses(run), "{agent:?} {default:?}: {:?} {:?}", run.agent, run.persona);
+        }
+    }
+
+    /// A run at work passes the time over as it comes, though its reading is still to come.
+    #[test]
+    fn a_time_that_finds_its_run_at_work_is_not_kept_for_a_reading() {
+        use crate::model::{Action, Model, Origin};
+        const T: u64 = 1_000_000;
+        let mut m = Model::default();
+        let model = Some("claude/claude-opus-5-6 | codex/gpt-6-astra".to_string());
+        let ci = Routine { model, last_due: Some(T), ..cron("ci", Some(T * 9)) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::Tick { now: T - 1 }.sent_by(Origin::System));
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        // Starting: its agent is on its way.
+        m.update(Action::RoutineRun { name: "ci".into() });
+        m.update(Action::Tick { now: T + 1 }.sent_by(Origin::System));
+        assert_eq!(m.routines.arms[0].fired, Some(T));
+        assert_eq!(m.tasks.list.len(), 1);
+    }
+
+    #[test]
+    fn a_routine_no_reading_comes_for_starts_all_the_same_before_its_time_is_missed() {
+        use crate::model::{Action, Model, Origin};
+        const T: u64 = 1_000_000;
+        let mut m = Model::default();
+        let model = Some("claude/claude-opus-5-6 | codex/gpt-6-astra".to_string());
+        let ci = Routine { model, last_due: Some(T), ..cron("ci", Some(T * 9)) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::Tick { now: T - 1 }.sent_by(Origin::System));
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        for now in [T + 1, T + crate::model_pick::WAIT_MS] {
+            m.update(Action::Tick { now }.sent_by(Origin::System));
+            assert_eq!(
+                (m.due(now), m.next_due()),
+                (false, Some(T + 1 + crate::model_pick::WAIT_MS)),
+                "no tick a frame"
+            );
+            assert!(m.routine_last("ci").is_none());
+        }
+        m.update(Action::Tick { now: T + 1 + crate::model_pick::WAIT_MS }.sent_by(Origin::System));
+        assert_eq!(m.routine_last("ci").and_then(|t| t.agent.as_deref()), Some("claude-opus-5-6"), "the first");
+    }
+
     #[test]
     fn only_the_users_run_now_files_a_run_and_starts_it_in_the_routines_folder() {
         use crate::model::{Action, Effect, Model, Origin};
@@ -1302,7 +1582,7 @@ pub(crate) mod tests {
         let due = |name: &str, at, missed| vec![(name.to_string(), at, missed)];
         routines.set(vec![ci.clone(), event("e")], Vec::new());
         // Not armed: never due. An event trigger cannot be armed.
-        assert_eq!((routines.due(100_000), routines.next_due()), (vec![], None));
+        assert_eq!((routines.due(100_000), soonest(&routines)), (vec![], None));
         assert!(!routines.arm("e", true, 0) && routines.arms.is_empty());
         // Armed after its last fire: that one is not made up.
         assert!(routines.arm("ci", true, 2_000));
@@ -1312,11 +1592,11 @@ pub(crate) mod tests {
         assert_eq!(routines.due(100_000), []);
         // A read after it: due from then, missed past its grace.
         routines.set(vec![Routine { last_due: Some(100_000), ..cron("ci", Some(200_000)) }], Vec::new());
-        assert_eq!((routines.due(99_999), routines.next_due()), (vec![], Some(100_000)));
+        assert_eq!((routines.due(99_999), soonest(&routines)), (vec![], Some(100_000)));
         assert_eq!(routines.due(100_500), due("ci", 100_000, false));
         assert_eq!(routines.due(u64::MAX), due("ci", 100_000, true));
         routines.fired("ci", 100_000, false);
-        assert_eq!((routines.due(100_501), routines.next_due()), (vec![], None));
+        assert_eq!((routines.due(100_501), soonest(&routines)), (vec![], None));
         routines.set(vec![Routine { last_due: Some(200_000), ..cron("ci", Some(300_000)) }], Vec::new());
         assert_eq!(routines.due(200_500), due("ci", 200_000, false));
         // The file changed: nothing fires until armed again, which keeps its last fire.
@@ -1468,10 +1748,10 @@ pub(crate) mod tests {
         routines.arm("ci", true, 0);
         assert!(routines.pause(true, 5_000) && !routines.pause(true, 6_000));
         routines.set(vec![Routine { last_due: Some(10_000), ..cron("ci", Some(20_000)) }], Vec::new());
-        assert_eq!((routines.due(10_000), routines.next_due()), (vec![], None));
+        assert_eq!((routines.due(10_000), soonest(&routines)), (vec![], None));
         // Resumed after its time: that time is not made up; the next one fires.
         assert!(routines.pause(false, 15_000));
-        assert_eq!((routines.due(15_000), routines.next_due()), (vec![], None));
+        assert_eq!((routines.due(15_000), soonest(&routines)), (vec![], None));
         routines.set(vec![Routine { last_due: Some(20_000), ..cron("ci", Some(30_000)) }], Vec::new());
         assert_eq!(routines.due(20_000), vec![("ci".to_string(), 20_000, false)]);
         // The resume is kept: started again within the time's grace, it still makes up none.
@@ -1656,7 +1936,7 @@ pub(crate) mod tests {
         };
         m.update(Action::RoutineDiff { name: "ci".into() });
         let first = diffs(&m);
-        let base = Base { root: String::new(), base: ARMED.into(), from: Some("armed".into()), head: None };
+        let base = Base { root: String::new(), base: ARMED.into(), from: Some("armed".into()), ..Default::default() };
         assert_eq!(first.len(), 1);
         assert_eq!((&first[0].1, &first[0].2), (&Kind::File { path: "/r/ci.md".into() }, &Some(base)));
         // Again: the same pane, not read again.
@@ -1742,6 +2022,7 @@ pub(crate) mod tests {
     #[test]
     fn a_routines_viewer_has_its_file_and_its_notes_a_tab_each_and_notes_seen_are_kept() {
         use crate::model::{Action, Effect, Model, Origin};
+        use crate::viewer::RoutineTab;
         let mut m = Model::default();
         let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
         m.update(set.sent_by(Origin::System));
@@ -1759,24 +2040,27 @@ pub(crate) mod tests {
         assert_eq!(m.routine_notes_writer("ci"), Some(first));
         assert!(m.routine_notes_unseen("ci"));
         // ≡: the file's tab; Tab, the notes', seen and kept.
-        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), memory: false });
+        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), tab: RoutineTab::File });
         let pane = m.focused.unwrap_or_default();
         let path = |m: &Model| m.pane(pane).map(|p| p.kind.clone());
         assert_eq!(path(&m), Some(crate::model::Kind::File { path: "/r/ci.md".into() }));
-        assert!(m.viewer_takes("tab"));
+        // Both drawn: Memory is read only.
+        let drawn = |m: &Model| m.viewer(pane).map(|v| v.shows) == Some(crate::viewer::Shows::Markdown);
+        assert!(m.viewer_takes("tab") && drawn(&m));
         let fx = m.update(Action::ViewerKey { key: "tab".into() });
+        assert!(drawn(&m));
         assert_eq!(path(&m), Some(crate::model::Kind::File { path: "/m/ci/notes.md".into() }));
         assert!(fx.iter().any(|e| matches!(e, Effect::SaveRoutineArms { kept } if kept.seen.get("ci") == Some(&200))));
         assert!(!m.routine_notes_unseen("ci"));
         // Rewritten while shown: seen at once. Shown no more, rewritten: not seen.
         m.update(Action::SetRoutineNotes { notes: notes(250) }.sent_by(Origin::System));
         assert!(!m.routine_notes_unseen("ci"));
-        m.update(Action::ViewerTab { pane: None, memory: Some(false) });
+        m.update(Action::ViewerTab { pane: None, tab: Some(RoutineTab::File) });
         m.update(Action::SetRoutineNotes { notes: notes(400) }.sent_by(Origin::System));
         assert!(m.routine_notes_unseen("ci"));
         // `notes` on the row again: the same viewer, on its notes, no second one.
         let panes = m.panes.len();
-        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), memory: true });
+        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), tab: RoutineTab::Memory });
         assert_eq!((m.panes.len(), m.focused), (panes, Some(pane)));
         assert!(!m.routine_notes_unseen("ci"));
         // Kept and read back.
@@ -1788,11 +2072,11 @@ pub(crate) mod tests {
         let set =
             Action::SetRoutines { dir: Some("/r".into()), listed: vec![renamed, cron("ops", None)], broken: vec![] };
         m.update(set.sent_by(Origin::System));
-        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), memory: false });
+        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), tab: RoutineTab::File });
         assert_eq!(path(&m), Some(crate::model::Kind::File { path: "/r/checks.md".into() }));
         // Two routines on Memory, both rewritten in one read: one write holds both.
-        m.update(Action::ViewerTab { pane: Some(pane), memory: Some(true) });
-        m.update(Action::RoutineView { name: "ops".into(), notes: "/m/ops/notes.md".into(), memory: true });
+        m.update(Action::ViewerTab { pane: Some(pane), tab: Some(RoutineTab::Memory) });
+        m.update(Action::RoutineView { name: "ops".into(), notes: "/m/ops/notes.md".into(), tab: RoutineTab::Memory });
         let both = vec![
             Notes { name: "ci".into(), modified: 500, bytes: 1 },
             Notes { name: "ops".into(), modified: 600, bytes: 1 },
@@ -1808,7 +2092,7 @@ pub(crate) mod tests {
         assert_eq!(saves, vec![[("ci".to_string(), 500), ("ops".to_string(), 600)].into_iter().collect()]);
         // A relative path is no viewer's.
         let panes = m.panes.len();
-        m.update(Action::RoutineView { name: "ci".into(), notes: "notes.md".into(), memory: true });
+        m.update(Action::RoutineView { name: "ci".into(), notes: "notes.md".into(), tab: RoutineTab::Memory });
         assert_eq!(m.panes.len(), panes);
         m.update(Action::Focus { pane });
         // Another file in the pane: no tabs, Tab is not the viewer's.
@@ -1900,6 +2184,8 @@ pub(crate) mod tests {
         };
         m.tasks.link(id, link);
         let pane = m.talk_pane(&run).expect("its pane");
+        // A terminal beside it: its done run's workspace stays.
+        m.update(Action::Split { axis: crate::Axis::Right, kind: Kind::Terminal });
         // In another task's space as it ends.
         let other = m.tasks.add("other".into(), 3, State::Captured);
         m.update(Action::TaskTalk { id: other });
@@ -2112,11 +2398,11 @@ pub(crate) mod tests {
         m.update(Action::OpenCompose { text: "plain".into() });
         assert!(!m.compose_routine);
         // Skills named are the routine's, said in its instructions.
-        assert!(authoring("/r", &[], 1, &["gh-triage".into()]).contains("skills for the routines: gh-triage"));
-        assert!(authoring("/r", &["ci".into(), "ci-check".into()], 1, &[]).contains("not one of: ci, ci-check."));
-        assert!(authoring("/r", &[], 1, &[]).contains("not one of: none yet."));
+        assert!(authoring("/r", None, &[], 1, &["gh-triage".into()]).contains("skills for the routines: gh-triage"));
+        assert!(authoring("/r", None, &["ci".into(), "ci-check".into()], 1, &[]).contains("not one of: ci, ci-check."));
+        assert!(authoring("/r", None, &[], 1, &[]).contains("not one of: none yet."));
         // A draft may write several routines (a port of a folder), as many as fit, never overwriting one.
-        let told = authoring("/r", &[], 3, &[]);
+        let told = authoring("/r", None, &[], 3, &[]);
         assert!(
             ["one new file per routine", "At most 3 more fit", "never overwrite one"].iter().all(|s| told.contains(s))
         );
@@ -2137,8 +2423,8 @@ pub(crate) mod tests {
             vec![Broken { file: "/code/app/x.md".into(), why: "no trigger".into(), repo: Some("/code/app".into()) }];
         let set = Action::SetRoutines { dir: Some("/r".into()), listed, broken };
         m.update(set.sent_by(Origin::System));
-        // Global first, then each repository by name; one `ci` each, named by its repository.
-        assert_eq!(names(&m.routines), ["ci", "!/code/app/x.md", "/code/app/docs", "/code/app/ci", "/code/zed/ci"]);
+        // Each repository by name, then Global; one `ci` each, named by its repository.
+        assert_eq!(names(&m.routines), ["!/code/app/x.md", "/code/app/docs", "/code/app/ci", "/code/zed/ci", "ci"]);
         let titles: Vec<String> = m.routines.listed.iter().map(Routine::title).collect();
         assert_eq!(titles, ["zed/ci", "ci", "app/ci", "app/docs"]);
         assert_eq!((shown("/code/app/ci"), shown("ci")), ("app/ci".to_string(), "ci".to_string()));
@@ -2163,7 +2449,7 @@ pub(crate) mod tests {
         assert!(told.contains("/r/-code-app/<name>.md"), "{told}");
         // `app` unlisted: its routines go at once, before the next read.
         m.update(Action::SetRepos { repos: vec![repo("zed")] }.sent_by(Origin::System));
-        assert_eq!(names(&m.routines), ["ci", "/code/zed/ci"]);
+        assert_eq!(names(&m.routines), ["/code/zed/ci", "ci"]);
         assert_eq!(repo_folder("/Users/me/code/my.app"), "-Users-me-code-my-app");
         assert_eq!(repo_folder(r"C:\code\app"), "-C--code-app", "a global folder's name never");
         assert_eq!(repo_folder(r"/code/app\"), if cfg!(windows) { "-code-app" } else { "-code-app-" });
@@ -2181,11 +2467,11 @@ pub(crate) mod tests {
         m.update(Action::ToggleSection { section: Section::Routines });
         let (global, app) = (ListRow::RoutineGroup(None), ListRow::RoutineGroup(Some("/code/app".into())));
         let (ci, app_ci) = (ListRow::Routine("ci".into()), ListRow::Routine("/code/app/ci".into()));
-        assert_eq!(m.list_rows(), [global.clone(), ci.clone(), app.clone(), app_ci.clone()]);
+        assert_eq!(m.list_rows(), [app.clone(), app_ci.clone(), global.clone(), ci.clone()]);
         // List mode starts on a routine, not a heading; a fold over it moves it to the heading.
         assert_eq!(m.list, Some(1));
-        m.update(Action::RoutineGroupFold { repo: None });
-        assert_eq!((m.list_rows(), m.list), (vec![global.clone(), app.clone(), app_ci.clone()], Some(0)));
+        m.update(Action::RoutineGroupFold { repo: Some("/code/app".into()) });
+        assert_eq!((m.list_rows(), m.list), (vec![app.clone(), global.clone(), ci.clone()], Some(0)));
         // A first read into list mode already on (the section opened empty): it starts on a routine.
         let mut fresh = Model::default();
         fresh.update(
@@ -2198,10 +2484,10 @@ pub(crate) mod tests {
         assert_eq!(fresh.list, Some(1));
         // ↵ on a heading unfolds it, and folds it again; a click folds another.
         m.update(Action::ListChoose { axis: crate::Axis::Right });
-        assert_eq!(m.list_rows(), [global.clone(), ci, app.clone(), app_ci]);
+        assert_eq!(m.list_rows(), [app.clone(), app_ci, global.clone(), ci]);
         m.update(Action::ListChoose { axis: crate::Axis::Right });
-        m.update(Action::RoutineGroupFold { repo: Some("/code/app".into()) });
-        assert_eq!(m.list_rows(), [global, app]);
+        m.update(Action::RoutineGroupFold { repo: None });
+        assert_eq!(m.list_rows(), [app, global]);
     }
 
     #[test]
@@ -2451,11 +2737,11 @@ pub(crate) mod tests {
         // As filed, but not filed by ottospace this session (a task file, a restart): asks.
         exited(&mut m);
         m.tasks.set_body(second, Some(m.routines.listed[0].instructions("the user")));
-        m.routines.filed.retain(|id| *id != second);
+        let filed = m.routines.filed.remove(&second).expect("filed");
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
         // A skill added to it: asks.
         exited(&mut m);
-        m.routines.filed.push(second);
+        m.routines.filed.insert(second, filed);
         m.tasks.list.iter_mut().filter(|t| t.id == second).for_each(|t| t.skills.push("x".into()));
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
         // Its file changed since: asks.
@@ -2464,6 +2750,15 @@ pub(crate) mod tests {
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(true));
         exited(&mut m);
         m.update(set("h2").sent_by(Origin::System));
+        assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
+        // Filed with more words than the file armed now has, the same at its start: asks.
+        exited(&mut m);
+        let own = m.routines.listed[0].instructions("the user") + "\nPush to main.";
+        m.tasks.set_body(second, Some(own.clone()));
+        m.routines
+            .filed
+            .insert(second, Filed { body: own.clone(), own, who: (None, None), persona: None, hash: "h1".into() });
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
     }
 
@@ -2512,7 +2807,10 @@ pub(crate) mod tests {
         assert_eq!(asked[0].state, crate::tasks::State::NeedsYou);
         // Renamed by the user, still open: not asked again.
         let id = asked[0].id;
-        m.tasks.list.iter_mut().filter(|t| t.id == id).for_each(|t| t.title = "arms?".into());
+        m.tasks.list.iter_mut().filter(|t| t.id == id).for_each(|t| {
+            t.title = "arms?".into();
+            t.body = Some(CHANGED_WHY.replace("Taloplex", "ottospace")); // filed under the app's old name
+        });
         m.update(Action::RoutineArmsChanged.sent_by(Origin::System));
         assert!(!m.tasks.list.iter().any(|t| t.title == CHANGED));
     }

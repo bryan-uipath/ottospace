@@ -1,15 +1,33 @@
-# + in the Apps section (`apps` flag): a sentence typed there makes an app, which opens in Design as its first
-# version is made (the builder a stand-in, `apps/bin/builder`).
-{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_BUILDER":"{ROOT}/bin/builder"}}
+# + in the Apps section (`apps` flag): the new-task box, for an app: its name, where it lives, its model and a sentence
+# make one, which opens in Design as its first version is made (the builder a stand-in, `apps/bin/builder`).
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_REPOS":"{ROOT}/canvas","OTTOSPACE_BUILDER":"{ROOT}/bin/builder"}}
+{"write":"canvas/.git/HEAD","text":"ref: refs/heads/main\n","first":true}
 {"section":"apps"}
 {"until":"apps_bar.rows","len":2}
 {"settle":500}
 {"shot":"section"}
 {"click":"bar:add"}
-{"settle":200}
-{"shot":"empty-line"}
+{"until":"compose_rects","exists":true}
+{"settle":500}
+{"shot":"empty-box"}
 {"keys_typed":"a tea timer"}
-{"shot":"line"}
+{"click":{"rect":"compose_rects.picker:="}}
+{"settle":300}
+{"keys_typed":"Tea time"}
+{"shot":"name"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"click":{"rect":"compose_rects.picker:>"}}
+{"until":"compose_rects.picker-list","exists":true}
+{"settle":300}
+{"shot":"where"}
+{"cmd":"key","keys":"up enter","as":"user"}
+{"click":{"rect":"compose_rects.picker:@"}}
+{"until":"compose_rects.picker-list","exists":true}
+{"settle":300}
+{"shot":"model"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":300}
+{"shot":"box"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"until":"apps_bar.design.making","is":true}
 {"settle":300}

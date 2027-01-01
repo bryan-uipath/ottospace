@@ -1,0 +1,8 @@
+# The Apps section with none yet (`apps` flag): its one row is the header's +, as Routines', and list mode is on it.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps"}}
+{"section":"apps"}
+{"settle":500}
+{"shot":"section"}
+{"section":"routines"}
+{"settle":500}
+{"shot":"routines"}

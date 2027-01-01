@@ -100,7 +100,7 @@ impl Model {
 
     /// The list is shown (`rail_places`).
     pub fn rail_places_shown(&self) -> bool {
-        self.side_rail_code_frame().is_some()
+        self.code_open()
             && !self.repos.is_empty()
             && (self.side_rail.reading.places.open || self.empty_folder(At::Rail).is_none())
     }
@@ -130,12 +130,14 @@ impl Model {
     /// The checkouts a session in a terminal, no task's, needs the user in.
     fn rail_waiting(&self) -> Vec<&str> {
         let cards = self.session_cards().into_iter().filter(|card| card.state == crate::sessions::CardState::NeedsYou);
-        let place = |card: crate::sessions::Card| {
-            let listed = self.session(&card.row.runner, &card.row.id).and_then(|found| self.checkout_at(&found.repo));
-            let terminal = || self.terminals.iter().find(|t| Some(t.pane) == card.row.pane)?.cwd.as_deref();
-            listed.or_else(|| self.checkout_at(terminal()?))
-        };
-        cards.filter_map(place).collect()
+        cards.filter_map(|card| self.card_checkout(&card)).collect()
+    }
+
+    /// The listed checkout a session's card is of: as listed, else its terminal's folder.
+    pub(super) fn card_checkout(&self, card: &crate::sessions::Card) -> Option<&str> {
+        let listed = self.session(&card.row.runner, &card.row.id).and_then(|found| self.checkout_at(&found.repo));
+        let terminal = || self.terminals.iter().find(|t| Some(t.pane) == card.row.pane)?.cwd.as_deref();
+        listed.or_else(|| self.checkout_at(terminal()?))
     }
 
     /// A checkout's dot (`checkout_dot`), such a session's too. No commit's pulse.
@@ -206,7 +208,7 @@ impl Model {
 
     /// The user picked `path`. The workspace's own: as if nothing was.
     pub(super) fn rail_show(&mut self, path: String) {
-        if self.side_rail_code_frame().is_none() || !self.repo_listed(&path) {
+        if !self.code_open() || !self.repo_listed(&path) {
             return;
         }
         let (own, over) = (self.rail_theirs(), self.rail_front());
@@ -236,7 +238,7 @@ impl Model {
                 self.side_rail.reading.places.pick = None;
             }
         }
-        let (seen, listed) = (self.side_rail_code_frame().is_some(), self.checkout_roots());
+        let (seen, listed) = (self.code_open(), self.checkout_roots());
         let places = &mut self.side_rail.reading.places;
         places.open &= seen;
         places.lines.retain(|path, _| listed.contains(path));
@@ -375,21 +377,30 @@ mod tests {
         assert_eq!((first.part, &*first.path, first.dot.activity), (Part::Agents, "/w/b", Activity::NeedsYou));
     }
 
-    /// A new task's city is there for the user, so none opens beside it; another checkout pinned there, one does.
+    /// With a second display a new task opens no city beside it: its code view open, closed or pinned to another
+    /// checkout. With none (the display gone), one opens.
     #[test]
-    fn a_new_task_opens_its_city_while_another_checkout_is_pinned() {
-        let cities = |kept: Option<bool>| {
+    fn a_new_task_opens_no_city_beside_it_while_there_is_a_side_rail() {
+        let cities = |set: &dyn Fn(&mut Model)| {
             let mut m = backdrop();
             m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
-            if let Some(on) = kept {
-                step(&mut m, Step::Show { path: "/code/web".into() });
-                step(&mut m, Step::Keep { on });
-            }
+            set(&mut m);
             m.update(Action::OpenCompose { text: "fix it".into() });
             m.update(Action::ComposeEnter);
             m.panes.iter().filter(|pane| pane.kind == crate::Kind::City).count()
         };
-        assert_eq!([None, Some(false), Some(true)].map(cities), [0, 0, 1]);
+        assert_eq!(cities(&|_| {}), 0);
+        assert_eq!(cities(&|m| drop(m.update(Action::SideRail(Act::Code).sent_by(Origin::User)))), 0);
+        let pinned = |m: &mut Model| {
+            step(m, Step::Show { path: "/code/web".into() });
+            step(m, Step::Keep { on: true });
+        };
+        assert_eq!(cities(&pinned), 0);
+        let alone = |m: &mut Model| {
+            let displays = m.displays[1..].to_vec();
+            m.update(Action::SetDisplays { displays, main: Some("b".into()) }.sent_by(Origin::System));
+        };
+        assert_eq!(cities(&alone), 1);
     }
 
     /// Its agent moved the front workspace's own checkout: the pick stays. A workspace of the same one is another.
@@ -430,7 +441,7 @@ mod tests {
         let pick = |m: &mut Model| step(m, Step::Show { path: "/w/b".into() });
         pick(&mut m);
         assert_eq!((shown(&m), m.rail_pick_kept()), (Some("/w/b"), Some(false)));
-        assert_eq!(m.own_folder(At::Rail), Some("/code/app"), "ottospace's window: as it was");
+        assert_eq!(m.own_folder(At::Rail), Some("/code/app"), "Taloplex's window: as it was");
         assert!(!m.rail_is_last());
         // Through Home it stays; then the workspace it was picked over is a change as any other.
         go(&mut m, HOME_TAB);

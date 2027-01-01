@@ -3,12 +3,20 @@
 //! hidden leaves the row; nothing in it ends. Home holds no pane: what lands there goes to a
 //! workspace (`settle_home`). See `docs/ai/spaces.md`.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Confirm, Effect, Envelope, Kind, Model, Origin, PaneId, Running, Tab};
+use crate::inline_input::InlineInput;
 use crate::talk::{Subject, Talk};
 use crate::tasks::{Group, Task, TaskId};
 use crate::workbook::WorkbookId;
+
+/// A space's rank, by its place on the row: one off it after them, Home last.
+pub(super) fn rank_at(of: &Owner, at: Option<usize>) -> usize {
+    if *of == Owner::Home { usize::MAX } else { at.unwrap_or(usize::MAX - 1) }
+}
 
 /// Whose a space is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -70,15 +78,18 @@ pub struct Space {
     #[serde(skip)]
     pub(crate) placed: bool,
     /// Made for a task (from Home, a session's, the user's ↵, a new worktree), never by a bind:
-    /// it closes with its last pane.
+    /// it closes with its last pane, or once its tasks are done (`spent_spaces`).
     #[serde(skip)]
     pub(crate) from_task: bool,
+    /// It was on show once: an empty one never yet shown (a client's) does not close (`spent_spaces`).
+    #[serde(skip)]
+    pub(crate) seen: bool,
 }
 
 impl Space {
     pub(crate) fn new(of: Owner) -> Self {
         let from_task = matches!(of, Owner::Task { .. });
-        Space { of, hidden: false, last: None, joined: Vec::new(), front: None, placed: false, from_task }
+        Space { of, hidden: false, last: None, joined: Vec::new(), front: None, placed: false, from_task, seen: false }
     }
 }
 
@@ -201,10 +212,14 @@ impl Model {
         if origin != Origin::User {
             return Vec::new();
         }
-        let panes = self.tab_panes();
-        let held = |of: &Owner| self.space_tabs(of).into_iter().flat_map(|at| panes[at].clone()).collect::<Vec<_>>();
+        // The tabs once, not once a space: asked at every step.
+        let mut held: HashMap<&Owner, Vec<PaneId>> = HashMap::new();
+        for (tab, panes) in self.tabs.iter().zip(self.tab_panes()) {
+            held.entry(&tab.space).or_default().extend(panes);
+        }
         let spaces = self.spaces.iter().filter(|space| space.from_task);
-        spaces.map(|space| (space.of.clone(), held(&space.of))).filter(|(_, panes)| !panes.is_empty()).collect()
+        let held = spaces.filter_map(|space| Some((space.of.clone(), held.remove(&space.of)?)));
+        held.filter(|(_, panes)| !panes.is_empty()).collect()
     }
 
     /// Tabs in panes: a space made for a task closes once the user's step closed its last pane
@@ -214,6 +229,11 @@ impl Model {
     /// conversation must not lose it; its header's badge opens it again (task 183).
     pub(crate) fn close_emptied_task_spaces(&mut self, held: &[(Owner, Vec<PaneId>)], effects: &mut Vec<Effect>) {
         let mut closed = false;
+        // Nearly always every pane is still there: asked first, of a set.
+        let there: HashSet<PaneId> = self.all_panes().map(|pane| pane.id).collect();
+        if held.iter().flat_map(|(_, panes)| panes).all(|id| there.contains(id)) {
+            return;
+        }
         for (of, panes) in held {
             let tabs = self.space_tabs(of);
             if tabs.is_empty() || self.space_holds(of) || panes.iter().all(|id| self.pane(*id).is_some()) {
@@ -236,6 +256,92 @@ impl Model {
         }
     }
 
+    /// The spaces that close by themselves (at a tick, `due`), off show and nothing of the user's in them: a
+    /// task's, its tasks all done and at rest, Done's Undo over (one Done left, `done_closes`, or a routine's
+    /// run: its row in Tasks opens it again); and an empty workspace, named or not, once it was on show (one
+    /// a client makes waits for what it opens there).
+    pub(crate) fn spent_spaces(&self) -> Vec<Owner> {
+        // A question on show may name a pane of one.
+        if self.confirm.is_some() {
+            return Vec::new();
+        }
+        // Asked at every turn of the loop: the tasks and the tabs are looked through once.
+        let done: HashSet<TaskId> = self.tasks.list.iter().filter(|t| !t.undone()).map(|t| t.id).collect();
+        let over = |space: &&Space| {
+            let ended = match &space.of {
+                Owner::Task { id } => {
+                    (space.from_task || self.workbooks.bound_to(*id).is_some())
+                        && done.contains(id)
+                        && space.joined.iter().all(|id| done.contains(id))
+                }
+                Owner::Workbook { id } => space.seen && !self.workbooks.closing(*id),
+                _ => false,
+            };
+            ended && space.of != *self.space()
+        };
+        let mut spent: HashMap<&Owner, &Space> = self.spaces.iter().filter(over).map(|s| (&s.of, s)).collect();
+        for (at, tab) in self.tabs.iter().enumerate() {
+            let Some(space) = spent.get(&tab.space) else { continue };
+            if !self.with_stacked(self.leaves_of(at)).into_iter().all(|id| self.pane_bare(id, space)) {
+                spent.remove(&tab.space);
+            }
+        }
+        spent.into_keys().filter(|of| !self.space_kept(of)).cloned().collect()
+    }
+
+    /// `spent_spaces` closed, with their tabs and workbooks.
+    pub(crate) fn close_spent_spaces(&mut self, effects: &mut Vec<Effect>) {
+        let spent = self.spent_spaces();
+        while let Some(at) = self.tabs.iter().position(|tab| spent.contains(&tab.space)) {
+            self.close_background_tab(at, effects);
+        }
+        for of in &spent {
+            if let Some(book) = self.space_book(of).map(|book| book.id) {
+                self.workbooks.take(book);
+            }
+        }
+        // A done task is live still: `settle_selected` alone would keep its space as one selected last.
+        let last = std::mem::take(&mut self.last_spaces);
+        self.last_spaces = last.into_iter().filter(|of| !spent.contains(of) && self.owner_valid(of)).collect();
+    }
+
+    /// Nothing of the user's: an empty pane no window is to fill, a city, a conversation of the space's own tasks.
+    fn pane_bare(&self, id: PaneId, space: &Space) -> bool {
+        match self.pane(id).map(|p| &p.kind) {
+            Some(Kind::Empty) => !self.offer_waits(id) && !self.unfilled.iter().any(|waiting| waiting.pane == id),
+            Some(Kind::City) => true,
+            Some(Kind::Conversation { subject }) => {
+                subject.task().is_some_and(|id| space.of.task() == Some(id) || space.joined.contains(&id))
+            }
+            _ => false,
+        }
+    }
+
+    /// Something still needs it: an agent at work or to resume, an Undo, its name being typed, a window on its way, the
+    /// new-task box pinned to it, comments or replies not sent.
+    fn space_kept(&self, of: &Owner) -> bool {
+        let needs = |id: &TaskId| {
+            let offered = self.finish.offer.as_ref().is_some_and(|offer| offer.task == *id);
+            offered || self.run_at_work(*id) || self.resume_left.contains(id)
+        };
+        let named = matches!(&self.inline_input, Some(InlineInput::Workbook { workbook, .. })
+            if self.space_book(of).is_some_and(|book| book.id == *workbook));
+        // A new window on its way there, or a dismissed task's tabs, its Undo offered.
+        let window = self.new_window.as_ref().is_some_and(|wait| match &wait.tab_of {
+            Some(to) => to == of,
+            None => self.tabs.iter().any(|tab| tab.id == wait.tab && tab.space == *of),
+        });
+        let dismissed = self.undo_offer.is_some() && self.unlinked.iter().any(|(.., home)| home == of);
+        named
+            || window
+            || dismissed
+            || self.members(of).iter().any(needs)
+            || self.compose_space().as_ref() == Some(of)
+            || self.diff_comments.iter().any(|c| c.space == *of && c.unsent())
+            || self.pr_replies.iter().any(|reply| reply.space == *of)
+            || self.comments_discarded.iter().any(|gone| gone.space == *of)
+    }
+
     /// A task of the space is still the user's to settle: listed, not done, snoozed or held.
     pub(crate) fn space_pending(&self, of: &Owner) -> bool {
         let pending = |task: &Task| {
@@ -252,8 +358,17 @@ impl Model {
     /// The tasks in a space, in the order they came: its own, then each that joined it.
     pub fn members(&self, of: &Owner) -> Vec<TaskId> {
         let Owner::Task { id } = of else { return Vec::new() };
-        let joined = self.spaces.iter().find(|space| space.of == *of).map(|space| space.joined.clone());
-        std::iter::once(*id).chain(joined.unwrap_or_default()).filter(|id| self.tasks.live(*id).is_some()).collect()
+        match self.spaces.iter().find(|space| space.of == *of) {
+            Some(space) => self.members_in(space),
+            None => Some(*id).filter(|id| self.tasks.live(*id).is_some()).into_iter().collect(),
+        }
+    }
+
+    /// `members` of a space at hand: no search for it, for a look through every space.
+    pub(crate) fn members_in(&self, space: &Space) -> Vec<TaskId> {
+        let Owner::Task { id } = space.of else { return Vec::new() };
+        let all = std::iter::once(id).chain(space.joined.iter().copied());
+        all.filter(|id| self.tasks.live(*id).is_some()).collect()
     }
 
     /// How soon a task wants the user: needs you, running, later, on hold, done; then its
@@ -327,11 +442,18 @@ impl Model {
 
     /// The task in front in a space: the one set, while it is in it, else the space's own.
     pub fn front(&self, of: &Owner) -> Option<TaskId> {
-        let members = self.members(of);
-        let set = self.spaces.iter().find(|space| space.of == *of).and_then(|space| space.front);
+        match self.spaces.iter().find(|space| space.of == *of) {
+            Some(space) => self.front_in(space),
+            None => self.members(of).into_iter().find(|id| !self.put_away(*id)),
+        }
+    }
+
+    /// `front` of a space at hand, as `members_in`.
+    pub(crate) fn front_in(&self, space: &Space) -> Option<TaskId> {
+        let members = self.members_in(space);
         // A task the user put away (Done, Later) is never in front: with none else, none is.
         let away = |id: &TaskId| self.put_away(*id);
-        set.filter(|id| members.contains(id) && !away(id)).or(members.into_iter().find(|id| !away(id)))
+        space.front.filter(|id| members.contains(id) && !away(id)).or(members.into_iter().find(|id| !away(id)))
     }
 
     /// The space a task is in: the one it joined, else its own. A member's: its task's.
@@ -660,8 +782,7 @@ impl Model {
     /// A space's place on the row: the order tabs keep. One not on the row goes last, and
     /// Home's own tab after all: a tab's place counts the workspaces' tabs alone.
     pub(crate) fn space_rank(&self, of: &Owner) -> usize {
-        let at = self.spaces.iter().position(|space| space.of == *of).unwrap_or(usize::MAX - 1);
-        if *of == Owner::Home { usize::MAX } else { at }
+        rank_at(of, self.spaces.iter().position(|space| space.of == *of))
     }
 
     /// The tab to show instead of space `of`, hidden or left with no tab: its right neighbour's
@@ -731,11 +852,11 @@ impl Model {
             tab.space = Owner::Home;
         }
         self.settle_home(origin, step);
-        let owners: Vec<Owner> = self.tabs.iter().map(|tab| tab.space.clone()).collect();
-        self.spaces.retain(|space| space.of == Owner::Home || owners.contains(&space.of));
-        for of in owners {
-            if !self.spaces.iter().any(|space| space.of == of) {
-                self.spaces.push(Space::new(of));
+        let mut new: HashSet<&Owner> = self.tabs.iter().map(|tab| &tab.space).collect();
+        self.spaces.retain(|space| new.remove(&space.of) || space.of == Owner::Home);
+        for tab in &self.tabs {
+            if new.remove(&tab.space) {
+                self.spaces.push(Space::new(tab.space.clone()));
             }
         }
         let workspace = self.spaces.iter().position(|space| space.of == Owner::Home);
@@ -758,14 +879,14 @@ impl Model {
         if matches!(of, Owner::Task { .. } | Owner::Workbook { .. }) {
             self.last_spaces.push(of.clone());
         }
-        let tabs: Vec<(Owner, u32)> = self.tabs.iter().map(|tab| (tab.space.clone(), tab.id)).collect();
+        let tabs: HashSet<(&Owner, u32)> = self.tabs.iter().map(|tab| (&tab.space, tab.id)).collect();
         let mut shown_again = false;
         for space in &mut self.spaces {
             if space.of == of {
                 shown_again |= space.hidden;
-                (space.hidden, space.last) = (false, Some(id));
+                (space.hidden, space.last, space.seen) = (false, Some(id), true);
             }
-            space.last = space.last.filter(|last| tabs.contains(&(space.of.clone(), *last)));
+            space.last = space.last.filter(|last| tabs.contains(&(&space.of, *last)));
         }
         // Shown again: it takes its place among the shown workspaces (`settle_space_order`).
         if shown_again {
@@ -878,7 +999,6 @@ impl Model {
             self.tabs.remove(at);
             self.active -= usize::from(at < self.active);
             self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|tab| *tab != id));
-            self.marks.forget_tab(id);
         }
         // Home alone: tab ids start again, as with the last tab closed.
         if self.tabs.len() == 1 {

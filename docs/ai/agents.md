@@ -51,7 +51,7 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
      reason for a tool). The briefer keeps `no_tools`. Review (#1008): the say router has tools
      only for a device with `control` and `start` and never for a preview; each call starts in a new
      private folder, removed after; a yes to dictation's card from before (`translate`, "no tools")
-     asks once more (`translate_tools`).
+     asks once more (`translate_tools`), and one given to another runner (`translate_for`).
    - 3b′. Each dispatcher job that runs a tool is recorded as a task done at once (`stream-json`), its
      calls readable under the dispatcher's row. Done: the call keeps its Claude session
      (`--session-id`, `translate::kept`) and runs in `<home>/dispatcher/<session>` (0700), kept for a
@@ -67,6 +67,20 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
      (`onFailure="block"`, the hook trusted per run, a gate that denies by default), web search off in
      config, and a canary probe before each job: a refused probe keeps Claude and says why. Verified on
      codex-cli 0.177.4; version-fragile (an untrusted hook is skipped silently).
+     Ask needs no hook: `RunnerSpec::asked` (codex-cli 0.179's `isolatedDynamicTools`, `docs/ai/desktop-tools.md`).
+     The dispatcher's other jobs run on Codex too (`thread::job`; the user's choice, 2026-12-27), above a floor the
+     config cannot lower, as `dispatcher.md` is a file an agent may write. `config/read` first, then `thread/start` with a permission profile of ours
+     (`:read-only`, or `:workspace` where the config writes), each MCP server off by name, apps, plugins and web
+     search off, the reviewer the user. No word is sent until its answer says that sandbox and `mcpServerStatus/list`
+     says none runs. Measured 2026-12-27 (codex-cli 0.179.0-alpha.3, a stand-in API, a throwaway home, full access and
+     `never` in the config): a file outside read; `auth.json`, home, temp, localhost and the web refused; the config unchanged.
+     - `mcp_servers = {}`, in `-c` or `config`, turns none off.
+     - A rule's `allow` runs outside a plain `sandbox`, not under a profile that denies a read: why `auth.json` is denied.
+       No answer of Codex's says so: a new Codex is measured again.
+     - A kept session names its profile, gone with the process: `thread/settings/update` gives it the built-in one, or it
+       could not be resumed. Resumed, it keeps the job's model and instructions.
+     - Killing the app server leaves its commands running: `thread/backgroundTerminals/clean` first.
+     The briefer stays Claude's (`RunnerSpec::no_tools`).
 4. `feat(agents): an Agents section in the rail`, behind the `agents` flag (retired 2026-12-20: stable). Adds
    `Model::personas`: each persona and its undone tasks (by `@agent` until step 5's `Task.persona`).
    The briefer's jobs in flight are not shown yet.
@@ -147,7 +161,7 @@ mediates them to one refined answer. Each agent's conversation is visible in the
     note planted by text the agent read must not become a later session's system prompt). The tool
     is auto-approved (the user's choice: saved by itself); each save is a tool row of the conversation
     and the file is the user's to read and edit. Never in the state. Then: each call is a quiet row of
-    its own, never in a group of calls, `Remembered · General` or `Remembered · <repo>` (`Forgot · …`
+    its own, never in a group of calls, `Remembered · General`, `Remembered · <repo>` or `Remembered · this machine` (`Forgot · …`
     for a key alone; `Not remembered` when refused), the repository its section's (a worktree's owner),
     the note's words when opened, also read again from a session's file (`memory::row`); Memory on an agent's row (hover,
     not the dispatcher's or briefer's) opens its memory's file as source, written with its heading

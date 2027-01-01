@@ -105,21 +105,22 @@ fn settings_path() -> Option<String> {
 
 impl Workspace {
     /// Every notice there is to show, newest and most pressing first: a meeting that started,
-    /// `line` (the last step that failed), what is not saved, starts refused, a workspace's change offered
+    /// `line` (the last step that failed), the user's `config.ts` failed or reloaded, what is not saved, starts refused, a workspace's change offered
     /// back, what a step did, the settings' line, a problem found at start, a key not registered, the editor's note.
     fn notices(&self, line: Option<Notice>) -> Vec<Notice> {
         let said = |kind: Kind, text: Option<String>| text.map(|text| Notice { kind, text });
-        let unsaved = self.unsaved.clone().or(self.kept_marks.unsaved.clone());
-        let unsaved = unsaved.or(self.kept_layout.unsaved.clone());
+        let unsaved = self.unsaved.clone().or(self.kept_layout.unsaved.clone());
         let told = self.told.as_ref().map(|(text, _)| text.clone());
         // One line of all that was found at start: none hides another.
-        let start = [&self.notice, &self.kept_marks.notice, &self.kept_layout.notice];
+        let start = [&self.notice, &self.kept_layout.notice];
         let start: Vec<String> = start.into_iter().flatten().cloned().collect();
         let start = (!start.is_empty()).then(|| start.join(" · "));
         let meeting = self.model.calendar.banner_line(crate::now_ms()).map(|(_, line, _)| format!("Meeting: {line}"));
         let all = [
             said(Kind::Meeting, meeting),
             line,
+            said(Kind::ConfigTs, self.config_ts.failure()),
+            self.model.config_ts_reloaded().map(|(card, _)| card),
             said(Kind::Unsaved, unsaved),
             self.model.unstarted_notice(),
             self.model.workbooks.notice(),
@@ -146,6 +147,7 @@ impl Workspace {
                 Kind::Failed | Kind::Refused => held.count,
                 Kind::Told => told,
                 Kind::Undo | Kind::Editor => self.model.notice_which(&notice),
+                Kind::ConfigTsReloaded => self.model.config_ts_reloaded().map_or(0, |(_, which)| which),
                 Kind::Meeting => self.meeting_shown(&notice).map_or(0, |(id, _)| id),
                 _ => 0,
             };
@@ -255,10 +257,12 @@ impl Workspace {
     pub(crate) fn notice_replied(&self) -> Option<Notice> {
         let line = self.error_line();
         // A meeting does not cover a line the toast does not hold (why a client's step did nothing);
-        // over the toast's own line it stands, as on the toast. Nor do starts refused before.
+        // over the toast's own line it stands, as on the toast. Nor do starts refused before, or a config.ts that failed.
         let theirs = line.is_some() && line != self.held_now().said;
         let mut all = self.notices(line);
-        all.retain(|n| !theirs || !matches!(n.kind, Kind::Meeting | Kind::Unstarted));
+        all.retain(|n| {
+            !theirs || !matches!(n.kind, Kind::Meeting | Kind::Unstarted | Kind::ConfigTs | Kind::ConfigTsReloaded)
+        });
         notice::shown(&all, &self.model.notice_hidden)
     }
 
@@ -269,10 +273,10 @@ impl Workspace {
                 (self.error, self.error_seen, self.bar_line) = (None, (None, None), notice::Held::default());
             }
             Kind::Told => self.told = None,
+            Kind::ConfigTs => self.config_ts.failed.clear(),
             // Said again by the next save that fails.
             Kind::Unsaved => {
                 self.unsaved = None;
-                self.kept_marks.unsaved = None;
                 self.kept_layout.unsaved = None;
             }
             Kind::Keys => self.key_notice = None,
@@ -288,7 +292,7 @@ impl Workspace {
     /// The notices the toast takes: in zen, not those that wait.
     fn toast_notices(&self) -> Vec<Notice> {
         let mut all = self.notices(self.held_now().said);
-        all.retain(|notice| self.model.zen.is_none() || !notice.kind.waits_in_zen());
+        all.retain(|notice| !self.model.in_zen() || !notice.kind.waits_in_zen());
         all
     }
 
@@ -340,6 +344,10 @@ impl Workspace {
             Offer::Undo if self.model.done_notice().as_ref() == Some(shown) => Some((Offer::Undo, Action::DoneUndo)),
             Offer::Undo if self.model.archived_notice().as_ref() == Some(shown) => {
                 Some((Offer::Undo, Action::NoteUndo))
+            }
+            Offer::Undo if shown.kind == Kind::ConfigTsReloaded => {
+                let undo = ottospace_core::model::config_ts::Step::Undo;
+                Some((Offer::Undo, Action::ConfigTs(undo)))
             }
             Offer::Undo => Some((Offer::Undo, Action::WorkbookUndo)),
             Offer::Join => {

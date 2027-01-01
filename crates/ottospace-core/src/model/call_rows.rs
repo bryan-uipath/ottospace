@@ -39,7 +39,7 @@ const SPECIAL: &[Special] = &[
     Special { tool: crate::memory::TOOL, keeps: Keeps::Input, go: None },
     Special { tool: "ottospace_task/open_file", keeps: Keeps::Input, go: Some(file) },
     Special { tool: "ottospace_task/web_open", keeps: Keeps::Input, go: Some(page) },
-    Special { tool: "ottospace_task/task_new", keeps: Keeps::Reply, go: Some(task) },
+    Special { tool: crate::tasks::TASK_NEW, keeps: Keeps::Reply, go: Some(task) },
     Special { tool: "ottospace_task/settings_propose", keeps: Keeps::Input, go: Some(setting) },
 ];
 
@@ -124,7 +124,7 @@ fn setting(input: &str) -> Option<Go> {
 }
 
 /// How a task stands, by its group in the inbox.
-fn stands(state: State) -> &'static str {
+pub(super) fn stands(state: State) -> &'static str {
     match state.group() {
         Some(Group::Captured) => "not started",
         Some(Group::Running) => "running",
@@ -232,7 +232,7 @@ impl Model {
             (Opened::File { path, .. }, Kind::File { path: of }) => {
                 of == path && !self.viewers.get(&pane.id).is_some_and(|view| view.diff)
             }
-            (Opened::File { path, .. }, Kind::Web { url, .. }) => web::file_path(url).as_deref() == Some(path),
+            (Opened::File { path, .. }, kind @ (Kind::Web { .. } | Kind::Page { .. })) => web::on_file(kind, path),
             (Opened::Web { url, profile }, Kind::Web { url: now, profile: of }) => {
                 // Where its first load landed is still its page: a redirect, not the user gone elsewhere.
                 let landed = self.agent.landed.get(&pane.id);
@@ -255,8 +255,8 @@ impl Model {
                 Some(url) => Kind::Web { url, profile },
                 None => return,
             },
-            Opened::File { path, page } => match web::address(&path).filter(|_| page) {
-                Some(url) => Kind::Web { url, profile: None },
+            Opened::File { path, page } => match web::file_kind(&path).filter(|_| page) {
+                Some(kind) => kind,
                 None => return self.open_file(path, Axis::Right, None, false, None, false, effects),
             },
         };

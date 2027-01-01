@@ -122,8 +122,12 @@ sends requests as the signed-in user. So it is never implied by act.
   marks as its gesture (not in a page a task ran script in, below), after the task's last act, and its redirects; a frame's step never is. A
   metadata address is stopped even then, but where the user typed it. A name not checked in the
   last minute is held, looked up (one at a time, at most 8 held; a newer navigation drops them), and
-  loaded again, the page or that frame, once it passes (a GET); a form sent to one is stopped. Of
-  `file:`, only the file the pane shows reloads.
+  loaded again once it passes (a GET); a form sent to one is stopped. Of
+  `file:`, only the file the pane shows reloads, and its frames may show local files (`frame_hop`: no task
+  reads such a page). A frame's step is never loaded again: its request, a
+  form or a redirect too, is held on Chromium's IO thread until its name is looked up (`Framed`; at most
+  32 at once), then sent or refused. Left: one a service
+  worker answers is not looked up, and what that worker fetches is not checked.
 - A task's script (`web_eval`) is its act too, as it is sent and as it answers: a navigation after it is
   checked, even just after the user's ↻. From then on a click in that pane is no longer
   the user's word (the script may have changed what it does, there or in a page Back brings

@@ -78,8 +78,8 @@ impl StartRow {
 
 impl Model {
     /// Task `id`, while what its start uses can still be changed: never started, no routine's run.
-    fn start_open(&self, id: TaskId) -> Option<&Task> {
-        let task = self.tasks.live(id).filter(|task| task.undone() && task.routine.is_none())?;
+    pub(super) fn start_open(&self, id: TaskId) -> Option<&Task> {
+        let task = self.tasks.live(id).filter(|task| task.undone() && !task.unattended())?;
         self.never_started(id).then_some(task)
     }
 
@@ -117,7 +117,8 @@ impl Model {
     fn start_agents(&self, task: &Task) -> Vec<StartRow> {
         let now = task.who().unwrap_or(self.default_agent()).to_string();
         let saved = self.saved_agents.iter().map(|saved| saved.name.clone()).filter(|name| self.is_saved(name));
-        let built_in = agents::names(&self.models, Vec::new());
+        // No aliases: a row has no room for the model one stands for, and that model has a row.
+        let built_in = agents::names(&self.models, Vec::new()).into_iter().filter(|name| self.alias(name).is_none());
         // On a worker, only what it runs (as it last said).
         let worker = task.machine.and_then(|id| self.workers.iter().find(|w| w.id == id));
         let runs = |runner| worker.is_none_or(|w| crate::workers::unrun(w, runner).is_none());
@@ -618,6 +619,36 @@ mod tests {
         m.update(Action::SetRepos { repos: (0..300).map(repo).collect() }.sent_by(Origin::System));
         pick(&mut m, id, StartPick::Repo, "r299");
         assert_eq!(m.tasks.get(id).and_then(|t| t.repo.as_deref()), Some("/r/r299"));
+    }
+
+    /// Set repository… in its row's menu and its conversation's ⋯: the chip's choice, a client's no more than there.
+    /// None once it starts.
+    #[test]
+    fn a_tasks_menu_sets_the_repository_it_starts_in() {
+        use crate::list::ListRow;
+        use crate::row_menu::Item;
+        let choose = |m: &mut Model, of: &MenuOf, item: &dyn Fn(&Model, Item) -> bool| {
+            let at = m.menu_items(of).into_iter().position(|one| item(m, one)).expect("offered");
+            m.update(Action::RowMenuChoose { index: Some(at) });
+        };
+        for head in [false, true] {
+            let (mut m, id) = filed();
+            m.update(Action::ToggleSection { section: crate::Section::Tasks });
+            let (of, then) = match head {
+                true => (MenuOf::Task(id), MenuOf::HeadRepo(id)),
+                false => (MenuOf::Row(ListRow::Task(id)), MenuOf::TaskRepo(id)),
+            };
+            let open = |row: &MenuOf| Action::RowMenu { row: row.clone(), dots: None, keys: false };
+            assert!(m.refusal(&open(&then), Origin::Socket).is_some());
+            m.update(open(&of));
+            choose(&mut m, &of, &|_, item| item == Item::SetRepo);
+            assert_eq!(m.row_menu().map(|(menu, _)| menu.row.clone()), Some(then.clone()));
+            choose(&mut m, &then, &|m, item| m.menu_label(item) == "web");
+            assert!(m.row_menu().is_none());
+            assert_eq!(m.tasks.get(id).and_then(|t| t.repo.as_deref()), Some("/r/web"));
+            m.update(Action::TalkStart);
+            assert!(!m.menu_items(&of).contains(&Item::SetRepo), "started");
+        }
     }
 
     #[test]

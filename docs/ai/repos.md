@@ -18,7 +18,8 @@ workspace of that checkout, else makes one with it as its default worktree: `doc
   repository: …", nothing written. It goes at the end; one listed already is selected.
 - **Writing**: the whole list, in order (`Effect::SaveRepos { dirs }`, `settings::with_repos`),
   into the file as it is now; a `repos` that is not a list of entries is left alone and the
-  status bar says so. Only `RepoAdd`, `RepoRemove` (and the confirm that follows it) write it.
+  status bar says so. Only `RepoAdd`, `RepoRemove` (and the confirm that follows it), a move and
+  `RepoLimit` (`max-running.md`) write it.
 - **Migration** (nothing is rewritten): an old entry that is a repository is an entry. One that
   is a folder of repositories (the old "root") is kept as a **group**: one row, `~/clients/ · 12`,
   folded until the user unfolds it (`repos_open`, not kept), its repositories by name under it,
@@ -128,10 +129,10 @@ The dot at a checkout row's left says what happens in that checkout (`Model::che
 - The state's rows carry `activity` and `pulsing`, a repository its name's `dot` (`working`,
   `needs_you`, null); never a commit's message.
 
-## A new worktree (`WorktreeEdit`, `MarkSubmit`, `Effect::AddWorktree`, `WorktreeAdded`)
+## A new worktree (`WorktreeEdit`, `InlineSubmit`, `Effect::AddWorktree`, `WorktreeAdded`)
 
-1. The user's + on a name (or `a` in list mode) opens a one-line field under it, as a workbook's
-   name is typed (`MarkInput::Worktree`). Only the user: the core refuses `WorktreeEdit`, and
+1. New worktree… in a name's menu (its ⋯ or a right click; or `a` in list mode) opens a one-line field under it, as a workbook's
+   name is typed (`InlineInput::Worktree`). Only the user: the core refuses `WorktreeEdit`, and
    any edit, ↵ or Esc of the field, from any other origin. There is no socket request.
 2. ↵ checks the branch as `git check-ref-format --branch` would, and stricter (`check_branch`):
    not empty, at most 200 bytes, no leading `-`, no space, control character, `~ ^ : ? * [ \`,
@@ -139,7 +140,7 @@ The dot at a checkout row's left says what happens in that checkout (`Model::che
    trailing `.`. A refused name is said in the status bar and the field stays.
 3. The folder: `<worktrees_dir>/<repo>/<branch>` (`worktree_dir`). `worktrees_dir` is the
    setting (a relative path is inside the ottospace folder), else `worktrees` in the ottospace folder (`OTTOSPACE_HOME` honoured; a test run
-   with no folder of its own has none, and the + says so). `<repo>` is the repository's folder
+   with no folder of its own has none, and New worktree… says so). `<repo>` is the repository's folder
    name, with `-<6 hex digits>` (FNV-1a of its path) when another listed repository has the same
    folder name. Slashes in the branch become `-`.
 4. The shell (`worktree.rs`), off the main thread: the folder must be two plain names under
@@ -170,11 +171,15 @@ folder as asked, so the core finds the task that waits for it.
   repository whose `origin` is on github.com (`.git/config`). `repos_prs`: `auto` (default),
   `on`, `off`. gh is found in the absolute folders of `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`; a test run uses
   only `OTTOSPACE_GH`, a stand-in.
-- **What runs**, on its own thread, 20 s each, no prompt, no colour, no update check:
+- **What runs**, on its own thread, 20 s each (the open list 90 s), no prompt, no colour, no update check:
   - once, and again after 5 minutes while it fails: `gh auth status --hostname github.com`
   - per repository, in its folder: `git config --get-regexp '^(branch\..*\.remote|remote\..*\.url)$'`,
     `git -C <checkout> rev-parse HEAD` per checkout, then
-    `gh pr list --state open --limit 100 --json number,title,isDraft,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,baseRefName,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,url`
+    `gh pr list --state open --limit 1000 --json number,title,isDraft,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,baseRefName,url`
+  - their checks apart, GitHub giving up (504) on 100 of a busy repository's:
+    `gh pr list --state open --limit 24 --json number,headRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup`,
+    then the same with `--head <branch> --limit 30` for each checkout whose own is not among those, until one fails.
+    A failed read keeps the last of the same commit; one never read is `not_read`
 - **Whose pull request** (`prs::pick`): of the checkout's branch name, and from the repository
   the branch pushes to: its own remote (`branch.<name>.remote`) by `owner/name`, else `origin`,
   and then only a same-repository pull request (`isCrossRepository` false). A fork's pull

@@ -151,15 +151,18 @@ fn number(text: &str, from: usize) -> Option<(Range<usize>, u32)> {
             // As in vim, any `-` before it is its sign (`x-1`).
             _ => (at - usize::from(at > 0 && bytes[at - 1] == b'-')..run(at, 10), 10),
         };
-        if number.end > from {
+        // `0b102`: on its `2` too, `0b10` is the number, as in vim.
+        let end = number.end.max(run(number.end, 10));
+        if end > from {
             return Some((number, radix));
         }
-        at = number.end;
+        at = end;
     }
     None
 }
 
 /// That number with `by` added, or taken (`less`), its leading zeros kept (`007`: `008`). `None`: none, or too large.
+/// Past 64 bits a decimal goes on counting; vim's turns its sign or is cut.
 fn added(text: &str, from: usize, by: usize, less: bool) -> Option<(Range<usize>, String)> {
     let (over, radix) = number(text, from)?;
     let was = &text[over.clone()];
@@ -173,7 +176,8 @@ fn added(text: &str, from: usize, by: usize, less: bool) -> Option<(Range<usize>
     // 64 bits, round past either end, as vim's.
     let (prefix, digits) = was.split_at(2);
     let now = u64::from_str_radix(digits, radix).ok()?.wrapping_add_signed(by);
-    let upper = digits.chars().rfind(char::is_ascii_alphabetic).is_some_and(|c| c.is_ascii_uppercase());
+    // In the case of its last letter, else its `X`'s.
+    let upper = was.chars().rfind(char::is_ascii_alphabetic).is_some_and(|c| c.is_ascii_uppercase());
     let now = match radix {
         2 => format!("{now:b}"),
         _ if upper => format!("{now:X}"),

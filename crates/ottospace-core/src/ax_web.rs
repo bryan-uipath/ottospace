@@ -565,6 +565,13 @@ pub fn hop(url: &str, reach: WebReach) -> Hop {
     }
 }
 
+/// `hop` for a frame within `page` (the main frame's address): a local file's frames may show local
+/// files, as its images do, since no task reads such a page. e.g. a mockup's `<iframe src="a.html">`.
+pub fn frame_hop(url: &str, page: &str, reach: WebReach) -> Hop {
+    let file = |url: &str| url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:///"));
+    if file(url) && file(page) { Hop::Go } else { hop(url, reach) }
+}
+
 /// Whether two addresses are one as Chromium writes it: scheme and host in any case, an empty path
 /// `/`. e.g. `HTTPS://Example.com` is `https://example.com/`.
 pub fn same_address(a: &str, b: &str) -> bool {
@@ -1486,6 +1493,19 @@ mod tests {
         assert_eq!(hop("https://example.com/a", WebReach::Public), Hop::Look("example.com".into()));
         assert!(matches!(hop("file:///etc/passwd", WebReach::Network), Hop::Stop(_)));
         assert_eq!(hop("about:blank", WebReach::Public), Hop::Go);
+    }
+
+    #[test]
+    fn a_local_files_frame_shows_a_local_file_and_a_web_pages_never() {
+        let page = "file:///w/index.html";
+        let frame = |url, page| frame_hop(url, page, WebReach::Local);
+        assert_eq!(frame("file:///w/opus/index.html#b", page), Hop::Go);
+        for web in ["https://made-up.example/", "http://127.0.0.1:5174/", "about:blank", ""] {
+            assert!(matches!(frame("file:///w/a.html", web), Hop::Stop(_)), "{web}");
+        }
+        assert!(matches!(frame("file://host/a.html", page), Hop::Stop(_)), "another machine's");
+        assert_eq!(frame("http://192.168.1.1/", page), Hop::Stop(NOT_LOOPBACK), "the web is still checked");
+        assert_eq!(frame("https://example.com/a", page), Hop::Look("example.com".into()));
     }
 
     #[test]

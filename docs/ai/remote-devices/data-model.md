@@ -103,7 +103,7 @@ empty, not "none". Nothing about the default branch's checks is held, so none is
 | `draft` | bool | |
 | `branch` | string or null | Its head branch |
 | `base` | string or null | The branch it merges into. Null for a merged or closed one |
-| `checks` | string or null | `passing`, `failing`, `pending`, `none` (it has none). Null for a merged or closed one: not read |
+| `checks` | string or null | `passing`, `failing`, `pending`, `none` (it has none). Null: not read (a merged or closed one, one past the newest 24 that no checkout is on) |
 | `worktree` | string or null | The checkout its branch is, by the name `repos` gives |
 | `task` | number or null | The live task working in that checkout |
 | `url` | string or null | Only a plain `https://github.com/<owner>/<repo>/pull/<n>` |
@@ -256,8 +256,10 @@ Mac's scroll position and the command a workspace offered there as they are.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `working` | number | Agents at work, as the status bar counts them: tasks that run, and sessions at work in a terminal |
+| `working` | number | Agents at work, as the status bar counts them: tasks that run, and sessions at work in a terminal. Not those in `background` |
 | `in_terminal` | number | Of `working`, those in a terminal, no task's |
+| `background` | number | Tasks whose agent's turn is over while a command of its runs (a build, a CI watch) |
+| `queued` | number | Tasks waiting for a place (`max_running_tasks`) |
 | `needs_you` | number | Tasks and terminal sessions waiting on the user, snoozed ones left out |
 | `cards` | number | The cards `GET cards` lists |
 | `usage` | object or null | The Mac's load as the status bar holds it; null while none is read |
