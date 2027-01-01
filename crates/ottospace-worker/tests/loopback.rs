@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use ottospace_core::workers::{Access, HOME_ALIAS};
 use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
 use ottospace_link::msg::{self, Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Tree, Work};
@@ -23,6 +24,7 @@ use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
 use ottospace_link::{Error, Keypair, Session};
 use ottospace_worker_core::control::Req;
 use ottospace_worker_core::lease::GRACE;
+use ottospace_worker_core::policy::Folder;
 
 // The window's client, as the window compiles it.
 #[path = "../src/client.rs"]
@@ -1461,6 +1463,30 @@ fn window_demo() {
         std::thread::sleep(Duration::from_millis(200));
     }
     drop(conn);
+}
+
+/// The window's levels, as it saves them: the runners found here, and *Full access* with a home folder's path only
+/// the worker knows.
+#[test]
+fn the_window_gives_each_runner_a_level() {
+    let (w, _conn) = World::started("window-level", 3_600_000, false);
+    let state = || match client::ask(&w.home().join("worker"), &Req::State) {
+        Asked::Reply(reply) => *reply.state.expect("a state"),
+        _ => panic!("no state"),
+    };
+    assert!(state().runners.iter().any(|r| r == "claude"), "{:?}", state().runners);
+    for level in [Access::Auto, Access::Full, Access::Ask] {
+        let mut policy = state().policy;
+        let home = Folder { alias: HOME_ALIAS.into(), path: String::new(), write: true, bypass: false };
+        policy.set_level("claude", level, home);
+        let base = Some(policy.rev);
+        let req = Req::Policy { policy: Some(Box::new(policy)), base };
+        let Asked::Reply(reply) = client::ask(&w.home().join("worker"), &req) else { panic!("no reply") };
+        assert!(reply.ok, "{}", reply.text);
+        let now = state().policy;
+        assert_eq!(now.level("claude"), level);
+        assert_eq!(now.whole().is_some_and(|f| !f.path.is_empty()), level == Access::Full);
+    }
 }
 
 /// Start at login: unset until chosen; on writes the entry that starts this worker (macOS: a

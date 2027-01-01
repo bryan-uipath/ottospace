@@ -2239,7 +2239,8 @@ impl Worker<'_> {
                         lease_left: live.driver.is_some().then(|| live.lease.left(now, self.policy.offline_limit)),
                     })
                     .collect();
-                let state = Shown { mains, jobs, policy: self.policy.clone(), locked: self.host.locked };
+                let runners = s.hello.runners.clone();
+                let state = Shown { mains, jobs, policy: self.policy.clone(), locked: self.host.locked, runners };
                 Reply { state: Some(Box::new(state)), ..Reply::ok("") }
             }
             Req::Stop { job, main } => {
