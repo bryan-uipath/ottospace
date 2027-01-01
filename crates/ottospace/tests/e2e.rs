@@ -3937,6 +3937,15 @@ fn deferred_picks(otto: &Otto) {
     let repo = task["repo"].as_str().unwrap_or_default();
     assert!(task["agent"] == "codex" && repo.ends_with("/web"), "{task}");
     assert!(task["session"].is_null() && otto.control_opt("talk:talk-start").is_some(), "nothing started");
+    // Its ⋯ has the same.
+    pick("talk:talk-more", "Set repository…");
+    let row = otto.wait_for("the repositories", |o| {
+        let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+        items.into_iter().find(|item| item["label"] == "app" && item["rect"].is_array())
+    });
+    let reply = otto.user_click(at(rect(&row["rect"]), 0.5, 0.5));
+    let repo = reply["state"]["tasks"]["list"][0]["repo"].clone();
+    assert!(repo.as_str().is_some_and(|repo| repo.ends_with("/app")), "{repo}");
 }
 
 /// A task whose agent never started (no stand-in agents: its start fails) keeps its line on show,
