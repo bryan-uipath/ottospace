@@ -429,6 +429,63 @@ pub struct Commit {
     pub cut: bool,
     /// In the whole stack, the pull request it is of (`commit_prs`); none: of none of them.
     pub pr: Option<u32>,
+    /// Who made it, and its message under the subject: of the history alone (`parse_history`).
+    pub by: String,
+    pub body: String,
+}
+
+/// A commit as the history says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Told<'a> {
+    pub title: &'a str,
+    /// The `area` of `feat(area): title`.
+    pub area: Option<&'a str>,
+    /// The pull request it came by: `title (#12)`, or `Merge pull request #12 from …`, its title the message's first line.
+    pub pr: Option<u32>,
+}
+
+/// What a semantic subject starts with (Conventional Commits).
+const TYPES: [&str; 12] =
+    ["feat", "fix", "perf", "refactor", "test", "docs", "ci", "build", "chore", "style", "revert", "deps"];
+
+impl Commit {
+    pub fn told(&self) -> Told<'_> {
+        let merged = self.subject.strip_prefix("Merge pull request #").and_then(|rest| rest.split_once(' '));
+        if let Some(pr) = merged.and_then(|(n, _)| n.parse().ok()) {
+            let said = self.body.lines().map(str::trim).find(|line| !line.is_empty());
+            let (title, area) = semantic(said.unwrap_or(&self.subject));
+            return Told { title, area, pr: Some(pr) };
+        }
+        let squashed = self.subject.strip_suffix(')').and_then(|rest| rest.rsplit_once(" (#"));
+        let squashed = squashed.and_then(|(title, n)| Some((title, n.parse().ok()?)));
+        let (subject, pr) = squashed.map_or((self.subject.as_str(), None), |(title, n)| (title, Some(n)));
+        let (title, area) = semantic(subject);
+        Told { title, area, pr }
+    }
+
+    /// Its page, as markdown: its title, whose it is, and its message.
+    pub(crate) fn page(&self) -> String {
+        let told = self.told();
+        let title = crate::spoken::one_line(told.title);
+        let by = (!self.by.is_empty()).then(|| self.by.clone());
+        let facts: Vec<String> =
+            told.pr.map(|n| format!("#{n}")).into_iter().chain(told.area.map(String::from)).chain(by).collect();
+        let said = if self.body.trim().is_empty() { "No description." } else { self.body.trim() };
+        crate::transcript::clean(&format!("# {title}\n\n{}\n\n{said}", facts.join(" · ")))
+    }
+}
+
+/// `feat(area)!: title` in its parts; anything else is a title.
+fn semantic(subject: &str) -> (&str, Option<&str>) {
+    let Some((head, title)) = subject.split_once(": ").filter(|(_, title)| !title.trim().is_empty()) else {
+        return (subject, None);
+    };
+    let head = head.strip_suffix('!').unwrap_or(head);
+    let (kind, area) = match head.strip_suffix(')').and_then(|head| head.split_once('(')) {
+        Some((kind, area)) => (kind, Some(area)),
+        None => (head, None),
+    };
+    if TYPES.contains(&kind) { (title.trim(), area) } else { (subject, None) }
 }
 
 /// How `git log` is to say a change's commits for `parse_commits`, with `--raw --numstat -z`.
@@ -437,12 +494,30 @@ pub const COMMITS_FORMAT: &str = "--format=%x01%H%x00%P%x00%ct%x00%s";
 /// Those commits, as git orders them; `true`: some of it is not what git says so, and they are not all. One with
 /// no parent, or a merge's two, is left out. Read field by field: a subject or a path may hold any mark of ours.
 pub fn parse_commits(out: &str) -> (Vec<Commit>, bool) {
+    parse_log(out, false)
+}
+
+/// `COMMITS_FORMAT` with who made each and its message, for `parse_history`.
+pub const HISTORY_FORMAT: &str = "--format=%x01%H%x00%P%x00%ct%x00%s%x00%an%x00%b";
+
+/// The same of a branch's history: a merge is there, as what it brought to its first parent.
+pub fn parse_history(out: &str) -> (Vec<Commit>, bool) {
+    parse_log(out, true)
+}
+
+/// The most kept of a message.
+const MAX_BODY: usize = 16_384;
+
+fn parse_log(out: &str, history: bool) -> (Vec<Commit>, bool) {
     let parts: Vec<&str> = out.split('\0').collect();
     let (mut commits, mut at) = (Vec::new(), 0);
     while at < parts.len() && !(at + 1 == parts.len() && parts[at].is_empty()) {
         let [id, parent, time, subject] = parts[at..].first_chunk().copied().unwrap_or_default();
         let Some(id) = id.strip_prefix('\x01').filter(|id| commit_id(id)) else { return (commits, true) };
-        let from = at + 4;
+        let words = |n: usize| parts.get(at + n).copied().filter(|_| history).unwrap_or_default();
+        let (by, body) = (crate::spoken::one_line(words(4)), words(5).chars().take(MAX_BODY).collect());
+        let parent = if history { parent.split(' ').next().unwrap_or_default() } else { parent };
+        let from = at + if history { 6 } else { 4 };
         at = from;
         // Each file's record and its paths, then each one's counts: a rename's has two paths.
         while let Some(part) = parts.get(at) {
@@ -455,13 +530,13 @@ pub fn parse_commits(out: &str) -> (Vec<Commit>, bool) {
                 None => 1,
             };
         }
-        let files = parts[from..at.min(parts.len())].join("\0");
+        let files = parts[from.min(parts.len())..at.min(parts.len())].join("\0");
         let (mut files, cut) = parse_change(files.trim_start_matches('\n'));
         files.iter_mut().for_each(|file| file.seen = format!("{id} {}", file.seen));
         let subject = subject.chars().filter(|c| !c.is_control()).take(200).collect();
         if commit_id(parent) {
             let at = time.parse::<u64>().unwrap_or(0).saturating_mul(1000);
-            commits.push(Commit { id: id.into(), parent: parent.into(), subject, at, files, cut, pr: None });
+            commits.push(Commit { id: id.into(), parent: parent.into(), subject, at, files, cut, pr: None, by, body });
         }
     }
     (commits, false)
@@ -1288,6 +1363,30 @@ index 1111111..2222222 100644
     }
 
     /// No subject and no path passes for a commit, or hides one.
+    #[test]
+    fn a_history_has_its_merges_whose_it_is_and_what_it_says() {
+        let id = |c: &str| c.repeat(40);
+        let head = |of: &str, parents: &str, subject: &str, body: &str| {
+            format!("\x01{}\0{parents}\0{}\0{subject}\0Ann\0{body}\0", id(of), 9)
+        };
+        let change = format!("\n:100644 100644 {} {} M\0a.rs\0", id("1"), id("2")) + "2\t1\ta.rs\0";
+        let merge = head(
+            "a",
+            &format!("{} {}", id("b"), id("c")),
+            "Merge pull request #12 from x/y",
+            "feat(ui): Rows\n\nWhy\t.\n",
+        );
+        let out = merge + &change + &head("b", &id("d"), "fix!: a (b) (#9)", "") + &head("d", "", "First", "");
+        let (commits, short) = parse_history(&out);
+        assert!(!short && commits.len() == 2, "one with no parent is left out");
+        assert_eq!((commits[0].parent.as_str(), commits[0].files.len()), (id("b").as_str(), 1));
+        assert_eq!(commits[0].told(), Told { title: "Rows", area: Some("ui"), pr: Some(12) });
+        assert_eq!(commits[1].told(), Told { title: "a (b)", area: None, pr: Some(9) });
+        assert!(commits[0].page().starts_with("# Rows\n\n#12 · ui · Ann\n\nfeat(ui)"));
+        let plain = Commit { subject: "Note: keep it".into(), ..commits[1].clone() };
+        assert_eq!(plain.told(), Told { title: "Note: keep it", area: None, pr: None });
+    }
+
     #[test]
     fn commits_are_read_field_by_field() {
         let id = |c: &str| c.repeat(40);

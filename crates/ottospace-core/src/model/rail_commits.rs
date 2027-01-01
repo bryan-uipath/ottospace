@@ -24,8 +24,16 @@ pub const MAX_COMMITS: usize = 200;
 
 impl Model {
     /// The commits of the change there, the newest first; the whole stack's by pull request, the top one's first.
-    /// None read yet: none.
+    /// None read yet: none. Those of the history while that is listed, or one of it read (`rail_history`).
     pub fn rail_commits(&self) -> &[Commit] {
+        if self.rail_past().is_some() || self.rail_history_listed() {
+            return self.rail_held_commits();
+        }
+        self.rail_change_commits()
+    }
+
+    /// The change's own, whatever is listed.
+    pub(super) fn rail_change_commits(&self) -> &[Commit] {
         let read = self.city_change(At::Rail).and_then(|change| change.commits.as_ref());
         read.map_or(&[], |(commits, _)| commits)
     }
@@ -34,7 +42,7 @@ impl Model {
     pub fn rail_commit(&self) -> Option<&Commit> {
         let (root, id) = self.side_rail.reading.commit.as_ref()?;
         self.empty_folder(At::Rail).filter(|at| at == root)?;
-        self.rail_commits().iter().find(|commit| commit.id == *id)
+        self.rail_change_commits().iter().chain(self.rail_held_commits()).find(|commit| commit.id == *id)
     }
 
     /// Their list is open.
@@ -45,8 +53,10 @@ impl Model {
     /// The lines of their list: each pull request's under its heading while the whole stack shows.
     pub fn rail_commit_lines(&self) -> Vec<CommitLine> {
         let (commits, root) = (self.rail_commits(), self.empty_folder(At::Rail).unwrap_or_default());
-        let mut lines = vec![CommitLine::All];
-        if !self.city_change(At::Rail).is_some_and(|change| change.commits_by_pr) {
+        // The history has no whole.
+        let past = self.rail_past().is_some();
+        let mut lines = if past { Vec::new() } else { vec![CommitLine::All] };
+        if past || !self.city_change(At::Rail).is_some_and(|change| change.commits_by_pr) {
             lines.extend((0..commits.len()).map(CommitLine::Commit));
             return lines;
         }
@@ -126,10 +136,20 @@ impl Model {
             return;
         }
         self.rail_write_end(effects);
+        // Back to the history: on the one that was read, its page closed.
+        if let (Some(past), None) = (self.rail_past().map(|commit| commit.id.clone()), &id) {
+            let reading = &mut self.side_rail.reading;
+            (reading.open, reading.pane, reading.rows.on) = (None, None, false);
+            reading.rows.at = Some(super::rail_review::Step::Commit { id: Some(past) });
+        }
         self.side_rail.reading.commit = self.empty_folder(At::Rail).map(String::from).zip(id);
         // Gone to under a folded heading: it opens.
         if let Some(of) = self.empty_folder(At::Rail).map(String::from).zip(self.rail_commit().map(|now| now.pr)) {
             self.side_rail.reading.prs_shut.remove(&of);
+        }
+        // One of the history starts at its message.
+        if self.rail_past().is_some() {
+            self.rail_brief_open();
         }
     }
 

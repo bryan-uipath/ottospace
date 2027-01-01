@@ -1621,7 +1621,7 @@ impl Workspace {
             let unsaved = || unsaved.map(|buffer| (buffer.version(), Arc::from(buffer.text())));
             let view = (self.viewers.entry(*id)).or_insert_with(|| {
                 let brief = base.as_ref().filter(|base| base.is_brief());
-                let brief = brief.and_then(|base| self.model.review_brief(&base.root)).map(|read| read.brief.clone());
+                let brief = brief.and_then(|base| self.model.brief_words(base));
                 FileView::new(
                     path.clone(),
                     *shows,
