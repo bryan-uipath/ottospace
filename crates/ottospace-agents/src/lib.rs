@@ -6,6 +6,7 @@
 //! panic. `driver::Driver` runs the process. Everything a model or a tool wrote is `Untrusted`:
 //! shown in the drawer, never in the control socket's state. Design: `docs/ai/agent-runners.md`.
 
+pub mod apps;
 pub mod attach;
 pub mod build;
 pub mod claude;
@@ -92,17 +93,24 @@ pub struct Ticket {
     kind: TicketKind,
     /// Everything the request asks to do, sanitised. At most `MAX_APPROVABLE` bytes.
     full: Untrusted,
+    /// The act in another app it asks for (`apps`), if it is one.
+    act: Option<apps::Act>,
 }
 
 impl Ticket {
     fn new(id: Value, kind: TicketKind) -> Self {
-        Self { id, kind, full: Untrusted::default() }
+        Self { id, kind, full: Untrusted::default(), act: None }
     }
 
     /// The whole payload the user approves, when `Event::Permission` said `cut`: a UI shows it
     /// before it offers Allow.
     pub fn full(&self) -> &Untrusted {
         &self.full
+    }
+
+    /// The act in another app it asks for: done once, if allowed.
+    pub fn act(&self) -> Option<&apps::Act> {
+        self.act.as_ref()
     }
 
     /// A worker's request, relayed (`id`: the main's number for it): the worker checks the answer.
@@ -292,6 +300,11 @@ pub enum Input {
         call: attach::Call,
         said: Result<String, String>,
     },
+    /// The answer to `Event::Apps`, or why there is none.
+    AppsTold {
+        call: apps::Call,
+        said: Result<apps::Said, String>,
+    },
     /// A side question ("btw", `RunnerSpec::structured.side_question`): answered from the
     /// session's context with no tools, never written to it. `history`: the earlier questions
     /// and answers of the same side thread, in order. `id` pairs it with its `Side*` events.
@@ -413,6 +426,11 @@ pub enum Event {
     Attach {
         call: attach::Call,
         file: attach::Attach,
+    },
+    /// A worker's job reads other apps' windows (`Tools::apps`): answered by `Input::AppsTold`.
+    Apps {
+        call: apps::Call,
+        ask: apps::Ask,
     },
     /// A worker's job asks something of its main (`confined`'s `tools`): answered by `Input::Attached`.
     Query {
@@ -627,9 +645,17 @@ pub fn structured(
     Some((argv, wire))
 }
 
+/// The tools of ours a worker's job has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tools {
+    /// Those of `attach`'s.
+    pub attach: attach::Tools,
+    /// `windows` and `window_read` (`apps`; Claude alone as yet).
+    pub apps: bool,
+}
+
 /// `structured`, held to `access` on the worker's settings alone (`RunnerSpec::confined`): Claude by its
-/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `tools`: those of
-/// `attach`'s it has.
+/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `tools`: ours it has.
 pub fn confined(
     runner: RunnerId,
     cwd: &Path,
@@ -637,15 +663,21 @@ pub fn confined(
     start: &Start,
     (access, write): (Access, bool),
     added: Vec<String>,
-    tools: attach::Tools,
+    tools: Tools,
 ) -> Option<(Argv, Box<dyn Wire>)> {
     let (argv, wire) = structured(runner, cwd, model, start, added)?;
     match runner {
-        RunnerId::Claude if tools.any() => {
-            Some((attach::allow(argv, tools), Box::new(claude::Claude::with_tools(tools))))
+        RunnerId::Claude if tools == Tools::default() => Some((argv, wire)),
+        RunnerId::Claude => {
+            let attach = tools.attach.names();
+            let mut servers: Vec<(&str, &[&str])> = Vec::new();
+            servers.extend(tools.attach.any().then_some((attach::SERVER, &attach[..])));
+            servers.extend(tools.apps.then_some((apps::SERVER, &apps::TOOLS[..])));
+            Some((mcp::allow_all(argv, &servers), Box::new(claude::Claude::with(tools))))
         }
-        RunnerId::Claude => Some((argv, wire)),
-        RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write, tools)?))),
+        RunnerId::Codex => {
+            Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write, tools.attach)?)))
+        }
     }
 }
 

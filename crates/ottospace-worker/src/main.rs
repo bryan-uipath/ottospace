@@ -14,6 +14,9 @@
 //! ottospace-worker policy [<file>]    show the policy, or replace it from a JSON file
 //! ottospace-worker access ask|auto|full [<runner>]  what a runner (Claude) does here unasked: nothing, what it judges safe, anything
 //! ottospace-worker access tasks on|off    whether a paired Mac may start one task with more than its runner has here
+//! ottospace-worker apps               the windows open here, and whether tasks may read their app (Windows)
+//! ottospace-worker apps read <window> [<query>]  its controls, as a task's agent reads them
+//! ottospace-worker apps allow|remove <app>  let tasks read an app (`uipath.studio.exe`), or no longer
 //! ottospace-worker variables          the names of the variables every task here gets, never a value
 //! ottospace-worker variables set      add or replace some: `NAME=value` lines (a `.env` file) on its stdin
 //! ottospace-worker variables remove <name>... | --all
@@ -21,6 +24,7 @@
 //! ottospace-worker start-at-login [on|off]  start `run` at the user's login (a LaunchAgent; Linux: a systemd user unit), or say whether it does
 //! ```
 
+mod apps;
 mod attach;
 mod autostart;
 mod client;
@@ -34,6 +38,8 @@ mod join;
 mod journal;
 mod keys;
 mod load;
+#[cfg(windows)]
+mod look;
 mod moves;
 mod pair;
 mod paths;
@@ -48,6 +54,8 @@ mod screen;
 mod signin;
 #[cfg(unix)]
 mod tree;
+#[cfg(windows)]
+mod uia;
 mod variables;
 #[cfg(windows)]
 mod win;
@@ -84,9 +92,10 @@ fn main() {
         ["forget", main] => home::Home::find().and_then(|home| control::forget(&home, main)),
         ["policy"] => home::Home::find().and_then(|home| control::policy(&home, None)),
         ["policy", file] => home::Home::find().and_then(|home| control::policy(&home, Some(file))),
+        ["apps", args @ ..] => home::Home::find().and_then(|home| apps::command(&home, args)),
         ["start-at-login"] => home::Home::find().and_then(|home| autostart::command(&home, None)),
         ["start-at-login", on] => home::Home::find().and_then(|home| autostart::command(&home, Some(on))),
-        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | address add|remove <main> <host:port> | login <runner> | signed-in <runner> | policy [<file>] | access ask|auto|full [<runner>] | access tasks on|off | variables [set | remove <name>...|--all] | start-at-login [on|off]".into()),
+        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | address add|remove <main> <host:port> | login <runner> | signed-in <runner> | policy [<file>] | access ask|auto|full [<runner>] | access tasks on|off | apps [read <window> [<query>] | look <window> <file> [<query>] | allow <app> | remove <app>] | variables [set | remove <name>...|--all] | start-at-login [on|off]".into()),
     };
     if let Err(why) = result {
         eprintln!("ottospace-worker: {why}");

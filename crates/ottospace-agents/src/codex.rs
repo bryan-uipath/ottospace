@@ -1023,6 +1023,7 @@ impl Wire for Codex {
                 };
                 Ok(vec![self.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Asked::Other)])
             }
+            Input::AppsTold { .. } => Err(Refused("Codex reads no apps yet")),
             Input::Attached { call, said } => Ok(vec![attach::told(&call, &said)]),
             // `RunnerSpec::structured.side_question` is false: none is offered.
             Input::SideQuestion { .. } => Err(Refused("Codex takes no side questions yet")),

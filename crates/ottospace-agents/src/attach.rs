@@ -34,7 +34,7 @@ impl Tools {
         self.evidence || self.queries || self.notes
     }
 
-    fn names(self) -> Vec<&'static str> {
+    pub(crate) fn names(self) -> Vec<&'static str> {
         let evidence = self.evidence.then_some(TOOL);
         let queries = [MACHINES, TASK_NEW].into_iter().filter(|_| self.queries);
         evidence.into_iter().chain(queries).chain(self.notes.then_some(MEMORY)).collect()
@@ -76,11 +76,6 @@ pub(crate) enum Heard {
     Reply(String),
     Attach(Call, Attach),
     Query(Call, Query),
-}
-
-/// `argv` with this server and its `tools`, allowed.
-pub(crate) fn allow(argv: crate::Argv, tools: Tools) -> crate::Argv {
-    mcp::allow(argv, SERVER, &tools.names())
 }
 
 /// What control request `request`'s `message` asks. A call that is not one of `tools`' is refused here.

@@ -61,6 +61,8 @@ use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
 const RING: usize = 4096;
 const TICK: Duration = Duration::from_millis(25);
 const VITALS: Duration = Duration::from_secs(5);
+/// The most reads of other apps' windows at once, all jobs'.
+const SEEING: usize = 4;
 /// How long a write to a main may block before it is dropped.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The most of a request the main is asked to approve: it sees all it approves.
@@ -104,6 +106,16 @@ type Lifeline = ();
 
 /// What the threads hand the loop.
 pub(crate) enum In {
+    /// A job's read of other apps' windows ended; `rev`: the policy it was let under.
+    Seen {
+        main: Key,
+        job: JobId,
+        call: agents::apps::Call,
+        rev: u64,
+        said: Result<(agents::apps::Said, Option<crate::apps::Marks>), String>,
+        /// It acted: its answer is given whatever changed since, as it may be done.
+        acted: bool,
+    },
     Up {
         main: Key,
         link: u64,
@@ -210,6 +222,10 @@ struct Live {
     exit: Option<(Option<i32>, Option<i32>)>,
     /// Its usage windows as last said, for a main that asks later.
     limits: Vec<msg::Window>,
+    /// What its last read of each other app's window numbered.
+    marks: BTreeMap<u64, Vec<crate::apps::Mark>>,
+    /// Acts in other apps allowed and not done yet: each is done once.
+    allowed: Vec<agents::apps::Act>,
 }
 
 impl Live {
@@ -225,6 +241,8 @@ impl Live {
             turn: false,
             exit: None,
             limits: Vec::new(),
+            marks: BTreeMap::new(),
+            allowed: Vec::new(),
         }
     }
 }
@@ -248,6 +266,8 @@ struct Worker<'h> {
     /// Files jobs' agents attached, each job's first on its way, and how many there were.
     attached: BTreeMap<(Key, JobId), VecDeque<Sending>>,
     attaches: u64,
+    /// Reads of other apps' windows under way.
+    seeing: usize,
     /// What jobs' agents asked of their mains, not answered yet.
     queries: Queries,
     /// Images of prompts not given to their agents yet.
@@ -364,6 +384,7 @@ impl<'h> Worker<'h> {
             moves: BTreeMap::new(),
             attached: BTreeMap::new(),
             attaches: 0,
+            seeing: 0,
             queries: Queries::default(),
             first: BTreeMap::new(),
             making: BTreeMap::new(),
@@ -685,6 +706,24 @@ impl Worker<'_> {
                 for frame in frames {
                     self.frame(main, link, &frame);
                 }
+            }
+            In::Seen { main, job, call, rev, said, acted } => {
+                self.seeing -= 1;
+                // Locked, or the policy changed, while it was read: what it read is not given.
+                let said = match (self.host.locked, rev == self.policy.rev) {
+                    _ if acted => said,
+                    (true, _) => Err(Why::Locked.text().into()),
+                    (_, false) => Err("what may be read changed meanwhile: try again".into()),
+                    _ => said,
+                };
+                let live = self.live.get_mut(&(main, job.clone()));
+                let said = said.map(|(said, marks)| {
+                    if let Some((live, (window, marks))) = live.zip(marks) {
+                        live.marks.insert(window, marks);
+                    }
+                    said
+                });
+                self.input(main, &job, Input::AppsTold { call, said });
             }
             In::Frame { main, link, frame } => self.frame(main, link, &frame),
             In::Down { main, link } => {
@@ -1346,6 +1385,56 @@ impl Worker<'_> {
         self.send(main, &ToMain::Part { job, n, data, last });
     }
 
+    /// A job's agent reads other apps' windows: each app decided by the policy, read off this thread, as an app
+    /// may be slow to say.
+    fn see(&mut self, main: Key, job: JobId, call: agents::apps::Call, ask: agents::apps::Ask) {
+        // An act is one that was allowed, word for word, and once. `auto` asks for it too (`Flags::auto`).
+        let mut marks = Vec::new();
+        let acted = matches!(ask, agents::apps::Ask::Act(_));
+        if let agents::apps::Ask::Act(act) = &ask {
+            self.read_lock();
+            let live = self.live.get_mut(&(main, job.clone()));
+            let allowed = live.is_some_and(|live| {
+                // The next one needs a read of what this one changed.
+                marks = live.marks.remove(&act.window).unwrap_or_default();
+                let at = live.allowed.iter().position(|allowed| allowed == act);
+                at.map(|at| live.allowed.remove(at)).is_some()
+            });
+            if !allowed {
+                let said = Err("not done: it was not approved".into());
+                return self.input(main, &job, Input::AppsTold { call, said });
+            }
+        }
+        let refused = match self.jobs.get(&main, &job).cloned() {
+            None => "that job is not known there",
+            Some(_) if self.seeing >= SEEING => "too many reads at once: try again",
+            Some(_) if self.host.locked => Why::Locked.text(),
+            Some(j) => {
+                self.seeing += 1;
+                let (policy, host, tx) = (of_job(&self.policy, &j), self.host, self.tx.clone());
+                let rev = self.policy.rev;
+                std::thread::spawn(move || {
+                    let may = |app: &str| {
+                        let tool = if acted { Tool::App(app) } else { Tool::See(app) };
+                        let request =
+                            Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
+                        match policy.decide(&request, Origin::Main(main), host) {
+                            Decision::Allow => Ok(()),
+                            Decision::Deny(why) => Err(why.text().to_string()),
+                            // Asked, and allowed: `allowed`, above.
+                            Decision::AskMain if acted => Ok(()),
+                            Decision::AskMain | Decision::AskLocal => Err(Why::NobodyHere.text().to_string()),
+                        }
+                    };
+                    let said = crate::apps::answer(&ask, &marks, &may);
+                    let _ = tx.send(In::Seen { main, job, call, rev, said, acted });
+                });
+                return;
+            }
+        };
+        self.input(main, &job, Input::AppsTold { call, said: Err(refused.into()) });
+    }
+
     /// A job's agent attaches a file: checked here, sent once those before it are kept. Refused at once with no
     /// main to take it: nothing waits for one.
     fn attach(&mut self, main: Key, job: JobId, call: Call, file: Attach) {
@@ -1659,12 +1748,14 @@ impl Worker<'_> {
                 args.extend(j.spec.told.iter().flat_map(|text| ottospace_core::agents::told_args(r, text)));
                 let write = whole || self.policy.folder(&j.spec.alias).is_some_and(|f| f.write);
                 let conn = self.conns.get(&main);
-                let tools = Tools {
+                let attach = Tools {
                     // Only where a file may go and there is a main to take it (§12).
                     evidence: j.dir.is_some() && conn.is_some_and(|conn| conn.evidence),
                     queries: conn.is_some_and(|conn| conn.queries),
                     notes: conn.is_some_and(|conn| conn.notes),
                 };
+                let apps = crate::apps::CAN && !self.policy.apps.is_empty();
+                let tools = agents::Tools { attach, apps };
                 agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args, tools)
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
@@ -1840,6 +1931,7 @@ impl Worker<'_> {
             Carried::Ask { ticket, tool, station, label, detail, questions } => {
                 self.ask(main, job, ticket, (tool, station, label, detail, questions));
             }
+            Carried::Apps(call, ask) => self.see(main, job, call, ask),
             Carried::Attach(call, file) => self.attach(main, job, call, file),
             Carried::Query(call, query) => self.query(main, job, call, query),
             Carried::Closed(ticket) => {
@@ -1914,6 +2006,8 @@ impl Worker<'_> {
         // command reaches any file unasked.
         let named = match policy.level(&j.spec.runner) {
             Access::Full => paths::Files::None,
+            // What is typed in another app may be a path: the app's to open, and shown to who approves it.
+            _ if ticket.act().is_some() => paths::Files::None,
             _ => paths::files(&tool, &full, station == Station::Files),
         };
         match named {
@@ -1952,7 +2046,7 @@ impl Worker<'_> {
             (decision, reason) = (Decision::Deny(Why::Invalid("too long to show the main")), None);
         }
         match decision {
-            Decision::Allow => self.input(main, &job, Input::Answer { ticket, answer: agents::Answer::Allow }),
+            Decision::Allow => self.allow(main, &job, ticket),
             Decision::AskMain => {
                 // This run's nonce in it: an answer from before a restart (whose tickets restart
                 // at 1) matches nothing now.
@@ -1984,6 +2078,14 @@ impl Worker<'_> {
         }
     }
 
+    /// `ticket` allowed: an act in another app is noted, for its call to be done.
+    fn allow(&mut self, main: Key, job: &JobId, ticket: agents::Ticket) {
+        if let Some((live, act)) = self.live.get_mut(&(main, job.clone())).zip(ticket.act()) {
+            live.allowed.push(act.clone());
+        }
+        self.input(main, job, Input::Answer { ticket, answer: agents::Answer::Allow });
+    }
+
     fn answer(&mut self, main: Key, a: msg::Answer) {
         // Of its kind (a question's answers, one each), checked before the ticket is spent.
         let shown = self.live.get(&(main, a.job.clone())).and_then(|l| l.tickets.get(&a.ticket)).map(|(_, p)| p);
@@ -2008,7 +2110,7 @@ impl Worker<'_> {
             return;
         };
         let answer = match a.answer {
-            msg::Reply::Allow => agents::Answer::Allow,
+            msg::Reply::Allow => return self.allow(main, &a.job, ticket),
             msg::Reply::Deny { message } => agents::Answer::Deny { message },
             msg::Reply::Questions { answers } => agents::Answer::Questions(
                 answers

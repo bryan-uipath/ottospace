@@ -807,7 +807,12 @@ fn auto_starts_the_runner_in_its_own_mode_and_still_asks_the_main() {
     conn.send(&start("j1", "app", 2));
     conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
-    assert!(argv.contains("--permission-mode\nauto\n") && !argv.contains("\"ask\""), "{argv}");
+    // No command or fetch is asked by rule: only an act in another app.
+    assert!(argv.contains("--permission-mode\nauto\n") && !argv.contains("\"Bash\",\"WebFetch\""), "{argv}");
+    assert!(
+        argv.contains(r#""ask":["mcp__ottospace_apps__window_press","mcp__ottospace_apps__window_set"]"#),
+        "{argv}"
+    );
     assert!(argv.contains("--setting-sources\n\n"), "confined as ever: {argv}");
     assert!(access(&w, &["ask"]));
     drop(conn);
@@ -816,7 +821,7 @@ fn auto_starts_the_runner_in_its_own_mode_and_still_asks_the_main() {
     conn.send(&start("j2", "app", 3));
     conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
-    assert!(argv.contains("--permission-mode\ndefault\n") && argv.contains("\"ask\""), "{argv}");
+    assert!(argv.contains("--permission-mode\ndefault\n") && argv.contains("\"ask\":[\"Bash\",\"WebFetch\""), "{argv}");
     // The main no longer allows commands, nor does anyone here: what runs them unasked ends.
     assert!(access(&w, &["auto"]));
     drop(conn);
@@ -2059,6 +2064,84 @@ fn answered(fake: &Path, id: &str) -> String {
         }
         assert!(Instant::now() < deadline, "{id} was never answered: {said}");
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A job's agent has `windows` and `window_read` once its machine's user allowed an app, and is told only of that
+/// app's windows: one not allowed reads as none.
+#[cfg(windows)]
+#[test]
+fn a_jobs_agent_reads_only_the_apps_allowed_here() {
+    let mut w = World::new("apps");
+    w.pair();
+    w.grant(60_000);
+    let allowed = w.command(&["apps", "allow", "Ow-Not-Open.exe"]).output().unwrap();
+    assert!(allowed.status.success(), "{}", String::from_utf8_lossy(&allowed.stderr));
+    let call = |id: &str, name: &str, arguments: &str| {
+        format!(
+            r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_apps","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}}}}}"#
+        )
+    };
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    let press = |app: &str| format!(r#"{{"window":65552,"app":"{app}","ref":1,"control":"Run debug"}}"#);
+    let asks = |id: &str, app: &str| {
+        let input = press(app);
+        format!(
+            r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"can_use_tool","tool_name":"mcp__ottospace_apps__window_press","input":{input}}}}}"#
+        )
+    };
+    let calls = [
+        call("a1", "windows", "{}"),
+        call("a2", "window_read", r#"{"window":65552}"#),
+        call("a4", "window_look", r#"{"window":65552}"#),
+        call("a3", "window_press", &press("ow-not-open.exe")),
+        asks("p1", "notepad.exe"),
+        asks("p2", "ow-not-open.exe"),
+    ];
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    conn.send(&ToWorker::Start {
+        job: JobId("apps-0001".into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 2,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    });
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    let fake = w.dir.0.join("fake");
+    let answered = |id: &str| answered(&fake, id);
+    // A press never approved is not done, though its call came; one in an app not allowed is not even asked.
+    let press = answered("a3");
+    assert!(press.contains("it was not approved"), "{press}");
+    let other = answered("p1");
+    assert!(other.contains(r#""behavior":"deny""#), "{other}");
+    // A locked screen (a runner with no desktop) refuses both: also nothing read.
+    let windows = answered("a1");
+    assert!(windows.contains("no window of an app you may read is open") || windows.contains("locked"), "{windows}");
+    // Read once it answered: it is written as the fake starts.
+    let argv = std::fs::read_to_string(fake.join("argv")).unwrap();
+    assert!(
+        argv.contains("mcp__ottospace_apps__windows,mcp__ottospace_apps__window_read,mcp__ottospace_apps__window_look"),
+        "{argv}"
+    );
+    let read = answered("a2");
+    assert!(read.contains(r#""isError":true"#), "{read}");
+    let look = answered("a4");
+    assert!(look.contains(r#""isError":true"#) && !look.contains("image/png"), "{look}");
+    // One in the app allowed is the main's to answer, the app and the control in its words. Locked: denied here.
+    if !windows.contains("locked") {
+        let seen = conn.until(|m| matches!(m, ToMain::Pending { pending, .. } if !pending.is_empty()), 20);
+        let Some(ToMain::Pending { pending, .. }) = seen.last() else { panic!("{seen:#?}") };
+        assert_eq!(pending[0].label, "ow-not-open.exe");
+        assert!(pending[0].detail.contains("Run debug"), "{pending:#?}");
     }
 }
 

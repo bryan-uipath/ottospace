@@ -14,12 +14,12 @@ use ottospace_sessions::claude::{describe, message_id};
 use ottospace_sessions::station;
 use serde_json::{Value, json};
 
-use crate::attach;
 use crate::payload::Payload;
 use crate::{
     Answer, Argv, Event, Input, MAX_DETAIL, MAX_TEXT, Output, Race, Refused, Start, Ticket, TicketKind, Untrusted,
     Wire, kind_of, model_of, opaque, session_of,
 };
+use crate::{apps, attach};
 
 /// Flags every session gets. Streams in and out, partial text, and permission prompts to us.
 /// `--verbose` is required for stream-json output in print mode. `--replay-user-messages`: without
@@ -185,8 +185,8 @@ pub struct Claude {
     wakes: Vec<(String, WakeCall)>,
     /// A thought's `thinking_tokens` was said, and nothing whole has come since.
     thinking: bool,
-    /// Those of `attach`'s it has.
-    tools: attach::Tools,
+    /// The tools of ours it was started with.
+    tools: crate::Tools,
 }
 
 /// A call whose result says when the agent wakes. Seen in 2.1.356: `ScheduleWakeup`'s
@@ -306,8 +306,8 @@ impl Claude {
         Self::default()
     }
 
-    /// One started with `attach::allow`.
-    pub(crate) fn with_tools(tools: attach::Tools) -> Self {
+    /// One started with `tools` allowed (`confined`).
+    pub(crate) fn with(tools: crate::Tools) -> Self {
         Self { tools, ..Self::default() }
     }
 
@@ -606,11 +606,18 @@ impl Claude {
     fn control(&mut self, record: &Value, out: &mut Output) {
         let Some(id) = request_id(record) else { return };
         let request = &record["request"];
-        if self.tools.any() && request["subtype"] == "mcp_message" && request["server_name"] == attach::SERVER {
-            match attach::heard(&record["request_id"], &request["message"], self.tools) {
+        if self.tools.attach.any() && request["subtype"] == "mcp_message" && request["server_name"] == attach::SERVER {
+            match attach::heard(&record["request_id"], &request["message"], self.tools.attach) {
                 attach::Heard::Reply(line) => out.replies.push(line),
                 attach::Heard::Attach(call, file) => out.events.push(Event::Attach { call, file }),
                 attach::Heard::Query(call, query) => out.events.push(Event::Query { call, query }),
+            }
+            return;
+        }
+        if self.tools.apps && request["subtype"] == "mcp_message" && request["server_name"] == apps::SERVER {
+            match apps::heard(&record["request_id"], &request["message"]) {
+                apps::Heard::Reply(line) => out.replies.push(line),
+                apps::Heard::Ask(call, ask) => out.events.push(Event::Apps { call, ask }),
             }
             return;
         }
@@ -623,7 +630,12 @@ impl Claude {
         }
         let tool = request["tool_name"].as_str().unwrap_or("");
         let input = request["input"].clone();
-        let (station, label) = describe(tool, &input);
+        let act = apps::asked(tool, &input).filter(|_| self.tools.apps);
+        // An act in another app is the app's to be decided by.
+        let (station, label) = match &act {
+            Some(act) => (ottospace_core::activity::Station::Apps, act.app.clone()),
+            None => describe(tool, &input),
+        };
         // The CLI's `permission_suggestions` are never read: an answer grants this call alone.
         let (payload, claim) = payload(tool, &input, &request["blocked_path"]);
         let tool_label = station::tool_label(tool);
@@ -633,7 +645,7 @@ impl Claude {
         let shown = asks.then(|| questions(&input)).flatten();
         let mut event = match unreadable {
             true => ask.denied(UNREADABLE),
-            false => ask.event(Ticket::new(id.clone(), TicketKind::Claude { input })),
+            false => ask.event(Ticket { act, ..Ticket::new(id.clone(), TicketKind::Claude { input }) }),
         };
         // The agent asks the user: a question card. One a card cannot show is a permission card.
         if let (Event::Permission { questions, .. }, Some(shown)) = (&mut event, shown) {
@@ -977,6 +989,7 @@ impl Wire for Claude {
                 let request = json!({"subtype": "set_permission_mode", "mode": mode.id()});
                 json!({"type": "control_request", "request_id": id, "request": request})
             }
+            Input::AppsTold { call, said } => return Ok(vec![apps::told(&call, &said)]),
             Input::Attached { call, said } => return Ok(vec![attach::told(&call, &said)]),
             Input::SideQuestion { .. } if !RunnerId::Claude.spec().structured.side_question => {
                 return Err(Refused("no side questions"));

@@ -1,6 +1,6 @@
 //! A tool server of ours in a Claude Code session: MCP over the pipes the app already holds to the CLI
 //! (`mcp_message` control lines, an `sdk` server of its `--mcp-config`). No process, socket or file of its own.
-//! `lookups` and `attach` are its users.
+//! `lookups`, `attach` and `apps` are its users.
 
 use serde_json::{Value, json};
 
@@ -30,9 +30,19 @@ pub(crate) enum Back {
 }
 
 /// `argv` with a server of ours named `server`, and its `tools` allowed.
-pub(crate) fn allow(mut argv: crate::Argv, server: &str, tools: &[&str]) -> crate::Argv {
-    let config = json!({ "mcpServers": { server: { "type": "sdk", "name": server } } }).to_string();
-    let allowed: Vec<String> = tools.iter().map(|tool| format!("mcp__{server}__{tool}")).collect();
+pub(crate) fn allow(argv: crate::Argv, server: &str, tools: &[&str]) -> crate::Argv {
+    allow_all(argv, &[(server, tools)])
+}
+
+/// `allow` for several, in one config: none, `argv` as it is.
+pub(crate) fn allow_all(mut argv: crate::Argv, servers: &[(&str, &[&str])]) -> crate::Argv {
+    if servers.is_empty() {
+        return argv;
+    }
+    let named = servers.iter().map(|(name, _)| (name.to_string(), json!({ "type": "sdk", "name": name })));
+    let config = json!({ "mcpServers": named.collect::<serde_json::Map<_, _>>() }).to_string();
+    let allowed = servers.iter().flat_map(|(server, tools)| tools.iter().map(move |t| format!("mcp__{server}__{t}")));
+    let allowed: Vec<String> = allowed.collect();
     argv.args.extend(["--mcp-config".into(), config, "--allowedTools".into(), allowed.join(",")]);
     argv
 }
@@ -71,14 +81,18 @@ pub(crate) fn told(back: &Back, said: &Result<String, String>) -> String {
     let (Ok(text) | Err(text)) = said;
     match back {
         Back::Control { request, id } => {
-            let result = json!({ "content": [{ "type": "text", "text": text }], "isError": said.is_err() });
-            answer(request, id, "result", result)
+            told_in(request, id, vec![json!({ "type": "text", "text": text })], said.is_err())
         }
         Back::Rpc { id } => {
             let content = json!([{ "type": "inputText", "text": text }]);
             json!({ "id": id, "result": { "contentItems": content, "success": said.is_ok() } }).to_string()
         }
     }
+}
+
+/// `told`, in content blocks, to Claude Code.
+pub(crate) fn told_in(request: &Value, id: &Value, content: Vec<Value>, failed: bool) -> String {
+    answer(request, id, "result", json!({ "content": content, "isError": failed }))
 }
 
 /// A JSON-RPC answer (`part`: `result` or `error`) in the control line that carries it. A notification
