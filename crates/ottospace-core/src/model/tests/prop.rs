@@ -1865,7 +1865,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::OpenRepo { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoClick { path: g.repo_path(), axis: g.axis() },
-    |g| Action::RepoNewTask { path: g.repo_path(), axis: g.axis() },
+    |g| Action::RepoNewTask { path: g.repo_path(), axis: (!g.rng.one_in(2)).then(|| g.axis()) },
     |g| Action::ProjectNewTask { path: g.project_path() },
     |g| Action::RepoFold { path: g.repo_path(), fold: g.rng.pick(&[None, Some(true), Some(false)]) },
     |g| Action::WorktreeEdit { repo: g.repo_path() },
@@ -8583,6 +8583,13 @@ impl Run {
         // A line of the user's put aside stays there until a box takes it back, or a later line
         // of the user's is put aside: never for an empty line or a client's. That later line may be
         // back in a box already: the empty place arrived at took it (seed 26).
+        // A repository's + picks it in the box: a `>tag` typed in the line goes, and a `%machine` that does not share
+        // it; the rest stays.
+        let words = |field: &Field| -> Vec<String> {
+            field.text().split_whitespace().filter(|word| !word.starts_with(['>', '%'])).map(String::from).collect()
+        };
+        let plus = origin == Origin::User && matches!(action, Action::RepoNewTask { axis: None, .. });
+        let repicked = |line: &Field| plus && m.compose.as_ref().is_some_and(|now| words(now) == words(line));
         if let Some(line) = kept_before {
             let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == line || !kept.theirs);
             let later = origin == Origin::User
@@ -8590,7 +8597,7 @@ impl Run {
                 && line_before.as_ref().is_some_and(|l| !l.is_empty())
                 && m.compose_line() == line_before.as_ref();
             ensure!(
-                aside || later || m.compose.as_ref() == Some(&line),
+                aside || later || repicked(&line) || m.compose.as_ref() == Some(&line),
                 "{origin:?}'s {action:?} lost the line put aside"
             );
         }
@@ -8643,7 +8650,7 @@ impl Run {
             if let Some(field) = field.filter(|_| clicks) {
                 let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == field);
                 ensure!(
-                    m.compose.as_ref() == Some(&field) || aside,
+                    m.compose.as_ref() == Some(&field) || aside || repicked(&field),
                     "{origin:?}'s {action:?} lost the new task's line"
                 );
             }
@@ -14677,9 +14684,23 @@ fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
     let repo = Repo { name: "q".repeat(994), path: "/code/app-2".into(), branch: None, worktrees: vec![] };
     replay(&[
         Action::SetRepos { repos: vec![repo] }.into(),
-        Action::RepoNewTask { path: "/code/app-2".into(), axis: Axis::Right }.into(),
+        Action::RepoNewTask { path: "/code/app-2".into(), axis: Some(Axis::Right) }.into(),
         Action::ComposeTag { mark: '>' }.sent_by(Origin::System),
         Action::ComposeComplete.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A repository's + took a line put aside back with its `>ap` replaced by the pick (seed 1402).
+#[test]
+fn a_repositorys_plus_replaces_the_kept_lines_place() {
+    let worktree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
+    let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![worktree] };
+    replay(&[
+        Action::SetRepos { repos: vec![app] }.into(),
+        Action::OpenCompose { text: "fix zoom >ap".into() }.into(),
+        Action::TalkCycle { delta: 2 }.into(),
+        Action::RepoNewTask { path: "/code/app-2".into(), axis: None }.into(),
     ])
     .unwrap();
 }

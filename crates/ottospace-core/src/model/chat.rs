@@ -887,12 +887,14 @@ impl Model {
     }
 
     /// True if `subject`'s agent can go on in another permission mode now (`structured.set_mode`): it
-    /// runs in a native view here and is not on its way out. Never a worker's: its policy says what it may do.
+    /// runs in a native view here and is not on its way out. Never a worker's: its policy says what it may do; nor one
+    /// that only reads (`agents::reader_args`).
     pub fn talk_modes(&self, subject: &Subject) -> bool {
         let live = self.chat(subject).is_some_and(|chat| chat.transcript.live) && self.agent_runs(subject);
         let live = live && !self.is_ending(subject) && !self.is_switching(subject);
         let runner = self.runner_of(subject).filter(|_| live && !self.on_worker(subject));
-        runner.is_some_and(|runner| runner.spec().structured.set_mode)
+        let reads = subject.task().is_some_and(|id| self.task_reads(id));
+        !reads && runner.is_some_and(|runner| runner.spec().structured.set_mode)
     }
 
     /// The permission mode `subject`'s agent is in, as its CLI names it; not said yet, the one picked.
@@ -1033,7 +1035,8 @@ impl Model {
         let picked = self.views.iter().find(|(of, _)| of == subject).map(|(_, view)| *view);
         let native = self.drawable(subject);
         // A worker's task is drawn from its events: it has no terminal here.
-        if self.on_worker(subject) {
+        // Nor does one that only reads: its flags are the structured run's.
+        if self.on_worker(subject) || subject.task().is_some_and(|id| self.task_reads(id)) {
             return View::Native;
         }
         picked.filter(|_| native).unwrap_or(if native { self.conversation_view } else { View::Terminal })
@@ -4127,7 +4130,7 @@ pub(in crate::model) mod tests {
 
     /// A task whose own agent runs follows its events, not its session's file: a long quiet run
     /// stays Running, a question keeps it under Needs you while the file is written (task 151).
-    /// Only an idle one, gone on with and nothing sent, needs you once its file is quiet.
+    /// An idle one, gone on with and nothing sent, needs you at once.
     #[test]
     fn a_running_agents_session_file_moves_its_task_only_when_idle_and_quiet() {
         const MINUTE: u64 = 60_000;
@@ -4151,12 +4154,12 @@ pub(in crate::model) mod tests {
         events(&mut m, &one, vec![ask(1)]);
         seen(&mut m, 11 * MINUTE, 0);
         assert_eq!(state(&m), Some(State::NeedsYou));
-        // Gone on with, nothing sent: it runs at once, and is the user's once its file is quiet.
+        // Gone on with, nothing sent: the user's, also while the file is written.
         m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         m.starting.push((one.clone(), None));
         m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
         seen(&mut m, 12 * MINUTE, 0);
-        assert_eq!(state(&m), Some(State::Running));
+        assert_eq!(state(&m), Some(State::NeedsYou));
         seen(&mut m, 16 * MINUTE, 4 * MINUTE);
         assert_eq!(state(&m), Some(State::NeedsYou));
     }

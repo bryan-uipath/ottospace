@@ -216,7 +216,7 @@ mod tests {
             body: None,
             by: None,
         });
-        m.update(Action::RepoNewTask { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::RepoNewTask { path: "/code/app".into(), axis: Some(Axis::Right) });
         assert_eq!((m.panes.len(), m.compose_placed()), (0, true));
     }
 

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::edit::Field;
-use crate::factories::{Factory, Kind, Station};
+use crate::factories::{Decision, Factory, Kind, Station};
 use crate::factory_city::Step;
 use crate::inline_input::InlineInput;
 use crate::later::Starts;
@@ -111,6 +111,9 @@ pub enum Event {
         /// Its queue released it (`release: auto`), not the user.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         auto: bool,
+        /// The commit its worktree was at: what a reviewer reads. The shell's, as it writes the entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
     },
     /// That try is over. `Done`: on to `to`, or through if there is none; else back to its queue.
     Ended {
@@ -125,6 +128,12 @@ pub enum Event {
         output: BTreeMap<String, String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<String>,
+        /// A reviewer's, of the commit it was started at. `Escalate`: it stays there, the user's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decision: Option<Decision>,
+        /// What it found wrong.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        findings: Vec<String>,
     },
     /// The user is done with it.
     Finished {
@@ -157,6 +166,7 @@ pub struct Prints {
 pub struct Run {
     pub station: String,
     pub since: u64,
+    pub commit: Option<String>,
 }
 
 /// One thing to do, at one station.
@@ -176,8 +186,19 @@ pub struct Packet {
     /// How the last try ended, and in which words.
     pub last: Option<(How, String)>,
     pub pr: Option<String>,
+    /// The last reviewer's word, until it is worked on again.
+    pub review: Option<Review>,
     /// The routine station that found it, and what it said of it. None: the user typed it.
     pub found: Option<Origin>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Review {
+    pub station: String,
+    pub decision: Decision,
+    pub findings: Vec<String>,
+    /// What it read: a yes is to this commit alone.
+    pub commit: Option<String>,
 }
 
 /// A packet's tries at one agent station.
@@ -218,6 +239,7 @@ impl Packet {
             runs: BTreeMap::new(),
             last: None,
             pr: None,
+            review: None,
             found,
         }
     }
@@ -326,19 +348,20 @@ impl State {
             }
             Event::On(prints) => (self.on, self.fails) = (Some(prints.clone()), 0),
             Event::Off => self.on = None,
-            Event::Started { packet, station, attempt, auto, .. } => {
+            Event::Started { packet, station, attempt, auto, commit, .. } => {
                 let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
                 if it.run.is_some() || !it.open() || *attempt != it.attempts + 1 {
                     return Err(format!("entry {}: packet {packet} cannot start", entry.n));
                 }
-                (it.run, it.attempts) = (Some(Run { station: station.clone(), since: entry.at }), *attempt);
+                (it.run, it.attempts) =
+                    (Some(Run { station: station.clone(), since: entry.at, commit: commit.clone() }), *attempt);
                 it.runs.entry(station.clone()).or_default().tries += 1;
                 self.starts.push(entry.at);
                 if !auto {
                     self.fails = 0;
                 }
             }
-            Event::Ended { packet, how, said, pr, to, .. } => {
+            Event::Ended { packet, how, said, pr, to, decision, findings, .. } => {
                 let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
                 let Some(run) = it.run.take() else {
                     return Err(format!("entry {}: packet {packet} was not at work", entry.n));
@@ -352,10 +375,16 @@ impl State {
                     _ => self.fails += 1,
                 }
                 if *how == How::Done {
-                    let runs = it.runs.entry(run.station).or_default();
+                    let runs = it.runs.entry(run.station.clone()).or_default();
                     *runs = Runs { tries: 0, done: runs.done + 1 };
+                    it.review = decision.map(|decision| {
+                        let (station, findings) = (run.station.clone(), findings.clone());
+                        Review { station, decision, findings, commit: run.commit }
+                    });
                     match to {
                         Some(to) => it.station = to.clone(),
+                        // At the reviewer, the queue it came from or not.
+                        None if *decision == Some(Decision::Escalate) => it.station = run.station,
                         None => it.finished = true,
                     }
                 }
@@ -396,13 +425,14 @@ impl State {
         here
     }
 
-    /// Why `packet` waits for the user in a queue of `factory` that releases by itself. None: it goes in its turn.
-    pub fn holds(&self, factory: &Factory, queue: &Station, packet: &Packet) -> Option<String> {
+    /// Why `packet` waits for the user at `at`, a queue of `factory` that releases by itself or an agent it came to. None:
+    /// it goes in its turn.
+    pub fn holds(&self, factory: &Factory, at: &Station, packet: &Packet) -> Option<String> {
         // Shown here alone, so that it is in sight (`queued`): it may have been past this queue.
-        if packet.station != queue.id {
+        if packet.station != at.id {
             return Some("Its station left the file: you send it".into());
         }
-        let to = match factory.way(queue) {
+        let to = match factory.way(at) {
             Ok(to) => to,
             Err(why) => return Some(format!("Can't go: {why}")),
         };
@@ -412,7 +442,9 @@ impl State {
         let rounds = to.agent().and_then(|agent| agent.rounds);
         // Sent once by the user, their yes holds for its next tries.
         let outside = packet.attempts == 0 && packet.found.as_ref().is_some_and(|found| found.external);
+        let escalated = packet.review.as_ref().is_some_and(|review| review.decision == Decision::Escalate);
         let why = match packet.last {
+            _ if escalated => Some("Its reviewer asks you to decide"),
             _ if outside => Some("It read what others wrote: you send it"),
             Some((How::Stopped, _)) => Some("It was stopped: you send it again"),
             Some((How::Failed, _)) if runs.tries >= most => Some("Out of attempts: you send it again"),
