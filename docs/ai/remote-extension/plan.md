@@ -52,7 +52,7 @@ export type Tasks = {
   /** What is said in one, without what you typed and did not send. */
   conversation(id: number): Promise<Conversation>;
   /** Permission `tasks: "start"`. `started: false`: filed, and it waits. `busy`: past a limit. `repo`: its folder. */
-  start(task: { title: string; body?: string; repo?: string; runner?: string; project?: string; priority?: number }): Promise<{ id: number; started: boolean }>;
+  start(task: { title: string; body?: string; repo?: string; /** A saved agent's name, else a runner's; one there is not is refused. */ agent?: string; project?: string; priority?: number }): Promise<{ id: number; started: boolean }>;
   /** Permission `tasks: "steer"`, as are the two below. Queued if its agent works. */
   message(id: number, text: string): Promise<void>;
   /** Ends its turn. */
@@ -257,7 +257,7 @@ it did not have still asks, and What Runs shows it and takes it back. Never for 
 | | |
 |---|---|
 | `tasks` | `read`: `list`, `brief`, and the lists of repositories, agents, machines, routines, projects and pull requests. `start`. `steer`: `message`, `stop`, `snooze`, the queue. `unasked`. |
-| `say` | To have words, or a recording, read: it runs no tool and gives back what it would do. Each act is then a call, with its own permission and limits. It reads a conversation only with `conversations` |
+| `say` | To have words, or a recording, read: it runs no tool and gives back what it would do. Each act is then a call, with its own permission and limits. It is told of your tasks, repositories and agents only with `tasks: read`, and of a conversation only with `conversations` |
 | `conversations` | `read`: `conversation`, `output`, and their events |
 | `cards`, `terminals` | `read`, and `answer` or `type` |
 | `changes` | `read`: `changes`, `diff`, `workspace` (its panes by name; a screen is `terminals`' alone), `city` |
