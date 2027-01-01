@@ -41855,13 +41855,19 @@ fn a_factorys_approved_fix_lands() {
     }
     let app = app.canonicalize().unwrap();
     std::fs::write(app.join("made_up.rs"), "fn made_up() {}\n").unwrap();
-    for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-qm", "made up"]] {
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["add", "-A"],
+        &["commit", "-qm", "made up"],
+        &["remote", "add", "origin", "https://github.com/o/app.git"],
+    ] {
         let mut git = Command::new("git");
         git.arg("-C").arg(&app).args(["-c", "user.name=a", "-c", "user.email=a@b.c"]).args(args);
         assert!(git.status().unwrap().success(), "{args:?}");
     }
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     std::fs::copy(here.join("../ottospace-agents/tests/fakes/claude"), bin.join("claude")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
     let gh = home.join("gh");
     let script = std::fs::read_to_string(here.join("tests/fixtures/factory-land/gh")).unwrap();
     std::fs::write(&gh, script.replace("APP", &format!("'{}'", app.display()))).unwrap();

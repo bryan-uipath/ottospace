@@ -205,17 +205,18 @@ An `access: read` agent in another station's worktree reads finished work and ch
 
 - **Who says so**: `release: ask`, the user (Land on its card); `release: auto`, the gate itself, named in the question to turn the factory on
   (`land → merged`). Their yes is given once: what is not green yet is waited for.
-- **What is looked at**: GitHub, by the user's `gh`, every minute while a packet is at the gate. It must be the user's own pull request,
-  at the commit the reviewer read, with no conflict, its checks and the base branch's last commit green.
+- **What is looked at**: GitHub, by the user's `gh`, every minute while a packet is at the gate. It must be the user's own pull request, in a repository that is
+  a remote of theirs (by itself: into its default branch), at the commit the reviewer read, with no conflict, its checks green and the base branch's last commit not red. Looked at again right before each write: GitHub
+  binds no label to a commit, so a push in the moment between is caught at the next look, and whoever merges must check the commit.
 - **Then** it is made ready and labelled `ready-to-land`, which the repository must have. In line, **Take it back** takes both off.
 - **Not so**: a later push that is in its worktree goes back to the reviewer; a failed check, a conflict, a commit that is not there, or the label taken
   away by whoever merges, back the way the reviewer sends changes, told why. `rounds` bounds it, then the user's. **Send back** does it with the user's note.
   Its label comes off, and it is a draft again, before anyone works on it.
 - **A red base** is waited for: nobody is asked.
 - **The log first**: the label is in it as `asked` before GitHub is told, so a quit in between is set right at the next look. Off or changed since, the factory
-  labels nothing new; what the user or it said yes to goes on.
+  labels nothing new; what the user or it said yes to goes on. Its gate gone from the file: the label comes off.
 - Merged, by anyone, it rides into the code and is done. Closed, it is the user's.
-- Checks' names and the lander's comments are others' words: told to an agent as data.
+- A label taken away is told with the pull request's last comment, if the user or one who may write to the repository made it: a stranger's reaches no agent. Checks' names and that comment are told as data.
 
 The reviewer here is the only one: a repository whose rules ask for more has them in its fixer's or reviewer's instructions.
 

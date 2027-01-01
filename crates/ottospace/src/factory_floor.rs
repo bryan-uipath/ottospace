@@ -1146,7 +1146,7 @@ impl Workspace {
                 let (word, last) = (format!("Back from {gate}:"), (How::Stopped, why.clone()));
                 packet_said(("factory-back", n as usize), &word, &last, "")
             });
-            let last = packet.last.as_ref().filter(|_| run.is_none() && back.is_none());
+            let last = packet.last.as_ref().filter(|_| run.is_none() && back.is_none() && !at_gate);
             let why = last.map(|(how, said)| {
                 // A reviewer's word: of which commit, and what it found, on its hover.
                 let review = packet.review.as_ref();
@@ -1163,7 +1163,6 @@ impl Workspace {
                 });
                 packet_said(("factory-said", n as usize), &word, &(*how, said.clone()), &found)
             });
-            let why = why.filter(|_| !at_gate);
             let lands = at_gate.then(|| self.packet_gate(id, factory, packet, cx));
             let row =
                 div().flex().items_center().gap_1().child(title).child(said).children(pr).children(start).child(act);

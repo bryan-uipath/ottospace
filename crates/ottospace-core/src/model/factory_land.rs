@@ -34,9 +34,8 @@ pub struct Watched {
     pub tag: Tag,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stands {
-    #[default]
     Open,
     Merged,
     Closed,
@@ -60,6 +59,27 @@ pub struct Look {
     /// A check of the base branch's last commit failed.
     pub base_red: bool,
     pub base: String,
+    /// `base` is the repository's default branch.
+    pub base_default: bool,
+    /// Its last comment by the user or one who may write to the repository: nobody else's is told to an agent.
+    pub comment: Option<String>,
+}
+
+/// Why a pull request could not be looked at, or not labelled. `stays`: another look will not do; the user's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unseen {
+    pub why: String,
+    pub stays: bool,
+}
+
+impl Look {
+    /// It may be labelled: as the core decides, and the shell again right before. Of commit `head` alone. A base whose
+    /// checks still run is not red.
+    pub fn clear(&self, head: &str) -> bool {
+        let green = matches!(self.checks, Checks::Passing | Checks::None);
+        let same = self.stands == Stands::Open && self.mine && self.head == head;
+        same && green && self.conflicts == Some(false) && !self.base_red
+    }
 }
 
 /// What a look asks for.
@@ -84,11 +104,14 @@ fn gate(station: &Station) -> Option<bool> {
     }
 }
 
-/// `packet` off its gate: to where its reviewer sends changes, told `why`. Nowhere: it stays, the user's.
+/// Where `packet`'s reviewer sends changes.
+fn fixes<'a>(factory: &'a Factory, packet: &Packet) -> Option<&'a String> {
+    factory.station(&packet.review.as_ref()?.station)?.next(Some(Decision::Changes))
+}
+
+/// `packet` off its gate, back to be worked on, told `why`. Nowhere to go: it stays, the user's.
 fn back_to_fix(factory: &Factory, packet: &Packet, why: String, user: bool) -> Event {
-    let reviewer = packet.review.as_ref().and_then(|review| factory.station(&review.station));
-    let to = reviewer.and_then(|station| station.next(Some(Decision::Changes))).cloned();
-    Event::Back { packet: packet.id, to, why, user }
+    Event::Back { packet: packet.id, to: fixes(factory, packet).cloned(), why, user }
 }
 
 /// What `look` asks for, of `packet` at `at`, its gate (None: it is elsewhere). `on`: the factory is.
@@ -97,18 +120,24 @@ fn next(factory: &Factory, at: Option<&Station>, packet: &Packet, look: &Look, o
     let log = |event| Some(Next::Log(event));
     let stay = |why: &str| log(Event::Back { packet: id, to: None, why: why.into(), user: false });
     let here = at.and_then(gate).filter(|_| packet.open());
-    match look.stands {
-        Stands::Merged if packet.open() && (here.is_some() || packet.landing) => {
-            return log(Event::Merged { packet: id });
-        }
-        Stands::Open => {}
-        _ if packet.tag != Tag::Off => return log(Event::Tag { packet: id, tag: Tag::Off }),
-        Stands::Closed if here.is_some() && packet.held.is_none() => return stay("Its pull request was closed"),
-        _ => return None,
+    let tagged = packet.tag != Tag::Off;
+    if look.stands == Stands::Merged {
+        return match packet.open() && (here.is_some() || packet.landing || tagged) {
+            true => log(Event::Merged { packet: id }),
+            false => tagged.then_some(Next::Log(Event::Tag { packet: id, tag: Tag::Off })),
+        };
     }
-    // No longer to be merged: its label goes, and it is a draft again, before anything else.
-    if !packet.landing && packet.tag != Tag::Off {
-        return match look.labelled || !look.draft {
+    let open = look.stands == Stands::Open;
+    if packet.landing && here.is_none() {
+        return stay("Its gate left the file");
+    }
+    if packet.landing && !open {
+        return stay("Its pull request was closed");
+    }
+    // No longer to be merged: its label goes, and it is a draft again, before anything else. Closed, the label alone: it
+    // may be opened again.
+    if !packet.landing && tagged {
+        return match look.labelled || open && !look.draft {
             true => Some(Next::Tag(false)),
             false => log(Event::Tag { packet: id, tag: Tag::Off }),
         };
@@ -116,6 +145,9 @@ fn next(factory: &Factory, at: Option<&Station>, packet: &Packet, look: &Look, o
     let auto = here?;
     if packet.held.is_some() || !on && !packet.landing {
         return None;
+    }
+    if !open {
+        return stay("Its pull request was closed");
     }
     let review = packet.review.as_ref().filter(|review| review.decision == Decision::Approve)?;
     let commit = review.commit.as_ref()?;
@@ -131,7 +163,7 @@ fn next(factory: &Factory, at: Option<&Station>, packet: &Packet, look: &Look, o
         }
         let (there, was) = (short(&look.head), short(commit));
         return fix(format!(
-            "Its pull request is at {there}, the reviewed work at {was}: push it, so that they are one"
+            "Its pull request is at {there}, the reviewed work at {was}: bring the two together, losing neither, and push"
         ));
     }
     if look.conflicts == Some(true) {
@@ -145,17 +177,20 @@ fn next(factory: &Factory, at: Option<&Station>, packet: &Packet, look: &Look, o
         return fix(format!("Checks failed{named}"));
     }
     if !packet.landing {
-        return if auto { log(Event::Land { packet: id, auto: true }) } else { None };
+        return match auto {
+            true if !look.base_default => stay(&format!("It goes into {}: land it yourself", look.base)),
+            true => log(Event::Land { packet: id, auto: true }),
+            false => None,
+        };
     }
     match packet.tag {
         Tag::On if look.labelled => None,
         Tag::On => {
-            fix(format!("Whoever merges took its {LABEL} label away: the last comments on its pull request say why"))
+            let said = look.comment.as_ref().map(|said| format!(": {said}")).unwrap_or_default();
+            fix(format!("Whoever merges took its {LABEL} label away{said}"))
         }
         Tag::Asked if look.labelled && !look.draft => log(Event::Tag { packet: id, tag: Tag::On }),
-        _ if look.base_red || look.conflicts.is_none() || !matches!(look.checks, Checks::Passing | Checks::None) => {
-            None
-        }
+        _ if !look.clear(commit) => None,
         Tag::Asked => Some(Next::Tag(true)),
         Tag::Off => log(Event::Tag { packet: id, tag: Tag::Asked }),
     }
@@ -167,8 +202,7 @@ impl Model {
         let of = |factory: &Factory| -> Vec<Watched> {
             let (Some(log), Some(repo)) = (self.factory_log(factory), factory.repo.as_ref()) else { return Vec::new() };
             let at_gate = |packet: &&Packet| {
-                let here = packet.open() && packet.held.is_none() && packet.run.is_none();
-                here && factory.station(&packet.station).is_some_and(|at| gate(at).is_some())
+                packet.open() && packet.held.is_none() && self.packet_gate(factory, packet).is_some()
             };
             let watched = log.packets().filter(|packet| packet.tag != Tag::Off || at_gate(packet));
             let watched = watched.filter_map(|packet| {
@@ -197,21 +231,36 @@ impl Model {
         &mut self,
         file: &str,
         id: PacketId,
-        look: Result<Look, String>,
+        look: Result<Look, Unseen>,
         effects: &mut Vec<Effect>,
     ) {
         // Asked before the factory, or the packet, was done with it.
         let Some(watched) = self.lands().into_iter().find(|one| one.file == file && one.packet == id) else { return };
-        let next = look.as_ref().ok().and_then(|look| {
-            let factory = self.factories.listed.iter().find(|factory| factory.file == file)?;
+        let next = self.factories.listed.iter().find(|factory| factory.file == file).and_then(|factory| {
             let log = self.factory_log(factory)?;
             let packet = log.packet(id)?;
-            let on = self.factory_power(factory) == Power::On;
-            match next(factory, self.packet_gate(factory, packet), packet, look, on)? {
-                Next::Log(event) => {
+            let next = match &look {
+                Ok(look) => {
+                    let on = self.factory_power(factory) == Power::On;
+                    next(factory, self.packet_gate(factory, packet), packet, look, on)?
+                }
+                Err(unseen) => {
+                    let gate = unseen.stays && self.packet_gate(factory, packet).is_some();
+                    let why = unseen.why.clone();
+                    (gate && packet.held.is_none()).then_some(Next::Log(Event::Back {
+                        packet: id,
+                        to: None,
+                        why,
+                        user: false,
+                    }))?
+                }
+            };
+            match (next, &look) {
+                (Next::Log(event), _) => {
                     log.next(event, self.now).map(|entry| Effect::FactoryLog { file: file.into(), entry })
                 }
-                Next::Tag(on) => Some(Effect::FactoryTag { watched, head: look.head.clone(), on }),
+                (Next::Tag(on), Ok(look)) => Some(Effect::FactoryTag { watched, head: look.head.clone(), on }),
+                _ => None,
             }
         });
         self.factories.looks.insert((file.into(), id), look);
@@ -230,8 +279,7 @@ impl Model {
         let why = match gate(at)? {
             _ if reviewed.is_none_or(|review| review.commit.is_none()) => "No review of its commit: you merge it",
             _ if packet.pr.is_none() => "It has no pull request",
-            _ if self.factory_power(factory) == Power::Off => "The factory is off",
-            _ if self.factory_power(factory) == Power::Changed => "Its file or an agent changed: turn it on again",
+            _ if let Some(why) = self.factory_off(factory) => why,
             true => return None,
             false => "Lands when you say so",
         };
@@ -263,8 +311,7 @@ impl Model {
 
     /// Whether `packet` may be sent back with the user's note: its reviewer has somewhere to send it.
     pub fn packet_returns(&self, factory: &Factory, packet: &Packet) -> bool {
-        let back = || matches!(back_to_fix(factory, packet, String::new(), true), Event::Back { to: Some(_), .. });
-        packet.open() && self.packet_gate(factory, packet).is_some() && back()
+        packet.open() && self.packet_gate(factory, packet).is_some() && fixes(factory, packet).is_some()
     }
 
     /// The entry the user's note on packet `id` makes: back to be worked on again.
@@ -281,7 +328,7 @@ impl Model {
         let Some(commit) = commit.filter(|_| packet.pr.is_some() && packet.held.is_none()) else { return Vec::new() };
         let look = match self.factories.looks.get(&(factory.file.clone(), packet.id)) {
             None => return vec![(None, "Looking at its pull request".into())],
-            Some(Err(why)) => return vec![(None, format!("GitHub can't be read: {why}"))],
+            Some(Err(unseen)) => return vec![(None, format!("GitHub can't be read: {}", unseen.why))],
             Some(Ok(look)) => look,
         };
         let same = look.head == commit;
@@ -345,6 +392,8 @@ mod tests {
             failed: Vec::new(),
             base_red: false,
             base: "main".into(),
+            base_default: true,
+            comment: None,
         }
     }
 
@@ -443,13 +492,13 @@ mod tests {
             (Look { checks: Checks::Failing, failed: vec!["the_menu".into()], ..green() }, "Checks failed: the_menu"),
             (Look { conflicts: Some(true), ..green() }, "It conflicts with main"),
             (Look { head: "c0".into(), ..green() }, "Its pull request is at c0, the reviewed work at c1"),
-            (green(), "took its ready-to-land label away"),
+            (green(), "took its ready-to-land label away: No\n| red"),
         ] {
             let mut city = in_line();
             let effects = looked(&mut city, Look { labelled: why.starts_with("took"), draft: false, ..look.clone() });
             if why.starts_with("took") {
                 assert_eq!(tags(&effects), [false; 0], "labelled: in line");
-                looked(&mut city, Look { draft: false, ..green() });
+                looked(&mut city, Look { draft: false, comment: Some("No\nred".into()), ..green() });
             }
             assert_eq!(at(&city).0, "fix", "{why}");
             assert!(at(&city).1.unwrap().contains("label is coming off"), "no push while it may be merged");
@@ -494,13 +543,9 @@ mod tests {
         city.step(Step::Pick(Some("land".into())));
         city.step(Step::Return(1));
         assert_eq!(city.m.open_field().map(|(name, _)| name), Some("packet"));
-        for text in ["say why", ""] {
-            if !text.is_empty() {
-                let edit = crate::edit::Edit::Insert(text.into());
-                city.send(Action::FieldEdit { edit }.sent_by(Origin::User));
-                city.send(Action::InlineSubmit.sent_by(Origin::User));
-            }
-        }
+        let edit = crate::edit::Edit::Insert("say why".into());
+        city.send(Action::FieldEdit { edit }.sent_by(Origin::User));
+        city.send(Action::InlineSubmit.sent_by(Origin::User));
         assert_eq!((at(&city).0.as_str(), city.m.inline_input.is_none()), ("fix", true));
         city.tick(3_000);
         let fix = city.agent();
@@ -552,5 +597,56 @@ mod tests {
         let back = ride(Event::Back { packet: 1, to: Some("fix".into()), why: "x".into(), user: false });
         let (first, then) = (moving(&back, 0.1).unwrap(), moving(&back, back.seconds() - 0.1).unwrap());
         assert!(first.0 != then.0 && first.1 == Tone::Back, "two belts: {first:?} {then:?}");
+    }
+
+    #[test]
+    fn closed_its_label_comes_off_all_the_same_and_merged_it_is_over_wherever_it_was() {
+        let mut city = in_line();
+        let closed = Look { stands: Stands::Closed, ..labelled() };
+        looked(&mut city, closed.clone());
+        assert_eq!(at(&city).1.as_deref(), Some("Its pull request was closed"));
+        assert_eq!(tags(&looked(&mut city, closed.clone())), [false], "it may be opened again");
+        looked(&mut city, Look { labelled: false, ..closed });
+        assert_eq!(at(&city), ("land".into(), Some("Its pull request was closed".into())));
+
+        // Sent back, and merged before its label was off.
+        let mut city = in_line();
+        looked(&mut city, Look { checks: Checks::Failing, ..labelled() });
+        assert_eq!(at(&city).0, "fix");
+        looked(&mut city, Look { stands: Stands::Merged, ..labelled() });
+        assert!(city.state().packet(1).unwrap().merged.is_some());
+        assert_eq!(city.tick(3_000), [], "nothing more is done on it");
+    }
+
+    #[test]
+    fn a_gate_that_left_the_file_lands_nothing() {
+        let mut city = in_line();
+        let mut factory = city.m.factories.listed[0].clone();
+        factory.stations.truncate(3);
+        city.send(Action::SetFactories { on: true, listed: vec![factory] }.sent_by(Origin::System));
+        looked(&mut city, labelled());
+        assert!(!city.state().packet(1).unwrap().landing);
+        assert_eq!(tags(&looked(&mut city, labelled())), [false]);
+    }
+
+    #[test]
+    fn what_another_look_will_not_change_is_the_users() {
+        let unseen = |stays| {
+            let look = Err(Unseen { why: "x".into(), stays });
+            Action::FactoryLooked { file: FILE.into(), packet: 1, look }.sent_by(Origin::System)
+        };
+        let mut city = approved(true);
+        assert_eq!(city.send(unseen(false)), []);
+        assert_eq!(at(&city).1, None, "looked at again");
+        city.send(unseen(true));
+        assert_eq!(at(&city).1.as_deref(), Some("x"));
+        // By itself into the default branch alone.
+        let mut city = approved(true);
+        let other = Look { base: "next".into(), base_default: false, ..green() };
+        looked(&mut city, other.clone());
+        assert_eq!(at(&city).1.as_deref(), Some("It goes into next: land it yourself"));
+        city.step(Step::Land(1));
+        looked(&mut city, other.clone());
+        assert_eq!(tags(&looked(&mut city, other)), [true]);
     }
 }

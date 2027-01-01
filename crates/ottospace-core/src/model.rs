@@ -3869,7 +3869,7 @@ pub enum Action {
     FactoryLooked {
         file: String,
         packet: u64,
-        look: Result<crate::model::factory_land::Look, String>,
+        look: Result<crate::model::factory_land::Look, crate::model::factory_land::Unseen>,
     },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
@@ -22213,7 +22213,11 @@ mod tests {
             Action::SetFactories { on: true, listed: Vec::new() },
             Action::SetFactoryLog { file: "/f/a.yml".into(), log: Ok(Vec::new()) },
             Action::FactoryResult { task: 1, given: Default::default() },
-            Action::FactoryLooked { file: "/f/a.yml".into(), packet: 1, look: Err(text()) },
+            Action::FactoryLooked {
+                file: "/f/a.yml".into(),
+                packet: 1,
+                look: Err(crate::model::factory_land::Unseen { why: text(), stays: true }),
+            },
             Action::FactoryLogged {
                 file: "/f/a.yml".into(),
                 entry: crate::factory_log::State::default().add("todo", "a", 1).unwrap(),

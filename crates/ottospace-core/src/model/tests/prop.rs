@@ -4544,7 +4544,7 @@ const MAKERS: &[Make] = &[
     |g| Action::FactoryLooked {
         file: g.name(&["/f/a.yml", "/f/b.yml"]),
         packet: g.rng.below(4) as u64,
-        look: Err(g.text()),
+        look: Err(crate::model::factory_land::Unseen { why: g.text(), stays: g.rng.coin() }),
     },
     |g| {
         let entry = crate::factory_log::State::default().add("todo", "a", 1).unwrap();
@@ -12937,6 +12937,7 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Pin" => out += "crate::model::own_layers::Pin",
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
+            _ if token == "Unseen" => out += "crate::model::factory_land::Unseen",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             _ if field.as_deref() == Some("mode") && out.starts_with("Action::CallMode") => {

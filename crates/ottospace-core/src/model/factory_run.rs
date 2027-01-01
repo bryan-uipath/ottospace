@@ -436,10 +436,11 @@ impl Model {
         let here = |station: &&Station| log.queued(factory, &station.id).iter().any(|p| p.id == id);
         let at = factory.stations.iter().find(here).ok_or("it is in no queue")?;
         let to = factory.way(at)?;
-        if log.packet(id).is_some_and(|packet| packet.tag != Tag::Off) {
+        let packet = log.packet(id).ok_or("no such packet")?;
+        if packet.tag != Tag::Off {
             return Err("its label is coming off its pull request".into());
         }
-        self.packet_tree(factory, log.packet(id).ok_or("no such packet")?, to)?;
+        self.packet_tree(factory, packet, to)?;
         if self.factory_fresh(factory, id).is_none_or(|fresh| !self.fresh_ok(&fresh)) {
             return Err("its repository is not in your list".into());
         }
@@ -497,6 +498,15 @@ impl Model {
         self.packet_tree(factory, self.factory_log(factory)?.packet(*packet)?, to).ok()?
     }
 
+    /// Why nothing goes on in `factory`. None: it is on.
+    pub(super) fn factory_off(&self, factory: &Factory) -> Option<&'static str> {
+        match self.factory_power(factory) {
+            Power::Off => Some("The factory is off"),
+            Power::Changed => Some("Its file or an agent changed: turn it on again"),
+            Power::On => None,
+        }
+    }
+
     /// Why `packet` waits for the user at `at` (`State::holds`), or its worktree is gone.
     pub fn packet_holds(&self, factory: &Factory, at: &Station, packet: &Packet) -> Option<String> {
         if matches!(at.kind, Kind::Gate { .. }) {
@@ -507,11 +517,7 @@ impl Model {
             self.packet_tree(factory, packet, to).err().map(|why| format!("Can't go: {why}"))
         };
         // Begun, and nothing goes on: in a queue the work has yet to start.
-        let off = || match self.factory_power(factory) {
-            Power::Off => Some("The factory is off".to_string()),
-            Power::Changed => Some("Its file or an agent changed: turn it on again".into()),
-            Power::On => None,
-        };
+        let off = || self.factory_off(factory).map(String::from);
         let holds = self.factory_log(factory)?.holds(factory, at, packet).or_else(gone);
         holds.or_else(|| at.agent().and_then(|_| off()))
     }
@@ -1317,7 +1323,7 @@ pub(super) mod tests {
 
     impl City {
         /// Packet 1 fixed and committed: its review, started by itself.
-        pub(crate) fn in_review() -> (City, TaskId) {
+        fn in_review() -> (City, TaskId) {
             let mut city = City::on_of(reviewed());
             let effects = city.step(Step::Start(1));
             city.made(&effects);

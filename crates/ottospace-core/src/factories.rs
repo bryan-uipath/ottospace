@@ -479,7 +479,8 @@ pub struct Factories {
     /// The last entry each file's log was asked for by itself, and when: one not written is not asked for at once again.
     pub(crate) asked: BTreeMap<String, (u64, u64)>,
     /// The last look at each packet's pull request, by file (`model::factory_land`).
-    pub(crate) looks: BTreeMap<(String, u64), Result<crate::model::factory_land::Look, String>>,
+    pub(crate) looks:
+        BTreeMap<(String, u64), Result<crate::model::factory_land::Look, crate::model::factory_land::Unseen>>,
 }
 
 impl Factories {
