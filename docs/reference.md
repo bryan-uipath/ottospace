@@ -3010,7 +3010,7 @@ Trusted networks lists this Mac's network interfaces (`Wi-Fi · en0  192.168.1.2
 address says `tailnet`); a click checks one or unchecks it, written to `workers.interfaces`. Under
 them, the address a worker types (`192.168.1.20:7879`) with Copy. To pair a worker: check a network
 it shares with this Mac, Pair a worker…, then on the worker pair with that address (the window's
-field, or `ottospace-worker pair <address>`), which shows a code; type it in the dialog (three
+field, or `ottospace-worker pair <address>`; another Mac's: [`osi worker`](install.md#another-mac-as-a-worker)), which shows a code; type it in the dialog (three
 groups of seven, masked; a paste takes the whole code), Continue ↵. Both show six digits, and the
 dialog what the worker lets this Mac do (its grants to write or run; the rest behind Everything else
 it allows): when they match, Allow on the worker, then Pair here; esc is Doesn't match. The code is good for one pairing within
