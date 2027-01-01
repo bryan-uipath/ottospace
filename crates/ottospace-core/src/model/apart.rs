@@ -2,7 +2,7 @@
 //! member's, unless the user's line said `+shared`. What a request may do is asked here (`docs/ai/agents-call.md`).
 
 use super::{Action, Effect, Model, PaneId};
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 use crate::tasks::{Caller, TaskId};
 
 /// Why a member's key, label or act on what is on show is refused: it lands wherever the user is, another
@@ -92,8 +92,8 @@ impl Model {
 
     /// Whether what the user types now is about a pane `caller` may not know of.
     pub fn apart_typing(&self, caller: Caller) -> bool {
-        match &self.mark_input {
-            Some(MarkInput::Address { pane, .. } | MarkInput::Comment { pane, .. }) => {
+        match &self.inline_input {
+            Some(InlineInput::Address { pane, .. } | InlineInput::Comment { pane, .. }) => {
                 self.apart(*pane, caller).is_err()
             }
             _ => false,

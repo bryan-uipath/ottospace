@@ -3,7 +3,6 @@
 //! while something is live and the screen is not locked. The bun side: `assets/config-ts/live.ts`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
@@ -26,9 +25,16 @@ const WEIGH: Duration = Duration::from_millis(200);
 /// What a live item said, for the loop.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Said {
-    Item { file: File, id: String, said: Result<Option<Item>, String> },
+    Item {
+        file: File,
+        id: String,
+        said: Result<Option<Item>, String>,
+    },
     /// It froze too often: it is not called any more.
-    Off { file: File, id: String },
+    Off {
+        file: File,
+        id: String,
+    },
 }
 
 enum Tell {
@@ -170,11 +176,15 @@ impl Kept {
                     told => told.ok(),
                 },
             };
+            let mut wants = false;
             for tell in first.into_iter().chain(told.try_iter()) {
-                self.told(tell);
+                match tell {
+                    Tell::Want(want) => (self.want, wants) = (want, true),
+                    tell => self.told(tell),
+                }
             }
             let is = !self.want.is_empty() && locked();
-            if std::mem::replace(&mut self.locked, is) != is {
+            if std::mem::replace(&mut self.locked, is) != is || wants {
                 self.wanted();
             }
             self.hear();
@@ -197,10 +207,7 @@ impl Kept {
 
     fn told(&mut self, tell: Tell) {
         match tell {
-            Tell::Want(want) => {
-                self.want = want;
-                self.wanted();
-            }
+            Tell::Want(want) => self.want = want,
             Tell::Value(value) => {
                 self.value = value;
                 let all = self.keeper.changed(self.now());
@@ -301,7 +308,7 @@ impl Kept {
                 Do::Load { file, hash } => {
                     let text = (self.texts)(&file, &hash);
                     let put = |text: String| match &self.process {
-                        Some(process) => process.dir.put(&format!("{file}/config.ts"), &text),
+                        Some(process) => process.dir.put(&file, &text),
                         None => Err("its process is gone".into()),
                     };
                     match text.and_then(put) {
@@ -354,7 +361,7 @@ impl Kept {
     }
 }
 
-/// The texts of the files that may be live: the user's as turned on, ours as shipped.
+/// What a file is called in the process: ours, or the user's `config.ts`.
 pub(crate) fn name(built_in: bool) -> &'static str {
     if built_in { "ours" } else { "yours" }
 }
@@ -374,9 +381,14 @@ mod tests {
         };
         let (tx, rx) = channel();
         let text = format!("{HEAD}{text}");
-        let mut live = Live::new(move || Ok(bun.clone()), Box::new(move |_, _| Ok(text.clone())), || false, move |said| {
-            let _ = tx.send(said);
-        });
+        let mut live = Live::new(
+            move || Ok(bun.clone()),
+            Box::new(move |_, _| Ok(text.clone())),
+            || false,
+            move |said| {
+                let _ = tx.send(said);
+            },
+        );
         let ids = ids.iter().map(|id| id.to_string()).collect();
         live.value(json!({ "cpu": 1 }));
         live.want(vec![File { name: name(false).into(), hash: "a".into(), ids }]);
@@ -463,9 +475,14 @@ live(\"load\", ({{ load }}) => ({{ text: String(load.cpu) }}));"
             assert!(said(&heard, "ends").contains(&Err("it ended its thread")), "{heard:?}");
         }
         let (tx, rx) = channel();
-        let mut live = Live::new(|| Err("no bun".into()), Box::new(|_, _| Ok(String::new())), || false, move |said| {
-            let _ = tx.send(said);
-        });
+        let mut live = Live::new(
+            || Err("no bun".into()),
+            Box::new(|_, _| Ok(String::new())),
+            || false,
+            move |said| {
+                let _ = tx.send(said);
+            },
+        );
         live.want(vec![File { name: "yours".into(), hash: "a".into(), ids: vec!["a".into()] }]);
         let heard = [rx.recv_timeout(Duration::from_secs(5)).unwrap()];
         assert_eq!(said(&heard, "a"), [Err("no bun")]);

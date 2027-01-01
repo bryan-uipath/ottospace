@@ -1,4 +1,4 @@
-//! What Runs…: every command, section and status item that `config.ts` and `config.builtins.ts` give, each with what sets it
+//! What Runs…: every command, section, status item and city layer that `config.ts` and `config.builtins.ts` give, each with what sets it
 //! off, its last run and its line, to look at from the palette. A row's ↵ opens its source. Titles and errors are the
 //! user's words: never in the state. Design: `docs/ai/config-ts/foundation.md`.
 
@@ -20,6 +20,7 @@ pub enum Of {
     Command,
     Section,
     Status,
+    Layer,
 }
 
 /// One that runs: an item by its id, the others by title.
@@ -77,6 +78,7 @@ impl Row {
             Of::Command => "Command",
             Of::Section => "Section",
             Of::Status => "Status bar item",
+            Of::Layer => "City layer",
         };
         let file = if self.what.built_in { "config.builtins.ts" } else { "config.ts" };
         let line = self.line.map(|line| format!(":{line}")).unwrap_or_default();
@@ -129,6 +131,10 @@ impl Model {
                 let state = replaced(self.config_ts_sections().iter().any(|theirs| theirs.title == own.title));
                 add(Of::Section, &own.title, &own.title, "while it is open".into(), state);
             }
+            for own in &all.layers {
+                let state = replaced(self.config_ts_layers().iter().any(|theirs| theirs.title == own.title));
+                add(Of::Layer, &own.title, &own.title, "while you have it on in a city".into(), state);
+            }
             for own in &all.statuses {
                 let state = match self.item_waits(own) {
                     true => State::Waits,
@@ -171,7 +177,9 @@ impl Model {
         let file = if row.what.built_in { "node_modules/taloplex/config.builtins.ts" } else { "config.ts" };
         // A save that failed left the file another text than the one on: its lines are not these.
         let same = row.what.built_in || self.config_ts_reloads().1;
-        let at = row.line.filter(|_| same).and_then(|line| Lines::new(line, line));
+        // As it is now: a reload while the list was open may have moved it.
+        let line = self.what_runs().into_iter().find(|now| now.what == row.what).and_then(|now| now.line);
+        let at = line.filter(|_| same).and_then(|line| Lines::new(line, line));
         self.open_file(format!("{folder}/{file}"), Axis::Right, None, false, at, false, effects);
     }
 }
@@ -243,6 +251,21 @@ mod tests {
     }
 
     #[test]
+    fn a_city_layer_is_listed_and_yours_takes_the_place_of_ours() {
+        use crate::model::own_layers::OwnLayer;
+        let mut m = model();
+        let layers = || Registered { layers: vec![OwnLayer { title: "Sentry".into() }], ..Registered::default() };
+        step(&mut m, Step::BuiltIn { said: Ok(layers()) });
+        step(&mut m, Step::Ran { hash: "a".into(), said: Ok(layers()), taken: vec![] });
+        let what = What { of: Of::Layer, built_in: false, id: "Sentry".into() };
+        step(&mut m, Step::Ended { what, last: Last { at: 7, took: 400, failed: None } });
+        let rows = open(&mut m, Origin::User);
+        let notes: Vec<_> = rows.iter().map(|row| row.note(|_| "12:04".into())).collect();
+        assert_eq!(notes, ["12:04, 0.4 s", "replaced by yours"]);
+        assert!(rows[0].about().starts_with("City layer, while you have it on in a city · config.ts"));
+    }
+
+    #[test]
     fn it_says_how_the_last_run_went_until_what_ran_is_gone() {
         let mut m = model();
         let what = What { of: Of::Command, built_in: false, id: "One".into() };
@@ -276,6 +299,22 @@ mod tests {
         open(&mut m, Origin::User);
         m.update(Action::PaletteChoose { index: Some(1) }.sent_by(Origin::User));
         assert_eq!((m.viewers.len(), at_line(&m)), (2, 1), "at no line");
+    }
+
+    #[test]
+    fn a_reload_while_the_list_is_open_moves_its_line() {
+        let mut m = model();
+        open(&mut m, Origin::User);
+        let (file, on) = (Some("b".to_string()), Some("a".to_string()));
+        step(&mut m, Step::Read { file, on, reloads: true, saved: true, items: Allowed::default() });
+        let ci =
+            OwnStatus { title: "CI".into(), id: "ci".into(), every: 300_000, live: false, chars: 12, workspace: false };
+        let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 30 }];
+        let commands = vec![command("One", None)];
+        let said = Ok(Registered { commands, statuses: vec![ci], lines, ..Registered::default() });
+        step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });
+        m.update(Action::PaletteChoose { index: Some(1) }.sent_by(Origin::User));
+        assert!(m.viewers.values().any(|view| view.marked == Lines::new(30, 30)));
     }
 
     #[test]

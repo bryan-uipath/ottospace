@@ -144,7 +144,7 @@ commands! {
     SneakMode: "Label the Controls", View, "A short label on each control: type it to click";
     VisualMode: "Select with the Keyboard", View, "Select and copy a terminal's text without the mouse";
     FillDisplay: "Fill the Whole Display", View, "Cover the menu bar and the Dock, or restore the window";
-    Zen: "Zen", View, "The focused pane alone on the whole display, or every pane back";
+    Zen: "Zen", View, "The focused pane, or ⌃G's editor, alone on the display; again: back";
     ShowKeys: "Keys", View, "Every shortcut, the ones you have not learned first";
     ResetKeyCounts: "Reset Key Counts", View, "Forget which shortcuts you have learned";
     CalendarBack: "Previous Day in Calendar", View, "The day before, in the sidebar's calendar";
@@ -167,7 +167,7 @@ commands! {
     TypingTime: "Time Typing in This Terminal", Developer, "Measure the delay from a key to its letter on screen";
     // Before the Developer one: a tie of "Open Settings" goes to the earlier.
     EditSettings: "Open Settings", App, "Edit settings.json in a tab here";
-    ConfigTs: "Turn config.ts On or Off", App, "Your commands, sections and status bar items: ~/.ottospace/config.ts";
+    ConfigTs: "Turn config.ts On or Off", App, "Your commands, sections, status bar items, city layers";
     WhatRuns: "What Runs…", App, "What config.ts and Taloplex's own file add, and how each last run went";
     OpenSettings: "Open the Settings File", Developer, "Open settings.json in the Mac's text editor";
     OpenFolder: "Open the Taloplex Folder", Developer, "Show Taloplex's own folder in the Finder";

@@ -18,7 +18,7 @@ As VS Code's extension host, built-ins and your own together (Bryan), and one mo
 | Files | `config.builtins.ts`, `~/.ottospace/config.ts` | the checkout's `.ottospace/config.ts` |
 | Whose code | ours, yours | whoever can commit there; a `git pull` changes it |
 | Runs while | the window shows and a file has something live | that workspace is on show; it ends as you leave |
-| Costs | about 25 MB of memory | as much again, only for a project that has one |
+| Costs | 80 to 95 MB of memory (the trial, below) | as much again, only for a project that has one |
 
 - **Each file has a thread of its own in its process** (a bun `Worker`), and a `store` of its own, so one that hangs or throws does not hold up the
   others. The process is what can be ended for sure, and its keeper is in Rust (below).
@@ -66,7 +66,15 @@ Worker asked every 0.2 s, beside a file's that froze in turn.
 | The built-in's 32,494 answers | 217 lost to a restart of the process; 9 more over 1 s, 8 in the first 7 minutes (the file's own quick answers were late then too), the last 74 minutes none |
 | After a freeze, no answer within 3 s | twice, in those first minutes; a second restart cured both |
 
-- **Not shown:** memory over hours in one process (here it was replaced every few seconds; a run where it stays up follows), sleep and waking, saves, a stack after an `await`.
+- **Memory, in one process that stays up** (two Workers, the profiler on), two more runs:
+
+  | | Calls to the built-in | Memory |
+  |---|---|---|
+  | No freeze, 44 min, ten times as often | 126,900, as many as three days at one in 2 s | 52 to 95 MB in 20 min, then down to 82: no leak seen |
+  | 1,466 Workers ended after a freeze, 2 h | 35,647, none late | 68 to 92 MB (15-minute averages), still rising: some 19 KB each, if it is the ends that cost it |
+
+  So it costs **80 to 95 MB, not 25** (a bare item, one thread, no profiler). A rise from freezes is slow, and the 500 MB limit catches it.
+- **Not shown:** sleep and waking, saves, a stack after an `await`.
 - **bun itself crashed once** (`EXC_BREAKPOINT`), in a try before this run, cause not found: Rust must take the process's own end as a freeze, and start it again.
 - **Conditions:** the 500 MB limit is looked at often (looked at each 0.2 s, the file that eats memory still reached 2.1 GB); one late answer on a busy Mac is no freeze: the text stays, and only a second in a row ends a Worker.
 
