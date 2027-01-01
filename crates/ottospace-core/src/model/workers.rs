@@ -2272,6 +2272,11 @@ pub(super) mod tests {
         assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line"));
         m.limits.working = 2;
         assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Start here"));
+        // A P2 waits for the free place: a P1 would start here, a P3 would not.
+        let waits = m.tasks.add("waits".into(), 2, crate::tasks::State::Captured);
+        m.tasks.get_mut(waits).expect("filed").later = Some(crate::later::Later::room(None));
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line"));
+        assert!(m.no_room(Some("app"), None) && !m.no_room(Some("app"), Some(1)));
         let mut m = full();
         let there = m.tasks.list.iter_mut().find(|t| t.machine.is_some()).expect("filed");
         there.job.as_mut().expect("its job").branch = None;
