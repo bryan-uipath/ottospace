@@ -6773,13 +6773,14 @@ pub enum Effect {
     ConfigTsItems {
         ids: Vec<String>,
     },
-    /// Run `pins` of its city layer `title` for the checkout at `folder` (`config_ts::Step::LayerPins`). No `hash`: one of
-    /// `config.builtins.ts`.
+    /// Run `pins` of its city layer `title`, its button `action` before if one is named, for the checkout at `folder`
+    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`.
     ConfigTsPins {
         hash: Option<String>,
         title: String,
         folder: String,
         ask: u64,
+        action: Option<String>,
     },
     /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
     ConfigTsKeyTaken {
