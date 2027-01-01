@@ -265,6 +265,7 @@ impl Model {
             && !self.queue_of(&subject).is_empty()
             && self.tasks.live(id).is_some_and(|task| task.undone() && !task.asks)
             && !self.agent_works(id)
+            && !self.is_ending(&subject)
             && !self.starting.iter().any(|(of, _)| *of == subject)
     }
 
@@ -293,10 +294,12 @@ impl Model {
 
     /// `subject`'s queue waits in line from here on.
     pub(super) fn in_line(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
-        let now = self.now;
+        // After the last one: two in one tick keep their order.
+        let last = self.chats.iter().filter(|chat| chat.lined).map(|chat| chat.lined_at + 1).max();
+        let at = self.now.max(last.unwrap_or(0));
         let Some(chat) = self.chat_mut(subject) else { return };
         if !chat.lined {
-            chat.lined_at = now;
+            chat.lined_at = at;
         }
         (chat.lined, chat.held) = (true, false);
         // On show, its queue says so (`chat_page::queue`).
@@ -511,6 +514,7 @@ impl Model {
             self.reply_holds(&Subject::Task(id));
         }
         if now != self.later.replies {
+            self.later.restored.retain(|id| now.iter().any(|arm| arm.task == *id));
             self.later.replies = now;
             // Spent before anything is sent: a crash between the two never sends twice.
             effects.retain(|effect| !matches!(effect, Effect::SaveLaterArms { .. }));
@@ -532,6 +536,7 @@ impl Model {
             self.keep_chat(&subject);
             if let Some(chat) = self.chat_mut(&subject) {
                 (chat.lined, chat.lined_at, chat.held) = (true, arm.at, false);
+                self.later.restored.insert(arm.task);
                 self.later.replies.push(arm);
             }
         }
@@ -539,9 +544,8 @@ impl Model {
 
     /// Armed before this run, and who its agent is changed since: the user looks first.
     pub(super) fn reply_changed(&self, id: TaskId) -> bool {
-        let arm = self.later.replies.iter().find(|arm| arm.task == id);
-        let before = arm.filter(|arm| self.later.since.is_none_or(|since| arm.at < since));
-        let who = before.and_then(|arm| arm.who.as_ref()).zip(self.tasks.get(id));
+        let arm = self.later.replies.iter().find(|arm| arm.task == id && self.later.restored.contains(&id));
+        let who = arm.and_then(|arm| arm.who.as_ref()).zip(self.tasks.get(id));
         who.is_some_and(|(who, task)| self.later_who(task).changed(who, &self.models).is_some())
     }
 
@@ -1567,6 +1571,37 @@ pub(super) mod tests {
         }
     }
 
+    /// Its saved agent's words changed while quit: the user looks first, whatever the clock says by then.
+    #[test]
+    fn a_kept_reply_waits_for_the_user_once_its_agent_changed() {
+        let (mut m, asks, _) = ended_in_line();
+        m.later.replies[0].who.as_mut().unwrap().agents[0].instructions = Some("a hash".into());
+        for now in [500, 2_000] {
+            let mut again = reopened(&m, |_| {});
+            again.models_heard = true;
+            again.now = 0;
+            let effects = tick(&mut again, now);
+            let goes = |e: &Effect| matches!(e, Effect::ReadSession { .. } | Effect::StartAgent { .. });
+            assert!(!effects.iter().any(goes) && again.room_line(None).is_empty(), "{now}: {effects:?}");
+            assert!(again.chat(&Subject::Task(asks)).is_some_and(|chat| chat.held), "{now}");
+        }
+    }
+
+    /// Two replies in one tick of the clock: the first said is the first sent, whatever the tasks' age.
+    #[test]
+    fn replies_of_one_tick_keep_their_order() {
+        let mut m = limited(1, 1);
+        let [old, new] = ["old", "new"].map(|line| {
+            let (id, _) = enter(&mut m, line);
+            ends(&mut m, id);
+            id
+        });
+        enter(&mut m, "works");
+        says(&mut m, new, "go on", false);
+        says(&mut m, old, "go on", false);
+        assert_eq!(m.room_line(None), [new, old]);
+    }
+
     /// Sent by hand too, its consent is spent before it goes: a crash between the two never sends twice.
     #[test]
     fn a_reply_sent_now_spends_its_consent_first() {
@@ -1600,9 +1635,11 @@ pub(super) mod tests {
         m.update(Action::TaskStop { id: of.clone() }.sent_by(Origin::User));
         assert!(m.is_ending(&of));
         says(&mut m, asks, "second", false);
+        // Room before it is gone: it is not the one to get them.
+        ends(&mut m, works);
+        tick(&mut m, 1_050);
         m.update(Action::AgentExited { task: of.clone() }.sent_by(Origin::System));
         assert_eq!((m.room_line(None), m.queue_of(&of).len()), (vec![asks], 2));
-        ends(&mut m, works);
         let goes = |e: &Effect| matches!(e, Effect::ReadSession { .. } | Effect::StartAgent { .. });
         assert!(tick(&mut m, 1_100).iter().any(goes));
     }

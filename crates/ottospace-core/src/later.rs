@@ -6,6 +6,8 @@
 //! with the tasks folder can write one. The person's own act records an `Arm` beside the tasks
 //! (`<home>/later.json`), a copy of what will run; a task that no longer says it starts nothing.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::agents::Models;
@@ -361,6 +363,8 @@ pub struct Arms {
     pub arms: Vec<Arm>,
     /// The replies in line, kept over a restart (`Model::sync_replies`): in `later.json` beside the arms.
     pub replies: Vec<Arm>,
+    /// Of those, the ones armed before this run: their agent may have changed since.
+    pub restored: BTreeSet<TaskId>,
     /// Tasks started by their When since ottospace started, each with its runner: `AT_ONCE` of a
     /// runner at work at most. None: it waited for room, which that is not for.
     pub started: Vec<(TaskId, Option<RunnerId>)>,

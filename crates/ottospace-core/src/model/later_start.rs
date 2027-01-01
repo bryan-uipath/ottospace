@@ -344,11 +344,10 @@ impl Model {
             self.later_now(self.now).into_iter().partition(|(_, due)| *due == Due::Reply);
         for (id, _) in replies {
             // At a restart: a model only its CLI lists is not known yet, not changed.
-            if self.reply_changed(id) && !self.models_heard {
-                continue;
-            }
             if self.reply_changed(id) {
-                self.reply_holds(&Subject::Task(id));
+                if self.models_heard {
+                    self.reply_holds(&Subject::Task(id));
+                }
                 continue;
             }
             self.note_picked(id);
