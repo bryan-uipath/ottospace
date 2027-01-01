@@ -18406,7 +18406,7 @@ impl Model {
         let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none() || group == tasks::Group::Sleeping);
         // It waited and no one started it: said, so the line is seen to move.
-        let picked = group == tasks::Group::Running && self.was_picked(task.id, now);
+        let picked = group == tasks::Group::Running && pr.is_none() && self.was_picked(task.id, now);
         let fact = if picked { Some("from the queue".into()) } else { fact };
         let machine = self.machine_of(task).map(String::from);
         let worktree = self.worktree_label(task.id).filter(|_| machine.is_none());
