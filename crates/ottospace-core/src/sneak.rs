@@ -45,9 +45,9 @@ pub fn destructive(id: &str) -> bool {
 }
 
 /// A button that gives or refuses a permission: an app's (`applets::grants`), a site's (`local_access`), an agent's
-/// request in a conversation, a language server's start, a machine's Pair, a program's copy. It has no label, so no letters answer, whoever typed them:
-/// its click does, and the key it shows but for the first two (`a`, `d`, ↵, ⌘↵ for a machine's Pair, ⌥⌘C and ⌥⇧⌘C for
-/// a program's copy).
+/// request in a conversation, a language server's start, a machine's Pair, a program's copy. It has no label, so no
+/// letters answer, whoever typed them: its click does, and, but for the first two, the key it shows (`a`, `d`, ↵, ⌘↵
+/// for Pair, ⌥⌘C and ⌥⇧⌘C for a program's copy).
 pub fn permission(id: &str) -> bool {
     ["talk:chat-allow", "talk:chat-deny", "talk:chat-deny-send", "language:on", "machines:pair"].contains(&id)
         || ["copy:", "copy-always:"].iter().any(|of| id.starts_with(of))

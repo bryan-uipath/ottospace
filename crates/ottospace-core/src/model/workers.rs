@@ -2552,6 +2552,7 @@ pub(super) mod tests {
         let step = |m: &mut Model, step| m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
         assert!(m.update(Action::MachinesPair.sent_by(Origin::Socket)).is_empty());
         assert_eq!(m.pairing, None, "only the user pairs");
+        m.set_sidebar(Some(crate::model::Section::Machines));
         m.update(Action::MachinesPair.sent_by(Origin::User));
         step(&mut m, PairStep::Mistyped { why: "a typo".into() });
         assert_eq!(m.pairing, Some(Pairing::Code { error: Some("a typo".into()) }));

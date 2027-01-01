@@ -373,8 +373,7 @@ impl Workspace {
         // Its keys, where they act: in the terminal the user is in.
         let keyed = self.model.copy_key() == Some((pane, id));
         let caps = |keys: [&'static str; 2]| {
-            let [mods, key] = keys;
-            keyed.then(|| ui::dialog::cap(mods, false)).into_iter().chain(keyed.then(|| ui::dialog::cap(key, false)))
+            keys.into_iter().filter(move |_| keyed).map(|key| crate::ui::dialog::cap(key, false))
         };
         let buttons = (!ask.too_large).then(|| {
             [
