@@ -1,6 +1,6 @@
 # One permission model for everything that extends Taloplex
 
-Proposed 2027-01-01; nothing here is built but the apps' `network`. Bryan: "ideally all our extensibility points would have the same model as apps - we allow
+Agreed 2027-01-01; nothing here is built but the apps' `network`. Bryan: "ideally all our extensibility points would have the same model as apps - we allow
 certain permissions for it and once approved those stick. if it changes and needs a _new_ permission than we'd prompt".
 
 **You approve what code may do, not the code.** An app, your `config.ts` and a repository's are the same in this: each lists what it needs, you answer each line once, and
@@ -76,7 +76,7 @@ The price of not asking again, to be said in the dialog:
 ## What this changes
 
 - [apps/api.md](apps/api.md): "Changed files ask again", and `sources` and `run` ending at each commit, both decided 2026-12-31, go.
-- [taloplex-api.md](taloplex-api.md): "Trust stays apart" goes. `shell.cmd` takes a shell line, so it stays only under the line in the question below.
+- [taloplex-api.md](taloplex-api.md): "Trust stays apart" goes. `shell.cmd` takes a shell line, so it stays only under the line below ("Decided").
 - [config-ts/live.md](config-ts/live.md): a repository's yes is to lines, for all its worktrees, not to one text in one checkout. The live process is in the box too.
 - [code-city/layers/plan.md](code-city/layers/plan.md): a repository's layers need no yes to draw from its own files.
 
@@ -89,7 +89,7 @@ The price of not asking again, to be said in the dialog:
 5. **The rest**: a repository's language servers ("runs code from this repository"), then routines. A routine is words to an agent, which no box holds to a line: until an agent's own
    permissions are lines too, one that changed still asks.
 
-## Open
+## Decided
 
-**Your own `config.ts` and `shell.cmd`.** Today it runs any shell line. Recommended: a line of its own, "Run any command as you", for your own file alone, never a repository's. One yes keeps
-what you have working; without the line, a file is held to what it lists.
+**Your own `config.ts` may ask to "Run any command as you"** (Bryan, 2027-01-01): a line of its own, for your file alone, never a repository's. One yes keeps `shell.cmd` and what you have
+working. Without the line, a file is held to what it lists. With it the box holds nothing back, as a command runs outside it: the dialog says so.

@@ -59,7 +59,7 @@ The file's top level has `command`, `section`, `status`, `tags`, `cityLayer` and
   old name of the apps' global, for the apps there are.)
 - **One parser in the core**, whichever place asked, and the action says which: a page is held to what you allowed in its `uses`,
   `config.ts` to the text you turned on. Errors are the apps' (`Failure`, by its `code`); `shell.cmd` adds `failed` and `timeout`.
-- **Trust stays apart.** **Proposed to change (2027-01-01): [permissions.md](permissions.md).** An app is in a box and asks line by line. `config.ts` runs as you once turned on, so asking again would guard
+- **Trust stays apart.** **To change (agreed 2027-01-01): [permissions.md](permissions.md).** An app is in a box and asks line by line. `config.ts` runs as you once turned on, so asking again would guard
   nothing. That yes also gives it window titles, which the control socket withholds. Neither does what only the user may: send a task,
   answer a card, turn itself on.
 

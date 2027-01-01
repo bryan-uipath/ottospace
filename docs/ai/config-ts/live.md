@@ -98,7 +98,7 @@ What Runs, Customize and what an agent is told: [foundation.md](foundation.md).
 
 ## Trust, in Repos
 
-**Proposed to change (2027-01-01): [permissions.md](../permissions.md).** 
+**To change (agreed 2027-01-01): [permissions.md](../permissions.md).**
 
 Bryan: "we'd want to have a settings / truste setting in our repos pane".
 
