@@ -83,6 +83,24 @@ pub(crate) fn models_ask() -> crate::ModelsAsk {
     crate::ModelsAsk { argv, lines: vec![ask.to_string()], read: models_of }
 }
 
+/// The windows: as the models, then `get_usage`, which a turn's `ReadLimits` asks too.
+pub(crate) fn usage_ask() -> crate::UsageAsk {
+    let models = models_ask();
+    let usage = json!({"type": "control_request", "request_id": USAGE, "request": {"subtype": "get_usage", "skip_behaviors": true}});
+    let lines = models.lines.into_iter().chain([usage.to_string()]).collect();
+    crate::UsageAsk { argv: models.argv, lines, read: usage_of }
+}
+
+/// The `get_usage` request id.
+const USAGE: &str = "ottospace-usage";
+
+/// The windows a `get_usage` answer says. `None`: another line.
+fn usage_of(line: &str) -> Option<Vec<Window>> {
+    let record: Value = serde_json::from_str(line).ok()?;
+    let response = record.get("response").filter(|_| record["type"] == "control_response")?;
+    (response["request_id"] == USAGE).then(|| windows(&response["response"]["rate_limits"], 1.))
+}
+
 /// The models' `initialize` request id.
 const MODELS: &str = "ottospace-models";
 
@@ -987,6 +1005,19 @@ mod tests {
     const UUID: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
 
     #[test]
+    fn the_usage_is_get_usages_windows_none_for_a_token() {
+        let answer = |usage: Value| {
+            json!({"type": "control_response", "response": {"subtype": "success", "request_id": USAGE, "response": usage}}).to_string()
+        };
+        let read = |line: &str| Some(usage_of(line)?.iter().map(|w| (w.mins, w.used)).collect::<Vec<_>>());
+        let windows = json!({"rate_limits": {"five_hour": {"utilization": 34.0}, "seven_day": {"utilization": 51.0}}});
+        assert_eq!(read(&answer(windows)), Some(vec![(300, 34), (10_080, 51)]));
+        assert_eq!(read(&answer(json!({"rate_limits_available": false}))), Some(Vec::new()));
+        assert_eq!(read(&json!({"type": "control_response", "response": {"request_id": MODELS}}).to_string()), None);
+        assert!(usage_ask().lines[1].contains("get_usage"));
+    }
+
+    #[test]
     fn the_models_are_initializes_listed_ones_not_the_older() {
         let ask = models_ask();
         assert!(ask.argv.args.windows(2).any(|w| w == ["--tools", ""]), "{:?}", ask.argv.args);
@@ -1102,7 +1133,7 @@ mod tests {
 
     #[test]
     fn a_message_goes_on_stdin_with_its_images() {
-        let image = crate::Image { path: "/i.png".into(), media: crate::Media::Png, bytes: b"\x89PNG".to_vec() };
+        let image = crate::Image { media: crate::Media::Png, bytes: b"\x89PNG".to_vec() };
         let lines = Claude::new().write(Input::Send { text: "hi".into(), images: vec![image] }).unwrap();
         let sent: Value = serde_json::from_str(&lines[0]).unwrap();
         assert_eq!(sent["message"]["content"][0], json!({"type": "text", "text": "hi"}));

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Status bar items from config.ts (mockup)</title>
+<style>
+body{margin:0;padding:28px 32px 36px;background:#18181b;color:#fafafa;font:14px/1.5 -apple-system,"SF Pro Text",system-ui,sans-serif;width:1240px}
+h1{font-size:20px;margin:0}
+.sub{color:#9f9fa9;margin:2px 0 6px}
+h2{font-size:14px;font-weight:600;margin:26px 0 2px}
+p{margin:0 0 8px;color:#9f9fa9}
+.bar{position:relative;height:24px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:0 8px;background:#09090b;border:1px solid #27272a;color:#9f9fa9;font-size:12px;line-height:16px;white-space:nowrap}
+.bar svg{width:12px;height:12px;flex:none}
+.seg{display:flex;align-items:center;gap:6px;flex:none}
+.mid{flex:1}
+.i{display:flex;align-items:center;gap:6px;flex:none;box-sizing:border-box}
+.show .i{outline:1px dashed #52525b;outline-offset:3px}
+.dot{color:#3f3f46}.err{color:#ff8484}.warn{color:#ffb900}.run{color:#00b8db}.dim{opacity:.5}
+.line{width:1px;height:14px;background:#27272a}
+.tip{width:max-content;margin:0 0 5px;padding:4px 8px;border:1px solid #3f3f46;border-radius:6px;background:#18181b;color:#fafafa;font-size:12px;line-height:17px}
+.tip span{color:#9f9fa9}
+</style></head><body>
+<h1>Status bar items from <code>config.ts</code></h1>
+<div class="sub">A mockup, not the app. Everything in it is made up. The dashed outlines show each item's place; they are not drawn.</div>
+<div id="all"></div>
+<script>
+const S='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">';
+const I={
+ folder:S+'<path d="M2.5 5.5h5l1.75 1.75H17.5V16h-15z"/></svg>',
+ repos:S+'<circle cx="6" cy="5" r="2"/><circle cx="6" cy="15" r="2"/><circle cx="14" cy="9" r="2"/><path d="M6 7v6M14 11c0 2-3 2-6 2"/></svg>',
+ x:S+'<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>',
+ check:'<svg viewBox="0 0 16 16"><path d="M2.5 8.5 6.3 12 13.5 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+ clock:S+'<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/></svg>',
+ bell:S+'<path d="M5 8.5a5 5 0 0 1 10 0c0 4 1.5 5 1.5 5h-13s1.500-1 1.500-5z"/><path d="M8.300 16.500a2 2 0 0 0 3.400 0"/></svg>',
+ coffee:S+'<path d="M3.500 8h10v4.500a4 4 0 0 1-4 4h-2a4 4 0 0 1-4-4z"/><path d="M13.500 9.500h1a2 2 0 0 1 0 4h-1.200M7 2.500v3M10 2.500v3"/></svg>',
+ robot:S+'<rect x="4" y="6" width="12" height="10" rx="2"/><path d="M10 6V3.500M8 11h.01M12 11h.01M8 13.500h4M2 10v3M18 10v3"/></svg>'};
+const d='<span class="dot">·</span>';
+const item=(icon,text,w,c='')=>`<div class="i ${c}" style="width:${w}px">${icon?I[icon]:''}<span>${text}</span></div>`;
+const ci=c=>c?item('x','main red',76,'err'):item('check','main ok',76);
+const call=item('clock','Sam on call',92), spend=item('robot','$14 today',86);
+const load=`<div class="seg">CPU 41% ${d} GPU 8% ${d} Mem 22.4/36 GB ${d} 412 GB free</div>`;
+const bar=(items,{w=1240,l=load,tip='',at=0}={})=>`${tip?`<div class="tip" style="margin-left:${at}px">${tip}</div>`:''}<div class="bar show" style="width:${w}px"><span class="seg" style="width:58px">NORMAL</span><div class="seg">${I.folder}~/code/app ${d} ${I.repos}main</div><div class="mid"></div>${items}${l}<div class="line"></div><div class="seg"><span class="run">● 2 working</span>${d}<span class="warn">● 1 needs you</span></div>${I.bell}${I.coffee}${I.robot}</div>`;
+const part=(h,p,b)=>`<h2>${h}</h2><p>${p}</p>${b}`;
+document.getElementById('all').innerHTML=[
+ part('Today','',bar('')),
+ part('Three items: CI, who is on call, Claude spend','Left of the load.',bar(ci(0)+call+spend)),
+ part('Main goes red','Its place is as wide as before: nothing moves. No notice, sound or badge. A click opens the run.',bar(ci(1)+call+spend)),
+ part('One could not be read','The last text stays, dimmed; the hover says why. No card.',bar(ci(0).replace('"i ','"i dim ')+call+spend,{tip:'Not read since 12:05: `gh run list…` ended with 1<br><span>Tried again every 5 minutes</span>',at:362})),
+ part('A narrow window','The load goes first, then items, the last in the file first.',bar(ci(1)+call+spend,{w:860,l:''})+'<div style="height:8px"></div>'+bar(ci(1),{w:640,l:''})),
+ part('The load as a live item','<code>on: ["mac.load"], live: true</code>: called at each change, every 2 s at most, as today. The file picks the figures.',bar(ci(0)+call+spend,{l:`<div class="i">CPU 41% ${d} Mem 61%</div>`}))
+].join('');
+</script></body></html>

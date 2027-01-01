@@ -314,6 +314,20 @@ pub fn by_project<'a>(
     groups
 }
 
+/// The listed tasks by machine, as the Machine view groups them: this Mac's (`None`) first, then each of
+/// `machines` in their order, then one no longer paired. In each, as `by_project`.
+pub fn by_machine<'a>(
+    inbox: Vec<(Group, &'a Task)>,
+    machine_of: impl Fn(&Task) -> Option<String>,
+    machines: &[&str],
+) -> Vec<(Option<String>, Vec<(Group, &'a Task)>)> {
+    let mut groups = by_project(inbox, machine_of, &[]);
+    groups.sort_by_key(|(name, _)| {
+        name.as_deref().map(|name| machines.iter().position(|m| *m == name).unwrap_or(usize::MAX))
+    });
+    groups
+}
+
 /// A project's tasks by state: the segments of its bar, in this order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Segments {
@@ -695,7 +709,7 @@ pub struct Task {
     /// Keys this build does not know, written back as they were: a later build's (its tabs and
     /// layout, say) survive a write by this one.
     #[serde(flatten)]
-    pub extra: crate::marks::Extra,
+    pub extra: crate::records::Extra,
 }
 
 /// Why a client's rename of a task is refused.

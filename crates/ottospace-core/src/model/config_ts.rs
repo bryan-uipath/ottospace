@@ -4,8 +4,10 @@
 
 use serde::Serialize;
 
+use super::own_layers::{self, OwnLayer, Pin};
 use super::own_sections::{self, OwnSection, Row};
 use super::{Action, Confirm, Effect, Model, Origin};
+use crate::PaneId;
 use crate::applets::{Call, Refused, stored};
 use crate::ax::truncate;
 use crate::notice::{Kind, Notice};
@@ -32,12 +34,14 @@ pub struct Registered {
     pub commands: Vec<Own>,
     #[serde(default)]
     pub sections: Vec<OwnSection>,
+    #[serde(default)]
+    pub layers: Vec<OwnLayer>,
 }
 
 #[cfg(test)]
 impl From<Vec<Own>> for Registered {
     fn from(commands: Vec<Own>) -> Self {
-        Self { commands, sections: Vec::new() }
+        Self { commands, ..Self::default() }
     }
 }
 
@@ -75,6 +79,15 @@ pub enum Step {
     SectionRead,
     /// What the read `ask` said, `now` (ms).
     SectionRows { ask: u64, now: u64, said: Result<Vec<Row>, String> },
+    /// The user turns the layer `layer` of `config.ts` on or off in the city of the checkout at `folder`.
+    Layer { folder: String, layer: u16 },
+    /// The user has it read again.
+    LayerRefresh { folder: String, layer: u16 },
+    /// What the read `ask` of a layer said, `now` (ms).
+    LayerPins { ask: u64, now: u64, said: Result<Vec<Pin>, String> },
+    /// The user's click on the pin at `pin` of the read `read`: its page (`browser`: there), else its file, in
+    /// or beside the city's pane.
+    PinOpen { folder: String, layer: u16, read: u64, pin: usize, browser: bool, beside: Option<PaneId> },
     /// The command `title`, which runs, opens a file in the viewer.
     Open { title: String, path: String },
 }
@@ -134,6 +147,8 @@ pub(crate) struct ConfigTs {
     ran: Option<Result<Registered, String>>,
     /// The sections of the text on before, until this one has said its own: an Undo closes none.
     sections_before: Vec<OwnSection>,
+    /// Its layers, likewise.
+    layers_before: Vec<OwnLayer>,
     /// The user has just turned it on: what it says is told.
     told: bool,
     /// They chose reload on save.
@@ -156,6 +171,9 @@ pub(super) struct Before {
 impl Model {
     pub(super) fn config_ts_refusal(step: &Step, origin: Origin) -> Option<&'static str> {
         match step {
+            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::PinOpen { .. } => {
+                (origin != Origin::User).then_some(crate::city_layers::USERS_ALONE)
+            }
             Step::Toggle | Step::ThisVersion | Step::Undo | Step::Key { .. } => {
                 (origin != Origin::User).then_some(USERS_ALONE)
             }
@@ -166,6 +184,7 @@ impl Model {
             | Step::Called { .. }
             | Step::SectionRead
             | Step::SectionRows { .. }
+            | Step::LayerPins { .. }
             | Step::Open { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
         }
     }
@@ -213,6 +232,18 @@ impl Model {
         self.config_ts_registered().map_or(&[], |all| &all.sections)
     }
 
+    pub(super) fn config_ts_layers(&self) -> &[OwnLayer] {
+        if self.config_ts_pending() {
+            return &self.config_ts.layers_before;
+        }
+        self.config_ts_registered().map_or(&[], |all| &all.layers)
+    }
+
+    pub(super) fn config_ts_layers_built_in(&self) -> &[OwnLayer] {
+        let on = self.features.on(crate::features::Feature::ConfigTs);
+        if on { &self.config_ts_built_in.layers } else { &[] }
+    }
+
     /// A text is on that has not said yet what it registers.
     pub(super) fn config_ts_pending(&self) -> bool {
         self.config_ts.on.is_some() && self.config_ts.ran.is_none()
@@ -247,6 +278,7 @@ impl Model {
     pub(super) fn config_ts_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
         self.config_ts_stepped(step, effects);
         self.own_settle();
+        self.own_layers_settle(effects);
     }
 
     fn config_ts_stepped(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -286,7 +318,7 @@ impl Model {
                     // A reload that could not be kept is not tried again.
                     config.tried = config.on.take().filter(|_| on.is_some());
                     if let Some(Ok(all)) = config.ran.take() {
-                        config.sections_before = all.sections;
+                        (config.sections_before, config.layers_before) = (all.sections, all.layers);
                     }
                     (config.runs, config.before) = (false, None);
                 }
@@ -354,10 +386,14 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
-            Step::BuiltIn { said: Ok(Registered { commands, sections }) } => {
-                self.config_ts_built_in = Registered { commands, sections: own_sections::registered(sections) }
+            Step::BuiltIn { said: Ok(Registered { commands, sections, layers }) } => {
+                let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
+                self.config_ts_built_in = Registered { commands, sections, layers }
             }
             Step::SectionRead | Step::SectionRows { .. } => self.own_step(step, effects),
+            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::LayerPins { .. } | Step::PinOpen { .. } => {
+                self.own_layer_step(step, effects)
+            }
             // One that ended opens nothing over what the user does by then.
             Step::Open { title, path } if self.config_ts_calls.contains(&title) => {
                 let axis = crate::layout::Axis::Right;
@@ -462,6 +498,7 @@ fn registered(
     said.map(|all| Registered {
         commands: all.commands.into_iter().take(MOST).map(own).collect(),
         sections: own_sections::registered(all.sections),
+        layers: own_layers::registered(all.layers),
     })
     .map_err(|why| truncate(&one_line(&why), ERROR))
 }
@@ -469,16 +506,18 @@ fn registered(
 /// What differs in `now`, e.g. "added “A”, “B” and 2 more; removed “C”; key changed for “D”": quoted, as an agent may have
 /// written them.
 fn changes(before: &Registered, now: &Registered) -> String {
-    // A command and a section may have one title: each with which it is.
-    let all = |of: &Registered| -> Vec<(bool, Own)> {
-        let section = |own: &OwnSection| (true, Own { title: own.title.clone(), key: None });
-        of.commands.iter().map(|own| (false, own.clone())).chain(of.sections.iter().map(section)).collect()
+    // A command, a section and a layer may have one title: each with which it is.
+    let all = |of: &Registered| -> Vec<(u8, Own)> {
+        let titled = |what: u8, title: &String| (what, Own { title: title.clone(), key: None });
+        let sections = of.sections.iter().map(|own| titled(1, &own.title));
+        let layers = of.layers.iter().map(|own| titled(2, &own.title));
+        of.commands.iter().map(|own| (0, own.clone())).chain(sections).chain(layers).collect()
     };
     let (before, now) = (&all(before)[..], &all(now)[..]);
-    let same = |a: &(bool, Own), b: &(bool, Own)| a.0 == b.0 && a.1.title == b.1.title;
-    let lacks = |all: &[(bool, Own)], own: &(bool, Own)| !all.iter().any(|other| same(other, own));
-    let moved = |own: &&(bool, Own)| before.iter().any(|was| same(was, own) && was.1.key != own.1.key);
-    let said = |what: &str, all: Vec<&(bool, Own)>| {
+    let same = |a: &(u8, Own), b: &(u8, Own)| a.0 == b.0 && a.1.title == b.1.title;
+    let lacks = |all: &[(u8, Own)], own: &(u8, Own)| !all.iter().any(|other| same(other, own));
+    let moved = |own: &&(u8, Own)| before.iter().any(|was| same(was, own) && was.1.key != own.1.key);
+    let said = |what: &str, all: Vec<&(u8, Own)>| {
         let titles: Vec<String> = all.iter().take(3).map(|(_, own)| format!("“{}”", own.title)).collect();
         let more = if all.len() > 3 { format!(" and {} more", all.len() - 3) } else { String::new() };
         (!all.is_empty()).then(|| format!("{what} {}{more}", titles.join(", ")))
@@ -496,10 +535,9 @@ fn changes(before: &Registered, now: &Registered) -> String {
 pub fn counted(all: &Registered) -> String {
     let some = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     let commands = some(all.commands.len(), "command");
-    match all.sections.len() {
-        0 => commands,
-        n => format!("{commands}, {}", some(n, "section")),
-    }
+    let more = [(all.sections.len(), "section"), (all.layers.len(), "city layer")];
+    let more = more.into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!(", {}", some(n, what)));
+    commands + &more.collect::<String>()
 }
 
 #[cfg(test)]
@@ -550,7 +588,7 @@ mod tests {
     fn a_section_and_a_command_of_one_title_are_two() {
         let section = OwnSection { title: "A".into(), icon: own_sections::Icon::Book, empty: String::new() };
         let commands = vec![Own { title: "A".into(), key: Some("cmd-ctrl-y".into()) }];
-        let both = Registered { commands: commands.clone(), sections: vec![section] };
+        let both = Registered { commands: commands.clone(), sections: vec![section], ..Registered::default() };
         assert_eq!(changes(&both, &both), "nothing added or removed, changed inside");
         assert_eq!(changes(&both, &commands.into()), "removed “A”");
     }

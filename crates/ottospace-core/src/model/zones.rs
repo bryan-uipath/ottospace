@@ -251,7 +251,7 @@ impl Model {
             || self.holds_keyboard()
             || self.live.is_some()
             || self.chat_keys()
-            || self.mark_input.is_some();
+            || self.inline_input.is_some();
         // An item gone from the drawer's rail takes the keyboard off it.
         let gone = matches!(self.rail_focus, Some(RailFocus::Right(item)) if !self.rail().contains(&item));
         if taken || gone {
@@ -412,7 +412,11 @@ mod tests {
 
     fn built_in(m: &mut Model, sections: &str) {
         use crate::model::config_ts::{Registered, Step};
-        let said = Ok(Registered { commands: vec![], sections: serde_json::from_str(sections).expect("sections") });
+        let said = Ok(Registered {
+            commands: vec![],
+            sections: serde_json::from_str(sections).expect("sections"),
+            ..Registered::default()
+        });
         m.update(Action::ConfigTs(Step::BuiltIn { said }).sent_by(Origin::System));
     }
 
