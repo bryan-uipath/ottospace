@@ -1778,7 +1778,12 @@ pub(super) mod tests {
         let effects = m.update(Action::RowMenuChoose { index: Some(3) }.sent_by(Origin::User));
         assert!(effects.contains(&Effect::SaveLimits { limits: Limits { working: 3, curtain: 5 } }), "{effects:?}");
         assert_eq!((m.limits.working, m.row_menu().is_none()), (3, true));
-        assert!(m.refusal(&Action::HereLimit { most: 9 }, Origin::Socket).is_some());
+        for refused in [Action::HereLimit { most: 9 }, open(MenuOf::Limits), open(MenuOf::RepoLimits("/r/app".into()))]
+        {
+            assert!(m.refusal(&refused, Origin::Socket).is_some(), "{refused:?}");
+        }
+        m.update(open(MenuOf::Limits).sent_by(Origin::User));
+        assert!(m.refusal(&Action::RowMenuChoose { index: Some(0) }, Origin::Socket).is_some());
     }
 
     /// Started by its turn in line, its row says so for a few minutes; started by the user, never.
