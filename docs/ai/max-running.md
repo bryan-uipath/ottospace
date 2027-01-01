@@ -11,10 +11,10 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
 | The limit | `working` (5); `curtain` (10) while the Curtain is up, a call apart. `0`: none |
 | A repository's own | `max_running_tasks` on its `repos` entry, this Mac's tasks alone; a group's entry: of each repository in it. Both limits hold |
 | Counts | a task whose agent starts or works on this Mac, a routine's too; a call of several is one |
-| Does not count | one that waits for you or on a background command (a build, a CI watch; a sub-agent there counts), sleeps or is done; a worker's (it counts on that machine); a session of your own in a terminal |
+| Does not count | one that waits for you (one gone on with after a restart, nothing sent, too) or on a background command (a build, a CI watch; a sub-agent there counts), sleeps or is done; a worker's (it counts on that machine); a session of your own in a terminal |
 | Waits | your ↵ (new task), Ask's start, a timed start whose time came, your ↵ to a task whose agent idles or ended (a review's comments sent to it too) |
 | Never waits | ⌘↵ in the new-task box or a quick note, ⌘↵ or Resume in a conversation, an answer to a card, a message to an agent at work, in a call or to a done task, Start in a conversation, a routine, a phone's start or message |
-| Order | priority, then oldest, replies and starts in one line; a new one does not pass those in line |
+| Order | priority, then oldest, replies and starts in one line; a new one does not pass those before it, and takes the free place a less urgent one waits for |
 
 - **Seen**: under Later, first, `next in line`. The word is not "queued": that is a message waiting for an agent.
 - **Held by its repository** (`next in line for app`): a line of its own; other repositories' tasks pass it, and it takes no place
