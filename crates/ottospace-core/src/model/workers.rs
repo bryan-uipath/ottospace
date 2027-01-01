@@ -1214,8 +1214,14 @@ impl Model {
             }
             return;
         }
+        let opens = self.compose.is_none();
         if view != TasksView::Project || !self.task_box(effects) {
             return;
+        }
+        // Kept with no words: another group's +, left by Esc. Its repository is not this one's.
+        if opens && self.compose_line().is_some_and(|line| line.is_empty()) {
+            let picked = &mut self.compose_picked;
+            (picked.repo, picked.branch, picked.no_repo) = (None, None, false);
         }
         let Some(name) = group else {
             self.group_pick('#', None);

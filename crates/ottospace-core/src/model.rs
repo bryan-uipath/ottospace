@@ -30440,7 +30440,7 @@ mod tests {
         assert_eq!(of(&m), (String::new(), None, Some("app".into())), "a repository's name: it");
         m.update(Action::ComposeEscape);
         m.update(plus(Some("web")));
-        assert_eq!(of(&m), (String::new(), Some("web".into()), None));
+        assert_eq!(of(&m), (String::new(), Some("web".into()), None), "app's +, left, is no choice");
         // A line kept in the box, or open in it, keeps its words alone.
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "fix zoom #web >zed".into() });
