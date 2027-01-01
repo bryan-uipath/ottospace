@@ -8539,9 +8539,10 @@ impl Run {
         // A line of the user's put aside stays there until a box takes it back, or a later line
         // of the user's is put aside: never for an empty line or a client's. That later line may be
         // back in a box already: the empty place arrived at took it (seed 26).
-        // A repository's + picks it in the box: a `>tag` typed in the line goes, the rest stays.
+        // A repository's + picks it in the box: a `>tag` typed in the line goes, and a `%machine` that does not share
+        // it; the rest stays.
         let words = |field: &Field| -> Vec<String> {
-            field.text().split_whitespace().filter(|word| !word.starts_with('>')).map(String::from).collect()
+            field.text().split_whitespace().filter(|word| !word.starts_with(['>', '%'])).map(String::from).collect()
         };
         let plus = origin == Origin::User && matches!(action, Action::RepoNewTask { axis: None, .. });
         let repicked = |line: &Field| plus && m.compose.as_ref().is_some_and(|now| words(now) == words(line));

@@ -9128,8 +9128,7 @@ impl Workspace {
     /// A repository's →: its workspace, the new-task box there; its + (no `axis`): the box here
     /// (`Action::RepoNewTask`), as ⌘N reads the repositories first. The user's alone: the core refuses a client's.
     fn repo_new_task(&mut self, path: String, axis: Option<Axis>, window: &Window, cx: &mut Context<Self>) {
-        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
-        self.tell_compose_context(cx);
+        self.read_for_box(cx);
         self.dispatch(Action::RepoNewTask { path, axis }, self.input, window, cx);
     }
 
@@ -11088,7 +11087,7 @@ impl Workspace {
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
                 this.repo_new_task(path.clone(), None, window, cx);
             };
-            self.icon_word(format!("repo-add:{}", repo.path), ("icons/plus.svg", "New task"), click, cx)
+            self.icon_word(format!("repo-add:{}", repo.path), ("icons/plus.svg", "New task in it"), click, cx)
         };
         // Not while `OTTOSPACE_REPOS` names the directories: there is no setting to take it from.
         let remove = (!self.model.repo_dirs.fixed).then(|| {

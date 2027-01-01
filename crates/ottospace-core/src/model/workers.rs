@@ -4409,13 +4409,7 @@ pub(super) mod tests {
     fn a_repositorys_plus_wins_over_the_drafts_kind_folder_and_machine() {
         let plus = || Action::RepoNewTask { path: "/code/only-here".into(), axis: None };
         let mut m = paired();
-        let here = crate::repos::Repo {
-            name: "only-here".into(),
-            path: "/code/only-here".into(),
-            branch: None,
-            worktrees: vec![],
-        };
-        m.repos.push(here);
+        m.repos.push(repo("only-here"));
         let dir = |m: &Model| m.compose_plan().and_then(|plan| plan.dir);
         // An app's draft: put aside, a task's box opened.
         m.update(Action::OpenCompose { text: "a clock".into() });
@@ -4433,6 +4427,8 @@ pub(super) mod tests {
         assert_eq!((draft.title.as_str(), draft.machine.as_deref()), ("fix zoom", None));
         assert_eq!(dir(&m).as_deref(), Some("only-here"));
         // A folder taken from the dropdown: its path stays as text.
+        m.update(Action::ComposeEscape);
+        (m.compose, m.compose_kept) = (None, None);
         m.update(Action::OpenCompose { text: "plan ~/x/".into() });
         m.compose_folder = Some(super::super::Taken { typed: "~/x/".into(), place: "/x".into(), repo: None });
         assert_eq!(dir(&m).as_deref(), Some("~/x/"));

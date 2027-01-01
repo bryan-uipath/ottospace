@@ -10783,17 +10783,15 @@ impl Model {
         // The open box takes the machine, or a repository's +, itself.
         let picks = matches!(action, Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. });
         let held = held && !(picks && self.composing());
-        if matches!(
+        let opens = matches!(
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
                 | Action::HostUnclone { .. }
-                | Action::MachineNewTask { .. }
-                | Action::RepoNewTask { axis: None, .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
-        ) && held
-        {
+        );
+        if (picks || opens) && held {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
