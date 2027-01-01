@@ -1187,20 +1187,42 @@ impl Model {
     /// `worker`'s tasks not done, as the Tasks section draws and orders them: what its row shows open.
     pub fn tasks_there(&self, worker: WorkerId, now: u64) -> Vec<TaskRow> {
         let lines = self.room_lines();
-        // No machine: under its own already.
-        self.places_there(worker).map(|at| TaskRow { machine: None, ..self.place_row(&at, &lines, now) }).collect()
+        self.places_there(worker)
+            .map(|at| {
+                // No machine: under its own already.
+                let mut row = TaskRow { machine: None, ..self.place_row(&at, &lines, now) };
+                // Still on this Mac: its agent saves a handoff, or its work is on its way.
+                if at.task.machine.is_none() {
+                    (row.fact, row.worktree) = (Some("moving here".into()), None);
+                }
+                row
+            })
+            .collect()
     }
 
     fn places_there(&self, worker: WorkerId) -> impl Iterator<Item = super::TaskPlace<'_>> {
-        self.task_places().into_iter().filter(move |place| place.task.machine == Some(worker) && place.task.undone())
+        self.task_places()
+            .into_iter()
+            .filter(move |place| self.on_or_moving(place.task) == Some(worker) && place.task.undone())
     }
 
-    /// What a closed row says of its tasks: `1 needs you · 2 running · 1 later`. None: it has none.
+    /// The machine whose row lists `task`: the one it is on, else the one it moves to, from the user's Move
+    /// until it is there or the move fails.
+    fn on_or_moving(&self, task: &crate::tasks::Task) -> Option<WorkerId> {
+        let sending = || self.sending.iter().find(|m| m.task == task.id).map(|m| m.worker);
+        // Only picked, nothing sent: not moving yet.
+        let asked = || self.handing(task.id).filter(|handing| handing.armed).and_then(|h| self.mover(&h.to.key));
+        task.machine.or_else(sending).or_else(asked)
+    }
+
+    /// What a closed row says of its tasks: `1 needs you · 2 running · 1 moving here`. None: it has none.
     pub fn machine_counts(&self, worker: WorkerId) -> Option<String> {
-        let places: Vec<_> = self.places_there(worker).collect();
+        let (places, moving): (Vec<_>, Vec<_>) = self.places_there(worker).partition(|at| at.task.machine.is_some());
         let runs = places.chunk_by(|a, b| a.heading == b.heading);
         let said = runs.map(|run| format!("{} {}", run.len(), run[0].heading.title().to_lowercase()));
-        (!places.is_empty()).then(|| said.collect::<Vec<_>>().join(" · "))
+        let moving = (!moving.is_empty()).then(|| format!("{} moving here", moving.len()));
+        let said: Vec<_> = said.chain(moving).collect();
+        (!said.is_empty()).then(|| said.join(" · "))
     }
 
     /// Whether task `id`'s row is on show: in the open section's list, or under its machine's open row.
@@ -1208,7 +1230,7 @@ impl Model {
         if self.sidebar() != Some(super::Section::Machines) {
             return self.list_rows().contains(&crate::list::ListRow::Task(id));
         }
-        let of = self.tasks.get(id).filter(|task| task.undone()).and_then(|task| task.machine);
+        let of = self.tasks.get(id).filter(|task| task.undone()).and_then(|task| self.on_or_moving(task));
         of.is_some_and(|of| self.machines_open.contains(&of))
     }
 

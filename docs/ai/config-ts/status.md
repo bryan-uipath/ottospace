@@ -1,6 +1,6 @@
 # `status`: status bar items from `config.ts`
 
-2026-12-30, changed 2026-12-31. Agreed in outline, not built. Slice 13 of [plan.md](plan.md). Picture: [status.html](status.html), a mockup.
+2026-12-30, changed 2026-12-31. `every`, `on` and the consent are built (#1989); `live`, parts, `run` and the load are not. Slice 13 of [plan.md](plan.md). Picture: [status.html](status.html), a mockup.
 
 Bryan: "status bar would be another one"; "this could also be used for language server integration, or to replace the CPU/GPU/Mem/Network
 monitors potentially".
@@ -71,8 +71,8 @@ type Item = {
 
 What `item` itself starts (`gh`, `curl`) costs the same either way.
 
-**One piece, in the core**: `Due { of, every, ended }` says when a read is due. `section` has this today (`own_due`); it moves out, and
-`section`, `status` and city layers (#978) use it.
+**In the core** (`Model::item_next`). As built, "due" is one line, `every` after the last read's end, so no type of its own; `section`
+keeps its own (`own_due`).
 
 | Rule | |
 |---|---|
@@ -81,7 +81,7 @@ What `item` itself starts (`gh`, `curl`) costs the same either way.
 | Time limit | 15 s: these ask the network. A section's stays 5 s |
 | Bar not on show (window covered whole, minimised or on another Space; Zen), or screen locked | none; those due run when it shows again |
 | Sleep | none; on waking, 10 s later, for the network to be back |
-| On battery | each at most every 5 minutes |
+| On battery | each at most every 5 minutes, but at once as you switch workspace (with `on`) or save the file: you did that |
 | Not drawn, for want of room | not run |
 | `config.ts` off, or its text changed | none; a late answer is dropped |
 
@@ -132,11 +132,12 @@ the question gains a line, for every file, as it is asked before the file has ru
 
 > Status bar items also run by themselves, on a timer or all the time, while the bar is on show.
 
-- **A yes records which question it answered.** One given before this line, of either kind, runs no item until you are asked once more; its
-  commands go on. The hash is not enough: a file written ahead of an update (`taloplex.status?.(…)`) is on already, and would start by itself.
+- **A yes names the items it lets run** (as built: their ids, `config-on/items.json`). One given before items, or an item a later save adds,
+  runs none of them: its title waits dimmed in its place, and your click there asks "Let these run by themselves?". Commands go on. The hash
+  is not enough: a file written ahead of an update (`taloplex.status?.(…)`) is on already, and would start by itself.
 - Only the timer, a change of what it watches, or the user's click runs one; a client's click is refused. A click opens an `https:` page or, in the viewer, a file by its full path: no other scheme.
-- The state has, for each: built in or not, `every`, read, failed, drawn, its rect. Never its title, text, hover or address, nor in a bug report.
-  Nothing of it is kept on disk.
+- The state has, for each: `every`, read, failed, drawn, its rect. Never its title, text, hover or address, nor in a bug report.
+  On disk: the ids let run, nothing an item said.
 
 ## The load, as an item
 

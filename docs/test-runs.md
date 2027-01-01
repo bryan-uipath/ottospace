@@ -135,7 +135,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   heard by SCK and the real recogniser. A test run never downloads the speech model and shows no
   menu-bar dot. The meter and its label are draw-only: never in the state.
 - `OTTOSPACE_HOST_BESIDE=<pid>`, with `OTTOSPACE_HOST_ONLY`: a second process of the same name, which
-  `open_app` by name counts and lists, and never hosts.
+  `open_app` by name and the pane picker count and list, and never host.
 - `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run
   starts Chromium, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). `cargo e2e` sets it for every test that names a home:

@@ -169,6 +169,7 @@ mod notices;
 mod outline;
 mod overlays;
 mod own_sections;
+mod own_status;
 mod pane_record;
 mod pane_slide;
 mod pane_tabs;
@@ -1005,6 +1006,8 @@ enum Mark {
     StatusMeeting,
     StatusAgents,
     StatusUsage,
+    /// An item of `config.ts`, by its place in the file.
+    StatusItem(usize),
     StatusLimits,
     /// The toast's stack, and each card, its × and what it offers, by place from the top.
     Toast,
@@ -2336,6 +2339,8 @@ impl Workspace {
                         this.tick_factories(window, cx);
                         this.tick_applets(window, cx);
                         this.tick_own_section(window, cx);
+                        this.tick_status_items(window, cx);
+                        this.tick_tags(window, cx);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
@@ -3438,6 +3443,10 @@ impl Workspace {
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsRows { .. }
+                | Effect::ConfigTsItem { .. }
+                | Effect::ConfigTsItems { .. }
+                | Effect::ConfigTsTagsRead { .. }
+                | Effect::ConfigTsTagsKeep { .. }
                 | Effect::ConfigTsPins { .. }
                 | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
@@ -4225,7 +4234,12 @@ impl Workspace {
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
-        let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
+        let walls = [
+            self.config_ts.items_at,
+            self.config_ts.tags_at,
+            model.next_due(),
+            self.sessions.as_ref().and_then(sessions::Poller::next_ask),
+        ];
         let due = instants.into_iter().chain([self.viewers_due(), self.rail_links_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
         cadence::Load { busy, slow, due }
@@ -6143,8 +6157,11 @@ impl Workspace {
             let name_cut = cut_drawn(&repo.name, at);
             // The group's folder it is drawn under, if any.
             let group = self.model.repo_dirs.group_of(&repo.path).map(|dir| &dir.path);
+            // Its tasks at work and the most that may be: null without a limit of its own.
+            let running = self.model.repo_running(&repo.path);
             serde_json::json!({
                 "name": repo.name, "path": repo.path, "group": group, "header": header, "folded": folded, "dot": dot,
+                "running": running,
                 "rows": rows,
                 "name_cut": name_cut,
             })
@@ -6385,7 +6402,7 @@ impl Workspace {
             let why = match () {
                 _ if confirm.destroys() => ottospace_core::repos::DELETE_USERS,
                 _ if !confirm.review.is_empty() => ottospace_core::model::pr_post::USERS_ALONE,
-                _ if confirm.config_ts.is_some() => ottospace_core::model::config_ts::USERS_ALONE,
+                _ if confirm.runs_config_ts() => ottospace_core::model::config_ts::USERS_ALONE,
                 _ => CONFIRM_UP,
             };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
@@ -11050,8 +11067,9 @@ impl Workspace {
     }
 
     /// A repository's name: a chevron that folds its rows (a click anywhere on the line does),
-    /// the name and the number of its checkouts; → (its own folder); under the pointer, + (a
-    /// worktree) and the trash (stop listing it). `at`: its place among the list's rows.
+    /// the name and the number of its checkouts, `2 of 3 running` when its tasks have a limit; → (its own
+    /// folder); under the pointer, + (a worktree), the trash (stop listing it) and ⋯, also a right click: its
+    /// menu (the limit). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
         (n, at): (usize, usize),
@@ -11091,6 +11109,11 @@ impl Workspace {
         // Its name drags it to another place: one the settings name as itself.
         let own = self.model.repo_dirs.dirs.iter().any(|dir| dir.path == repo.path) && !self.model.repo_dirs.fixed;
         let dragged = own.then(|| reorder::DraggedItem { item: ReorderItem::Repo { path: path.clone() }, place: 0 });
+        let menu = MenuOf::Row(ottospace_core::list::ListRow::RepoHead(path.clone()));
+        let dots = own.then(|| self.row_dots(("repo-menu", n), format!("repo-menu:{path}"), menu.clone(), cx));
+        // Its menu open, its ⋯ stays drawn: the menu hangs from it.
+        let shown = selected || self.model.row_menu_of() == Some(&menu);
+        let tip = path.clone();
         ui::section_heading(("repo-head", n), !folded, repo.name.clone(), count, dot, ui::State::focus(selected))
             .when_some(dragged, |d, dragged| {
                 d.on_mouse_down(
@@ -11102,20 +11125,36 @@ impl Workspace {
             .group("repo-name")
             .when(at > 0, |d| d.mt_1())
             .mb_1()
+            // Cut before the name is; gives way to the words over it.
+            .children(self.model.repo_running(&repo.path).filter(|_| !shown).map(|(runs, most)| {
+                let mut said = cut_text(format!("{runs} of {most} running")).text_size(px(theme::TEXT_XS));
+                said.style().flex_shrink = Some(1_000.);
+                let said = said.pr(px(theme::SPACE_1_5)).text_color(rgb(theme::MUTED));
+                said.group_hover("repo-name", |s| s.invisible())
+            }))
             .child(go.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(
-                words::words("repo-name", selected)
+                words::words("repo-name", shown)
                     .right(px(28.)) // left of →
                     .top_0()
                     .bottom_0()
                     .items_center()
                     .child(add)
                     .children(remove)
-                    // A press on + or the trash is theirs: an unsteady one must not carry the name.
+                    .children(dots)
+                    // A press on one of them is theirs: an unsteady one must not carry the name.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             )
             .child(mark(&self.marks, Mark::Repo(n)))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             .child(self.controls.mark(format!("repo-fold:{path}")))
+            .on_mouse_down(MouseButton::Right, {
+                let menu = menu.clone();
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_row_menu_at(menu.clone(), e.position, window, cx);
+                })
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::RepoFold { path: path.clone(), fold: None }, this.input, window, cx);
             }))
@@ -12822,7 +12861,8 @@ impl Workspace {
                     }))
                     .children(clip.map(|clip| div().flex_none().text_color(rgb(theme::PRIMARY)).child(clip))),
             )
-            // The Mac's load, what's next, and who's working.
+            // The user's own items, the Mac's load, what's next, and who's working.
+            .children(segments.items)
             .children(segments.usage)
             .children(segments.meeting)
             .children(segments.pages)
@@ -13285,8 +13325,13 @@ fn running_apps(hosting: bool, only: Option<i32>) -> Vec<capture::App> {
         (false, _) => Vec::new(),
         (true, Some(pid)) => {
             // One snapshot: with its real window count, or by name if no window of it counts yet.
-            let found: Vec<capture::App> = capture::apps().into_iter().filter(|app| app.pid == pid).collect();
-            let named = || capture::name_of(pid).map(|name| capture::App { name, pid, windows: 1 });
+            // Its `pid` that app's, whichever of its name came first; a second one only if the test named it.
+            let only = |mut app: capture::App| {
+                app.pids.retain(|p| *p == pid || Some(*p) == apps::host_beside());
+                app.pids.contains(&pid).then_some(capture::App { pid, ..app })
+            };
+            let found: Vec<capture::App> = capture::apps().into_iter().filter_map(only).collect();
+            let named = || capture::name_of(pid).map(|name| capture::App { name, pid, pids: vec![pid], windows: 1 });
             if found.is_empty() { named().into_iter().collect() } else { found }
         }
         (true, None) => capture::apps(),
@@ -13995,6 +14040,7 @@ impl Render for Workspace {
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
                     | Mark::StatusUsage
+                    | Mark::StatusItem(_)
                     | Mark::StatusLimits
                     | Mark::Overlay(_)
                     | Mark::OfferWords(_)

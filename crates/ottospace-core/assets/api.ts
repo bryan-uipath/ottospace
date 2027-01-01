@@ -1,6 +1,6 @@
 // Taloplex's API, as an app's page (`taloplex.store.get("seen")`) and `config.ts` (by import) share it. A new call goes
 // here first; who has which: docs/ai/taloplex-api.md. `App` is an app's
-// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open` and `Row` are `config.ts`'s alone yet.
+// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open`, `Row`, `Item` and `Tag` are `config.ts`'s alone yet.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -126,6 +126,37 @@ export type Row = {
   rows?: Row[];
   /** With `rows`: closed until it is opened. */
   folded?: boolean;
+};
+
+/** What an item of the status bar shows. */
+export type Item = {
+  /** One line, cut to its place's width. */
+  text: string;
+  icon?: "check" | "x" | "warning" | "clock" | "robot" | "web";
+  /** None: the bar's own grey. */
+  tone?: "dim" | "warning" | "error";
+  /** Shown as the pointer rests on it; lines are kept. */
+  hover?: string;
+  /** What a click opens: an `https:` page, or a file by its full path. */
+  open?: string;
+};
+
+/** A name a task can be tagged with. */
+export type Tag = {
+  /** What follows the mark, e.g. `offline-sync`. One with a space, say, is in the pickers' lists alone. */
+  name: string;
+  /** How the week's focus names it; its name if left out. */
+  title?: string;
+  /** `project` if left out. */
+  kind?: "project" | "area";
+  /** Its own, a full path: a task with no repository works there; with a `note` alone, in the note's. */
+  folder?: string;
+  /** The file about it that an agent is pointed to, a full path. */
+  note?: string;
+  /** `text` is told to its tasks' agents; `open` is where it leads. */
+  links?: { text: string; open: string }[];
+  /** More for an agent that asks for the projects, e.g. `{ due: "2027-01-15" }`. */
+  about?: Record<string, string>;
 };
 
 /** The checkout a city is the map of. */

@@ -9,6 +9,7 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
 | | |
 |---|---|
 | The limit | `working` (5); `curtain` (10) while the Curtain is up, a call apart. `0`: none |
+| A repository's own | `max_running_tasks` on its `repos` entry, this Mac's tasks alone; a group's entry: of each repository in it. Both limits hold |
 | Counts | a task whose agent starts or works on this Mac, a routine's too; a call of several is one |
 | Does not count | one that waits for you or on a background command (a build, a CI watch; a sub-agent there counts), sleeps or is done; a worker's (it counts on that machine); a session of your own in a terminal |
 | Waits | your ↵ (new task), Ask's start, a timed start whose time came, your ↵ to a task whose agent idles or ended (a review's comments sent to it too) |
@@ -16,6 +17,10 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
 | Order | priority, then oldest, replies and starts in one line; a new one does not pass those in line |
 
 - **Seen**: under Later, first, `next in line`. The word is not "queued": that is a message waiting for an agent.
+- **Held by its repository** (`next in line for app`): a line of its own; other repositories' tasks pass it, and it takes no place
+  of the Mac's. Its repository is its new worktree's, else that of the checkout it works in.
+- **Set**: the menu of the repository's name in Repos (`Action::RepoLimit`), the user's alone; not in a group or under
+  `OTTOSPACE_REPOS`, which have no entry to keep it in.
 - **Pushed**: Start now in the task's menu, or in the new-task box (⌘↵) before it is filed, the user's alone.
 - **A reply in line** (`Chat::lined`) is the task's queued message: Edit and × take it back, more join it. Its task counts as
   snoozed until it goes: under Later, not ⌘J's. A turn its agent starts by itself, or a question, shows it as usual meanwhile.

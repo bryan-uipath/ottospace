@@ -711,6 +711,11 @@ impl Workspace {
                 None
             }
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
+            // A repository's ⋯: its limit.
+            ("repo-menu", _) => {
+                self.open_row_menu(ListRow::RepoHead(name.into()).into(), true, window, cx);
+                None
+            }
             ("agent-fold", _) => Some(Action::AgentFold { name: name.into(), fold: None }),
             // An agent's ⋯, by its row's key: its colours.
             ("agent-menu", _) => {
