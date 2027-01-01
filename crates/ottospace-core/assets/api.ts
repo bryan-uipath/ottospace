@@ -128,7 +128,7 @@ export type Task = {
 };
 
 export type Tasks = {
-  /** Your tasks as they are now, by `group`, then the most urgent, then the oldest. One you snoozed is not there until it is back. */
+  /** Your tasks as they are now, by `group`, the first to look at first. One snoozed from its row is not there until it is back; from its conversation, it is. */
   list(): Promise<Task[]>;
 };
 
