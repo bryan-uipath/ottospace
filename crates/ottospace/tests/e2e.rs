@@ -46801,9 +46801,8 @@ fn the_code_view_has_the_history_while_there_is_no_change() {
         otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))["rail_review"].take()).filter(|s| is(s)))
     };
     press("top:code");
-    // The first commit has nothing before it: not listed.
     let stands = json!({"branch": "look", "says": "No changes · 1 behind main"});
-    let listed = |s: &Value| s["history"] == stands && s["commits"] == 2 && s["page"] == "city";
+    let listed = |s: &Value| s["history"] == stands && s["commits"] == 3 && s["page"] == "city";
     until("the history", &listed);
     press("side-rail:commit-1");
     until("the commit's message", &|s| s["past"] == true && s["brief"] == true && s["page"] == "map");
@@ -46816,6 +46815,12 @@ fn the_code_view_has_the_history_while_there_is_no_change() {
     until("the history again", &listed);
     otto.user_key("k enter");
     until("the newest by keys", &|s| s["past"] == true && s["brief"] == true);
+    // Its message has the keyboard: down to the first commit, all of it new.
+    otto.user_key("[ k");
+    otto.user_key("[ k");
+    otto.user_key("] f");
+    let first = until("the first commit's diff", &|s| s["diff"]["status"] == "diff" && s["drawn"] == true);
+    assert_eq!((&first["diff"]["added"], &first["diff"]["removed"]), (&json!(1), &json!(0)));
     press("side-rail:history");
     until("back by its button", &listed);
     // A file changed: that is what there is to read.
