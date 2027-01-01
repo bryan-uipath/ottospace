@@ -149,6 +149,7 @@ declare function notice(text: string, how?: { undo?: Act }): Promise<void>;
 ```
 
 - `files` and `notice` answer only in what you pressed.
+- `open.file(path, { edit: true })` opens it to write on, as a row's `edit`.
 - **`move` and `trash` refuse while an agent is at work there**, one that waits for you too: on a task whose `#` has that path as its note, or in its folder. Taloplex looks as it moves, so
   no task can start between a look and the move, and no file has to remember to ask.
 - Another program that writes in the same instant can still lose its change, as today: `was` is read again just before the write, but no lock is taken.
