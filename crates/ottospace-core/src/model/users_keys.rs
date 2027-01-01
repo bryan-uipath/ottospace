@@ -381,7 +381,9 @@ mod tests {
     #[test]
     fn a_users_words_where_a_client_put_the_keyboard_make_it_no_more_theirs() {
         for action in super::super::tests::samples() {
-            if matches!(action, Action::TalkKeys { on: true }) {
+            // ⌘L, and a click on what names a conversation: the user's own move there.
+            use Action::{SessionOpen, TalkKeys, TaskCard, TaskTalk};
+            if matches!(action, TalkKeys { on: true } | TaskTalk { .. } | TaskCard { .. } | SessionOpen { .. }) {
                 continue;
             }
             let (mut m, of) = clients_there();
