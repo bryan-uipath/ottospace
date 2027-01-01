@@ -1187,13 +1187,15 @@ impl Model {
     /// `worker`'s tasks not done, as the Tasks section draws and orders them: what its row shows open.
     pub fn tasks_there(&self, worker: WorkerId, now: u64) -> Vec<TaskRow> {
         let lines = self.room_lines();
-        // No machine: under its own already.
-        let row = |at: super::TaskPlace| TaskRow { machine: None, ..self.place_row(&at, &lines, now) };
         self.places_there(worker)
-            .map(|at| match at.task.machine {
-                Some(_) => row(at),
+            .map(|at| {
+                // No machine: under its own already.
+                let mut row = TaskRow { machine: None, ..self.place_row(&at, &lines, now) };
                 // Still on this Mac: its agent saves a handoff, or its work is on its way.
-                None => TaskRow { fact: Some("moving here".into()), ..row(at) },
+                if at.task.machine.is_none() {
+                    (row.fact, row.worktree) = (Some("moving here".into()), None);
+                }
+                row
             })
             .collect()
     }
@@ -1204,9 +1206,13 @@ impl Model {
             .filter(move |place| self.on_or_moving(place.task) == Some(worker) && place.task.undone())
     }
 
-    /// The machine whose row lists `task`: the one it is on, else the one it moves to.
+    /// The machine whose row lists `task`: the one it is on, else the one it moves to, from the user's Move
+    /// until it is there or the move fails.
     fn on_or_moving(&self, task: &crate::tasks::Task) -> Option<WorkerId> {
-        task.machine.or_else(|| self.moving_to(task.id))
+        let sending = || self.sending.iter().find(|m| m.task == task.id).map(|m| m.worker);
+        // Only picked, nothing sent: not moving yet.
+        let asked = || self.handing(task.id).filter(|handing| handing.armed).and_then(|h| self.mover(&h.to.key));
+        task.machine.or_else(sending).or_else(asked)
     }
 
     /// What a closed row says of its tasks: `1 needs you · 2 running · 1 moving here`. None: it has none.

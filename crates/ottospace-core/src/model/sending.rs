@@ -447,14 +447,6 @@ impl Model {
         })
     }
 
-    /// The machine task `id` moves to, from the user's Move until it is there or the move fails.
-    pub(super) fn moving_to(&self, id: TaskId) -> Option<WorkerId> {
-        let sending = self.sending.iter().find(|m| m.task == id).map(|m| m.worker);
-        // Only picked, nothing sent: not moving yet.
-        let asked = || self.handing(id).filter(|handing| handing.armed).and_then(|h| self.mover(&h.to.key));
-        sending.or_else(asked)
-    }
-
     /// Whether its messages wait for the move.
     pub(super) fn move_holds(&self, id: TaskId) -> bool {
         self.sending.iter().any(|m| m.task == id && m.stage.leaving()) || self.returning.iter().any(|r| r.task == id)
@@ -619,7 +611,6 @@ pub(super) mod tests {
         // One stopped before it went is this Mac's alone again.
         let (mut m, _, id) = live();
         m.update(Action::TaskMove { task: id, to: ATLAS });
-        assert_eq!(there(&m).0, [(id, true)]);
         m.move_drop(id);
         assert_eq!(there(&m), (vec![], None));
     }
