@@ -79,7 +79,7 @@ export type Terminals = {
   /** Permission `terminals: "type"`: as strong as a shell. */
   type(id: number, text: string): Promise<void>;
 };
-export type Conversation = { task: number; run: number; order: number[]; rows: Entry[]; /** Older ones are no longer kept. */ cut: boolean };
+export type Conversation = { task: number; run: number; /** `terminal`: its agent is in one, so you type there, by `terminals.type`. */ mode: "chat" | "terminal"; order: number[]; rows: Entry[]; /** Older ones are no longer kept. */ cut: boolean };
 export type Entry = { id: number } & (
   | { kind: "user" | "note" | "notice"; text: string }
   | { kind: "assistant"; text: string; /** Still being written. */ streaming: boolean }
@@ -97,7 +97,7 @@ export type Entry = { id: number } & (
 // ---- The stream
 export type TaskEvent =
   | { type: "tasks"; tasks: Task[] }                // the list, whole, as it changes
-  | { type: "rows"; task: number; run: number; order: number[]; changed: Entry[]; cut: boolean }   // what is gone is not in `order`
+  | { type: "rows"; task: number; run: number; order: number[]; mode: "chat" | "terminal"; changed: Entry[]; cut: boolean }   // what is gone is not in `order`
   | { type: "reset"; task: number }                 // forget its rows: it is read anew, or another run
   | { type: "changed"; topic: string };             // `cards`, `prs`, `routines`…: read it again
 
@@ -112,7 +112,7 @@ export type Events = {
 // ---- A service: runs while it is on, window hidden, screen locked. Turned on by your click
 export declare function service(title: string, how: {
   id: string;
-  /** Once it is up. If it throws it is run again, later each time, a minute at most. */
+  /** Once it is up. If it throws or ends it is run again, later each time, a minute at most: its `follow`s end first. */
   run: () => Promise<void>;
 }): void;
 ```
@@ -133,12 +133,12 @@ service("Push", {
     const sent = async () => {
       await new Promise((open) => { up.onopen = open; });
       for await (const batch of events.follow({ tasks: "open" })) {
-        if (up.bufferedAmount > 8e6) up.close();   // too slow: run again, from the whole
-        if (up.readyState !== WebSocket.OPEN) return;
+        // Run again, from the whole.
+        if (up.bufferedAmount > 8e6) throw new Error("the relay is too slow");
         up.send(JSON.stringify(batch));
       }
     };
-    await Promise.race([gone, sent()]);
+    try { await Promise.race([gone, sent()]); } finally { up.close(); }
   },
 });
 ```
@@ -223,7 +223,7 @@ page already solves this, sending changed rows, their order and a reset (`chat_p
 phone's own digest walks every open task ten times a second while a device waits (`model/remote.rs:567`), and a service always waits.
 
 **Hidden in Rust, before any cut.** `pass::hide` finds whole passes alone, so unfinished hex at a row's end is held back. It hides Taloplex's passes and today's remote token, **not your secrets**: a `GH_TOKEN` an agent prints goes out, as it
-does to the phone today. The core is handed the hiding, as it has no access to the live passes.
+does to the phone today. The core is handed the hiding, as it has no access to the live passes. A terminal's screen is hidden as today's is, across its lines and its edge, before it is cut into runs (`terminal.rs:1258`).
 
 **A process for each file with a service**, on #2031's keeper but not its rules: that one rests at screen lock. Memory limit, started again, and off after three *crashes*. A lost network is none.
 
@@ -236,8 +236,9 @@ does to the phone today. The core is handed the hiding, as it has no access to t
 **So whoever an extension lets in can do all it may.** Rust cannot tell your phone from a stranger the extension took for it. The question says so in those words, and a tunnel makes it matter: with `terminals: "type"`, a leaked secret is a shell on
 this Mac. Ours gives each client its own credential; someone else's may not.
 
-**Where it is hosted is part of that.** A tunnel or a relay that ends the encryption (Cloudflare's does) reads all that passes, the client's secret too, and could act as it. Tailscale's, or a secret that never crosses (each message signed), does not have
-that cost. Ours signs.
+**Where it is hosted is part of that.** A tunnel or a relay that ends the encryption (Cloudflare's does) reads all that passes, the client's secret too, and could act as it. Tailscale's does not.
+Ours signs each message, so the secret never crosses: that stops a relay acting later as your phone, and no more. It still reads what passes, and if it serves the page it can change the page. A relay you do not trust needs encryption end to end and a
+client that came another way, an app. Ours has neither to start with, and its setup says so.
 
 **Steering is more than words.** A message directs an agent with its repository, its tools and your logins, and some of what it does asks nobody. So `steer` without `terminals: "type"` still makes commands run; its question says so.
 
@@ -255,11 +256,12 @@ it did not have still asks, and What Runs shows it and takes it back. Never for 
 
 | | |
 |---|---|
-| `tasks` | `read`: `list`, `brief`, and the lists of repositories, agents, machines, routines, projects and pull requests. `start`. `steer`: `message`, `stop`, `snooze`, the queue, `say`. `unasked` |
+| `tasks` | `read`: `list`, `brief`, and the lists of repositories, agents, machines, routines, projects and pull requests. `start`. `steer`: `message`, `stop`, `snooze`, the queue. `unasked`. `say` has none of its own: it gives back what it would do, and each act is a call, with its permission and limits |
 | `conversations` | `read`: `conversation`, `output`, and their events |
 | `cards`, `terminals` | `read`, and `answer` or `type` |
 | `changes` | `read`: `changes`, `diff`, `workspace`, `city` |
 | `repos`, `machines` | `propose` |
+| `mac` | `read`: `mac.status` |
 | `alone` | To run as a service at all |
 | `listen`, `network` | With the box: a port of this Mac's; a host to dial |
 
