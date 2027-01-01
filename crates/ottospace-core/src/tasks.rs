@@ -582,6 +582,9 @@ pub struct Task {
         deserialize_with = "crate::call::kept"
     )]
     pub board: Option<crate::call::Call>,
+    /// The calls before `board`, each over, the oldest first: drawn under their messages. In its file alone.
+    #[serde(default, skip_serializing)]
+    pub rounds: Vec<crate::call::Call>,
     /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
     /// gone, then removed (`Model::settle_images`). The state has their count.
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
@@ -806,6 +809,9 @@ impl Task {
         }
         if let Some((fields, board)) = value.as_object_mut().zip(self.board.as_ref()) {
             fields.insert("board".into(), serde_json::to_value(board).unwrap_or_default());
+        }
+        if let Some(fields) = value.as_object_mut().filter(|_| !self.rounds.is_empty()) {
+            fields.insert("rounds".into(), serde_json::to_value(&self.rounds).unwrap_or_default());
         }
         value
     }
@@ -1061,6 +1067,9 @@ pub struct Queued {
     /// not the user's, so it goes alone and is never edited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<u64>,
+    /// The agents it calls (`Call::round`) once sent; their models settled at the user's ↵.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<crate::call::Member>,
 }
 
 /// An image the user pasted, as the shell saved it: `<id>.<kind>` in ottospace's private images
@@ -1298,11 +1307,14 @@ impl Tasks {
             task.member_of = task.member_of.filter(|id| *id < task.id && hosts.contains(id));
         }
         (self.members, self.list) = tasks.into_iter().partition(|task| task.member_of.is_some());
-        self.members.iter_mut().for_each(|task| task.board = None);
+        self.members.iter_mut().for_each(|task| (task.board, task.rounds) = (None, Vec::new()));
         for task in &mut self.list {
             let (host, members) = (task.id, &self.members);
-            if let Some(call) = &mut task.board {
-                call.restored(|id| members.iter().any(|member| member.id == id && member.member_of == Some(host)));
+            let member = |id| members.iter().any(|member| member.id == id && member.member_of == Some(host));
+            task.board.iter_mut().for_each(|call| call.restored(member));
+            for call in &mut task.rounds {
+                call.restored(member);
+                call.end(crate::call::Phase::Over, "stopped", call.began);
             }
         }
         self.undo = None;
@@ -1363,6 +1375,7 @@ impl Tasks {
             call: None,
             asleep: None,
             board: None,
+            rounds: Vec::new(),
             images: Vec::new(),
             created: None,
             session: None,
@@ -2160,6 +2173,7 @@ mod tests {
             call: None,
             asleep: None,
             board: None,
+            rounds: Vec::new(),
             images: Vec::new(),
             created: None,
             session: None,

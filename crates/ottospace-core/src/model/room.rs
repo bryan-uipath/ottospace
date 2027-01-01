@@ -69,6 +69,11 @@ pub(super) struct Line {
     pub(super) tasks: Vec<TaskId>,
 }
 
+/// A place in line: priority, then age. A new task's is `(priority, NEW)`.
+pub(super) type Turn = (u8, TaskId);
+const NEW: TaskId = TaskId::MAX;
+pub(super) const LAST: Turn = (u8::MAX, NEW);
+
 /// Why a client may not set them: its tasks are what they hold.
 pub const LIMITS_SETTINGS: &str = "max_running_tasks is the settings'";
 
@@ -182,11 +187,15 @@ impl Model {
 
     /// The tasks that wait for room on a machine (none: this Mac), the next to start first: by priority, then oldest.
     pub(crate) fn room_line(&self, on: Option<WorkerId>) -> Vec<TaskId> {
-        let replies = self.replies();
-        let waits = |task: &&Task| (waits_for_room(task) || replies.contains(&task.id)) && task.machine == on;
+        let waits = |task: &&Task| task.machine == on && self.waits_for_place(task);
         let mut line: Vec<&Task> = self.tasks.list.iter().filter(waits).collect();
         line.sort_by_key(|task| (task.priority, task.id));
         line.into_iter().map(|task| task.id).collect()
+    }
+
+    /// It waits for room: to start, or to get the user's reply.
+    pub(super) fn waits_for_place(&self, task: &Task) -> bool {
+        waits_for_room(task) || (!task.queued.is_empty() && self.reply_in_line(task.id))
     }
 
     /// The tasks whose agent rests and gets the user's reply once there is room.
@@ -209,7 +218,9 @@ impl Model {
     /// `subject` is a started task whose replies the limit holds: not a call's, nor the dispatcher's.
     pub(super) fn limited(&self, subject: &Subject) -> bool {
         let Some(task) = subject.task().and_then(|id| self.tasks.live(id)) else { return false };
-        let alone = task.board.is_none() && self.tasks.host(task.id) == task.id && !task.dispatched;
+        // A round over holds no place.
+        let called = task.board.as_ref().is_some_and(|call| call.round.is_none() || call.phase.goes());
+        let alone = !called && self.tasks.host(task.id) == task.id && !task.dispatched;
         let begun = self.chat(subject).is_some_and(|chat| !chat.transcript.preview);
         let held = self.room_on(task.machine).is_some() || self.room_repo(task).is_some_and(|r| self.repo_most(r) > 0);
         self.later.read && held && alone && begun && task.undone()
@@ -320,7 +331,7 @@ impl Model {
     /// What the new-task box says of a task that would wait: `5 running here · this would be 2nd in line`, for one
     /// its repository's limit holds `3 running in app · ..`. None: it would start.
     pub(super) fn would_wait(&self, on: Option<WorkerId>, repo: Option<&str>, priority: u8) -> Option<String> {
-        let places = self.places_after(on, None);
+        let places = self.places_after(on, (priority, NEW));
         if !self.later.read || places.has(repo) {
             return None;
         }
@@ -336,33 +347,35 @@ impl Model {
         Some(format!("{}{here} · this would be {}", self.full_said(on, held), Self::nth_in_line(ahead + 1)))
     }
 
-    /// Whether one more of `repo` (a name or a path) would be too many on this Mac.
-    pub(super) fn no_room(&self, repo: Option<&str>) -> bool {
+    /// Whether one more of `repo` (a name or a path) would be too many on this Mac, by its priority (none: the default).
+    pub(super) fn no_room(&self, repo: Option<&str>, priority: Option<u8>) -> bool {
         let path = repo.and_then(|repo| self.repo_named(repo));
-        self.no_room_on(None, path.as_deref().and_then(|path| self.repo_holding(path)))
+        let turn = (priority.unwrap_or(crate::tasks::default_priority()), NEW);
+        // Never where Later starts nothing (another instance keeps the arms).
+        self.later.read && self.full_for(None, path.as_deref().and_then(|path| self.repo_holding(path)), turn)
     }
 
-    /// `full_for`, where one more would wait. Never where Later starts nothing (another instance keeps the arms).
-    pub(super) fn no_room_on(&self, on: Option<WorkerId>, repo: Option<&str>) -> bool {
-        self.later.read && self.full_for(on, repo, None)
+    /// Whether one more, of `repo` (by its path), would be too many on a machine (none: this Mac). Those in line
+    /// before its `turn` count: it does not pass them.
+    pub(super) fn full_for(&self, on: Option<WorkerId>, repo: Option<&str>, turn: Turn) -> bool {
+        !self.places_after(on, turn).has(repo)
     }
 
-    /// Whether one more, of `repo` (by its path), would be too many on a machine (none: this Mac). Tasks already in
-    /// line count: a less urgent one does not pass them. `but`: that one itself, in line already.
-    pub(super) fn full_for(&self, on: Option<WorkerId>, repo: Option<&str>, but: Option<TaskId>) -> bool {
-        !self.places_after(on, but).has(repo)
-    }
-
-    /// The places left once each in line, but `but`, has taken its own.
-    fn places_after(&self, on: Option<WorkerId>, but: Option<TaskId>) -> Places {
+    /// The places left once each in line before `turn` has taken its own: a P1 takes the free one a P4 waits for.
+    fn places_after(&self, on: Option<WorkerId>, turn: Turn) -> Places {
         let mut places = self.places_on(on);
         if places.left.is_none() && places.repos.is_empty() {
             return places;
         }
-        for task in self.room_line(on).into_iter().filter(|id| Some(*id) != but).filter_map(|id| self.tasks.get(id)) {
+        let line = self.room_line(on).into_iter().filter_map(|id| self.tasks.get(id));
+        for task in line.take_while(|task| (task.priority, task.id) < turn) {
             places.take(self.room_repo(task));
         }
         places
+    }
+
+    fn turn(&self, id: TaskId) -> Turn {
+        (self.tasks.get(id).map_or(crate::tasks::default_priority(), |task| task.priority), id)
     }
 
     /// Whether task `id`, started now, would be that one.
@@ -372,13 +385,13 @@ impl Model {
 
     fn over_limit_in(&self, id: TaskId, repo: Option<&str>) -> bool {
         let on = self.tasks.get(id).and_then(|task| task.machine);
-        self.later.read && self.full_for(on, repo, Some(id)) && self.agent_start(&Subject::Task(id)).is_some()
+        self.later.read && self.full_for(on, repo, self.turn(id)) && self.agent_start(&Subject::Task(id)).is_some()
     }
 
     /// No place for task `id` where it runs. In that line already (Start on, from another), it is not before itself.
     fn full_before(&self, id: TaskId) -> bool {
         let Some(task) = self.tasks.get(id) else { return false };
-        self.full_for(task.machine, self.room_repo(task), Some(id))
+        self.full_for(task.machine, self.room_repo(task), self.turn(id))
     }
 
     /// The user's start of task `id` over the limit: filed under Later, armed, where it was asked for.
@@ -417,7 +430,7 @@ impl Model {
     /// What holds task `id`: `5 running`, or its repository's limit, `3 running in app`.
     fn held_said(&self, id: TaskId) -> String {
         let Some(task) = self.tasks.get(id) else { return String::new() };
-        self.full_said(task.machine, self.places_after(task.machine, Some(id)).held(self.room_repo(task)))
+        self.full_said(task.machine, self.places_after(task.machine, self.turn(id)).held(self.room_repo(task)))
     }
 
     fn full_said(&self, on: Option<WorkerId>, held: Option<&str>) -> String {
@@ -694,10 +707,96 @@ pub(super) mod tests {
     fn the_box_names_the_limit_that_holds_its_task() {
         let mut m = of_repos(0, 1);
         let (first, _) = enter(&mut m, "one >app");
-        enter(&mut m, "two >app p5");
+        enter(&mut m, "two >app p2");
         ends(&mut m, first);
-        m.update(Action::OpenCompose { text: "three >app p1".into() }.sent_by(Origin::User));
-        assert_eq!(m.box_read().waits().unwrap().line, "0 running in app · this would be next in line");
+        m.update(Action::OpenCompose { text: "three >app".into() }.sent_by(Origin::User));
+        assert_eq!(m.box_read().waits().unwrap().line, "0 running in app · this would be 2nd in line");
+    }
+
+    /// A place is free and a P5 waits for it: a P1 takes it at once, never "Later · 0 running".
+    #[test]
+    fn a_more_urgent_task_takes_the_free_place_of_one_in_line() {
+        let mut m = limited(1, 1);
+        let (one, _) = enter(&mut m, "one");
+        let (low, _) = enter(&mut m, "low p5");
+        ends(&mut m, one);
+        let (urgent, started) = enter(&mut m, "urgent p1");
+        assert_eq!((started, m.running_here()), (vec![urgent], 1));
+        assert!(tick(&mut m, 1_001).iter().all(|e| !matches!(e, Effect::StartAgent { .. })));
+        assert_eq!(m.room_line(None), [low]);
+    }
+
+    /// One of each kind: the bar, the Curtain and the limit count it alike.
+    #[test]
+    fn the_bar_the_curtain_and_the_limit_count_each_task_alike() {
+        use crate::curtain::Count;
+        let mut m = limited(1, 1);
+        let agree = |m: &Model, working, background, queued, needs_you| {
+            let bar = m.agents();
+            assert_eq!(
+                (bar.working, bar.background, bar.queued, bar.needs_you),
+                (working, background, queued, needs_you)
+            );
+            assert_eq!(m.curtain_tally().elsewhere, Count { working, background, queued, needs_you });
+            assert_eq!((m.running_here(), m.room_line(None).len()), (working, queued));
+        };
+        let (builds, _) = enter(&mut m, "builds");
+        agree(&m, 1, 0, 0, 0);
+        let (tool, label) = ("Bash".into(), "Bash".into());
+        let station = crate::activity::Station::Shell;
+        let build = Event::ToolStart {
+            id: "b".into(),
+            parent: None,
+            tool,
+            station,
+            label,
+            detail: Default::default(),
+            diff: None,
+            gist: None,
+        };
+        let runs = Event::Subtask { id: Some("b".into()), description: Default::default() };
+        let over = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+        let events = vec![Event::TurnStarted, build, runs, over];
+        m.update(Action::AgentEvents { task: Subject::Task(builds), events, at: 1_001 }.sent_by(Origin::System));
+        agree(&m, 0, 1, 0, 0);
+        let (asks, _) = enter(&mut m, "asks");
+        ends(&mut m, asks);
+        agree(&m, 0, 1, 0, 1);
+        enter(&mut m, "works");
+        enter(&mut m, "waits");
+        agree(&m, 1, 1, 1, 1);
+        says(&mut m, asks, "go on", false);
+        agree(&m, 1, 1, 2, 0);
+        assert_eq!(m.agents().text(false), "● 1 working · 1 in background · 2 queued");
+        assert_eq!(m.agents().text(true), "● 1");
+    }
+
+    /// A session gone on with and nothing sent waits for the user: it holds no place, so the line moves.
+    #[test]
+    fn a_resumed_idle_agent_holds_no_place() {
+        const ID: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+        let mut m = limited(1, 1);
+        let (idle, _) = enter(&mut m, "one");
+        ends(&mut m, idle);
+        m.tasks.link(idle, crate::sessions::Link { runner: "claude".into(), id: ID.into(), state: None });
+        m.update(Action::AgentExited { task: Subject::Task(idle) }.sent_by(Origin::System));
+        m.update(Action::TaskTalk { id: idle }.sent_by(Origin::User));
+        m.update(Action::TalkStart.sent_by(Origin::User));
+        let read = Action::SessionRead { runner: "claude".into(), id: ID.into(), found: None, past: Vec::new() };
+        let effects = m.update(read.sent_by(Origin::System));
+        assert_eq!(began(&mut m, &effects), [idle]);
+        assert_eq!((m.tasks.get(idle).unwrap().state, m.running_here()), (State::NeedsYou, 0));
+        assert_eq!(m.agents().working, 0);
+        let (next, started) = enter(&mut m, "two");
+        assert_eq!(started, [next]);
+        // On hold and snoozed from its row: gone on with, it stays hidden until its time.
+        m.update(Action::AgentExited { task: Subject::Task(idle) }.sent_by(Origin::System));
+        m.tasks.set_state(idle, State::Parked);
+        m.tasks.get_mut(idle).unwrap().later = Some(Later::back_at(u64::MAX));
+        m.starting.push((Subject::Task(idle), None));
+        m.update(Action::AgentStarted { task: Subject::Task(idle), session: None, at: 9 }.sent_by(Origin::System));
+        let task = m.tasks.get(idle).unwrap();
+        assert!(task.state == State::Parked && task.snoozed_until().is_some());
     }
 
     /// The user's ↵ to an idle task of a repository at its limit waits, with no limit on this Mac.
@@ -726,15 +825,15 @@ pub(super) mod tests {
         assert!(m.refusal(&open, Origin::Socket).is_some());
         m.update(open.sent_by(Origin::User));
         let items = m.row_menu().unwrap().1;
-        assert_eq!(items, [0, 1, 2, 3, 4, 5].map(Item::RepoLimit));
-        assert_eq!(m.menu_label(items[1]), "✓ 1 task at once");
-        let effects = m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
+        assert_eq!((items[0], &items[1..]), (Item::NewWorktree, &[0, 1, 2, 3, 4, 5].map(Item::RepoLimit)[..]));
+        assert_eq!(m.menu_label(items[2]), "✓ 1 task at once");
+        let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
         assert!(matches!(&effects[..], [Effect::SaveRepos { dirs }] if dirs[0].max_running_tasks == 0), "{effects:?}");
         let effects = tick(&mut m, 1_100);
         assert_eq!(began(&mut m, &effects), [waits]);
         // `OTTOSPACE_REPOS` names the list: no entry to keep it in.
         m.repo_dirs.fixed = true;
-        assert!(m.menu_items(&row).is_empty());
+        assert_eq!(m.menu_items(&row), [Item::NewWorktree]);
     }
 
     /// ⌘↵ in the conversation of a task in line was its Done: it starts it, over the limit, with what is written.
@@ -927,7 +1026,7 @@ pub(super) mod tests {
         let events = vec![Event::TurnStarted];
         m.update(Action::AgentEvents { task: of, events, at: 1_002 }.sent_by(Origin::System));
         m.update(Action::TaskHold { id }.sent_by(Origin::User));
-        assert_eq!(m.running_here(), 1, "on hold, its turn goes on");
+        assert_eq!((m.running_here(), m.agents().working), (1, 1), "on hold, its turn goes on");
         m.resume_left.push(77);
         assert_eq!(m.running_here(), 2);
     }

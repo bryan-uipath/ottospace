@@ -256,8 +256,10 @@ Mac's scroll position and the command a workspace offered there as they are.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `working` | number | Agents at work, as the status bar counts them: tasks that run, and sessions at work in a terminal |
+| `working` | number | Agents at work, as the status bar counts them: tasks that run, and sessions at work in a terminal. Not those in `background` |
 | `in_terminal` | number | Of `working`, those in a terminal, no task's |
+| `background` | number | Tasks whose agent's turn is over while a command of its runs (a build, a CI watch) |
+| `queued` | number | Tasks waiting for a place (`max_running_tasks`) |
 | `needs_you` | number | Tasks and terminal sessions waiting on the user, snoozed ones left out |
 | `cards` | number | The cards `GET cards` lists |
 | `usage` | object or null | The Mac's load as the status bar holds it; null while none is read |

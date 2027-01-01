@@ -11,9 +11,10 @@ use crate::ax_mode::By;
 use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
-use crate::call::{Call, Member, Phase, Seat};
+use crate::call::{Call, Member, Phase, Round, Seat};
 use crate::clip::{Amount, Verb};
 use crate::compose::{Known, Names, PathFound, SkillName};
+use crate::curtain::Hosted;
 use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
@@ -1255,7 +1256,16 @@ impl Gen<'_> {
             [Phase::Filed, Phase::Filed, Phase::Apart, Phase::Closing, Phase::Answer, Phase::Over, Phase::Paused];
         let phase = self.rng.pick(&phases);
         let answered = matches!(phase, Phase::Answer | Phase::Over) && self.rng.coin();
-        Call { phase, answered, shared: self.rng.one_in(4), ..Call::new(members) }
+        // A running task's round, half the time as its agent saves the handoff.
+        let round = (phase != Phase::Filed && self.rng.one_in(3)).then(|| Round {
+            message: "@bob @ana look".into(),
+            images: Vec::new(),
+            before: self.rng.coin().then_some(1),
+            was: None,
+            handed: self.rng.coin(),
+        });
+        let phase = if round.is_some() && self.rng.coin() { Phase::Handoff } else { phase };
+        Call { round, phase, answered, shared: self.rng.one_in(4), ..Call::new(members) }
     }
 
     fn kept_task(&mut self) -> Task {
@@ -1310,6 +1320,7 @@ impl Gen<'_> {
             call: None,
             asleep: None,
             board: self.rng.one_in(4).then(|| self.call()),
+            rounds: if self.rng.one_in(8) { vec![self.call()] } else { Vec::new() },
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
@@ -1855,7 +1866,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::OpenRepo { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoClick { path: g.repo_path(), axis: g.axis() },
-    |g| Action::RepoNewTask { path: g.repo_path(), axis: g.axis() },
+    |g| Action::RepoNewTask { path: g.repo_path(), axis: (!g.rng.one_in(2)).then(|| g.axis()) },
     |g| Action::ProjectNewTask { path: g.project_path() },
     |g| Action::RepoFold { path: g.repo_path(), fold: g.rng.pick(&[None, Some(true), Some(false)]) },
     |g| Action::WorktreeEdit { repo: g.repo_path() },
@@ -2359,6 +2370,7 @@ const MAKERS: &[Make] = &[
     |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
     |_| Action::CurtainFrontLost,
+    |g| Action::SetHosted { jobs: vec![Hosted { dir: g.name(DIRS), asks: g.rng.coin() }] },
     |g| Action::SetPower {
         power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
         battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),
@@ -3965,7 +3977,7 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(39) {
+        Action::ConfigTs(match g.rng.below(40) {
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -4017,6 +4029,11 @@ const MAKERS: &[Make] = &[
                 };
                 Step::ItemSaid { now: g.m.now, said }
             }
+            39 => {
+                let keys: Vec<_> = (0..2).flat_map(|id| g.m.own_lines(id)).map(|line| line.key.clone()).collect();
+                let key = if keys.is_empty() { g.text() } else { keys[g.rng.below(keys.len())].clone() };
+                Step::RowOpen { key, axis: Axis::Right }
+            }
             26 => Step::ItemClick { id: g.name(&["one", "two", "live"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
@@ -4024,10 +4041,11 @@ const MAKERS: &[Make] = &[
                     |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
                 let deep = vec![row(g, None)];
                 let mut within = row(g, Some(deep));
-                within.folded = g.rng.coin();
-                let under = vec![within, row(g, None)];
+                (within.folded, within.later) = (g.rng.coin(), g.rng.coin());
+                let task = Row { task: Some(g.rng.below(6) as u32), ..Row::default() };
+                let under = vec![within, row(g, None), task];
                 let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };
-                Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, said }
+                Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, named: g.rng.coin(), said }
             }
             16 => Step::Open { title: g.text(), path: "/s/a.md".into() },
             9 => Step::ThisVersion,
@@ -5480,17 +5498,40 @@ fn drawn(material: &crate::capture::Material) -> Vec<crate::capture::Shape> {
     marks.shapes.iter().cloned().chain(typed).collect()
 }
 
-/// Agents in a terminal are part of the working count.
+/// Each running task is at work, in background or in line, once (one in review with no agent, in none), and one put
+/// off is at work while its agent is; agents in a terminal are part of the working count. The Curtain's rows add up to
+/// the same.
 fn check_waits(m: &Model) -> Result<(), String> {
-    let agents = m.agents();
-    let running = crate::tasks::Segments::of(&m.tasks.inbox()).running;
+    let bar = m.agents();
+    let goes = |t: &&crate::tasks::Task| match t.group() {
+        _ if m.waits_for_place(t) => false,
+        Some(crate::tasks::Group::Running) => t.shown() != State::Review || m.agent_works(t.id) || background(m, t.id),
+        Some(crate::tasks::Group::NeedsYou) if !m.snoozed(t.id) => false,
+        _ => t.undone() && m.agent_works(t.id) && in_turn(m, t.id),
+    };
+    let running = m.tasks.list.iter().filter(goes).count();
     ensure!(
-        agents.working == running + agents.in_terminal,
-        "working {} is not {running} + {}",
-        agents.working,
-        agents.in_terminal
+        bar.working + bar.background == running + bar.in_terminal,
+        "working {} and {} in background are not {running} + {}",
+        bar.working,
+        bar.background,
+        bar.in_terminal
     );
+    // The Curtain's rows: the bar's, and what this Mac's worker runs.
+    let (tally, bar) = (m.curtain_tally(), m.curtain_agents());
+    let sum =
+        |of: fn(&crate::curtain::Count) -> usize| tally.repos.iter().chain([&tally.elsewhere]).map(of).sum::<usize>();
+    let rows = (sum(|n| n.background), sum(|n| n.queued), sum(|n| n.needs_you));
+    ensure!(rows == (bar.background, bar.queued, bar.needs_you), "the Curtain's {rows:?} are not the bar's {bar:?}");
     Ok(())
+}
+
+fn background(m: &Model, id: TaskId) -> bool {
+    m.chat(&Subject::Task(id)).is_some_and(|chat| chat.transcript.waits_on_commands())
+}
+
+fn in_turn(m: &Model, id: TaskId) -> bool {
+    m.chat(&Subject::Task(id)).is_some_and(|chat| chat.transcript.turn.is_some())
 }
 
 /// Terminal sessions' cards: each once, never a task's or a hidden one, never also an Elsewhere
@@ -5763,11 +5804,16 @@ fn check_members(m: &Model) -> Result<(), String> {
         ensure!(host.is_some(), "member {} of {:?}, which is not on the list", t.id, t.member_of);
         ensure!(m.task_space(t.id) == m.task_space(m.tasks.host(t.id)), "member {} is not in its task's space", t.id);
     }
+    for task in &m.tasks.list {
+        ensure!(task.rounds.iter().all(|call| call.phase == Phase::Over), "task {}'s past call goes on", task.id);
+        let round = task.board.as_ref().filter(|call| call.round.is_some());
+        ensure!(round.is_none_or(|call| call.phase != Phase::Filed), "task {}'s round is filed", task.id);
+    }
     for (task, call) in m.tasks.list.iter().filter_map(|task| Some((task, task.board.as_ref()?))) {
         let mine = |id: TaskId| m.tasks.members.iter().any(|t| t.id == id && t.member_of == Some(task.id));
         ensure!(call.members.len() <= crate::call::MOST, "task {} calls {} agents", task.id, call.members.len());
         ensure!(call.members.iter().filter_map(|m| m.task).all(mine), "task {} calls a task not its member", task.id);
-        let begun = !matches!(call.phase, Phase::Filed | Phase::Apart);
+        let begun = !matches!(call.phase, Phase::Filed | Phase::Handoff | Phase::Apart);
         ensure!(!begun || call.members.iter().all(Member::settled), "{:?}, a member not through", call.phase);
         ensure!(
             !call.answered || matches!(call.phase, Phase::Answer | Phase::Over),
@@ -8580,6 +8626,13 @@ impl Run {
         // A line of the user's put aside stays there until a box takes it back, or a later line
         // of the user's is put aside: never for an empty line or a client's. That later line may be
         // back in a box already: the empty place arrived at took it (seed 26).
+        // A repository's + picks it in the box: a `>tag` typed in the line goes, and a `%machine` that does not share
+        // it; the rest stays.
+        let words = |field: &Field| -> Vec<String> {
+            field.text().split_whitespace().filter(|word| !word.starts_with(['>', '%'])).map(String::from).collect()
+        };
+        let plus = origin == Origin::User && matches!(action, Action::RepoNewTask { axis: None, .. });
+        let repicked = |line: &Field| plus && m.compose.as_ref().is_some_and(|now| words(now) == words(line));
         if let Some(line) = kept_before {
             let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == line || !kept.theirs);
             let later = origin == Origin::User
@@ -8587,7 +8640,7 @@ impl Run {
                 && line_before.as_ref().is_some_and(|l| !l.is_empty())
                 && m.compose_line() == line_before.as_ref();
             ensure!(
-                aside || later || m.compose.as_ref() == Some(&line),
+                aside || later || repicked(&line) || m.compose.as_ref() == Some(&line),
                 "{origin:?}'s {action:?} lost the line put aside"
             );
         }
@@ -8640,7 +8693,7 @@ impl Run {
             if let Some(field) = field.filter(|_| clicks) {
                 let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == field);
                 ensure!(
-                    m.compose.as_ref() == Some(&field) || aside,
+                    m.compose.as_ref() == Some(&field) || aside || repicked(&field),
                     "{origin:?}'s {action:?} lost the new task's line"
                 );
             }
@@ -11257,10 +11310,12 @@ impl Run {
                         && (matches!(action, Action::TaskDone { id } | Action::TaskDoneAsked { id, .. } if id == host)
                             || (matches!(action, Action::QuitConfirm) && done_asked == Some(host)));
                     let through = host != *task
-                        && m.tasks
-                            .get(host)
-                            .and_then(|t| t.board.as_ref())
-                            .is_some_and(|call| matches!(call.phase, Phase::Closing | Phase::Answer));
+                        && m.tasks.get(host).and_then(|t| t.board.as_ref()).is_some_and(|call| match call.phase {
+                            Phase::Closing | Phase::Answer => true,
+                            // A round whose own agent is gone: its answers wait for it.
+                            Phase::Paused => call.round.is_some(),
+                            _ => false,
+                        });
                     // The user's yes to "Remove this worktree?" alone forces it, its changes with it.
                     let discards = user && matches!(action, Action::QuitConfirm) && discard_asked == Some(*task);
                     // Only on its task's own branch.
@@ -12132,6 +12187,30 @@ const CALLS: &[(&str, Setup)] = &[
         ],
     ),
     (
+        // A running task's message tagged two agents: its own saves their handoff.
+        "round",
+        &[
+            |_| Action::SetRepoDirs { dirs: RepoDirs { worktrees: Some("/w".into()), ..Default::default() } },
+            |_| Action::SetRepos { repos: vec![app_repo(&[])] },
+            |_| filed("host"),
+            |m| {
+                let mut task = m.tasks.list[0].clone();
+                task.repo = Some("/code/app".into());
+                Action::RestoreTasks { tasks: vec![task], floor: 0 }
+            },
+            |_| Action::TaskTalk { id: 1 },
+            |_| Action::TalkStart,
+            |_| Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 },
+            |_| Action::AgentEvents {
+                task: Subject::Task(1),
+                events: vec![Said::TurnFinished { outcome: Outcome::Completed }],
+                at: 2,
+            },
+            |_| Action::FieldEdit { edit: Edit::Insert("@claude @codex look".into()) },
+            |_| Action::TalkSend,
+        ],
+    ),
+    (
         // Begun by its task's start, its members' worktrees made and both at work.
         "apart",
         &[
@@ -12406,6 +12485,7 @@ fn code(sent: &Envelope) -> String {
         "ModelTokens",
         "Worker",
         "HostId",
+        "Hosted",
         "Vitals",
         "Job",
         "Rect",
@@ -14651,9 +14731,23 @@ fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
     let repo = Repo { name: "q".repeat(994), path: "/code/app-2".into(), branch: None, worktrees: vec![] };
     replay(&[
         Action::SetRepos { repos: vec![repo] }.into(),
-        Action::RepoNewTask { path: "/code/app-2".into(), axis: Axis::Right }.into(),
+        Action::RepoNewTask { path: "/code/app-2".into(), axis: Some(Axis::Right) }.into(),
         Action::ComposeTag { mark: '>' }.sent_by(Origin::System),
         Action::ComposeComplete.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A repository's + took a line put aside back with its `>ap` replaced by the pick (seed 1402).
+#[test]
+fn a_repositorys_plus_replaces_the_kept_lines_place() {
+    let worktree = Worktree { name: "app-2".into(), path: "/code/app-2".into(), branch: None, locked: false };
+    let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![worktree] };
+    replay(&[
+        Action::SetRepos { repos: vec![app] }.into(),
+        Action::OpenCompose { text: "fix zoom >ap".into() }.into(),
+        Action::TalkCycle { delta: 2 }.into(),
+        Action::RepoNewTask { path: "/code/app-2".into(), axis: None }.into(),
     ])
     .unwrap();
 }

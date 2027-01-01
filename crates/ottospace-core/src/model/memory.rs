@@ -4,6 +4,7 @@
 use super::Model;
 use crate::memory::{self, Op, Scope};
 use crate::tasks::TaskId;
+use crate::workers::WorkerId;
 
 /// A save, checked: the file it goes to, whose, and what changes. The shell applies it to the
 /// file as it reads then (`memory::apply`), the user's edits kept, and sends `AgentMemory`.
@@ -116,6 +117,21 @@ impl Model {
         let (key, note) = memory::checked(key, note)?;
         let path = format!("{dir}/{}", memory::file_of(&agent));
         Ok(Save { path, agent, machine: false, op: Op { section, key, note } })
+    }
+
+    /// `memory_op` of an agent on `worker`: a note on that machine alone, whatever its task has moved to since.
+    pub fn memory_there(
+        &self,
+        id: TaskId,
+        worker: WorkerId,
+        key: &str,
+        note: Option<&str>,
+    ) -> Result<Save, &'static str> {
+        let there = self.on_worker(&super::Subject::Task(id));
+        if !there || self.tasks.get(id).and_then(|task| task.machine) != Some(worker) {
+            return Err(memory::MOVED);
+        }
+        self.memory_op(id, Scope::Machine, Some(key), note)
     }
 
     /// `AgentMemory`: task `id`'s agent's file, or its machine's, as just written, kept.
@@ -293,6 +309,27 @@ mod tests {
         m.workers.clear();
         assert_eq!(m.memory_given(id), None);
         assert_eq!(m.memory_op(id, Scope::Machine, Some("k"), Some("n")), Err(crate::memory::NO_MACHINE));
+    }
+
+    /// An agent on a worker saves to that machine's file alone: a job its task has left writes neither
+    /// another machine's nor this Mac's.
+    #[test]
+    fn a_workers_agent_notes_its_own_machine_alone() {
+        use crate::workers::WorkerId;
+        let (mut m, id) = model();
+        m.workers.push(crate::model::workers::tests::atlas());
+        let note = |m: &Model, worker| m.memory_there(id, WorkerId(worker), "screen", Some("xvfb-run"));
+        assert_eq!(note(&m, 9), Err(crate::memory::MOVED), "here");
+        m.tasks.get_mut(id).unwrap().machine = Some(WorkerId(9));
+        assert_eq!(note(&m, 8), Err(crate::memory::MOVED), "on another");
+        let save = note(&m, 9).unwrap();
+        assert_eq!((save.path.as_str(), save.machine), ("/machines/atlas.md", true));
+        let text = crate::memory::apply("", &save.agent, &save.op).unwrap();
+        m.update(Action::AgentMemory { id, text, machine: true }.sent_by(Origin::Socket));
+        let told = m.memory_given(id).unwrap();
+        assert!(told.contains("- [screen] xvfb-run") && told.contains("agent_memory"), "{told}");
+        m.tasks.get_mut(id).unwrap().routine = Some("nightly".into());
+        assert_eq!(note(&m, 9), Err(crate::memory::UNATTENDED));
     }
 
     /// The briefer and a dispatcher's job keep none; a runner's tag is the worker's, not the saved

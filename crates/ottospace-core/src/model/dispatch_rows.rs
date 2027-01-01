@@ -657,7 +657,14 @@ mod tests {
     fn a_message_still_to_come_has_its_block_at_the_end_and_one_gone_from_memory_at_the_top() {
         let mut m = model();
         m.run_keep(1, 1, Some(1), sent("go on"));
-        let queued = crate::tasks::Queued { id: 1, text: "go on".into(), images: vec![], device: false, draft: None };
+        let queued = crate::tasks::Queued {
+            id: 1,
+            text: "go on".into(),
+            images: vec![],
+            device: false,
+            draft: None,
+            calls: Vec::new(),
+        };
         m.tasks.get_mut(1).unwrap().queued.push(queued);
         assert_eq!(drawn(&m, &talk(&["Rebase it"])), ["you: Rebase it", "block 1: Sent"]);
         // One said before in the same words is not it.

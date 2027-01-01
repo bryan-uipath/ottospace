@@ -826,6 +826,11 @@ pub const DEV_REPO_VAR: &str = "OTTOSPACE_DEV_REPO";
 /// pass its own on filtered), and its read-only tools let run unasked. Nothing else is allowed.
 /// None for a runner that takes none. The user's config files are never touched.
 pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
+    mcp_args_of(runner, server, &MCP_TOOLS)
+}
+
+/// `mcp_args`, where a runner takes them by name only `tools` let run unasked.
+fn mcp_args_of(runner: RunnerId, server: &McpServer, tools: &[&str]) -> Vec<String> {
     let mut env = vec![(SOCKET_VAR, &server.socket), (PASS_FILE_VAR, &server.pass_file)];
     env.extend(server.dev_repo.iter().map(|repo| (DEV_REPO_VAR, repo)));
     match runner.spec().mcp {
@@ -835,7 +840,7 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 env.iter().map(|(name, value)| (name.to_string(), value.as_str().into())).collect();
             let one = serde_json::json!({ "command": server.program, "args": ["mcp"], "env": env });
             let config = serde_json::json!({ "mcpServers": { MCP_NAME: one } });
-            let allowed: Vec<String> = MCP_TOOLS.iter().map(|tool| format!("mcp__{MCP_NAME}__{tool}")).collect();
+            let allowed: Vec<String> = tools.iter().map(|tool| format!("mcp__{MCP_NAME}__{tool}")).collect();
             vec!["--mcp-config".into(), config.to_string(), "--allowedTools".into(), allowed.join(",")]
         }
         Some(McpAttach::Overrides) => {
@@ -1138,6 +1143,24 @@ pub fn run_args(runner: RunnerId, mcp: Option<&McpServer>, instructions: Option<
     }
     args.extend(mcp.map(|server| mcp_args(runner, server)).unwrap_or_default());
     args
+}
+
+/// The built-in tools of an agent that only reads.
+const READER_TOOLS: &str = "Read,Grep,Glob,Bash";
+
+/// Those of ottospace's it has.
+pub(crate) const READER_OWN: [&str; 1] = ["factory_result"];
+
+/// `run_args` and the mode of an agent that changes nothing (`access: read`): the tools that read, a shell that refuses
+/// what is not a read, and `factory_result` alone of ours. No settings, hooks, skills or servers, the user's or its
+/// checkout's: what it reads is another agent's branch. None: `runner` has no such mode, so it does not start.
+pub fn reader_args(runner: RunnerId, mcp: Option<&McpServer>, instructions: Option<&str>) -> Option<Vec<String>> {
+    let flags = runner.spec().confined?.flags?;
+    let args = flags.args.iter().chain(flags.read?).map(|arg| arg.to_string());
+    let mut args: Vec<String> = args.chain([flags.tools_flag.to_string(), READER_TOOLS.to_string()]).collect();
+    args.extend(instructions.filter(|text| !text.is_empty()).map(|text| told_args(runner, text)).unwrap_or_default());
+    args.extend(mcp_args_of(runner, mcp?, &READER_OWN));
+    Some(args)
 }
 
 /// The arguments that add `text` to what `runner` is told, nothing else there.
@@ -1905,6 +1928,26 @@ mod tests {
         assert_eq!(runs(file(None, Some("medium"))), codex("gpt-6.1-terra", "medium"));
         assert_eq!(runs(file(Some("gpt-6.2-sol"), Some("medium"))), codex("gpt-6.2-sol", "medium"));
         assert!(dispatcher(&[Saved::new("briefer".into(), Some("codex"), None, "")], "haiku").is_err());
+    }
+
+    /// Each flag stands for a way a reviewer wrote or a branch's own settings ran (probe 2026-12-28).
+    #[test]
+    fn a_reader_has_the_tools_that_read_and_one_of_ours() {
+        let server = McpServer { program: "/o".into(), socket: "/s".into(), pass_file: "/p".into(), dev_repo: None };
+        let args = reader_args(RunnerId::Claude, Some(&server), Some("-Be Bob.")).unwrap();
+        let after = |flag: &str| {
+            assert_eq!(args.iter().filter(|arg| *arg == flag).count(), 1, "{flag}: {args:?}");
+            args[args.iter().position(|arg| arg == flag).unwrap() + 1].as_str()
+        };
+        assert_eq!(after("--permission-mode"), "dontAsk");
+        assert_eq!(after("--tools"), "Read,Grep,Glob,Bash");
+        assert_eq!(after("--allowedTools"), "mcp__ottospace_task__factory_result");
+        assert_eq!((after("--setting-sources"), after("--settings")), ("", r#"{"disableAllHooks":true}"#));
+        for flag in ["--strict-mcp-config", "--disable-slash-commands", "--append-system-prompt=-Be Bob."] {
+            assert!(args.iter().any(|arg| arg == flag), "{flag}: {args:?}");
+        }
+        assert_eq!(reader_args(RunnerId::Claude, None, None), None, "it could not answer");
+        assert_eq!(reader_args(RunnerId::Codex, Some(&server), None), None);
     }
 
     #[test]

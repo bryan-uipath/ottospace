@@ -133,6 +133,27 @@ impl Answer {
     }
 }
 
+/// What a reviewer says of the commit it read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Approve,
+    Changes,
+    /// The user's to decide: it stays there.
+    Escalate,
+}
+
+impl Decision {
+    pub fn named(word: &str) -> Option<Decision> {
+        match word {
+            "approve" => Some(Decision::Approve),
+            "changes" => Some(Decision::Changes),
+            "escalate" => Some(Decision::Escalate),
+            _ => None,
+        }
+    }
+}
+
 /// What a factory may name: the routines (each with its repository, none: global) and saved agents there are.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Known {
@@ -143,11 +164,27 @@ pub struct Known {
 }
 
 impl Station {
+    /// It says approve, changes or escalate.
+    pub fn decides(&self) -> bool {
+        self.to.iter().any(|(answer, _)| answer.is_some())
+    }
+
+    /// Where its done work goes. None: through, or, `Escalate`, nowhere.
+    pub fn next(&self, decision: Option<Decision>) -> Option<&String> {
+        let answer = match decision {
+            None => None,
+            Some(Decision::Approve) => Some(Answer::Approve),
+            Some(Decision::Changes) => Some(Answer::Changes),
+            Some(Decision::Escalate) => return None,
+        };
+        self.to.iter().find(|(on, _)| *on == answer).map(|(_, to)| to)
+    }
+
     pub fn role(&self) -> Role {
         match &self.kind {
             Kind::Routine { .. } => Role::Produce,
             Kind::Queue { .. } => Role::Queue,
-            Kind::Agent(agent) if agent.read || self.to.iter().any(|(answer, _)| answer.is_some()) => Role::Inspect,
+            Kind::Agent(agent) if agent.read || self.decides() => Role::Inspect,
             Kind::Agent(_) | Kind::Gate { .. } => Role::Act,
         }
     }
@@ -199,9 +236,13 @@ impl Station {
 }
 
 impl Factory {
-    /// The ways its queues send work by themselves: `backlog → fix`.
+    /// The ways work goes by itself: from a queue that releases, and to each agent no queue is before: `fix → review`.
     pub fn releases(&self) -> Vec<String> {
-        self.auto_queues().filter_map(|queue| Some(format!("{} → {}", queue.id, self.way(queue).ok()?.id))).collect()
+        // `starts`: only to an agent.
+        let goes = |from: &Station| matches!(from.kind, Kind::Queue { auto: true } | Kind::Agent(_));
+        let ways = self.stations.iter().flat_map(|from| from.to.iter().map(move |(_, to)| (from, to)));
+        let ways = ways.filter(|(from, to)| goes(from) && self.station(to).is_some_and(|to| self.starts(to).is_ok()));
+        ways.map(|(from, to)| format!("{} → {to}", from.id)).collect()
     }
 
     /// The queues that release by themselves.
@@ -209,21 +250,39 @@ impl Factory {
         self.stations.iter().filter(|station| matches!(station.kind, Kind::Queue { auto: true }))
     }
 
-    /// The agent `queue` leads to, or why none there starts, whatever the limits.
-    pub fn way(&self, queue: &Station) -> Result<&Station, String> {
-        let to = queue.to.first().and_then(|(_, to)| self.station(to)).ok_or("its queue leads nowhere")?;
+    /// The agent that takes on what waits at `at`: the one after a queue, or itself. Else why none does, whatever the limits.
+    pub fn way<'a>(&'a self, at: &'a Station) -> Result<&'a Station, String> {
+        let to = match at.kind {
+            Kind::Queue { .. } => {
+                at.to.first().and_then(|(_, to)| self.station(to)).ok_or("its queue leads nowhere")?
+            }
+            _ => at,
+        };
+        self.starts(to).map(|()| to)
+    }
+
+    /// `Err`: why agent `to` never starts here.
+    fn starts(&self, to: &Station) -> Result<(), String> {
         let Some(agent) = to.agent() else { return Err(format!("{} is no agent", to.id)) };
-        // Its `on:` ways need a verdict, which none gives yet.
-        if to.role() == Role::Inspect {
-            return Err(format!("{}: reviews don't run yet", to.id));
+        if to.role() == Role::Inspect && !agent.read {
+            return Err(format!("{}: only a reviewer with access: read starts", to.id));
         }
-        if agent.worktree != Worktree::New {
-            return Err(format!("{}: only an agent with a new worktree starts yet", to.id));
+        if agent.read != matches!(agent.worktree, Worktree::Of(_)) {
+            return Err(match agent.read {
+                true => format!("{}: a reviewer needs another's worktree", to.id),
+                false => format!("{}: only a reviewer works in another's worktree yet", to.id),
+            });
         }
         match &agent.machine {
             Some(machine) => Err(format!("{} is on {machine}: only this Mac's start yet", to.id)),
-            None => Ok(to),
+            None => Ok(()),
         }
+    }
+
+    /// An agent that reads only works in `station`'s worktree, next or later: it reads the commit, so there must be one.
+    pub fn reviewed(&self, station: &Station) -> bool {
+        let reads = |agent: &Agent| agent.read && matches!(&agent.worktree, Worktree::Of(of) if *of == station.id);
+        self.stations.iter().filter_map(Station::agent).any(reads)
     }
 
     /// The repository it is listed under: its own files' alone. None: the user's.
