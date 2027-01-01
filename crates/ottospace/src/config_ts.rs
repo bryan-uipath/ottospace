@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, KeyBinding, Keystroke, Window};
 use ottospace_core::agents;
@@ -76,7 +76,8 @@ type Stamps = (Option<Stamp>, Option<Stamp>);
 /// What a run said, and the text of a save that ran.
 type Heard = (Step, String);
 /// A run's question for the model, and where its answer, as JSON, goes.
-type Asked = (Ask, Sender<Result<String, Refused>>);
+/// None after `Instant`: the run may have given up by then.
+type Asked = (Ask, Sender<Result<String, Refused>>, Instant);
 
 pub(crate) struct ConfigTs {
     /// The file and the text turned on at the last look, and as last read into the core.
@@ -126,6 +127,8 @@ enum For {
     Call(Option<String>, String),
     /// The rows of a section, by title, as asked by this number, with what is unfolded in it: of a text as `Call`'s.
     Rows(Option<String>, String, u64, Vec<String>),
+    /// A press on a row of a section, by title: what its `run` runs, as JSON (`ASKED`), and the workspace's folder then.
+    Press(Option<String>, String, String, Option<String>),
     /// A status item, by id: of the text of this hash.
     Item(String, String),
     /// A list of tags, by title: of the text of this hash.
@@ -370,6 +373,9 @@ enum Said {
     Pins {
         pins: Vec<Pin>,
     },
+    Pressed {
+        pressed: bool,
+    },
     Error {
         error: String,
         line: Option<u32>,
@@ -450,8 +456,8 @@ impl Answers {
     }
 
     /// Answers each line of `pipe` until its other end closes. No program but bun has that end, as any has of the
-    /// control socket: bun gives what it starts its own stdio alone.
-    fn serve(&self, pipe: UnixStream) {
+    /// control socket: bun gives what it starts its own stdio alone. `acts`: the user pressed what runs, so it may write.
+    fn serve(&self, pipe: UnixStream, acts: bool) {
         // Two commands at once keep in one file.
         static KEEPS: Mutex<()> = Mutex::new(());
         for line in BufReader::new(&pipe).lines().map_while(Result::ok) {
@@ -474,6 +480,9 @@ impl Answers {
                     Ok(serde_json::json!(now).to_string())
                 }
                 ask @ Ask::Tasks => (self.model)(ask),
+                // On the main loop, which knows what is not saved, and saves.
+                ask @ Ask::Write { .. } if acts => (self.model)(ask),
+                Ask::Write { .. } => Err(Refused::Unavailable),
                 Ask::Open(path) => match &self.open {
                     Some(open) => {
                         open(path);
@@ -511,11 +520,70 @@ fn listed(mut rows: Vec<TaskRow>, token: &str) -> String {
     serde_json::json!(rows).to_string()
 }
 
+/// `files.write`: `text` in `file` if its text still is `was` (none: it is not there), its folders made. Never past a link
+/// on the way from `within`, which it must be in, nor one itself.
+fn write(
+    file: &str,
+    within: &str,
+    text: &str,
+    was: Option<&str>,
+    unsaved: impl Fn(&str) -> bool,
+) -> Result<(), Refused> {
+    let failed = |err: std::io::Error| {
+        eprintln!("config.ts: files.write: {err}");
+        Refused::Unavailable
+    };
+    let inside = Path::new(file).strip_prefix(within).map_err(|_| Refused::BadInput)?;
+    let parts: Vec<_> = inside.components().collect();
+    let plain = parts.iter().all(|part| matches!(part, std::path::Component::Normal(_)));
+    let Some((name, folders)) = parts.split_last().filter(|_| plain) else { return Err(Refused::BadInput) };
+    let mut dir = Path::new(within).canonicalize().map_err(failed)?;
+    for folder in folders {
+        dir.push(folder);
+        match std::fs::symlink_metadata(&dir) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(Refused::BadInput),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && was.is_none() => {
+                std::fs::create_dir(&dir).map_err(failed)?
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(Refused::Changed),
+            Err(err) => return Err(failed(err)),
+        }
+    }
+    let path = dir.join(name);
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if !meta.is_file() => return Err(Refused::BadInput),
+        Ok(_) if was.is_none() => return Err(Refused::Changed),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && was.is_some() => return Err(Refused::Changed),
+        _ => {}
+    }
+    // By its name on disk, as an open page's.
+    let path = path.canonicalize().unwrap_or(path);
+    let path = path.to_str().ok_or(Refused::BadInput)?;
+    if unsaved(path) {
+        return Err(Refused::Unsaved);
+    }
+    if was.is_none() && text.is_empty() {
+        // No change of its text, so `note_change` makes none.
+        return std::fs::File::create_new(path).map(drop).map_err(|err| match err.kind() {
+            std::io::ErrorKind::AlreadyExists => Refused::Changed,
+            _ => failed(err),
+        });
+    }
+    const CHANGED: &str = "changed";
+    let made = |now: &str| if was.unwrap_or_default() == now { Ok(text.to_string()) } else { Err(CHANGED) };
+    crate::editing::note_change(path, made).map_err(|why| {
+        // One that changed as it was written says so in words of its own.
+        if why.starts_with(CHANGED) || why.starts_with("it changed") { Refused::Changed } else { Refused::Unavailable }
+    })
+}
+
 /// Sends a run's questions to the main loop, which `wake` wakes, and waits `most` for each answer.
 fn of_model(asks: Sender<Asked>, wake: fn(), most: Duration) -> Box<dyn Fn(Ask) -> Result<String, Refused> + Send> {
     Box::new(move |ask| {
         let (answer, answered) = channel();
-        asks.send((ask, answer)).map_err(|_| Refused::Unavailable)?;
+        // Halfway: what is begun by then is done while the run still waits.
+        asks.send((ask, answer, Instant::now() + most / 2)).map_err(|_| Refused::Unavailable)?;
         wake();
         answered.recv_timeout(most).unwrap_or(Err(Refused::Unavailable))
     })
@@ -527,6 +595,8 @@ enum Of<'a> {
     Command,
     /// What is unfolded, as JSON, `ASKED`.
     Rows(&'a str),
+    /// What is pressed, as JSON, `ASKED`.
+    Press(&'a str),
     Item,
     Tags,
     /// As JSON, `ASKED`.
@@ -561,6 +631,21 @@ fn rows(
     match said(bun, text, Some((Of::Rows(&json), title, answers)), Some(quits))? {
         Said::Rows { rows } => Ok(rows),
         _ => Err("it gave no rows".into()),
+    }
+}
+
+/// Runs `text`, then what was `pressed` in its section `title`.
+fn press(
+    bun: &Path,
+    text: &str,
+    title: &str,
+    pressed: &str,
+    answers: Answers,
+    quits: &AtomicBool,
+) -> Result<(), String> {
+    match said(bun, text, Some((Of::Press(pressed), title, answers)), Some(quits))? {
+        Said::Pressed { pressed: true } => Ok(()),
+        _ => Err("it did not say that it ran".into()),
     }
 }
 
@@ -621,13 +706,14 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
-    if let Some(Of::Rows(asked) | Of::Context(asked)) = of {
+    if let Some(Of::Rows(asked) | Of::Press(asked) | Of::Context(asked)) = of {
         config::write_private(&dir.0, ASKED, asked.as_bytes())
             .map_err(|err| format!("it could not be asked: {err}"))?;
     }
     let (reads, timeout) = match of {
         Some(Of::Command) => (vec![], CALL_TIMEOUT),
         Some(Of::Rows(_)) => (vec!["rows"], TIMEOUT),
+        Some(Of::Press(_)) => (vec!["press"], CALL_TIMEOUT),
         Some(Of::Item) => (vec!["item"], ITEM_TIMEOUT),
         Some(Of::Tags) => (vec!["tags"], ITEM_TIMEOUT),
         Some(Of::Context(_)) => (vec!["context"], CONTEXT_TIMEOUT),
@@ -644,7 +730,8 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     command.stdin(match call {
         Some((.., answers)) => {
             let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
-            std::thread::spawn(move || answers.serve(ours));
+            let acts = matches!(of, Some(Of::Command | Of::Press(_)));
+            std::thread::spawn(move || answers.serve(ours, acts));
             Stdio::from(std::os::fd::OwnedFd::from(theirs))
         }
         None => Stdio::null(),
@@ -818,11 +905,33 @@ impl Workspace {
         }
     }
 
+    /// A quit waits for what the user pressed in a section: a box ticked is written, 3 s at most. No window is there.
+    pub(crate) fn config_ts_pressed(&mut self) {
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while self.model.own_presses() && std::time::Instant::now() < until {
+            self.answer_config_ts();
+            let steps: Vec<Heard> = self.config_ts.ran.1.try_iter().collect();
+            for (step, _) in steps.into_iter().filter(|(step, _)| matches!(step, Step::Pressed { .. })) {
+                for effect in self.model.update(Action::ConfigTs(step).sent_by(Origin::System)) {
+                    if matches!(effect, Effect::ConfigTsPress { .. }) {
+                        self.config_ts_effect(&effect);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Answers what runs ask of the model, as it is now. Each step: a run waits for it.
     pub(crate) fn answer_config_ts(&self) {
-        for (ask, answer) in self.config_ts.asked.1.try_iter() {
+        for (ask, answer, until) in self.config_ts.asked.1.try_iter() {
             let said = match ask {
+                _ if Instant::now() > until => Err(Refused::Unavailable),
                 Ask::Tasks => Ok(listed(self.model.remote_tasks(), &self.remote.secret(config::get().home.as_deref()))),
+                Ask::Write { file, within, text, was } => {
+                    let unsaved = |path: &str| self.model.note_unsaved(path).is_some();
+                    write(&file, &within, &text, was.as_deref(), unsaved).map(|()| "null".into())
+                }
                 _ => Err(Refused::Unavailable),
             };
             // A run that gave up has gone.
@@ -886,6 +995,12 @@ impl Workspace {
             }
             Effect::ConfigTsRows { hash, title, ask, unfolded } => {
                 return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask, unfolded.clone()));
+            }
+            Effect::ConfigTsPress { hash, title, run, with, folder, first } => {
+                let pressed = serde_json::json!({ "run": run, "with": with }).to_string();
+                // The card of one that failed before; not of the one it waited for, which nobody saw yet.
+                self.config_ts.failed.retain(|(of, _)| !first || of.as_ref() != Some(title));
+                return self.run_config_ts(home, For::Press(hash.clone(), title.clone(), pressed, folder.clone()));
             }
             Effect::ConfigTsItem { hash, id } => {
                 return self.run_config_ts(home, For::Item(hash.clone(), id.clone()));
@@ -965,15 +1080,27 @@ impl Workspace {
         // news of the user's file.
         let other = matches!(
             what,
-            For::Rows(..) | For::Item(..) | For::Tags(..) | For::Context(..) | For::Pins(..) | For::BuiltIns
+            For::Rows(..)
+                | For::Press(..)
+                | For::Item(..)
+                | For::Tags(..)
+                | For::Context(..)
+                | For::Pins(..)
+                | For::BuiltIns
         );
         self.config_ts.failed.retain(|(of, _)| other || *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts_hosted();
         // Ours keep apart from the user's.
-        let ours = matches!(what, For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) | For::Pins(None, ..));
+        let ours = matches!(
+            what,
+            For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) | For::Press(None, ..) | For::Pins(None, ..)
+        );
         let data = home.join(if ours { "config-builtins-data" } else { "config-data" });
-        let folder = self.model.workspace_folder();
+        let folder = match &what {
+            For::Press(.., folder) => folder.as_deref(),
+            _ => self.model.workspace_folder(),
+        };
         let named =
             |dir: &str| self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir));
         let workspace = folder.map(named);
@@ -1013,14 +1140,17 @@ impl Workspace {
                 For::On(asked)
                 | For::Call(Some(asked), _)
                 | For::Rows(Some(asked), ..)
+                | For::Press(Some(asked), ..)
                 | For::Item(asked, ..)
                 | For::Tags(asked, ..)
                 | For::Context(asked, ..)
                 | For::Pins(Some(asked), ..) => text_of(&on_dir(&home), asked),
                 For::Saved(asked) => text_of(&home, asked),
-                For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) | For::Pins(None, ..) => {
-                    Some(BUILT_INS.into())
-                }
+                For::BuiltIns
+                | For::Call(None, _)
+                | For::Rows(None, ..)
+                | For::Press(None, ..)
+                | For::Pins(None, ..) => Some(BUILT_INS.into()),
             };
             let saves = matches!(what, For::Saved(_));
             // What ran, for What Runs….
@@ -1030,7 +1160,7 @@ impl Workspace {
                 For::Item(_, id) => Some((what_runs::Of::Status, false, id.clone())),
                 For::Pins(of, id, ..) => Some((what_runs::Of::Layer, of.is_none(), id.clone())),
                 // Not listed there yet.
-                For::Tags(..) | For::Context(..) => None,
+                For::Press(..) | For::Tags(..) | For::Context(..) => None,
                 For::On(_) | For::Saved(_) | For::BuiltIns => None,
             };
             let began = std::time::Instant::now();
@@ -1049,6 +1179,11 @@ impl Workspace {
                 ended(said.as_ref().err());
                 let (now, named) = (crate::now_ms(), asked.load(Relaxed));
                 let _ = tx.send((Step::SectionRows { ask, now, named, said }, String::new()));
+                return ottospace_mac::wake::post();
+            }
+            if let For::Press(_, title, pressed, _) = what {
+                let said = kept.and_then(|text| press(&bun()?, &text, &title, &pressed, answers, &quits));
+                let _ = tx.send((Step::Pressed { said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             if let For::Item(_, id) = what {
@@ -1083,7 +1218,9 @@ impl Workspace {
                 For::On(hash) => Step::Ran { hash, taken: taken(), said },
                 For::Saved(hash) => Step::Tried { hash, taken: taken(), said },
                 For::BuiltIns => Step::BuiltIn { said },
-                For::Rows(..) | For::Item(..) | For::Tags(..) | For::Context(..) | For::Pins(..) => return,
+                For::Rows(..) | For::Press(..) | For::Item(..) | For::Tags(..) | For::Context(..) | For::Pins(..) => {
+                    return;
+                }
             };
             let _ = tx.send((step, text));
             ottospace_mac::wake::post();
@@ -1418,10 +1555,11 @@ command(\"Codes\", async () => {{
         let late = read(Duration::from_millis(50));
         assert_eq!(late, Err("line 2: tasks.list: unavailable".into()));
         // The question given up on: its answer goes nowhere.
-        assert!(asked.try_recv().unwrap().1.send(Ok("[]".into())).is_err());
+        let (_, answer, until) = asked.try_recv().unwrap();
+        assert!(Instant::now() > until && answer.send(Ok("[]".into())).is_err());
         let main = std::thread::spawn(move || {
             for title in ["One", "Two"] {
-                let (ask, answer) = asked.recv().unwrap();
+                let (ask, answer, _) = asked.recv().unwrap();
                 assert_eq!(ask, Ask::Tasks);
                 answer.send(Ok(serde_json::json!([{ "title": title }]).to_string())).unwrap();
             }
@@ -1476,7 +1614,10 @@ command(\"Codes\", async () => {{
         assert_eq!(cut[0].title, "a\u{fffd}", "half an emoji fails nothing");
         let why = |rows: &str| read(&file(rows), "Mine").unwrap_err();
         assert!(why("3").ends_with("rows: they are not a list"));
-        assert!(why("[{ title: \"a\", open: \"a.md\" }]").ends_with("row \"a\": its open is not a full path"));
+        assert!(
+            why("[{ title: \"a\", open: \"a.md\" }]")
+                .ends_with("row \"a\": its open is neither a full path nor a page")
+        );
         assert!(
             why("[Array.from({ length: 9 }).reduce((rows) => ({ title: \"a\", rows: [rows] }), { title: \"b\" })]")
                 .contains("more than eight deep")
@@ -1727,11 +1868,100 @@ command(\"Codes\", async () => {{
         assert_eq!(titles(&more[0].1), ["c", "2027", "2026"]);
         let areas = ["CI health", "Of a project's name", "Zulu", "zulu 2", "zulu 10", "Éclair"];
         assert_eq!(titles(&more[3].1), areas);
+        // A press ticks its to-do alone, and what it read before it moved ticks none.
+        write("weekly/tick.md", "\u{feff}# To do\r\n- [ ] same\r\n- [ ] one [ ] two\r\n- [ ] same\r\n");
+        let text = || std::fs::read_to_string(dir.join("notes/weekly/tick.md")).unwrap();
+        let boxes = read(&[], "weekly/tick.md").unwrap().remove(0).1;
+        let click = |row: &Row, done: bool, unsaved: bool| {
+            let mut answers = Answers::kept_in(dir.join("data"));
+            answers.notes = (Some(dir.join("notes").display().to_string()), None);
+            answers.model = Box::new(move |ask| match ask {
+                Ask::Write { file, within, text, was } => {
+                    super::write(&file, &within, &text, was.as_deref(), |_| unsaved).map(|()| "null".into())
+                }
+                _ => Err(Refused::Unavailable),
+            });
+            let act = row.press.clone().unwrap();
+            let with = [act.with, vec![done.into()]].concat();
+            let pressed = serde_json::json!({ "run": act.run, "with": with }).to_string();
+            press(&bun, BUILT_INS, "Projects (config.ts)", &pressed, answers, &AtomicBool::new(false))
+        };
+        assert_eq!(titles(&boxes), ["same", "one [ ] two", "same"]);
+        assert_eq!(click(&boxes[1], true, true), Err("it has unsaved changes: save them first".into()));
+        assert_eq!((click(&boxes[2], true, false), click(&boxes[1], true, false)), (Ok(()), Ok(())));
+        assert_eq!(text(), "\u{feff}# To do\r\n- [ ] same\r\n- [x] one [ ] two\r\n- [x] same\r\n");
+        let after = read(&[], "weekly/tick.md").unwrap().remove(0).1;
+        assert_eq!((titles(&after), &after[0].key), (vec!["same".into()], &boxes[0].key));
+        assert_eq!(click(&boxes[2], false, false), Ok(()));
+        write("weekly/tick.md", "# To do\n- [ ] new\n- [ ] newer\n- [ ] same\n- [ ] one [ ] two\n- [ ] same\n");
+        assert!(click(&boxes[0], true, false).unwrap_err().contains("is not where it was"));
+        assert_eq!(click(&boxes[1], true, false), Ok(()), "the only one of its words");
+        // One of the same words under another heading is another.
+        write("weekly/tick.md", "## Client A\n- [ ] Invoice\n");
+        let invoice = read(&[], "weekly/tick.md").unwrap().remove(0).1.remove(0).rows.unwrap().remove(0);
+        write("weekly/tick.md", "## Client B\n- [ ] Invoice\n");
+        assert!(click(&invoice, true, false).unwrap_err().contains("is not where it was"));
+        // A note's links come first, each to what is there.
+        write(
+            "projects/atlas/README.md",
+            "---\nlinks:  # code\n  - ../../areas   # ours\n\n  - 'https://example.com/a b'\n  - ~/nowhere-made-up\nicon: 🛰️\n---\n# Atlas\n",
+        );
+        write(
+            "projects/beacon.md",
+            "---\nlinks: [\"../areas/ci.md\", https:///x, https://example.com/c#d]\n---\n# Beacon\n",
+        );
+        let linked = read(&["projects/atlas", "projects/beacon.md"], "todo.md").unwrap();
+        let links = |title: &str| {
+            let rows = linked.iter().flat_map(|(_, rows)| rows).find(|row| row.title == title).map(under).unwrap();
+            let rows = rows.into_iter().filter(|row| row.detail.as_deref() == Some("↗"));
+            rows.map(|row| (row.title, row.open.unwrap_or_default())).collect::<Vec<_>>()
+        };
+        let real = |path: &str| dir.join("notes").join(path).canonicalize().unwrap().display().to_string();
+        let want = [
+            ("areas".to_string(), format!("{}/", real("areas"))),
+            ("example.com/a b".into(), "https://example.com/a b".into()),
+            ("~/nowhere-made-up".into(), String::new()),
+        ];
+        assert_eq!(links("Atlas"), want);
+        let want = [
+            ("ci.md".to_string(), real("areas/ci.md")),
+            ("https:///x".into(), String::new()),
+            ("example.com/c#d".into(), "https://example.com/c#d".into()),
+        ];
+        assert_eq!(links("Beacon"), want);
+        let atlas = linked.iter().flat_map(|(_, rows)| rows).find(|row| row.title == "Atlas").map(under).unwrap();
+        let gone = atlas.iter().find(|row| row.title == "~/nowhere-made-up").unwrap();
+        assert_eq!(click(gone, true, false), Err("Nothing is there: change it in the note".into()));
         // Its week is ISO's, as the Rust one has it.
         let now = crate::local_days(crate::now_ms());
         let week = ottospace_core::todo::note_on("weekly/{year}-w{week} {date}.md", now).unwrap();
         write(&week, "- [ ] this week\n");
         assert_eq!(titles(&read(&[], "weekly/{year}-w{week} {date}.md").unwrap()[0].1), ["this week"]);
+    }
+
+    #[test]
+    fn a_file_is_written_only_as_it_was_read_and_in_its_folder() {
+        let dir = Scratch::dir(&format!("ottospace-config-ts-write-{}", std::process::id()));
+        std::os::unix::fs::symlink("/tmp", dir.join("out")).unwrap();
+        let within = dir.display().to_string();
+        let put = |name: &str, text: &str, was: Option<&str>| {
+            write(&format!("{within}/{name}"), &within, text, was, |path| path.ends_with("open.md"))
+        };
+        assert_eq!(put("a/b/new.md", "one", Some("x")), Err(Refused::Changed));
+        assert!(!dir.join("a").exists(), "no folder for a file that was to be there");
+        assert_eq!((put("a/b/new.md", "one", None), put("a/b/new.md", "two", None)), (Ok(()), Err(Refused::Changed)));
+        assert_eq!(
+            (put("a/b/new.md", "two", Some("x")), put("a/b/new.md", "two", Some("one"))),
+            (Err(Refused::Changed), Ok(()))
+        );
+        assert_eq!(std::fs::read_to_string(dir.join("a/b/new.md")).unwrap(), "two");
+        for name in ["../x.md", "out/x.md", "a/../../x.md", "out", "a", ""] {
+            assert_eq!(put(name, "no", None), Err(Refused::BadInput), "{name}");
+        }
+        assert_eq!(put("open.md", "no", None), Err(Refused::Unsaved));
+        assert_eq!((put("empty.md", "", None), put("empty.md", "", None)), (Ok(()), Err(Refused::Changed)));
+        assert!(dir.join("empty.md").exists());
+        assert_eq!(write("/etc/x", &within, "no", None, |_| false), Err(Refused::BadInput));
     }
 
     /// With the bun of this machine; nothing where there is none.
