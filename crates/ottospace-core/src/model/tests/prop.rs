@@ -115,6 +115,7 @@ const VIM_KEYS: &[&str] = &[
     "I",
     "A",
     "ctrl-x",
+    "ctrl-a",
     "R",
     "d",
     "c",
@@ -500,6 +501,8 @@ impl Gen<'_> {
             9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
             7 if self.rng.coin() => MenuOf::CallMode,
+            7 if self.rng.one_in(4) => MenuOf::Limits,
+            7 if self.rng.one_in(4) => MenuOf::RepoLimits(self.name(DIRS)),
             7 if self.rng.coin() => {
                 let places = self.m.empty_places();
                 MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
@@ -3730,6 +3733,7 @@ const MAKERS: &[Make] = &[
     |_| Action::WorktreesDelete,
     |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
     |g| Action::RepoLimit { path: g.name(DIRS), most: g.rng.below(3) },
+    |g| Action::HereLimit { most: g.rng.below(3) },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
@@ -7066,7 +7070,8 @@ fn check(m: &Model) -> Result<(), String> {
                 m.shown_panes().contains(id) && m.review(*id).is_some()
             }
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
-            MenuOf::Awake | MenuOf::CallMode => true,
+            MenuOf::Awake | MenuOf::CallMode | MenuOf::Limits => true,
+            MenuOf::RepoLimits(_) => !items.is_empty(),
             MenuOf::CityLayers(at) | MenuOf::CityPins { at, .. } => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
@@ -8647,6 +8652,9 @@ impl Run {
         if let Some((sidebar, field)) = beside {
             let asked = match &action {
                 Action::ToggleSection { section: Section::Calendar } if !m.calendar.on => Some(sidebar),
+                Action::ToggleSection { section: Section::Machines } if !m.features.on(Feature::Workers) => {
+                    Some(sidebar)
+                }
                 Action::ToggleSection { section: Section::Own(id) } if m.own_section(*id).is_none() => Some(sidebar),
                 Action::ToggleSection { section } => Some((sidebar != Some(*section)).then_some(*section)),
                 Action::CloseSidebar => Some(None),
@@ -11585,6 +11593,14 @@ impl Run {
                 }
                 // So is the file panel, from the box's + menu.
                 Effect::ComposeFiles => ensure!(user, "{origin:?}'s {action:?} opened the file panel"),
+                // Only the user's pick writes this Mac's limit, as it holds then.
+                Effect::SaveHereLimit { most, was } => {
+                    let acts = matches!(action, Action::HereLimit { .. } | Action::RowMenuChoose { .. });
+                    ensure!(
+                        user && acts && *most == m.limits.working && most != was,
+                        "{origin:?}'s {action:?} wrote the limit {most}"
+                    )
+                }
                 // Only the user's check of a network writes the interfaces, one changed from those held.
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     let one = interfaces.len().abs_diff(m.workers_reach.interfaces.len()) == 1;
