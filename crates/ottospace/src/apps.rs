@@ -34,7 +34,12 @@ pub(crate) enum Which {
 }
 
 /// Why a test run hosts no other app's window.
-const NOT_THIS_RUNS: &str = "this test run may host only the app it started";
+pub(crate) const NOT_THIS_RUNS: &str = "this test run may host only the app it started";
+
+/// A second process a test names (`OTTOSPACE_HOST_BESIDE`), seen beside its own, never hosted.
+pub(crate) fn host_beside() -> Option<i32> {
+    std::env::var("OTTOSPACE_HOST_BESIDE").ok()?.parse().ok()
+}
 
 /// The folders scanned: `$OTTOSPACE_APPS_DIRS` (separated by `:`), else where apps usually are.
 /// An E2E run that names none scans none: a test never lists the user's apps.
@@ -191,8 +196,7 @@ impl Workspace {
         let mut pids: Vec<i32> = match self.host_only {
             // A test may name a second process, seen beside its own, never hosted.
             Some(pid) if capture::name_of(pid).as_deref() == Some(name) => {
-                let beside = std::env::var("OTTOSPACE_HOST_BESIDE").ok().and_then(|pid| pid.parse().ok());
-                beside.into_iter().chain([pid]).collect()
+                host_beside().into_iter().chain([pid]).collect()
             }
             Some(_) => return Err(NOT_THIS_RUNS.into()),
             None => capture::pids(name)?,

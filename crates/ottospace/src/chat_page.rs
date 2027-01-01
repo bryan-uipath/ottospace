@@ -18,7 +18,7 @@ use ottospace_core::edit::Edit;
 use ottospace_core::links::Target;
 use ottospace_core::model::chat::CardId;
 use ottospace_core::model::dispatch_rows::run_of;
-use ottospace_core::model::lanes::BOARD;
+use ottospace_core::model::lanes::is_board;
 use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::model::web::{PageStop, RendererEnd, WebStep};
 use ottospace_core::model::{Kind, PaneId, chat};
@@ -1374,8 +1374,9 @@ impl Workspace {
         // One that waits is docked, not a row (`held_at_foot`).
         chat_page::foot_rows(&self.model, subject).hash(&mut hasher);
         // A call's board: its posts, its clock.
-        subject.task().and_then(|task| self.model.call_board(task)).hash(&mut hasher);
-        look.is_some_and(|look| look.opened(BOARD)).hash(&mut hasher);
+        for (row, board) in subject.task().into_iter().flat_map(|task| self.model.call_boards(task)) {
+            (board, look.is_some_and(|look| look.opened(row))).hash(&mut hasher);
+        }
         // The blocks of what sent it its words.
         self.model.dispatch_rev(subject).hash(&mut hasher);
         // Its uses' rows open its audit while one is kept.
@@ -1519,7 +1520,7 @@ impl Workspace {
                     |item: &&ottospace_core::transcript::Item| chat_page::held_at_foot(&self.model, subject, item);
                 let held: Vec<u64> = transcript.items().filter(held).map(|item| item.id).collect();
                 rows.retain(|row| !held.contains(&row_id(row)));
-                self.model.lane_rows(subject, look.is_some_and(|look| look.opened(BOARD)), &mut rows);
+                self.model.lane_rows(subject, |row| look.is_some_and(|look| look.opened(row)), &mut rows);
                 self.model.dispatch_rows(subject, transcript, &mut rows);
                 rows
             }
@@ -2614,9 +2615,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "working": view.working.as_ref().is_some_and(|working| !working.waits && working.wakes.is_none()),
             // Its turn over, a background task runs; never the task's words.
             "waiting": view.working.as_ref().is_some_and(|working| working.waits),
-            // A call's board: open, its posts numbered and not; never a word.
-            "board": view.rows.iter().find_map(|row| match row {
-                Row::Board { id: BOARD, open, board } => {
+            // Its last call's board: open, its posts numbered and not; never a word.
+            "board": view.rows.iter().rev().find_map(|row| match row {
+                Row::Board { id, open, board } if is_board(*id) => {
                     Some(json!({ "open": open, "posts": board.posts.iter().filter(|post| post.n.is_some()).count() }))
                 }
                 _ => None,
@@ -2761,7 +2762,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     // its steps and how many lines; never a word of them.
     let rows_drawn = sent.view.as_ref().map(|view| view.rows.as_slice()).unwrap_or_default();
     let dispatched = rows_drawn.iter().enumerate().filter_map(|(at, row)| match row {
-        Row::Board { id, open, board } if *id != BOARD => {
+        Row::Board { id, open, board } if !is_board(*id) => {
             let steps: Vec<Value> = board.steps.iter().map(|step| json!(step.state)).collect();
             let held = board.held.is_some();
             Some(json!({ "id": id, "at": at, "open": open, "held": held, "steps": steps, "lines": board.lines.len() }))

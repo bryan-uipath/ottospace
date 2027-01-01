@@ -134,8 +134,12 @@ pub struct Told {
     pub priority: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due: Option<String>,
-    /// Its note's path; with none, its folder's.
-    pub note: String,
+    /// Its note's path; with none, its folder's; one `config.ts` gives may have neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// What its list in `config.ts` says of it besides.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub about: BTreeMap<String, String>,
 }
 
 /// One project (or area): a folder of the notes' `projects` (or `areas`), or a lone `.md` file in it.
@@ -514,14 +518,18 @@ impl Projects {
 /// notes': never in the socket's state, nor a client's to pick (`Model::notes_alone`).
 pub const NO_TASKS: &str = "no tasks";
 
+/// The kind of a row of the `^` list that `config.ts` gave, as private.
+pub(crate) const TAG: &str = "tag";
+
 /// A task's project as its own agent's `workspace` request gives it. Titles are the user's words: data.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProjectView {
     pub title: String,
     /// An area, not a project.
     pub area: bool,
-    /// Its folder, or the `.md` file it is.
-    pub path: String,
+    /// Its folder, or the file it is; one `config.ts` gives may have neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     pub note: Option<String>,
     /// Its note's `links`, as written: repositories, files and pages.
     pub links: Vec<String>,
@@ -539,7 +547,47 @@ pub struct TaskView {
 /// A task open under a project, and the group it is in.
 type Open<'a> = (crate::tasks::Group, &'a crate::tasks::Task);
 
+use crate::model::own_tags::Tagged;
+
+/// A `#` name of `projects.list()` (`api.ts`), with its open tasks, what needs the user first.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Listed {
+    pub name: String,
+    /// The notes or `config.ts` have it; else only a task does.
+    pub listed: bool,
+    /// The week's focus has it.
+    pub focused: bool,
+    pub tasks: Vec<ListedTask>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedTask {
+    pub id: crate::tasks::TaskId,
+    pub needs_you: bool,
+}
+
 impl crate::model::Model {
+    /// Each `#` name there is, once, whatever its case: the notes', `config.ts`'s, then those only a task has.
+    pub fn names_listed(&self) -> Vec<Listed> {
+        let notes = self.projects.listed.iter().chain(&self.projects.areas);
+        let notes = notes.map(|project| (crate::focus::project_name(&project.path).to_string(), true));
+        let given = self.tags_given().map(|tag| (tag.name.clone(), true));
+        let of_tasks = self.tasks.projects().into_iter().map(|name| (name.to_string(), false));
+        let (mut open, mut seen) = (self.open_by_name(), std::collections::BTreeSet::new());
+        let all = notes.chain(given).chain(of_tasks).filter(|(name, _)| seen.insert(name.to_lowercase()));
+        all.map(|(name, listed)| {
+            let tasks = open.remove(&name.to_lowercase()).unwrap_or_default();
+            let task = |(group, task): (_, &crate::tasks::Task)| ListedTask {
+                id: task.id,
+                needs_you: group == crate::tasks::Group::NeedsYou,
+            };
+            let focused = self.focus.area_of(Some(&name), None).is_some();
+            Listed { name, listed, focused, tasks: tasks.into_iter().map(task).collect() }
+        })
+        .collect()
+    }
+
     /// The Projects section's headings and the rows under each (`Projects::groups`). One with an open
     /// task is active.
     pub fn project_headings(&self) -> Vec<(Group, Vec<&Project>)> {
@@ -550,19 +598,25 @@ impl crate::model::Model {
     /// The open tasks of each project or area, by its path: those tagged with its name, whatever its
     /// case. What needs the user first; a snoozed one is on hold. Of two of one name, the first read has them.
     fn open_projects(&self) -> BTreeMap<&str, Vec<Open<'_>>> {
-        use crate::tasks::Group::{Done, OnHold};
         let mut paths: BTreeMap<String, &str> = BTreeMap::new();
         for project in self.projects.listed.iter().chain(&self.projects.areas) {
             paths.entry(crate::focus::project_name(&project.path).to_lowercase()).or_insert(&project.path);
         }
+        let mut open = self.open_by_name();
+        paths.into_iter().filter_map(|(name, path)| Some((path, open.remove(&name)?))).collect()
+    }
+
+    /// The open tasks of each name, in lower case: what needs the user first.
+    fn open_by_name(&self) -> BTreeMap<String, Vec<Open<'_>>> {
+        use crate::tasks::Group::{Done, OnHold};
         // Snoozed for a time: not in the inbox.
         let later = self.tasks.list.iter().filter(|t| t.undone() && t.group().is_none()).map(|t| (OnHold, t));
         let inbox = self.tasks.inbox().into_iter().filter(|(group, _)| *group != Done);
         let inbox = inbox.map(|(group, t)| (if self.snoozed(t.id) { OnHold } else { group }, t));
-        let mut open: BTreeMap<&str, Vec<Open>> = BTreeMap::new();
+        let mut open: BTreeMap<String, Vec<Open>> = BTreeMap::new();
         for (group, task) in inbox.chain(later) {
-            if let Some(path) = task.project.as_ref().and_then(|name| paths.get(&name.to_lowercase())) {
-                open.entry(path).or_default().push((group, task));
+            if let Some(name) = &task.project {
+                open.entry(name.to_lowercase()).or_default().push((group, task));
             }
         }
         open.values_mut().for_each(|tasks| tasks.sort_by_key(|(group, _)| *group));
@@ -570,15 +624,20 @@ impl crate::model::Model {
     }
 
     /// The project or area of the notes called `name`: the first read of it, as `open_projects`.
-    fn project_named(&self, name: &str) -> Option<&Project> {
+    pub(crate) fn project_named(&self, name: &str) -> Option<&Project> {
         let name = name.to_lowercase();
         let mut all = self.projects.listed.iter().chain(&self.projects.areas);
         all.find(|p| crate::focus::project_name(&p.path).to_lowercase() == name)
     }
 
     /// Where work on the project `name` runs with no other place: its folder; a lone file's, the notes'.
-    pub(crate) fn project_home(&self, name: &str) -> Option<String> {
-        let project = self.project_named(name)?;
+    pub fn project_home(&self, name: &str) -> Option<String> {
+        let Some(project) = self.project_named(name) else {
+            let tag = self.tag_given(name)?;
+            // With a note alone, the note's.
+            let beside = || tag.note.as_deref()?.rsplit_once('/').map(|(dir, _)| dir).filter(|dir| !dir.is_empty());
+            return tag.folder.as_deref().or_else(beside).map(String::from);
+        };
         if !project.alone() {
             return Some(project.path.clone());
         }
@@ -593,17 +652,24 @@ impl crate::model::Model {
         self.project_home(project)
     }
 
+    /// Task `id`, if its agent is told what its tags are.
+    pub(crate) fn told_of_tags(&self, id: crate::tasks::TaskId) -> Option<&crate::tasks::Task> {
+        let draft = |task: &crate::tasks::Task| task.routine_draft || task.agent_draft.is_some();
+        self.tasks.get(id).filter(|t| t.machine.is_none() && !t.unattended() && !draft(t))
+    }
+
     /// The line task `id`'s new session is told of its project: where the note is, never its words, the
     /// title's among them (a note may hold others' text). None to a worker's, whose Mac has no such file, nor to
     /// a routine's or a factory's run (unattended) or a draft.
     pub(crate) fn project_line(&self, id: crate::tasks::TaskId) -> Option<String> {
-        let draft = |task: &crate::tasks::Task| task.routine_draft || task.agent_draft.is_some();
-        let task = self.tasks.get(id).filter(|t| t.machine.is_none() && !t.unattended() && !draft(t))?;
-        let project = self.project_named(task.project.as_deref()?)?;
-        let kind = if self.is_area(project) { "area" } else { "project" };
-        let at = match &project.note {
-            Some(note) => format!("Its note is the file {}", crate::agents::plain(note)),
-            None => format!("Its notes are in the folder {}", crate::agents::plain(&project.path)),
+        let task = self.told_of_tags(id)?;
+        let project = self.tagged(task.project.as_deref()?)?;
+        let kind = if project.area { "area" } else { "project" };
+        let at = match (project.note, project.path) {
+            (Some(note), _) => format!("Its note is the file {}", crate::agents::plain(note)),
+            (None, Some(path)) => format!("Its notes are in the folder {}", crate::agents::plain(path)),
+            // Only a name, which the task has.
+            (None, None) => return None,
         };
         Some(format!(
             "This task is part of one of the user's {kind}s. {at}: read it when you need the context. \
@@ -611,7 +677,8 @@ impl crate::model::Model {
         ))
     }
 
-    /// The notes' projects and areas for the `projects` request: what each note says of it, and where it is.
+    /// The projects and areas for the `projects` request, the notes' first: what each note, or `config.ts`, says of it,
+    /// and where it is.
     pub fn projects_told(&self) -> Vec<Told> {
         let all = self.projects.listed.iter().chain(&self.projects.areas);
         let told = |project: &Project| Told {
@@ -619,26 +686,34 @@ impl crate::model::Model {
             area: self.is_area(project),
             priority: project.front.priority,
             due: project.front.due.map(crate::note_front::iso),
-            note: project.note.clone().unwrap_or_else(|| project.path.clone()),
+            note: Some(project.note.clone().unwrap_or_else(|| project.path.clone())),
+            about: BTreeMap::new(),
         };
-        all.map(told).collect()
+        let given = self.tags_added().map(|tag| {
+            let of = Tagged::from(tag);
+            let note = of.note.or(of.path).map(String::from);
+            Told { name: tag.name.clone(), area: of.area, priority: None, due: None, note, about: tag.about.clone() }
+        });
+        all.map(told).chain(given).collect()
     }
 
-    fn is_area(&self, project: &Project) -> bool {
+    pub(crate) fn is_area(&self, project: &Project) -> bool {
         self.projects.areas.iter().any(|area| area.path == project.path)
     }
 
     /// Task `id`'s project for its own agent's `workspace` request.
     pub(crate) fn project_view(&self, id: crate::tasks::TaskId) -> Option<ProjectView> {
-        let project = self.project_named(self.tasks.get(id)?.project.as_deref()?)?;
-        let others = self.project_tasks(&project.path).into_iter().filter(|(_, task)| task.id != id);
+        let name = self.tasks.get(id)?.project.as_deref()?;
+        let project = self.tagged(name)?;
+        let others = self.open_by_name().remove(&name.to_lowercase()).unwrap_or_default();
+        let others = others.into_iter().filter(|(_, task)| task.id != id);
         let tasks = others.map(|(state, task)| TaskView { id: task.id, title: task.title.clone(), state });
         Some(ProjectView {
-            title: project.title.clone(),
-            area: self.is_area(project),
-            path: project.path.clone(),
-            note: project.note.clone(),
-            links: project.front.links.iter().map(|link| link.text.clone()).collect(),
+            title: project.title.into(),
+            area: project.area,
+            path: project.path.map(String::from),
+            note: project.note.map(String::from),
+            links: project.links.into_iter().map(String::from).collect(),
             tasks: tasks.collect(),
         })
     }
@@ -673,18 +748,18 @@ impl crate::model::Model {
         headings.flat_map(|(group, rows)| rows.into_iter().map(move |p| row(group, p))).collect()
     }
 
-    /// `project` as the socket's state gives a choice of it: none while only the notes name it. One typed
+    /// `project` as the socket's state gives a choice of it: none while only the notes, or `config.ts`, name it. One typed
     /// in the box's line is given as it is: the line is in the state, and none would say the notes have it.
     pub fn project_told(&self, project: Option<String>) -> Option<String> {
         let same = |name: &str, other: &str| name.to_lowercase() == other.to_lowercase();
         let of_task = |name: &str| self.tasks.projects().into_iter().any(|p| same(p, name));
         let typed = self.compose_line().and_then(|line| self.draft(line).project);
-        project.filter(|name| typed.as_ref() == Some(name) || of_task(name) || self.project_named(name).is_none())
+        project.filter(|name| typed.as_ref() == Some(name) || of_task(name) || self.tagged(name).is_none())
     }
 
-    /// Whether `row`, of a list of the box, is a project only the notes name (`project_told`).
+    /// Whether `row`, of a list of the box, is a project only the notes, or `config.ts`, name (`project_told`), or a tag for `^`.
     pub(crate) fn notes_alone(&self, row: &crate::complete::Row) -> bool {
-        row.kind == "project" && self.project_told(Some(row.name.clone())).is_none()
+        row.kind == TAG || row.kind == "project" && self.project_told(Some(row.name.clone())).is_none()
     }
 
     /// The dropdown as the socket's state gives it (`told`).

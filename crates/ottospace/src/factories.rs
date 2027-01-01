@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
 use ottospace_core::agents::Saved;
-use ottospace_core::factories::{Factory, Known};
+use ottospace_core::factories::{Decision, Factory, Known};
 use ottospace_core::factory_log::{Entry, Event, Finding};
 use ottospace_core::features::Feature;
 use ottospace_core::list::ListGroup;
@@ -233,11 +233,24 @@ impl Workspace {
         if matches!(entry.event, Event::Started { auto: true, .. }) && !self.factory_fresh(file, window, cx) {
             return;
         }
+        // A review is of the commit there now.
+        let mut entry = entry.clone();
+        if let Some(dir) = self.model.packet_reads(file, &entry) {
+            let dir = std::path::Path::new(&dir);
+            if crate::child::git_dirty(dir) {
+                return self.broke("The review did not start: something in its worktree is not committed".into());
+            }
+            let head = crate::child::git_head(dir);
+            let (Event::Started { commit, .. }, Some(head)) = (&mut entry.event, head) else {
+                return self.broke("The factory's work did not change: git can't say what to review".into());
+            };
+            *commit = Some(head);
+        }
         let log = self.factories.logs.get_mut(file).ok_or_else(|| "its log is not open".to_string());
-        match log.and_then(|log| log.append(entry)) {
+        match log.and_then(|log| log.append(&entry)) {
             Ok(()) => {
-                self.floor_rides(file, entry);
-                let logged = Action::FactoryLogged { file: file.into(), entry: entry.clone() };
+                self.floor_rides(file, &entry);
+                let logged = Action::FactoryLogged { file: file.into(), entry };
                 self.dispatch(logged, Origin::System, window, cx);
             }
             Err(why) => self.broke(format!("The factory's work did not change: {why}")),
@@ -255,6 +268,7 @@ impl Workspace {
             serde_json::Map<String, serde_json::Value>,
             Option<Vec<Finding>>,
         ),
+        (decision, findings): (Option<String>, Vec<String>),
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<serde_json::Value, String> {
@@ -266,7 +280,16 @@ impl Workspace {
             format!("{}#{}", repo.map_or("", String::as_str), link.number)
         };
         let output = output.into_iter().map(|(field, value)| (field, value.to_string())).collect();
-        let given = Given { done, said, pr: link.as_ref().map(named), output, packets };
+        let named_so = |word: String| Decision::named(&word).ok_or("decision: approve, changes or escalate");
+        let decision = decision.map(named_so).transpose()?;
+        // Its worktree as it says so: a review is of a commit.
+        let tree = self.model.tasks.get(id).filter(|task| task.packet.is_some()).and_then(|task| task.dir());
+        let (head, dirty) = tree.map_or((None, false), |dir| {
+            let dir = std::path::Path::new(dir);
+            (crate::child::git_head(dir), crate::child::git_dirty(dir))
+        });
+        let pr = link.as_ref().map(named);
+        let given = Given { done, said, pr, output, packets, decision, findings, head, dirty };
         let (file, entry) = self.model.factory_answer(id, &given)?;
         self.dispatch(Action::FactoryResult { task: id, given: given.clone() }, Origin::Socket, window, cx);
         if let Some(found) = self.model.found_logged(&file, &entry) {

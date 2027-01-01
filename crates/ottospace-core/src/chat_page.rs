@@ -690,7 +690,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         Entry::User { text, images } => {
             Row::You { id, born: item.born, text: clean(text.text()), images: pasted(images) }
         }
-        Entry::Peer { name, text, msg } => Row::Message(peer_row(item, name, text, msg.is_some())),
+        Entry::Peer { name, text, msg, ours } => Row::Message(peer_row(item, name, text, msg.is_some(), *ours)),
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: settled(text.text(), *streaming).to_string(), streaming: *streaming }
         }
@@ -1608,11 +1608,13 @@ pub fn from_session(name: &str) -> String {
 }
 
 /// A message another session sent by the runner's own tool: no task's colour, no status here.
-fn peer_row(item: &Item, name: &transcript::Text, text: &transcript::Text, goes: bool) -> MessageRow {
-    let who = from_session(name.text());
+fn peer_row(item: &Item, name: &transcript::Text, text: &transcript::Text, goes: bool, ours: bool) -> MessageRow {
+    let who = if ours { "From Taloplex: the answers, to sum up".into() } else { from_session(name.text()) };
     let colour = crate::theme::identity(None);
     let (id, born) = (item.id, item.born);
-    MessageRow { id, born, goes, who, colour, reply: None, text: clean(text.text()), status: None }
+    // Its words are the answers again, drawn on the board over it.
+    let text = if ours { String::new() } else { clean(text.text()) };
+    MessageRow { id, born, goes, who, colour, reply: None, text, status: None }
 }
 
 /// A picture under a message's words: one it carried, or a capture its task was filed with (💬, ✎,
@@ -1665,7 +1667,7 @@ pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item
             let (colour, reply) = (task_colour(m, Some(read.from)), read.answers.map(drafts::in_reply_to));
             Some(MessageRow { id, born, goes, who, colour, reply, text: clean(&read.text), status: None })
         }
-        Entry::Peer { name, text, .. } => Some(peer_row(item, name, text, goes)),
+        Entry::Peer { name, text, ours, .. } => Some(peer_row(item, name, text, goes, *ours)),
         Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
             let draft = drafted(m, subject, output)?;
             let (who, colour, reply, text) = draft_words(m, draft);

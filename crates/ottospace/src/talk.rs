@@ -300,12 +300,18 @@ impl Workspace {
             let (notes, _) = crate::config::notes_dir()?;
             folder.starts_with(std::fs::canonicalize(notes).ok()?).then_some(folder)
         };
-        let home = home.and_then(|home| std::fs::canonicalize(home).ok()).or_else(app).or_else(notes);
+        // Or the folder `config.ts` gives for its project.
+        let given = || {
+            let folder = std::fs::canonicalize(task?.notes.as_deref()?).ok()?;
+            let now = std::fs::canonicalize(self.model.project_home(task?.project.as_deref()?)?).ok()?;
+            (now == folder).then_some(folder)
+        };
+        let home = home.and_then(|home| std::fs::canonicalize(home).ok()).or_else(app).or_else(notes).or_else(given);
         match (home, std::fs::canonicalize(dir).ok()) {
             (Some(home), Some(real)) if real == home => Ok(()),
             // One of a notes folder the settings no longer name: said with no path.
             _ => self.in_checkout(dir).map_err(|why| match task.and_then(|task| task.notes.as_deref()) {
-                Some(notes) if notes == dir => "it started in a notes folder the settings no longer name".into(),
+                Some(notes) if notes == dir => "it started in a project's folder that is no longer listed".into(),
                 _ => why,
             }),
         }
@@ -1021,13 +1027,14 @@ impl Workspace {
         self.agent_line_in(subject, self.agent_dir(subject))
     }
 
-    /// `agent_line` as the socket's state gives it: no folder of the user's notes its agent works in for want
+    /// `agent_line` as the socket's state gives it: no folder of the user's notes, or of a project's, its agent works in for want
     /// of another (`Task::notes`).
     fn agent_line_told(&self, subject: &Subject) -> talk::AgentLine {
         let task = subject.task().and_then(|id| self.model.tasks.get(id));
         // As it started, and as it would: the settings may name another folder since.
         let kept = task.and_then(|task| task.notes.clone()).map(std::path::PathBuf::from);
-        let notes = kept.into_iter().chain(crate::config::notes_dir().map(|(dir, _)| dir));
+        let given = task.and_then(|task| self.model.project_home(task.project.as_deref()?)).map(Into::into);
+        let notes = kept.into_iter().chain(crate::config::notes_dir().map(|(dir, _)| dir)).chain(given);
         let notes: Vec<_> = notes.filter(|_| task.is_none_or(|task| task.dir().is_none())).collect();
         let hidden = |dir: &String| notes.iter().any(|notes| std::path::Path::new(dir).starts_with(notes));
         self.agent_line_in(subject, self.agent_dir(subject).filter(|dir| !hidden(dir)))
@@ -1722,7 +1729,8 @@ impl Workspace {
                 self.model
                     .talk_note()
                     .filter(|_| !watched)
-                    .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
+                    .map(|note| (note, if self.model.talk_comes() { theme::MUTED } else { theme::ERROR }))
+                    .map(|(note, colour)| div().px_3().py_1().text_xs().text_color(rgb(colour)).child(note)),
             )
             .child(body)
             // The page's composer has the model and mode as chips (`chat_page`).

@@ -69,7 +69,7 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
@@ -94,6 +94,8 @@ pub const LOOKS: u32 = 11;
 pub const QUERIES: u32 = 12;
 /// The first version that takes the user's images (`Image`).
 pub const SEES: u32 = 13;
+/// The first version whose jobs' agents save notes on their machine (`TakesNotes`).
+pub const NOTES: u32 = 14;
 /// The most worktrees a `Trees` lists.
 pub const MAX_TREES: usize = 200;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
@@ -163,6 +165,8 @@ pub enum Query {
     Machines,
     /// Files an unstarted task; `machine` is only a suggestion.
     TaskNew { line: String, body: Option<String>, machine: Option<String> },
+    /// Saves `note` in the notes on the machine the job runs on, in place of `key`'s; none: forgets it.
+    Note { key: String, note: Option<String> },
 }
 
 /// The worker's first message after `IK`. `pairing` and `pin`: its pin, for reconciliation.
@@ -352,6 +356,8 @@ pub enum ToWorker {
     /// This main answers `Query` (`QUERIES` or later): said on each connection, before its `Start`s. A job started
     /// without it has no tool to ask one.
     TakesQueries,
+    /// This main keeps `Query::Note` too (`NOTES` or later): said as `TakesQueries` is.
+    TakesNotes,
     /// The answer to query `n`, or why not (`failed`).
     Queried {
         job: JobId,
@@ -546,7 +552,8 @@ pub enum ToMain {
         data: String,
         last: bool,
     },
-    /// `job`'s agent asks something of the main: only to one that said `TakesQueries` on this connection.
+    /// `job`'s agent asks something of the main: only to one that said `TakesQueries` on this connection
+    /// (a `Note`: `TakesNotes`).
     Query {
         job: JobId,
         n: u64,
