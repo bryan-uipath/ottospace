@@ -7,7 +7,7 @@ use ottospace_core::model::config_ts::Step;
 use ottospace_core::model::own_status::{Icon, LOCKED_MS, MOST, Place, Tone};
 use ottospace_core::{Action, Axis, Origin, theme};
 
-use crate::live::name;
+use crate::live::{Live, name};
 use crate::look::rgb;
 use crate::status_bar::{GAP, ICON, width};
 use crate::{Tooltip, Workspace, cut_text, loop_ms, now_ms, rect};
@@ -67,12 +67,11 @@ impl Workspace {
             reader.whole.store(!want.is_empty(), std::sync::atomic::Ordering::Relaxed);
         }
         if want.is_empty() {
-            return self.config_ts.live.iter_mut().for_each(|live| live.want(Vec::new()));
+            return self.config_ts.live.iter_mut().for_each(Live::rest);
         }
         let load = self.model.load_json(&self.status_usage, &self.status_busy);
         if let Some(live) = self.live_process() {
-            live.value(load);
-            live.want(want);
+            live.now(want, load);
         }
     }
 

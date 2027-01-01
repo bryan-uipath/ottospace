@@ -1,14 +1,12 @@
 //! The rules of the live process: the one bun that stays up for what `config.ts` has live, a thread for each file. When it
-//! starts and ends, one call at a time a file, and what is done as one freezes: its thread is ended, and the whole process
-//! where that does not close. The shell carries out each `Do`. Design: `docs/ai/config-ts/live.md`.
+//! starts and ends, one call at a time a file, and what is done as one freezes. Whatever ends a thread, a freeze or a save, ends the
+//! process with it: what a thread started would outlive it. The shell carries out each `Do`. Design: `docs/ai/config-ts/live.md`.
 
 use std::collections::{BTreeMap, VecDeque};
 
 /// A call with no answer by then froze. Longer than the second a loop is stopped in, by the thread itself: one late answer on a busy
 /// Mac is no freeze.
 pub const LATE_MS: u64 = 2_000;
-/// A thread told to end that has not by then takes the process with it.
-const CLOSE_MS: u64 = 1_000;
 /// The most a file may take to be read.
 const LOAD_MS: u64 = 10_000;
 pub const MOST_BYTES: u64 = 500 << 20;
@@ -33,8 +31,6 @@ pub enum Do {
     Kill,
     /// Start the thread of `file`, of its text of `hash`.
     Load { file: String, hash: String },
-    /// Tell the thread to end.
-    End { file: String },
     /// Call `id` with the newest value.
     Ask { file: String, n: u64, id: String },
     /// It froze, or its file did.
@@ -71,14 +67,11 @@ pub enum Heard {
 enum At {
     Loading(u64),
     Up,
-    Ending(u64),
 }
 
 #[derive(Debug)]
 struct Thread {
     file: File,
-    /// The text it was started with is another by now.
-    old: bool,
     at: At,
     asked: Option<(u64, String, u64)>,
     due: VecDeque<String>,
@@ -92,16 +85,35 @@ pub struct Keeper {
     runs: bool,
     /// The last call's number.
     last: u64,
-    /// When each froze, by file and id, of the text of that hash.
-    froze: BTreeMap<(String, String), (String, Vec<u64>)>,
+    /// How each froze, by file and id.
+    froze: BTreeMap<(String, String), Freezes>,
+}
+
+#[derive(Debug)]
+struct Freezes {
+    /// The text they are of.
+    hash: String,
+    at: Vec<u64>,
+    /// The last one's.
+    why: String,
 }
 
 impl Keeper {
     /// What is to be live now; none: nothing is, and no process stays.
     pub fn want(&mut self, want: Vec<File>, now: u64) -> Vec<Do> {
-        self.froze.retain(|(name, _), (hash, _)| want.iter().all(|file| file.name != *name || file.hash == *hash));
-        self.want = want;
-        self.settle(now)
+        self.froze.retain(|(name, _), froze| want.iter().all(|file| file.name != *name || file.hash == froze.hash));
+        let was = std::mem::replace(&mut self.want, want);
+        let mut out = Vec::new();
+        // One that is off and comes back says so again: who shows it may have let go of it.
+        for ((file, id), froze) in self.froze.iter().filter(|(_, froze)| froze.at.len() >= FREEZES) {
+            let has = |all: &[File]| all.iter().any(|one| one.name == *file && one.ids.contains(id));
+            if has(&self.want) && !has(&was) {
+                out.push(Do::Froze { file: file.clone(), id: id.clone(), why: froze.why.clone() });
+                out.push(Do::Off { file: file.clone(), id: id.clone() });
+            }
+        }
+        out.extend(self.settle(now));
+        out
     }
 
     /// The value changed: each is called with it. One still waiting for its turn is called once.
@@ -160,13 +172,12 @@ impl Keeper {
                 }
             }
             Heard::Closed { file } => {
-                let Some(thread) = self.threads.remove(&file) else { return out };
-                if !matches!(thread.at, At::Ending(_)) {
-                    let why = thread.why.clone().unwrap_or("it ended its thread".into());
-                    self.blame_thread(&thread, &why, now, &mut out);
-                }
+                let Some(thread) = self.threads.get_mut(&file) else { return out };
+                let why = thread.why.take().unwrap_or("it ended its thread".into());
+                out.push(Do::Kill);
+                self.fell(vec![(file, why)], now, &mut out);
             }
-            Heard::Gone => self.fell("the process it runs in ended", now, &mut out),
+            Heard::Gone => self.fell(self.running("the process it runs in ended"), now, &mut out),
         }
         out.extend(self.settle(now));
         out
@@ -178,46 +189,45 @@ impl Keeper {
         if !self.runs {
             return out;
         }
-        let since = |at: u64| now.saturating_sub(at);
-        if bytes > MOST_BYTES {
-            out.push(Do::Kill);
-            self.fell("it held more than 500 MB", now, &mut out);
-        } else if self.threads.values().any(|t| matches!(t.at, At::Ending(at) if since(at) >= CLOSE_MS)) {
-            // What froze is told already.
-            out.push(Do::Kill);
-            (self.runs, self.threads) = (false, BTreeMap::new());
-        } else {
-            let late = |thread: &Thread| match thread.at {
-                At::Loading(at) => since(at) >= LOAD_MS,
-                At::Up => thread.asked.as_ref().is_some_and(|(.., at)| since(*at) >= LATE_MS),
-                At::Ending(_) => false,
+        let late = |thread: &Thread| {
+            let since = |at: u64| now.saturating_sub(at);
+            let why = match thread.at {
+                At::Loading(at) => (since(at) >= LOAD_MS).then_some("its file took longer than 10 seconds"),
+                At::Up => {
+                    let late = thread.asked.as_ref().is_some_and(|(.., at)| since(*at) >= LATE_MS);
+                    late.then_some("it gave no answer in 2 seconds")
+                }
             };
-            let names: Vec<String> = self.threads.values().filter(|t| late(t)).map(|t| t.file.name.clone()).collect();
-            for name in names {
-                let Some(mut thread) = self.threads.remove(&name) else { continue };
-                let loading = matches!(thread.at, At::Loading(_));
-                let why =
-                    if loading { "its file took longer than 10 seconds" } else { "it gave no answer in 2 seconds" };
-                self.blame_thread(&thread, why, now, &mut out);
-                (thread.at, thread.asked) = (At::Ending(now), None);
-                out.push(Do::End { file: name.clone() });
-                self.threads.insert(name, thread);
-            }
+            why.map(|why| (thread.file.name.clone(), why.to_string()))
+        };
+        let blamed = if bytes > MOST_BYTES {
+            self.running("it held more than 500 MB")
+        } else {
+            self.threads.values().filter_map(late).collect()
+        };
+        if !blamed.is_empty() {
+            out.push(Do::Kill);
+            self.fell(blamed, now, &mut out);
         }
         out.extend(self.settle(now));
         out
     }
 
-    /// The process fell: those with a call out are to blame, else all but ours, which hold little.
-    fn fell(&mut self, why: &str, now: u64, out: &mut Vec<Do>) {
+    /// The files to blame for what ended the process, for `why`: those with a call out, else all.
+    fn running(&self, why: &str) -> Vec<(String, String)> {
+        let asked = self.threads.values().any(|thread| thread.asked.is_some());
+        let all = self.threads.values().filter(|thread| !asked || thread.asked.is_some());
+        all.map(|thread| (thread.file.name.clone(), why.to_string())).collect()
+    }
+
+    /// The process is no more, by the fault of `blamed`, each with why.
+    fn fell(&mut self, blamed: Vec<(String, String)>, now: u64, out: &mut Vec<Do>) {
         self.runs = false;
         let threads = std::mem::take(&mut self.threads);
-        let mut blamed: Vec<&Thread> = threads.values().filter(|thread| thread.asked.is_some()).collect();
-        if blamed.is_empty() {
-            blamed = threads.values().filter(|thread| !matches!(thread.at, At::Ending(_))).collect();
-        }
-        for thread in blamed {
-            self.blame_thread(thread, why, now, out);
+        for (name, why) in blamed {
+            if let Some(thread) = threads.get(&name) {
+                self.blame_thread(thread, &why, now, out);
+            }
         }
     }
 
@@ -238,10 +248,15 @@ impl Keeper {
                 continue;
             }
             let key = (file.name.clone(), id.clone());
-            let (_, times) = self.froze.entry(key).or_insert_with(|| (file.hash.clone(), Vec::new()));
-            times.retain(|at| now.saturating_sub(*at) < WITHIN_MS);
-            times.push(now);
-            let off = times.len() >= FREEZES;
+            let froze = self.froze.entry(key).or_insert_with(|| Freezes {
+                hash: file.hash.clone(),
+                at: Vec::new(),
+                why: String::new(),
+            });
+            froze.at.retain(|at| now.saturating_sub(*at) < WITHIN_MS);
+            froze.at.push(now);
+            froze.why = why.into();
+            let off = froze.at.len() >= FREEZES;
             out.push(Do::Froze { file: file.name.clone(), id: id.clone(), why: why.into() });
             if off {
                 out.push(Do::Off { file: file.name.clone(), id });
@@ -253,7 +268,7 @@ impl Keeper {
     fn settle(&mut self, now: u64) -> Vec<Do> {
         let off = |file: &File, id: &String| {
             let froze = self.froze.get(&(file.name.clone(), id.clone()));
-            froze.is_some_and(|(_, times)| times.len() >= FREEZES)
+            froze.is_some_and(|froze| froze.at.len() >= FREEZES)
         };
         let live =
             |file: &File| File { ids: file.ids.iter().filter(|id| !off(file, id)).cloned().collect(), ..file.clone() };
@@ -266,19 +281,17 @@ impl Keeper {
             }
             return out;
         }
+        let stays = |thread: &Thread| want.iter().any(|f| f.name == thread.file.name && f.hash == thread.file.hash);
+        if self.runs && !self.threads.values().all(stays) {
+            out.push(Do::Kill);
+            self.runs = false;
+        }
         if !std::mem::replace(&mut self.runs, true) {
             self.threads.clear();
             out.push(Do::Start);
         }
         for (name, thread) in &mut self.threads {
-            let wanted = want.iter().find(|file| file.name == *name);
-            thread.old |= wanted.is_none_or(|file| file.hash != thread.file.hash);
-            if thread.old {
-                if !matches!(thread.at, At::Ending(_)) {
-                    (thread.at, thread.asked) = (At::Ending(now), None);
-                    out.push(Do::End { file: name.clone() });
-                }
-            } else if let Some(file) = wanted {
+            if let Some(file) = want.iter().find(|file| file.name == *name) {
                 let new = file.ids.iter().filter(|id| !thread.file.ids.contains(id) && !thread.due.contains(id));
                 let new: Vec<String> = new.cloned().collect();
                 thread.due.extend(new);
@@ -290,7 +303,7 @@ impl Keeper {
             if !self.threads.contains_key(&file.name) {
                 out.push(Do::Load { file: file.name.clone(), hash: file.hash.clone() });
                 let (name, due) = (file.name.clone(), VecDeque::new());
-                let thread = Thread { file, old: false, at: At::Loading(now), asked: None, due, why: None };
+                let thread = Thread { file, at: At::Loading(now), asked: None, due, why: None };
                 self.threads.insert(name, thread);
             }
         }
@@ -332,10 +345,6 @@ mod tests {
         Do::Ask { file: name.into(), n, id: id.into() }
     }
 
-    fn end(name: &str) -> Do {
-        Do::End { file: name.into() }
-    }
-
     fn froze(name: &str, id: &str, why: &str) -> Do {
         Do::Froze { file: name.into(), id: id.into(), why: why.into() }
     }
@@ -365,11 +374,10 @@ mod tests {
     }
 
     #[test]
-    fn it_runs_only_while_something_is_wanted_and_a_save_starts_that_files_thread_alone() {
+    fn it_runs_only_while_something_is_wanted_and_a_save_starts_it_again() {
         let mut k = both();
         let saved = vec![file("yours", "b", &["x"]), file("ours", "o", &["load"])];
-        assert_eq!(k.want(saved.clone(), 5), [end("yours")]);
-        assert_eq!(k.heard(Heard::Closed { file: "yours".into() }, 6), [load("yours", "b")]);
+        assert_eq!(k.want(saved.clone(), 5), [Do::Kill, Do::Start, load("yours", "b"), load("ours", "o")]);
         assert_eq!(k.want(saved, 7), []);
         assert_eq!((k.want(vec![], 8), k.want(vec![], 9)), (vec![Do::Kill], vec![]));
         assert_eq!((k.tick(u64::MAX, 9), k.busy()), (vec![], false));
@@ -377,21 +385,15 @@ mod tests {
     }
 
     #[test]
-    fn a_late_call_ends_its_thread_and_one_that_does_not_close_the_process() {
+    fn a_late_call_ends_the_process_and_all_it_started_then_all_start_again() {
         let mut k = both();
         assert_eq!(k.changed(10_000), [ask("ours", 3, "load"), ask("yours", 4, "x")]);
         k.heard(answered(3), 10_001);
         assert_eq!(k.tick(0, 11_999), []);
-        let why = "it gave no answer in 2 seconds";
-        assert_eq!(k.tick(0, 12_000), [froze("yours", "x", why), end("yours")]);
+        let froze = froze("yours", "x", "it gave no answer in 2 seconds");
+        assert_eq!(k.tick(0, 12_000), [Do::Kill, froze, Do::Start, load("yours", "a"), load("ours", "o")]);
         assert_eq!(k.asked(4), None, "its answer is dropped");
-        // It closes: only its own thread starts again.
-        assert_eq!(k.heard(Heard::Closed { file: "yours".into() }, 12_500), [load("yours", "a")]);
-        assert_eq!(k.heard(up("yours"), 12_600), [ask("yours", 5, "x")]);
-        assert_eq!(k.tick(0, 14_600), [froze("yours", "x", why), end("yours")]);
-        // It does not.
-        assert_eq!(k.tick(0, 15_599), []);
-        assert_eq!(k.tick(0, 15_600), [Do::Kill, Do::Start, load("yours", "a"), load("ours", "o")]);
+        assert_eq!(k.heard(up("ours"), 12_100), [ask("ours", 5, "load")], "with the newest value");
     }
 
     #[test]
@@ -416,7 +418,13 @@ mod tests {
         assert!(loops(&mut k, WITHIN_MS).contains(&off));
         assert_eq!(k.changed(WITHIN_MS), [ask("yours", n + 1, "y")], "the other goes on");
         k.heard(answered(n + 1), WITHIN_MS);
-        assert_eq!(k.again("yours", "x", WITHIN_MS), [ask("yours", n + 2, "x")]);
+        // Gone and back, as `config.ts` is turned off and on: it says why again, and that a click tries it.
+        k.want(vec![], WITHIN_MS);
+        let back = k.want(vec![file("yours", "a", &["x", "y"])], WITHIN_MS);
+        assert_eq!(back, [froze("yours", "x", "in x"), off, Do::Start, load("yours", "a")]);
+        k.heard(up("yours"), WITHIN_MS);
+        k.heard(answered(n + 2), WITHIN_MS);
+        assert_eq!(k.again("yours", "x", WITHIN_MS), [ask("yours", n + 3, "x")]);
     }
 
     #[test]
@@ -446,8 +454,11 @@ mod tests {
         let mut k = both();
         k.heard(Heard::Broke { file: "yours".into(), why: "line 3: no".into() }, 1);
         let closed = k.heard(Heard::Closed { file: "yours".into() }, 1);
-        assert_eq!(closed, [froze("yours", "x", "line 3: no"), load("yours", "a")]);
-        let why = "its file took longer than 10 seconds";
-        assert_eq!(k.tick(0, 1 + LOAD_MS), [froze("yours", "x", why), end("yours")]);
+        let again = [Do::Start, load("yours", "a"), load("ours", "o")];
+        assert_eq!((&closed[..2], &closed[2..]), (&[Do::Kill, froze("yours", "x", "line 3: no")][..], &again[..]));
+        k.heard(up("ours"), 2);
+        k.heard(answered(3), 2);
+        let late = k.tick(0, 1 + LOAD_MS);
+        assert_eq!(late[..2], [Do::Kill, froze("yours", "x", "its file took longer than 10 seconds")]);
     }
 }

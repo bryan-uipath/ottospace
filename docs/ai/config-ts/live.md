@@ -35,7 +35,9 @@ its own note comes first.
 
 In both processes. A live call has a second; short runs keep the limits they have (a section 5 s, an item on a timer 15 s, a command 60 s). A thread
 that is late (no answer in 2 s) is told to end. **If it has not closed a second later, or the process has grown past 500 MB, Rust ends the process with all it
-started, and starts it again**; the last values are sent again. As built, the file comes back too: what goes is the one item that froze, after three times.
+started, and starts it again**; the last values are sent again. **As built, what gives no answer in 2 s, ends its
+thread, or is saved ends the whole process at once**, and all begins again, in some 0.2 s: a program a thread started outlives the thread, not the process. The file comes back too: what goes is the one
+item that froze, after three times. Memory has no name on it: with no call out, all items are blamed.
 
 Tried on the bundled bun (1.4.5), two threads, one made to freeze:
 

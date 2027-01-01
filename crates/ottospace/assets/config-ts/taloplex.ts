@@ -162,26 +162,39 @@ export type Load = {
   busiest: { name: string; cpu: number }[];
 };
 
-export type StatusOptions = {
-  /** How often it is read, counted from the end of the last read: `30s`, `5m`, `2h`. 10 seconds at least, a day at most. Not of a live one. */
-  every?: string;
-  /**
-   * Called as what is in `on` changes, in a process that stays up: `on: ["mac.load"]`, each 2 seconds. It says how a value looks, in a
-   * second at most: no `shell.cmd` and no other call of Taloplex, and nothing kept between two, as the process may start again.
-   */
-  live?: true;
+type Shown = Item | null | Promise<Item | null>;
+
+type AnyStatus = {
   /** What it is known by; its title if left out. */
   id?: string;
-  /** Read as you switch workspace too, or live as the Mac's load changes: `item` is given it. */
-  on?: ("workspace" | "mac.load")[];
-  /** What it shows now; null: nothing, its place stays empty. 15 seconds at most. */
-  item: (now: { workspace?: Awaited<ReturnType<Workspaces["current"]>>; load: Load }) => Item | null | Promise<Item | null>;
   /** Its place's width, in digits: 12 if left out, 4 to 24. It never changes, so nothing beside it moves. */
   chars?: number;
 };
 
+export type TimedStatus = AnyStatus & {
+  /** How often it is read, counted from the end of the last read: `30s`, `5m`, `2h`. 10 seconds at least, a day at most. */
+  every: string;
+  live?: undefined;
+  /** Read as you switch workspace too: `item` is given it. */
+  on?: readonly "workspace"[];
+  /** What it shows now; null: nothing, its place stays empty. 15 seconds at most. */
+  item: (now: { workspace?: Awaited<ReturnType<Workspaces["current"]>> }) => Shown;
+};
+
+export type LiveStatus = AnyStatus & {
+  /**
+   * Called as what is in `on` changes, in a process that stays up: `on: ["mac.load"]`, each 2 seconds. It says how a value looks, in a
+   * second at most: no `shell.cmd` and no other call of Taloplex, and nothing kept between two, as the process may start again.
+   */
+  live: true;
+  on: readonly ["mac.load"];
+  every?: undefined;
+  /** What it shows of the load now; null: nothing, its place stays empty. */
+  item: (now: { load: Load }) => Shown;
+};
+
 /** An item as registered; `every` in ms, 0 of a live one. */
-export type Status = { title: string; id: string; every: number; live: boolean; chars: number; workspace: boolean; item: StatusOptions["item"] };
+export type Status = { title: string; id: string; every: number; live: boolean; chars: number; workspace: boolean; item: (now: any) => Shown };
 
 /** The items registered so far: `host.ts` reads them. */
 export const statuses: Status[] = [];
@@ -192,7 +205,10 @@ const UNITS = { s: 1_000, m: 60_000, h: 3_600_000 };
  * Adds an item to the status bar, read by itself while the bar is on show; it only shows: no notice, no sound.
  * The first 4 have a place. The file is run again at each read, so keep nothing in a variable between two: use `store`.
  */
-export function status(title: string, { every, live, id, on = [], item, chars = 12 }: StatusOptions): void {
+export function status(title: string, options: TimedStatus): void;
+export function status(title: string, options: LiveStatus): void;
+export function status(title: string, { every, live, id, on: names = [], item, chars = 12 }: TimedStatus | LiveStatus): void {
+  const on: readonly string[] = names;
   title = titled("status", title);
   const wrong = (what: string) => new Error(`status "${title}": ${what}`);
   const [, count, unit] = /^(\d+)([smh])$/.exec(every ?? "") ?? [];

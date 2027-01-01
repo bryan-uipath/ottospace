@@ -22,6 +22,9 @@ const REST: Duration = Duration::from_secs(1);
 /// How often what it holds is looked at while a call is out.
 const WEIGH: Duration = Duration::from_millis(200);
 
+/// The most characters of an error the loop is handed.
+const MOST_WHY: usize = 2_000;
+
 /// What a live item said, for the loop.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Said {
@@ -38,9 +41,12 @@ pub(crate) enum Said {
 }
 
 enum Tell {
-    Want(Vec<File>),
-    Value(Value),
-    Again { file: String, id: String },
+    /// Together: a call is made with both, or a file just let go would have one more.
+    Now(Vec<File>, Value),
+    Again {
+        file: String,
+        id: String,
+    },
 }
 
 /// Where a file's text is, by its name and hash; `Err`: why it is not.
@@ -86,19 +92,16 @@ impl Live {
         let _ = self.tell.as_ref().map(|to| to.send(tell));
     }
 
-    pub(crate) fn want(&mut self, want: Vec<File>) {
-        if self.want != want {
-            self.want = want.clone();
-            self.tell(Tell::Want(want));
+    /// What is to be live, and what its items are given.
+    pub(crate) fn now(&mut self, want: Vec<File>, value: Value) {
+        if self.want != want || self.value != value {
+            (self.want, self.value) = (want.clone(), value.clone());
+            self.tell(Tell::Now(want, value));
         }
     }
 
-    /// What the items are given now.
-    pub(crate) fn value(&mut self, value: Value) {
-        if self.value != value {
-            self.value = value.clone();
-            self.tell(Tell::Value(value));
-        }
+    pub(crate) fn rest(&mut self) {
+        self.now(Vec::new(), self.value.clone());
     }
 
     pub(crate) fn again(&self, file: String, id: String) {
@@ -176,14 +179,28 @@ impl Kept {
                     told => told.ok(),
                 },
             };
-            let mut wants = false;
+            let (mut wants, mut changed, mut again) = (false, false, Vec::new());
             for tell in first.into_iter().chain(told.try_iter()) {
-                wants |= matches!(tell, Tell::Want(_));
-                self.told(tell);
+                match tell {
+                    Tell::Now(want, value) => {
+                        (wants, changed) = (wants || self.want != want, changed || self.value != value);
+                        (self.want, self.value) = (want, value);
+                    }
+                    Tell::Again { file, id } => again.push((file, id)),
+                }
             }
+            // What may run is settled before anything is called.
             let is = !self.want.is_empty() && locked();
             if std::mem::replace(&mut self.locked, is) != is || wants {
                 self.wanted();
+            }
+            if changed {
+                let all = self.keeper.changed(self.now());
+                self.carry_out(all);
+            }
+            for (file, id) in again {
+                let all = self.keeper.again(&file, &id, self.now());
+                self.carry_out(all);
             }
             self.hear();
             self.look();
@@ -201,21 +218,6 @@ impl Kept {
         self.last.clear();
         let all = self.keeper.want(want, self.now());
         self.carry_out(all);
-    }
-
-    fn told(&mut self, tell: Tell) {
-        match tell {
-            Tell::Want(want) => self.want = want,
-            Tell::Value(value) => {
-                self.value = value;
-                let all = self.keeper.changed(self.now());
-                self.carry_out(all);
-            }
-            Tell::Again { file, id } => {
-                let all = self.keeper.again(&file, &id, self.now());
-                self.carry_out(all);
-            }
-        }
     }
 
     /// Hears what the process says, for as long as a call is out: `BUSY` at most, then looks again.
@@ -268,6 +270,8 @@ impl Kept {
     }
 
     fn said(&mut self, file: File, id: String, said: Result<Option<Item>, String>) {
+        // An error can hold a whole page: cut here, not on the loop.
+        let said = said.map_err(|why| why.chars().take(MOST_WHY).collect());
         let last = self.last.insert((file.name.clone(), id.clone()), said.clone());
         if last.as_ref() != Some(&said) {
             (self.say)(Said::Item { file, id, said });
@@ -319,7 +323,6 @@ impl Kept {
                         }
                     }
                 }
-                Do::End { file } => self.ask(json!({ "file": file, "end": true })),
                 Do::Ask { file, n, id } => {
                     self.ask(json!({ "file": file, "n": n, "id": id, "now": { "load": self.value } }));
                 }
@@ -393,14 +396,14 @@ mod tests {
             },
         );
         let ids = ids.iter().map(|id| id.to_string()).collect();
-        live.value(json!({ "cpu": 1 }));
-        live.want(vec![File { name: name(false).into(), hash: "a".into(), ids }]);
+        let want = vec![File { name: name(false).into(), hash: "a".into(), ids }];
+        live.now(want.clone(), json!({ "cpu": 1 }));
         let (began, mut all, mut cpu) = (Instant::now(), Vec::new(), 1);
         while !done(&all) {
             assert!(began.elapsed() < Duration::from_secs(secs), "{all:?}");
             all.extend(rx.recv_timeout(Duration::from_millis(100)));
             cpu += 1;
-            live.value(json!({ "cpu": cpu }));
+            live.now(want.clone(), json!({ "cpu": cpu }));
         }
         Some((all, live))
     }
@@ -450,14 +453,14 @@ live(\"load\", ({ load }) => ({ text: String(load.cpu) }));";
         assert!(why.starts_with("it did not end in a second: smooth") && why.contains("config.ts:7"), "{why}");
     }
 
-    /// A thread that cannot be ended takes the process with it, and the program it waits for; then all starts again.
-    #[test]
-    fn what_blocks_its_thread_ends_with_the_process_and_leaves_no_program() {
-        let mark = format!("{}", 90_000 + std::process::id() % 1_000);
+    /// What gives no answer ends with the program it started, one it waits for or one it does not; then all starts again.
+    fn leaves_no_program(mark: u32, starts: &str) {
+        let mark = mark + std::process::id() % 1_000;
         let text = format!(
-            "import {{ execSync }} from \"node:child_process\";
-live(\"blocks\", ({{ load }}) => {{ if (load.cpu > 1) execSync(\"/bin/sleep {mark}\"); return {{ text: \"x\" }}; }});
-live(\"load\", ({{ load }}) => ({{ text: String(load.cpu) }}));"
+            "import {{ execFile, execSync }} from \"node:child_process\";
+live(\"blocks\", ({{ load }}) => {{ if (load.cpu > 1) {{ {} }} return {{ text: \"x\" }}; }});
+live(\"load\", ({{ load }}) => ({{ text: String(load.cpu) }}));",
+            starts.replace("MARK", &mark.to_string())
         );
         let after = |all: &[Said]| {
             let at = all.iter().position(|said| matches!(said, Said::Item { id, said: Err(_), .. } if id == "blocks"));
@@ -465,9 +468,20 @@ live(\"load\", ({{ load }}) => ({{ text: String(load.cpu) }}));"
         };
         let Some((heard, live)) = hears(&text, &["blocks", "load"], 60, after) else { return };
         assert!(said(&heard, "blocks").contains(&Err("it gave no answer in 2 seconds")), "{heard:?}");
+        // The process it ended in is gone; the one that runs now may have started another.
         drop(live);
         let left = Command::new("/usr/bin/pgrep").args(["-f", &format!("^/bin/sleep {mark}")]).output().unwrap();
         assert!(left.stdout.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn a_program_that_blocks_its_thread_ends_with_it() {
+        leaves_no_program(90_000, "execSync(\"/bin/sleep MARK\");");
+    }
+
+    #[test]
+    fn a_program_left_running_by_what_never_answers_ends_with_it() {
+        leaves_no_program(92_000, "execFile(\"/bin/sleep\", [\"MARK\"]); return new Promise(() => {});");
     }
 
     #[test]
@@ -486,7 +500,7 @@ live(\"load\", ({{ load }}) => ({{ text: String(load.cpu) }}));"
                 let _ = tx.send(said);
             },
         );
-        live.want(vec![File { name: "yours".into(), hash: "a".into(), ids: vec!["a".into()] }]);
+        live.now(vec![File { name: "yours".into(), hash: "a".into(), ids: vec!["a".into()] }], Value::Null);
         let heard = [rx.recv_timeout(Duration::from_secs(5)).unwrap()];
         assert_eq!(said(&heard, "a"), [Err("no bun")]);
     }
@@ -502,7 +516,7 @@ live(\"load\", ({{ load }}) => ({{ text: String(load.cpu) }}));"
         };
         let locked = || LOCKED.load(std::sync::atomic::Ordering::Relaxed);
         let mut live = Live::new(starts, Box::new(|_, _| Ok(String::new())), locked, |_| ());
-        live.want(vec![File { name: "yours".into(), hash: "a".into(), ids: vec!["a".into()] }]);
+        live.now(vec![File { name: "yours".into(), hash: "a".into(), ids: vec!["a".into()] }], Value::Null);
         assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "none starts");
         LOCKED.store(false, relaxed);
         assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok());
