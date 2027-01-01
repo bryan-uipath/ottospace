@@ -80,6 +80,8 @@ a dialog or a file of its own.
     opens.
   - A line that changes things as you or runs code starts switched off. Writing to a host without a login starts on: it
     is no act of yours.
+  - What carries your login is listed first. Allow works once every line was whole on show; a pane with no room for one line
+    and the buttons asks for a larger one. A host is whole in its own row; the last line names three, then how many more.
   - One line alone is the plain card: Block, Allow.
   - A line the app adds later is asked alone, as it next opens.
   - The page draws behind it. A call that needs a line not answered waits; a blocked one fails with `not_approved`, and is

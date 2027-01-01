@@ -29963,7 +29963,7 @@ fn stray_taken_over(exec: bool) {
     let record =
         "fork and exit; POSIX::setsid(); open(A, '>>', shift); print A \"$$ \" . time() * 1000 . \"\\n\"; close A;";
     let (orphan, run) = match exec {
-        false => (format!("{record} exec '/bin/sh', '-c', @ARGV"), format!("sleep 600 & echo $! > '{pid_path}'; wait")),
+        false => (format!("{record} exec '/bin/sh', '-c', json!(["api.github.com", false])RGV"), format!("sleep 600 & echo $! > '{pid_path}'; wait")),
         true => {
             (format!("{record} open(F, '>', shift); print F $$; close F; exec 'sleep', '600'"), pid_path.to_string())
         }
@@ -42447,7 +42447,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     let otto = Otto::launch_with("apps-off", &env[..1]);
     assert_eq!(
         otto.call(json!({"cmd": "state"}))["apps_bar"],
-        json!({"on": false, "rows": [], "ready": [], "design": null, "cards": []})
+        json!({"on": false, "rows": [], "ready": [], "design": null, "about": false, "cards": []})
     );
 }
 
@@ -42970,6 +42970,86 @@ printf 'HTTP/2.0 200 OK\r\nX-Echo: gho_madeuptoken\r\n\r\n{"data":"made up"}'
     }
 }
 
+/// The user's click on the first row of the Apps section.
+fn open_first_app(otto: &Otto) {
+    // It toggles: one left open stays.
+    if otto.drawn()["overlays"]["sidebar"].is_null() {
+        otto.call(json!({"cmd": "section", "section": "apps"}));
+    }
+    let row = otto.wait_for("the app's row, at rest", |o| {
+        let drawn = o.drawn();
+        drawn["overlays"]["sidebar"].as_array()?;
+        let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+        let row = &drawn["apps_bar"]["rows"][0]["row"];
+        (rest && !row.is_null()).then(|| at(rect(row), 0.3, 0.5))
+    });
+    otto.user_click(row);
+}
+
+/// More lines than a short pane shows (`apps` flag): Allow does nothing until the user scrolled past each, and then is a
+/// yes to those switched on alone. With no room for one line and the buttons, nothing is asked there.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_allows_nothing_until_every_line_was_on_show() {
+    let temp = support::temp(&format!("ottospace-e2e-app-many-{}", std::process::id()));
+    let home = temp.join("home");
+    let dir = home.join("apps/many");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut hosts: serde_json::Map<String, Value> =
+        ('a'..='l').map(|c| (format!("{c}.example.com"), json!({"access": "read"}))).collect();
+    hosts.insert("api.github.com".into(), json!({"access": "read", "login": "gh"}));
+    let about = json!({"name": "Made-up many", "uses": {"network": hosts}}).to_string();
+    std::fs::write(dir.join("app.json"), about).unwrap();
+    std::fs::write(dir.join("index.html"), "<h1>Made up</h1><script type=module>taloplex.ready()</script>").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps")];
+    let otto = Otto::launch_with("app-many", &env);
+    open_first_app(&otto);
+    let bar = || otto.call(json!({"cmd": "state"}))["apps_bar"].clone();
+    let card = || {
+        otto.wait_for("the dialog", |_| {
+            let card = bar()["cards"].as_array()?.first()?.clone();
+            (card["small"] == false && !card["allow"].is_null()).then_some(card)
+        })
+    };
+    let pane = card()["pane"].as_u64().unwrap();
+    otto.call(json!({"cmd": "split", "axis": "down", "kind": "empty"}));
+    std::thread::sleep(Duration::from_millis(1_000));
+    let record = home.join("apps.json");
+    let allow = || {
+        otto.user_click(at(rect(&card()["allow"]), 0.5, 0.5));
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    allow();
+    assert!(card()["seen"] == false && !record.exists(), "there is more below");
+    // The first row, which carries the login, is on show: off.
+    otto.user_click(at(otto.control(&format!("applet-switch:{pane}:0")), 0.5, 0.5));
+    let first = otto.control(&format!("applet-switch:{pane}:0"));
+    otto.wait_for("the last line on show", |o| {
+        let wheel = json!({"cmd": "mouse", "action": "wheel", "x": first[0] + 20., "y": first[1] + 10., "dy": -2, "as": "user"});
+        o.call(wheel);
+        (card()["seen"] == true).then_some(())
+    });
+
+    // No room for a line and the buttons: nothing to press.
+    for _ in 0..3 {
+        if bar()["cards"][0]["small"] == false {
+            otto.call(json!({"cmd": "focus", "pane": pane}));
+            otto.call(json!({"cmd": "split", "axis": "down", "kind": "empty"}));
+            std::thread::sleep(Duration::from_millis(700));
+        }
+    }
+    assert_eq!(bar()["cards"][0]["small"], true);
+    let added = otto.call(json!({"cmd": "state"}))["state"]["focused"].clone();
+    otto.call(json!({"cmd": "close", "pane": added}));
+    card();
+    std::thread::sleep(Duration::from_millis(700));
+    allow();
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    let kept = kept["grants"]["many"]["lines"].as_array().unwrap().clone();
+    let no: Vec<&Value> = kept.iter().filter(|line| line["allowed"] == false).map(|line| &line["network"]).collect();
+    assert_eq!((kept.len(), no), (13, vec![&json!("api.github.com")]));
+}
+
 /// All an app lists is asked as it opens, in one dialog (`apps` flag), though its page calls nothing: a switch for each
 /// line, what acts as the user off. Only the user's click moves one. `i` shows the answers in list mode.
 #[test]
@@ -42985,11 +43065,7 @@ fn apps_section_asks_for_all_an_app_lists_in_one_dialog_as_it_opens() {
     std::fs::write(dir.join("index.html"), "<h1>Made up</h1><script type=module>taloplex.ready()</script>").unwrap();
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps")];
     let otto = Otto::launch_with("app-lines", &env);
-    otto.call(json!({"cmd": "section", "section": "apps"}));
-    otto.wait_for("the app's row", |o| {
-        (o.call(json!({"cmd": "state"}))["apps_bar"]["rows"].as_array()?.len() == 1).then_some(())
-    });
-    otto.user_key("enter");
+    open_first_app(&otto);
     let bar = || otto.call(json!({"cmd": "state"}))["apps_bar"].clone();
     let pane = otto.wait_for("the dialog", |_| {
         let card = bar()["cards"].as_array()?.first()?.clone();
@@ -42997,16 +43073,16 @@ fn apps_section_asks_for_all_an_app_lists_in_one_dialog_as_it_opens() {
     });
     let lines = || bar()["cards"][0]["lines"].clone();
     let want = |on: [bool; 3]| {
-        let asks = ["read a.example.com", "read and write api.github.com as you", "read and write b.example.com"];
+        let asks = ["read and write api.github.com as you", "read a.example.com", "read and write b.example.com"];
         json!(asks.iter().zip(on).map(|(asks, on)| json!({"asks": asks, "on": on})).collect::<Vec<_>>())
     };
-    assert_eq!(lines(), want([true, false, true]));
+    assert_eq!(lines(), want([false, true, true]));
     std::thread::sleep(Duration::from_millis(700));
     let switch = |n: u32| at(otto.control(&format!("applet-switch:{pane}:{n}")), 0.5, 0.5);
-    otto.click(switch(1), 1);
-    assert_eq!(lines(), want([true, false, true]), "a client's click is not the user's");
+    otto.click(switch(0), 1);
+    assert_eq!(lines(), want([false, true, true]), "a client's click is not the user's");
     otto.user_click(switch(2));
-    assert_eq!(lines(), want([true, false, false]));
+    assert_eq!(lines(), want([false, true, false]));
     otto.user_click(at(rect(&bar()["cards"][0]["allow"]), 0.5, 0.5));
     let kept = otto.wait_for("the answers", |_| {
         serde_json::from_str::<Value>(&std::fs::read_to_string(home.join("apps.json")).ok()?).ok()
@@ -43015,7 +43091,7 @@ fn apps_section_asks_for_all_an_app_lists_in_one_dialog_as_it_opens() {
     let kept: Vec<Value> = kept.iter().map(|line| json!([line["network"], line["allowed"]])).collect();
     assert_eq!(
         kept,
-        [json!(["a.example.com", true]), json!(["api.github.com", false]), json!(["b.example.com", false])]
+        [json!(["api.github.com", false]), json!(["a.example.com", true]), json!(["b.example.com", false])]
     );
     assert_eq!(bar()["cards"], json!([]));
 

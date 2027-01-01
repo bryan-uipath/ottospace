@@ -2,10 +2,12 @@
 //! (`Action::AppletUse`), then made by `/usr/bin/curl`, or by the user's `gh` for a line with its login; and the dialog
 //! the user answers, asked as an app opens. The page never connects, and ottospace holds no token.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
@@ -101,16 +103,64 @@ pub(super) struct Network {
     waiting: HashMap<u64, (String, Call)>,
     running: HashMap<u64, Running>,
     /// The dialog drawn over each pane.
-    seen: std::cell::RefCell<HashMap<PaneId, Seen>>,
+    seen: RefCell<HashMap<PaneId, Seen>>,
     /// The document last looked at as it opened, by pane.
     opened: HashMap<PaneId, String>,
 }
 
-/// A dialog as drawn: its number (`Card.n`), since when, and the lines the log was told were asked.
+/// A dialog as drawn.
 struct Seen {
+    /// Its number (`Card.n`).
     n: u64,
+    /// Since when it is up, and since when every line of it was seen (`Card::seen`).
     since: Instant,
+    whole: Option<Instant>,
+    fits: Fits,
+    lines: gpui::ScrollHandle,
+    /// The lines the log was told were asked.
     told: Vec<Line>,
+}
+
+impl Seen {
+    fn new(n: u64) -> Self {
+        let lines = gpui::ScrollHandle::new();
+        Self { n, since: Instant::now(), whole: None, fits: Fits::Unknown, lines, told: Vec::new() }
+    }
+}
+
+/// Whether a pane has the room to ask: for any one line whole, with the buttons.
+#[derive(Clone, Copy, PartialEq)]
+enum Fits {
+    /// Not laid out yet.
+    Unknown,
+    No,
+    Yes,
+}
+
+/// What of a dialog a frame laid out whole: its lines, and how many of its parts can't be.
+#[derive(Default)]
+struct Laid {
+    whole: Vec<usize>,
+    cut: usize,
+}
+
+/// Notes in `laid` whether what it covers is whole on show: line `at`, or (none) a part that never scrolls.
+fn lays(laid: &Rc<RefCell<Laid>>, at: Option<usize>) -> impl IntoElement + use<> {
+    let laid = laid.clone();
+    let note = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
+        let mask = window.content_mask().bounds;
+        let slack = px(0.5);
+        let across = bounds.left() >= mask.left() - slack && bounds.right() <= mask.right() + slack;
+        let whole = across && bounds.top() >= mask.top() - slack && bounds.bottom() <= mask.bottom() + slack;
+        let mut laid = laid.borrow_mut();
+        match at {
+            Some(at) if whole => laid.whole.push(at),
+            // Scrolled out of view, it may yet be; taller than its room, never.
+            Some(_) => laid.cut += usize::from(!across || bounds.size.height > mask.size.height + slack),
+            None => laid.cut += usize::from(!whole),
+        }
+    };
+    gpui::canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
 }
 
 /// An address and its host, as it is asked for: `https:`, a name, no port or login of its own. No fragment.
@@ -341,7 +391,8 @@ impl Workspace {
         let seen = self.applets.network.seen.get_mut();
         let mut asked = Vec::new();
         for card in &self.model.applets.cards {
-            let Some(seen) = seen.get_mut(&card.pane).filter(|seen| seen.n == card.n) else { continue };
+            let drawn = |seen: &&mut Seen| seen.n == card.n && seen.fits == Fits::Yes;
+            let Some(seen) = seen.get_mut(&card.pane).filter(drawn) else { continue };
             for line in card.lines.iter().map(|asked| &asked.line) {
                 if !seen.told.contains(line) {
                     seen.told.push(line.clone());
@@ -442,7 +493,11 @@ impl Workspace {
     fn click_applet_card(&mut self, press: Press, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
         let Some(card) = self.model.applets.cards.iter().find(|card| card.pane == pane).cloned() else { return };
         let n = card.n;
-        let armed = |seen: &Seen| seen.n == n && seen.since.elapsed() >= ARMED;
+        let past = |since: Instant| since.elapsed() >= ARMED;
+        let armed = |seen: &Seen| {
+            let all = !matches!(press, Press::Allow) || seen.whole.is_some_and(past);
+            seen.n == n && seen.fits == Fits::Yes && past(seen.since) && all
+        };
         if !self.applets.network.seen.borrow().get(&pane).is_some_and(armed) {
             return;
         }
@@ -473,17 +528,42 @@ impl Workspace {
         cx.notify();
     }
 
-    /// `pane`'s dialog, over the top of its app. It takes no key: ↵ typed for the app answers nothing.
+    /// What a frame laid out of dialog `n` of `pane`: whether its pane has the room, and the lines drawn whole.
+    fn applet_laid(&mut self, pane: PaneId, n: u64, laid: &Laid, window: &Window, cx: &mut Context<Self>) {
+        let fits = if laid.cut > 0 { Fits::No } else { Fits::Yes };
+        let mut all = self.applets.network.seen.borrow_mut();
+        let Some(seen) = all.get_mut(&pane).filter(|seen| seen.n == n) else { return };
+        if seen.fits != fits {
+            (seen.fits, seen.since) = (fits, Instant::now());
+            return cx.notify();
+        }
+        drop(all);
+        let card = self.model.applets.cards.iter().find(|card| card.pane == pane && card.n == n);
+        let new = |at: &usize| card.is_some_and(|card| card.lines.get(*at).is_some_and(|asked| !asked.seen));
+        let rows: Vec<usize> = laid.whole.iter().copied().filter(new).collect();
+        if fits == Fits::Yes && !rows.is_empty() {
+            self.dispatch(Action::AppletSeen { pane, n, rows }, Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// `pane`'s dialog, over the top of its app. It takes no key: ↵ typed for the app answers nothing. Allow does nothing
+    /// until each line was whole on show; in a pane with no room for that, it asks for a larger one instead.
     pub(crate) fn render_applet_card(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let cards = &self.model.applets.cards;
         let mut seen = self.applets.network.seen.borrow_mut();
         seen.retain(|of, _| cards.iter().any(|card| card.pane == *of));
         let card = cards.iter().find(|card| card.pane == pane)?;
-        let now = || Seen { n: card.n, since: Instant::now(), told: Vec::new() };
-        let seen = seen.entry(pane).or_insert_with(now);
-        if seen.n != card.n {
-            (seen.n, seen.since) = (card.n, Instant::now());
+        let n = card.n;
+        let seen = seen.entry(pane).or_insert_with(|| Seen::new(n));
+        if seen.n != n {
+            *seen = Seen { told: std::mem::take(&mut seen.told), fits: seen.fits, ..Seen::new(n) };
         }
+        if card.seen() && seen.whole.is_none() {
+            seen.whole = Some(Instant::now());
+        }
+        let (fits, lines) = (seen.fits, seen.lines.clone());
+        let laid = Rc::new(RefCell::new(Laid::default()));
         let mark = |name: &str| self.controls.mark(format!("applet-{name}:{pane}"));
         let click = |press: Press| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
@@ -491,38 +571,63 @@ impl Workspace {
             })
         };
         // Neither is filled: what the user lets an app do is theirs to weigh (`docs/ai/ui.md`).
-        let button = |id: &'static str, name: &'static str, label: &'static str, press: Press| {
-            let action = ui::dialog::action(id, ui::Button::Secondary(label.into()), &[], ui::State::Rest);
+        let button = |id: &'static str, name: &'static str, label: &'static str, press: Press, state: ui::State| {
+            let action = ui::dialog::action(id, ui::Button::Secondary(label.into()), &[], state).flex_none();
             action.child(mark(name)).on_click(click(press)).into_any_element()
         };
         let close = ui::dialog::close("applet-later", ui::State::Rest).child(mark("later"));
         let close = close.on_click(click(Press::Later));
         let one = card.lines.len() == 1;
         let (block, allow) = if one { ("Block", "Allow") } else { ("Block all", "Allow selected") };
+        let (state, why) = match card.seen() {
+            true => (ui::State::Rest, None),
+            false => (ui::State::Disabled, (!one).then(|| format!("Scroll to see all {}", card.lines.len()).into())),
+        };
         let actions = vec![
-            button("applet-block", "block", block, Press::Block),
-            button("applet-allow", "allow", allow, Press::Allow),
+            button("applet-block", "block", block, Press::Block, ui::State::Rest),
+            button("applet-allow", "allow", allow, Press::Allow, state),
         ];
-        let actions = ui::dialog::actions(None, None, actions).flex_none();
+        let actions = ui::dialog::actions(None, why, actions).flex_none().relative().child(lays(&laid, None));
         let muted = |text: String| div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::MUTED)).child(text);
         let goes = div().text_size(px(theme::TEXT_XS)).font_weight(gpui::FontWeight::SEMIBOLD).child(card.goes());
         let row = |(at, asked): (usize, &ottospace_core::applets::grants::Asked)| {
+            if one {
+                let means = muted(asked.line.means().into());
+                return means.relative().flex_none().child(lays(&laid, Some(at))).into_any_element();
+            }
             let (label, says) = (asked.line.label(), asked.line.means());
             let row = ui::dialog::switch_row(("applet-switch", at), asked.on, label, says, ui::State::Rest);
-            row.child(self.controls.mark(format!("applet-switch:{pane}:{at}"))).on_click(click(Press::Switch(at)))
+            let row = row.child(self.controls.mark(format!("applet-switch:{pane}:{at}"))).child(lays(&laid, Some(at)));
+            row.on_click(click(Press::Switch(at))).into_any_element()
         };
-        let rows = (!one).then(|| {
-            let rows = div().id("applet-lines").min_h_0().flex().flex_col().gap(px(theme::SPACE_1));
-            rows.overflow_y_scroll().children(card.lines.iter().enumerate().map(row))
-        });
-        let means = card.lines.first().filter(|_| one).map(|asked| asked.line.means().into());
+        let rows = div().id("applet-lines").min_h_0().flex().flex_col().gap(px(theme::SPACE_1)).overflow_y_scroll();
+        let rows = rows.track_scroll(&lines).children(card.lines.iter().enumerate().map(row));
+        let rows = self.bars.tracked(&format!("applet-lines:{pane}"), rows, &lines, theme::RAISED);
         // Never under a fold: where it could go is read before a yes.
-        let foot = div().flex_none().flex().flex_col().gap(px(theme::SPACE_1_5)).child(goes).child(muted(card.until()));
-        let body = div().min_h_0().children(rows).child(foot);
-        let title = card.title(self.model.applets.name(&card.app));
-        let card = ui::dialog::frame(ui::dialog::QUESTION, title, means, close, Some(body), actions);
-        let place = div().absolute().top_0().left_0().size_full().p(px(theme::SPACE_2)).flex().items_start();
-        Some(place.child(card.max_w_full().max_h_full().occlude()))
+        let foot = div().flex_none().relative().flex().flex_col().gap(px(theme::SPACE_1_5)).child(goes);
+        let foot = foot.child(muted(card.until())).child(lays(&laid, None));
+        let body = div().min_h_0().child(rows).child(foot);
+        let name = self.model.applets.name(&card.app);
+        let shown = ui::dialog::frame(ui::dialog::QUESTION, card.title(name), None, close, Some(body), actions);
+        let shown = shown.relative().max_w_full().max_h_full().child(lays(&laid, None));
+        let shown = if fits == Fits::Yes { shown.occlude() } else { shown.invisible() };
+        let small = (fits == Fits::No).then(|| {
+            let says =
+                format!("“{}” needs your answer. Make this pane larger to see what it asks.", name.replace('”', "'"));
+            let says = crate::dialog::floating(ui::dialog::QUESTION).p(px(theme::SPACE_2)).child(muted(says));
+            div().absolute().top_0().left_0().w_full().p(px(theme::SPACE_2)).child(says.max_w_full().occlude())
+        });
+        // After the rest is laid out: what of it was whole.
+        let this = cx.entity().downgrade();
+        let over = move |_, window: &mut Window, cx: &mut gpui::App| {
+            window.defer(cx, move |window, cx| {
+                let laid = laid.take();
+                let _ = this.update(cx, |this, cx| this.applet_laid(pane, n, &laid, window, cx));
+            });
+        };
+        let over = gpui::canvas(over, |_, _, _, _| {}).absolute().size_0();
+        let place = div().absolute().top_0().left_0().size_full().overflow_hidden().p(px(theme::SPACE_2));
+        Some(place.flex().items_start().child(shown).children(small).child(over))
     }
 
     /// Test runs only: the dialogs up, by pane, each line with its switch, and where Allow is drawn.
@@ -531,7 +636,9 @@ impl Workspace {
             let allow = self.controls.bounds(&format!("applet-allow:{}", card.pane)).map(crate::rect);
             let line = |of: &ottospace_core::applets::grants::Asked| serde_json::json!({ "asks": of.line.words(), "on": of.on });
             let lines: Vec<serde_json::Value> = card.lines.iter().map(line).collect();
-            serde_json::json!({ "pane": card.pane, "lines": lines, "allow": allow })
+            let seen = self.applets.network.seen.borrow();
+            let small = seen.get(&card.pane).is_some_and(|seen| seen.fits == Fits::No);
+            serde_json::json!({ "pane": card.pane, "lines": lines, "allow": allow, "seen": card.seen(), "small": small })
         };
         self.model.applets.cards.iter().map(card).collect()
     }

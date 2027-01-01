@@ -1565,6 +1565,12 @@ pub enum Action {
         n: u64,
         at: usize,
     },
+    /// Lines `rows` of dialog `n` over app pane `pane` were drawn whole. The shell's alone.
+    AppletSeen {
+        pane: PaneId,
+        n: u64,
+        rows: Vec<usize>,
+    },
     /// Another document is in app pane `pane`: what the one before asked is nobody's.
     AppletGone {
         pane: PaneId,
@@ -5011,6 +5017,7 @@ impl Action {
             | Action::AppletUse(_)
             | Action::AppletAnswer { .. }
             | Action::AppletSwitch { .. }
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -5933,6 +5940,7 @@ impl Action {
             | Action::AppletUse(_)
             | Action::AppletAnswer { .. }
             | Action::AppletSwitch { .. }
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -10187,6 +10195,7 @@ impl Model {
             Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
             Action::AppletAnswer { .. } | Action::AppletSwitch { .. } => Some(crate::applets::grants::USERS_ALONE),
             Action::AppletUse(_)
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -11929,6 +11938,7 @@ impl Model {
             Action::AppletUse(asks) => self.applet_use(asks, effects),
             Action::AppletAnswer { pane, n, allowed } => self.applet_answer(pane, n, allowed, effects),
             Action::AppletSwitch { pane, n, at } => self.applet_switch(pane, n, at),
+            Action::AppletSeen { pane, n, rows } => self.applet_seen(pane, n, &rows),
             Action::AppletGone { pane } => self.applet_gone(pane, effects),
             Action::AppletKept { id, was, now } => self.applet_restamp(&id, &was, now, effects),
             Action::SetAppletGrants { kept } => self.applets.kept = kept,
@@ -20849,6 +20859,7 @@ mod tests {
         Action::AppletUse(_),
         Action::AppletAnswer { .. },
         Action::AppletSwitch { .. },
+        Action::AppletSeen { .. },
         Action::AppletGone { .. },
         Action::AppletKept { .. },
         Action::SetAppletGrants { .. },
@@ -21645,6 +21656,7 @@ mod tests {
             }),
             Action::AppletAnswer { pane: 1, n: 1, allowed: Some(true) },
             Action::AppletSwitch { pane: 1, n: 1, at: 0 },
+            Action::AppletSeen { pane: 1, n: 1, rows: vec![0] },
             Action::AppletGone { pane: 1 },
             Action::AppletKept { id: "wheel".into(), was: "a".into(), now: "b".into() },
             Action::SetAppletGrants { kept: Default::default() },
@@ -23638,6 +23650,7 @@ mod tests {
                         Some(crate::applets::grants::USERS_ALONE)
                     }
                     Action::AppletUse(_)
+                    | Action::AppletSeen { .. }
                     | Action::AppletGone { .. }
                     | Action::AppletKept { .. }
                     | Action::SetAppletGrants { .. }
@@ -35419,6 +35432,7 @@ mod tests {
                         Some(crate::applets::grants::USERS_ALONE)
                     }
                     Action::AppletUse(_)
+                    | Action::AppletSeen { .. }
                     | Action::AppletGone { .. }
                     | Action::AppletKept { .. }
                     | Action::SetAppletGrants { .. }

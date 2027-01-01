@@ -1994,6 +1994,11 @@ const MAKERS: &[Make] = &[
         let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
         Action::AppletSwitch { pane, n, at: g.rng.below(3) }
     },
+    |g| {
+        let up: Vec<_> = g.m.applets.cards.iter().map(|card| (card.pane, card.n)).collect();
+        let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
+        Action::AppletSeen { pane, n, rows: (0..g.rng.below(4)).collect() }
+    },
     |g| Action::AppletGone { pane: g.pane() },
     |g| {
         let (was, now) = (g.name(&["one", "two"]), g.name(&["one", "two"]));

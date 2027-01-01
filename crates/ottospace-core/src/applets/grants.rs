@@ -18,6 +18,8 @@ pub(crate) const SHELLS_ALONE: &str = "only an app's page asks for what it may d
 
 /// The most lines one app lists: each is a question.
 const MAX_LINES: usize = 16;
+/// The most hosts a dialog's last line names: it leaves its rows their room.
+const NAMED: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -190,8 +192,16 @@ pub struct Asked {
     pub line: Line,
     /// Its switch. One line alone has none drawn: Allow is a yes to it.
     pub on: bool,
+    /// It was whole on show since the dialog came up (`Action::AppletSeen`): until every one was, Allow does nothing.
+    pub seen: bool,
     /// The calls that wait for it.
     calls: Vec<u64>,
+}
+
+impl Asked {
+    fn new(line: Line) -> Self {
+        Self { on: line.starts_on(), line, seen: false, calls: Vec::new() }
+    }
 }
 
 /// What an app lists and the user has not answered, asked over its pane.
@@ -221,18 +231,27 @@ impl Card {
         }
     }
 
-    /// Where what it has could go, by every line together.
+    /// Every line of it was whole on show: Allow works.
+    pub fn seen(&self) -> bool {
+        self.lines.iter().all(|asked| asked.seen)
+    }
+
+    /// Where what it has could go, by every line together, the first few of each by name.
     pub fn goes(&self) -> String {
         let hosts: Vec<&str> = self.lines.iter().map(|asked| asked.line.host.as_str()).collect();
         let had = self.allowed.iter().map(|line| line.host.as_str()).filter(|host| !hosts.contains(host));
         let had: Vec<&str> = had.collect();
         let has = if self.keeps { "what it has and already keeps" } else { "what it has" };
         let any = if hosts.len() > 1 { "any of these you allow: " } else { "" };
-        let said = format!("It can send {has} to {any}{}", hosts.join(", "));
+        let some = |hosts: &[&str]| match hosts.get(NAMED..).map_or(0, <[&str]>::len) {
+            0 => hosts.join(", "),
+            more => format!("{} and {more} more", hosts[..NAMED].join(", ")),
+        };
+        let said = format!("It can send {has} to {any}{}", some(&hosts));
         if had.is_empty() {
             return format!("{said}.");
         }
-        format!("{said}, and to {}, which you already allowed.", had.join(", "))
+        format!("{said}; and to {}, which you already allowed.", some(&had))
     }
 
     /// How long a yes holds, and for a draft what it covers.
@@ -246,7 +265,7 @@ impl Card {
     fn says(&self, other: &Card) -> bool {
         let of = |card: &Card| Card {
             n: 0,
-            lines: card.lines.iter().map(|a| Asked { on: true, calls: Vec::new(), ..a.clone() }).collect(),
+            lines: card.lines.iter().map(|a| Asked::new(a.line.clone())).collect(),
             ..card.clone()
         };
         of(self) == of(other)
@@ -305,12 +324,14 @@ impl Model {
         let answers = self.applets.answered(&asks.app);
         let allowed = answers.iter().filter(|answer| answer.allowed).map(|answer| answer.line.clone()).collect();
         let open = asks.uses.into_iter().filter(|line| answers.iter().all(|answer| answer.line != *line));
-        let asked = |line: Line| Asked { on: line.starts_on(), line, calls: Vec::new() };
+        let mut lines: Vec<Asked> = open.map(Asked::new).collect();
+        // What carries the user's login first.
+        lines.sort_by_key(|asked| asked.line.login.is_none());
         let mut card = Card {
             n: 0,
             pane: asks.pane,
             app: asks.app,
-            lines: open.map(asked).collect(),
+            lines,
             stamp: asks.stamp,
             allowed,
             draft: asks.draft,
@@ -320,6 +341,10 @@ impl Model {
         let at = self.applets.cards.iter().position(|up| up.pane == card.pane);
         let up = at.map(|at| self.applets.cards.remove(at));
         if let Some(up) = &up {
+            // Kept before it opened: what its page keeps since moves no button under the user's pointer.
+            if asks.call.is_some() && up.stamp == card.stamp && up.draft == card.draft {
+                card.keeps = up.keeps;
+            }
             for was in &up.lines {
                 let Some(now) = card.lines.iter_mut().find(|now| now.line == was.line) else {
                     let not_listed = Err(Refused::NotApproved);
@@ -340,7 +365,10 @@ impl Model {
             return;
         }
         card.n = match &up {
-            Some(up) if up.says(&card) => up.n,
+            Some(up) if up.says(&card) => {
+                card.lines.iter_mut().zip(&up.lines).for_each(|(now, was)| now.seen = was.seen);
+                up.n
+            }
             _ => self.applet_card_n(),
         };
         self.applets.cards.insert(at.unwrap_or(self.applets.cards.len()), card);
@@ -359,6 +387,13 @@ impl Model {
         }
     }
 
+    /// Lines `rows` of dialog `n` of `pane` were drawn whole.
+    pub(crate) fn applet_seen(&mut self, pane: PaneId, n: u64, rows: &[usize]) {
+        if let Some(card) = self.applets.cards.iter_mut().find(|card| card.pane == pane && card.n == n) {
+            rows.iter().for_each(|at| _ = card.lines.get_mut(*at).map(|asked| asked.seen = true));
+        }
+    }
+
     /// The user's answer to dialog `n` of `pane`: yes to the lines switched on, no to the rest, or no to all. Kept for
     /// the app, and given to its every dialog. None, not now: nothing is kept, and that one goes until it next opens.
     pub(crate) fn applet_answer(&mut self, pane: PaneId, n: u64, allowed: Option<bool>, effects: &mut Vec<Effect>) {
@@ -368,6 +403,9 @@ impl Model {
             self.applets.put_off.insert(pane);
             return self.applet_cards_end(|card| card.pane == pane, effects);
         };
+        if allowed && !asked.seen() {
+            return;
+        }
         let one = asked.lines.len() == 1;
         let said = asked.lines.iter();
         let said = said.map(|of| Answer { line: of.line.clone(), allowed: allowed && (of.on || one) });
@@ -387,6 +425,7 @@ impl Model {
                 effects.extend(of.calls.iter().map(|n| Effect::AppletMay { n: *n, may }));
                 false
             });
+            card.lines.iter_mut().for_each(|asked| asked.seen = false);
             card.allowed.clone_from(&allowed);
             card.n = self.applet_card_n();
         }
@@ -538,7 +577,9 @@ mod tests {
 
     /// The user's answer to the dialog over `pane`.
     fn answer(m: &mut Model, pane: PaneId, allowed: impl Into<Option<bool>>) -> Vec<(u64, Result<(), Refused>)> {
-        let n = m.applets.cards.iter().find(|card| card.pane == pane).unwrap().n;
+        let card = m.applets.cards.iter().find(|card| card.pane == pane).unwrap();
+        let (n, rows) = (card.n, (0..card.lines.len()).collect());
+        m.update(Action::AppletSeen { pane, n, rows }.sent_by(Origin::System));
         may(&m.update(Action::AppletAnswer { pane, n, allowed: allowed.into() }.sent_by(Origin::User)))
     }
 
@@ -621,7 +662,7 @@ mod tests {
         let uses = vec![line("a.example.com", Access::Write), gh.clone()];
         let (mut m, pane) = open(uses.clone());
         opens(&mut m, pane, &uses);
-        assert_eq!(up(&m, pane).iter().map(|of| of.1).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(up(&m, pane).iter().map(|of| of.1).collect::<Vec<_>>(), [false, true]);
         answer(&mut m, pane, false);
         assert!(m.applets.answered("wheel").iter().all(|answer| !answer.allowed));
         assert_eq!(m.applets.answered("wheel").len(), 2);
@@ -630,6 +671,53 @@ mod tests {
         opens(&mut m, pane, &[gh.clone()]);
         answer(&mut m, pane, true);
         assert_eq!(m.applets.answered("wheel"), [Answer { line: gh, allowed: true }]);
+    }
+
+    /// Allow is a yes to what the user saw: each line whole, in the dialog as it is.
+    #[test]
+    fn allow_does_nothing_until_every_line_was_seen_and_block_always_works() {
+        let gh = Line { login: Some(Login::Gh), ..line("api.github.com", Access::Read) };
+        let uses: Vec<Line> = ('a'..='h').map(|c| line(&format!("{c}.example.com"), Access::Read)).collect();
+        let uses = [uses, vec![gh]].concat();
+        let (mut m, pane) = open(uses.clone());
+        opens(&mut m, pane, &uses);
+        assert_eq!(up(&m, pane)[0].0, "read api.github.com as you", "what carries the login first");
+        assert_eq!(
+            m.applets.cards[0].goes(),
+            "It can send what it has to any of these you allow: api.github.com, a.example.com, b.example.com and 6 more."
+        );
+        let sees = |m: &mut Model, rows: Vec<usize>| {
+            let n = m.applets.cards[0].n;
+            m.update(Action::AppletSeen { pane, n, rows }.sent_by(Origin::System));
+        };
+        let press = |m: &mut Model, allowed: bool| {
+            let n = m.applets.cards[0].n;
+            m.update(Action::AppletAnswer { pane, n, allowed: Some(allowed) }.sent_by(Origin::User));
+        };
+        press(&mut m, true);
+        sees(&mut m, (0..5).collect());
+        press(&mut m, true);
+        assert!(!m.applets.cards[0].seen() && m.applets.kept == Kept::default());
+        // A call waits on it: the same dialog. Another line, and it is seen anew.
+        ask(&mut m, asks(pane, 1, uses.clone()));
+        sees(&mut m, vec![5, 6, 7, 8, 99]);
+        assert!(m.applets.cards[0].seen());
+        let more = [uses.clone(), read("z.example.com")].concat();
+        opens(&mut m, pane, &more);
+        assert!(m.applets.cards[0].lines.iter().all(|asked| !asked.seen));
+        sees(&mut m, (0..9).collect());
+        press(&mut m, true);
+        assert_eq!(m.applets.cards.len(), 1);
+        switch(&mut m, pane, 0);
+        sees(&mut m, vec![9]);
+        press(&mut m, true);
+        let allowed: Vec<bool> = m.applets.answered("wheel").iter().map(|answer| answer.allowed).collect();
+        assert_eq!((allowed[0], allowed.iter().filter(|yes| **yes).count()), (false, 9));
+
+        let (mut m, pane) = open(uses.clone());
+        opens(&mut m, pane, &uses);
+        press(&mut m, false);
+        assert!(m.applets.cards.is_empty() && m.applets.answered("wheel").len() == 9, "a no needs no reading");
     }
 
     #[test]
@@ -650,6 +738,7 @@ mod tests {
         for action in [
             Action::AppletUse(asks(pane, 2, uses.clone())),
             Action::AppletUse(Use { call: None, ..asks(pane, 2, uses) }),
+            Action::AppletSeen { pane, n, rows: vec![0] },
             Action::SetAppletGrants { kept: grants },
             Action::AppletKept { id: "wheel".into(), was: "one".into(), now: "two".into() },
         ] {
@@ -712,7 +801,7 @@ mod tests {
         );
         // One allowed before counts, one blocked does not.
         for (yes, goes) in [
-            (true, "It can send what it has to a.example.com, and to b.example.com, which you already allowed."),
+            (true, "It can send what it has to a.example.com; and to b.example.com, which you already allowed."),
             (false, "It can send what it has to a.example.com."),
         ] {
             let (mut m, pane) = open(vec![b.clone()]);
@@ -735,8 +824,10 @@ mod tests {
         ask(&mut m, asks(pane, 1, vec![a.clone(), b.clone()]));
         switch(&mut m, pane, 1);
         let first = was(&m);
-        // It keeps something since.
+        // It keeps something since it opened: no other dialog for that.
         ask(&mut m, Use { keeps: true, ..asks(pane, 2, vec![a.clone(), b.clone()]) });
+        assert_eq!(was(&m), first);
+        ask(&mut m, Use { call: None, keeps: true, ..asks(pane, 0, vec![a.clone(), b.clone()]) });
         assert_ne!(was(&m), first);
         for late in [
             Action::AppletAnswer { pane, n: first, allowed: Some(true) },
@@ -753,11 +844,11 @@ mod tests {
         let gh = Line { login: Some(Login::Gh), ..line("api.github.com", Access::Write) };
         let uses = vec![a, gh];
         opens(&mut m, pane, &uses);
-        switch(&mut m, pane, 1);
+        switch(&mut m, pane, 0);
         opens(&mut m, pane, &uses);
-        assert!(up(&m, pane)[1].1);
+        assert!(up(&m, pane)[0].1);
         ask(&mut m, Use { call: None, stamp: "two".into(), ..asks(pane, 0, uses) });
-        assert!(!up(&m, pane)[1].1);
+        assert!(!up(&m, pane)[0].1);
     }
 
     /// The same app in two panes.
@@ -774,7 +865,7 @@ mod tests {
         assert_eq!(answer(&mut m, pane, true), [(1, Ok(())), (2, Ok(()))]);
         assert_eq!(up(&m, other), [("read b.example.com".to_string(), true)], "what is left is asked on");
         assert_ne!(m.applets.cards[0].n, was);
-        assert!(m.applets.cards[0].goes().ends_with("and to a.example.com, which you already allowed."));
+        assert!(m.applets.cards[0].goes().ends_with("; and to a.example.com, which you already allowed."));
     }
 
     /// ×: no answer is kept, and nothing its page does brings the dialog back until it is opened anew.

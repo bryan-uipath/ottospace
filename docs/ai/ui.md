@@ -139,7 +139,8 @@ action row.
 - **One primary**, filled in the accent, right-most, with its key. The accent in a dialog is the primary's alone:
   never selection (a lifted fill), never information.
   - **None where the user says what something else may do** (an app's permissions, `render_applet_card`): both answers are
-    `Secondary`, so neither is pressed for its looks. They have no key and no sneak label: a click alone answers.
+    `Secondary`, so neither is pressed for its looks. They have no key and no sneak label: a click alone answers. Allow is
+    `Disabled` until each line was whole on show, and the status line says why.
 - **Focus is a ring** in list mode's colour; selection is a fill. Both can sit on one control.
 - **Destructive**: red words, no fill, at the far left, never the default. A dialog that exists to
   destroy (delete a worktree) has a red primary that asks ⌘↵; ↵ alone does nothing there.
