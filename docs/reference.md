@@ -2957,6 +2957,12 @@ Its own are its `actions`, by name, 2 at most: one runs as you press it, with th
 `pins`, or `heat`, runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. What was there stays up meanwhile, and if it fails: the line says so, its tooltip why.
 At most 8 layers. The state has counts alone, never a pin's words.
 
+### What Runs
+
+With `config_ts` on, ⌘⇧P, What Runs… lists each command, section, status bar item and city layer of `config.ts` and of `config.builtins.ts`, the file that
+comes with Taloplex: what sets it off and its line, and at the row's end its last run since Taloplex started (when it ended and how long it took), or
+that it waits for your click, or that yours replaced it. One that failed says why. ↵ opens its source at its line; nothing runs from here. Its rows are never in the state.
+
 ### Skills
 
 Skills, at the rail's foot under the divider, lists the skills your agents can load: each
@@ -3008,7 +3014,8 @@ field, or `ottospace-worker pair <address>`; another Mac's: [`osi worker`](insta
 groups of seven, masked; a paste takes the whole code), Continue ↵. Both show six digits, and the
 dialog what the worker lets this Mac do (its grants to write or run; the rest behind Everything else
 it allows): when they match, Allow on the worker, then Pair here; esc is Doesn't match. The code is good for one pairing within
-two minutes. The listener takes `workers.port` on loopback and the checked interfaces only while a
+two minutes. On another network too (home, work), add this Mac's address there on the worker (Add address… in its window, or
+`ottospace-worker address add <mac> <address>`): it tries each, with no new pairing. The listener takes `workers.port` on loopback and the checked interfaces only while a
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says

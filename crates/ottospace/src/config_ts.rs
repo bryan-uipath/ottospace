@@ -25,6 +25,7 @@ use ottospace_core::model::own_sections::Row;
 use ottospace_core::model::own_status::{self, Allowed, Item, Looks, OwnStatus};
 use ottospace_core::model::own_tags::{Kept, Mark, Tag, tags_title};
 use ottospace_core::model::tag_context::{Context as TagContext, context_title};
+use ottospace_core::model::what_runs;
 use ottospace_core::projects::READ_EVERY_MS;
 use ottospace_core::{Action, Effect, Origin, skills};
 use ottospace_routines::hash;
@@ -863,16 +864,35 @@ impl Workspace {
                 }
             };
             let saves = matches!(what, For::Saved(_));
+            // What ran, for What Runs….
+            let ran = match &what {
+                For::Call(of, id) => Some((what_runs::Of::Command, of.is_none(), id.clone())),
+                For::Rows(of, id, _) => Some((what_runs::Of::Section, of.is_none(), id.clone())),
+                For::Item(_, id) => Some((what_runs::Of::Status, false, id.clone())),
+                For::Pins(of, id, ..) => Some((what_runs::Of::Layer, of.is_none(), id.clone())),
+                // Not listed there yet.
+                For::Tags(..) | For::Context(..) => None,
+                For::On(_) | For::Saved(_) | For::BuiltIns => None,
+            };
+            let began = std::time::Instant::now();
+            let ended = |failed: Option<&String>| {
+                let Some((of, built_in, id)) = ran else { return };
+                let took = began.elapsed().as_millis() as u64;
+                let last = what_runs::Last { at: crate::now_ms(), took, failed: failed.cloned() };
+                let _ = tx.send((Step::Ended { what: what_runs::What { of, built_in, id }, last }, String::new()));
+            };
             let gone = if saves { "it is not a text file of 1 MB or less" } else { "its text is gone" };
             let kept = kept.ok_or_else(|| gone.to_string());
             let text = kept.clone().ok().filter(|_| saves).unwrap_or_default();
             if let For::Rows(_, title, ask) = what {
                 let said = kept.and_then(|text| rows(&bun()?, &text, &title, answers, &quits));
+                ended(said.as_ref().err());
                 let _ = tx.send((Step::SectionRows { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             if let For::Item(_, id) = what {
                 let said = kept.and_then(|text| item(&bun()?, &text, &id, answers, &quits));
+                ended(said.as_ref().err());
                 let _ = tx.send((Step::ItemSaid { now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
@@ -889,11 +909,13 @@ impl Workspace {
             if let For::Pins(_, title, ask, folder, action) = what {
                 let of = ((folder.as_str(), repo.as_str()), action.as_deref());
                 let said = kept.and_then(|text| pins(&bun()?, &text, &title, of, answers, &quits));
+                ended(said.as_ref().err());
                 let _ = tx.send((Step::LayerPins { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             let call = title.as_deref().map(|title| (title, answers));
             let said = kept.and_then(|text| run(&bun()?, &text, call, Some(&quits)));
+            ended(said.as_ref().err());
             let taken = || said.as_ref().map(|all| taken(&all.commands)).unwrap_or_default();
             let step = match what {
                 For::Call(_, title) => Step::Called { title, said: said.map(drop) },

@@ -1186,6 +1186,10 @@ pub enum Action {
     PaletteFeatures,
     /// Color Theme…: the palette, listing the themes; the highlighted one is drawn. Only the user's.
     PaletteThemes,
+    /// What Runs…: the palette, listing what `config.ts` and ours give. `folder`: Taloplex's own, where the files are. Only the user's.
+    PaletteRuns {
+        folder: String,
+    },
     /// Go to (⌘P): the palette, listing tasks and other places; again: the files of the checkout
     /// on show. Only the user's.
     PaletteGoTo,
@@ -4847,6 +4851,7 @@ impl Action {
             | Action::PaletteGoTo
             | Action::PaletteFeatures
             | Action::PaletteThemes
+            | Action::PaletteRuns { .. }
             | Action::InspectorFilter { on: true }
             | Action::OpenCompose { .. }
             | Action::RoutineNew
@@ -5632,6 +5637,7 @@ impl Action {
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
+            Action::PaletteRuns { .. } => Some(Feature::ConfigTs),
             Action::FactoryStep { .. } => Some(Feature::Factories),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
@@ -5643,6 +5649,7 @@ impl Action {
                 | config_ts::Step::SectionRows { .. }
                 | config_ts::Step::ItemSaid { .. }
                 | config_ts::Step::TagsSaid { .. }
+                | config_ts::Step::Ended { .. }
                 | config_ts::Step::ContextSaid { .. },
             ) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
@@ -7862,6 +7869,7 @@ pub mod talk_panes;
 mod task_name;
 pub mod trees;
 pub mod web;
+pub mod what_runs;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
 mod act;
@@ -8009,6 +8017,9 @@ pub struct Model {
     own_statuses: own_status::OwnStatuses,
     #[serde(skip)]
     own_tags: own_tags::OwnTagLists,
+    /// How the last run of each that `config.ts` and ours give went.
+    #[serde(skip)]
+    config_ts_ends: what_runs::Ends,
     #[serde(skip)]
     tag_contexts: tag_context::Starts,
     /// The city layers of both, those picked and their pins.
@@ -9087,6 +9098,7 @@ impl Default for Model {
             own: Default::default(),
             own_statuses: Default::default(),
             own_tags: Default::default(),
+            config_ts_ends: Default::default(),
             tag_contexts: Default::default(),
             own_layers: Default::default(),
             ask_bar: None,
@@ -10652,6 +10664,7 @@ impl Model {
             | Action::PaletteGoTo
             | Action::PaletteFeatures
             | Action::PaletteThemes
+            | Action::PaletteRuns { .. }
             | Action::PaletteMove { .. }
             | Action::GoToDrill
             | Action::GoToSplit
@@ -10791,6 +10804,7 @@ impl Model {
                 | Action::PaletteGoTo
                 | Action::PaletteFeatures
                 | Action::PaletteThemes
+                | Action::PaletteRuns { .. }
                 | Action::InspectorFilter { on: true }
                 | Action::InspectorOpen { .. }
         );
@@ -11416,6 +11430,7 @@ impl Model {
                     | Action::PaletteGoTo
                     | Action::PaletteFeatures
                     | Action::PaletteThemes
+                    | Action::PaletteRuns { .. }
                     | Action::OpenCompose { .. }
                     | Action::RoutineNew
                     | Action::AppletNew
@@ -13359,7 +13374,11 @@ impl Model {
                 }
             }
             Action::ClosePicker => self.picker = None,
-            Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures | Action::PaletteThemes => {
+            Action::PaletteOpen
+            | Action::PaletteTasks
+            | Action::PaletteFeatures
+            | Action::PaletteThemes
+            | Action::PaletteRuns { .. } => {
                 self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
                 self.over_card = self.city_card_keys();
                 self.leave(effects);
@@ -13379,11 +13398,16 @@ impl Model {
                 });
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
+                let runs = match action {
+                    Action::PaletteRuns { folder } => Some((folder, self.what_runs())),
+                    _ => None,
+                };
                 let own = self.config_ts_commands().iter().map(|own| own.title.clone()).collect();
                 let built_in = self.config_ts_built_in().map(|own| own.title.clone()).collect();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own, built_in });
+                self.palette =
+                    Some(Palette { query, selected, tasks, features, themes, runs, goto: None, own, built_in });
             }
             Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
                 self.goto_again(effects);
@@ -13453,6 +13477,17 @@ impl Model {
                             self.theme_choose(choice, effects);
                         }
                         _ => self.palette = Some(palette),
+                    }
+                    return;
+                }
+                // Listing what runs: the chosen one's source opens.
+                if let Some((folder, _)) = &palette.runs {
+                    match palette.run_matches().get(at) {
+                        Some(row) => {
+                            self.palette_closed(effects);
+                            self.what_open(row, folder, effects);
+                        }
+                        None => self.palette = Some(palette),
                     }
                     return;
                 }
@@ -14936,9 +14971,13 @@ impl Model {
         self.features = features;
         if !self.features.on(Feature::ConfigTs) {
             self.config_ts = Default::default();
+            if self.palette.take_if(|palette| palette.runs.is_some()).is_some() {
+                self.palette_closed(effects);
+            }
         }
         self.own_settle();
         self.items_settle();
+        self.what_settle();
         self.own_layers_settle(effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
@@ -20817,6 +20856,7 @@ mod tests {
         Action::PaletteGoTo,
         Action::PaletteFeatures,
         Action::PaletteThemes,
+        Action::PaletteRuns { .. },
         Action::PaletteMove { .. },
         Action::GoToDrill,
         Action::GoToSplit,
@@ -21595,6 +21635,7 @@ mod tests {
             Action::PaletteGoTo,
             Action::PaletteFeatures,
             Action::PaletteThemes,
+            Action::PaletteRuns { folder: "/h".into() },
             Action::GoToDrill,
             Action::GoToSplit,
             Action::GoToBack,

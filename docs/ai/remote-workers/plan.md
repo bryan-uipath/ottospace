@@ -105,8 +105,10 @@ deferred. Chosen: Noise over TCP, any carrier.
   `Match User <fwd>` sets `AllowTcpForwarding local`, `PermitListen none`,
   `AllowStreamLocalForwarding no`, `ForceCommand /usr/bin/false`, `PermitTTY no`. The listener
   binds loopback only.
-- **Finding the main:** addresses learned at pairing (tailnet name, `<host>.local`, last ones, one
-  typed), retried with back-off.
+- **Finding the main:** the address typed at pairing and those added since, one a network (home, work;
+  the window's *Add address…*, `ottospace-worker address add`), the last that worked first, retried with back-off.
+  Pairing again keeps them. Only the main's key passes, so another machine at one of them is no main. Not built:
+  found by name (`<host>.local`), or one the main moved to.
 - **Keys:** macOS login Keychain (not the data protection one: it refuses a binary no Apple team signed), Windows DPAPI (user scope; the machine's where SSH signed in with a key, as Windows then refuses the user's: the home's DACL keeps it), Linux `systemd-creds --user` (systemd 256 or later; a
   server has no Secret Service).
   No secure store: offline, and it says why.

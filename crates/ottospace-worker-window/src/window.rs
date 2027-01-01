@@ -158,8 +158,10 @@ struct Panel {
     started_for: Option<u64>,
     /// The pairing's disclosure open: everything the PC allows.
     details: bool,
-    /// Paired already, the address screen asked for (Pair with another Mac…).
+    /// Paired already, the address screen asked for (Pair with another Mac…, Add address…).
     adding: bool,
+    /// The address asked for is one more of this paired Mac's: its key (`fp:…`) and name.
+    adding_to: Option<(String, String)>,
 }
 
 impl Panel {
@@ -406,6 +408,41 @@ impl Panel {
         .detach();
     }
 
+    /// The address screen's own act: one more address of a paired Mac, else a pairing.
+    fn go(&mut self, cx: &mut Context<Self>) {
+        match self.adding_to.clone() {
+            Some((main, _)) if !self.addr.trim().is_empty() => self.address("add", main, with_port(&self.addr), cx),
+            _ => self.pair(),
+        }
+    }
+
+    /// `ottospace-worker address <verb>`, off the window's thread. Added: back to the main view; refused, said there.
+    fn address(&mut self, verb: &'static str, main: String, addr: String, cx: &mut Context<Self>) {
+        self.said = Some((true, "…".into()));
+        cx.spawn(async move |this, cx| {
+            let run = async move { login_command(&["address", verb, &main, &addr]) };
+            let out = cx.background_executor().spawn(run).await;
+            let _ = this.update(cx, |this: &mut Panel, cx| {
+                let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+                let said = match out {
+                    Ok(o) if o.status.success() => (true, said(&o.stdout)),
+                    Ok(o) => (false, said(&o.stderr).trim_start_matches("ottospace-worker: ").to_string()),
+                    Err(e) => (false, format!("ottospace-worker: {e}")),
+                };
+                if said.0 && verb == "add" {
+                    this.close_address();
+                }
+                this.said = Some(said);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn close_address(&mut self) {
+        (self.adding, self.adding_to) = (false, None);
+    }
+
     fn pair(&mut self) {
         if self.addr.trim().is_empty() {
             self.said = Some((false, "type the Mac's address first".into()));
@@ -447,8 +484,8 @@ impl Panel {
         self.said = None;
         match k.key.as_str() {
             "backspace" => drop(self.addr.pop()),
-            "enter" => self.pair(),
-            "escape" => self.adding = false,
+            "enter" => self.go(cx),
+            "escape" => self.close_address(),
             // ⌘V (Windows: Ctrl+V): the address copied on the Mac.
             "v" if k.modifiers.platform || k.modifiers.control => {
                 let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
@@ -684,13 +721,14 @@ impl Panel {
 
     /// No pairing yet: the Mac's address, then Pair.
     fn render_address(&self, fresh: bool, cx: &mut Context<Self>) -> Div {
-        let (title, back) = match fresh {
-            true => ("Pair with your Mac", None),
+        let to = self.adding_to.as_ref().map(|(_, name)| name);
+        let (title, back) = match fresh && to.is_none() {
+            true => ("Pair with your Mac".to_string(), None),
             false => (
-                "Pair with another Mac",
+                to.map_or("Pair with another Mac".into(), |name| format!("Add an address for {name}")),
                 Some(look::button("pair-back", Kind::Ghost, "Back", Some("esc")).on_click(cx.listener(
                     |this, _, _, cx| {
-                        this.adding = false;
+                        this.close_address();
                         cx.notify();
                     },
                 ))),
@@ -709,23 +747,28 @@ impl Panel {
                 true => div().text_color(rgb(look::MUTED)).child("192.168.1.20:7879"),
                 false => div().child(format!("{}▏", self.addr)),
             });
-        look::card(
-            title,
-            Some(
+        let (purpose, act) = match to {
+            None => (
                 "On the Mac: Machines, Trusted networks. Check the network this PC shares with it, \
-                 then Copy the address under it and paste it here. The port is 7879 unless typed."
-                    .into(),
+                 then Copy the address under it and paste it here. The port is 7879 unless typed.",
+                "Pair",
             ),
-        )
-        .child(div().flex().flex_col().gap(px(4.)).child(look::muted("The Mac's address")).child(field))
-        .children(self.said.as_ref().filter(|(ok, _)| !ok).map(|(_, t)| look::said(look::ERROR, t.clone())))
-        .child(look::actions(
-            back,
-            vec![look::button("pair", Kind::Primary, "Pair", Some("↵")).on_click(cx.listener(|this, _, _, cx| {
-                this.pair();
-                cx.notify();
-            }))],
-        ))
+            Some(_) => (
+                "Its address on another network, e.g. at work: on the Mac there, Machines, Trusted networks, Copy. \
+                 The worker tries each. No new pairing.",
+                "Add",
+            ),
+        };
+        look::card(title, Some(purpose.into()))
+            .child(div().flex().flex_col().gap(px(4.)).child(look::muted("The Mac's address")).child(field))
+            .children(self.said.as_ref().filter(|(ok, _)| !ok).map(|(_, t)| look::said(look::ERROR, t.clone())))
+            .child(look::actions(
+                back,
+                vec![look::button("pair", Kind::Primary, act, Some("↵")).on_click(cx.listener(|this, _, _, cx| {
+                    this.go(cx);
+                    cx.notify();
+                }))],
+            ))
     }
 
     fn render_policy(&self, p: &Policy, cx: &mut Context<Self>) -> Div {
@@ -917,9 +960,19 @@ impl Render for Panel {
             };
             // Its whole key: a fingerprint two mains might share.
             let which = format!("fp:{}", m.key);
+            let (to, name) = (which.clone(), m.name.clone());
+            // More than one: each on a line of its own, with its Remove.
+            let at = if m.others.is_empty() { format!(" {}", m.addr) } else { String::new() };
             mains = mains.child(
                 row()
-                    .child(div().flex_1().child(format!("{} [fp:{}] {} — {up}", m.name, m.fingerprint, m.addr)))
+                    .child(div().flex_1().child(format!("{} [fp:{}]{at} — {up}", m.name, m.fingerprint)))
+                    .child(button(format!("address-{}", m.key), "Add address…").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            (this.adding, this.addr, this.said) = (true, String::new(), None);
+                            this.adding_to = Some((to.clone(), name.clone()));
+                            cx.notify();
+                        },
+                    )))
                     .child(button(format!("forget-{}", m.key), "Remove").on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.act(Req::Forget { main: which.clone() }, cx, |_, _| {});
@@ -927,6 +980,21 @@ impl Render for Panel {
                         },
                     ))),
             );
+            if m.others.is_empty() {
+                continue;
+            }
+            for addr in std::iter::once(&m.addr).chain(&m.others) {
+                let (main, gone) = (format!("fp:{}", m.key), addr.clone());
+                mains = mains.child(
+                    row().pl_4().child(div().flex_1().text_color(rgb(look::MUTED)).child(addr.clone())).child(
+                        look::button(format!("address-{}-{addr}", m.key), Kind::Ghost, "Remove address", None)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.address("remove", main.clone(), gone.clone(), cx);
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
         }
         root = root.child(mains);
         // Jobs.
@@ -1007,6 +1075,7 @@ pub(crate) fn main() {
                     started_for: None,
                     details: false,
                     adding: false,
+                    adding_to: None,
                 };
                 // `--pair <host:port>`: a pairing with that main, started at once.
                 let args: Vec<String> = std::env::args().collect();

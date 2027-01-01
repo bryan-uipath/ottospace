@@ -7,6 +7,7 @@ import {
   type Command,
   type Item,
   type Pin,
+  type Placed,
   type Row,
   type Section,
   type Status,
@@ -19,6 +20,7 @@ import {
   contextOf,
   idle,
   layers,
+  lines,
   pinned,
   registered,
   sections,
@@ -28,7 +30,14 @@ import {
 } from "taloplex";
 
 type Said =
-  | { commands: Command[]; sections: Section[]; statuses: Status[]; layers: { title: string; heat: boolean; actions: string[] }[]; tags: Tags[] }
+  | {
+      commands: Command[];
+      sections: Section[];
+      statuses: Status[];
+      layers: { title: string; heat: boolean; actions: string[] }[];
+      tags: Tags[];
+      lines: Placed[];
+    }
   | { rows: Row[] }
   | { item: Item | null }
   | { tagged: Tag[] }
@@ -111,4 +120,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections, statuses, layers: layers.map(({ title, heat, actions }) => ({ title, heat: !!heat, actions: Object.keys(actions ?? {}) })), tags: tagLists });
+end({ commands: registered, sections, statuses, layers: layers.map(({ title, heat, actions }) => ({ title, heat: !!heat, actions: Object.keys(actions ?? {}) })), tags: tagLists, lines });

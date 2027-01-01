@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
@@ -438,6 +438,8 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
     let mut wait = 500;
     // The pairing dialed, and how many dials in a row its main refused: a new pairing counts anew.
     let mut refusals = (Key::default(), 0);
+    // The address it was last reached at: tried first.
+    let mut last = None;
     loop {
         let Some((keys, entry, hello)) = ({
             let mut s = lock(shared);
@@ -453,7 +455,7 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
         };
         let hello = Hello { pairing: entry.pin.pairing, pin: entry.pin.state, ..hello };
         let link = LINKS.fetch_add(1, Ordering::Relaxed) + 1;
-        match connect(&keys, &entry, &hello) {
+        match connect_any(&keys, &entry, &hello, &mut last) {
             Ok(Some((session, stream, frames, decoder))) => {
                 wait = 500;
                 refusals.1 = 0;
@@ -483,13 +485,16 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
         }
         // A new address (`carry`: another SSH forward) is dialed at once.
         let until = Instant::now() + Duration::from_millis(wait);
-        let moved = || lock(shared).mains.get(&main).is_some_and(|m| m.addr != entry.addr);
+        let moved = || lock(shared).mains.get(&main).is_some_and(|m| !m.addrs().eq(entry.addrs()));
         while Instant::now() < until && !moved() {
             std::thread::sleep(Duration::from_millis(100));
         }
         wait = if moved() { 500 } else { (wait * 2).min(30_000) };
     }
 }
+
+/// An address of another network answers nothing: not waited for long, the next may be the one.
+const CONNECT: Duration = Duration::from_secs(5);
 
 type Connected = (Session, TcpStream, Vec<Vec<u8>>, Decoder);
 
@@ -507,12 +512,48 @@ impl From<String> for Failed {
     }
 }
 
+/// `connect` at each of the main's addresses until one is it, `last` first. Another machine may have its address
+/// on this network: only the main's key passes, so the next is tried.
+fn connect_any(
+    keys: &Keypair,
+    main: &home::Main,
+    hello: &Hello,
+    last: &mut Option<String>,
+) -> Result<Option<Connected>, Failed> {
+    let mut addrs: Vec<&String> = main.addrs().collect();
+    addrs.sort_by_key(|a| last.as_ref() != Some(*a));
+    let mut failed = Failed::Other;
+    for addr in addrs {
+        match connect(keys, main, addr, hello) {
+            Err(Failed::Refused) => failed = Failed::Refused,
+            Err(Failed::Other) => {}
+            done => {
+                *last = Some(addr.clone());
+                return done;
+            }
+        }
+    }
+    Err(failed)
+}
+
+/// A connection to `addr`: each address its name has, `CONNECT` long.
+fn reach(addr: &str) -> std::io::Result<TcpStream> {
+    let mut failed = std::io::ErrorKind::AddrNotAvailable.into();
+    for at in addr.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&at, CONNECT) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
+}
+
 /// `Ok(None)`: the main has another pairing, or the pin lapsed unconfirmed.
-fn connect(keys: &Keypair, main: &home::Main, hello: &Hello) -> Result<Option<Connected>, Failed> {
+fn connect(keys: &Keypair, main: &home::Main, addr: &str, hello: &Hello) -> Result<Option<Connected>, Failed> {
     if main.pin.lapsed(home::now()) {
         return Ok(None);
     }
-    let mut stream = TcpStream::connect(&main.addr).map_err(|e| e.to_string())?;
+    let mut stream = reach(addr).map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
     let (dial, msg1) = Dial::start(keys, &main.pin, home::random(), home::now()).map_err(|e| format!("{e:?}"))?;
@@ -692,9 +733,14 @@ impl Worker<'_> {
             pending.map(|m| m.pin.state = PinState::Active).is_some()
         };
         if changed {
-            let entry = lock(&self.shared).mains.get(&main).cloned();
-            let pairing = entry.as_ref().map(|m| m.pin.pairing).unwrap_or_default();
-            if let Err(e) = self.home.update_main(&main, &pairing, entry) {
+            let pairing = lock(&self.shared).mains.get(&main).map(|m| m.pin.pairing).unwrap_or_default();
+            // Its state alone, on the entry as on disk: an address added meanwhile stays.
+            let activated = self.home.edit_mains(|mains| {
+                let this = |m: &&mut home::Main| m.pin.peer == main && m.pin.pairing == pairing;
+                mains.iter_mut().filter(this).for_each(|m| m.pin.state = PinState::Active);
+                Ok(())
+            });
+            if let Err(e) = activated {
                 eprintln!("mains.json: {e}");
             }
         }
@@ -2128,7 +2174,7 @@ impl Worker<'_> {
         drop(s);
         self.forgotten.insert(main, pairing);
         journalled?;
-        self.home.update_main(&main, &pairing, None)?;
+        self.home.remove_main(&main, &pairing)?;
         Ok(survivors)
     }
 
@@ -2195,7 +2241,7 @@ impl Worker<'_> {
                             "main {} [fp:{}] ({}): {up}, pin {:?}",
                             m.name,
                             home::fingerprint(&m.pin.peer),
-                            m.addr,
+                            m.listed(),
                             m.pin.state
                         )
                     })
@@ -2221,6 +2267,7 @@ impl Worker<'_> {
                         fingerprint: home::fingerprint(k),
                         key: hex(k),
                         addr: m.addr.clone(),
+                        others: m.others.clone(),
                         connected: self.conns.contains_key(k),
                         refused: s.refused.get(k) == Some(&m.pin.pairing),
                         pending: m.pin.state == PinState::Pending,
