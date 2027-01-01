@@ -5499,7 +5499,8 @@ fn check_waits(m: &Model) -> Result<(), String> {
         bar.background,
         bar.in_terminal
     );
-    let tally = m.curtain_tally();
+    // The Curtain's rows: the bar's, and what this Mac's worker runs.
+    let (tally, bar) = (m.curtain_tally(), m.curtain_agents());
     let sum =
         |of: fn(&crate::curtain::Count) -> usize| tally.repos.iter().chain([&tally.elsewhere]).map(of).sum::<usize>();
     let rows = (sum(|n| n.background), sum(|n| n.queued), sum(|n| n.needs_you));
