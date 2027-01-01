@@ -3955,7 +3955,7 @@ const MAKERS: &[Make] = &[
                 |id: &str| OwnStatus { title: "It".into(), id: id.into(), every: 10_000, chars: 12, workspace: true };
             let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
             let layers = if g.rng.coin() {
-                vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()] }]
+                vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()], repo: None }]
             } else {
                 vec![]
             };

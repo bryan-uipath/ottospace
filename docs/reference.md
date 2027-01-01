@@ -2969,6 +2969,24 @@ cityLayer("Trace", {
 });
 ```
 
+A layer may be for one repository alone, by its folder on this Mac as Repos lists it: in the menu of its cities, and of its worktrees', and of no other's. City layers alone for now:
+
+```ts
+import { cityLayer, forRepo, shell } from "taloplex";
+
+forRepo("~/code/web", () => {
+  cityLayer("To do", {
+    pins: async ({ folder }) => {
+      const { out } = await shell.cmd("git grep -In TODO -- src", { cwd: folder, ok: [0, 1] }); // 1: none
+      return out.split("\n").filter(Boolean).slice(0, 500).map((line) => {
+        const [path, at] = line.split(":");
+        return { path, line: Number(at), title: "TODO" };
+      });
+    },
+  });
+});
+```
+
 The layer's line, over the layers button, says how many pins, or files with heat, it has; its tooltip, how many are not in this city, the hottest file, and when it was read. Pointed at, it has the layer's own buttons, Refresh and ×.
 Its own are its `actions`, by name, 2 at most: one runs as you press it, with the city's checkout, then the layer is read again (two minutes at most for both). If it fails, so does the read.
 `pins`, or `heat`, runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. What was there stays up meanwhile, and if it fails: the line says so, its tooltip why.

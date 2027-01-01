@@ -815,14 +815,15 @@ impl Model {
                 let works = self.full_speed.listed.iter().map(|id| Item::FullSpeed(*id));
                 return crate::call_mode::PICKS.into_iter().map(Item::CallMode).chain(works).collect();
             }
-            MenuOf::CityLayers(_) => {
+            MenuOf::CityLayers(at) => {
                 // Under heat the files a change leaves alone are solid: it is their colour.
                 let heated = self.menu_heated(of);
                 let picks = self
                     .city_layers
                     .picks()
                     .filter(|pick| !heated || !matches!(pick, crate::city_layers::Pick::Rest(_)));
-                let own = self.own_layers().into_iter().map(|own| Item::OwnLayer(own.id));
+                let dir = self.empty_folder(*at).unwrap_or_default();
+                let own = self.own_layers_at(dir).into_iter().map(|own| Item::OwnLayer(own.id));
                 return picks.map(Item::CityLayer).chain(own).collect();
             }
             MenuOf::CityPins { pins, .. } => return pins.iter().map(|pin| Item::CityPin(*pin as u16)).collect(),
