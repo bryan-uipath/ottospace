@@ -140,7 +140,7 @@ export type ListedRepo = Repo & {
 };
 
 export type Repos = {
-  /** Those of the Repos section, in its order. */
+  /** Those of the Repos section, in its order, as Taloplex last looked: a branch switched in a terminal since may not show. */
   list(): Promise<ListedRepo[]>;
 };
 
@@ -159,7 +159,7 @@ export type Agent = {
   waitsFor: "permission" | "question" | "input" | "turn" | null;
   /** Where the call it runs goes; null: none runs. */
   station: "you" | "model" | "files" | "shell" | "network" | "mcp" | "apps" | "agents" | "skills" | "memory" | "hooks" | "other" | null;
-  /** The file that call is at: the last two parts of its path, e.g. `src/main.rs`. */
+  /** The file that call is at, to show: the last two parts of its path, e.g. `src/main.rs`, or `file` where Taloplex keeps no name. */
   file: string | null;
   /** What it does between calls. */
   mood: "thinking" | "talking" | "sent" | null;
@@ -201,7 +201,7 @@ export type Card = {
 };
 
 export type Cards = {
-  /** In the order ⌘J goes to them. */
+  /** Those of this week's focus first, then the most urgent, then the longest waiting. */
   list(): Promise<Card[]>;
 };
 

@@ -1117,7 +1117,7 @@ mod tests {
         for not in [of("setting"), of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
             assert_eq!(ask(&not), Err(Refused::BadInput), "{not}");
         }
-        for not in ["windows", "tasks"] {
+        for not in ["windows", "tasks", "repos", "agents", "cards"] {
             assert_eq!(crate::applets::ask(&of(not)).unwrap().call, Err(Refused::BadInput), "{not}");
         }
     }
