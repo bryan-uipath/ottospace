@@ -118,6 +118,8 @@ pub struct Chat {
     pub held: bool,
     /// The user's ↵ found no room: its queue waits in line (`room::replies`), its next sent once there is.
     pub lined: bool,
+    /// Since when, while it does.
+    pub lined_at: u64,
     /// The sub-agent whose own calls the drawer shows (its call's id), drilled into by the user.
     pub drilled: Option<String>,
     /// The list of the shown level's sub-agents is open ("+n").
@@ -276,6 +278,7 @@ impl Chat {
             asked,
             held,
             lined: false,
+            lined_at: 0,
             images,
             drilled: None,
             switcher: false,
@@ -2315,8 +2318,13 @@ impl Model {
                 }
                 // Messages wait already: behind them, in order.
                 if !self.queue_of(&subject).is_empty() {
+                    let goes = self.stopped(&subject) && self.limited(&subject);
                     if self.enqueue(&subject, text, self.draft_images(&subject), effects) {
                         self.clear_draft(&subject);
+                        // What the stop held goes with it, once the process is gone and there is room.
+                        if goes {
+                            self.in_line(&subject, effects);
+                        }
                     }
                     return;
                 }
@@ -2412,7 +2420,7 @@ impl Model {
                     return self.chat_act(Action::TalkSendNow, effects);
                 }
                 let handing = subject.task().is_some_and(|id| self.handing(id).is_some() || self.move_holds(id));
-                if !busy && !handing && !self.stopped(&subject) && self.reply_waits(&subject) {
+                if !busy && !handing && self.reply_waits(&subject) {
                     return self.line_up_draft(&subject, text, effects);
                 }
                 if busy || handing || !self.queue_of(&subject).is_empty() {
@@ -2420,13 +2428,9 @@ impl Model {
                     if self.enqueue(&subject, text, self.draft_images(&subject), effects) {
                         self.handover_arm(&subject);
                         self.clear_draft(&subject);
-                        // What the user's stop held goes before it, in order: with no room, in line.
+                        // What the user's stop held goes before it, in order.
                         if stopped && let Some(chat) = self.chat_mut(&subject) {
                             chat.held = false;
-                            self.end_snooze(&subject);
-                            if !busy && !handing && self.reply_waits(&subject) {
-                                return self.in_line(&subject, effects);
-                            }
                         }
                     }
                     return self.send_queued(&subject, effects);

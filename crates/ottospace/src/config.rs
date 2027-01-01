@@ -822,7 +822,10 @@ pub fn save_later_arms(arms: &[ottospace_core::later::Arm]) -> io::Result<()> {
     if text.len() as u64 > LATER_MOST {
         return Err(io::Error::other("too large"));
     }
-    write_mode(home, "later.json", text.as_bytes(), Some(0o600))
+    // Not written (a full disk): none is kept, so what was spent never goes again after a restart.
+    write_mode(home, "later.json", text.as_bytes(), Some(0o600)).inspect_err(|_| {
+        let _ = std::fs::remove_file(home.join("later.json"));
+    })
 }
 
 /// Writes `keys.json`, as `save_task` writes a task. Nothing in a test run that named no folder.

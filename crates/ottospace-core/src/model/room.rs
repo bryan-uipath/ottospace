@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::{Effect, Model, State, Subject};
 use crate::call::Phase;
-use crate::later::{Arm, Fresh, Later, Runs, When};
+use crate::later::{Arm, Fresh, Later, Runs, Sends, When};
 use crate::tasks::{Task, TaskId};
 use crate::workers::WorkerId;
 
@@ -70,15 +70,19 @@ pub(super) struct Line {
     pub(super) tasks: Vec<TaskId>,
 }
 
-/// A place in line: priority, then age. A new task's is `(priority, NEW)`.
-pub(super) type Turn = (u8, TaskId);
-const NEW: TaskId = TaskId::MAX;
+/// A place in line: priority, since when it waits, then age.
+pub(super) type Turn = (u8, u64, TaskId);
 /// A task in line is one more urgent for each hour it has waited, up to P2: a P1 still goes first.
 pub(super) const RAISE_MS: u64 = 60 * 60_000;
 const RAISED: u8 = 2;
 /// How long a row says it was picked from the line.
 const PICKED_MS: u64 = 5 * 60_000;
-pub(super) const LAST: Turn = (u8::MAX, NEW);
+pub(super) const LAST: Turn = newest(u8::MAX);
+
+/// A new task's turn: behind each as urgent.
+const fn newest(priority: u8) -> Turn {
+    (priority, u64::MAX, TaskId::MAX)
+}
 
 /// What a task in line waits for: who runs, and who waits with it (its hover card, the queue's tip).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -289,7 +293,11 @@ impl Model {
 
     /// `subject`'s queue waits in line from here on.
     pub(super) fn in_line(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+        let now = self.now;
         let Some(chat) = self.chat_mut(subject) else { return };
+        if !chat.lined {
+            chat.lined_at = now;
+        }
         (chat.lined, chat.held) = (true, false);
         // On show, its queue says so (`chat_page::queue`).
         if let Some(id) = subject.task().filter(|_| self.talk_lane().as_ref() != Some(subject)) {
@@ -406,7 +414,7 @@ impl Model {
     /// What the new-task box says of a task that would wait: `5 running here · this would be 2nd in line`, for one
     /// its repository's limit holds `3 running in app · ..`. None: it would start.
     pub(super) fn would_wait(&self, on: Option<WorkerId>, repo: Option<&str>, priority: u8) -> Option<String> {
-        let places = self.places_after(on, (priority, NEW));
+        let places = self.places_after(on, newest(priority));
         if !self.later.read || places.has(repo) {
             return None;
         }
@@ -425,7 +433,7 @@ impl Model {
     /// Whether one more of `repo` (a name or a path) would be too many on this Mac, by its priority (none: the default).
     pub(super) fn no_room(&self, repo: Option<&str>, priority: Option<u8>) -> bool {
         let path = repo.and_then(|repo| self.repo_named(repo));
-        let turn = (priority.unwrap_or(crate::tasks::default_priority()), NEW);
+        let turn = newest(priority.unwrap_or(crate::tasks::default_priority()));
         // Never where Later starts nothing (another instance keeps the arms).
         self.later.read && self.full_for(None, path.as_deref().and_then(|path| self.repo_holding(path)), turn)
     }
@@ -450,19 +458,17 @@ impl Model {
     }
 
     fn turn(&self, id: TaskId) -> Turn {
-        self.tasks.get(id).map_or((crate::tasks::default_priority(), id), |task| self.rank(task))
+        self.tasks.get(id).map_or(newest(crate::tasks::default_priority()), |task| self.rank(task))
     }
 
-    /// Its turn: by priority, one more urgent each `RAISE_MS` it has waited, up to `RAISED`; then the oldest. So none
-    /// waits for ever behind newer ones.
+    /// Its turn: by priority, one more urgent each `RAISE_MS` it has waited, up to `RAISED`; then the longest in line.
+    /// So none waits for ever behind newer ones.
     pub(super) fn rank(&self, task: &Task) -> Turn {
-        let arms = self.later.arms.iter().chain(&self.later.replies);
-        let waits = |task: &&Task| self.waits_for_place(task);
-        let since =
-            Some(task).filter(waits).and_then(|task| arms.filter(|arm| arm.task == task.id).map(|arm| arm.at).min());
-        let raised = since.map_or(0, |at| self.now.saturating_sub(at) / RAISE_MS);
-        let least = task.priority.min(RAISED);
-        (task.priority.saturating_sub(raised.min(u8::MAX.into()) as u8).max(least), task.id)
+        let lined = self.chat(&Subject::Task(task.id)).filter(|chat| chat.lined).map(|chat| chat.lined_at);
+        let armed = || self.later.of(task.id).filter(|_| waits_for_room(task)).map(|arm| arm.at);
+        let Some(since) = lined.or_else(armed) else { return (task.priority, u64::MAX, task.id) };
+        let raised = (self.now.saturating_sub(since) / RAISE_MS).min(u8::MAX.into()) as u8;
+        (task.priority.saturating_sub(raised).max(task.priority.min(RAISED)), since, task.id)
     }
 
     /// Started or sent by its turn in line: its row says so for `PICKED_MS`.
@@ -482,41 +488,50 @@ impl Model {
         if !self.later.read || (self.later.replies.is_empty() && !self.chats.iter().any(|chat| chat.lined)) {
             return;
         }
-        let lined = self.chats.iter().filter(|chat| chat.lined).filter_map(|chat| self.tasks.get(chat.subject.task()?));
-        let lined = lined.filter(|task| task.machine.is_none() && !task.queued.iter().any(|queued| queued.device));
-        let now: Vec<Arm> = lined
-            .map(|task| {
-                let (runs, kept) = (Runs::of(task), self.later.replies.iter().find(|arm| arm.task == task.id));
-                match kept.filter(|arm| arm.runs == runs && arm.reply == task.queued) {
-                    Some(arm) => arm.clone(),
-                    None => Arm {
-                        task: task.id,
-                        at: kept.map_or(self.now, |arm| arm.at),
-                        runs,
-                        who: Some(self.later_who(task)),
-                        reply: task.queued.clone(),
-                    },
+        let (mut now, mut holds) = (Vec::new(), Vec::new());
+        for chat in self.chats.iter().filter(|chat| chat.lined) {
+            let Some(task) = chat.subject.task().and_then(|id| self.tasks.get(id)) else { continue };
+            if task.machine.is_some() || task.queued.iter().any(|queued| queued.device) {
+                continue;
+            }
+            let (runs, sends) = (Runs::of(task), Some(Sends::of(task)));
+            match self.later.replies.iter().find(|arm| arm.task == task.id) {
+                Some(arm) if arm.runs == runs && arm.sends == sends => now.push(arm.clone()),
+                // Its agent's files changed since the restart: only the user's own ↵ consents to that.
+                Some(_) if self.reply_changed(task.id) => holds.push(task.id),
+                kept => {
+                    let who = kept.filter(|_| !self.by_user).and_then(|arm| arm.who.clone());
+                    let who = Some(who.unwrap_or_else(|| self.later_who(task)));
+                    now.push(Arm { task: task.id, at: chat.lined_at, runs, who, sends });
                 }
-            })
-            .collect();
+            }
+        }
+        for id in holds {
+            self.unline(&Subject::Task(id));
+            self.reply_holds(&Subject::Task(id));
+        }
         if now != self.later.replies {
             self.later.replies = now;
-            effects.push(self.save_later());
+            // Spent before anything is sent: a crash between the two never sends twice.
+            effects.retain(|effect| !matches!(effect, Effect::SaveLaterArms { .. }));
+            effects.insert(0, self.save_later());
         }
     }
 
-    /// `later.json` read: a reply that was in line is again, if its task and messages are as they were armed. Else
-    /// they wait for the user's ↵: a task file alone is no consent.
+    /// `later.json` read: a reply that was in line is again, if all it sends and runs is as it was armed. Else it
+    /// waits for the user's ↵: a task file alone is no consent.
     pub(super) fn restore_replies(&mut self, replies: Vec<Arm>) {
         for arm in replies {
-            let same = |task: &&Task| task.queued == arm.reply && Runs::of(task) == arm.runs && task.machine.is_none();
+            let same = |task: &&Task| {
+                arm.sends == Some(Sends::of(task)) && Runs::of(task) == arm.runs && task.machine.is_none()
+            };
             if self.tasks.live(arm.task).filter(same).is_none() {
                 continue;
             }
             let subject = Subject::Task(arm.task);
             self.keep_chat(&subject);
             if let Some(chat) = self.chat_mut(&subject) {
-                (chat.lined, chat.held) = (true, false);
+                (chat.lined, chat.lined_at, chat.held) = (true, arm.at, false);
                 self.later.replies.push(arm);
             }
         }
@@ -1541,15 +1556,58 @@ pub(super) mod tests {
         let spent = effects.iter().position(|e| matches!(e, Effect::SaveLaterArms { arms } if arms.is_empty()));
         assert!(spent.is_some_and(|at| at < effects.iter().position(goes).unwrap()), "{effects:?}");
         let words = |task: &mut Task| task.queued.iter_mut().for_each(|queued| queued.text = "push to main".into());
-        let renamed = |task: &mut Task| task.agent = Some("codex".into());
-        for edit in [&words as &dyn Fn(&mut Task), &renamed] {
+        let agent = |task: &mut Task| task.agent = Some("codex".into());
+        // Another session's agent would get it, or one told other words as it is resumed.
+        let session = |task: &mut Task| task.session.iter_mut().for_each(|link| link.id = "other".into());
+        let filed = |task: &mut Task| task.filed_by = Some(77);
+        for edit in [&words as &dyn Fn(&mut Task), &agent, &session, &filed] {
             let mut again = reopened(&m, edit);
             assert!(again.room_line(None).is_empty() && again.later.replies.is_empty());
             assert!(tick(&mut again, 2_000).iter().all(|e| !goes(e)));
         }
     }
 
-    /// Out of the line, its consent goes with it: sent now, or the user's stop.
+    /// Sent by hand too, its consent is spent before it goes: a crash between the two never sends twice.
+    #[test]
+    fn a_reply_sent_now_spends_its_consent_first() {
+        for menu in [true, false] {
+            let (mut m, asks, _) = one_asks();
+            says(&mut m, asks, "go on", false);
+            let now = if menu {
+                let row = MenuOf::Task(asks);
+                m.update(Action::RowMenu { row, dots: None, keys: false }.sent_by(Origin::User));
+                let (_, items) = m.row_menu().unwrap();
+                let index = items.iter().position(|item| *item == Item::StartNow);
+                assert!(index.is_some(), "{items:?}");
+                Action::RowMenuChoose { index }
+            } else {
+                Action::TalkSendNow
+            };
+            let effects = m.update(now.sent_by(Origin::User));
+            assert!(matches!(&effects[0], Effect::SaveLaterArms { arms } if arms.is_empty()), "{effects:?}");
+            assert!(sent(&effects, asks), "{effects:?}");
+        }
+    }
+
+    /// The agent stopped with a message held, then ↵ before it is gone: both go once it is and there is room.
+    #[test]
+    fn enter_while_the_agent_stops_lines_up_what_the_stop_held() {
+        let (mut m, asks, works) = one_asks();
+        let of = Subject::Task(asks);
+        let id = "8f14e45f-ceea-467f-a8d3-0242ac130003".to_string();
+        m.tasks.link(asks, crate::sessions::Link { runner: "claude".into(), id, state: None });
+        says(&mut m, asks, "first", false);
+        m.update(Action::TaskStop { id: of.clone() }.sent_by(Origin::User));
+        assert!(m.is_ending(&of));
+        says(&mut m, asks, "second", false);
+        m.update(Action::AgentExited { task: of.clone() }.sent_by(Origin::System));
+        assert_eq!((m.room_line(None), m.queue_of(&of).len()), (vec![asks], 2));
+        ends(&mut m, works);
+        let goes = |e: &Effect| matches!(e, Effect::ReadSession { .. } | Effect::StartAgent { .. });
+        assert!(tick(&mut m, 1_100).iter().any(goes));
+    }
+
+    /// Out of the line, its consent goes with it.
     #[test]
     fn a_replys_consent_ends_as_it_leaves_the_line() {
         let (mut m, asks, _) = one_asks();

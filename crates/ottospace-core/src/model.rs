@@ -14740,7 +14740,7 @@ impl Model {
             Action::SetRoutineArms { kept } => self.routines.restore(kept),
             // The shell's read of `later.json`; a user's is no read, and arms nothing.
             Action::SetLaterArms { arms } if !self.by_user => {
-                let (arms, replies) = arms.into_iter().partition(|arm| arm.reply.is_empty());
+                let (arms, replies) = arms.into_iter().partition(|arm| arm.sends.is_none());
                 (self.later.arms, self.later.read) = (arms, true);
                 self.restore_replies(replies);
             }

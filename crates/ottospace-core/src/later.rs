@@ -316,10 +316,32 @@ pub struct Arm {
     /// Who it starts. None: armed before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who: Option<Who>,
-    /// The user's messages in line for room (`Chat::lined`), as queued: consent to send these, to this task. Empty: a
-    /// start's arm.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reply: Vec<Queued>,
+    /// A reply in line's: consent to send these, in that session. None: a start's arm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sends: Option<Sends>,
+}
+
+/// What a reply in line sends, and all that its agent, resumed for it, reads beside what it runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sends {
+    pub queued: Vec<Queued>,
+    /// The runner and the id of the session it goes on with.
+    pub session: Option<(String, String)>,
+    pub handoff: Option<crate::handoff::Handoff>,
+    pub filed_by: Option<TaskId>,
+    pub loads: bool,
+}
+
+impl Sends {
+    pub fn of(task: &Task) -> Sends {
+        Sends {
+            queued: task.queued.clone(),
+            session: task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone())),
+            handoff: task.handoff.clone(),
+            filed_by: task.filed_by,
+            loads: task.loads,
+        }
+    }
 }
 
 /// A start its time fired, its agent not started yet: who was armed, looked at again as it starts.
@@ -370,8 +392,10 @@ impl Arms {
 
     /// Records the person's consent to `task` as it is now, `who` starting, in place of one before.
     pub fn arm(&mut self, task: &Task, who: Option<Who>, now: u64) {
+        // Changed in line, it keeps its place.
+        let at = self.of(task.id).map_or(now, |arm| arm.at);
         self.disarm(task.id);
-        self.arms.push(Arm { task: task.id, at: now, runs: Runs::of(task), who, reply: Vec::new() });
+        self.arms.push(Arm { task: task.id, at, runs: Runs::of(task), who, sends: None });
     }
 
     /// True if there was an arm to drop.

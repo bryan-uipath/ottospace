@@ -343,14 +343,13 @@ impl Model {
         let (replies, due): (Vec<_>, Vec<_>) =
             self.later_now(self.now).into_iter().partition(|(_, due)| *due == Due::Reply);
         for (id, _) in replies {
+            // At a restart: a model only its CLI lists is not known yet, not changed.
+            if self.reply_changed(id) && !self.models_heard {
+                continue;
+            }
             if self.reply_changed(id) {
                 self.reply_holds(&Subject::Task(id));
                 continue;
-            }
-            // Consent is spent first: a crash after it never sends twice.
-            if self.later.replies.iter().any(|arm| arm.task == id) {
-                self.later.replies.retain(|arm| arm.task != id);
-                effects.push(self.save_later());
             }
             self.note_picked(id);
             self.reply_go(id, effects);
@@ -1525,7 +1524,7 @@ mod tests {
         let mut m = Model::default();
         let id = m.tasks.add("t".into(), 3, State::Captured);
         let task = m.tasks.get(id).unwrap().clone();
-        let arm = crate::later::Arm { task: id, at: 0, runs: Runs::of(&task), who: None, reply: Vec::new() };
+        let arm = crate::later::Arm { task: id, at: 0, runs: Runs::of(&task), who: None, sends: None };
         m.update(Action::SetLaterArms { arms: vec![arm] }.sent_by(Origin::User));
         assert!(m.later.arms.is_empty());
     }
