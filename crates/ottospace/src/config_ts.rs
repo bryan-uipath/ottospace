@@ -48,7 +48,7 @@ pub(crate) const BUILT_INS: &str = include_str!("../assets/config-ts/config.buil
 /// The most read of what a run prints.
 const MAX_SAID: u64 = 1 << 20;
 /// The most a run says: 2,000 rows of a section are well under it.
-const MAX_ANSWER: u64 = 4 << 20;
+const MAX_ANSWER: u64 = 16 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// The most a status item or a list of tags may take: it asks the network.
 const ITEM_TIMEOUT: Duration = Duration::from_secs(15);
@@ -106,7 +106,7 @@ enum For {
     Item(String, String),
     /// A list of tags, by title: of the text of this hash.
     Tags(String, String),
-    /// The pins of a city layer, by title, likewise, for the checkout at this folder.
+    /// The pins, or heat, of a city layer, by title, likewise, for the checkout at this folder.
     Pins(Option<String>, String, u64, String),
 }
 
@@ -461,7 +461,7 @@ fn tagged(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicB
     }
 }
 
-/// Runs `text`, then `pins` of its city layer `title` for `repo` (its folder and name).
+/// Runs `text`, then `pins`, or `heat`, of its city layer `title` for `repo` (its folder and name).
 fn pins(
     bun: &Path,
     text: &str,
@@ -513,7 +513,7 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     let said = said.map_err(|why| if title.is_some() { why.replacen("sh ", "bun ", 1) } else { why })?;
     let answer = dir.0.join("said.json");
     if std::fs::metadata(&answer).is_ok_and(|answer| answer.len() > MAX_ANSWER) {
-        return Err("what it gave is over 4 MB".into());
+        return Err("what it gave is over 16 MB".into());
     }
     let answer = std::fs::read_to_string(answer).unwrap_or_default();
     let Some(answer) = serde_json::from_str(&answer).ok().filter(|_| said.ok) else {
@@ -1277,7 +1277,7 @@ is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().tex
         let top = "import { windows } from \"taloplex\";\nawait windows.list();";
         assert_eq!(
             run(&bun, top, None, None),
-            Err("line 2: windows.list: only in a command, a section's rows, a status item, a list of tags or a city layer's pins, as they run".into())
+            Err("line 2: windows.list: only in a command, a section's rows, a status item, a list of tags or a city layer's pins or heat, as they run".into())
         );
     }
 }

@@ -497,8 +497,8 @@ impl Roof {
     }
 
     /// Its lines, for its place's picture: none read yet.
-    pub(super) fn lined(&self) -> Option<(String, Lined)> {
-        self.page.as_ref().map(|page| (self.path.clone(), Lined(page.bars.clone())))
+    pub(super) fn lined(&self) -> Option<(String, super::ByRead<[scene::Bar]>)> {
+        self.page.as_ref().map(|page| (self.path.clone(), super::ByRead(page.bars.clone())))
     }
 
     /// Whether its page shows whole: it answers clicks, and its path is named.

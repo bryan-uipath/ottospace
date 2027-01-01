@@ -1,9 +1,8 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
-// `rows`, with `item` the status item of that id, with `tags` that list of tags, or with `pins`, a folder and its repository's name the city layer's `pins`.
+// `rows`, with `item` the status item of that id, with `tags` that list of tags, or with `pins`, a folder and its repository's name the city layer's `pins` or `heat`.
 // Says what the file registered, the rows, the item, the tags, the pins, or what failed, in `said.json`.
 import { writeFileSync } from "node:fs";
 import {
-  type CityLayer,
   type Command,
   type Item,
   type Pin,
@@ -27,7 +26,7 @@ import {
 } from "taloplex";
 
 type Said =
-  | { commands: Command[]; sections: Section[]; statuses: Status[]; layers: CityLayer[]; tags: Tags[] }
+  | { commands: Command[]; sections: Section[]; statuses: Status[]; layers: { title: string; heat: boolean }[]; tags: Tags[] }
   | { rows: Row[] }
   | { item: Item | null }
   | { tagged: Tag[] }
@@ -79,7 +78,8 @@ try {
     const chosen = layers.find((layer) => layer.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
     begin();
-    const said = pinned(await chosen.pins({ name, folder }));
+    const repo = { name, folder };
+    const said = chosen.heat ? pinned(await chosen.heat(repo), true) : pinned(await chosen.pins(repo));
     await idle();
     end({ pins: said });
   } else if (title !== undefined) {
@@ -93,4 +93,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections, statuses, layers, tags: tagLists });
+end({ commands: registered, sections, statuses, layers: layers.map(({ title, heat }) => ({ title, heat: !!heat })), tags: tagLists });

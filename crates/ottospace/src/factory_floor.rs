@@ -184,7 +184,7 @@ impl Town {
         scene.tints = city_colours::tints(atlas, &layout.blocks, &rule);
         scene.caps = city_kinds::caps(atlas, &scene.blocks);
         let changes = Default::default();
-        let boxes = Boxes::for_city(&scene, (key.glass, Rest::Glass), atlas, &changes, &layout.blocks, false);
+        let boxes = Boxes::for_city(&scene, (key.glass, Rest::Glass, false), atlas, &changes, &layout.blocks, false);
         Town { boxes, tree: lod::Tree::new(atlas, &layout.blocks), layout, stood: RefCell::default() }
     }
 

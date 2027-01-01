@@ -1,6 +1,6 @@
 # Code city layers from `config.ts`
 
-2026-12-30. `pins` is built (slice 1); the rest is proposed. [Mockup](mockup.html), [the three examples](examples.ts).
+2026-12-30. `pins` and `heat` are built (slices 1 and 2); the rest is proposed. [Mockup](mockup.html), [the three examples](examples.ts).
 
 Bryan: "it'd be useful for there to be a contribution model for the code city to add layers … ideally, these wouldn't need to be baked in,
 but could be contributed via config.ts (which could later evolve into a more robust extension model)".
@@ -32,7 +32,7 @@ type Pin = Spot & {
   value?: number;          // the larger, the bigger its dot, and named first
   url?: string;            // https alone: a click opens it, not the file
 };
-type Heat = Spot & { value: number };    // 0 or more; of one path: added up
+type Heat = Omit<Spot, "hover"> & { value: number };    // 0 or more; of one path: added up; its title is what the hover says
 ```
 
 - **A `pin`, not `beam` or `dot`**: the city picks by the room there is, a dot for each and a name on a beam for the largest, as for a diff. A
@@ -112,6 +112,7 @@ committed with its code. Taloplex's own could be heat by `scripts/e2e-for.areas`
 | `road` | the arcs' `bow`, `beam` and `arrows` (`city/arcs.rs`) in a loop of its own, roof to roof, and the tour's number. It grows once on `motion::Clock`; at once under Reduce Motion |
 | `heat` | the buildings' own colours, where Hot spots puts its two (`Atlas::highlight`), but for files with no commits too. A new ramp, the one `meta-ui.md` has to do: slate, violet, coral, by the square root of the share of the hottest; all slate if that is 0 |
 
+- Over a checkout's change, the files it leaves alone are solid and undimmed under heat: glass, as they are else, would hide it. The changed ones keep their light.
 - Heat covers the ground of that checkout's city alone, and is not saved: `city_layer` stays, for the other cities and once heat is off. Picking another ground there
   turns the heat off.
 - Layers on together place their names in one pass (`city_labels`), a road's stops first, so none covers another. The mockup does not.
