@@ -1,8 +1,8 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
-// `rows`, with `item` the status item of that id, with `tags` that list of tags, or with `pins`, a folder and its repository's name the city layer's `pins` or `heat`,
+// `rows`, with `item` the status item of that id, with `tags` that list of tags, with `context` what lists say of the tags in `asked.json`, or with `pins`, a folder and its repository's name the city layer's `pins` or `heat`,
 // its button named after them run first.
 // Says what the file registered, the rows, the item, the tags, the pins, or what failed, in `said.json`.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import {
   type Command,
   type Item,
@@ -16,6 +16,7 @@ import {
   checked,
   checkedItem,
   checkedTags,
+  contextOf,
   idle,
   layers,
   pinned,
@@ -31,6 +32,7 @@ type Said =
   | { rows: Row[] }
   | { item: Item | null }
   | { tagged: Tag[] }
+  | { contexts: { text?: string; error?: string }[] }
   | { pins: Pin[] }
   | { error: string; line?: number };
 
@@ -72,9 +74,16 @@ try {
     const chosen = tagLists.find((list) => list.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
     begin();
-    const said = checkedTags(await chosen.list());
+    const said = checkedTags(await chosen.list(), chosen.mark);
     await idle();
     end({ tagged: said });
+  } else if (reads === "context") {
+    const asked: [string, Tag][] = JSON.parse(readFileSync(`${import.meta.dir}/asked.json`, "utf8"));
+    begin();
+    const contexts = await Promise.all(asked.map(([list, tag]) => contextOf(list, tag)));
+    // One that hangs is not waited for.
+    if (!contexts.some((context) => context.error)) await idle();
+    end({ contexts });
   } else if (reads === "pins") {
     const chosen = layers.find((layer) => layer.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");

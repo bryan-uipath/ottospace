@@ -3928,7 +3928,8 @@ const MAKERS: &[Make] = &[
         use crate::model::own_layers::{OwnLayer, Pin};
         use crate::model::own_sections::{Icon, OwnSection, Row};
         use crate::model::own_status::{Allowed, Item, OwnStatus};
-        use crate::model::own_tags::{OwnTags, Tag};
+        use crate::model::own_tags::{Mark, OwnTags, Tag};
+        use crate::model::tag_context::Context;
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
@@ -3945,7 +3946,9 @@ const MAKERS: &[Make] = &[
                 vec![]
             };
             let sections = if g.rng.coin() { vec![section] } else { vec![] };
-            let tags = if g.rng.coin() { vec![OwnTags { title: "Mine".into(), every: 10_000 }] } else { vec![] };
+            let list = |title: &str, mark| OwnTags { title: title.into(), mark, context: true, every: 10_000 };
+            let tags =
+                if g.rng.coin() { vec![list("Mine", Mark::PartOf), list("Tickets", Mark::PointsAt)] } else { vec![] };
             Registered { commands: vec![own(g)], sections, statuses, tags, layers }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
@@ -3954,10 +3957,18 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(33) {
+        Action::ConfigTs(match g.rng.below(35) {
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
-            27 => Step::TagsKept { hash: hash(g), lists: vec![("Mine".into(), tags(g))] },
-            28 | 29 => Step::TagsRead { title: "Mine".into() },
+            27 => {
+                let points = ("Tickets".into(), Mark::PointsAt, tags(g));
+                Step::TagsKept { hash: hash(g), lists: vec![("Mine".into(), Mark::PartOf, tags(g)), points] }
+            }
+            28 | 29 => Step::TagsRead { title: g.name(&["Mine", "Tickets"]).into() },
+            33 | 34 => {
+                let one = Context { text: g.rng.coin().then(|| g.text()), error: g.rng.one_in(3).then(|| g.text()) };
+                let said = if g.rng.coin() { Ok(vec![one.clone(), one]) } else { Err(g.text()) };
+                Step::ContextSaid { ask: g.rng.below(40) as u64, said }
+            }
             30 | 31 => Step::TagsSaid { now: g.m.now, said: if g.rng.coin() { Ok(tags(g)) } else { Err(g.text()) } },
             17 | 18 => Step::Layer { folder, layer },
             19 => Step::LayerRefresh { folder, layer },
@@ -6580,8 +6591,10 @@ fn check(m: &Model) -> Result<(), String> {
         let line = m.compose_line().map(String::as_str).unwrap_or_default();
         ensure!(line.is_char_boundary(menu.start) && menu.start <= line.len(), "the dropdown hangs off the line");
     }
-    let (aliases, targets): (Vec<&String>, Vec<(RefKind, Option<u32>, &Option<String>)>) =
-        m.compose_refs.iter().map(|r| (&r.name, (r.kind, r.id, &r.bundle))).unzip();
+    // A tag's target is its name: what tells two apart is their names.
+    let aliases: Vec<&String> = m.compose_refs.iter().map(|r| &r.name).collect();
+    let others = m.compose_refs.iter().filter(|r| r.kind != RefKind::Tag);
+    let targets: Vec<(RefKind, Option<u32>, &Option<String>)> = others.map(|r| (r.kind, r.id, &r.bundle)).collect();
     ensure!(
         unique(&aliases) && unique(&targets),
         "the line points at one thing twice, or two by one name: {aliases:?}"
@@ -11394,6 +11407,14 @@ impl Run {
                         && m.config_ts.items.lets(&crate::model::own_tags::tags_title(title)),
                     "{action:?} reads tags the user did not let run"
                 ),
+                // As a task's agent starts alone, and only of lists the user let run.
+                Effect::ConfigTsContext { hash, asked, .. } => ensure!(
+                    m.features.on(Feature::ConfigTs)
+                        && m.config_ts.on.as_ref() == Some(hash)
+                        && !m.starting.is_empty()
+                        && asked.iter().all(|(of, _)| m.config_ts.items.lets(&crate::model::own_tags::tags_title(of))),
+                    "{action:?} asks a list the user did not let run"
+                ),
                 Effect::ConfigTsTagsKeep { hash, .. } => {
                     ensure!(m.config_ts.on.as_ref() == Some(hash), "{action:?} keeps the tags of another text")
                 }
@@ -12817,8 +12838,11 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "OwnTags" | "Tag") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::model::own_tags::{token}")
             }
-            _ if token == "Project" && out.starts_with("Action::ConfigTs") => {
-                out += "crate::model::own_tags::TagKind::Project"
+            _ if matches!(token.as_str(), "PartOf" | "PointsAt") => {
+                out += &format!("crate::model::own_tags::Mark::{token}")
+            }
+            _ if token == "Context" && out.starts_with("Action::ConfigTs") => {
+                out += "crate::model::tag_context::Context"
             }
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",

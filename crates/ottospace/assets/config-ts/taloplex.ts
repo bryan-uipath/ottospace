@@ -203,38 +203,45 @@ export function checkedItem(given: any): Item | null {
 }
 
 export type TagsOptions = {
-  /** `#`: what a task is part of, one a task. */
-  mark: "#";
+  /** `#`: what a task is part of, one a task. `^`: what it points at, e.g. a ticket, up to 20 a task. */
+  mark: "#" | "^";
   /** The names, the likelier first; 500 at most, in 15 seconds at most. */
   list: () => Tag[] | Promise<Tag[]>;
+  /**
+   * What the agent of a task with `tag` is told about it, read once as its session starts: 8,000 characters at most, in about
+   * 4 seconds, or it starts without. It is given as data, so it may quote anyone. null: nothing. `tag` is as `list` last
+   * gave it: none is asked about once it is listed no more.
+   */
+  context?: (tag: Tag) => string | null | undefined | Promise<string | null | undefined>;
   /** How often it is read while the names show, counted from the end of the last read: `5m`; `10s` if left out. */
   every?: string;
 };
 
-/** A list of tags as registered; `every` in ms. */
-export type Tags = { title: string; every: number; list: TagsOptions["list"] };
+/** A list of tags as registered; `every` in ms. `context`: it has one, `about`. */
+export type Tags = { title: string; mark: "#" | "^"; every: number; context: boolean; list: TagsOptions["list"]; about: TagsOptions["context"] };
 
 /** The lists registered so far: `host.ts` reads them. */
 export const tagLists: Tags[] = [];
 
 /**
- * Gives names to tag a task with, beside your notes' projects: 8 lists at most. Read by itself, as Taloplex starts and
- * while the names show; the last answer is kept. Of two of one name the notes' is first, then the list added first.
+ * Gives names to tag a task with, for `#` beside your notes' projects, for `^` beside what is open: 8 lists at most. Read by itself, as Taloplex starts and
+ * while the names show; the last answer is kept. Of two of one name the notes' (or what is open) is first, then the list added first.
  */
-export function tags(title: string, { mark, list, every = "10s" }: TagsOptions): void {
+export function tags(title: string, { mark, list, context, every = "10s" }: TagsOptions): void {
   title = titled("tags", title);
   const wrong = (what: string) => new Error(`tags "${title}": ${what}`);
-  if (mark !== "#") throw wrong("its mark is not #");
+  if (mark !== "#" && mark !== "^") throw wrong("its mark is neither # nor ^");
   if (typeof list !== "function") throw wrong("its list is not a function");
+  if (context !== undefined && typeof context !== "function") throw wrong("its context is not a function");
   const ms = msOf(every);
   if (ms === null) throw wrong(WRONG_EVERY);
   if (tagLists.some((known) => known.title === title)) throw wrong("is there twice");
   if (tagLists.length === 8) throw wrong("there are 8 already");
-  tagLists.push({ title, every: ms, list });
+  tagLists.push({ title, mark, every: ms, context: context !== undefined, list, about: context });
 }
 
 /** What a list of tags gave, if it is right: `host.ts` asks. */
-export function checkedTags(all: unknown): Tag[] {
+export function checkedTags(all: unknown, mark: "#" | "^"): Tag[] {
   if (!Array.isArray(all)) throw new Error("list: it gave no list");
   if (all.length > 500) throw new Error("list: more than 500");
   return all.map((tag) => {
@@ -242,7 +249,8 @@ export function checkedTags(all: unknown): Tag[] {
     const wrong = (what: string) => new Error(`tag "${tag.name.slice(0, 60)}": ${what}`);
     if ([...tag.name].length > 100) throw wrong("its name is longer than 100 characters");
     if (tag.title != null && typeof tag.title !== "string") throw wrong("its title is no text");
-    if (tag.kind != null && tag.kind !== "project" && tag.kind !== "area") throw wrong("its kind is neither project nor area");
+    if (tag.kind != null && typeof tag.kind !== "string") throw wrong("its kind is no text");
+    if (mark === "#" && tag.kind != null && tag.kind !== "project" && tag.kind !== "area") throw wrong("its kind is neither project nor area");
     for (const path of ["folder", "note"] as const) {
       if (tag[path] != null && !(typeof tag[path] === "string" && tag[path].startsWith("/"))) throw wrong(`its ${path} is not a full path`);
     }
@@ -254,11 +262,29 @@ export function checkedTags(all: unknown): Tag[] {
     const { name, title, kind, folder, note, links } = tag;
     const whole = (text?: string | null) => text?.toWellFormed();
     return {
-      name: name.trim().replace(/\s+/g, " ").toWellFormed(), title: whole(title), kind: kind ?? undefined, folder: whole(folder), note: whole(note),
+      name: name.trim().replace(/\s+/g, " ").toWellFormed(), title: whole(title), kind: whole(kind), folder: whole(folder), note: whole(note),
       links: links?.map(({ text, open }: { text: string; open: string }) => ({ text: text.toWellFormed(), open: open.toWellFormed() })),
       about: tag.about == null ? undefined : Object.fromEntries(about.map(([key, value]) => [key.toWellFormed(), String(value).toWellFormed()])),
     };
   });
+}
+
+/** What the list `title` tells an agent about `tag`, or why not: `host.ts` asks. The run ends 5 s after it began. */
+export async function contextOf(title: string, tag: Tag): Promise<{ text?: string; error?: string }> {
+  const late = new Promise<never>((_, no) => {
+    setTimeout(() => no(new Error("it took too long")), Math.max(0, 4_300 - performance.now()));
+  });
+  try {
+    const list = tagLists.find((list) => list.title === title);
+    if (!list) throw new Error("config.ts did not register it this time");
+    const text = await Promise.race([list.about?.(tag), late]);
+    if (text == null) return {};
+    if (typeof text !== "string") throw new Error("it gave no text");
+    // Taloplex cuts it to what is told.
+    return { text: text.slice(0, 20_000).toWellFormed() };
+  } catch (thrown: any) {
+    return { error: String(thrown?.message ?? thrown) };
+  }
 }
 
 /** What it gives, for the checkout the city is of: run as you pick the layer there, on Refresh, and once this file is another. 60 seconds at most. */
@@ -421,7 +447,7 @@ function ask<T>(call: string, line: () => object): Promise<T> {
   };
   const answered = async (): Promise<T> => {
     // The file is only read yet, which any client may ask for: `ottospace config check`.
-    if (!runs) fail("unavailable", "only in a command, a section's rows, a status item, a list of tags or a city layer's pins or heat, as they run");
+    if (!runs) fail("unavailable", "only in a command, a section's rows, a status item, a list of tags, its context or a city layer's pins or heat, as they run");
     let said: string;
     try {
       said = JSON.stringify(line());
