@@ -9,7 +9,7 @@ use ottospace_core::{Action, Axis, Origin, theme};
 
 use crate::live::{Live, name};
 use crate::look::rgb;
-use crate::status_bar::{GAP, ICON, width};
+use crate::status_bar::{GAP, ICON, core_dots, width};
 use crate::{Tooltip, Workspace, cut_text, loop_ms, now_ms, rect};
 
 fn icon_of(icon: Icon) -> &'static str {
@@ -31,6 +31,14 @@ fn control(at: usize) -> String {
 /// A place's width in points: its digits, and an icon's room whether or not it has one now.
 fn place_width(place: &Place, window: &Window) -> f32 {
     width(window, &"0".repeat(place.own.chars.into())) + ICON
+}
+
+fn color_of(tone: Option<Tone>) -> theme::Token {
+    match tone {
+        Some(Tone::Error) => theme::ERROR,
+        Some(Tone::Warning) => theme::WARNING,
+        Some(Tone::Dim) | None => theme::MUTED,
+    }
 }
 
 impl Workspace {
@@ -91,16 +99,23 @@ impl Workspace {
     }
 
     fn item_segment(&self, at: usize, place: &Place, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let color = match place.tone() {
-            Some(Tone::Error) => theme::ERROR,
-            Some(Tone::Warning) => theme::WARNING,
-            Some(Tone::Dim) | None => theme::MUTED,
-        };
+        let color = color_of(place.tone());
         let dim = place.dim || place.tone() == Some(Tone::Dim);
         let tip = place.hover(|ms| ottospace_core::calendar::clock(ms, crate::calendar::zone_offset(ms)));
         let icon = place.item.and_then(|item| item.icon).map(icon_of);
         let icon = icon.map(|path| svg().path(path).size(px(12.)).flex_none().text_color(rgb(color)));
         let id = place.own.id.clone();
+        // As the load's own segment: a dot between, each part's dots after its text. What has no room is cut.
+        let parts = place.parts().enumerate().flat_map(|(n, (part, tone))| {
+            let between = (n > 0).then(|| div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("·"));
+            let text = div()
+                .flex_none()
+                .text_color(rgb(color_of(tone)))
+                .when(tone == Some(Tone::Dim) && !dim, |d| d.opacity(0.55))
+                .child(part.text.clone());
+            between.into_iter().chain([text]).chain(core_dots(&part.dots))
+        });
+        let parts: Vec<Div> = parts.collect();
         div()
             .id(("status-item", at))
             .relative()
@@ -113,7 +128,12 @@ impl Workspace {
             .text_color(rgb(color))
             .when(dim, |d| d.opacity(0.55))
             .children(icon)
-            .child(cut_text(place.text().to_string()))
+            .map(|d| match parts.is_empty() {
+                true => d.child(cut_text(place.text().to_string())),
+                false => d.child(
+                    div().flex().flex_1().min_w_0().overflow_hidden().items_center().gap(px(6.)).children(parts),
+                ),
+            })
             .child(crate::mark(&self.marks, crate::Mark::StatusItem(at)))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             .when(place.waits || place.off || place.opens(), |d| {

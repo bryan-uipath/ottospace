@@ -19,11 +19,12 @@ import type {
   Skills,
   Spot,
   Store,
+  TextPart,
   Windows,
   Workspaces,
 } from "./api";
 
-export type { AppWindow, Failure, Item, Model, Pin, Repo, Row, Runner, Skill, Spot };
+export type { AppWindow, Failure, Item, Model, Pin, Repo, Row, Runner, Skill, Spot, TextPart };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -167,7 +168,7 @@ type Shown = Item | null | Promise<Item | null>;
 type AnyStatus = {
   /** What it is known by; its title if left out. */
   id?: string;
-  /** Its place's width, in digits: 12 if left out, 4 to 24. It never changes, so nothing beside it moves. */
+  /** Its place's width, in digits: 12 if left out, 4 to 24, a live one's to 90. It never changes, so nothing beside it moves. */
   chars?: number;
 };
 
@@ -221,7 +222,8 @@ export function status(title: string, { every, live, id, on: names = [], item, c
   if (live && String(on) !== "mac.load") throw wrong('it is live, so its on is ["mac.load"]');
   if (!live && on.includes("mac.load")) throw wrong('"mac.load" is for a live one: live: true');
   if (!live && on.some((what) => what !== "workspace")) throw wrong('its on is not ["workspace"]');
-  if (!Number.isInteger(chars) || chars < 4 || chars > 24) throw wrong("its chars is not a whole number from 4 to 24");
+  const widest = live ? 90 : 24;
+  if (!Number.isInteger(chars) || chars < 4 || chars > widest) throw wrong(`its chars is not a whole number from 4 to ${widest}`);
   id = id === undefined ? title : titled("status, by id", id);
   if (statuses.some((known) => known.id === id)) throw wrong(id === title ? "is there twice" : `its id ${id} is there twice`);
   statuses.push({ title, id, every: ms, live: !!live, chars, workspace: on.includes("workspace"), item });
@@ -239,12 +241,24 @@ function page(open: string): string | null {
   return url.username || url.password || href.length > 2000 ? null : href;
 }
 
+/** One of the parts of an item's text, if it is right. */
+function part(given: any): TextPart {
+  const wrong = (what: string) => new Error(`item: a part of its text ${what}`);
+  if (typeof given?.text !== "string") throw wrong("has no text");
+  const { text, tone, dots = [] } = given;
+  if (tone != null && !ITEM_TONES.includes(tone)) throw wrong(`has a tone that is none of ${ITEM_TONES.join(", ")}`);
+  if (!Array.isArray(dots) || !dots.every((share) => share >= 0 && share <= 100)) throw wrong("has dots that are not numbers from 0 to 100");
+  return { text: text.toWellFormed(), tone, dots: dots.map(Math.round) };
+}
+
 /** What an item's `item` gave, if it is right: `host.ts` asks. */
-export function checkedItem(given: any): Item | null {
+export function checkedItem(given: any): (Omit<Item, "text"> & { text: string; parts?: TextPart[] }) | null {
   if (given == null) return null;
   const wrong = (what: string) => new Error(`item: ${what}`);
-  if (typeof given.text !== "string") throw wrong("it has no text");
-  const { text, icon, tone, hover, open } = given;
+  const { icon, tone, hover, open } = given;
+  const parts = Array.isArray(given.text) ? given.text.map(part) : undefined;
+  const text = parts ? parts.map((part: TextPart) => part.text).join(" · ") : given.text;
+  if (typeof text !== "string" || parts?.length === 0) throw wrong("it has no text");
   if (icon != null && !ITEM_ICONS.includes(icon)) throw wrong(`its icon is none of ${ITEM_ICONS.join(", ")}`);
   if (tone != null && !ITEM_TONES.includes(tone)) throw wrong(`its tone is none of ${ITEM_TONES.join(", ")}`);
   if (hover != null && typeof hover !== "string") throw wrong("its hover is no text");
@@ -253,7 +267,7 @@ export function checkedItem(given: any): Item | null {
   }
   const opens = open?.startsWith("https://") ? page(open) : open?.toWellFormed();
   if (opens === null) throw wrong("its open is no address Taloplex opens");
-  return { text: text.toWellFormed(), icon, tone, hover: hover?.toWellFormed(), open: opens };
+  return { text: text.toWellFormed(), parts, icon, tone, hover: hover?.toWellFormed(), open: opens };
 }
 
 export type CityLayerOptions = {

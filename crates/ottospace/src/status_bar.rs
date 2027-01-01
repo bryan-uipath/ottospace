@@ -598,7 +598,7 @@ impl Workspace {
             let color = theme::level(load);
             let dot = (n > 0).then(|| div().text_color(rgb(theme::BORDER_STRONG)).child("·"));
             // Beside the CPU's figure, the first.
-            let cores = dots.take().map(|c| core_dots(c, c.len().div_ceil(dot_rows(c.len()))));
+            let cores = dots.take().and_then(|c| core_dots(c));
             dot.into_iter().chain([div().text_color(rgb(color)).child(text)]).chain(cores)
         });
         let (busiest, heaviest) =
@@ -1039,11 +1039,12 @@ fn dots_width(cores: &[u8]) -> f32 {
     }
 }
 
-/// A dot for each core, `wide` to a row, coloured by how pegged it is.
-fn core_dots(cores: &[u8], wide: usize) -> Div {
+/// A dot for each core, or another's share of 100, coloured by how pegged it is; none of none.
+pub(crate) fn core_dots(cores: &[u8]) -> Option<Div> {
     let dot = |c: &u8| div().size(px(DOT)).flex_none().rounded_full().bg(rgb(theme::heat(Heat::of(*c))));
     let row = |row: &[u8]| div().flex().gap(px(DOT_GAP)).children(row.iter().map(dot));
-    div().flex_none().flex().flex_col().gap(px(DOT_GAP)).children(cores.chunks(wide.max(1)).map(row))
+    let rows = cores.chunks(cores.len().div_ceil(dot_rows(cores.len())).max(1)).map(row);
+    (!cores.is_empty()).then(|| div().flex_none().flex().flex_col().gap(px(DOT_GAP)).children(rows))
 }
 
 /// Each core's dot in a word, for the state and to see one change.
