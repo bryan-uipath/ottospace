@@ -273,6 +273,11 @@ fn rusage(pid: i32) -> Option<RusageV0> {
     (read == 0).then_some(info)
 }
 
+/// This process's physical footprint, in bytes.
+pub fn footprint() -> Option<u64> {
+    rusage(std::process::id() as i32).map(|info| info.phys_footprint)
+}
+
 /// The most processes `tree` reads: a fork bomb's tree is not walked to its end.
 const TREE_MAX: usize = 2000;
 
