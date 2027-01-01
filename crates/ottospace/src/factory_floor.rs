@@ -15,7 +15,7 @@ use gpui::{
 use ottospace_core::atlas::Atlas;
 use ottospace_core::city_colours::{self, FolderColours};
 use ottospace_core::city_layers::Rest;
-use ottospace_core::factories::{Factory, Kind, Role, Station};
+use ottospace_core::factories::{Decision, Factory, Kind, Role, Station};
 use ottospace_core::factory_city::{Belt, Canvas, FLAT, Plan, Site, Step};
 use ottospace_core::factory_log::{Entry, How, Packet, PacketId, Run};
 use ottospace_core::factory_work::{Demo, Held, Rides, Tone, Work};
@@ -184,7 +184,7 @@ impl Town {
         scene.tints = city_colours::tints(atlas, &layout.blocks, &rule);
         scene.caps = city_kinds::caps(atlas, &scene.blocks);
         let changes = Default::default();
-        let boxes = Boxes::for_city(&scene, (key.glass, Rest::Glass), atlas, &changes, &layout.blocks, false);
+        let boxes = Boxes::for_city(&scene, (key.glass, Rest::Glass, false), atlas, &changes, &layout.blocks, false);
         Town { boxes, tree: lod::Tree::new(atlas, &layout.blocks), layout, stood: RefCell::default() }
     }
 
@@ -549,7 +549,7 @@ impl Workspace {
             if riding.of != of {
                 *riding = Riding { of, ..Riding::default() };
             }
-            riding.rides.iter_mut().for_each(|(ride, _)| ride.leave(entry));
+            riding.rides.iter_mut().for_each(|(ride, _)| ride.leave(factory, entry));
             let Some(ride) = self.model.factory_log(factory).and_then(|log| Rides::of(factory, log, entry)) else {
                 continue;
             };
@@ -570,7 +570,7 @@ impl Workspace {
     }
 
     /// Takes the pictures made, and forgets the panes gone.
-    pub(crate) fn take_floors(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn take_floors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let made: Vec<Made> = self.floors.painter.borrow().iter().flat_map(|p| p.made.try_iter()).collect();
         let mut drawn = self.floors.drawn.borrow_mut();
         let mut retired = Vec::new();
@@ -597,7 +597,8 @@ impl Workspace {
         }
         drop(drawn);
         for image in retired {
-            cx.drop_image(image, None);
+            // This window too, as `read_city`: a playing factory left 20 textures a second.
+            cx.drop_image(image, Some(&mut *window));
         }
     }
 
@@ -979,10 +980,10 @@ impl Workspace {
             let acts = acts.child(urgent).child(reject).child(start);
             // One its queue would send by itself, and does not: why.
             let auto = matches!(station.kind, Kind::Queue { auto: true });
-            let holds = auto.then(|| log.holds(factory, station, packet)).flatten();
+            let holds = auto.then(|| self.model.packet_holds(factory, station, packet)).flatten();
             let holds = holds.map(|why| div().text_color(rgb(theme::NEEDS_YOU)).child(why));
             // A try that came back says why.
-            let why = packet.last.as_ref().map(|last| packet_said(("factory-why", n as usize), last));
+            let why = packet.last.as_ref().map(|last| packet_said(("factory-why", n as usize), "", last, ""));
             div().flex().flex_col().pb_1().child(div().flex().child(title)).child(acts).children(holds).children(why)
         });
         let rows: Vec<_> = rows.collect();
@@ -1096,9 +1097,6 @@ impl Workspace {
         let sent = log.sent(factory, &station.id).into_iter().map(|(packet, run)| (packet, Some(run)));
         let queue = matches!(station.kind, Kind::Queue { .. });
         let here = if queue { Vec::new() } else { log.queued(factory, &station.id) };
-        // Nothing takes one on from here yet.
-        let yours = (!here.is_empty() && station.role() == Role::Inspect)
-            .then(|| div().text_color(rgb(theme::NEEDS_YOU)).child("Reviews don't run yet: these wait for you"));
         let here = here.into_iter().map(|packet| (packet, None));
         let row = |(packet, run): (&Packet, Option<&Run>)| {
             let n = packet.id;
@@ -1123,10 +1121,35 @@ impl Workspace {
                     self.packet_act(id, done, "Take it out: it goes no further", Step::Finish(n), cx)
                 }
             };
-            let why = packet.last.as_ref().filter(|_| run.is_none());
-            let why = why.map(|last| packet_said(("factory-said", n as usize), last));
-            let row = div().flex().items_center().gap_1().child(title).child(said).children(pr).child(act);
-            div().flex().flex_col().child(row).children(why).into_any_element()
+            // At an agent it came to: why it does not go on, and ▶.
+            let agent = station.agent().filter(|_| run.is_none());
+            let holds = agent.and_then(|_| self.model.packet_holds(factory, station, packet));
+            let holds = holds.map(|why| div().text_color(rgb(theme::NEEDS_YOU)).child(why));
+            let start = agent.map(|_| {
+                let way = self.model.packet_way(factory, n);
+                let tip = way.as_ref().map_or_else(|why| format!("Can't start: {why}"), |_| "Start it now".into());
+                let start = (format!("factory-start:{id}:{n}"), ui::Face::Label("▶".into()), way.is_ok());
+                self.packet_act(id, start, &tip, Step::Start(n), cx)
+            });
+            let why = packet.last.as_ref().filter(|_| run.is_none()).map(|(how, said)| {
+                // A reviewer's word: of which commit, and what it found, on its hover.
+                let review = packet.review.as_ref();
+                let (word, found) = review.map_or((String::new(), String::new()), |review| {
+                    let word = match review.decision {
+                        Decision::Approve => "Approved",
+                        Decision::Changes => "Sent back",
+                        Decision::Escalate => "Your call",
+                    };
+                    let commit = review.commit.as_deref().and_then(|commit| commit.get(..7));
+                    let at = commit.map(|commit| format!(" {commit}")).unwrap_or_default();
+                    let found = review.findings.iter().map(|one| format!("\n- {one}")).collect();
+                    (format!("{word}{at}"), found)
+                });
+                packet_said(("factory-said", n as usize), &word, &(*how, said.clone()), &found)
+            });
+            let row =
+                div().flex().items_center().gap_1().child(title).child(said).children(pr).children(start).child(act);
+            div().flex().flex_col().child(row).children(holds).children(why).into_any_element()
         };
         let rows: Vec<AnyElement> = sent.chain(here).map(row).collect();
         if rows.is_empty() {
@@ -1135,7 +1158,7 @@ impl Workspace {
         let area = format!("factory-packets:{id}:{}", station.id);
         let list = div().id(ElementId::Name(area.clone().into())).max_h(px(200.)).overflow_y_scroll().children(rows);
         let list = self.bars.area(&area, list, theme::RAISED);
-        Some(div().pt_1().flex().flex_col().gap_1().children(yours).child(list).into_any_element())
+        Some(div().pt_1().flex().flex_col().gap_1().child(list).into_any_element())
     }
 
     /// Turns the factory on, asked first (`confirm.rs`), or off.
@@ -1334,18 +1357,23 @@ impl Workspace {
 }
 
 /// How a packet's last try ended: a line of it, all on hover. Its agent's words in quotes, never taken for ours; a
-/// clone's words may be in them.
-fn packet_said(id: impl Into<ElementId>, (how, said): &(How, String)) -> AnyElement {
-    let said = ottospace_core::transcript::clean(said);
+/// clone's words may be in them. `word`: ours, before them; `more`: theirs, on hover alone.
+fn packet_said(id: impl Into<ElementId>, word: &str, (how, said): &(How, String), more: &str) -> AnyElement {
+    let said = ottospace_core::transcript::clean(&format!("{said}{more}"));
     let line = said.lines().next().unwrap_or_default();
     let (line, color) = match how {
         How::Done => (format!("“{line}”"), theme::MUTED),
         How::Failed => (format!("“{line}”"), theme::ERROR),
         How::Stopped => (line.to_string(), theme::MUTED),
     };
-    crate::cut_text(line)
+    let word = (!word.is_empty()).then(|| div().flex_none().text_color(rgb(theme::MUTED)).child(word.to_string()));
+    div()
         .id(id)
-        .text_color(rgb(color))
+        .w_full()
+        .flex()
+        .gap_1()
+        .children(word)
+        .child(div().flex_1().min_w_0().truncate().text_color(rgb(color)).child(line))
         .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(said.clone().into()))))
         .into_any_element()
 }

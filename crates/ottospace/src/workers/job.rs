@@ -795,9 +795,9 @@ fn event_of(event: msg::Event) -> Option<Event> {
             id: id(&i)?,
             parent: parent.as_deref().and_then(id),
             // Labelled there already; a call that attached evidence is drawn as its piece here, one that filed a
-            // task as a way to it.
+            // task as a way to it, one that saved a note as what it said.
             tool: match tool.as_str() {
-                ottospace_core::evidence::TOOL | ottospace_core::tasks::TASK_NEW => tool,
+                ottospace_core::evidence::TOOL | ottospace_core::tasks::TASK_NEW | ottospace_core::memory::TOOL => tool,
                 _ => station::tool_label(&tool),
             },
             station: Station::named(&at).unwrap_or(Station::Other),

@@ -18,12 +18,15 @@ use ottospace_core::agents;
 use ottospace_core::applets::{API, Refused};
 use ottospace_core::commands::ALL;
 use ottospace_core::features::Feature;
-use ottospace_core::model::config_ts::{Ask, Own, Registered, Status, Step, ask, counted};
+use ottospace_core::model::config_ts::{Ask, Own, Registered, Setting, Status, Step, ask, counted};
 use ottospace_core::model::desktop::Listed;
 use ottospace_core::model::own_layers::Pin;
 use ottospace_core::model::own_sections::Row;
 use ottospace_core::model::own_status::{self, Allowed, Item, Looks, OwnStatus};
-use ottospace_core::projects::READ_EVERY_MS;
+use ottospace_core::model::own_tags::{Kept, Mark, Tag, tags_title};
+use ottospace_core::model::tag_context::{Context as TagContext, context_title};
+use ottospace_core::model::what_runs;
+use ottospace_core::projects::{Listed as Named, READ_EVERY_MS};
 use ottospace_core::{Action, Effect, Origin, skills};
 use ottospace_routines::hash;
 use ottospace_routines::skills::Globals;
@@ -36,19 +39,27 @@ const FILE: &str = "config.ts";
 /// Beside the text turned on: each save is reloaded; and what the last Undo took back.
 const RELOAD: &str = "reload";
 const UNDONE: &str = "undone.ts";
-/// And the ids of the status items that may run by themselves, as JSON; `{"all":"<hash>"}`: those of the text of that hash, just turned on.
+/// And the ids of the status items and lists of tags that may run by themselves, as JSON; `{"all":"<hash>"}`: those of the text of that hash, just turned on.
 const ITEMS: &str = "items.json";
+/// And what its lists of tags last gave, as JSON: `{"hash":"<text>","lists":[["<title>","#",[…]]]}`.
+const TAGS: &str = "tags.json";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
 const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
 /// The commands that come with Taloplex: its own code, so nobody turns it on.
 pub(crate) const BUILT_INS: &str = include_str!("../assets/config-ts/config.builtins.ts");
+/// Its Projects, which it imports.
+const PROJECTS: (&str, &str) = ("projects.builtins.ts", include_str!("../assets/config-ts/projects.builtins.ts"));
 /// The most read of what a run prints.
 const MAX_SAID: u64 = 1 << 20;
-/// The most a run says: 2,000 rows of a section are well under it.
-const MAX_ANSWER: u64 = 4 << 20;
+/// The most a run says: 3,000 rows of a section are well under it.
+const MAX_ANSWER: u64 = 16 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
-/// The most a status item may take: it asks the network.
+/// The most a status item or a list of tags may take: it asks the network.
 const ITEM_TIMEOUT: Duration = Duration::from_secs(15);
+/// The most a start waits for what its tags say; `contextOf` in `taloplex.ts` gives each a little less.
+const CONTEXT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Beside `host.ts`: what it is asked about, no argument, which any program may read.
+const ASKED: &str = "asked.json";
 /// The most a command may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const NO_BUN: &str = "this build of Taloplex carries no bun, and none is installed (https://bun.sh)";
@@ -81,6 +92,12 @@ pub(crate) struct ConfigTs {
     /// When status items may run, and when the next is due while the bar is on show.
     pub(crate) looks: Looks,
     pub(crate) items_at: Option<u64>,
+    /// When the next list of tags is due while names show.
+    pub(crate) tags_at: Option<u64>,
+    /// The list that is read now.
+    tags_read: Option<String>,
+    /// What each start waits for, until when, and the lists asked.
+    contexts: Vec<(u64, std::time::Instant, Vec<String>)>,
     /// What the save now heard of was: what is kept is what ran, not the file as it is by then.
     saved: String,
 }
@@ -93,12 +110,17 @@ enum For {
     BuiltIns,
     /// A command, by title: of the text of this hash, or none, of `BUILT_INS`.
     Call(Option<String>, String),
-    /// The rows of a section, by title, as asked by this number: of a text as `Call`'s.
-    Rows(Option<String>, String, u64),
+    /// The rows of a section, by title, as asked by this number, with what is unfolded in it: of a text as `Call`'s.
+    Rows(Option<String>, String, u64, Vec<String>),
     /// A status item, by id: of the text of this hash.
     Item(String, String),
-    /// The pins of a city layer, by title, likewise, for the checkout at this folder.
-    Pins(Option<String>, String, u64, String),
+    /// A list of tags, by title: of the text of this hash.
+    Tags(String, String),
+    /// What lists say of tags, for the start of this number: of the text of this hash.
+    Context(String, u64, Vec<(String, Tag)>),
+    /// The pins, or heat, of a city layer, by title, likewise, for the checkout at this folder, its button
+    /// of this name run before.
+    Pins(Option<String>, String, u64, String, Option<String>),
 }
 
 impl Default for ConfigTs {
@@ -118,6 +140,9 @@ impl Default for ConfigTs {
             before: None,
             looks: Default::default(),
             items_at: None,
+            tags_at: None,
+            tags_read: None,
+            contexts: Vec::new(),
             saved: Default::default(),
         }
     }
@@ -176,10 +201,14 @@ fn turn_on(home: &Path, asked: &str, reloads: bool) -> Result<(), String> {
 fn turn_off(home: &Path) -> Result<(), String> {
     let gone = |name: &str| config::removed(std::fs::remove_file(on_dir(home).join(name)));
     // All, whichever fails.
-    gone(RELOAD).and(gone(ITEMS)).and(gone(FILE)).map_err(|err| format!("config.ts could not be turned off: {err}"))
+    gone(RELOAD)
+        .and(gone(ITEMS))
+        .and(gone(TAGS))
+        .and(gone(FILE))
+        .map_err(|err| format!("config.ts could not be turned off: {err}"))
 }
 
-/// The status items that may run by themselves: none, where the yes is from before there were any.
+/// The status items and lists of tags that may run by themselves: none, where the yes is from before there were any.
 fn items_let(home: &Path) -> Allowed {
     let kept = std::fs::read_to_string(on_dir(home).join(ITEMS)).unwrap_or_default();
     let on = || text(&on_dir(home)).map(|text| hash(&text));
@@ -191,6 +220,17 @@ fn items_let(home: &Path) -> Allowed {
         Ok(ids) => Allowed::These(serde_json::from_value(ids).unwrap_or_default()),
         Err(_) => Allowed::default(),
     }
+}
+
+/// What the lists of tags of the text on last gave, as kept, with that text's hash.
+#[derive(Deserialize)]
+struct KeptTags {
+    hash: String,
+    lists: Vec<Kept>,
+}
+
+fn kept_tags(home: &Path) -> Option<KeptTags> {
+    serde_json::from_str(&std::fs::read_to_string(on_dir(home).join(TAGS)).ok()?).ok()
 }
 
 /// Keeps `text`, a save that ran, as the text on.
@@ -223,7 +263,7 @@ fn undo(home: &Path, before: &str) -> Result<(), String> {
 /// built-in commands, to read and copy from. Nothing runs them.
 fn put_types(home: &Path) {
     let dir = home.join("node_modules/taloplex");
-    for (name, text) in [("index.ts", TALOPLEX), ("api.ts", API), ("config.builtins.ts", BUILT_INS)] {
+    for (name, text) in [("index.ts", TALOPLEX), ("api.ts", API), ("config.builtins.ts", BUILT_INS), PROJECTS] {
         if std::fs::read_to_string(dir.join(name)).ok().as_deref() != Some(text) {
             let _ = config::write_private(&dir, name, text.as_bytes());
         }
@@ -255,6 +295,9 @@ impl RunDir {
         let dir = Self(std::env::temp_dir().canonicalize()?.join(name));
         config::write_private(&dir.0, FILE, text.as_bytes())?;
         config::write_private(&dir.0, "host.ts", HOST.as_bytes())?;
+        if text == BUILT_INS {
+            config::write_private(&dir.0, PROJECTS.0, PROJECTS.1.as_bytes())?;
+        }
         config::write_private(&dir.0.join("node_modules/taloplex"), "index.ts", TALOPLEX.as_bytes())?;
         Ok(dir)
     }
@@ -273,6 +316,12 @@ enum Said {
     Registered(Registered),
     Rows {
         rows: Vec<Row>,
+    },
+    Tags {
+        tagged: Vec<Tag>,
+    },
+    Contexts {
+        contexts: Vec<TagContext>,
     },
     Pins {
         pins: Vec<Pin>,
@@ -318,7 +367,7 @@ fn taken(commands: &[Own]) -> Vec<(String, String)> {
     commands.iter().filter_map(why).collect()
 }
 
-/// What a command that runs may ask of Taloplex (`store`, `windows`, `runners`, `skills` in `taloplex.ts`), and where from.
+/// What a command that runs may ask of Taloplex (`store`, `windows`, `projects`… in `taloplex.ts`), and where from.
 pub(crate) struct Answers {
     /// The folder of what it keeps.
     pub(crate) data: PathBuf,
@@ -328,7 +377,11 @@ pub(crate) struct Answers {
     pub(crate) skills: (Option<Globals>, Option<PathBuf>),
     /// That folder's repository, by name.
     pub(crate) workspace: Option<String>,
-    /// Opens a file in the viewer; none while a section or a status item is read, which nobody pressed.
+    /// The `#` names as the run starts. The flag: they were asked for.
+    pub(crate) projects: (Vec<Named>, Arc<AtomicBool>),
+    /// The notes folder, and `todo_note` as the settings have it.
+    pub(crate) notes: (Option<String>, Option<String>),
+    /// Opens a file in the viewer; none while a section, a status item, a list of tags or its context is read, which nobody pressed.
     pub(crate) open: Option<Box<dyn Fn(String) + Send>>,
 }
 
@@ -337,7 +390,16 @@ impl Answers {
     #[cfg(test)]
     pub(crate) fn kept_in(data: PathBuf) -> Self {
         let runners = agents::Models::default().listed();
-        Self { data, windows: Box::new(Vec::new), runners, skills: (None, None), workspace: None, open: None }
+        Self {
+            data,
+            windows: Box::new(Vec::new),
+            runners,
+            skills: (None, None),
+            workspace: None,
+            projects: Default::default(),
+            notes: (None, None),
+            open: None,
+        }
     }
 
     /// Answers each line of `pipe` until its other end closes. No program but bun has that end, as any has of the
@@ -353,6 +415,12 @@ impl Answers {
                 }
                 Ask::Windows => Ok(serde_json::json!((self.windows)()).to_string()),
                 Ask::Runners => Ok(serde_json::json!(self.runners).to_string()),
+                Ask::Projects => {
+                    self.projects.1.store(true, Relaxed);
+                    Ok(serde_json::json!(self.projects.0).to_string())
+                }
+                Ask::Setting(Setting::NotesDir) => Ok(serde_json::json!(self.notes.0).to_string()),
+                Ask::Setting(Setting::TodoNote) => Ok(serde_json::json!(self.notes.1).to_string()),
                 Ask::Workspace => {
                     let named = self.workspace.as_ref().zip(self.skills.1.as_ref());
                     let now = named.map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }));
@@ -383,13 +451,17 @@ impl Answers {
     }
 }
 
-/// What is run of a text: a command, a section's rows, a status item, or a city layer's pins for a repository (its folder and name).
+/// What is run of a text: a command, a section's rows, a status item, a list of tags, or a city layer's pins for a repository (its folder and name).
 #[derive(Clone, Copy, PartialEq)]
 enum Of<'a> {
     Command,
-    Rows,
+    /// What is unfolded, as JSON, `ASKED`.
+    Rows(&'a str),
     Item,
-    Pins(&'a str, &'a str),
+    Tags,
+    /// As JSON, `ASKED`.
+    Context(&'a str),
+    Pins(&'a str, &'a str, Option<&'a str>),
 }
 
 /// Runs `text`, then its command `call` if one is named, with what it may ask, for the titles it registers. `Err`: why
@@ -408,8 +480,15 @@ pub(crate) fn run(
 }
 
 /// Runs `text`, then `rows` of its section `title`.
-fn rows(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicBool) -> Result<Vec<Row>, String> {
-    match said(bun, text, Some((Of::Rows, title, answers)), Some(quits))? {
+fn rows(
+    bun: &Path,
+    text: &str,
+    (title, unfolded): (&str, &[String]),
+    answers: Answers,
+    quits: &AtomicBool,
+) -> Result<Vec<Row>, String> {
+    let json = serde_json::json!(unfolded).to_string();
+    match said(bun, text, Some((Of::Rows(&json), title, answers)), Some(quits))? {
         Said::Rows { rows } => Ok(rows),
         _ => Err("it gave no rows".into()),
     }
@@ -423,16 +502,40 @@ fn item(bun: &Path, text: &str, id: &str, answers: Answers, quits: &AtomicBool) 
     }
 }
 
-/// Runs `text`, then `pins` of its city layer `title` for `repo` (its folder and name).
+/// Runs `text`, then `list` of its tags `title`.
+fn tagged(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicBool) -> Result<Vec<Tag>, String> {
+    match said(bun, text, Some((Of::Tags, title, answers)), Some(quits))? {
+        Said::Tags { tagged } => Ok(tagged),
+        _ => Err("it gave no tags".into()),
+    }
+}
+
+/// Runs `text`, then `context` of each list for its tag: one answer each.
+fn contexts(
+    bun: &Path,
+    text: &str,
+    asked: &[(String, Tag)],
+    answers: Answers,
+    quits: &AtomicBool,
+) -> Result<Vec<TagContext>, String> {
+    let json = serde_json::json!(asked).to_string();
+    match said(bun, text, Some((Of::Context(&json), "", answers)), Some(quits))? {
+        Said::Contexts { contexts } if contexts.len() == asked.len() => Ok(contexts),
+        _ => Err("it gave no context".into()),
+    }
+}
+
+/// Runs `text`, then `pins`, or `heat`, of its city layer `title` for `repo` (its folder and name), and before it the
+/// layer's button `action`, if one is named.
 fn pins(
     bun: &Path,
     text: &str,
     title: &str,
-    repo: (&str, &str),
+    (repo, action): ((&str, &str), Option<&str>),
     answers: Answers,
     quits: &AtomicBool,
 ) -> Result<Vec<Pin>, String> {
-    match said(bun, text, Some((Of::Pins(repo.0, repo.1), title, answers)), Some(quits))? {
+    match said(bun, text, Some((Of::Pins(repo.0, repo.1, action), title, answers)), Some(quits))? {
         Said::Pins { pins } => Ok(pins),
         _ => Err("it gave no pins".into()),
     }
@@ -448,11 +551,19 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
+    if let Some(Of::Rows(asked) | Of::Context(asked)) = of {
+        config::write_private(&dir.0, ASKED, asked.as_bytes())
+            .map_err(|err| format!("it could not be asked: {err}"))?;
+    }
     let (reads, timeout) = match of {
         Some(Of::Command) => (vec![], CALL_TIMEOUT),
-        Some(Of::Rows) => (vec!["rows"], TIMEOUT),
+        Some(Of::Rows(_)) => (vec!["rows"], TIMEOUT),
         Some(Of::Item) => (vec!["item"], ITEM_TIMEOUT),
-        Some(Of::Pins(folder, name)) => (vec!["pins", folder, name], CALL_TIMEOUT),
+        Some(Of::Tags) => (vec!["tags"], ITEM_TIMEOUT),
+        Some(Of::Context(_)) => (vec!["context"], CONTEXT_TIMEOUT),
+        Some(Of::Pins(folder, name, None)) => (vec!["pins", folder, name], CALL_TIMEOUT),
+        // The button's, then the read's.
+        Some(Of::Pins(folder, name, Some(button))) => (vec!["pins", folder, name, button], 2 * CALL_TIMEOUT),
         None => (vec![], TIMEOUT),
     };
     command.args(["--no-install", "host.ts"]).args(title).args(reads).current_dir(&dir.0).env("NO_COLOR", "1");
@@ -474,7 +585,7 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     let said = said.map_err(|why| if title.is_some() { why.replacen("sh ", "bun ", 1) } else { why })?;
     let answer = dir.0.join("said.json");
     if std::fs::metadata(&answer).is_ok_and(|answer| answer.len() > MAX_ANSWER) {
-        return Err("what it gave is over 4 MB".into());
+        return Err("what it gave is over 16 MB".into());
     }
     let answer = std::fs::read_to_string(answer).unwrap_or_default();
     let Some(answer) = serde_json::from_str(&answer).ok().filter(|_| said.ok) else {
@@ -535,14 +646,28 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
         format!("\n  {title} ({what}){left}")
     };
     let statuses: String = all.statuses.iter().enumerate().map(status).collect();
+    let tags = all.tags.iter().map(|own| {
+        let mark = if own.mark == Mark::PartOf { '#' } else { '^' };
+        let context = if own.context { ", with context" } else { "" };
+        format!("\n  {} (tags for {mark}, {}{context})", own.title, own_status::every(own.every))
+    });
+    let tags: String = tags.collect();
     let layers: String = all.layers.iter().map(|own| format!("\n  {} (a city layer)", own.title)).collect();
-    Ok(format!("{}: {}{rows}{sections}{statuses}{layers}", file.display(), counted(&all)))
+    Ok(format!("{}: {}{rows}{sections}{statuses}{tags}{layers}", file.display(), counted(&all)))
 }
 
 impl Workspace {
     /// The file and the text turned on to the core when either changed, and what a run said.
     pub(crate) fn sync_config_ts(&mut self, window: &Window, cx: &mut Context<Self>) {
-        for (step, saved) in self.config_ts.ran.1.try_iter().collect::<Vec<_>>() {
+        let mut steps: Vec<_> = self.config_ts.ran.1.try_iter().collect();
+        // A run slow to end (a program it left holds its pipes) holds no start: what it says later is dropped.
+        let late = self.config_ts.contexts.iter().filter(|(_, until, _)| *until <= std::time::Instant::now());
+        steps.extend(
+            late.map(|(ask, ..)| {
+                (Step::ContextSaid { ask: *ask, said: Err("it took too long".into()) }, String::new())
+            }),
+        );
+        for (step, saved) in steps {
             self.config_ts.saved = saved;
             // Skills is one of its sections: a Mac too busy as Taloplex starts must not leave it out until the next start.
             if let Step::BuiltIn { said } = &step {
@@ -552,6 +677,22 @@ impl Workspace {
                     continue;
                 }
                 self.config_ts.failed.retain(|(of, _)| of.as_deref() != Some("config.builtins.ts"));
+            }
+            // What a list told a start again: the card that it did not goes.
+            if let Step::ContextSaid { ask, said } = &step
+                && let Some(at) = self.config_ts.contexts.iter().position(|(of, ..)| of == ask)
+            {
+                for (title, said) in self.config_ts.contexts.remove(at).2.iter().zip(said.iter().flatten()) {
+                    let title = context_title(title);
+                    self.config_ts.failed.retain(|(of, _)| said.error.is_some() || of.as_ref() != Some(&title));
+                }
+            }
+            // A list that failed and is right again: its card goes.
+            if let Step::TagsSaid { said: Ok(_), .. } = &step
+                && let Some(title) = self.config_ts.tags_read.take()
+            {
+                let title = tags_title(&title);
+                self.config_ts.failed.retain(|(of, _)| of.as_ref() != Some(&title));
             }
             self.dispatch(Action::ConfigTs(step), Origin::System, window, cx);
             cx.notify();
@@ -586,7 +727,14 @@ impl Workspace {
             if file == on && self.model.config_ts_status() == Status::On {
                 self.config_ts.failed.retain(|(of, _)| of.is_some());
             }
-            self.dispatch(Action::ConfigTs(Step::Read { file, on, reloads, saved, items }), Origin::System, window, cx);
+            let read = Step::Read { file, on, reloads, saved, items };
+            self.dispatch(Action::ConfigTs(read), Origin::System, window, cx);
+            // Only as Taloplex starts: from then on the core has them.
+            if last.is_none()
+                && let Some(KeptTags { hash, lists }) = kept_tags(&home)
+            {
+                self.dispatch(Action::ConfigTs(Step::TagsKept { hash, lists }), Origin::System, window, cx);
+            }
             cx.notify();
         }
     }
@@ -645,20 +793,42 @@ impl Workspace {
             Effect::ConfigTsCall { hash, title } => {
                 return self.run_config_ts(home, For::Call(hash.clone(), title.clone()));
             }
-            Effect::ConfigTsRows { hash, title, ask } => {
-                return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask));
+            Effect::ConfigTsRows { hash, title, ask, unfolded } => {
+                return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask, unfolded.clone()));
             }
             Effect::ConfigTsItem { hash, id } => {
                 return self.run_config_ts(home, For::Item(hash.clone(), id.clone()));
             }
+            Effect::ConfigTsTagsRead { hash, title } => {
+                self.config_ts.tags_read = Some(title.clone());
+                return self.run_config_ts(home, For::Tags(hash.clone(), title.clone()));
+            }
+            Effect::ConfigTsContext { hash, ask, asked } => {
+                let lists = asked.iter().map(|(title, _)| title.clone()).collect();
+                self.config_ts.contexts.push((*ask, std::time::Instant::now() + CONTEXT_TIMEOUT, lists));
+                return self.run_config_ts(home, For::Context(hash.clone(), *ask, asked.clone()));
+            }
+            Effect::ConfigTsTagsKeep { hash, lists } => {
+                let all = serde_json::json!({ "hash": hash, "lists": lists }).to_string();
+                // Not kept, the next start reads them by bun.
+                if let Err(err) = config::write_private(&on_dir(&home), TAGS, all.as_bytes()) {
+                    self.error = Some(format!("the tags of config.ts are not kept: {err}"));
+                }
+                return;
+            }
             Effect::ConfigTsItems { ids } => {
                 let kept = config::write_private(&on_dir(&home), ITEMS, serde_json::json!(ids).to_string().as_bytes());
-                kept.map_err(|err| format!("the status bar items you let run are not kept: {err}"))
+                kept.map_err(|err| format!("what you let config.ts run by itself is not kept: {err}"))
             }
-            Effect::ConfigTsPins { hash, title, folder, ask } => {
-                return self.run_config_ts(home, For::Pins(hash.clone(), title.clone(), *ask, folder.clone()));
+            Effect::ConfigTsPins { hash, title, folder, ask, action } => {
+                let what = For::Pins(hash.clone(), title.clone(), *ask, folder.clone(), action.clone());
+                return self.run_config_ts(home, what);
             }
-            Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
+            Effect::ConfigTsFailed { title, text } => {
+                // A list may fail at each start: its last card alone.
+                self.config_ts.failed.retain(|(of, _)| title.is_none() || of != title);
+                return self.config_ts.failed.push((title.clone(), text.clone()));
+            }
             Effect::ConfigTsKeyTaken { text } => return self.key_notice = Some(text.clone()),
             _ => return,
         };
@@ -672,9 +842,12 @@ impl Workspace {
     /// Runs a text for `what`, off the main thread, if it still is that of its hash. A failure it said before is over.
     fn run_config_ts(&mut self, home: PathBuf, what: For) {
         let title = if let For::Call(_, title) = &what { Some(title.clone()) } else { None };
-        // A section's failure is said in its list, an item's in its hover, a layer's in its city, not on a card; one of ours is no
+        // A section's failure is said in its list, an item's in its hover, a layer's in its city, not on a card; a list of tags' card goes once it is right; one of ours is no
         // news of the user's file.
-        let other = matches!(what, For::Rows(..) | For::Item(..) | For::Pins(..) | For::BuiltIns);
+        let other = matches!(
+            what,
+            For::Rows(..) | For::Item(..) | For::Tags(..) | For::Context(..) | For::Pins(..) | For::BuiltIns
+        );
         self.config_ts.failed.retain(|(of, _)| other || *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts_hosted();
@@ -685,7 +858,7 @@ impl Workspace {
         let named =
             |dir: &str| self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir));
         let workspace = folder.map(named);
-        let repo = if let For::Pins(.., dir) = &what { named(dir) } else { String::new() };
+        let repo = if let For::Pins(.., dir, _) = &what { named(dir) } else { String::new() };
         let open = title.clone().map(|title| {
             let tx = tx.clone();
             Box::new(move |path| {
@@ -700,6 +873,8 @@ impl Workspace {
             windows: self.windows_lister(),
             runners: self.model.models().listed(),
             skills: (config::skills_globals(), folder.map(PathBuf::from)),
+            projects: (self.model.names_listed(), Arc::default()),
+            notes: (config::notes_dir().map(|(dir, _)| dir.to_string_lossy().into_owned()), config::todo_pattern()),
         };
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
@@ -714,6 +889,8 @@ impl Workspace {
                 | For::Call(Some(asked), _)
                 | For::Rows(Some(asked), ..)
                 | For::Item(asked, ..)
+                | For::Tags(asked, ..)
+                | For::Context(asked, ..)
                 | For::Pins(Some(asked), ..) => text_of(&on_dir(&home), asked),
                 For::Saved(asked) => text_of(&home, asked),
                 For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) | For::Pins(None, ..) => {
@@ -721,33 +898,67 @@ impl Workspace {
                 }
             };
             let saves = matches!(what, For::Saved(_));
+            // What ran, for What Runs….
+            let ran = match &what {
+                For::Call(of, id) => Some((what_runs::Of::Command, of.is_none(), id.clone())),
+                For::Rows(of, id, ..) => Some((what_runs::Of::Section, of.is_none(), id.clone())),
+                For::Item(_, id) => Some((what_runs::Of::Status, false, id.clone())),
+                For::Pins(of, id, ..) => Some((what_runs::Of::Layer, of.is_none(), id.clone())),
+                // Not listed there yet.
+                For::Tags(..) | For::Context(..) => None,
+                For::On(_) | For::Saved(_) | For::BuiltIns => None,
+            };
+            let began = std::time::Instant::now();
+            let ended = |failed: Option<&String>| {
+                let Some((of, built_in, id)) = ran else { return };
+                let took = began.elapsed().as_millis() as u64;
+                let last = what_runs::Last { at: crate::now_ms(), took, failed: failed.cloned() };
+                let _ = tx.send((Step::Ended { what: what_runs::What { of, built_in, id }, last }, String::new()));
+            };
             let gone = if saves { "it is not a text file of 1 MB or less" } else { "its text is gone" };
             let kept = kept.ok_or_else(|| gone.to_string());
             let text = kept.clone().ok().filter(|_| saves).unwrap_or_default();
-            if let For::Rows(_, title, ask) = what {
-                let said = kept.and_then(|text| rows(&bun()?, &text, &title, answers, &quits));
-                let _ = tx.send((Step::SectionRows { ask, now: crate::now_ms(), said }, String::new()));
+            if let For::Rows(_, title, ask, unfolded) = what {
+                let asked = answers.projects.1.clone();
+                let said = kept.and_then(|text| rows(&bun()?, &text, (&title, &unfolded), answers, &quits));
+                ended(said.as_ref().err());
+                let (now, named) = (crate::now_ms(), asked.load(Relaxed));
+                let _ = tx.send((Step::SectionRows { ask, now, named, said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             if let For::Item(_, id) = what {
                 let said = kept.and_then(|text| item(&bun()?, &text, &id, answers, &quits));
+                ended(said.as_ref().err());
                 let _ = tx.send((Step::ItemSaid { now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
-            if let For::Pins(_, title, ask, folder) = what {
-                let said = kept.and_then(|text| pins(&bun()?, &text, &title, (&folder, &repo), answers, &quits));
+            if let For::Tags(_, title) = what {
+                let said = kept.and_then(|text| tagged(&bun()?, &text, &title, answers, &quits));
+                let _ = tx.send((Step::TagsSaid { now: crate::now_ms(), said }, String::new()));
+                return ottospace_mac::wake::post();
+            }
+            if let For::Context(_, ask, asked) = what {
+                let said = kept.and_then(|text| contexts(&bun()?, &text, &asked, answers, &quits));
+                let _ = tx.send((Step::ContextSaid { ask, said }, String::new()));
+                return ottospace_mac::wake::post();
+            }
+            if let For::Pins(_, title, ask, folder, action) = what {
+                let of = ((folder.as_str(), repo.as_str()), action.as_deref());
+                let said = kept.and_then(|text| pins(&bun()?, &text, &title, of, answers, &quits));
+                ended(said.as_ref().err());
                 let _ = tx.send((Step::LayerPins { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             let call = title.as_deref().map(|title| (title, answers));
             let said = kept.and_then(|text| run(&bun()?, &text, call, Some(&quits)));
+            ended(said.as_ref().err());
             let taken = || said.as_ref().map(|all| taken(&all.commands)).unwrap_or_default();
             let step = match what {
                 For::Call(_, title) => Step::Called { title, said: said.map(drop) },
                 For::On(hash) => Step::Ran { hash, taken: taken(), said },
                 For::Saved(hash) => Step::Tried { hash, taken: taken(), said },
                 For::BuiltIns => Step::BuiltIn { said },
-                For::Rows(..) | For::Item(..) | For::Pins(..) => return,
+                For::Rows(..) | For::Item(..) | For::Tags(..) | For::Context(..) | For::Pins(..) => return,
             };
             let _ = tx.send((step, text));
             ottospace_mac::wake::post();
@@ -765,6 +976,7 @@ impl Workspace {
         serde_json::json!({ "status": status, "commands": commands, "reloads": reloads, "current": current,
             "sections": self.own_sections_json(),
             "items": self.status_items_json(),
+            "tags": self.tag_lists_json(),
             "layers": self.model.own_layers().iter().map(|own| serde_json::json!({ "layer": own.id, "built_in": own.built_in })).collect::<Vec<_>>() })
     }
 }
@@ -772,6 +984,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use ottospace_core::model::own_sections::Tone;
+    use ottospace_core::model::own_tags::Link;
 
     use super::*;
     use crate::scratch::Scratch;
@@ -910,6 +1123,79 @@ mod tests {
         assert!(run(&bun, every, None, None).is_err_and(|why| why.starts_with("line 2: status \"A\": its every")));
     }
 
+    /// With the bun of this machine; nothing where there is none.
+    #[test]
+    fn bun_reads_a_list_of_tags_and_says_what_is_wrong_with_one() {
+        let Ok(bun) = bun() else { return };
+        let dir = Scratch::dir(&format!("ottospace-config-tags-{}", std::process::id()));
+        let read = |list: &str| {
+            let text = format!(
+                "import {{ tags, workspace }} from \"taloplex\";\ntags(\"Mine\", {{ mark: \"#\", list: {list} }});"
+            );
+            let all = run(&bun, &text, None, None).unwrap();
+            assert_eq!((all.tags[0].title.as_str(), all.tags[0].every), ("Mine", 10_000));
+            let mut answers = Answers::kept_in(dir.join("data"));
+            (answers.workspace, answers.skills.1) = (Some("app".into()), Some("/code/app".into()));
+            tagged(&bun, &text, "Mine", answers, &AtomicBool::new(false))
+        };
+        let said = read(
+            "async () => [{ name: \" atlas \", kind: \"area\", folder: (await workspace.current()).folder, about: { due: \"2027-01-15\" }, links: [{ text: \"app\", open: \"/w\" }] }]",
+        );
+        let about = [("due".to_string(), "2027-01-15".to_string())].into();
+        let links = vec![Link { text: "app".into(), open: "/w".into() }];
+        let folder = Some("/code/app".into());
+        assert_eq!(
+            said,
+            Ok(vec![Tag { name: "atlas".into(), kind: Some("area".into()), folder, about, links, ..Tag::default() }])
+        );
+        assert_eq!(read("() => []"), Ok(vec![]));
+        assert_eq!(read("() => [{ name: \"a\", note: \"b\" }]"), Err("tag \"a\": its note is not a full path".into()));
+        let marked = "import { tags } from \"taloplex\";\ntags(\"A\", { mark: \"@\", list: () => [] });";
+        assert_eq!(run(&bun, marked, None, None), Err("line 2: tags \"A\": its mark is neither # nor ^".into()));
+    }
+
+    /// With the bun of this machine; nothing where there is none.
+    #[test]
+    fn bun_gives_what_lists_say_of_a_tag_and_one_that_hangs_holds_no_other() {
+        let Ok(bun) = bun() else { return };
+        let dir = Scratch::dir(&format!("ottospace-config-context-{}", std::process::id()));
+        let text = "import { shell, tags } from \"taloplex\";\n\
+            tags(\"Tickets\", { mark: \"^\", list: () => [{ name: \"T-1\", kind: \"ticket\" }], context: async ({ name, title }) => {\n\
+              if (name === \"T-2\") await shell.cmd(\"sleep 60\");\n\
+              if (name === \"T-3\") throw new Error(\"no such ticket\");\n\
+              return name === \"T-4\" ? null : name === \"T-5\" ? 5 : `${name} ${title}`;\n\
+            } });";
+        let all = run(&bun, text, None, None).unwrap();
+        assert_eq!((all.tags[0].mark, all.tags[0].context), (Mark::PointsAt, true));
+        let quits = AtomicBool::new(false);
+        let listed = tagged(&bun, text, "Tickets", Answers::kept_in(dir.join("data")), &quits).unwrap();
+        assert_eq!(listed[0].kind.as_deref(), Some("ticket"));
+        let tag = |name: &str| Tag { name: name.into(), title: Some("Export".into()), ..Tag::default() };
+        let asked = ["T-1", "T-2", "T-3", "T-4", "T-5"].map(|name| ("Tickets".to_string(), tag(name)));
+        let gave = |text: &str| TagContext { text: Some(text.into()), error: None };
+        let failed = |why: &str| TagContext { text: None, error: Some(why.into()) };
+        let said = contexts(&bun, text, &asked, Answers::kept_in(dir.join("data")), &quits).unwrap();
+        let late = failed("it took too long");
+        let nothing = TagContext::default();
+        assert_eq!(said, [gave("T-1 Export"), late, failed("no such ticket"), nothing, failed("it gave no text")]);
+        // One that never gives the turn back ends with the run.
+        let text = "import { tags } from \"taloplex\";\ntags(\"A\", { mark: \"#\", list: () => [], context: () => { for (;;); } });";
+        let began = std::time::Instant::now();
+        let said = contexts(&bun, text, &[("A".into(), tag("a"))], Answers::kept_in(dir.join("data")), &quits);
+        assert!(said.is_err() && began.elapsed() < CONTEXT_TIMEOUT * 2);
+    }
+
+    #[test]
+    fn what_the_lists_gave_is_read_back_and_goes_with_off() {
+        let home = Scratch::dir(&format!("ottospace-config-tags-kept-{}", std::process::id()));
+        let lists = vec![("Mine".to_string(), Mark::PartOf, vec![Tag { name: "atlas".into(), ..Tag::default() }])];
+        let all = serde_json::json!({ "hash": "a", "lists": lists }).to_string();
+        config::write_private(&on_dir(&home), TAGS, all.as_bytes()).unwrap();
+        assert_eq!(kept_tags(&home).map(|kept| (kept.hash, kept.lists)), Some(("a".into(), lists)));
+        turn_off(&home).unwrap();
+        assert!(kept_tags(&home).is_none());
+    }
+
     #[test]
     fn bun_says_what_a_file_registers_or_the_line_it_fails_at() {
         let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
@@ -995,7 +1281,7 @@ command(\"Codes\", async () => {{
         let read = |text: &str, title: &str| {
             let mut answers = Answers::kept_in(dir.join("data"));
             (answers.workspace, answers.skills.1) = (Some("flow".into()), Some("/code/flow".into()));
-            rows(&bun, text, title, answers, &AtomicBool::new(false))
+            rows(&bun, text, (title, &[]), answers, &AtomicBool::new(false))
         };
         let all = run(&bun, &file("[]"), None, None).unwrap();
         assert_eq!((all.commands.len(), all.sections.len()), (0, 1), "the check runs no rows");
@@ -1010,13 +1296,42 @@ command(\"Codes\", async () => {{
         assert!(why("3").ends_with("rows: they are not a list"));
         assert!(why("[{ title: \"a\", open: \"a.md\" }]").ends_with("row \"a\": its open is not a full path"));
         assert!(
-            why("[{ title: \"a\", rows: [{ title: \"b\", rows: [{ title: \"c\", rows: [{ title: \"d\", rows: [] }] }] }] }]")
-                .contains("more than three deep")
+            why("[Array.from({ length: 9 }).reduce((rows) => ({ title: \"a\", rows: [rows] }), { title: \"b\" })]")
+                .contains("more than eight deep")
         );
-        assert!(why("Array.from({ length: 2001 }, () => ({ title: \"a\" }))").contains("more than 2,000"));
+        assert!(why("Array.from({ length: 3001 }, () => ({ title: \"a\" }))").contains("more than 3,000"));
+        let rich = "[{ title: \"a\", icon: { emoji: \"🛰️\" }, facts: [{ icon: \"pin\" }, { text: \"3d late\", tone: \"error\" }], rows: \"later\", count: 4 }, { title: \"b\", check: true, icon: { file: \"b.md\" } }, { task: 7 }]";
+        let rich = read(&file(rich), "Mine").unwrap();
+        assert_eq!((rich[0].later, rich[0].count, rich[0].rows.as_deref()), (true, Some(4), Some(&[][..])));
+        assert_eq!((rich[0].facts.len(), rich[1].check, rich[2].task), (2, Some(true), Some(7)));
+        assert!(why("[{ title: \"a\", facts: [{}] }]").ends_with("row \"a\": a fact has no text"));
+        assert!(why("[{ title: \"a\", icon: \"book\" }]").contains("its icon is none of link, web, "));
+        assert!(why("[{ title: \"a\", check: true, rows: [] }]").ends_with("a heading has no check"));
         assert!(why("{ await open.file(\"/a.md\"); }").ends_with("open.file: unavailable"), "nobody pressed it");
         let wrong = run(&bun, &file("[]").replace("book", "nope"), None, None).unwrap_err();
         assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
+    }
+
+    /// A layer's button runs by its name, whatever the order this run, before the read. With the bun of this machine.
+    #[test]
+    fn a_layers_button_runs_by_name_and_then_it_is_read() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-act-{}", std::process::id()));
+        let read = |actions: &str| {
+            let text = format!(
+                "import {{ cityLayer }} from \"taloplex\";\nlet said = \"\";\ncityLayer(\"Mine\", {{ actions: {{ {actions} }}, pins: (repo) => [{{ path: repo.name + said }}] }});"
+            );
+            let answers = Answers::kept_in(dir.join("data"));
+            pins(&bun, &text, "Mine", (("/code/flow", "flow"), Some("One")), answers, &AtomicBool::new(false))
+                .map(|pins| pins[0].path.clone())
+        };
+        let (one, two) = ("One: (repo) => { said = \"1\"; repo.name = \"other\" }", "Two: () => { said = \"2\" }");
+        assert_eq!(read(&format!("{one}, {two}")).as_deref(), Ok("flow1"));
+        assert_eq!(read(&format!("{two}, {one}")).as_deref(), Ok("flow1"));
+        assert!(read(two).unwrap_err().ends_with("config.ts did not register its action \"One\" this time"));
+        assert!(
+            read("\"One\": () => 1, \"One \": () => 2").unwrap_err().ends_with("its action \"One\" is there twice")
+        );
     }
 
     /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own: links, copies alike and not, one unread.
@@ -1056,7 +1371,7 @@ command(\"Codes\", async () => {{
             let mut answers = Answers::kept_in(dir.join("data"));
             answers.workspace = here.as_ref().map(|_| "app".into());
             answers.skills = (Some(Globals::of_home(&user)), here);
-            rows(&bun, BUILT_INS, "Skills", answers, &AtomicBool::new(false)).unwrap()
+            rows(&bun, BUILT_INS, ("Skills", &[]), answers, &AtomicBool::new(false)).unwrap()
         };
         let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
         let all = read(Some(app.clone()));
@@ -1095,6 +1410,106 @@ command(\"Codes\", async () => {{
         assert!(hover(&codex[0]).contains("Can't read: "), "{:?}", codex[0]);
     }
 
+    /// Taloplex's own Projects, of a made-up notes folder, as the Rust one lists it.
+    #[test]
+    fn the_built_in_projects_lists_the_notes_and_reads_a_folder_once_it_is_open() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-projects-{}", std::process::id()));
+        let write = |path: &str, text: &str| {
+            let file = dir.join("notes").join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        write(
+            "weekly/now.md",
+            "- [ ] plain\n# To-dos\n- [x] done\n* [ ] starred\n```\n- [ ] code\n```\n## Backlog ##\n1. [ ] later\n",
+        );
+        write(
+            "projects/atlas/README.md",
+            "---\npriority: p1 # soon\ndue: \"2020-01-15\"\nicon: 🛰️\n---\n```\n# no\n```\n# Atlas\n",
+        );
+        write("projects/atlas/ai/summary.md", "# Summary\n");
+        write("projects/atlas/file10.txt", "");
+        write("projects/atlas/file9.txt", "");
+        write("projects/beacon.md", "---\ndue: soon\n---\nNo heading\n");
+        write("projects/old/log.md", "# Not its title\n");
+        write("areas/ci.md", "# CI health\n");
+        write("resources/guide/a.md", "# A\n");
+        write("resources/style.txt", "");
+        std::os::unix::fs::symlink("/etc", dir.join("notes/projects/linked")).unwrap();
+        // Long quiet: the folder and its one note.
+        let past = std::time::SystemTime::now() - Duration::from_secs(40 * 86_400);
+        for path in ["notes/projects/old/log.md", "notes/projects/old"] {
+            std::fs::File::open(dir.join(path)).unwrap().set_modified(past).unwrap();
+        }
+        let read = |unfolded: &[&str], pattern: &str| {
+            let mut answers = Answers::kept_in(dir.join("data"));
+            answers.notes = (Some(dir.join("notes").display().to_string()), Some(pattern.into()));
+            let task = |id, needs_you| ottospace_core::projects::ListedTask { id, needs_you };
+            let tasks = vec![task(4, true), task(5, false)];
+            answers.projects.0 = vec![Named { name: "CI".into(), listed: true, focused: false, tasks }];
+            let unfolded: Vec<String> = unfolded
+                .iter()
+                .map(|path| {
+                    if path.contains('/') {
+                        dir.join("notes").join(path).display().to_string()
+                    } else {
+                        path.to_string()
+                    }
+                })
+                .collect();
+            let all = rows(&bun, BUILT_INS, ("Projects (config.ts)", &unfolded), answers, &AtomicBool::new(false));
+            all.map(|all| all.into_iter().map(|row| (row.title, row.rows.unwrap_or_default())).collect::<Vec<_>>())
+        };
+        let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
+        let all = read(&["Quiet", "Resources"], "weekly/now.md").unwrap();
+        let heads: Vec<_> = all.iter().map(|(title, rows)| (title.as_str(), titles(rows).join(" "))).collect();
+        let want = [
+            ("To do", "plain starred Backlog"),
+            ("Active", "Atlas beacon"),
+            ("Quiet", "old"),
+            ("Areas", "CI health"),
+            ("Resources", "guide style.txt"),
+        ];
+        assert_eq!(heads, want.map(|(title, rows)| (title, rows.to_string())));
+        assert!(all[0].1[2].folded && all[0].1[0].check == Some(false), "a backlog starts folded");
+        let (atlas, beacon, ci) = (&all[1].1[0], &all[1].1[1], &all[3].1[0]);
+        assert!(atlas.later && atlas.facts[1].text.ends_with("d late") && atlas.facts[0].text == "P1", "{atlas:?}");
+        assert!(beacon.open.is_some() && beacon.hover.as_ref().is_some_and(|tip| tip.contains("cannot read due")));
+        assert_eq!((ci.facts[0].text.as_str(), ci.later), ("1 needs you", true), "its tag in any case");
+        let open = read(&["projects/atlas", "projects/atlas/ai", "areas/ci.md"], "weekly/now.md").unwrap();
+        let under = |row: &Row| row.rows.clone().unwrap_or_default();
+        let atlas = under(&open[1].1[0]);
+        assert_eq!(titles(&atlas), ["README.md", "ai", "file9.txt", "file10.txt"]);
+        assert_eq!(titles(&under(&atlas[1])), ["summary.md"]);
+        let ci = under(&open[3].1[0]);
+        assert_eq!((ci[0].title.as_str(), ci[1].task, ci[2].task), ("ci.md", Some(4), Some(5)));
+        // A wrong to-do note hides no project.
+        let wrong = read(&[], "../out.md").unwrap();
+        assert_eq!(titles(&wrong[0].1), ["todo_note is a path inside your notes folder"]);
+        assert_eq!(
+            (titles(&wrong[1].1), wrong.len(), titles(&wrong[2].1).len()),
+            (vec!["Atlas".into(), "beacon".into()], 5, 0)
+        );
+        std::fs::write(dir.join("notes/weekly/odd.md"), b"- [ ] \xff\n").unwrap();
+        assert_eq!(read(&[], "weekly/odd.md").unwrap()[0].1[0].tone, Some(Tone::Error), "no text");
+        // Names as `explorer::natural` orders them; headings as the note has them, a bare one ending the last.
+        for (name, title) in [("b", "Éclair"), ("c", "Zulu"), ("d", "zulu 10"), ("e", "zulu 2")] {
+            write(&format!("areas/{name}.md"), &format!("# {title}\n"));
+        }
+        write("areas/atlas.md", "# Of a project's name\n");
+        write("weekly/heads.md", "## 2027\n- [ ] a\n## 2026\n- [ ] b\n##\n- [ ] c\n");
+        let more = read(&[], "weekly/heads.md").unwrap();
+        assert_eq!(titles(&more[0].1), ["c", "2027", "2026"]);
+        let areas = ["CI health", "Of a project's name", "Zulu", "zulu 2", "zulu 10", "Éclair"];
+        assert_eq!(titles(&more[3].1), areas);
+        // Its week is ISO's, as the Rust one has it.
+        let now = crate::local_days(crate::now_ms());
+        let week = ottospace_core::todo::note_on("weekly/{year}-w{week} {date}.md", now).unwrap();
+        write(&week, "- [ ] this week\n");
+        assert_eq!(titles(&read(&[], "weekly/{year}-w{week} {date}.md").unwrap()[0].1), ["this week"]);
+    }
+
     /// With the bun of this machine; nothing where there is none.
     #[test]
     fn a_command_keeps_json_and_sees_the_windows_only_as_it_runs() {
@@ -1113,7 +1528,7 @@ command(\"Codes\", async () => {{
             answers.windows = Box::new(move || vec![zoom.clone()]);
             answers.skills = (Some(Globals::of_home(&dir.join("home"))), Some(dir.join("app")));
             let text = format!(
-                "import {{ command, runners, skills, store, windows }} from \"taloplex\";
+                "import {{ command, projects, runners, settings, skills, store, windows }} from \"taloplex\";
 const is = (a, b) => {{ if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(JSON.stringify(a)); }};
 const code = (ask) => ask.then(() => \"went\", (failure) => failure.code);
 command(\"A\", async () => {{
@@ -1147,6 +1562,8 @@ is(await Promise.all([store.set(\"own\", own), store.get(\"\"), store.get(\"🎡
         let skills = "is((await skills.list()).map((s) => [s.name, s.description, s.folder, s.scope, s.runners, s.file.endsWith(\"/SKILL.md\"), s.source, s.error]), \
 [[\"mine\", \"Does it\", \"codex\", \"workspace\", [\"codex\"], true, null, null], [\"tidy\", \"Does it\", \"claude\", \"global\", [\"claude\"], true, null, null]]);";
         assert_eq!(call(skills), Ok(()));
+        let projects = "is([await projects.list(), await settings.get(\"notes_dir\"), await code(settings.get(\"theme\"))], [[], null, \"bad_input\"]);";
+        assert_eq!(call(projects), Ok(()));
         let runners = "const all = await runners.list(); is(all.map((r) => [r.name, r.title]), [[\"claude\", \"Claude Code\"], [\"codex\", \"Codex\"]]); \
 if (!all.every((r) => r.models.length && r.models[0].efforts.includes(\"high\"))) throw new Error(JSON.stringify(all));";
         assert_eq!(call(runners), Ok(()));
@@ -1160,7 +1577,7 @@ is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().tex
         let top = "import { windows } from \"taloplex\";\nawait windows.list();";
         assert_eq!(
             run(&bun, top, None, None),
-            Err("line 2: windows.list: only in a command, a section's rows, a status item or a city layer's pins, as they run".into())
+            Err("line 2: windows.list: only in a command, a section's rows, a status item, a list of tags, its context or a city layer's pins or heat, as they run".into())
         );
     }
 }

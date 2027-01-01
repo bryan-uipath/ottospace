@@ -521,14 +521,15 @@ pub unsafe fn press_zoom(ns_view: *mut c_void) -> bool {
 /// Keeps a test run's window drawn wherever the user is: above ordinary windows, and on every
 /// Space, a fullscreen app's included. GPUI does not draw a window that nobody can see, and a
 /// test that waits for layout would then time out. With `click_through`, clicks pass to what is
-/// under it, so a stray click cannot bring the test app forward or close its window.
+/// under it, so a stray click cannot bring the test app forward or close its window; and its
+/// sliver is above the user's Curtain (`curtain_panel`) too, which would hide all of it.
 ///
 /// # Safety
 /// `ns_view` must point to a live `NSView`, and this must run on the main thread.
 pub unsafe fn keep_on_top(ns_view: *mut c_void, click_through: bool) {
     let view = unsafe { &*(ns_view as *const NSView) };
     if let Some(window) = view.window() {
-        window.setLevel(NSFloatingWindowLevel);
+        window.setLevel(if click_through { NSScreenSaverWindowLevel + 1 } else { NSFloatingWindowLevel });
         // Auxiliary, not None: only an auxiliary window may sit over a fullscreen Space.
         let behavior = window.collectionBehavior() & !NSWindowCollectionBehavior::FullScreenNone;
         window.setCollectionBehavior(

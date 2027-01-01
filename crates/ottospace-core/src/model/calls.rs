@@ -17,6 +17,11 @@ impl Model {
         self.call_phase(id).is_some_and(crate::call::Phase::waits)
     }
 
+    /// A call of task `id` is under way, its own agent at work in it or not.
+    pub(super) fn call_goes(&self, id: TaskId) -> bool {
+        self.call_phase(id).is_some_and(crate::call::Phase::goes)
+    }
+
     /// The task's own agent runs, or a member's.
     pub(crate) fn call_runs(&self, id: TaskId) -> bool {
         self.call_waits(id)
@@ -34,7 +39,8 @@ impl Model {
     /// The agents of the task and its members stop, as its Stop, Done or dismissal says.
     pub(crate) fn stop_call(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         let ids: Vec<TaskId> = std::iter::once(id).chain(self.call(id).map(|task| task.id)).collect();
-        // Its own first: a call at work stops its members with it, once.
+        // Its own first: a call at work stops its members with it, once. A round's Stop is not its agent's.
+        self.call_stop(id, effects);
         for task in ids {
             if task != id && self.is_ending(&Subject::Task(task)) {
                 continue;

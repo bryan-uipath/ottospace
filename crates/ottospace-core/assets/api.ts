@@ -1,6 +1,6 @@
 // Taloplex's API, as an app's page (`taloplex.store.get("seen")`) and `config.ts` (by import) share it. A new call goes
 // here first; who has which: docs/ai/taloplex-api.md. `App` is an app's
-// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open`, `Row` and `Item` are `config.ts`'s alone yet.
+// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open`, `Projects`, `Settings`, `Row`, `Item` and `Tag` are `config.ts`'s alone yet.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -102,28 +102,69 @@ export type Workspaces = {
   current(): Promise<{ /** Its repository's name, else its folder's. */ name: string; /** A full path. */ folder: string } | null>;
 };
 
+/** A `#` name a task can have. */
+export type Project = {
+  name: string;
+  /** Your notes or a list of `tags` have it; false: only tasks do. */
+  listed: boolean;
+  /** This week's focus has it. */
+  focused: boolean;
+  /** Its open tasks, those that need you first. */
+  tasks: { id: number; needsYou: boolean }[];
+};
+
+export type Projects = {
+  /** Every `#` name there is. A section that asked for them is read again when they change. */
+  list(): Promise<Project[]>;
+};
+
+export type Settings = {
+  /** `notes_dir`: your notes folder, a full path. `todo_note`: as you set it, e.g. `weekly/{year}-w{week}.md`. null: not set. */
+  get(key: "notes_dir" | "todo_note"): Promise<string | null>;
+};
+
 export type Open = {
   /** A file by its full path, in the viewer beside your panes. In a command alone, never as a section is read. */
   file(path: string): Promise<void>;
 };
 
+/** What a row's end says, before its `detail`: some text, a pin or both. */
+export type Fact = { text?: string; icon?: "pin"; tone?: "warning" | "needs_you" | "error" };
+
+/** In a section's list: a row, or an open task drawn by Taloplex, which a click goes to. One that is gone is left out. */
+export type Entry = Row | { task: number };
+
 /** A row of a section. Its texts are drawn on one line each, cut to fit. */
 export type Row = {
   title: string;
-  /** What it is from one `rows` to the next, where its title does not say: headings of two repositories of one name. */
+  /**
+   * What it is from one `rows` to the next, where its title does not say: headings of two repositories of one name. One
+   * with a key stays open, if you opened it, under another heading too: no other in its section may have that key.
+   */
   key?: string;
   /** Small, at the row's end, e.g. `can't read`. */
   detail?: string;
   /** Shown as the pointer rests on it; lines are kept. */
   hover?: string;
-  icon?: "link";
+  /** `file`: the icon of that name's kind, e.g. `{ file: "plan.md" }`. All but `link` are before its title. */
+  icon?: "link" | "web" | "folder" | "robot" | { emoji: string } | { file: string };
   tone?: "dim" | "error";
+  /** A box before its title; true: ticked, its title struck through. None on a heading. */
+  check?: boolean;
+  /** At the row's end, in order: 3 at most. */
+  facts?: Fact[];
   /** The file a click or ↵ opens in the viewer, by its full path. */
   open?: string;
   /** The `Runner.name` of each agent it is of: their icons, at the row's end. One Taloplex does not know is left out. None on a top heading. */
   runners?: string[];
-  /** Makes it a heading over these: a click or ↵ folds it. Three deep at most. In another heading, its `detail`, if any, is said in place of its count. */
-  rows?: Row[];
+  /**
+   * Makes it a heading over these: a click or ↵ folds it. Eight deep at most. `"later"`: read once it is open, when its
+   * key (its title, with none) is in `unfolded`. In another heading, its `detail`, if any, is said in place of its count;
+   * one with an icon or a fact, e.g. a folder, says none but its own `count`.
+   */
+  rows?: Entry[] | "later";
+  /** With `rows`: how many it says it holds. */
+  count?: number;
   /** With `rows`: closed until it is opened. */
   folded?: boolean;
 };
@@ -139,6 +180,24 @@ export type Item = {
   hover?: string;
   /** What a click opens: an `https:` page, or a file by its full path. */
   open?: string;
+};
+
+/** A name a task can be tagged with. */
+export type Tag = {
+  /** What follows the mark, e.g. `offline-sync` or `MST-1234`. For `#`, one with a space, say, is in the pickers' lists alone. */
+  name: string;
+  /** How the week's focus names it; its name if left out. */
+  title?: string;
+  /** For `#`, `project` (if left out) or `area`; for `^` a word for it, e.g. `ticket`. */
+  kind?: string;
+  /** Its own, a full path: a task with no repository works there; with a `note` alone, in the note's. */
+  folder?: string;
+  /** The file about it that an agent is pointed to, a full path. */
+  note?: string;
+  /** `text` is told to its tasks' agents; `open` is where it leads. */
+  links?: { text: string; open: string }[];
+  /** More for an agent that asks for the projects, e.g. `{ due: "2027-01-15" }`. */
+  about?: Record<string, string>;
 };
 
 /** The checkout a city is the map of. */
@@ -163,6 +222,12 @@ export type Pin = Spot & {
   value?: number;
   /** The `https` page a click opens, with no space in it, `%20` too; the file if left out. */
   url?: string;
+};
+
+/** How hot a file, or a function of it, is: its building's colour. Those of one file add up; it is named by its hottest. */
+export type Heat = Omit<Spot, "hover"> & {
+  /** From 0, beside the hottest file's. */
+  value: number;
 };
 
 /** The page's global `taloplex`, in an app. */

@@ -226,7 +226,7 @@ impl Feature {
             Feature::Factories => "Factories",
             Feature::DesktopApps => "Agents read your apps' windows",
             Feature::DesktopAct => "Agents act on your apps' windows",
-            Feature::ConfigTs => "Your own commands, sections, status bar items and city layers (config.ts)",
+            Feature::ConfigTs => "Your own commands, sections, status bar items, tags and city layers (config.ts)",
         }
     }
 
