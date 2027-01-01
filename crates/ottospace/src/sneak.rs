@@ -536,7 +536,6 @@ impl Workspace {
             }
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
-            ("machines", "pair") => Some(Action::MachinesPairConfirm),
             ("machines", "cancel" | "reject" | "close" | "dismiss") => Some(Action::MachinesPairCancel),
             ("machines", "continue") => {
                 self.pair_code_enter(window, cx);

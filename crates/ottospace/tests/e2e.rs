@@ -1615,7 +1615,7 @@ fn a_terminal_program_that_asks_hears_its_pane_and_tab_take_and_lose_the_focus()
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_copies() {
+fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_or_key_copies() {
     let otto = Otto::launch("osc52");
     otto.call(json!({"cmd": "split"}));
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
@@ -1634,6 +1634,18 @@ fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_copies(
     otto.user_click(copy);
     let copied = otto.wait_for("the copy", |o| Some(state(o)).filter(|s| s["copied"] == "hello-clip"));
     assert_eq!(copied["state"]["copy_asks"], json!({}));
+    // Its keys: ⌥⌘C copies, the user's alone; no letters do (`sneak::permission`).
+    otto.call(json!({"cmd": "type", "text": "printf '\\033]52;c;a2V5LWNsaXA=\\a'\r"}));
+    let asked = otto.wait_for("the next", |o| Some(state(o)).filter(|s| s["state"]["copy_asks"]["1"].is_object()));
+    let copy = format!("copy:1.{}", asked["state"]["copy_asks"]["1"]["id"]);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(!sneak(&otto).1.contains_key(&copy));
+    otto.user_key("escape");
+    let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-alt-c"}"#);
+    assert!(state(&otto)["state"]["copy_asks"]["1"].is_object(), "a client's key");
+    otto.user_click(at(otto.bounds(&[1])[0], 0.5, 0.8));
+    otto.user_key("cmd-alt-c");
+    otto.wait_for("the key's copy", |o| (state(o)["copied"] == "key-clip").then_some(()));
     // A program asking to read the clipboard gets no answer, and no pill.
     let read = "stty -echo -icanon min 0 time 10; printf '\\033]52;c;?\\a'; r=$(dd bs=64 count=1 2>/dev/null); \
                 stty sane; echo \"read:[$r]\"\r";
@@ -43550,7 +43562,14 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     // No Pair before the worker's Allow; then the user's.
     pair.0.stdin.as_mut().unwrap().write_all(b"y\n").unwrap();
     otto.wait_for("the worker's allow", |o| (o.drawn()["machines"]["pairing"] == "allowed").then_some(()));
-    otto.user_click(at(otto.control("machines:pair"), 0.5, 0.5));
+    // ⌘↵ pairs, the user's alone, once it has been on show a moment: not ↵ (it sent the code), nor a label.
+    assert!(!sneak(&otto).1.contains_key("machines:pair"));
+    otto.user_key("escape");
+    std::thread::sleep(Duration::from_millis(600));
+    otto.user_key("enter");
+    let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-enter"}"#);
+    assert_eq!(otto.drawn()["machines"]["pairing"], "allowed");
+    otto.user_key("cmd-enter");
     let r = otto.wait_for("paired", |o| {
         let m = o.drawn()["machines"].clone();
         (m["pairing"].is_null() && m["workers"].as_array()?.len() == 1).then_some(m)

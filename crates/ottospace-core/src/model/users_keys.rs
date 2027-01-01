@@ -41,6 +41,8 @@ pub(crate) struct UsersKeys {
     others: bool,
     /// What the list selects by the user's own steps alone, since they opened it. None once anyone else changed it.
     row: Option<Selected>,
+    /// The pane the user's own step last put the keyboard in, while it is there.
+    pane: Option<PaneId>,
 }
 
 impl std::fmt::Debug for UsersKeys {
@@ -60,6 +62,7 @@ impl Model {
         let theirs = sent.origin == Origin::User;
         // ⌘L and a click in the conversation: the user's, wherever the keyboard was.
         let goes = matches!(sent.action, Action::TalkKeys { on: true });
+        let goes_pane = matches!(sent.action, Action::Focus { .. });
         let (was, focused, mode) = (self.keyed(), self.focused, self.mode());
         let users_was = was.is_none() || self.keys_are_users();
         let row = if theirs { self.selected() } else { None };
@@ -90,6 +93,9 @@ impl Model {
         let now = self.mode();
         self.users_keys.others = menu(now) && if now == mode { self.users_keys.others } else { !user };
         self.keys_taken_back(&mut effects);
+        if self.focused != focused || user && goes_pane {
+            self.users_keys.pane = self.focused.filter(|_| user);
+        }
         effects
     }
 
@@ -98,6 +104,26 @@ impl Model {
         let at = self.list?;
         let row = self.list_rows().into_iter().nth(at)?;
         Some((self.sidebar(), row))
+    }
+
+    /// The list that has the keyboard is as the user's own steps left it.
+    fn list_is_users(&self) -> bool {
+        self.list.is_some() && !self.users_keys.others && self.selected() == self.users_keys.row
+    }
+
+    /// The pane whose program asks to copy, and the ask, that ⌥⌘C answers: in the terminal the user put the keyboard
+    /// in, so a client that moves it has them answer no other program's.
+    pub fn copy_key(&self) -> Option<(PaneId, u64)> {
+        let pane = self.keyboard_terminal().filter(|pane| self.users_keys.pane == Some(*pane))?;
+        self.copy_asks.get(&pane).filter(|ask| !ask.too_large).map(|ask| (pane, ask.id))
+    }
+
+    /// ⌘↵ is Pair: the digits allowed on the worker, on show a moment in the Machines list the user opened.
+    pub fn pair_key(&self, now: u64) -> bool {
+        let allowed = matches!(self.pairing, Some(crate::workers::Pairing::Compare { allowed: true, .. }));
+        let shown = self.sidebar() == Some(Section::Machines) && self.mode() == Mode::List && !self.keys;
+        let seen = now >= self.pair_allowed_at.saturating_add(crate::copy_ask::GUARD_MS);
+        allowed && shown && seen && self.list_is_users()
     }
 
     /// A request that waits where the user did not put the keyboard: it goes back to the pane it came from.
@@ -391,6 +417,29 @@ mod tests {
                 assert_eq!(answers(&m), want, "{action:?}, row {at}");
             }
         }
+    }
+
+    /// ⌥⌘C answers the program in the terminal the user is in: not in one a client moved the keyboard to.
+    #[test]
+    fn a_programs_copy_takes_its_key_only_in_the_terminal_the_user_went_to() {
+        let mut m = Model::default();
+        for _ in 0..2 {
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        }
+        let text = || "x".to_string();
+        m.update(Action::CopyAsked { pane: 1, text: text(), now: 5 }.sent_by(Origin::System));
+        assert_eq!(m.copy_key(), None, "the user is in the other");
+        m.update(Action::Focus { pane: 1 }.sent_by(Origin::Socket));
+        assert_eq!((m.focused, m.copy_key()), (Some(1), None), "a client's focus");
+        m.update(Action::Focus { pane: 1 });
+        assert_eq!(m.copy_key(), Some((1, m.copy_asks[&1].id)), "the user's click there");
+        m.update(Action::FocusList);
+        assert_eq!(m.copy_key(), None, "the list has the keyboard");
+        m.update(Action::FocusList);
+        m.update(
+            Action::CopyAsked { pane: 1, text: "x".repeat(crate::copy_ask::MOST + 1), now: 9 }.sent_by(Origin::System),
+        );
+        assert_eq!(m.copy_key(), None, "refused already: nothing to copy");
     }
 
     /// The user's place under the key reference stays theirs, though a client closes it.

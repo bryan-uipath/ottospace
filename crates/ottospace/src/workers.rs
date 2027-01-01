@@ -1020,6 +1020,8 @@ impl Workspace {
                     );
                 }
                 Some(Notice::Allowed) => {
+                    // The time, for when ⌘↵ may pair (`pair_key`).
+                    self.dispatch(Action::Tick { now: now_ms() }, Origin::System, window, cx);
                     self.dispatch(Action::MachinesPairing { pair: PairStep::Allowed }, Origin::System, window, cx);
                 }
                 Some(Notice::Commit(pin)) => {
@@ -1516,6 +1518,19 @@ impl Workspace {
         m.sidebar() == Some(ottospace_core::Section::Machines) && m.list.is_some() && !m.keys
     }
 
+    /// ⌘↵ over the digits: Pair, once the worker allowed it (`pair_key`). True: taken, as it is while they show.
+    pub(crate) fn pair_confirm_key(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let compares = matches!(self.model.pairing, Some(core_workers::Pairing::Compare { .. }));
+        if !compares || !self.pairing_has_keys() || self.model.sneak.is_some() {
+            return false;
+        }
+        if self.input == Origin::User && self.model.pair_key(now_ms()) {
+            drop(self.dispatch(Action::MachinesPairConfirm, Origin::User, window, cx));
+            cx.notify();
+        }
+        true
+    }
+
     pub(crate) fn pair_code_key(
         &mut self,
         key: &str,
@@ -1532,8 +1547,8 @@ impl Workspace {
         if matches!(self.model.pairing, Some(core_workers::Pairing::Confirmed { .. })) {
             return key == "escape" || key == "enter";
         }
-        // Past the field: esc cancels (Doesn't match), ↵ only pairs again after a failure; Pair is
-        // clicked, never a key's.
+        // Past the field: esc cancels (Doesn't match), ↵ only pairs again after a failure; Pair is ⌘↵
+        // (`pair_confirm_key`), never ↵ alone.
         if !typing {
             let failed = matches!(self.model.pairing, Some(core_workers::Pairing::Failed { .. }));
             match key {

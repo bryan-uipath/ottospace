@@ -1265,6 +1265,7 @@ impl Model {
                 Some(Pairing::Compare { peer, allowed: false, closes })
             }
             (Some(Pairing::Compare { peer, closes, .. }), PairStep::Allowed) => {
+                self.pair_allowed_at = self.now;
                 Some(Pairing::Compare { peer, allowed: true, closes })
             }
             // Paired again (its user forgot this Mac): the new pairing's row replaces its old one.
@@ -2560,7 +2561,16 @@ pub(super) mod tests {
         step(&mut m, PairStep::Waiting { closes: 120_000 });
         step(&mut m, PairStep::Compare { peer: peer() });
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::User)).is_empty(), "not yet allowed");
+        assert!(!m.pair_key(u64::MAX), "not yet allowed");
+        m.update(Action::Tick { now: 7_000 }.sent_by(Origin::System));
         step(&mut m, PairStep::Allowed);
+        // ⌘↵ pairs once it has been on show a moment, in the list the user opened: not in one a client did.
+        let seen = 7_000 + crate::copy_ask::GUARD_MS;
+        assert_eq!((m.pair_key(seen - 1), m.pair_key(seen)), (false, true));
+        m.update(Action::FocusList);
+        assert!(!m.pair_key(seen), "the keyboard is in a pane");
+        m.update(Action::FocusList.sent_by(Origin::Socket));
+        assert!(m.list.is_some() && !m.pair_key(seen), "a client's list");
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::Socket)).is_empty());
         let effects = m.update(Action::MachinesPairConfirm.sent_by(Origin::User));
         assert_eq!(effects, [Effect::WorkerPairConfirm]);
