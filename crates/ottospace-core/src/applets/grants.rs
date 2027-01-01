@@ -90,7 +90,7 @@ impl Line {
             (None, Access::Read) => "It gets no login of yours there.",
             (None, Access::Write) => "It can post, change and delete there. It gets no login of yours.",
             (_, Access::Open) => {
-                "As you click or press ↵, it can send what it has in the address. It can't read the page."
+                "When you click or press ↵, it can put what it has in the page's address. It can't read the page."
             }
         }
     }
@@ -431,13 +431,13 @@ impl Model {
         // The user clicked, and sees nothing open: why. A plain link's page can't say.
         if let (Access::Open, true, Err(why)) = (call.does, shows, may) {
             let text = match why {
-                _ if asks.draft => "Links open once you keep the draft".into(),
+                _ if asks.draft => "Links don't open in a draft".into(),
                 Refused::NotApproved if asks.uses.iter().any(|line| call.is_by(line)) => {
                     format!("You blocked opening {} for this app: its ⋯ has Ask again", call.host)
                 }
                 Refused::NotApproved => "This app does not list the site of that link".into(),
                 _ if self.applets.put_off.contains(&asks.pane) => "Open the app again to allow its links".into(),
-                _ => "Click the link again once you allowed it".into(),
+                _ => "If you allow this site, click the link again".into(),
             };
             effects.push(Effect::Notice { text });
         }

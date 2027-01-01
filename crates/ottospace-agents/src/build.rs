@@ -31,8 +31,8 @@ unavailable; try again on a click, never in a loop. A redirect is not followed. 
 Only if a change needs a link to a web page: list its site in app.json as well, \"uses\": {\"links\": [\"github.com\"]} (whole \
 names, https alone); then a plain <a href> opens it as the user clicks, beside the app or with ⌘ in their browser, and so \
 does taloplex.open(url) in a click's handler, one page a click. Any other link opens nothing, and in a draft none does: \
-say so rather than try another way. A site not allowed yet is asked for, and opens on the next click; Taloplex tells the user \
-when a click opens nothing, so catch what taloplex.open throws (not_approved, unavailable) and add no message. A change that sends anything fails as unavailable until it is kept. Log slow or failing work with taloplex.log. All it may call of Taloplex is the global taloplex, \
+say so rather than try another way. A site the user has not answered for is asked for, and once allowed they click again. Taloplex tells them why a site \
+did not open, so catch what taloplex.open throws (bad_input, not_approved, unavailable) and add no message. A change that sends anything fails as unavailable until it is kept. Log slow or failing work with taloplex.log. All it may call of Taloplex is the global taloplex, \
 an App of these types (what they say of config.ts is not for an app):\n\n";
 
 /// The builder on `model`, run in the draft's folder. No settings files are read: a user's allow rule

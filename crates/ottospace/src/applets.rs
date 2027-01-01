@@ -682,7 +682,13 @@ impl Workspace {
                 Ok(Call::Fetch(request)) => Some(network::Call::fetch(who.clone(), pane, ask.clone(), request.clone())),
                 Ok(Call::Open { url }) => {
                     let click = self.web.applet_clicked(pane, &ask.doc, at);
-                    Some(network::Call::open(who.clone(), pane, ask.clone(), url, click))
+                    let clicked = click.is_some();
+                    let call = network::Call::open(who.clone(), pane, ask.clone(), url, click);
+                    if clicked && call.is_err() {
+                        let text = "Taloplex can't open that link's address".to_string();
+                        (self.error, self.refused) = (Some(text.clone()), Some(text));
+                    }
+                    Some(call)
                 }
                 _ => None,
             };

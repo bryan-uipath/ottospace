@@ -200,11 +200,6 @@ pub(crate) fn unused(pane: ottospace_core::PaneId) {
     USED.with_borrow_mut(|used| used.remove(&pane));
 }
 
-/// Only the panes that `open` passes are remembered.
-pub(crate) fn used_keep(open: impl Fn(ottospace_core::PaneId) -> bool) {
-    USED.with_borrow_mut(|used| used.retain(|pane| open(*pane)));
-}
-
 /// Whether page of ours `url` is an app's: it loads nothing else, opens no link, and asks (`applets`).
 fn is_app(url: &str) -> bool {
     url.starts_with(APP)
@@ -562,6 +557,8 @@ mod cef_pages {
         pressed: Option<(Point<Pixels>, String)>,
         /// Goes up as the page loads anew, and as its dialog is answered: a click before is for nothing after.
         turn: u64,
+        /// Its main page loads another: the one on show can still be clicked until that one is there.
+        loads: bool,
         /// A task's hold on it: each step of a navigation checked at its profile's reach.
         guard: Guard,
     }
@@ -1655,6 +1652,9 @@ mod cef_pages {
                     let web = url.starts_with("https://") || url.starts_with("http://");
                     painted.web_since = web.then_some(painted.seq);
                     painted.went = Some(url);
+                    if std::mem::take(&mut painted.loads) {
+                        painted.turned();
+                    }
                     drop(painted);
                     super::PAINTED.ring();
                 }
@@ -2115,7 +2115,9 @@ mod cef_pages {
                 if super::local_allows(&self.allowed, &url) {
                     // Loaded anew: a click in the one before is not for it.
                     if main {
-                        self.painter.frame.borrow_mut().turned();
+                        let mut frame = self.painter.frame.borrow_mut();
+                        frame.loads = true;
+                        frame.turned();
                     }
                     return 0;
                 }
@@ -2771,6 +2773,7 @@ mod cef_pages {
                     Pointer::Move(_) => {
                         page.frame.borrow_mut().pressed.take_if(|(from, _)| (at - *from).magnitude() > CLICK);
                     }
+                    Pointer::Leave => page.frame.borrow_mut().pressed = None,
                     _ => {}
                 }
                 press(page, at, pointer, modifiers);
@@ -2808,10 +2811,10 @@ mod cef_pages {
                 && ottospace_core::ax_web::users_click(click.at.elapsed(), None)
         }
 
-        /// The user answered app pane `pane`'s dialog (`Frame.turn`).
-        pub(crate) fn applet_turn(&self, pane: PaneId) {
+        /// The user answered an app's dialog, for its other panes too, or left Design (`Frame.turn`).
+        pub(crate) fn applets_turn(&self) {
             let Pages::Running(pages) = self else { return };
-            if let Some(page) = pages.get(&pane) {
+            for page in pages.values() {
                 page.frame.borrow_mut().turned();
             }
         }
@@ -4652,6 +4655,7 @@ mod cef_pages {
             clicked: None,
             pressed: None,
             turn: 0,
+            loads: false,
             guard: Guard {
                 fresh: true,
                 cleared: Some(url.to_string()),

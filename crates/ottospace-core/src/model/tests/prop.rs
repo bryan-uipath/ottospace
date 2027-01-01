@@ -2099,7 +2099,7 @@ const MAKERS: &[Make] = &[
         // Mostly of an open app's own page.
         let app = |p: &&Pane| matches!(&p.kind, Kind::Page { page: crate::model::web::Page::App { .. } });
         let pane = g.m.panes.iter().find(app).map(|p| p.id).unwrap_or_else(|| g.pane());
-        let url = g.name(&["https://a.example.com/1", "https://a.example.com/2", "http://a.example.com"]);
+        let url = g.name(&["https://a.example.com/1", "https://a.example.com/2?q=two%20words", "http://a.example.com"]);
         Action::AppletLink { pane, url, browser: g.rng.one_in(4), theirs: g.rng.coin() }
     },
     |g| {
@@ -11658,7 +11658,8 @@ impl Run {
                     // An app's link, with ⌘.
                     let apps = user && matches!(action, Action::AppletLink { browser: true, .. });
                     ensure!(link || popped || briefed || signs || apps, "{origin:?}'s {action:?} opened {url}");
-                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)))
+                        || (apps && crate::model::web::web_url(url).is_some());
                     ensure!(web, "{url} is opened");
                 }
                 // The settings file is the user's: only their choice in Features… writes a flag.

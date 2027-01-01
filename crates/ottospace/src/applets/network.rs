@@ -200,9 +200,8 @@ impl Call {
         click: Option<web::Click>,
     ) -> Result<Self, Refused> {
         let (url, host) = target(url).ok_or(Refused::BadInput)?;
-        if url.len() > ottospace_core::links::MAX_LINK {
-            return Err(Refused::BadInput);
-        }
+        // As `Action::AppletLink` reads it.
+        ottospace_core::model::web::web_url(&url).ok_or(Refused::BadInput)?;
         let what = What::Open { click: click.ok_or(Refused::Unavailable)? };
         Ok(Self { pane, ask, what, url, host, who, listed: false, repository: None })
     }
@@ -481,7 +480,6 @@ impl Workspace {
     /// A page opens: in the user's `browser`, or in the web pane beside the app that its links share.
     fn applet_open(&mut self, call: &Call, browser: bool, window: &Window, cx: &mut Context<Self>) {
         let (pane, url) = (call.pane, call.url.clone());
-        web::used_keep(|pane| self.model.panes.iter().any(|open| open.id == pane));
         let theirs = self.model.applets.beside.get(&pane).is_some_and(|web| web::used(*web));
         // The click was theirs (`Pages::applet_clicked`).
         for effect in self.dispatch(Action::AppletLink { pane, url, browser, theirs }, Origin::User, window, cx) {
@@ -604,7 +602,7 @@ impl Workspace {
         self.dispatch(Action::AppletAnswer { pane, n, allowed }, self.input, window, cx);
         // Only the user's is taken: the dialog is then gone. A click before it opens nothing by this answer.
         if !self.model.applets.cards.iter().any(|card| card.n == n) {
-            self.web.applet_turn(pane);
+            self.web.applets_turn();
             let one = card.lines.len() == 1;
             for asked in card.lines {
                 let did = match allowed {

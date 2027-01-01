@@ -2672,10 +2672,10 @@ so a site counts in the dialog's line on where what the app has could go.
 | | |
 |---|---|
 | A click | A pane already on that very address is shown as it is, whatever its tab or profile. Otherwise the page opens in a web pane beside the app, in your default profile. The app can't read it, nor learn which pane it is |
-| The next click | The app's links share that pane: the page takes the place of the one there. It gets a pane of its own once you closed the first or made it yours: typed, clicked, pasted or dropped a file in it, went elsewhere there, gave it another profile, or moved it to another workspace or the second display. A task's act in it counts as yours; a page's own redirect (a sign-in) does not. |
+| The next click | The app's links share that pane: the page takes the place of the one there. It gets a pane of its own once you closed the first or made it yours: typed, clicked, pasted or dropped a file in it, went elsewhere there, gave it another profile, or moved it away from the app, to another workspace or the second display. A task's act in it counts as yours; a page's own redirect (a sign-in) does not. |
 | ⌘click | In your browser |
-| What opens it | `taloplex.open(url)`, or a plain `<a href>`, as you click or press ↵ in the app: one page for each, within 2 s. Never the app by itself, nor an agent's click. A click on a site you have not answered for asks; click again once you allowed it. After ×, open the app again to be asked |
-| Opens nothing | A site not listed or that you blocked (`not_approved`); `http:`, a port, a login in the address (`bad_input`); no click of yours, or a draft in Design (`unavailable`). After a click of yours a toast says why |
+| What opens it | `taloplex.open(url)`, or a plain `<a href>`, as you click or press ↵ in the app: one page for each, within 2 s. Never the app by itself, nor an agent's click. A click on a site you have not answered for asks; if you allow it, click again. After ×, open the app again to be asked |
+| Opens nothing | A site not listed or that you blocked (`not_approved`); `http:`, another port, a login in the address (`bad_input`); no click of yours, or a draft in Design (`unavailable`). After a click of yours on an `https:` link a toast says why |
 
 **GitHub, as you.** `"api.github.com": {"login": "gh", "access": "read"}` asks with your `gh` login; the login is its own line, and for
 that host alone. `gh` makes the call (`gh api`, fixed arguments, the words on its standard input): neither the page nor Taloplex sees the token, and

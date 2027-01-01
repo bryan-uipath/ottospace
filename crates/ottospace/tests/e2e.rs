@@ -43406,6 +43406,7 @@ fn apps_section_opens_an_allowed_site_by_the_users_click_alone() {
     otto.user_click(band(1.));
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(opened(&otto).0, [first, second], "the first still shows that link's page");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["focused"], first);
     for web in [first, second] {
         otto.call(json!({"cmd": "close", "pane": web}));
     }

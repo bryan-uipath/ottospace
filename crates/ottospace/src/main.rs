@@ -3357,6 +3357,7 @@ impl Workspace {
                     }
                 }
                 Effect::Closed(pane) => {
+                    web::unused(pane.id);
                     self.cells.remove(&pane.id);
                     self.frames.remove(&pane.id);
                     self.marks.borrow_mut().retain(|mark, _| {
