@@ -2003,7 +2003,7 @@ const MAKERS: &[Make] = &[
     |g| Action::AppletGone { pane: g.pane() },
     |g| {
         let (was, now) = (g.name(&["one", "two"]), g.name(&["one", "two"]));
-        Action::AppletKept { id: g.name(&["wheel", "notes", "draw"]), was, now }
+        Action::AppletKept { repository: "a".into(), was, now }
     },
     |_| Action::SetAppletGrants { kept: Default::default() },
     |_| Action::AppletNew,

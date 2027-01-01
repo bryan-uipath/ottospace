@@ -40,6 +40,8 @@ pub(super) struct Call {
     /// Whose it is, for the log; and its app.json lists `host`: else that is the page's words.
     who: Who,
     listed: bool,
+    /// By whose answers it is made (`Place::repository`).
+    repository: Option<String>,
 }
 
 /// What an app's files said as it opened, or its page asked.
@@ -177,7 +179,7 @@ fn target(url: &str) -> Option<(String, String)> {
 impl Call {
     pub(super) fn new(who: Who, pane: PaneId, ask: Ask, request: Request) -> Result<Self, Refused> {
         let (url, host) = target(&request.url).ok_or(Refused::BadInput)?;
-        Ok(Self { pane, ask, request, url, host, gh: None, who, listed: false })
+        Ok(Self { pane, ask, request, url, host, gh: None, who, listed: false, repository: None })
     }
 
     /// Whether it may be asked of the core, by what was `found`; and who makes it.
@@ -383,8 +385,9 @@ impl Workspace {
                 }
             };
         let network = &mut self.applets.network;
-        let call = call.map(|call| {
+        let call = call.map(|mut call| {
             network.last += 1;
+            call.repository.clone_from(&repository);
             let writes = call.gh.as_ref().map_or(!call.request.method.reads(), |gh| gh.writes);
             let called = Called { n: network.last, host: call.host.clone(), writes };
             network.waiting.insert(called.n, (app.clone(), *call));
@@ -485,11 +488,15 @@ impl Workspace {
         self.applets_asked();
     }
 
-    /// `Effect::AppletStop`: `app`'s requests to `host` end now, unanswered by it.
-    pub(crate) fn applet_stop(&mut self, app: &str, host: &str) {
+    /// `Effect::AppletStop`: `app`'s requests to `host` end now, unanswered by it; a repository's in all its worktrees.
+    pub(crate) fn applet_stop(&mut self, app: &str, repository: Option<&str>, host: &str) {
         let taken = Said::Permission { host: host.into(), line: None, did: Did::TakenBack };
         self.applet_said(&self.applet_who(app, None), &taken);
-        let ended = self.applets.network.running.extract_if(|_, one| one.app == app && one.call.host == host);
+        let its = |one: &Running| match repository {
+            Some(of) => one.call.repository.as_deref() == Some(of),
+            None => one.app == app,
+        };
+        let ended = self.applets.network.running.extract_if(|_, one| its(one) && one.call.host == host);
         let ended: Vec<Running> = ended.map(|(_, one)| one).collect();
         for Running { call, stop, .. } in ended {
             stop.store(true, SeqCst);
@@ -657,7 +664,7 @@ impl Workspace {
             let lines: Vec<serde_json::Value> = card.lines.iter().map(line).collect();
             let seen = self.applets.network.seen.borrow();
             let small = seen.get(&card.pane).is_some_and(|seen| seen.fits == Fits::No);
-            serde_json::json!({ "pane": card.pane, "lines": lines, "allow": allow, "seen": card.seen(), "small": small })
+            serde_json::json!({ "pane": card.pane, "lines": lines, "allow": allow, "seen": card.seen(), "small": small, "why": card.why() })
         };
         self.model.applets.cards.iter().map(card).collect()
     }

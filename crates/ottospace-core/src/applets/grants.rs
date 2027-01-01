@@ -358,15 +358,16 @@ impl Model {
         let here = self.applet_open_in(asks.pane, &asks.app);
         let shows = here && (asks.call.is_none() || self.drawn_panes().contains(&asks.pane));
         if shows {
+            // A repository's are by its files, `uses` among them: none to end, and another draft of it may list more.
             let change = |versions: &mut Vec<Answers>| {
-                // Another worktree may have the other files still; the user's own folder is one place.
-                versions.retain(|answers| asks.repository.is_some() || answers.stamp == asks.stamp);
-                for answers in versions.iter_mut().filter(|answers| answers.stamp == asks.stamp) {
-                    // A draft's own list is not the app's yet: it ends none of its answers.
-                    answers.lines.retain(|answer| asks.draft || asks.uses.contains(&answer.line));
-                }
+                versions.retain(|answers| answers.stamp == asks.stamp);
+                // A draft's own list is not the app's yet: it ends none of its answers.
+                let listed = |answer: &Answer| asks.draft || asks.uses.contains(&answer.line);
+                versions.iter_mut().for_each(|answers| answers.lines.retain(listed));
             };
-            self.applet_answers_change(&asks.app, asks.repository.as_deref(), change, effects);
+            if asks.repository.is_none() {
+                self.applet_answers_change(&asks.app, None, change, effects);
+            }
         }
         let Some(call) = asks.call.clone() else {
             if shows {
@@ -554,20 +555,17 @@ impl Model {
         }
     }
 
-    /// The folder was read: a line an app no longer lists ends its answer. Not while its draft waits, which may.
+    /// The folder was read: a line an app of the user's no longer lists ends its answer. Not while its draft waits,
+    /// which may.
     pub(crate) fn applet_uses_read(&mut self, effects: &mut Vec<Effect>) {
         for app in self.applets.listed.clone() {
             let about = &app.about;
-            if app.why.is_none() && !about.draft {
-                // A repository's: of these files alone, as another worktree may have others.
-                let now =
-                    |answers: &&mut Answers| about.repository.is_none() || about.stamp.as_ref() == Some(&answers.stamp);
+            if app.why.is_none() && !about.draft && about.repository.is_none() {
+                let listed = |answer: &Answer| about.uses.contains(&answer.line);
                 let change = |versions: &mut Vec<Answers>| {
-                    for answers in versions.iter_mut().filter(now) {
-                        answers.lines.retain(|answer| about.uses.contains(&answer.line));
-                    }
+                    versions.iter_mut().for_each(|answers| answers.lines.retain(listed));
                 };
-                self.applet_answers_change(&app.id, about.repository.as_deref(), change, effects);
+                self.applet_answers_change(&app.id, None, change, effects);
             }
             self.applet_cards_read(&app, effects);
         }
@@ -601,18 +599,15 @@ impl Model {
     }
 
     /// The user takes back their answer to line `at` of app `id` (`Apps::answered`): it asks again. For a repository's,
-    /// every answer of that host, for any files, in every worktree. At once: what is on its way stops.
+    /// in every worktree and for any files. At once: what is on its way stops.
     pub(crate) fn applet_take_back(&mut self, id: &str, at: usize, effects: &mut Vec<Effect>) {
-        let Some(host) = self.applets.answered(id).get(at).map(|answer| answer.line.host.clone()) else { return };
-        let of = self.applets.repositories.get(id).cloned();
+        let Some(line) = self.applets.answered(id).get(at).map(|answer| answer.line.clone()) else { return };
+        let repository = self.applets.repositories.get(id).cloned();
         let change = |versions: &mut Vec<Answers>| {
-            versions.iter_mut().for_each(|answers| answers.lines.retain(|answer| answer.line.host != host));
+            versions.iter_mut().for_each(|answers| answers.lines.retain(|answer| answer.line != line));
         };
-        self.applet_answers_change(id, of.as_deref(), change, effects);
-        let same = self.applets.repositories.iter().filter(|(app, its)| *app != id && Some(*its) == of.as_ref());
-        for app in std::iter::once(id).chain(same.map(|(app, _)| app.as_str())) {
-            effects.push(Effect::AppletStop { app: app.into(), host: host.clone() });
-        }
+        self.applet_answers_change(id, repository.as_deref(), change, effects);
+        effects.push(Effect::AppletStop { app: id.into(), repository, host: line.host });
     }
 
     /// App `id` of the user's is another now, or gone: it starts with no answer. A repository's are by its files.
@@ -620,17 +615,19 @@ impl Model {
         self.applet_answers_change(id, None, Vec::clear, effects);
     }
 
-    /// The user's own Keep changed a repository's app from `was` to `now`: its answers are for both, as another worktree
-    /// may have it as it was.
-    pub(crate) fn applet_restamp(&mut self, id: &str, was: &str, now: String, effects: &mut Vec<Effect>) {
-        let Some(of) = self.applets.repositories.get(id).cloned() else { return };
+    /// The user's own Keep changed an app in `repository` from `was` to `now`: its answers are for both, as another
+    /// worktree may have it as it was. One given for `now` already stays.
+    pub(crate) fn applet_restamp(&mut self, repository: &str, was: &str, now: String, effects: &mut Vec<Effect>) {
         let change = |versions: &mut Vec<Answers>| {
-            if let Some(had) = versions.iter().find(|answers| answers.stamp == was).cloned() {
-                versions.retain(|answers| answers.stamp != now);
-                versions.push(Answers { stamp: now, ..had });
-            }
+            let Some(had) = versions.iter().find(|answers| answers.stamp == was).cloned() else { return };
+            let there = versions.iter().position(|answers| answers.stamp == now).map(|at| versions.remove(at));
+            let mut answers = there.unwrap_or(Answers { stamp: now, lines: Vec::new() });
+            let new = had.lines.into_iter().filter(|had| answers.lines.iter().all(|answer| answer.line != had.line));
+            let new: Vec<Answer> = new.collect();
+            answers.lines.extend(new);
+            versions.push(answers);
         };
-        self.applet_answers_change(id, Some(&of), change, effects);
+        self.applet_answers_change("", Some(repository), change, effects);
     }
 
     /// Another document is in `pane`: the calls of the one before are nobody's.
@@ -887,7 +884,7 @@ mod tests {
             Action::AppletUse(Use { call: None, ..asks(pane, 2, uses) }),
             Action::AppletSeen { pane, n, rows: vec![0] },
             Action::SetAppletGrants { kept: grants },
-            Action::AppletKept { id: "wheel".into(), was: "one".into(), now: "two".into() },
+            Action::AppletKept { repository: "wheel".into(), was: "one".into(), now: "two".into() },
         ] {
             assert_eq!(m.refusal(&action, Origin::Socket), Some(SHELLS_ALONE), "{action:?}");
         }
@@ -1220,11 +1217,9 @@ mod tests {
         assert_eq!(said, [Answer { line: line("a.example.com", Access::Read), allowed: true }]);
         let mut effects = Vec::new();
         m.applet_take_back(THERE, 0, &mut effects);
-        let stopped: Vec<&str> = effects
-            .iter()
-            .filter_map(|e| if let Effect::AppletStop { app, .. } = e { Some(app.as_str()) } else { None })
-            .collect();
-        assert_eq!(stopped, [THERE, HERE]);
+        let stop =
+            Effect::AppletStop { app: THERE.into(), repository: Some("canvas".into()), host: "a.example.com".into() };
+        assert_eq!(effects.last(), Some(&stop), "what either has on its way");
         assert!(m.applets.kept == Kept::default() && m.applets.answered(HERE).is_empty());
         assert_eq!(ask(&mut m, of(here, HERE, 4, "one", "canvas")), []);
         assert_eq!(m.applets.cards[0].why(), None, "nothing is allowed any more");
@@ -1238,21 +1233,37 @@ mod tests {
         ask(&mut m, of(here, HERE, 1, "one", "canvas"));
         answer(&mut m, here, true);
         let kept = |was: &str, now: &str| {
-            Action::AppletKept { id: HERE.into(), was: was.into(), now: now.into() }.sent_by(Origin::System)
+            Action::AppletKept { repository: "canvas".into(), was: was.into(), now: now.into() }.sent_by(Origin::System)
         };
         m.update(kept("other", "three"));
         m.update(kept("one", "two"));
         assert_eq!(ask(&mut m, of(here, HERE, 2, "two", "canvas")), [(2, Ok(()))]);
         assert_eq!(ask(&mut m, of(there, THERE, 3, "one", "canvas")), [(3, Ok(()))]);
         assert_eq!(ask(&mut m, of(there, THERE, 4, "three", "canvas")), []);
-        answer(&mut m, there, None);
+        // Blocked for the files a Keep makes: that stays.
+        answer(&mut m, there, false);
+        m.update(kept("one", "three"));
+        assert_eq!(ask(&mut m, of(there, THERE, 5, "three", "canvas")), [(5, NO)]);
         for n in 0..VERSIONS as u64 {
             ask(&mut m, Use { call: None, ..of(here, HERE, 0, &format!("v{n}"), "canvas") });
             answer(&mut m, here, true);
         }
         assert_eq!(m.applets.kept.versions(HERE, Some("canvas")).len(), VERSIONS);
-        assert_eq!(ask(&mut m, of(here, HERE, 5, "v0", "canvas")), [(5, Ok(()))]);
-        assert_eq!(ask(&mut m, of(here, HERE, 6, "two", "canvas")), []);
+        assert_eq!(ask(&mut m, of(here, HERE, 6, "v0", "canvas")), [(6, Ok(()))]);
+        assert_eq!(ask(&mut m, of(here, HERE, 7, "two", "canvas")), []);
+    }
+
+    /// A draft's own line, allowed here: the same app opened in another worktree, or read there, ends no answer.
+    #[test]
+    fn a_drafts_answer_outlives_the_other_worktrees() {
+        let (mut m, here, there) = worktrees();
+        let more = vec![line("a.example.com", Access::Read), line("b.example.com", Access::Read)];
+        let draft = |n: u64| Use { draft: true, uses: more.clone(), ..of(here, HERE, n, "one", "canvas") };
+        ask(&mut m, draft(1));
+        answer(&mut m, here, true);
+        ask(&mut m, Use { call: None, ..of(there, THERE, 0, "one", "canvas") });
+        assert_eq!(ask(&mut m, to("b.example.com", draft(2))), [(2, Ok(()))]);
+        assert_eq!(ask(&mut m, to("b.example.com", of(there, THERE, 3, "one", "canvas"))), [(3, NO)], "not listed");
     }
 
     /// Kept by checkout, before: it says nothing of the repository.
@@ -1316,7 +1327,7 @@ mod tests {
         let take = Action::RowMenuChoose { index: Some(at) };
         assert_eq!(m.refusal(&take, Origin::Socket), Some(USERS_ALONE));
         let effects = m.update(take.sent_by(Origin::User));
-        let stop = Effect::AppletStop { app: "wheel".into(), host: "a.example.com".into() };
+        let stop = Effect::AppletStop { app: "wheel".into(), repository: None, host: "a.example.com".into() };
         assert!(effects.contains(&stop), "what is on its way stops: {effects:?}");
         assert_eq!(ask(&mut m, asks(pane, 2, uses.clone())), [], "asked again");
         // The same line in its pane's own ⋯; of a no, it asks again.

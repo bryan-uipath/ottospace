@@ -2656,7 +2656,9 @@ shows each line it lists: allowed, blocked or not asked yet.
 
 | | |
 |---|---|
-| Asked again | A line changed or added, for that line, as the app next opens. A folder deleted and made anew. For a repository's app, any file of its folder changed, by a pull too, but not by your own Keep; the page open meanwhile reaches nothing until opened again |
+| Asked again | A line changed or added, for that line, as the app next opens. A folder deleted and made anew. For a repository's app, any file of its folder changed, by a pull too, but not by your own Keep: the dialog then says `Its files changed since you allowed them.`, if you allowed it something; the page open meanwhile reaches nothing until opened again |
+| A repository's app in its worktrees | An answer is for the same files of the same app in every worktree of that repository: another one asks nothing. Answers for other versions of its files stay for the worktrees that still have them, the last 8 you answered. Taking a line back (`Take back: read api.example.com, all worktrees`) is for all of them and every version. What the app keeps stays apart by checkout |
+| One repository | Its worktrees share one git folder, which must have git's own record of each. Never a name or a remote: a separate clone asks for itself, and so does one moved, or made anew at the same path. A checkout it can't be told of (a submodule, a linked git folder) asks for itself alone |
 | Refused always | `http:`, a port, a login in the address, this Mac and its network (its addresses looked up first, and only those used), a host not listed, `Authorization`, `Cookie` and `Host` headers |
 | Redirects | Not followed: a 3xx is the answer |
 | Limits | 1 MB out, 5 MB back (`too_big`), 30 s, 4 at a time, only while the app shows |

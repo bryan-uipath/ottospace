@@ -1153,7 +1153,8 @@ impl Model {
                 let Some(id) = self.menu_applet(&menu.row) else { return String::new() };
                 let answers = self.applets.answered(id);
                 let Some(answer) = answers.get(usize::from(at)) else { return String::new() };
-                format!("{}: {}", if answer.allowed { "Take back" } else { "Ask again" }, answer.line.words())
+                let all = if self.applets.repositories.contains_key(id) { ", all worktrees" } else { "" };
+                format!("{}: {}{all}", if answer.allowed { "Take back" } else { "Ask again" }, answer.line.words())
             }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {

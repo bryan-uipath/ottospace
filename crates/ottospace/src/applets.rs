@@ -72,12 +72,9 @@ impl Place {
         self.repo.is_some()
     }
 
-    /// For a repository's: the app in that repository, whichever worktree (`grants::Use.repository`), as its checkout's
-    /// git folder is now. None: it can't be told, and nothing is asked or allowed.
+    /// For a repository's: which it is (`repository`). None: it can't be told, and nothing is asked or allowed.
     fn repository(&self) -> Option<String> {
-        // `<checkout>/.ottospace/apps/<folder>`.
-        let checkout = self.dir.ancestors().nth(3).filter(|_| self.in_a_repo())?;
-        crate::repos::app_in(checkout, self.dir.file_name()?.to_str()?)
+        repository(&self.dir).filter(|_| self.in_a_repo())
     }
 
     /// A repository's app that lists anything in `uses` (`asks`) keeps its data by checkout: a branch the user
@@ -115,6 +112,12 @@ impl Place {
     fn page(&self) -> PathBuf {
         self.dir.join("index.html")
     }
+}
+
+/// The app in `dir`, `<checkout>/.ottospace/apps/<folder>`, as all worktrees of that repository have it, by the
+/// checkout's git folder now (`grants::Use.repository`).
+fn repository(dir: &Path) -> Option<String> {
+    crate::repos::app_in(dir.ancestors().nth(3)?, dir.file_name()?.to_str()?)
 }
 
 /// What the thread that answers pages does, in order: an ask, or something once those before it are answered.
