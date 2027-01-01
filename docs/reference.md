@@ -1578,7 +1578,8 @@ else the first pane there showing a file or page. An agent's several summaries s
   clipboard too, as ⌘C does; `d`, `c` and `x` leave it alone. `u` undoes, ⌃R redoes. Unlike vim, Visual never takes a line's break by
   `$` or `l`. After `d c y`, or in Visual, `i` (inside) or `a` (around) and a name take a text object: `w W` (a word), `( [ { <` or `b B`
   (a bracket's text; outside any, the next), `"`, `'`, `` ` `` (a string on the line), `p` (a paragraph): `ciw`, `di(`, `yap`; in Visual again, more (`vipip`).
-  `>` and `<` move lines by the file's indent (`>>`, `>ip`, `3>` in Visual); `r` and a character replaces, `~` turns the case, `J` joins lines. `gu`, `gU` and `g~` with a motion, an object or doubled (`gUiw`, `guu`) make text lower case, upper, or turn it (Visual: `u`, `U`); `gv` selects again what Visual last did.
+  `>` and `<` move lines by the file's indent (`>>`, `>ip`, `3>` in Visual); `r` and a character replaces, `~` turns the case, `J` joins lines.
+  ⌃A adds one to the number at the caret or the line's next, ⌃X takes one (`5⌃A`: five; `-1`, `007`, `0x1F`, `0b101`); in Visual, each line's first. `gu`, `gU` and `g~` with a motion, an object or doubled (`gUiw`, `guu`) make text lower case, upper, or turn it (Visual: `u`, `U`); `gv` selects again what Visual last did.
   ⌃O goes back to where the caret jumped from (`G`, `%`, a search, a comment, the breadcrumbs), ⌃I on again; `''` and ``` `` ``` to and fro. `m` and a letter marks
   the place; `'a` goes to its line, `` `a `` to the very character, after an operator too (`d'a`). `gi` types where Insert last ended.
   `.` does the last change again, with what was typed in it (`ciw`, a word, Esc, then `.` on the next); a count takes the place of its own, and after an insert types it that many times.
@@ -1589,7 +1590,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   follows it. Each copies and puts back its own text; as many lines pasted as there are cursors are a line each. A line two of them are on is
   deleted once, and cursors that meet are one. The foot counts them; Esc (in vim's Normal) or a plain click leaves one.
   ⌃N selects the word at each (not while vim's Insert types; one on no word goes); again, its next place too, past the end from the start: underlined, where it can go. ⌃X
-  skips one: the next in its place. On a selection, ⌃N goes by its text, within words too. A tick at the right edge says where each is, off the view too.
+  skips one: the next in its place (in vim's keys it takes one from a number again once ⌃N's selection ends). On a selection, ⌃N goes by its text, within words too. A tick at the right edge says where each is, off the view too.
   Vim's ⌃V selects a block, a cursor on each of its lines, its corner moved by any motion (`$`: to each line's end; `o`: from the other corner): `I` types before it,
   `A` after it, `d c y r ~ p` take it, `D` and `C` to the lines' ends, `J X Y > <` its whole lines; Esc leaves a cursor on each, `gv` brings it back. `V` then `I`
   types at each line's first letter, `A` at its end, not on an empty line; after `v`, at the selection's start or end. A block or a column makes 5,000 cursors at most.
@@ -2053,7 +2054,7 @@ Call mode is the phone before the ☕: while you are in a call, what agents run 
 
 A task whose agent's builds and tests use a tenth of the Mac or more is heavy work; while it runs slower its row in Tasks says `slowed`. The phone's menu lists each one, the most urgent first: a pick (or **Run at full speed** in the task's own menu) pushes it to full speed, even in a call, until that work ends or you pick it again; its row says `full speed`. With the `full_speed` flag the Mac being busy (CPU 90% or more) slows work outside a call too: the two most urgent tasks (P1 first; among equals, the first to be heavy) keep full speed, the others wait their turn at it, slowed, never stopped. Priority alone decides, not which task is on show. A P4 or lower has none of the two: while the Mac is busy it is slowed though nothing else runs, what it runs already too, within a few seconds, and is back at full speed once the Mac is not. **Run slower** in a task's menu slows it whatever its priority, under the Curtain too, until you pick it again, push it, the task is done, or a restart. Under the Curtain all others run at full speed; in a call none does, the Curtain up or not.
 
-At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, with ↵ in the new-task box or from Ask, waits under Later instead (`2nd in line · 5 of 5 running`; hover it for who runs and who waits before it) and starts by itself once there is room (`from the queue`, its row says for 5 minutes): the most urgent first, then the longest in line; each hour in line makes one more urgent, up to P2. A running task makes room when its turn ends (`waiting on a background task` too, unless that is a sub-agent), when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. A message to a task whose agent idles or ended waits in the same line: `↵ waits for room · ⌘↵ sends now` under its box says so, then its queue (`2nd in line · 5 of 5 running`; its hover names them), its task moves from Needs you to Later, and it is sent by itself in its turn (after a restart too; not on a machine, where it waits for your ↵). **Start now** in its menu, Start agent (⌘↵) in its conversation, or ⌘↵ in the new-task box or a quick note, starts it over the limit; **Start on atlas** starts it on that machine instead, which takes no place here. The new-task box says so before you press ↵ (`5 running here · this would be 2nd in line`, its button `Wait in line`), has **Start now** (⌘↵) to start it at once all the same, and offers the paired machine that can start it now, the one with the most room: the lowest load (CPU or memory, whichever is higher), and of those within 10 points the fewest tasks at work. **Start on atlas**, or ⌃↵. A machine at 70% or more, at its own limit (`workers.max_running_tasks`), or with a task already in its checkout of the repository is not offered; you can still pick it yourself. A task you send to a machine at its own limit waits in that machine's line (`2 running on atlas · this would be next in line`) and starts there once one ends its turn or asks you, whatever this Mac runs. It offers none for a line with a picture, a path, a `^reference`, several agents, a permission mode or an existing checkout chosen, nor a machine that is offline or lacks the repository. Never held: a message to an agent at work, an answer to its question, a call's, a routine's run, a start from a phone, a task handed to a machine while it runs. A lower limit stops nothing that runs.
+At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, with ↵ in the new-task box or from Ask, waits under Later instead (`2nd in line · 5 of 5 running`; hover it for who runs and who waits before it) and starts by itself once there is room (`from the queue`, its row says for 5 minutes): the most urgent first, then the longest in line; each hour in line makes one more urgent, up to P2. A running task makes room when its turn ends (`waiting on a background task` too, unless that is a sub-agent), when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. A message to a task whose agent idles or ended waits in the same line: `↵ waits for room · ⌘↵ sends now` under its box says so, then its queue (`2nd in line · 5 of 5 running`; its hover names them), its task moves from Needs you to Later, and it is sent by itself in its turn (after a restart too; not on a machine, where it waits for your ↵). **Start now** in its menu, Start agent (⌘↵) in its conversation, or ⌘↵ in the new-task box or a quick note, starts it over the limit; **Start on atlas** starts it on that machine instead, which takes no place here. The new-task box says so before you press ↵ (`5 running here · this would be 2nd in line`, its button `Wait in line`), has **Start now** (⌘↵) to start it at once all the same, and offers the paired machine that can start it now, the one with the most room: the lowest load (CPU or memory, whichever is higher), and of those within 10 points the fewest tasks at work. **Start on atlas**, or ⌃↵. A machine at 70% or more, at its own limit (`workers.max_running_tasks`), or with a task already in its checkout of the repository is not offered; you can still pick it yourself. A task you send to a machine at its own limit waits in that machine's line (`2 running on atlas · this would be next in line`) and starts there once one ends its turn or asks you, whatever this Mac runs. It offers none for a line with a picture, a path, a `^reference`, several agents, a permission mode or an existing checkout chosen, nor a machine that is offline or lacks the repository. Never held: a message to an agent at work, an answer to its question, a call's, a routine's run, a start from a phone, a task handed to a machine while it runs. A lower limit stops nothing that runs. Every limit is in one menu: click `2 queued` in the status bar, or right-click its agents: this Mac's (picked there, kept in `max_running_tasks`), each repository's with one or with a task (to its own picks), and the Curtain's and the machines', which the settings set.
 
 A repository may have a limit of its own on this Mac: right-click its name in Repos (or its ⋯) and pick **3 tasks at once** (or **No task limit**). Its name then says `2 of 3 running`. One more of its tasks waits as above (`next in line · 3 of 3 running in app`; the new-task box: `3 running in app · this would be next in line`), and other repositories' tasks pass it. The Mac's own limit still holds for all; a task on another machine counts in neither.
 
@@ -2809,6 +2810,16 @@ status("CI", {
 load, is `chars` digits wide (12 if left out, 4 to 24) and never moves; a longer text is cut. The first four have a place. In a narrow window they go after the load, the last first.
 `on: ["workspace"]` reads it as you switch workspace too, and gives `item` its `{ workspace }`. `id` is what it is known by, its title if left out.
 
+A `live` item shows what changes too often for a run each time. It is called as the Mac's load is read, every 2 s, in one process that stays up:
+
+```ts
+status("CPU", { live: true, on: ["mac.load"], chars: 8, item: ({ load }) => ({ text: `CPU ${load.cpu}%` }) });
+```
+
+`load` has `cpu`, `gpu` and `memory` in percent, each of `cores`, `ram` and `disk` in bytes, `network` (with its flag on) and the `busiest` tasks; null is not read. A live item only says how
+that looks: it cannot call `shell.cmd` or anything else of Taloplex. One that runs for over a second is stopped, and its hover says where it was; after three such stops in ten
+minutes it is off, until you click it or save the file. The process takes some 80 to 95 MB, and runs only while a live item is on show and the screen is not locked.
+
 It only shows: no notice, sound or badge. One is read at a time, for 15 s at most, and only while the bar is on show and the screen is not locked; on battery each at most every five minutes, but for a switch of workspace or a save.
 One that fails keeps its last text, dimmed, and its hover says why and since when. It may ask what a section's `rows` may.
 
@@ -2966,6 +2977,24 @@ cityLayer("Trace", {
     }
     return [...heat.values()].map((spot) => ({ ...spot, title: `${spot.title} ${Math.round(spot.value)} ms` }));
   },
+});
+```
+
+A layer may be for one repository alone, by its folder on this Mac as Repos lists it: in the menu of its cities, and of its worktrees', and of no other's. City layers alone for now:
+
+```ts
+import { cityLayer, forRepo, shell } from "taloplex";
+
+forRepo("~/code/web", () => {
+  cityLayer("To do", {
+    pins: async ({ folder }) => {
+      const { out } = await shell.cmd("git grep -In TODO -- src", { cwd: folder, ok: [0, 1] }); // 1: none
+      return out.split("\n").filter(Boolean).slice(0, 500).map((line) => {
+        const [path, at] = line.split(":");
+        return { path, line: Number(at), title: "TODO" };
+      });
+    },
+  });
 });
 ```
 
@@ -3567,6 +3596,9 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `hidden_wait` | Something waited 750 ms to be drawn while macOS said the window was hidden (GPUI draws none then; Taloplex does not kick it): `key`, `n` as `stall`'s |
 | `stall` | The window had something to draw for `stalled_ms` and presented nothing (no frame handed to the GPU); Taloplex has it draw again. `n`: stalls in a row (a minute with none starts over), written the 1st, 2nd, 4th, 8th.. |
 | `redrawn` | Frames came again after a written stall: `kicks`, `lasted_ms`, its `n` |
+| `live_start`, `live_woke`, `live_up` | The live items' process started, for `files` files; it lived through a sleep of `slept_s`; its first answer after either, `ms` later. None after the Mac wakes and is unlocked: it did not come back |
+| `live_end`, `live_gone` | It was ended (`locked`: as the screen was locked, 1 or 0), or ended by itself |
+| `live_froze`, `live_off` | An item of `file` (`ours`, `yours`) gave no answer in time, or did so three times in ten minutes and is off |
 | `resized` | The window's size changed after holding a second (a user's resize, the way out of a frozen window), as of that change: ms since our last render (`render_ms`), since a drawable was last handed to the GPU (`present_ms`), since the display link last stepped (`step_ms`), since a key down last reached GPUI's view (`key_ms`, an input method's too) and since the window received one (`app_key_ms`, a monitor ahead of it); `link` (a display link started), `visible`, `key`, 1 or 0. Keys came with no present since: drawing stopped (`step_ms` says whether the link still ticks); `app_key_ms` well under `key_ms`: keys never reached GPUI |
 | `main_stalled` | The main thread has not answered a ping (sent every 50 ms while the window shows, every 250 ms while it does not) for 750 ms: `ms` (750 and a little), `n` as `stall`'s |
 | `main_resumed` | That ping ran: `ms`, how long the main thread was held, its `n` |

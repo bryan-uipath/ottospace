@@ -2,10 +2,12 @@
 //! fall due while the bar is on show (`config_ts.rs`), each drawn in a place whose width never changes.
 
 use gpui::{AnyView, Context, Div, Stateful, Window, div, prelude::*, px, svg};
+use ottospace_core::live::File;
 use ottospace_core::model::config_ts::Step;
 use ottospace_core::model::own_status::{Icon, LOCKED_MS, MOST, Place, Tone};
 use ottospace_core::{Action, Axis, Origin, theme};
 
+use crate::live::{Live, name};
 use crate::look::rgb;
 use crate::status_bar::{GAP, ICON, width};
 use crate::{Tooltip, Workspace, cut_text, loop_ms, now_ms, rect};
@@ -75,6 +77,25 @@ impl Workspace {
         Ok(())
     }
 
+    /// Tells the live process what is live now, and the Mac's load.
+    pub(crate) fn tick_live_items(&mut self, window: &Window) {
+        let live = self.model.items_live(self.status_fit.get().items_hidden);
+        let file = live.map(|(hash, ids)| File { name: name(false).into(), hash: hash.into(), ids });
+        // SAFETY: GPUI's own view, on the main thread.
+        let shows = || crate::ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
+        let want: Vec<File> = file.filter(|_| shows()).into_iter().collect();
+        if let Some(reader) = &self.usage_reader {
+            reader.whole.store(!want.is_empty(), std::sync::atomic::Ordering::Relaxed);
+        }
+        if want.is_empty() {
+            return self.config_ts.live.iter_mut().for_each(Live::rest);
+        }
+        let load = self.model.load_json(&self.status_usage, &self.status_busy);
+        if let Some(live) = self.live_process() {
+            live.now(want, load);
+        }
+    }
+
     /// Each place's width with its gap, for `status_bar::fit`.
     pub(crate) fn item_widths(&self, window: &Window) -> [f32; MOST] {
         let mut all = [0.; MOST];
@@ -116,7 +137,7 @@ impl Workspace {
             .child(cut_text(place.text().to_string()))
             .child(crate::mark(&self.marks, crate::Mark::StatusItem(at)))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-            .when(place.waits || place.opens(), |d| {
+            .when(place.waits || place.off || place.opens(), |d| {
                 // The item drawn: another in its place by the click is not the one clicked.
                 d.cursor_pointer().child(self.controls.mark(control(at))).on_click(cx.listener(
                     move |this, e: &gpui::ClickEvent, window, cx| {
@@ -147,13 +168,13 @@ impl Workspace {
         self.model.tag_lists().into_iter().map(list).collect()
     }
 
-    /// The items as the state gives them, never a word of theirs: how often each is read, whether it waits for the user,
+    /// The items as the state gives them, never a word of theirs: how often each is read (0: live), whether it froze too often (`off`), waits for the user,
     /// was read, failed, is dimmed, a click opens something, and where it was drawn.
     pub(crate) fn status_items_json(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let item = |(at, place): (usize, Place)| {
             let drawn = marks.get(&crate::Mark::StatusItem(at)).copied().map(rect);
-            serde_json::json!({ "every_ms": place.own.every, "waits": place.waits, "read": place.read.is_some(),
+            serde_json::json!({ "every_ms": place.own.every, "live": place.own.live, "off": place.off, "waits": place.waits, "read": place.read.is_some(),
                 "failed": place.failed.is_some(), "dim": place.dim, "opens": place.opens(), "rect": drawn })
         };
         self.model.status_items(now_ms()).into_iter().enumerate().map(item).collect()

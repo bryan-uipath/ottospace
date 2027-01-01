@@ -20,6 +20,7 @@ use crate::list::ListRow;
 use crate::model::city::At;
 use crate::model::config_ts::Step;
 use crate::model::rail_review::Page;
+use crate::model::room::limit_picks;
 use crate::model::start_picks::StartPick;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
 use crate::note_front::{Key, Set};
@@ -28,6 +29,15 @@ use crate::workbook::WorkbookId;
 
 /// Why a client's request that takes the keyboard waits: the user's keys are in a row's menu.
 pub const MENU_OPEN: &str = "a row's menu is open";
+
+/// `No task limit`, `1 task at once`, `3 tasks at once`.
+fn at_once(most: usize) -> String {
+    match most {
+        0 => "No task limit".into(),
+        1 => "1 task at once".into(),
+        _ => format!("{most} tasks at once"),
+    }
+}
 
 /// Why a client may not use a file pane's title menu: it copies, reveals and opens outside the sandbox.
 pub const TITLE_USERS: &str = "a file pane's title menu is the user's alone";
@@ -45,6 +55,12 @@ pub enum Item {
     NewWorktree,
     /// A repository's name: at most this many of its tasks at once on this Mac; 0, no limit (`Model::repo_most`).
     RepoLimit(usize),
+    /// The status bar's task limits: at most this many at once on this Mac; 0, no limit (`Model::here_limit`).
+    HereLimit(usize),
+    /// There: a repository with a limit or a task of its own, by its place in Repos, to its limits.
+    LimitsOf(u16),
+    /// There: the Curtain's limit and the machines', which the settings file alone sets.
+    LimitSettings,
     /// The Repos section's +: the folder picker, as before; or a repository cloned from GitHub.
     LocalFolder,
     FromGitHub,
@@ -270,6 +286,9 @@ impl Item {
             Item::UnlockWorktree => "unlock_worktree",
             Item::NewWorktree => "new_worktree",
             Item::RepoLimit(_) => "repo_limit",
+            Item::HereLimit(_) => "here_limit",
+            Item::LimitsOf(_) => "limits_of",
+            Item::LimitSettings => "limit_settings",
             Item::LocalFolder => "local_folder",
             Item::FromGitHub => "from_github",
             Item::ProjectsAdd(Add::Project) => "new_project",
@@ -380,7 +399,8 @@ impl Item {
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
             Item::NewWorktree => "New worktree…",
-            Item::RepoLimit(_) => "Tasks at once",
+            Item::RepoLimit(_) | Item::HereLimit(_) | Item::LimitsOf(_) => "Tasks at once",
+            Item::LimitSettings => "In settings…",
             Item::LocalFolder => "Local folder…",
             Item::FromGitHub => "From GitHub…",
             Item::ProjectsAdd(Add::Project) => "New project",
@@ -540,6 +560,10 @@ pub enum MenuOf {
     Awake,
     /// The status bar's call mode.
     CallMode,
+    /// The status bar's task limits: this Mac's, each repository's, and what the settings say of the others.
+    Limits,
+    /// A repository's limits, by its path, from there: as its name's menu in Repos.
+    RepoLimits(String),
     /// The layers button of the city an empty place draws.
     CityLayers(crate::model::city::At),
     /// The pins `pins` of the read `read` of a layer of `config.ts`, drawn as one there: a click on them.
@@ -658,12 +682,12 @@ impl Model {
                 return items;
             }
             // Its limit only for one the settings name as itself: a group's, and `OTTOSPACE_REPOS`', have no entry to keep it in.
-            MenuOf::Row(ListRow::RepoHead(path)) => {
+            MenuOf::Row(ListRow::RepoHead(path)) | MenuOf::RepoLimits(path) => {
                 let own = !self.repo_dirs.fixed && self.repo_dirs.dirs.iter().any(|dir| dir.path == *path);
-                // One written by hand past them, too.
-                let past = Some(self.repo_most(path)).filter(|most| *most > 5);
-                let limits = (0..=5).chain(past).filter(|_| own).map(Item::RepoLimit);
-                return std::iter::once(Item::NewWorktree).chain(limits).collect();
+                let picks = if own { limit_picks(self.repo_most(path)) } else { Vec::new() };
+                // The limits' own list, from the status bar: no worktree there.
+                let new = matches!(of, MenuOf::Row(_)).then_some(Item::NewWorktree);
+                return new.into_iter().chain(picks.into_iter().map(Item::RepoLimit)).collect();
             }
             // A folder; a file; a link (shown, never read through).
             MenuOf::Explorer(pane, path) => {
@@ -811,18 +835,20 @@ impl Model {
             }
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
+            MenuOf::Limits => return self.limit_items(),
             MenuOf::CallMode => {
                 let works = self.full_speed.listed.iter().map(|id| Item::FullSpeed(*id));
                 return crate::call_mode::PICKS.into_iter().map(Item::CallMode).chain(works).collect();
             }
-            MenuOf::CityLayers(_) => {
+            MenuOf::CityLayers(at) => {
                 // Under heat the files a change leaves alone are solid: it is their colour.
                 let heated = self.menu_heated(of);
                 let picks = self
                     .city_layers
                     .picks()
                     .filter(|pick| !heated || !matches!(pick, crate::city_layers::Pick::Rest(_)));
-                let own = self.own_layers().into_iter().map(|own| Item::OwnLayer(own.id));
+                let dir = self.empty_folder(*at).unwrap_or_default();
+                let own = self.own_layers_at(dir).into_iter().map(|own| Item::OwnLayer(own.id));
                 return picks.map(Item::CityLayer).chain(own).collect();
             }
             MenuOf::CityPins { pins, .. } => return pins.iter().map(|pin| Item::CityPin(*pin as u16)).collect(),
@@ -1145,14 +1171,18 @@ impl Model {
             }
             // `✓ no task limit`, `3 tasks at once`.
             Item::RepoLimit(most) => {
-                let MenuOf::Row(ListRow::RepoHead(path)) = &menu.row else { return String::new() };
+                let (MenuOf::Row(ListRow::RepoHead(path)) | MenuOf::RepoLimits(path)) = &menu.row else {
+                    return String::new();
+                };
                 let on = if self.repo_most(path) == most { "✓ " } else { "" };
-                match most {
-                    0 => format!("{on}No task limit"),
-                    1 => format!("{on}1 task at once"),
-                    _ => format!("{on}{most} tasks at once"),
-                }
+                format!("{on}{}", at_once(most))
             }
+            Item::HereLimit(most) => {
+                let on = if self.limits.working == most { "✓ " } else { "" };
+                format!("{on}{}", at_once(most))
+            }
+            Item::LimitsOf(at) => self.repo_limit_said(at).unwrap_or_default(),
+            Item::LimitSettings => self.limits_elsewhere(),
             // Its name, the task's own checked: `✓ atlas`.
             Item::Project(at, _) => {
                 let (MenuOf::TaskProject(id) | MenuOf::HeadProject(id)) = &menu.row else { return String::new() };
@@ -1204,7 +1234,9 @@ impl Model {
             | MenuOf::Snooze(_)
             | MenuOf::Back
             | MenuOf::Awake
-            | MenuOf::CallMode => true,
+            | MenuOf::CallMode
+            | MenuOf::Limits
+            | MenuOf::RepoLimits(_) => true,
             // Not over the side rail's map.
             MenuOf::CityLayers(At::Rail) => self.rail_page() == Some(Page::City),
             MenuOf::CityLayers(at) => self.empty_places().contains(at) && self.city_at(*at).is_some(),
@@ -1441,6 +1473,13 @@ impl Model {
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
             (row, Item::RunSlower) => return Some(Action::TaskSlow { id: Self::menu_task(row)? }),
             (_, Item::FullSpeed(work)) => return Some(Action::WorkPush { work: *work }),
+            (MenuOf::Limits, Item::HereLimit(most)) => return Some(Action::HereLimit { most: *most }),
+            (MenuOf::Limits, Item::LimitsOf(at)) => {
+                let (path, keys) = (self.repos.get(usize::from(*at))?.path.clone(), menu.selected.is_some());
+                return Some(Action::RowMenu { row: MenuOf::RepoLimits(path), dots: menu.dots, keys });
+            }
+            // The shell opens the file: it knows where it is.
+            (MenuOf::Limits, Item::LimitSettings) => return Some(Action::RowMenuClose),
             (MenuOf::CallMode, Item::CallMode(mode)) => return Some(Action::CallMode { mode: *mode }),
             (MenuOf::CityLayers(_), Item::CityLayer(pick)) => {
                 return Some(Action::CityLayers { layers: self.city_layers.picked(*pick) });
@@ -1528,7 +1567,7 @@ impl Model {
             (MenuOf::Row(ListRow::RepoHead(path)), Item::NewWorktree) => {
                 return Some(Action::WorktreeEdit { repo: path.clone() });
             }
-            (MenuOf::Row(ListRow::RepoHead(path)), Item::RepoLimit(most)) => {
+            (MenuOf::Row(ListRow::RepoHead(path)) | MenuOf::RepoLimits(path), Item::RepoLimit(most)) => {
                 return Some(Action::RepoLimit { path: path.clone(), most: *most });
             }
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
@@ -1819,6 +1858,7 @@ impl Model {
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoLimit { path, most } => self.repo_limit(&path, most, effects),
+            Action::HereLimit { most } => self.here_limit(most, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::CloneOpen => self.clone_open(effects),

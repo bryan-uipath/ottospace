@@ -1653,6 +1653,17 @@ pub fn with_value(text: &str, key: &str, value: &serde_json::Value) -> Result<St
     Ok(format!("{bom}{}", spliced.unwrap_or_else(fresh)))
 }
 
+/// `text` with `max_running_tasks.working` set to `most`: the Curtain's stays as the file has it now.
+pub fn with_here_limit(text: &str, most: usize) -> Result<String, String> {
+    let mut limits = match object(text)?.remove("max_running_tasks") {
+        Some(serde_json::Value::Object(limits)) => limits,
+        None => serde_json::Map::new(),
+        Some(_) => return Err("`max_running_tasks` is not `{\"working\": 5, \"curtain\": 10}`".into()),
+    };
+    limits.insert("working".into(), most.into());
+    with_value(text, "max_running_tasks", &limits.into())
+}
+
 /// `text` with `new` as its `theme`; of two that follow macOS, the one for `light` or dark: the other stays
 /// as the file has it now, also one that cannot be read.
 pub fn with_theme(text: &str, new: &crate::model::themes::Choice, light: bool) -> Result<String, String> {
@@ -2830,6 +2841,16 @@ mod tests {
         let line = watch.line().unwrap();
         assert!(!line.chars().any(char::is_control) && line.ends_with('…'), "{line}");
         assert_eq!(line.chars().count(), MAX_PROBLEM + 1);
+    }
+
+    #[test]
+    fn this_macs_limit_is_set_beside_the_curtains() {
+        let set =
+            |text: &str| with_here_limit(text, 3).map(|new| serde_json::from_str::<serde_json::Value>(&new).unwrap());
+        let both = serde_json::json!({"max_running_tasks": {"working": 3, "curtain": 20}});
+        assert_eq!(set(r#"{"max_running_tasks": {"curtain": 20, "working": 5}}"#), Ok(both));
+        assert_eq!(set(""), Ok(serde_json::json!({"max_running_tasks": {"working": 3}})));
+        assert!(set(r#"{"max_running_tasks": 4}"#).is_err());
     }
 
     #[test]
