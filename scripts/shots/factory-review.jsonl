@@ -43,6 +43,7 @@
 {"sleep_ms": 600}
 {"write": "agent-record/ask-3", "text": ""}
 {"until": "viewers.1.factory.moving", "is": 1}
+{"sleep_ms": 1400}
 {"shot": "sent-back"}
 {"until": "viewers.1.factory.held.3", "is": 1}
 {"sleep_ms": 2200}

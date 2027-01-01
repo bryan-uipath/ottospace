@@ -983,7 +983,7 @@ impl Workspace {
             let holds = auto.then(|| self.model.packet_holds(factory, station, packet)).flatten();
             let holds = holds.map(|why| div().text_color(rgb(theme::NEEDS_YOU)).child(why));
             // A try that came back says why.
-            let why = packet.last.as_ref().map(|last| packet_said(("factory-why", n as usize), last));
+            let why = packet.last.as_ref().map(|last| packet_said(("factory-why", n as usize), "", last, ""));
             div().flex().flex_col().pb_1().child(div().flex().child(title)).child(acts).children(holds).children(why)
         });
         let rows: Vec<_> = rows.collect();
@@ -1143,9 +1143,9 @@ impl Workspace {
                     let commit = review.commit.as_deref().and_then(|commit| commit.get(..7));
                     let at = commit.map(|commit| format!(" {commit}")).unwrap_or_default();
                     let found = review.findings.iter().map(|one| format!("\n- {one}")).collect();
-                    (format!("{word}{at}: "), found)
+                    (format!("{word}{at}"), found)
                 });
-                packet_said(("factory-said", n as usize), &(*how, format!("{word}{said}{found}")))
+                packet_said(("factory-said", n as usize), &word, &(*how, said.clone()), &found)
             });
             let row =
                 div().flex().items_center().gap_1().child(title).child(said).children(pr).children(start).child(act);
@@ -1357,18 +1357,23 @@ impl Workspace {
 }
 
 /// How a packet's last try ended: a line of it, all on hover. Its agent's words in quotes, never taken for ours; a
-/// clone's words may be in them.
-fn packet_said(id: impl Into<ElementId>, (how, said): &(How, String)) -> AnyElement {
-    let said = ottospace_core::transcript::clean(said);
+/// clone's words may be in them. `word`: ours, before them; `more`: theirs, on hover alone.
+fn packet_said(id: impl Into<ElementId>, word: &str, (how, said): &(How, String), more: &str) -> AnyElement {
+    let said = ottospace_core::transcript::clean(&format!("{said}{more}"));
     let line = said.lines().next().unwrap_or_default();
     let (line, color) = match how {
         How::Done => (format!("“{line}”"), theme::MUTED),
         How::Failed => (format!("“{line}”"), theme::ERROR),
         How::Stopped => (line.to_string(), theme::MUTED),
     };
-    crate::cut_text(line)
+    let word = (!word.is_empty()).then(|| div().flex_none().text_color(rgb(theme::MUTED)).child(word.to_string()));
+    div()
         .id(id)
-        .text_color(rgb(color))
+        .w_full()
+        .flex()
+        .gap_1()
+        .children(word)
+        .child(div().flex_1().min_w_0().truncate().text_color(rgb(color)).child(line))
         .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(said.clone().into()))))
         .into_any_element()
 }
