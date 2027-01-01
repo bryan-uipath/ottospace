@@ -2957,6 +2957,12 @@ Its own are its `actions`, by name, 2 at most: one runs as you press it, with th
 `pins`, or `heat`, runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. What was there stays up meanwhile, and if it fails: the line says so, its tooltip why.
 At most 8 layers. The state has counts alone, never a pin's words.
 
+### What Runs
+
+With `config_ts` on, ⌘⇧P, What Runs… lists each command, section, status bar item and city layer of `config.ts` and of `config.builtins.ts`, the file that
+comes with Taloplex: what sets it off and its line, and at the row's end its last run since Taloplex started (when it ended and how long it took), or
+that it waits for your click, or that yours replaced it. One that failed says why. ↵ opens its source at its line; nothing runs from here. Its rows are never in the state.
+
 ### Skills
 
 Skills, at the rail's foot under the divider, lists the skills your agents can load: each

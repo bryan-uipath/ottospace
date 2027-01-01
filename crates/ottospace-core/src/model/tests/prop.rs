@@ -1779,6 +1779,7 @@ const MAKERS: &[Make] = &[
     |_| Action::PaletteTasks,
     |_| Action::PaletteFeatures,
     |_| Action::PaletteThemes,
+    |_| Action::PaletteRuns { folder: "/h".into() },
     |_| Action::PaletteGoTo,
     |_| Action::GoToDrill,
     |_| Action::GoToSplit,
@@ -3930,6 +3931,7 @@ const MAKERS: &[Make] = &[
         use crate::model::own_status::{Allowed, Item, OwnStatus};
         use crate::model::own_tags::{Mark, OwnTags, Tag};
         use crate::model::tag_context::Context;
+        use crate::model::what_runs::{Last, Of, What};
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
@@ -3949,7 +3951,7 @@ const MAKERS: &[Make] = &[
             let list = |title: &str, mark| OwnTags { title: title.into(), mark, context: true, every: 10_000 };
             let tags =
                 if g.rng.coin() { vec![list("Mine", Mark::PartOf), list("Tickets", Mark::PointsAt)] } else { vec![] };
-            Registered { commands: vec![own(g)], sections, statuses, tags, layers }
+            Registered { commands: vec![own(g)], sections, statuses, tags, layers, ..Registered::default() }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
         let (folder, layer) = (g.repo_path(), g.rng.below(2) as u16);
@@ -3957,7 +3959,7 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(35) {
+        Action::ConfigTs(match g.rng.below(36) {
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -3983,6 +3985,15 @@ const MAKERS: &[Make] = &[
                 let (read, pin) = (g.rng.below(6) as u64, g.rng.below(3));
                 let beside = g.rng.coin().then(|| g.pane());
                 Step::PinOpen { folder, layer, read, pin, browser: g.rng.coin(), beside }
+            }
+            35 => {
+                let of = [Of::Command, Of::Section, Of::Status, Of::Layer][g.rng.below(4)];
+                let id = g.name(&["one", "Mine", "Skills", "Sentry"]).to_string();
+                let failed = g.rng.coin().then(|| g.text());
+                Step::Ended {
+                    what: What { of, built_in: g.rng.coin(), id },
+                    last: Last { at: g.m.now, took: 400, failed },
+                }
             }
             22 | 23 => Step::ItemRead { id: g.name(&["one", "two"]).into() },
             24 | 25 => {
@@ -9140,6 +9151,7 @@ impl Run {
                 | Action::PaletteTasks
                 | Action::PaletteFeatures
                 | Action::PaletteThemes
+                | Action::PaletteRuns { .. }
                 | Action::PaletteGoTo
                 | Action::GoToDrill
                 | Action::GoToSplit
@@ -12843,6 +12855,12 @@ fn code(sent: &Envelope) -> String {
             }
             _ if token == "Context" && out.starts_with("Action::ConfigTs") => {
                 out += "crate::model::tag_context::Context"
+            }
+            _ if out.starts_with("Action::ConfigTs") && matches!(token.as_str(), "What" | "Last") => {
+                out += &format!("crate::model::what_runs::{token}")
+            }
+            _ if out.starts_with("Action::ConfigTs") && field.as_deref() == Some("of") => {
+                out += &format!("crate::model::what_runs::Of::{token}")
             }
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",
