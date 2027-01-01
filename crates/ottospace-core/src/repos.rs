@@ -42,11 +42,18 @@ pub struct RepoDir {
     pub path: String,
     #[serde(default)]
     pub pinned: bool,
+    /// The most of its tasks that run at once on this Mac (a group's: of each repository in it). 0: no limit.
+    #[serde(default, skip_serializing_if = "unlimited")]
+    pub max_running_tasks: usize,
+}
+
+fn unlimited(most: &usize) -> bool {
+    *most == 0
 }
 
 impl RepoDir {
     pub fn new(text: &str, path: &str) -> RepoDir {
-        RepoDir { text: text.into(), path: path.into(), pinned: false }
+        RepoDir { text: text.into(), path: path.into(), pinned: false, max_running_tasks: 0 }
     }
 }
 
