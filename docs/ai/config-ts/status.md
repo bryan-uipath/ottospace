@@ -93,7 +93,7 @@ The load changes each 2 s: a run per tick is too slow and too dear for it. So li
 that has one starts it.
 
 - Taloplex sends a line as the value changes, the item answers with a line. Measured (bun 1.4.5, 20 updates, one per 2 s): 0.2 ms to
-  answer, 2.8 at most; 1.5 ms of CPU each, 0.07 % of a core; 25 MB resident. A bare item, without `taloplex.ts`: measure again then.
+  answer, 2.8 at most; 1.5 ms of CPU each, 0.07 % of a core; 25 MB resident, for a bare item; in the trial 80 to 95 ([live.md](live.md)).
 - Nothing is sent while no value changes: the values given, not today's rounded texts, which would leave an item stale. The last one is sent again as the process starts.
 - Its argument has a name for each source (`{ load }`), so a second one breaks no file.
 - It ends with the bar not on show, the screen locked and quitting, and starts again as the bar shows.
@@ -157,7 +157,7 @@ status("Mac load", { on: ["mac.load"], live: true, chars: 48, item: ({ load: { c
 - An item of this title takes the built-in's place, as a command or section of a built-in's title does. Its room in a narrow window is the load's.
 - **Then the built-in itself, rebuilt on it in `config.builtins.ts`**, as Skills is for `section`: the test that the API is enough. Shown side by
   side; the Rust drawing goes only once it is as good: in a narrow window the dots, then the network, then the rest; the hover, of up to 14 lines (a row's is cut at 12). That is about
-  25 MB of memory for everyone, once, for all that is live after it ([plan.md](plan.md), the goal).
+  80 to 95 MB of memory for everyone, once, for all that is live after it ([plan.md](plan.md), the goal).
 
 ## Language servers
 

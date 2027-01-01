@@ -639,6 +639,8 @@ mod tests {
         assert!(holds(&record(own, Some(now))) && holds(&record(own, None)));
         // A record written a day before this process started: the pid is used again. Not held.
         assert!(!holds(&record(own, Some(now - 86_400_000))));
+        // Root's process with that pid (`login`, launchd): its start is read too.
+        assert!(!holds(&record(1, Some(1_000_000_000_000))));
         // A process that is gone holds nothing.
         assert!(!holds(&record(i32::MAX as u32, Some(now))));
     }

@@ -33,13 +33,6 @@ pub struct OwnTags {
     pub every: u64,
 }
 
-impl OwnTags {
-    /// What the user's yes is kept by.
-    fn id(&self) -> String {
-        tags_title(&self.title)
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TagKind {
@@ -70,7 +63,6 @@ pub struct Tag {
 /// A name a task can be tagged with, whoever gave it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Tagged<'a> {
-    pub(crate) name: &'a str,
     pub(crate) title: &'a str,
     pub(crate) area: bool,
     /// Its folder, or the file it is.
@@ -82,7 +74,6 @@ pub(crate) struct Tagged<'a> {
 impl<'a> From<&'a Tag> for Tagged<'a> {
     fn from(tag: &'a Tag) -> Self {
         Self {
-            name: &tag.name,
             title: tag.title.as_deref().unwrap_or(&tag.name),
             area: tag.kind == TagKind::Area,
             path: tag.folder.as_deref().or(tag.note.as_deref()),
@@ -95,8 +86,9 @@ impl<'a> From<&'a Tag> for Tagged<'a> {
 #[derive(Debug, PartialEq)]
 struct Held {
     title: String,
-    /// The text it was read of.
+    /// The text it was last read of, and the one `tags` are of: a read that fails leaves them.
     hash: String,
+    given: String,
     tags: Vec<Tag>,
     /// When the last read ended (ms); 0: none in this run of Taloplex.
     ended: u64,
@@ -162,7 +154,6 @@ impl Model {
     pub(crate) fn tagged(&self, name: &str) -> Option<Tagged<'_>> {
         match self.project_named(name) {
             Some(project) => Some(Tagged {
-                name: crate::focus::project_name(&project.path),
                 title: &project.title,
                 area: self.is_area(project),
                 path: Some(&project.path),
@@ -174,7 +165,7 @@ impl Model {
     }
 
     fn tags_wait(&self, own: &OwnTags) -> bool {
-        !self.config_ts.items.lets(&own.id())
+        !self.config_ts.items.lets(&tags_title(&own.title))
     }
 
     /// The lists that wait for the user's yes.
@@ -195,7 +186,7 @@ impl Model {
 
     /// What the text on gives leave to: with its items (`items_settle_yes`).
     pub(super) fn tag_ids(&self) -> impl Iterator<Item = String> + '_ {
-        self.config_ts_tags().iter().map(OwnTags::id)
+        self.config_ts_tags().iter().map(|own| tags_title(&own.title))
     }
 
     /// A list of the names is on show: the box, Tasks or the week's focus.
@@ -232,6 +223,7 @@ impl Model {
                     let held = |(title, tags)| Held {
                         title,
                         hash: hash.clone(),
+                        given: hash.clone(),
                         tags: cleaned(tags),
                         ended: 0,
                         failed: false,
@@ -255,21 +247,26 @@ impl Model {
                     return;
                 }
                 let at = self.own_tags.held.iter().position(|held| held.title == title).unwrap_or_else(|| {
-                    let none =
-                        Held { title: title.clone(), hash: String::new(), tags: vec![], ended: 0, failed: false };
+                    let none = Held {
+                        title: title.clone(),
+                        hash: String::new(),
+                        given: String::new(),
+                        tags: vec![],
+                        ended: 0,
+                        failed: false,
+                    };
                     self.own_tags.held.push(none);
                     self.own_tags.held.len() - 1
                 });
                 let held = &mut self.own_tags.held[at];
-                let anew = std::mem::replace(&mut held.hash, hash.clone()) != hash;
-                held.ended = now;
+                (held.hash, held.ended) = (hash.clone(), now);
                 match said {
                     Ok(tags) => {
                         let tags = cleaned(tags);
                         held.failed = false;
-                        if anew || held.tags != tags {
-                            held.tags = tags;
-                            let of = self.own_tags.held.iter().filter(|held| held.hash == hash);
+                        if held.given != hash || held.tags != tags {
+                            (held.given, held.tags) = (hash.clone(), tags);
+                            let of = self.own_tags.held.iter().filter(|held| held.given == hash);
                             let lists = of.map(|held| (held.title.clone(), held.tags.clone())).collect();
                             effects.push(Effect::ConfigTsTagsKeep { hash, lists });
                         }
@@ -467,7 +464,7 @@ mod tests {
         let start = |hash: &str| {
             let mut m = Model::default();
             m.features = m.features.with(Feature::ConfigTs, true);
-            read(&mut m, "a", Allowed::These(vec![list("Mine").id()]));
+            read(&mut m, "a", Allowed::These(vec![tags_title("Mine")]));
             step(&mut m, kept(hash));
             m
         };
@@ -532,6 +529,18 @@ mod tests {
         assert!(card.ends_with("added “New”; its new tags wait until you turn config.ts off and on"), "{card}");
         save(&mut m, "c", &["New"]);
         assert_eq!(names(&m), [""; 0], "gone from the file");
+    }
+
+    #[test]
+    fn a_failed_read_of_a_new_text_keeps_no_names_as_that_texts() {
+        let mut m = on(&["One", "Two"]);
+        says(&mut m, 5, Ok(vec![tag("atlas")]));
+        says(&mut m, 5, Ok(vec![tag("beacon")]));
+        save(&mut m, "b", &["One", "Two"]);
+        says(&mut m, 9, Err("no"));
+        let lists = vec![("Two".to_string(), vec![tag("cobalt")])];
+        assert_eq!(says(&mut m, 9, Ok(vec![tag("cobalt")])), [Effect::ConfigTsTagsKeep { hash: "b".into(), lists }]);
+        assert_eq!(names(&m), ["atlas", "cobalt"], "up until it is read");
     }
 
     #[test]

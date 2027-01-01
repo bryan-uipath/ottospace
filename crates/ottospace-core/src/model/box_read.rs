@@ -396,6 +396,11 @@ impl<'a> BoxRead<'a> {
                 }
                 '@' => {
                     let label = self.agent_label(&choices.agent);
+                    // An alias, or the worker on one, says the model it stands for: `astra · gpt-6.3-astra`.
+                    let label = match self.alias(&choices.agent) {
+                        Some((_, model)) => format!("{label} · {}", self.model_label(None, &model)),
+                        None => label,
+                    };
                     let colour = self.shown_colour(&choices.agent);
                     Shown { colour, ..shown(label, !choices.default) }
                 }
@@ -485,7 +490,7 @@ impl<'a> BoxRead<'a> {
     }
 
     pub fn compose_tip(&self) -> Option<String> {
-        if matches!(self.mark_input, Some(MarkInput::Name { .. })) {
+        if matches!(self.inline_input, Some(InlineInput::Name { .. })) {
             return Some("↵ takes the name · Esc cancels".into());
         }
         let status = self.compose_status()?;

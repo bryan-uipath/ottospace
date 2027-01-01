@@ -657,8 +657,9 @@ impl crate::model::Model {
 
     /// Task `id`'s project for its own agent's `workspace` request.
     pub(crate) fn project_view(&self, id: crate::tasks::TaskId) -> Option<ProjectView> {
-        let project = self.tagged(self.tasks.get(id)?.project.as_deref()?)?;
-        let others = self.open_by_name().remove(&project.name.to_lowercase()).unwrap_or_default();
+        let name = self.tasks.get(id)?.project.as_deref()?;
+        let project = self.tagged(name)?;
+        let others = self.open_by_name().remove(&name.to_lowercase()).unwrap_or_default();
         let others = others.into_iter().filter(|(_, task)| task.id != id);
         let tasks = others.map(|(state, task)| TaskView { id: task.id, title: task.title.clone(), state });
         Some(ProjectView {
@@ -751,24 +752,24 @@ impl crate::model::Model {
     /// The section's +, or New Project: the section shows, with a field for the name; or the shell makes
     /// an idea's page or asks for a folder.
     pub(crate) fn project_add(&mut self, add: Add, effects: &mut Vec<crate::Effect>) {
-        use crate::marks::MarkInput;
+        use crate::inline_input::InlineInput;
         if !self.projects.on {
             return;
         }
-        let named = |area| MarkInput::Project { area, set: None, text: crate::edit::Field::new("", MAX_NAME) };
+        let named = |area| InlineInput::Project { area, set: None, text: crate::edit::Field::new("", MAX_NAME) };
         let input = match add {
             Add::Project => named(false),
             Add::Area => named(true),
-            Add::Todo => MarkInput::Todo { text: crate::edit::Field::new("", crate::todo::MAX_WORDS) },
+            Add::Todo => InlineInput::Todo { text: crate::edit::Field::new("", crate::todo::MAX_WORDS) },
             Add::Idea => return effects.push(crate::Effect::IdeaNew),
             Add::Folder => return effects.push(crate::Effect::PickNotesFolder),
         };
         self.name_over_talk(effects);
-        if self.mark_input_may_start() {
+        if self.inline_may_start() {
             if self.sidebar() != Some(crate::Section::Projects) {
                 self.act(crate::Action::ToggleSection { section: crate::Section::Projects }, effects);
             }
-            self.mark_input = Some(input);
+            self.inline_input = Some(input);
         }
     }
 
@@ -776,7 +777,7 @@ impl crate::model::Model {
     pub(crate) fn project_submit(&mut self, area: bool, title: &str, effects: &mut Vec<crate::Effect>) {
         let title = title.trim().to_string();
         if title.is_empty() {
-            self.mark_input = None;
+            self.inline_input = None;
             return;
         }
         let Some(name) = folder_of(&title) else {
@@ -787,7 +788,7 @@ impl crate::model::Model {
         if self.project_named(&name).is_some() {
             return effects.push(crate::Effect::Notice { text: NAME_TAKEN.into() });
         }
-        self.mark_input = None;
+        self.inline_input = None;
         effects.push(crate::Effect::ProjectMake { area, name, title });
     }
 
@@ -812,14 +813,14 @@ impl crate::model::Model {
         if closed {
             self.projects.todos.ticked.clear();
         }
-        let set = match &self.mark_input {
-            Some(crate::marks::MarkInput::Project { set, .. }) => set,
-            Some(crate::marks::MarkInput::Todo { .. }) => &None,
+        let set = match &self.inline_input {
+            Some(crate::inline_input::InlineInput::Project { set, .. }) => set,
+            Some(crate::inline_input::InlineInput::Todo { .. }) => &None,
             _ => return,
         };
         let row = |path: &String| crate::list::ListRow::ProjectEntry(path.clone());
         if closed || set.as_ref().is_some_and(|(path, _)| !self.list_rows().contains(&row(path))) {
-            self.mark_input = None;
+            self.inline_input = None;
         }
     }
 
@@ -830,7 +831,7 @@ impl crate::model::Model {
             self.put_compose_aside();
         }
         self.name_over_talk(effects);
-        let Some(front) = self.projects.entry(&path).map(|p| &p.front).filter(|_| self.mark_input_may_start()) else {
+        let Some(front) = self.projects.entry(&path).map(|p| &p.front).filter(|_| self.inline_may_start()) else {
             return;
         };
         let now = match key {
@@ -839,7 +840,8 @@ impl crate::model::Model {
             Key::Link => None,
         };
         let text = crate::edit::Field::new(&now.unwrap_or_default(), crate::links::MAX_LINK);
-        self.mark_input = Some(crate::marks::MarkInput::Project { area: false, set: Some((path, key)), text });
+        self.inline_input =
+            Some(crate::inline_input::InlineInput::Project { area: false, set: Some((path, key)), text });
     }
 
     /// ↵ on it: written in the note. What cannot be read stays to fix; no link typed ends it.
@@ -847,14 +849,14 @@ impl crate::model::Model {
         // Nor one its note says that could not be read: the field did not show it.
         let unread = self.projects.entry(path).is_some_and(|p| p.front.unread.contains(&key.key()));
         if typed.trim().is_empty() && (key == Key::Link || unread) {
-            self.mark_input = None;
+            self.inline_input = None;
             return;
         }
         let today = ((self.now / 1_000) as i64 + self.zone.at(self.now)).div_euclid(86_400);
         match key.typed(typed, today) {
             Ok(set) => {
                 if self.project_set(path, set, effects) {
-                    self.mark_input = None;
+                    self.inline_input = None;
                 }
             }
             Err(why) => effects.push(crate::Effect::Notice { text: why.into() }),
@@ -1132,7 +1134,7 @@ mod tests {
         use crate::edit::Edit;
         m.update(crate::Action::FieldEdit { edit: Edit::SelectAll });
         m.update(crate::Action::FieldEdit { edit: Edit::Insert(name.into()) });
-        m.update(crate::Action::MarkSubmit)
+        m.update(crate::Action::InlineSubmit)
     }
 
     /// Its four ways to start are rows: the one list mode is on stays through a read of the same nothing and
@@ -1148,9 +1150,9 @@ mod tests {
         m.update(set(false).sent_by(Origin::System));
         assert_eq!(m.empty_selected(), Some(2), "read again, still nothing");
         m.update(Action::ProjectAdd { add: super::Add::Todo });
-        assert!(m.mark_input.is_some());
-        m.update(Action::MarkCancel);
-        assert_eq!((m.mark_input.is_some(), m.empty_selected()), (false, Some(2)));
+        assert!(m.inline_input.is_some());
+        m.update(Action::InlineCancel);
+        assert_eq!((m.inline_input.is_some(), m.empty_selected()), (false, Some(2)));
         m.update(set(true).sent_by(Origin::System));
         assert!(m.list_rows().is_empty(), "what is not drawn is no row");
     }
@@ -1164,9 +1166,9 @@ mod tests {
         assert!(m.field_hidden(), "a title is never in the state");
         // One no task could name stays to fix.
         let said = name_it(&mut m, "2027");
-        assert!(matches!(&said[..], [Effect::Notice { .. }]) && m.mark_input.is_some(), "{said:?}");
+        assert!(matches!(&said[..], [Effect::Notice { .. }]) && m.inline_input.is_some(), "{said:?}");
         let make = Effect::ProjectMake { area: false, name: "offline-sync".into(), title: "Offline sync".into() };
-        assert!(name_it(&mut m, " Offline sync ").contains(&make) && m.mark_input.is_none());
+        assert!(name_it(&mut m, " Offline sync ").contains(&make) && m.inline_input.is_none());
         let note = "/n/projects/offline-sync/README.md";
         let made = Project { note: Some(note.into()), ..project("/n/projects/offline-sync", "Offline sync", 1) };
         m.update(Action::ProjectMade { area: false, project: made, stamp: Some([1, 0, 1]) });
@@ -1176,17 +1178,17 @@ mod tests {
         assert!(m.projects.open.contains("/n/projects/offline-sync"));
         // An area of that name is refused: a task's tag is of one of them.
         m.update(Action::ProjectAdd { add: Add::Area });
-        assert!(matches!(&name_it(&mut m, "offline sync")[..], [Effect::Notice { .. }]) && m.mark_input.is_some());
+        assert!(matches!(&name_it(&mut m, "offline sync")[..], [Effect::Notice { .. }]) && m.inline_input.is_some());
         // The section closed: so is the field. Nothing typed makes nothing.
         m.update(Action::ToggleSection { section: Section::Projects });
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         m.update(Action::ProjectAdd { add: Add::Area });
-        assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
+        assert!(m.update(Action::InlineSubmit).is_empty() && m.inline_input.is_none());
         // A client starts none, nor types or keeps one.
         m.update(Action::ProjectAdd { add: Add::Area }.sent_by(Origin::Socket));
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         m.update(Action::ProjectAdd { add: Add::Project });
-        assert!(m.update(Action::MarkSubmit.sent_by(Origin::Socket)).is_empty() && m.mark_input.is_some());
+        assert!(m.update(Action::InlineSubmit.sent_by(Origin::Socket)).is_empty() && m.inline_input.is_some());
     }
 
     #[test]
@@ -1222,23 +1224,23 @@ mod tests {
         choose(&mut m, 2);
         assert_eq!(m.field().map(|(_, text)| text.text().to_string()), Some(iso(20_000)));
         assert!(m.field_hidden() && !serde_json::to_string(&m).unwrap().contains("sync"));
-        assert!(matches!(&name_it(&mut m, "soon")[..], [Effect::Notice { .. }]) && m.mark_input.is_some());
+        assert!(matches!(&name_it(&mut m, "soon")[..], [Effect::Notice { .. }]) && m.inline_input.is_some());
         assert_eq!(name_it(&mut m, "2027-01-15"), [write(Set::Due(Some(20_833)))]);
         choose(&mut m, 3);
         assert_eq!(name_it(&mut m, "~/code/app"), [write(Set::Link("~/code/app".into()))]);
         choose(&mut m, 3);
-        assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
+        assert!(m.update(Action::InlineSubmit).is_empty() && m.inline_input.is_none());
         // One its note says that could not be read is not taken for none.
         let mut odd = sync.clone();
         odd.front = Front { unread: vec!["due"], ..Front::default() };
         m.update(set(vec![odd]));
         choose(&mut m, 2);
-        assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
+        assert!(m.update(Action::InlineSubmit).is_empty() && m.inline_input.is_none());
         // Its row gone: so is the field.
         choose(&mut m, 0);
-        assert!(m.mark_input.is_some());
+        assert!(m.inline_input.is_some());
         m.update(set(vec![]));
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         // A folder whose note is only its last page gets a README of its own, unless that page says something.
         let page = Project { note: Some("/n/projects/x/log.md".into()), ..project("/n/projects/x", "x", 1) };
         assert_eq!(page.front_note(), "/n/projects/x/README.md");
@@ -1263,11 +1265,11 @@ mod tests {
         }
         m.update(Action::RowMenu { row: MenuOf::ProjectsAdd, dots: None, keys: false });
         m.update(Action::RowMenuChoose { index: Some(1) });
-        assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Project { area: true, .. })));
+        assert!(matches!(m.inline_input, Some(crate::inline_input::InlineInput::Project { area: true, .. })));
         // A client's change of section would end the typing: the rest would go to a terminal.
         m.update(Action::ToggleSection { section: crate::Section::Tasks }.sent_by(crate::Origin::Socket));
         m.update(Action::CloseSidebar.sent_by(crate::Origin::Socket));
-        assert!(m.mark_input.is_some() && m.sidebar() == Some(crate::Section::Projects));
+        assert!(m.inline_input.is_some() && m.sidebar() == Some(crate::Section::Projects));
     }
 
     /// Review: with the keyboard in the new-task box, New project did nothing and said nothing.
@@ -1283,8 +1285,8 @@ mod tests {
         assert_eq!(m.mode(), Mode::Compose);
         m.update(Action::RowMenu { row: MenuOf::ProjectsAdd, dots: None, keys: false });
         m.update(Action::RowMenuChoose { index: Some(0) });
-        assert!(m.mark_input.is_some(), "the box in the way");
-        m.update(Action::MarkCancel);
+        assert!(m.inline_input.is_some(), "the box in the way");
+        m.update(Action::InlineCancel);
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(m.compose_line().map(String::as_str), Some("half"));
         m.update(Action::CloseCompose);

@@ -5,7 +5,7 @@ use gpui::{Context, Window};
 use ottospace_core::workbook::History;
 use ottospace_core::{Action, PaneId};
 
-use crate::{Workspace, config, marks, now_ms};
+use crate::{Workspace, config, host_window, now_ms};
 
 impl Workspace {
     /// Each terminal's last lines (`workbook_scrollback_lines`) and the command in front, for the
@@ -23,7 +23,7 @@ impl Workspace {
     /// + on the top row: a new workbook of no tab, its space open with one empty tab. Never the
     /// tab on show. Refused (for who sent it, or behind what has the keyboard), the status bar says why.
     pub(crate) fn new_workspace(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let action = Action::WorkbookNew { uid: marks::new_uid() };
+        let action = Action::WorkbookNew { uid: host_window::new_uid() };
         if let Some(why) = self.model.refusal(&action, self.input).or(self.model.waits_for(&action, self.input)) {
             self.error = Some(why.into());
             cx.notify();

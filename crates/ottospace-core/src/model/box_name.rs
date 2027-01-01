@@ -5,7 +5,7 @@ use super::Model;
 use super::personas::WORKER;
 use crate::agents;
 use crate::edit::Field;
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 use crate::runner::RunnerId;
 
 /// A file's name of what was typed: lowercase words joined by hyphens. e.g. `CI check!` → `ci-check`.
@@ -51,16 +51,17 @@ impl Model {
     /// The name picker: its field, the user's alone, over the box.
     pub(super) fn name_type(&mut self) {
         if self.box_names() && self.by_user && self.composing() {
-            self.mark_input = Some(MarkInput::Name { text: Field::new(&self.compose_name, crate::applets::MAX_NAME) });
+            self.inline_input =
+                Some(InlineInput::Name { text: Field::new(&self.compose_name, crate::applets::MAX_NAME) });
         }
     }
 
     /// The name typed is kept (none: named from what it does), and the keyboard is the line's again. One that will
     /// not do is said at once, and at ↵.
     pub(crate) fn name_typed(&mut self) {
-        let Some(MarkInput::Name { text }) = &self.mark_input else { return };
+        let Some(InlineInput::Name { text }) = &self.inline_input else { return };
         let typed = crate::spoken::one_line(text.text());
-        self.mark_input = None;
+        self.inline_input = None;
         let file = Some(file_name(&typed)).filter(|name| !name.is_empty() && !self.compose_applet);
         // As typed where no file's name is left of it: it is shown, and refused.
         self.compose_name = file.unwrap_or(typed);
@@ -73,8 +74,8 @@ impl Model {
     /// The name's field goes with its box, whoever closed it.
     pub(super) fn settle_name(&mut self) {
         let boxed = self.compose_modal() && self.box_names();
-        if matches!(self.mark_input, Some(MarkInput::Name { .. })) && !boxed {
-            self.mark_input = None;
+        if matches!(self.inline_input, Some(InlineInput::Name { .. })) && !boxed {
+            self.inline_input = None;
         }
     }
 
@@ -114,7 +115,7 @@ mod tests {
         m.compose_name.clear();
         m.update(Action::ComposePicker { mark: Some(NAME) });
         m.update(Action::FieldEdit { edit: Edit::Insert(words.into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert!(m.composing(), "the line has the keyboard again");
     }
 
@@ -195,7 +196,7 @@ mod tests {
         assert!(!m.compose_pickers().contains(&NAME));
         assert_eq!(m.box_does(), Some("Customize agent"));
         m.update(Action::ComposePicker { mark: Some(NAME) });
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         m.update(Action::CloseCompose);
 
         m.update(Action::AgentDraft { name: None });

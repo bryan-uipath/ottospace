@@ -7,8 +7,8 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 /** What a call that fails throws. Go by `code`: the words change. */
 export type Failure = Error & {
   code:
-    | "bad_input" // Not as the call takes it: a key that is empty or over 200 bytes of UTF-8, a value that holds itself, an event there is none of.
-    | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all; what `fetch` sends over 1 MB, or is answered over 5 MB.
+    | "bad_input" // Not as the call takes it: a key that is empty or over 200 bytes of UTF-8, a value that holds itself, an event there is none of; `log`: text.
+    | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all; what `fetch` sends over 1 MB, or is answered over 5 MB; a `log` line over 1 KB.
     | "unavailable" // It could not be read or written now; the host did not answer, or the user put the question off (ask again after their next click, not in a loop); in `config.ts`, or asked at its top level, not in a command.
     | "not_approved" // `fetch`: `app.json` does not list the host, or lists it only to read, or the user blocked it.
     | "busy" // `fetch`: too many at once.
@@ -159,6 +159,30 @@ export type Tag = {
   about?: Record<string, string>;
 };
 
+/** The checkout a city is the map of. */
+export type Repo = { /** Its repository's name, else its folder's. */ name: string; /** A full path. */ folder: string };
+
+/** A place in the code city. */
+export type Spot = {
+  /** A file, from the checkout's top or by its full path. One that is not in the city is counted, never drawn elsewhere. */
+  path: string;
+  /** From 1. */
+  line?: number;
+  /** Its name in the city; the file's if left out. */
+  title?: string;
+  /** Shown as the pointer rests on it; lines are kept. */
+  hover?: string;
+};
+
+/** A dot of a city layer. */
+export type Pin = Spot & {
+  tone?: "dim" | "error";
+  /** How large it is beside the layer's others, from 0; the largest are named. Pins drawn as one add up. */
+  value?: number;
+  /** The `https` page a click opens, with no space in it, `%20` too; the file if left out. */
+  url?: string;
+};
+
 /** The page's global `taloplex`, in an app. */
 export type App = {
   /** Call it once the page has drawn. */
@@ -166,6 +190,8 @@ export type App = {
   store: Store;
   /** Asks a host that `uses` of `app.json` lists and the user allowed, over `https:`. No redirect is followed. */
   fetch(url: string, how?: Request): Promise<{ status: number; body: string }>;
+  /** A line in the user's log, for work that is slow or fails: a fixed snake_case name, at most 8 fields, never text. */
+  log(name: string, fields?: Record<string, number | boolean>): Promise<void>;
   theme: { readonly kind: "light" | "dark" };
   /** Hears another theme (the CSS variables have changed by then), until the function it gives is called. */
   on(name: "theme", heard: () => void): () => void;

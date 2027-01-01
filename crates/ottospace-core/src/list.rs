@@ -11,6 +11,8 @@ pub enum ListGroup {
     /// The agents Taloplex has, or the user's own.
     BuiltIn,
     Saved,
+    /// Each model family's newest model (`Model::aliases`): its heading alone is a row.
+    Latest,
     /// The changed files of an area (Changes).
     Changes(crate::changes::Area),
     /// A heading of a section `config.ts` gave, by the section's number and its key.
@@ -34,6 +36,9 @@ pub enum ListRow {
     /// A project of the Project view (`None`: no project), and its "Done" line. Opening one folds or unfolds it.
     Project(Option<String>),
     ProjectDone(Option<String>),
+    /// A machine of the Machine view, by name (`None`: this Mac), and its "Done" line, as a project's.
+    Machine(Option<String>),
+    MachineDone(Option<String>),
     /// A session no task has adopted, by runner and id.
     Session(String, String),
     /// A meeting of the Calendar section, by its id. Opening it joins it.

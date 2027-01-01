@@ -37,6 +37,7 @@ use crate::look::rgb;
 use crate::markdown::{self, Align, Block, Callout, Span};
 use crate::scrollbar::Fade;
 use crate::text_runs::Runs;
+use crate::workers::briefs::Given;
 use crate::{Tooltip, Workspace};
 
 /// Whose markdown is drawn, for its links and pictures: a conversation's (inside its task's
@@ -76,6 +77,8 @@ pub struct Look {
     /// Each reply's blocks, by entry, with the revision they were made from (`Item::rev`) and the
     /// grammars' queries built by then (`syntax::built`): a fence's lexer colours, made again.
     parsed: HashMap<u64, ((u64, usize), Rc<Vec<Block>>)>,
+    /// The machine's pieces kept here as `parsed` was made, by number.
+    pieces: Vec<u32>,
     /// The user opened the ended agent's stderr (`Drawer::details`).
     details: bool,
     /// Its context dot's list is open: what ottospace added to the agent's run.
@@ -727,10 +730,18 @@ impl Workspace {
         subject: &Subject,
         worker: ottospace_core::workers::WorkerId,
         start: &Start,
+        brief: Option<&str>,
     ) -> Result<Option<String>, String> {
         let Start::New(launch) = start else { return Err("a worker's session goes on only while it runs".into()) };
-        let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task_id = subject.task().ok_or("a worker runs tasks only")?;
+        // A moved task's agent has them told already: its kept job says so after a quit. Still being written: they
+        // join its job then (`captures_kept`).
+        let kept = self.model.tasks.get(task_id).and_then(|task| task.job.as_ref());
+        let resumed = kept.is_some_and(|j| j.resumes() && j.worker == worker && j.work.is_some());
+        let moved = resumed || self.model.work_of(task_id).is_some();
+        let brief = brief.filter(|_| !moved && !self.workers.jobs.waits(task_id));
+        let mut given = brief.map(|_| self.given_of(task_id, launch.images.len())).unwrap_or_default();
+        let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
         let moved = self.model.work_of(task_id);
@@ -738,6 +749,20 @@ impl Workspace {
         let fresh = kept.is_none();
         let mut left = Vec::new();
         let record = match kept {
+            // Kept with no brief (a quit while its captures were written, or an older build): told now if its worker
+            // cannot have it, else its pictures would go unnamed.
+            Some(mut record) if !record.prompt.contains(agents::BRIEF_BELOW) => {
+                match record.stage {
+                    ottospace_core::workers::JobState::Unsent => record.prompt += &given.text,
+                    // Its prompt is sent again as it was, so without them.
+                    _ => {
+                        if !std::mem::take(&mut given.images).is_empty() {
+                            left.push("its captures (an older Taloplex sent it)".into());
+                        }
+                    }
+                }
+                record
+            }
             Some(record) => record,
             None => {
                 // The worker grants a folder by its repository's name: the alias its routing checked.
@@ -758,7 +783,7 @@ impl Workspace {
                     own: (moved.is_none() && alias != ottospace_core::workers::HOME_ALIAS)
                         .then(|| launch.title.clone()),
                     alias,
-                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]),
+                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]) + &given.text,
                     policy_rev: w.policy_rev,
                     effort: launch.effort.clone(),
                     told: told.text,
@@ -772,12 +797,13 @@ impl Workspace {
         };
         let job = ottospace_link::msg::JobId(record.id.clone());
         let unsent = record.stage == ottospace_core::workers::JobState::Unsent;
+        left.extend(given.left.into_iter().filter(|_| unsent));
         let (name, up) = (w.name.clone(), w.link == ottospace_core::workers::Link::Up);
+        // As the brief names them: its own first.
+        let images = [given.images, self.images_of(&launch.images)].concat();
         let remote = self.workers.jobs.start(worker, task_id, record);
+        self.workers.jobs.picture(&job, &images);
         // What a worker's `Start` cannot carry is said, never dropped unseen.
-        if fresh && !launch.images.is_empty() {
-            left.push("its images".into());
-        }
         if !left.is_empty() {
             self.workers.jobs.note(&job, &format!("Not sent to the worker: {}.", left.join("; ")));
         }
@@ -810,6 +836,22 @@ impl Workspace {
         };
         self.drawer.native.insert(subject.clone(), native);
         Ok(None)
+    }
+
+    /// Task `id`'s captures for a machine, beside `pasted` images.
+    fn given_of(&mut self, id: TaskId, pasted: usize) -> Given {
+        self.brief_of(id).map_or_else(Given::gone, |shown| Given::of(shown, pasted))
+    }
+
+    /// Task `id`'s captures are written: a job of its that waited for them has them, and may start.
+    pub(crate) fn captures_kept(&mut self, id: TaskId) {
+        let pasted = self.model.tasks.get(id).map(|task| task.images.clone()).unwrap_or_default();
+        if self.workers.jobs.unsent(id) {
+            let given = self.given_of(id, pasted.len());
+            let images = [given.images, self.images_of(&pasted)].concat();
+            self.workers.jobs.captured(id, &given.text, &images, &given.left);
+        }
+        self.workers.jobs.wait(id, false);
     }
 
     /// True if the conversation is drawn natively: its agent runs so; or no terminal of it does
@@ -1027,21 +1069,38 @@ impl Workspace {
         for subject in subjects.iter().chain(&self.model.talk_lane()) {
             let Some(chat) = self.model.chat(subject) else { continue };
             let repo = self.repo_of(subject);
+            let task = subject.task();
+            let kept = |p: &ottospace_core::evidence::Proof| p.there.is_some().then_some(p.n);
+            let pieces: Vec<u32> =
+                task.into_iter().flat_map(|id| self.model.evidence.of(id)).filter_map(kept).collect();
+            let evidence = task.and_then(evidence_of);
             let look = self.drawer.looks.entry(subject.clone()).or_default();
             let ids: HashSet<u64> = chat.transcript.items().map(|item| item.id).collect();
             look.parsed.retain(|id, _| ids.contains(id));
+            // A piece may be kept, or let go, after the reply that names it was read.
+            let changed = look.pieces != pieces;
+            look.pieces = pieces;
             picture(subject, &chat.transcript);
             for item in chat.transcript.items() {
                 let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
                 let made = (item.rev, crate::syntax::built());
-                if look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
+                let away = task.zip(item.there);
+                let again = changed && away.is_some() && text.text().contains("![");
+                if !again && look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
                     continue;
                 }
                 recoloured |= look.parsed.get(&item.id).is_some_and(|((rev, _), _)| *rev == item.rev);
                 let text = ottospace_core::chat_page::settled(text.text(), *streaming);
-                let blocks = markdown::parse_reply(text, repo.as_deref(), shared.as_deref());
-                images(&blocks, &mut |path| wanted.push((path.to_string(), repo.clone())));
+                let blocks = match away {
+                    Some((task, newest)) => markdown::parse_away(text, repo.as_deref(), &|raw| {
+                        let n = self.model.evidence.called(task, raw, newest)?.n;
+                        Some(crate::evidence::kept_copy(&self.model, task, n)?.to_string_lossy().into_owned())
+                    }),
+                    None => markdown::parse_reply(text, repo.as_deref(), shared.as_deref()),
+                };
+                let root = if away.is_some() { &evidence } else { &repo };
+                images(&blocks, &mut |path| wanted.push((path.to_string(), root.clone())));
                 look.parsed.insert(item.id, (made, Rc::new(blocks)));
             }
         }
@@ -1051,7 +1110,16 @@ impl Workspace {
         // Read message images no transcript on show (nor Quick Look) holds are let go.
         let dirs = [crate::config::images_dir(), crate::config::materials_dir()];
         let look = self.model.quick_look.as_ref().map_or(&[][..], |look| &look.pictures[..]);
+        // A machine's piece let go: its picture too.
+        let evidence = crate::config::evidence_dir();
+        let gone = |path: &String| {
+            evidence.as_ref().is_some_and(|dir| Path::new(path).starts_with(dir))
+                && !crate::evidence::keeps(&self.model, path)
+        };
         let kept = |path: &String| {
+            if gone(path) {
+                return look.contains(path);
+            }
             !dirs.iter().flatten().any(|dir| Path::new(path).starts_with(dir))
                 || pictured.iter().any(|(p, _)| p == path)
                 || look.contains(path)
@@ -2670,7 +2738,7 @@ pub(crate) fn image_file(dir: &Path, image: &ottospace_core::tasks::Pasted) -> O
 }
 
 /// `name` in `dir`: a regular file in a folder, neither a symlink.
-fn plain_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn plain_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
     // The folder itself a folder, not a symlink to one elsewhere.
     if !std::fs::symlink_metadata(dir).ok()?.file_type().is_dir() {
         return None;
@@ -2718,6 +2786,11 @@ fn may_show(real: &std::path::Path, root: Option<&std::path::Path>) -> bool {
         .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()))
         .and_then(|dir| std::fs::canonicalize(dir).ok());
     root.is_some_and(|root| real.starts_with(root)) || shared.is_some_and(|shared| real.starts_with(shared))
+}
+
+/// The folder of `task`'s kept evidence.
+fn evidence_of(task: ottospace_core::tasks::TaskId) -> Option<String> {
+    Some(crate::config::evidence_dir()?.join(task.to_string()).to_string_lossy().into_owned())
 }
 
 /// Reads a local image for a thumbnail, off the main thread: inside the repository once its
@@ -2887,7 +2960,7 @@ impl Workspace {
     }
 
     /// Picture `path` of `pictures` (a reply's, as drawn), as its click: Quick Look over them all;
-    /// `cmd`: open beside. Only one in the task's repository or the shared folder.
+    /// `cmd`: open beside. Only one in the task's repository, its kept evidence or the shared folder.
     pub(crate) fn open_picture(
         &mut self,
         of: &Links,
@@ -2897,12 +2970,14 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let root = match of {
-            Links::Chat(subject) => self.repo_of(subject).and_then(|root| std::fs::canonicalize(root).ok()),
-            Links::File { .. } => None,
+        let roots = match of {
+            Links::Chat(subject) => [self.repo_of(subject), subject.task().and_then(evidence_of)],
+            Links::File { .. } => [None, None],
         };
+        let roots = roots.map(|root| root.and_then(|root| std::fs::canonicalize(root).ok()));
         let inside = |shown: &String| {
-            let real = std::fs::canonicalize(shown).ok().filter(|real| may_show(real, root.as_deref()))?;
+            let may = |real: &std::path::PathBuf| roots.iter().any(|root| may_show(real, root.as_deref()));
+            let real = std::fs::canonicalize(shown).ok().filter(may)?;
             Some((shown.clone(), real.to_string_lossy().into_owned()))
         };
         let checked: Vec<(String, String)> = pictures.iter().filter_map(inside).collect();
