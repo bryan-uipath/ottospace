@@ -38,6 +38,7 @@ pub struct Registered {
     pub sections: Vec<OwnSection>,
     #[serde(default)]
     pub statuses: Vec<OwnStatus>,
+    #[serde(default)]
     pub layers: Vec<OwnLayer>,
 }
 
