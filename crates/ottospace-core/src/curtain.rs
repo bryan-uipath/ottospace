@@ -142,6 +142,8 @@ impl Model {
             let since = now.max(self.now);
             let peeks_from = since.saturating_add(face::FIRST_PEEK_MS);
             self.side_rail_covered();
+            // The last one's, kept while it faded: read again.
+            self.hosted.clear();
             self.curtain = Some(Curtain {
                 since,
                 prompt_until: None,
@@ -198,7 +200,6 @@ impl Model {
                 let city = self.curtain_dir().map(String::from);
                 effects.extend(self.curtain.take().map(|curtain| Effect::CurtainLift { curtain, city }));
                 self.curtain_city = None;
-                self.hosted.clear();
             } else {
                 effects.push(Effect::CurtainFront);
             }
@@ -405,6 +406,12 @@ mod tests {
         m.update(set.clone().sent_by(Origin::User));
         assert!(m.hosted.is_empty(), "not the user's to say");
         m.update(set.sent_by(Origin::System));
+        assert_eq!(
+            m.curtain_agents().text(false),
+            "● 2 working · ● 1 needs you",
+            "under its face, in no repository too"
+        );
+        assert_eq!(m.agents().text(false), "No agents", "not the status bar's");
         m.update(Action::Tick { now: 1_000 + PICK_MS }.sent_by(Origin::System));
         let count = Count { working: 1, waiting: 0, needs_you: 1 };
         assert_eq!(m.curtain_shown(), Some(Shown { dir: "/code/web", count }));
@@ -413,7 +420,9 @@ mod tests {
         assert_eq!(rows, [(Some("/code/web".to_string()), count), (None, none)]);
         m.update(Action::CurtainStir { now: 3_000 }.sent_by(Origin::User));
         m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
-        assert!(m.curtain.is_none() && m.hosted.is_empty(), "read again at the next");
+        assert_eq!(m.curtain_counted("/code/web").count, count, "as it fades");
+        up(&mut m);
+        assert!(m.hosted.is_empty(), "read again at the next");
     }
 
     #[test]

@@ -14,6 +14,7 @@ use crate::calendar::{ColorRule, DayStep, Event};
 use crate::call::{Call, Member, Phase, Seat};
 use crate::clip::{Amount, Verb};
 use crate::compose::{Known, Names, PathFound, SkillName};
+use crate::curtain::Hosted;
 use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
@@ -2359,7 +2360,7 @@ const MAKERS: &[Make] = &[
     |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
     |_| Action::CurtainFrontLost,
-    |g| Action::SetHosted { jobs: vec![crate::curtain::Hosted { dir: g.name(DIRS), asks: g.rng.coin() }] },
+    |g| Action::SetHosted { jobs: vec![Hosted { dir: g.name(DIRS), asks: g.rng.coin() }] },
     |g| Action::SetPower {
         power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
         battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),

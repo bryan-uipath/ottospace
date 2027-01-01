@@ -334,7 +334,7 @@ impl Workspace {
         let drawn = curtain.map(|c| {
             let prompts = want.iter().map(|cover| cover.prompt).collect();
             let (shows, behind) = (self.curtain_shows(&c), self.model.keeps_behind());
-            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), shows, behind)
+            (self.model.curtain_agents().text(false), c.prompt(now_ms()), prompts, blurred(), shows, behind)
         });
         let redraw = drawn != self.curtain.drawn;
         self.curtain.drawn = drawn;
@@ -795,7 +795,7 @@ impl Workspace {
     /// The face, the counts, the note and low battery's line, the prompt as much as shows: its room
     /// kept while hidden, so the face never moves as it comes and goes.
     fn words(&self, base: Div, face: Face, shows: Shows, prompt: f32) -> Div {
-        let counts = self.model.agents().text(false);
+        let counts = self.model.curtain_agents().text(false);
         let line =
             |text: String, color: theme::Token| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color)).child(text);
         let words = div()

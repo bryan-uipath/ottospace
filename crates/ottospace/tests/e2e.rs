@@ -15452,9 +15452,6 @@ fn the_curtain_shows_what_this_macs_worker_runs() {
     otto.wait_for("its repository's row, its city showing", |o| {
         (o.call(json!({"cmd": "state"}))["curtain_drawn"]["board"]["rows"] == rows).then_some(())
     });
-    drop(otto);
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// An agent's question, written beside it on its city, is nowhere on the Curtain's.

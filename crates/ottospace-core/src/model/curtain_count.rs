@@ -56,6 +56,14 @@ impl Model {
         tally
     }
 
+    /// The status bar's agents and what this Mac's worker runs: the line under the face.
+    pub fn curtain_agents(&self) -> crate::status_bar::Agents {
+        let mut agents = self.agents();
+        agents.needs_you += self.hosted.iter().filter(|job| job.asks).count();
+        agents.working += self.hosted.iter().filter(|job| !job.asks).count();
+        agents
+    }
+
     /// `curtain_tally` counts this task.
     pub(crate) fn curtain_counts(&self, task: &Task) -> bool {
         match task.group() {
