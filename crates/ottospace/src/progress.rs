@@ -6,6 +6,7 @@ use gpui::{
     AnyElement, AnyView, AppContext, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
 };
+use ottospace_core::model::room::InLine;
 use ottospace_core::model::{Card, ProjectGroup, TasksView};
 use ottospace_core::progress::count;
 use ottospace_core::sessions::Row;
@@ -141,6 +142,29 @@ impl Render for CardView {
             .when(!card.tags.is_empty(), |d| {
                 d.child(div().flex().flex_wrap().gap_1().children(card.tags.iter().map(chip)))
             })
+            .children(card.line.as_ref().map(|line| {
+                let heading = |text: String| muted().child(text);
+                let name = |text: String| crate::cut_text(text).text_xs();
+                let more = |n: usize| (n > 0).then(|| muted().child(format!("+{n} more")));
+                let (running, rest) = InLine::names(&line.running, None);
+                let (waiting, left) = InLine::names(&line.waiting, Some(line.at));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(heading(line.full.to_uppercase()))
+                    .children(running.into_iter().map(|(_, of)| name(of.clone())))
+                    .children(more(rest))
+                    .child(heading("IN LINE".into()).mt_1())
+                    .children(waiting.into_iter().map(|(at, of)| {
+                        // This one stands out among those it waits with.
+                        let this = at == line.at;
+                        name(format!("{}. {of}", at + 1))
+                            .text_color(rgb(if this { theme::TEXT } else { theme::MUTED }))
+                            .when(this, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    }))
+                    .children(more(left))
+            }))
             .children(card.filed.clone().map(|age| fact("Filed", ottospace_core::tasks::ago(age))))
             .child(fact("Started", card.started.clone().map_or("not yet".into(), ottospace_core::tasks::ago)))
             .child(fact("Agent time", card.agent_time.clone()))

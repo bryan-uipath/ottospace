@@ -12897,9 +12897,11 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
         assert_eq!(task(&otto, id)["later"]["when"], "room", "{}", task(&otto, id));
     }
     let notice = otto.call(json!({"cmd": "state"}))["notice"].clone();
-    assert_eq!(notice, "Later · starts when there's room · 1 running");
+    assert_eq!(notice, "Queued · 1 of 1 running");
     otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "needs_you"}));
     otto.wait_for("the next in line at work", |o| runs(o, 2));
+    let card = otto.call(json!({"cmd": "state"}))["tasks_progress"]["cards"]["3"]["line"].clone();
+    assert_eq!((&card["running"], &card["waiting"]), (&json!(["two"]), &json!(["three"])), "{card}");
     assert_eq!(task(&otto, 3)["later"]["when"], "room");
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let p = at(otto.control("task:3"), 0.3, 0.5);
@@ -24331,7 +24333,8 @@ fn a_reply_over_the_most_that_run_waits_for_room_and_command_enter_does_not() {
     assert!(!stdin().contains("alpha"));
     let sections = state["tasks_bar"]["sections"].as_array().unwrap();
     let later = sections.iter().find(|section| section["heading"] == "later").expect("under Later");
-    assert_eq!(later["rows"][0]["fact"], "next in line");
+    assert_eq!(later["rows"][0]["live"], "next in line · 1 of 1 running");
+    assert!(state["notice"].is_null(), "its queue says it: {}", state["notice"]);
     otto.wait_for("sent once there is room", |o| {
         (stdin().contains("alpha") && chat(o, 1)["lined"] == false && !idle(o, 1)).then_some(())
     });
@@ -42783,11 +42786,11 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         {"path": "gone.rs", "title": "Secret miss"},
     ]});
     std::fs::write(home.join("pins.json"), pins.to_string()).unwrap();
-    // `$3`: the title asked for; `$4`: `pins`; `$5`: the checkout; `$7`: its button's name, if one was pressed.
+    // `$3`: the title asked for; `$4`: `pins`; `$5`: the checkout; `$7`: the one repository it is for; `$8`: its button's name, if one was pressed.
     let script = format!(
-        "#!/bin/sh\nhome='{home}'\n[ -n \"$7\" ] && echo \"$7\" >> \"$home/acts\" && cp \"$home/after.json\" \"$home/pins.json\"\n\
+        "#!/bin/sh\nhome='{home}'\n[ -n \"$8\" ] && echo \"$8\" >> \"$home/acts\" && cp \"$home/after.json\" \"$home/pins.json\"\n\
          [ \"$4\" = pins ] && echo \"$5\" >> \"$home/reads\" && cp \"$home/pins.json\" said.json && exit\n\
-         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\",\"actions\":[\"Secret one\",\"Secret two\"]}}]}}' > said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\",\"actions\":[\"Secret one\",\"Secret two\"]}},{{\"title\":\"Secret apart\",\"repo\":\"/nowhere\"}}]}}' > said.json && exit\n\
          echo '{{\"commands\":[]}}' > said.json\n",
         home = home.display()
     );
@@ -42809,7 +42812,9 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         assert!(!state.to_string().contains("Secret") && !state.to_string().contains("secret"), "the user's words");
         state
     };
-    otto.wait_for("the layer", |_| (state()["config_ts"]["layers"].as_array()?.len() == 1).then_some(()));
+    otto.wait_for("the layers, one for a repository that is not here", |_| {
+        (state()["config_ts"]["layers"].as_array()?.len() == 2).then_some(())
+    });
     otto.call(json!({"cmd": "open_repo", "path": app}));
     otto.call(json!({"cmd": "close"}));
     otto.wait_for("the city", |_| state()["city"]["picture"].is_array().then_some(()));
@@ -42818,7 +42823,9 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         otto.user_click(at(otto.control("city:layers:tab"), 0.5, 0.5));
         let row = otto.wait_for("its row", |_| {
             let items = state()["row_menu"]["items"].as_array()?.clone();
-            items.iter().position(|item| item["label"] == "Layer of config.ts")
+            let own = |item: &&Value| item["label"] == "Layer of config.ts";
+            assert_eq!(items.iter().filter(own).count(), 1, "not the one for another repository");
+            items.iter().position(|item| own(&item))
         });
         otto.control(&format!("row-menu:{row}"))
     };

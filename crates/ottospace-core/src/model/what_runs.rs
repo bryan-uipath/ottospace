@@ -255,7 +255,7 @@ mod tests {
         use crate::model::own_layers::OwnLayer;
         let mut m = model();
         let layers = || Registered {
-            layers: vec![OwnLayer { title: "Sentry".into(), heat: false, actions: vec![] }],
+            layers: vec![OwnLayer { title: "Sentry".into(), ..OwnLayer::default() }],
             ..Registered::default()
         };
         step(&mut m, Step::BuiltIn { said: Ok(layers()) });

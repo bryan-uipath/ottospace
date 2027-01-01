@@ -3961,7 +3961,7 @@ const MAKERS: &[Make] = &[
             };
             let statuses = if g.rng.coin() { vec![status("one"), status("two"), status("live")] } else { vec![] };
             let layers = if g.rng.coin() {
-                vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()] }]
+                vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()], repo: None }]
             } else {
                 vec![]
             };
@@ -4609,7 +4609,7 @@ const MAKERS: &[Make] = &[
             };
             let who =
                 g.rng.coin().then(|| crate::later::Who { agents: (0..g.rng.below(3)).map(|_| starts(g)).collect() });
-            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task), who }
+            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task), who, sends: None }
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
     },
@@ -10893,7 +10893,15 @@ impl Run {
                         fired || spent || asked || origin == Origin::User,
                         "{origin:?}'s {action:?} wrote the arms"
                     );
-                    ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
+                    let held: Vec<_> = m.later.arms.iter().chain(&m.later.replies).cloned().collect();
+                    ensure!(*arms == held, "{action:?} wrote arms the model does not hold");
+                    // A reply's: its queue as it is.
+                    let (arms, replies): (Vec<_>, Vec<_>) = arms.iter().partition(|arm| arm.sends.is_none());
+                    let queued = |arm: &crate::later::Arm| m.tasks.get(arm.task).map(|task| &task.queued);
+                    ensure!(
+                        replies.iter().all(|arm| arm.sends.as_ref().map(|sends| &sends.queued) == queued(arm)),
+                        "{action:?} armed a reply not as it is queued"
+                    );
                     // Only the user's own ↵ with a time on the clock arms one more, or Start on a machine at its limit.
                     let files = origin == Origin::User
                         && (matches!(
@@ -11351,6 +11359,8 @@ impl Run {
                         "{origin:?}'s {action:?} sealed {task}"
                     )
                 }
+                // It waits no more, whoever's step that was.
+                Effect::Untold { .. } => ensure!(m.queued_told.is_none(), "still said to wait"),
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
                     let back = origin != Origin::Socket && matches!(action, Action::ViewerRecovered { .. });
@@ -11389,6 +11399,8 @@ impl Run {
                             || cloned
                             || back
                             || asked
+                            // A start or reply of theirs that waits for room.
+                            || (origin != Origin::Socket && m.queued_told.as_ref().is_some_and(|(_, said)| said == text))
                             || signs_in(&action, origin)
                             // The user's config.ts is on, or off as it changed.
                             || (origin != Origin::Socket && matches!(action, Action::ConfigTs(_)))
