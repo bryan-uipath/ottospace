@@ -37488,6 +37488,17 @@ fn a_live_citys_hovered_beam_turns_with_its_picture() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The textures and buffers of 4 MB or more the app holds (`vmmap`): GPUI's atlas's smallest is 4 MB.
+fn big_textures(otto: &Otto) -> usize {
+    let out = Command::new("/usr/bin/vmmap").args(["-w", &otto.child.id().to_string()]).output().expect("vmmap");
+    assert!(out.status.success(), "vmmap: {}", String::from_utf8_lossy(&out.stderr));
+    let bytes = |line: &str| {
+        let (from, to) = line.strip_prefix("IOAccelerator (graphics)")?.split_whitespace().next()?.split_once('-')?;
+        Some(u64::from_str_radix(to, 16).ok()? - u64::from_str_radix(from, 16).ok()?)
+    };
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(bytes).filter(|bytes| *bytes >= 4 << 20).count()
+}
+
 /// The Metal drawables the app holds (`vmmap`): each live layer's, and the window's own.
 fn drawables(otto: &Otto) -> usize {
     let out = Command::new("/usr/bin/vmmap").args(["-w", &otto.child.id().to_string()]).output().expect("vmmap");
@@ -41780,6 +41791,12 @@ fn a_factorys_file_is_its_city() {
     otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
     city("work in its queue", &|c| c["demo"] == true && held(c) > 0);
     city("an item on a belt", &|c| c["moving"].as_u64() > Some(0));
+    // A picture replaced leaves the GPU: about 40 are made in this time.
+    let before = big_textures(&otto);
+    assert!(before > 0 || !says_shown(), "vmmap names no texture: nothing is counted");
+    std::thread::sleep(Duration::from_secs(2));
+    let after = big_textures(&otto);
+    assert!(after <= before + 5, "textures kept while it plays: {before}, then {after}");
     otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
     city("no work again", &|c| c["demo"] == false && c["moving"] == 0 && held(c) == 0);
 

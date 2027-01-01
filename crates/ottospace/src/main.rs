@@ -2054,9 +2054,9 @@ impl Workspace {
             let Ok(bell) = this.update(cx, |this, _| this.city_painter.bell.clone()) else { return };
             loop {
                 bell.rung().await;
-                let took = this.update(cx, |this, cx| {
-                    this.read_city(cx);
-                    this.take_floors(cx);
+                let took = this.update_in(cx, |this, window, cx| {
+                    this.read_city(window, cx);
+                    this.take_floors(window, cx);
                 });
                 if took.is_err() {
                     return;
@@ -2144,8 +2144,8 @@ impl Workspace {
                         this.weigh_status_roots();
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
-                    this.read_city(cx);
-                    this.take_floors(cx);
+                    this.read_city(window, cx);
+                    this.take_floors(window, cx);
                     this.end_demos(window, cx);
                     this.city_card_glide(window, cx);
                     this.city_stop_go(window, cx);
