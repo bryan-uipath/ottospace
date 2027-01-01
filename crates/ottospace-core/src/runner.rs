@@ -129,6 +129,9 @@ pub struct Flags {
     /// With `args`, in place of `ask`: its own auto mode, which asks only what it does not judge safe. `None`:
     /// it has none, or none known to hold so confined.
     pub auto: Option<&'static [&'static str]>,
+    /// With `args`, in place of `ask`: nothing is asked, what is not allowed is refused, but commands that only read. For
+    /// `reader_args`. `None`: none known to hold so.
+    pub read: Option<&'static [&'static str]>,
     /// The flag that names the only built-in tools it has (`--tools Read,Edit`): any other (a
     /// sub-agent, a scheduler, one added by a later version) is not there to ask about.
     pub tools_flag: &'static str,
@@ -434,6 +437,10 @@ const CLAUDE: RunnerSpec = RunnerSpec {
             // Probed 2026-12-29 (2.1.358): so started, `init` says `auto`, and a command it judges safe runs
             // unasked, outside its folder too. With `ask`'s rules in the settings each is asked all the same.
             auto: Some(&["--permission-mode", "auto", "--settings", r#"{"disableAllHooks":true}"#]),
+            // Probed 2026-12-28 (2.1.358) with `--tools Read,Grep,Glob,Bash`: `git diff` runs, each write tried by
+            // Edit or the shell (a redirect, `touch`, a branch, `git diff --output`, a socket) was refused. A
+            // `Bash(git diff *)` rule beside it let `--output` write: add none.
+            read: Some(&["--permission-mode", "dontAsk", "--settings", r#"{"disableAllHooks":true}"#]),
             // `--tools <tools...>` "built-in tools to make available" (2.1.353); probed: its `init`
             // then lists those alone.
             tools_flag: "--tools",

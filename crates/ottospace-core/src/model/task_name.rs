@@ -200,6 +200,7 @@ mod tests {
     #[test]
     fn rename_from_a_menu_takes_the_keys_from_the_conversation() {
         use crate::list::ListRow;
+        use crate::repos::{Repo, RepoDirs};
         use crate::row_menu::MenuOf;
         let mut m = super::super::chat::tests::two_live();
         m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
@@ -229,6 +230,16 @@ mod tests {
         let tab = m.tabs[m.active].id;
         rename(&mut m, MenuOf::Tab(tab));
         m.update(Action::InlineCancel);
+        // So does a repository's New worktree….
+        let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![app] });
+        m.update(Action::SetRepoDirs { dirs: RepoDirs { worktrees: Some("/wt".into()), ..Default::default() } });
+        m.update(Action::ToggleSection { section: crate::model::Section::Repos });
+        m.update(Action::TalkKeys { on: true });
+        rename(&mut m, ListRow::RepoHead("/code/app".into()).into());
+        m.update(Action::InlineCancel);
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        m.update(Action::TalkKeys { on: true });
         rename(&mut m, ListRow::Task(id).into());
         m.update(Action::InlineLeave);
         assert!(m.inline_input.is_none());

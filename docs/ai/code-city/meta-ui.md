@@ -81,7 +81,7 @@ A layer is one of two sorts:
 A ground layer is a number per file; an overlay is a list of paths, a state and a words line. Whatever gives one of
 those is a layer.
 
-To do: heat from slate to violet to coral, as amber is for what needs you. Today a hot spot is amber, a file of many
+Built, for a layer of `config.ts`: heat from slate to violet to coral, as amber is for what needs you. Today a hot spot is amber, a file of many
 fixes red, the rest slate.
 
 ## The repository's own checkout

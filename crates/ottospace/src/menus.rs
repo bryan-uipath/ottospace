@@ -30,6 +30,7 @@ pub fn app_menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 item("Open Settings", commands::EditSettings),
                 item("Turn config.ts On or Off", commands::ConfigTs),
+                item("What Runs…", commands::WhatRuns),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),

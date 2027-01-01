@@ -237,8 +237,21 @@ impl Workspace {
                 .child(div().font_family(crate::terminal::font_family()).child("~/.ottospace/config.ts"))
                 .children(changed.then(|| div().child("It changed since you turned it on")))
                 .child("Reload on save: each save runs at once, so any agent or program that can edit the file can run code as you.")
-                .child("This version only: once the file changes, it is off until you turn it on again.");
+                .child("This version only: once the file changes, it is off until you turn it on again.")
+                .child("Status bar items and lists of tags also run by themselves: on a timer while they are on show, and lists as Taloplex starts. A tagged task's list may send its agent more as it starts.");
             let says = "It runs as you, with your files and network, and can read your windows' titles.";
+            (confirm.title(), says, Some(body))
+        } else if confirm.config_ts_items.is_some() {
+            // "Let these run by themselves?": each item of the status bar that waits, and how often.
+            let item = |own: &ottospace_core::model::own_status::OwnStatus| {
+                div().child(format!("{}, {}", own.title, ottospace_core::model::own_status::every(own.every)))
+            };
+            let body = muted().children(self.model.items_waiting().into_iter().map(item));
+            let says = if confirm.config_ts_items.as_ref().is_some_and(|ids| ids.len() == 1) {
+                "A status bar item of your config.ts. It runs as you, on a timer, while the bar is on show."
+            } else {
+                "Status bar items of your config.ts. They run as you, on a timer, while the bar is on show."
+            };
             (confirm.title(), says, Some(body))
         } else if let Some((file, _)) = &confirm.factory {
             // "Turn on <factory>?": which of its agents ask nothing, and what changed since it was on.
@@ -265,11 +278,13 @@ impl Workspace {
                     (!unasked.is_empty()).then(|| warn(format!("Without permission prompts: {}", unasked.join(", ")))),
                 );
             let name = factory.map_or("this factory", |factory| &factory.name);
-            let says = match sends.is_empty() {
-                true => {
-                    "What its routines find waits in its queue. You send its agents each packet. If its file or an agent changes, it is off until you turn it on again."
-                }
+            // From a queue of its own accord, not only on from an agent.
+            let auto = factory.is_some_and(|factory| factory.auto_queues().next().is_some());
+            let says = match auto {
                 false => {
+                    "What its routines find waits in its queue. You send each packet on from there. If its file or an agent changes, it is off until you turn it on again."
+                }
+                true => {
                     "What its routines find goes to its agents by itself; what others wrote waits for you. If its file or an agent changes, it is off until you turn it on again."
                 }
             };

@@ -6,10 +6,15 @@ use serde::Serialize;
 
 use super::own_layers::{self, OwnLayer, Pin};
 use super::own_sections::{self, OwnSection, Row};
+use super::own_status::{self, Allowed, Item, OwnStatus};
+use super::own_tags::{self, OwnTags, Tag};
+use super::tag_context::Context;
+use super::what_runs::{Last, Placed, What};
 use super::{Action, Confirm, Effect, Model, Origin};
 use crate::PaneId;
 use crate::applets::{Call, Refused, stored};
 use crate::ax::truncate;
+use crate::layout::Axis;
 use crate::notice::{Kind, Notice};
 use crate::spoken::one_line;
 
@@ -35,7 +40,14 @@ pub struct Registered {
     #[serde(default)]
     pub sections: Vec<OwnSection>,
     #[serde(default)]
+    pub statuses: Vec<OwnStatus>,
+    #[serde(default)]
+    pub tags: Vec<OwnTags>,
+    #[serde(default)]
     pub layers: Vec<OwnLayer>,
+    /// Where each is registered.
+    #[serde(default)]
+    pub lines: Vec<Placed>,
 }
 
 #[cfg(test)]
@@ -60,8 +72,8 @@ pub enum Step {
     /// The question's other yes: on as it is now, and off once it changes.
     ThisVersion,
     /// The SHA-256 of the file as it is, and of the text turned on; none: there is none. `reloads`: they chose reload on save.
-    /// `saved`: the file was written since the last look, so a text that failed is tried again.
-    Read { file: Option<String>, on: Option<String>, reloads: bool, saved: bool },
+    /// `saved`: the file was written since the last look, so a text that failed is tried again. `items`: those they let run.
+    Read { file: Option<String>, on: Option<String>, reloads: bool, saved: bool, items: Allowed },
     /// What the text of `hash` registered, or why it failed. `taken`: the keys of these that are Taloplex's own or
     /// macOS's, each with why, e.g. "⌘⌃T is Taloplex's Transcribe".
     Ran { hash: String, said: Result<Registered, String>, taken: Vec<(String, String)> },
@@ -78,11 +90,33 @@ pub enum Step {
     /// A section is due (`Model::own_due`): its rows are read.
     SectionRead,
     /// What the read `ask` said, `now` (ms).
-    SectionRows { ask: u64, now: u64, said: Result<Vec<Row>, String> },
+    /// `named`: it asked for the `#` names (`Ask::Projects`).
+    SectionRows { ask: u64, now: u64, named: bool, said: Result<Vec<Row>, String> },
+    /// The status item `id` is due (`Model::item_next`): it is read.
+    ItemRead { id: String },
+    /// What that read said, `now` (ms).
+    ItemSaid { now: u64, said: Result<Option<Item>, String> },
+    /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
+    ItemClick { id: String, axis: Axis },
+    /// The user's click, or ↵, on the open section's row `key`: its file, as Projects opens one. Its path is theirs: no
+    /// client opens it to read the path from the state.
+    RowOpen { key: String, axis: Axis },
+    /// A run of one ended, whatever came of it.
+    Ended { what: What, last: Last },
+    /// What the lists of tags of the text of `hash` last gave, by title, as Taloplex starts.
+    TagsKept { hash: String, lists: Vec<own_tags::Kept> },
+    /// The list of tags `title` is due (`Model::tags_next`): it is read.
+    TagsRead { title: String },
+    /// What that read said, `now` (ms).
+    TagsSaid { now: u64, said: Result<Vec<Tag>, String> },
+    /// What the contexts asked as the start `ask` waits said, one a tag (`Effect::ConfigTsContext`).
+    ContextSaid { ask: u64, said: Result<Vec<Context>, String> },
     /// The user turns the layer `layer` of `config.ts` on or off in the city of the checkout at `folder`.
     Layer { folder: String, layer: u16 },
     /// The user has it read again.
     LayerRefresh { folder: String, layer: u16 },
+    /// The user presses its button `action` (its place), then it is read again.
+    LayerAct { folder: String, layer: u16, action: u8 },
     /// What the read `ask` of a layer said, `now` (ms).
     LayerPins { ask: u64, now: u64, said: Result<Vec<Pin>, String> },
     /// The user's click on the pin at `pin` of the read `read`: its page (`browser`: there), else its file, in
@@ -102,10 +136,21 @@ pub enum Ask {
     Runners,
     /// The skills they can load (`skills::Listed`).
     Skills,
+    /// The `#` names and their open tasks (`projects::Listed`).
+    Projects,
+    /// A setting, by its name in `settings.json`.
+    Setting(Setting),
     /// The workspace it was run in: its repository's name and its folder.
     Workspace,
     /// A file in the viewer.
     Open(String),
+}
+
+/// The settings a file may read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    NotesDir,
+    TodoNote,
 }
 
 /// A line of its pipe.
@@ -115,6 +160,12 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
         Some("windows") => Ok(Ask::Windows),
         Some("runners") => Ok(Ask::Runners),
         Some("skills") => Ok(Ask::Skills),
+        Some("projects") => Ok(Ask::Projects),
+        Some("setting") => match line["key"].as_str() {
+            Some("notes_dir") => Ok(Ask::Setting(Setting::NotesDir)),
+            Some("todo_note") => Ok(Ask::Setting(Setting::TodoNote)),
+            _ => Err(Refused::BadInput),
+        },
         Some("workspace") => Ok(Ask::Workspace),
         Some("open") => {
             let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
@@ -145,14 +196,14 @@ pub(crate) struct ConfigTs {
     runs: bool,
     /// What the text turned on said, once it ran.
     ran: Option<Result<Registered, String>>,
-    /// The sections of the text on before, until this one has said its own: an Undo closes none.
-    sections_before: Vec<OwnSection>,
-    /// Its layers, likewise.
-    layers_before: Vec<OwnLayer>,
+    /// What the text on before had, until this one has said its own: an Undo closes no section and moves no item.
+    ran_before: Registered,
     /// The user has just turned it on: what it says is told.
     told: bool,
     /// They chose reload on save.
     pub(super) reloads: bool,
+    /// The status items and lists of tags they let run by themselves.
+    pub(crate) items: Allowed,
     /// The text saved since that was given to run: once.
     tried: Option<String>,
     /// What was on before the reloads the card says, while it is there.
@@ -171,12 +222,15 @@ pub(super) struct Before {
 impl Model {
     pub(super) fn config_ts_refusal(step: &Step, origin: Origin) -> Option<&'static str> {
         match step {
-            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::PinOpen { .. } => {
+            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::LayerAct { .. } | Step::PinOpen { .. } => {
                 (origin != Origin::User).then_some(crate::city_layers::USERS_ALONE)
             }
-            Step::Toggle | Step::ThisVersion | Step::Undo | Step::Key { .. } => {
-                (origin != Origin::User).then_some(USERS_ALONE)
-            }
+            Step::Toggle
+            | Step::ThisVersion
+            | Step::Undo
+            | Step::Key { .. }
+            | Step::ItemClick { .. }
+            | Step::RowOpen { .. } => (origin != Origin::User).then_some(USERS_ALONE),
             Step::Read { .. }
             | Step::Ran { .. }
             | Step::Tried { .. }
@@ -184,6 +238,13 @@ impl Model {
             | Step::Called { .. }
             | Step::SectionRead
             | Step::SectionRows { .. }
+            | Step::ItemRead { .. }
+            | Step::ItemSaid { .. }
+            | Step::Ended { .. }
+            | Step::TagsKept { .. }
+            | Step::TagsRead { .. }
+            | Step::TagsSaid { .. }
+            | Step::ContextSaid { .. }
             | Step::LayerPins { .. }
             | Step::Open { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
         }
@@ -209,12 +270,23 @@ impl Model {
     /// "config.ts reloaded: added Open Today's Note", and which saying of it this is.
     pub fn config_ts_reloaded(&self) -> Option<(Notice, u64)> {
         let before = self.config_ts.before.as_ref()?;
-        let text = format!("config.ts reloaded: {}", changes(&before.registered, self.config_ts_registered()?));
+        let waits = match self.items_waiting().len() {
+            0 => String::new(),
+            1 => "; 1 status bar item waits for your click there".into(),
+            n => format!("; {n} status bar items wait for your click there"),
+        };
+        // They have no place to click: said first, as a card cuts its end.
+        let tags = match self.tag_lists_waiting() {
+            0 => "",
+            _ => "turn it off and on for its new tags; ",
+        };
+        let text =
+            format!("config.ts reloaded: {tags}{}{waits}", changes(&before.registered, self.config_ts_registered()?));
         Some((Notice { kind: Kind::ConfigTsReloaded, text }, self.config_ts.reloaded))
     }
 
     /// What it registered; none unless it is on.
-    fn config_ts_registered(&self) -> Option<&Registered> {
+    pub(super) fn config_ts_registered(&self) -> Option<&Registered> {
         match &self.config_ts.ran {
             Some(Ok(all)) if self.config_ts_status() == Status::On => Some(all),
             _ => None,
@@ -227,14 +299,28 @@ impl Model {
 
     pub(super) fn config_ts_sections(&self) -> &[OwnSection] {
         if self.config_ts_pending() {
-            return &self.config_ts.sections_before;
+            return &self.config_ts.ran_before.sections;
         }
         self.config_ts_registered().map_or(&[], |all| &all.sections)
     }
 
+    pub(super) fn config_ts_statuses(&self) -> &[OwnStatus] {
+        if self.config_ts_pending() {
+            return &self.config_ts.ran_before.statuses;
+        }
+        self.config_ts_registered().map_or(&[], |all| &all.statuses)
+    }
+
+    pub(super) fn config_ts_tags(&self) -> &[OwnTags] {
+        if self.config_ts_pending() {
+            return &self.config_ts.ran_before.tags;
+        }
+        self.config_ts_registered().map_or(&[], |all| &all.tags)
+    }
+
     pub(super) fn config_ts_layers(&self) -> &[OwnLayer] {
         if self.config_ts_pending() {
-            return &self.config_ts.layers_before;
+            return &self.config_ts.ran_before.layers;
         }
         self.config_ts_registered().map_or(&[], |all| &all.layers)
     }
@@ -278,6 +364,9 @@ impl Model {
     pub(super) fn config_ts_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
         self.config_ts_stepped(step, effects);
         self.own_settle();
+        self.items_settle();
+        self.tags_settle();
+        self.what_settle();
         self.own_layers_settle(effects);
     }
 
@@ -302,7 +391,7 @@ impl Model {
                     self.config_ts_turn_on(hash, false, effects);
                 }
             }
-            Step::Read { file, on, reloads, saved } => {
+            Step::Read { file, on, reloads, saved, items } => {
                 let config = &mut self.config_ts;
                 let on = on.filter(|on| config.let_go.as_ref() != Some(on));
                 // One that went is off, also where saves are reloaded.
@@ -318,15 +407,19 @@ impl Model {
                     // A reload that could not be kept is not tried again.
                     config.tried = config.on.take().filter(|_| on.is_some());
                     if let Some(Ok(all)) = config.ran.take() {
-                        (config.sections_before, config.layers_before) = (all.sections, all.layers);
+                        config.ran_before = all;
                     }
                     (config.runs, config.before) = (false, None);
                 }
                 config.tried.take_if(|_| saved);
-                (config.file, config.on, config.reloads) = (file, on, reloads);
+                (config.file, config.on, config.reloads, config.items) = (file, on, reloads, items);
                 if let Some(hash) = config.on.clone().filter(|_| !config.runs) {
                     config.runs = true;
                     effects.push(Effect::ConfigTsRun { hash });
+                }
+                // The ids it was a yes to could not be kept: it is still to this text's alone.
+                if self.config_ts.ran.is_some() {
+                    self.items_settle_yes(&mut Vec::new());
                 }
                 self.config_ts_try(effects);
             }
@@ -348,6 +441,7 @@ impl Model {
                     Ok(_) => {}
                 }
                 self.config_ts.ran = Some(said);
+                self.items_settle_yes(effects);
                 self.config_ts_try(effects);
             }
             // Of a text saved over since, or turned off: nothing.
@@ -386,14 +480,21 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
-            Step::BuiltIn { said: Ok(Registered { commands, sections, layers }) } => {
+            // Ours have no status item and no tags yet.
+            Step::BuiltIn { said: Ok(Registered { commands, sections, layers, lines, .. }) } => {
                 let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
-                self.config_ts_built_in = Registered { commands, sections, layers }
+                self.config_ts_built_in = Registered { commands, sections, layers, lines, ..Registered::default() }
             }
-            Step::SectionRead | Step::SectionRows { .. } => self.own_step(step, effects),
-            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::LayerPins { .. } | Step::PinOpen { .. } => {
-                self.own_layer_step(step, effects)
-            }
+            Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } => self.own_step(step, effects),
+            Step::ItemRead { .. } | Step::ItemSaid { .. } | Step::ItemClick { .. } => self.item_step(step, effects),
+            Step::Ended { what, last } => self.what_ended(what, last),
+            Step::Layer { .. }
+            | Step::LayerRefresh { .. }
+            | Step::LayerAct { .. }
+            | Step::LayerPins { .. }
+            | Step::PinOpen { .. } => self.own_layer_step(step, effects),
+            Step::TagsKept { .. } | Step::TagsRead { .. } | Step::TagsSaid { .. } => self.tags_step(step, effects),
+            Step::ContextSaid { ask, said } => self.context_said(ask, said, effects),
             // One that ended opens nothing over what the user does by then.
             Step::Open { title, path } if self.config_ts_calls.contains(&title) => {
                 let axis = crate::layout::Axis::Right;
@@ -498,6 +599,9 @@ fn registered(
     said.map(|all| Registered {
         commands: all.commands.into_iter().take(MOST).map(own).collect(),
         sections: own_sections::registered(all.sections),
+        statuses: own_status::registered(all.statuses),
+        lines: all.lines.into_iter().take(4 * MOST).collect(),
+        tags: own_tags::registered(all.tags),
         layers: own_layers::registered(all.layers),
     })
     .map_err(|why| truncate(&one_line(&why), ERROR))
@@ -506,12 +610,14 @@ fn registered(
 /// What differs in `now`, e.g. "added “A”, “B” and 2 more; removed “C”; key changed for “D”": quoted, as an agent may have
 /// written them.
 fn changes(before: &Registered, now: &Registered) -> String {
-    // A command, a section and a layer may have one title: each with which it is.
+    // A command, a section, a layer and an item may have one title: each with which it is.
     let all = |of: &Registered| -> Vec<(u8, Own)> {
         let titled = |what: u8, title: &String| (what, Own { title: title.clone(), key: None });
         let sections = of.sections.iter().map(|own| titled(1, &own.title));
         let layers = of.layers.iter().map(|own| titled(2, &own.title));
-        of.commands.iter().map(|own| (0, own.clone())).chain(sections).chain(layers).collect()
+        let items = of.statuses.iter().map(|own| titled(3, &own.title));
+        let tags = of.tags.iter().map(|own| titled(4, &own.title));
+        of.commands.iter().map(|own| (0, own.clone())).chain(sections).chain(layers).chain(items).chain(tags).collect()
     };
     let (before, now) = (&all(before)[..], &all(now)[..]);
     let same = |a: &(u8, Own), b: &(u8, Own)| a.0 == b.0 && a.1.title == b.1.title;
@@ -531,11 +637,16 @@ fn changes(before: &Registered, now: &Registered) -> String {
     if all.is_empty() { "nothing added or removed, changed inside".into() } else { all.join("; ") }
 }
 
-/// e.g. "1 command", or "2 commands, 1 section".
+/// e.g. "1 command", or "2 commands, 1 section, 1 status bar item".
 pub fn counted(all: &Registered) -> String {
-    let some = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    let some = |n: usize, what: &str| match what {
+        "list of tags" if n != 1 => format!("{n} lists of tags"),
+        _ => format!("{n} {what}{}", if n == 1 { "" } else { "s" }),
+    };
     let commands = some(all.commands.len(), "command");
-    let more = [(all.sections.len(), "section"), (all.layers.len(), "city layer")];
+    let (items, tags, layers) = (all.statuses.len(), all.tags.len(), all.layers.len());
+    let more =
+        [(all.sections.len(), "section"), (items, "status bar item"), (tags, "list of tags"), (layers, "city layer")];
     let more = more.into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!(", {}", some(n, what)));
     commands + &more.collect::<String>()
 }
@@ -566,12 +677,30 @@ mod tests {
     }
 
     fn read(m: &mut Model, file: Option<&str>, on: Option<&str>) -> Vec<Effect> {
-        step(m, Step::Read { file: file.map(Into::into), on: on.map(Into::into), reloads: false, saved: true })
+        step(
+            m,
+            Step::Read {
+                file: file.map(Into::into),
+                on: on.map(Into::into),
+                reloads: false,
+                saved: true,
+                items: Default::default(),
+            },
+        )
     }
 
     /// As `read`, where the user chose reload on save.
     fn saved(m: &mut Model, file: Option<&str>, on: &str) -> Vec<Effect> {
-        step(m, Step::Read { file: file.map(Into::into), on: Some(on.into()), reloads: true, saved: false })
+        step(
+            m,
+            Step::Read {
+                file: file.map(Into::into),
+                on: Some(on.into()),
+                reloads: true,
+                saved: false,
+                items: Default::default(),
+            },
+        )
     }
 
     fn tried(m: &mut Model, hash: &str, said: Result<&[&str], &str>) -> Vec<Effect> {
@@ -701,7 +830,13 @@ mod tests {
         assert_eq!(notices(&failed), ["config.ts not reloaded, the last version still runs: line 1: no"]);
         assert_eq!((m.config_ts_status(), m.config_ts_commands().len(), card(&m)), (Status::On, 1, None));
         assert_eq!(saved(&mut m, Some("b"), "a"), [], "not tried again by itself");
-        let again = Step::Read { file: Some("b".into()), on: Some("a".into()), reloads: true, saved: true };
+        let again = Step::Read {
+            file: Some("b".into()),
+            on: Some("a".into()),
+            reloads: true,
+            saved: true,
+            items: Default::default(),
+        };
         assert_eq!(step(&mut m, again), [tries("b")], "but by a save: what it imports may be right now");
         // Late, of a text saved over since.
         assert_eq!(saved(&mut m, Some("c"), "a"), [tries("c")]);
@@ -961,7 +1096,10 @@ mod tests {
         assert_eq!((ask(&of("runners")), ask(&of("skills"))), (Ok(Ask::Runners), Ok(Ask::Skills)));
         assert_eq!(ask(&of("get")), Ok(Ask::Store(Call::Get { key: "k".into() })));
         assert_eq!(ask(&of("set")), Ok(Ask::Store(Call::Set { key: "k".into(), value: "1".into() })));
-        for not in [of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
+        assert_eq!(ask(&of("projects")), Ok(Ask::Projects));
+        let notes = ask(r#"{"op":"setting","key":"notes_dir"}"#);
+        assert_eq!(notes, Ok(Ask::Setting(Setting::NotesDir)));
+        for not in [of("setting"), of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
             assert_eq!(ask(&not), Err(Refused::BadInput), "{not}");
         }
         assert_eq!(crate::applets::ask(&of("windows")).unwrap().call, Err(Refused::BadInput));
@@ -973,11 +1111,20 @@ mod tests {
         for origin in [Origin::Socket, Origin::System] {
             assert!(m.update(Action::ConfigTs(Step::Toggle).sent_by(origin)).is_empty());
         }
-        let read = Step::Read { file: Some("a".into()), on: Some("a".into()), reloads: false, saved: false };
+        let read = Step::Read {
+            file: Some("a".into()),
+            on: Some("a".into()),
+            reloads: false,
+            saved: false,
+            items: Default::default(),
+        };
         assert!(m.update(Action::ConfigTs(read).sent_by(Origin::Socket)).is_empty());
         assert_eq!(m.config_ts_status(), Status::Off);
         // No client answers the question.
-        step(&mut m, Step::Read { file: Some("a".into()), on: None, reloads: false, saved: false });
+        step(
+            &mut m,
+            Step::Read { file: Some("a".into()), on: None, reloads: false, saved: false, items: Default::default() },
+        );
         step(&mut m, Step::Toggle);
         m.update(Action::QuitConfirm.sent_by(Origin::Socket));
         assert_eq!(m.config_ts_status(), Status::Off);

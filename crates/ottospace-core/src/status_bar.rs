@@ -417,6 +417,8 @@ pub struct Widths {
     pub network: f32,
     /// The cores' dots beside the CPU's figure.
     pub cores: f32,
+    /// The places of `config.ts`'s items, each with its gap, in the file's order.
+    pub items: [f32; crate::model::own_status::MOST],
     pub folder: f32,
     /// The folder's name alone, with its branch.
     pub folder_name: f32,
@@ -451,6 +453,8 @@ pub struct Fit {
     pub network_hidden: bool,
     /// The rest of the Mac's load is left out: then.
     pub usage_hidden: bool,
+    /// How many of `config.ts`'s items are left out, whole, the last of the file first: then.
+    pub items_hidden: usize,
     /// The usage limits' bars go next, then the emptier window.
     pub limits: LimitsForm,
     /// The folder's name alone; cut further by the bar if still too wide.
@@ -460,7 +464,7 @@ pub struct Fit {
 }
 
 impl Fit {
-    /// How many steps it took: 0 (all whole) to 9.
+    /// How many steps it took: 0: all whole.
     pub fn steps(&self) -> usize {
         let steps = [
             self.awake_left_hidden,
@@ -471,15 +475,15 @@ impl Fit {
             self.meeting_short,
             self.agents_short,
         ];
-        steps.iter().filter(|s| **s).count() + self.limits as usize
+        steps.iter().filter(|s| **s).count() + self.items_hidden + self.limits as usize
     }
 }
 
 /// The shortening that fits `room` (the bar less its middle and gaps): the Mac's load left out
-/// first (its cores' dots, then its network, before its other figures), then the usage limits' bars and their emptier window, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
+/// first (its cores' dots, then its network, before its other figures), then `config.ts`'s items, then the usage limits' bars and their emptier window, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
 /// then the agents (`● 2 ● 1`).
 pub fn fit(room: f32, w: Widths) -> Fit {
-    let whole = w.folder + w.meeting + w.agents + w.limits;
+    let whole = w.folder + w.meeting + w.agents + w.limits + w.items.iter().sum::<f32>();
     if w.awake_left > 0. && whole + w.usage + w.network + w.cores + w.awake_left > room {
         return Fit { awake_left_hidden: true, ..fit(room, Widths { awake_left: 0., ..w }) };
     }
@@ -491,6 +495,15 @@ pub fn fit(room: f32, w: Widths) -> Fit {
     }
     if w.usage > 0. && whole + w.usage > room {
         return Fit { usage_hidden: true, ..fit(room, Widths { usage: 0., ..w }) };
+    }
+    // The user asked for these, so the load goes before them; what is left of them fits whole.
+    if whole > room
+        && let Some(last) = w.items.iter().rposition(|width| *width > 0.)
+    {
+        let mut items = w.items;
+        items[last] = 0.;
+        let less = fit(room, Widths { items, ..w });
+        return Fit { items_hidden: less.items_hidden + 1, ..less };
     }
     if w.limits > 0. {
         // Their room is taken first: what is left is the others' to shorten in.
@@ -687,6 +700,7 @@ mod tests {
         usage: 0.,
         cores: 0.,
         network: 0.,
+        items: [0.; 4],
         folder: 200.,
         folder_name: 120.,
         meeting: 150.,
@@ -715,12 +729,27 @@ mod tests {
                 meeting_short: true,
                 agents_short: true,
                 usage_hidden: false,
+                items_hidden: 0,
                 limits: LimitsForm::Bars,
                 cores_hidden: false,
                 network_hidden: false,
                 awake_left_hidden: false
             }
         );
+    }
+
+    #[test]
+    fn items_go_after_the_load_whole_and_the_last_first() {
+        let w = Widths { usage: 100., items: [80., 90., 0., 0.], ..WIDE };
+        let at = |room: f32| fit(room, w);
+        assert_eq!(at(800.), Fit::default());
+        assert_eq!(at(799.), Fit { usage_hidden: true, ..Fit::default() });
+        assert_eq!(at(699.), Fit { usage_hidden: true, items_hidden: 1, ..Fit::default() });
+        assert_eq!(at(609.), Fit { usage_hidden: true, items_hidden: 2, ..Fit::default() });
+        assert!(at(529.).folder_name && at(529.).items_hidden == 2, "then the folder");
+        let limited = Widths { limits: 100., limits_figures: 50., limits_fuller: 20., ..w };
+        assert_eq!((fit(800., limited).limits, fit(800., limited).items_hidden), (LimitsForm::Bars, 0));
+        assert_eq!((fit(620., limited).limits, fit(620., limited).items_hidden), (LimitsForm::Figures, 2));
     }
 
     #[test]
