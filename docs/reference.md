@@ -2817,7 +2817,13 @@ A `live` item shows what changes too often for a run each time. It is called as 
 status("CPU", { live: true, on: ["mac.load"], chars: 8, item: ({ load }) => ({ text: `CPU ${load.cpu}%` }) });
 ```
 
-`load` has `cpu`, `gpu` and `memory` in percent, each of `cores`, `ram` and `disk` in bytes, `network` (with its flag on) and the `busiest` tasks; null is not read. A live item only says how
+`text` may be parts instead, a dot between them, each with a `tone` and `dots` of its own (numbers from 0 to 100, each a dot coloured by how high), as the load's are:
+
+```ts
+text: [{ text: `CPU ${load.cpu}%`, dots: load.cores }, { text: `Mem ${load.memory}%`, tone: "warning" }]
+```
+
+A live item's `chars` goes to 90. `load` has `cpu`, `gpu` and `memory` in percent, each of `cores`, `ram` and `disk` in bytes, `network` (with its flag on) and the `busiest` tasks; null is not read. A live item only says how
 that looks: it cannot call `shell.cmd` or anything else of Taloplex. One that runs for over a second is stopped, and its hover says where it was; after three such stops in ten
 minutes it is off, until you click it or save the file. The process takes some 80 to 95 MB, and runs only while a live item is on show and the screen is not locked.
 

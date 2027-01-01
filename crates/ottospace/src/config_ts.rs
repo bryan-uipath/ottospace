@@ -1241,6 +1241,16 @@ mod tests {
         assert_eq!(read("() => null"), Ok(None));
         assert_eq!(read("() => ({ text: 1 })"), Err("item: it has no text".into()));
         assert_eq!(read("() => { throw new Error(\"no\"); }"), Err("line 2: no".into()));
+        let parts =
+            read("() => ({ text: [{ text: \"CPU 9%\", tone: \"error\", dots: [7.6, 100] }, { text: \"GPU\" }] })");
+        let said = parts.unwrap().unwrap();
+        assert_eq!((said.parts[0].text.as_str(), said.parts.len()), ("CPU 9%", 2));
+        assert_eq!((said.parts[0].tone, said.parts[0].dots.as_slice()), (Some(own_status::Tone::Error), &[8, 100][..]));
+        assert_eq!(read("() => ({ text: [] })"), Err("item: it has no text".into()));
+        for dots in ["[101]", "[1, , 2]", "[null]", "[\"9\"]", "[NaN]", "9"] {
+            let dots = read(&format!("() => ({{ text: [{{ text: \"a\", dots: {dots} }}] }})"));
+            assert_eq!(dots, Err("item: a part of its text has dots that are not numbers from 0 to 100".into()));
+        }
         let every = "import { status } from \"taloplex\";\nstatus(\"A\", { every: \"2s\", item: () => null });";
         assert!(run(&bun, every, None, None).is_err_and(|why| why.starts_with("line 2: status \"A\": its every")));
     }

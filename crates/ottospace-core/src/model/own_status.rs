@@ -18,7 +18,13 @@ use crate::spoken::one_line;
 /// The most items with a place.
 pub const MOST: usize = 4;
 const TITLE: usize = 80;
-const TEXT: usize = 80;
+const TEXT: usize = WIDEST_LIVE as usize;
+/// The widest place, in digits: a live one's may hold as many figures as the load.
+const WIDEST: u8 = 24;
+const WIDEST_LIVE: u8 = 90;
+/// The most parts of a text, and dots of each part.
+const PARTS: usize = 8;
+const DOTS: usize = 64;
 const FAILED: usize = 300;
 const HOVER: usize = 1000;
 pub(super) const LEAST_EVERY: u64 = 10_000;
@@ -76,11 +82,24 @@ pub enum Tone {
     Error,
 }
 
+/// A piece of an item's text, with a tone of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Part {
+    pub text: String,
+    /// None: the item's.
+    pub tone: Option<Tone>,
+    /// Shares of 100, each a dot after the text, coloured by how high, e.g. each core's.
+    pub dots: Vec<u8>,
+}
+
 /// What an item shows, as its `item` gave it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Item {
     pub text: String,
+    /// The text in parts, a dot between; none: it is one.
+    pub parts: Vec<Part>,
     pub icon: Option<Icon>,
     pub tone: Option<Tone>,
     pub hover: Option<String>,
@@ -177,6 +196,12 @@ impl Place<'_> {
         self.item.filter(|_| !self.dim).and_then(|item| item.tone)
     }
 
+    /// Its text's parts, each with its tone; none: `text` is all.
+    pub fn parts(&self) -> impl Iterator<Item = (&Part, Option<Tone>)> {
+        let tone = |part: &Part| part.tone.filter(|_| !self.dim).or(self.tone());
+        self.item.into_iter().flat_map(|item| &item.parts).map(move |part| (part, tone(part)))
+    }
+
     pub fn opens(&self) -> bool {
         !self.stale && self.item.is_some_and(|item| item.open.is_some())
     }
@@ -247,15 +272,26 @@ pub(super) fn registered(all: Vec<OwnStatus>) -> Vec<OwnStatus> {
         title: truncate(&one_line(&own.title), TITLE),
         id: truncate(&one_line(&own.id), TITLE),
         every: if own.live { 0 } else { own.every.clamp(LEAST_EVERY, MOST_EVERY) },
-        chars: own.chars.clamp(4, 24),
+        chars: own.chars.clamp(4, if own.live { WIDEST_LIVE } else { WIDEST }),
         ..own
     };
     all.into_iter().take(MOST).map(kept).collect()
 }
 
 fn cleaned(item: Item) -> Item {
+    let part = |part: Part| Part {
+        text: truncate(&one_line(&part.text), TEXT),
+        dots: part.dots.into_iter().take(DOTS).collect(),
+        ..part
+    };
+    let parts: Vec<Part> = item.parts.into_iter().take(PARTS).map(part).collect();
+    let text = match parts.is_empty() {
+        true => truncate(&one_line(&item.text), TEXT),
+        false => parts.iter().map(|part| part.text.as_str()).collect::<Vec<_>>().join(" · "),
+    };
     Item {
-        text: truncate(&one_line(&item.text), TEXT),
+        text,
+        parts,
         hover: item.hover.map(|text| truncate(&super::own_sections::lines_of(&text), HOVER)),
         open: item.open.filter(|open| crate::viewer::sound(open) || crate::calendar::joinable(open)),
         ..item
@@ -677,6 +713,37 @@ mod tests {
         step(&mut m, Step::ItemOff { hash: "a".into(), id: "load".into() }, Origin::System);
         save(&mut m, "b", vec![OwnStatus { live: true, ..own("load", 0) }]);
         assert!(!m.status_items(1)[0].off, "a save is tried");
+    }
+
+    #[test]
+    fn parts_are_cut_take_the_items_tone_for_their_own_and_lose_both_once_it_fails() {
+        let part = |text: &str, tone| Part { text: text.into(), tone, dots: vec![7; 99] };
+        let given = Item {
+            text: "no".into(),
+            parts: [vec![part("CPU\n9%", Some(Tone::Error)), part("GPU", None)], vec![part("x", None); 9]].concat(),
+            tone: Some(Tone::Warning),
+            ..Item::default()
+        };
+        let item = cleaned(given);
+        assert_eq!((item.parts.len(), item.parts[0].dots.len()), (PARTS, DOTS));
+        assert!(item.text.starts_with("CPU 9% · GPU · x"), "{}", item.text);
+        let wide = cleaned(Item { text: "9".repeat(90), ..Item::default() });
+        assert_eq!(wide.text.len(), 90, "the widest place is filled");
+        let of = own("a", 0);
+        let mut place = Place {
+            own: &of,
+            waits: false,
+            item: Some(&item),
+            dim: false,
+            stale: false,
+            failed: None,
+            off: false,
+            read: None,
+        };
+        let tones = |place: &Place| place.parts().take(2).map(|(_, tone)| tone).collect::<Vec<_>>();
+        assert_eq!(tones(&place), [Some(Tone::Error), Some(Tone::Warning)]);
+        place.dim = true;
+        assert_eq!(tones(&place), [None, None]);
     }
 
     #[test]
