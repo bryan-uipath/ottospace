@@ -102,9 +102,12 @@ pub enum Step {
     ItemOff { hash: String, id: String },
     /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question; one that is off is called again.
     ItemClick { id: String, axis: Axis },
-    /// The user's click, or ↵, on the open section's row `key`: its file, as Projects opens one. Its path is theirs: no
+    /// The user's click, or ↵, on the open section's row `key`: its file, folder or page, as Projects opens one, or what it
+    /// runs (`Effect::ConfigTsPress`), its box ticked at once. Its path is theirs: no
     /// client opens it to read the path from the state.
     RowOpen { key: String, axis: Axis },
+    /// What a press ran (`Effect::ConfigTsPress`) ended.
+    Pressed { said: Result<(), String> },
     /// A run of one ended, whatever came of it.
     Ended { what: What, last: Last },
     /// What the lists of tags of the text of `hash` last gave, by title, as Taloplex starts.
@@ -154,6 +157,13 @@ pub enum Ask {
     Cards,
     /// A file in the viewer.
     Open(String),
+    /// A file's text, where it still is `was` (none: no file): `file` is in the folder `within`.
+    Write {
+        file: String,
+        within: String,
+        text: String,
+        was: Option<String>,
+    },
 }
 
 /// The settings a file may read.
@@ -162,6 +172,9 @@ pub enum Setting {
     NotesDir,
     TodoNote,
 }
+
+/// The longest text `files.write` takes.
+const MAX_WRITTEN: usize = 1 << 20;
 
 /// A line of its pipe.
 pub fn ask(line: &str) -> Result<Ask, Refused> {
@@ -184,6 +197,19 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
         Some("open") => {
             let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
             path.map(|path| Ask::Open(path.into())).ok_or(Refused::BadInput)
+        }
+        Some("write") => {
+            let path = |key: &str| line[key].as_str().filter(|path| crate::viewer::sound(path)).map(String::from);
+            let was = match &line["was"] {
+                serde_json::Value::Null => None,
+                was => Some(was.as_str().ok_or(Refused::BadInput)?.to_string()),
+            };
+            let text = line["text"].as_str().ok_or(Refused::BadInput)?.to_string();
+            if text.len() > MAX_WRITTEN {
+                return Err(Refused::TooBig);
+            }
+            let (file, within) = path("path").zip(path("in")).ok_or(Refused::BadInput)?;
+            Ok(Ask::Write { file, within, text, was })
         }
         _ => stored(&line).map(Ask::Store),
     }
@@ -252,6 +278,7 @@ impl Model {
             | Step::Called { .. }
             | Step::SectionRead
             | Step::SectionRows { .. }
+            | Step::Pressed { .. }
             | Step::ItemRead { .. }
             | Step::ItemSaid { .. }
             | Step::ItemLive { .. }
@@ -501,7 +528,9 @@ impl Model {
                 let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
                 self.config_ts_built_in = Registered { commands, sections, layers, lines, ..Registered::default() }
             }
-            Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } => self.own_step(step, effects),
+            Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } | Step::Pressed { .. } => {
+                self.own_step(step, effects)
+            }
             Step::ItemRead { .. }
             | Step::ItemSaid { .. }
             | Step::ItemLive { .. }

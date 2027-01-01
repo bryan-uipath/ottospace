@@ -3,7 +3,7 @@
 //! (`Effect::ConfigTsRows`), and once at the start for Taloplex's own, so a first opening has its rows; never else at rest. Titles and rows are the user's words: never in the state. Design:
 //! `docs/ai/config-ts/section.md`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
@@ -59,8 +59,10 @@ pub struct Row {
     pub hover: Option<String>,
     pub icon: Option<RowIcon>,
     pub tone: Option<Tone>,
-    /// The file a click opens, by its full path.
+    /// What a click opens: a file by its full path, a folder by one that ends in `/`, or a web page.
     pub open: Option<String>,
+    /// What a click runs, where it opens nothing.
+    pub press: Option<Act>,
     /// The agents it is of, by `RunnerSpec::name`: drawn as their icons. One not known is left out.
     pub runners: Vec<String>,
     pub rows: Option<Vec<Row>>,
@@ -76,6 +78,14 @@ pub struct Row {
     pub facts: Vec<Fact>,
     /// A task instead, drawn by Taloplex: no other field counts.
     pub task: Option<TaskId>,
+}
+
+/// A function of the section's `run`, by name, and what it is given.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Act {
+    pub run: String,
+    pub with: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -154,6 +164,7 @@ pub struct Line {
     pub icon: Option<RowIcon>,
     pub tone: Option<Tone>,
     pub open: Option<String>,
+    press: Option<Act>,
     pub runners: Vec<RunnerId>,
 }
 
@@ -197,10 +208,24 @@ struct Held {
     lines: Vec<Line>,
     /// The workspace's folder the lines are of.
     folder: Option<String>,
-    /// Whose code gave them: one of the user's may take the title of Taloplex's own.
-    built_in: bool,
+    /// The text that gave them, none for Taloplex's own: one of the user's may take its title.
+    hash: Option<String>,
     /// Why the last read failed: the lines are those of the one before.
     failed: Option<String>,
+}
+
+/// A press that runs, or waits for the one before it: a section's file is written by one run at a time.
+#[derive(Debug)]
+struct Press {
+    id: u16,
+    hash: Option<String>,
+    /// The workspace's folder as it was pressed: its run is told of that one.
+    folder: Option<String>,
+    /// Its row, and for a box whether it was ticked, and is now.
+    key: String,
+    was: Option<bool>,
+    done: Option<bool>,
+    act: Act,
 }
 
 #[derive(Debug, Default)]
@@ -212,6 +237,10 @@ pub(crate) struct OwnSections {
     folds: BTreeMap<(u16, String), bool>,
     asked: Option<Asked>,
     asks: u64,
+    /// The first one runs.
+    presses: std::collections::VecDeque<Press>,
+    /// The boxes the user pressed since the section opened: one ticked stays, to untick, where the file no longer gives it.
+    ticked: BTreeSet<(u16, String)>,
 }
 
 /// `all` as kept: the first `MOST`, cut and on one line.
@@ -296,7 +325,8 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
                 hover: row.hover.map(|text| lines_of(&text)),
                 icon: row.icon,
                 tone: row.tone,
-                open: row.open.filter(|path| crate::viewer::sound(path)),
+                open: row.open.filter(|open| crate::viewer::sound(open) || web(open)),
+                press: row.press.filter(|_| !heads),
                 runners: RunnerId::ALL.into_iter().filter(|id| row.runners.iter().any(|of| of == id.name())).collect(),
             });
             if let Some(rows) = row.rows {
@@ -312,6 +342,32 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
     let mut lines = Vec::new();
     add(rows, &[], &mut lines, &mut Default::default());
     lines
+}
+
+fn web(open: &str) -> bool {
+    matches!(crate::links::target(open, None), Some(crate::links::Target::Web(_)))
+}
+
+/// Puts the row at `at` of `was` back in `now`, after the row it followed there, under its heading, which comes back with
+/// it: where it is now.
+fn put_back(was: &[Line], now: &mut Vec<Line>, at: usize) -> usize {
+    if let Some(at) = now.iter().position(|line| line.key == was[at].key) {
+        return at;
+    }
+    let depth = was[at].depth;
+    let head = was[..at].iter().rposition(|line| line.depth < depth);
+    let under = match head {
+        Some(head) => put_back(was, now, head) + 1,
+        None => 0,
+    };
+    let end = |from: usize, deep: usize| from + now[from..].iter().take_while(|line| line.depth > deep).count();
+    let before = was[head.map_or(0, |head| head + 1)..at].iter().rev().filter(|line| line.depth == depth);
+    let place = before.filter_map(|line| now.iter().position(|of| of.key == line.key)).next();
+    let place = place.map_or(under, |place| end(place + 1, depth));
+    // It counts what the file gives.
+    let count = was[at].count.map(|_| 0);
+    now.insert(place, Line { count, ..was[at].clone() });
+    place
 }
 
 impl Model {
@@ -410,17 +466,21 @@ impl Model {
         self.own_lines(id).into_iter().map(row).collect()
     }
 
-    /// A click or ↵ on the row `key`: its file, in a viewer.
+    /// A click or ↵ on the row `key`: what it opens or runs.
     pub fn own_open(&self, key: &str, axis: Axis) -> Option<Action> {
         let Some(Section::Own(id)) = self.sidebar() else { return None };
         let line = self.own_held(id)?.lines.iter().find(|line| line.key == key)?;
-        self.own_opens(id, line).then(|| Action::ConfigTs(Step::RowOpen { key: key.into(), axis }))
+        let key = line.key.clone();
+        self.own_opens(id, line).then_some(Action::ConfigTs(Step::RowOpen { key, axis }))
     }
 
-    /// Whether a click on `line` opens a file: none of the workspace before, whose rows stay up while this one's are read.
+    /// Whether a click on `line` does anything: none of the workspace before, whose rows stay up while this one's are read,
+    /// nor a press of a text before, whose functions may be others now.
     pub fn own_opens(&self, id: u16, line: &Line) -> bool {
-        let ours = self.own_held(id).is_some_and(|held| held.folder.as_deref() == self.workspace_folder());
-        ours && line.open.is_some()
+        let Some(held) = self.own_held(id).filter(|held| held.folder.as_deref() == self.workspace_folder()) else {
+            return false;
+        };
+        line.open.is_some() || line.press.is_some() && (held.hash.is_none() || held.hash == self.config_ts.on)
     }
 
     /// What a read now would be of: the open section, else one of Taloplex's own that was never read.
@@ -442,6 +502,8 @@ impl Model {
     /// opens a heading whose rows come later, or the `#` names it asked for change, then `READ_EVERY_MS` after the last read ended; one of Taloplex's own once, before it is opened.
     pub fn own_due(&self, opened: bool, now: u64) -> bool {
         self.own_of().is_some_and(|of| match &self.own.asked {
+            // What a press does is not read by halves.
+            _ if self.own.presses.iter().any(|press| press.id == of.id) => false,
             // Opened again while a read runs: anew, and what that one says is dropped. But not the first read, which it waits for.
             Some(asked) if asked.of == of => {
                 (opened && self.own_held(of.id).is_some())
@@ -467,13 +529,46 @@ impl Model {
             }
             // By list mode's ↵ too, which a client may press.
             Step::RowOpen { key, axis } if self.by_user && self.own_open(&key, axis).is_some() => {
-                let line = self.sidebar().and_then(|section| match section {
-                    Section::Own(id) => self.own_held(id)?.lines.iter().find(|line| line.key == key),
-                    _ => None,
-                });
-                if let Some(path) = line.and_then(|line| line.open.clone()) {
-                    self.open_listed(path, axis, effects);
+                let Some(Section::Own(id)) = self.sidebar() else { return };
+                let Some(line) = self.own_held(id).and_then(|held| held.lines.iter().find(|line| line.key == key))
+                else {
+                    return;
+                };
+                if let Some(act) = line.press.clone() {
+                    return self.own_pressed(id, key, act, effects);
                 }
+                let Some(open) = line.open.clone() else { return };
+                // As a project's link (`project_link`).
+                match open.strip_suffix('/') {
+                    _ if web(&open) => self.link_open(open, None, false, axis, effects),
+                    Some(path) if self.repo_listed(path) => {
+                        self.act(Action::RepoClick { path: path.into(), axis }, effects)
+                    }
+                    Some(path) => {
+                        let path = if path.is_empty() { "/" } else { path };
+                        self.open_terminal_at(axis, Some(path.into()), effects);
+                    }
+                    None => self.open_listed(open, axis, effects),
+                }
+            }
+            Step::Pressed { said } => {
+                let Some(press) = self.own.presses.pop_front() else { return };
+                if let Err(why) = said {
+                    let title = self.own.titles.get(press.id as usize).cloned().unwrap_or_default();
+                    let text = format!("{title}: {}", truncate(&one_line(&why), TEXT));
+                    effects.push(Effect::ConfigTsFailed { title: Some(title), text });
+                    // As it was; pressed again, that run says, and it too starts from there.
+                    let again = self.own.presses.iter_mut().find(|next| (next.id, &next.key) == (press.id, &press.key));
+                    let held = self.own.held.get_mut(&press.id).filter(|held| held.folder == press.folder);
+                    if let Some(next) = again {
+                        next.was = press.was;
+                    } else if let Some(line) =
+                        held.and_then(|held| held.lines.iter_mut().find(|line| line.key == press.key))
+                    {
+                        line.check = press.was;
+                    }
+                }
+                self.own_press(false, effects);
             }
             Step::SectionRows { ask, now, named, said } => {
                 if self.own.asked.as_ref().is_none_or(|asked| asked.ask != ask) {
@@ -490,9 +585,21 @@ impl Model {
                 if held.folder != asked.of.folder {
                     *held = Held { folder: asked.of.folder.clone(), ..Held::default() };
                 }
-                held.built_in = asked.of.hash.is_none();
+                // Rows that stay as a read fails are of the text before.
+                let same = held.hash == asked.of.hash;
+                if said.is_ok() || held.lines.is_empty() {
+                    held.hash = asked.of.hash.clone();
+                }
                 match said {
-                    Ok(rows) => (held.lines, held.failed) = (flat(rows), None),
+                    Ok(rows) => {
+                        let was = std::mem::replace(&mut held.lines, flat(rows));
+                        for (at, line) in was.iter().enumerate().filter(|(_, line)| same && line.check == Some(true)) {
+                            if self.own.ticked.contains(&(asked.of.id, line.key.clone())) {
+                                put_back(&was, &mut held.lines, at);
+                            }
+                        }
+                        held.failed = None;
+                    }
                     Err(why) => held.failed = Some(truncate(&one_line(&why), TEXT)),
                 }
                 let names = asked.names.filter(|_| named);
@@ -506,6 +613,45 @@ impl Model {
         }
     }
 
+    /// Whether a press runs or waits: a quit waits for it.
+    pub fn own_presses(&self) -> bool {
+        !self.own.presses.is_empty()
+    }
+
+    /// The user's press on the row `key`: its box is ticked first, then its `act` runs, after those before it.
+    fn own_pressed(&mut self, id: u16, key: String, act: Act, effects: &mut Vec<Effect>) {
+        let Some(held) = self.own.held.get_mut(&id) else { return };
+        let Some(line) = held.lines.iter_mut().find(|line| line.key == key) else { return };
+        let was = line.check;
+        line.check = was.map(|done| !done);
+        let (done, hash, folder) = (line.check, held.hash.clone(), held.folder.clone());
+        if done.is_some() {
+            self.own.ticked.insert((id, key.clone()));
+        }
+        // What a read that runs says is from before.
+        self.own.asked.take_if(|asked| asked.of.id == id);
+        self.own.presses.push_back(Press { id, hash, folder, key, was, done, act });
+        if self.own.presses.len() == 1 {
+            self.own_press(true, effects);
+        }
+    }
+
+    /// Runs the first press that waits; `first`: none ran before it.
+    fn own_press(&self, first: bool, effects: &mut Vec<Effect>) {
+        let Some(Press { id, hash, folder, done, act, .. }) = self.own.presses.front() else { return };
+        let title = self.own.titles.get(*id as usize).cloned().unwrap_or_default();
+        let mut with = act.with.clone();
+        with.extend(done.map(serde_json::Value::from));
+        let (hash, folder) = (hash.clone(), folder.clone());
+        effects.push(Effect::ConfigTsPress { hash, title, run: act.run.clone(), with, folder, first });
+    }
+
+    /// The boxes ticked while a section was open do not stay once it is closed.
+    pub(crate) fn own_closed(&mut self) {
+        let open = self.sidebar();
+        self.own.ticked.retain(|(id, _)| open == Some(Section::Own(*id)));
+    }
+
     /// After what is registered changed: numbers for new titles, and what is no longer there goes.
     pub(super) fn own_settle(&mut self) {
         let all = self.config_ts_sections().iter().chain(self.config_ts_sections_built_in());
@@ -513,7 +659,7 @@ impl Model {
         number(&mut self.own.titles, new);
         let live: Vec<u16> = self.own_sections().iter().map(|own| own.id).collect();
         let whose: Vec<(u16, bool)> = self.own_sections().iter().map(|own| (own.id, own.built_in)).collect();
-        self.own.held.retain(|id, held| whose.contains(&(*id, held.built_in)));
+        self.own.held.retain(|id, held| whose.contains(&(*id, held.hash.is_none())));
         self.own.asked.take_if(|asked| !live.contains(&asked.of.id));
         for id in (0..self.own.titles.len() as u16).filter(|id| !live.contains(id)) {
             self.section_gone(Section::Own(id));
@@ -784,6 +930,114 @@ mod tests {
         step(&mut m, Step::SectionRows { ask: 2, now: 0, named: false, said: Ok(vec![]) });
         m.tasks.get_mut(id).unwrap().project = None;
         assert!(!m.own_due(false, AGAIN_MS));
+    }
+
+    #[test]
+    fn a_press_ticks_at_once_runs_one_at_a_time_and_stays_until_the_section_closes() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Mine"]);
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        let todo = |title: &str| {
+            format!(r#"{{"title": "{title}", "check": false, "press": {{"run": "tick", "with": ["{title}"]}}}}"#)
+        };
+        let all = |todos: &[&str], later: &[&str]| {
+            let rows = |titles: &[&str]| titles.iter().map(|title| todo(title)).collect::<Vec<_>>().join(",");
+            let later = (!later.is_empty()).then(|| format!(r#"{{"title": "Later", "rows": [{}]}}"#, rows(later)));
+            let rows =
+                [Some(rows(todos)).filter(|rows| !rows.is_empty()), later].into_iter().flatten().collect::<Vec<_>>();
+            format!(r#"[{{"title": "To do", "rows": [{}]}}]"#, rows.join(","))
+        };
+        answer(&mut m, 1, 0, Ok(&all(&["a", "b", "c"], &["d"])));
+        let m0 = m.workspace_folder().map(String::from);
+        let key = |m: &Model, title: &str| m.own_lines(0).iter().find(|line| line.title == title).unwrap().key.clone();
+        let press = |m: &mut Model, title: &str, origin| {
+            let act = m.own_open(&key(m, title), Axis::Right).unwrap();
+            m.update(act.sent_by(origin))
+        };
+        let runs = |title: &str, done: bool, first: bool| {
+            let (hash, with) = (Some("a".into()), vec![title.into(), done.into()]);
+            let (title, run, folder) = ("Mine".into(), "tick".into(), m0.clone());
+            [Effect::ConfigTsPress { hash, title, run, with, folder, first }]
+        };
+        let shown = |m: &Model| {
+            let said = |line: &&Line| format!("{}{}", line.title, if line.check == Some(true) { "+" } else { "" });
+            m.own_lines(0).iter().map(said).collect::<Vec<_>>().join(" ")
+        };
+        press(&mut m, "b", Origin::Socket);
+        assert_eq!(shown(&m), "To do a b c Later d", "a client's");
+        // A read that runs as it is pressed is from before: dropped.
+        step(&mut m, Step::SectionRead);
+        assert_eq!(press(&mut m, "b", Origin::User), runs("b", true, true));
+        answer(&mut m, 2, 1, Ok(&all(&["a", "b", "c"], &["d"])));
+        assert_eq!(press(&mut m, "d", Origin::User), [], "it waits");
+        assert_eq!((shown(&m).as_str(), m.own_due(false, 60_000)), ("To do a b+ c Later d+", false));
+        assert_eq!(step(&mut m, Step::Pressed { said: Ok(()) }), runs("d", true, false));
+        assert_eq!(step(&mut m, Step::Pressed { said: Ok(()) }), []);
+        assert!(m.own_due(false, 2), "read at once");
+        // The file gives neither: both stay where they were, one's heading too, and untick.
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 3, 2, Ok(&all(&["a", "c"], &[])));
+        assert_eq!(shown(&m), "To do a b+ c Later d+");
+        assert_eq!((m.own_lines(0)[0].count, m.own_lines(0)[4].count), (Some(2), Some(0)), "the open ones");
+        assert_eq!(press(&mut m, "b", Origin::User), runs("b", false, true));
+        // One that fails is as it was, and says why.
+        let said = step(&mut m, Step::Pressed { said: Err("it changed\nmeanwhile".into()) });
+        let text = "Mine: it changed meanwhile".to_string();
+        assert_eq!(said, [Effect::ConfigTsFailed { title: Some("Mine".into()), text }]);
+        assert_eq!(shown(&m), "To do a b+ c Later d+");
+        // So are two in a row that both fail: as before the first.
+        press(&mut m, "a", Origin::User);
+        press(&mut m, "a", Origin::User);
+        step(&mut m, Step::Pressed { said: Err("no".into()) });
+        step(&mut m, Step::Pressed { said: Err("no".into()) });
+        assert_eq!(shown(&m), "To do a b+ c Later d+");
+        open(&mut m, 0);
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 4, 3, Ok(&all(&["a", "c"], &[])));
+        assert_eq!(shown(&m), "To do a c");
+        // Rows of a text before press nothing: the next may mean another by `tick`.
+        let a = key(&m, "a");
+        on(&mut m, "b", &["Mine"]);
+        assert_eq!((shown(&m).as_str(), m.own_open(&a, Axis::Right)), ("To do a c", None));
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 5, 4, Err("no"));
+        assert_eq!((shown(&m).as_str(), m.own_open(&a, Axis::Right)), ("To do a c", None), "nor once a read failed");
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 6, 5, Ok(&all(&["a", "c"], &[])));
+        assert!(m.own_open(&a, Axis::Right).is_some());
+    }
+
+    #[test]
+    fn a_row_opens_a_page_or_a_folder_too() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Mine"]);
+        let read = |m: &mut Model, ask| {
+            open(m, 0);
+            step(m, Step::SectionRead);
+            answer(
+                m,
+                ask,
+                0,
+                Ok(r#"[{"title": "page", "open": "https://example.com/a"}, {"title": "folder", "open": "/s/app/"},
+                    {"title": "no", "open": "javascript:alert(1)"}]"#),
+            );
+        };
+        let click = |m: &mut Model, title: &str| {
+            let key = m.own_lines(0).iter().find(|line| line.title == title).unwrap().key.clone();
+            let act = m.own_open(&key, Axis::Right);
+            act.map(|act| m.update(act.sent_by(Origin::User))).is_some()
+        };
+        read(&mut m, 1);
+        assert!(!click(&mut m, "no") && click(&mut m, "page"));
+        assert!(m.panes.iter().any(|p| matches!(&p.kind, Kind::Web { url, .. } if url == "https://example.com/a")));
+        if m.sidebar().is_some() {
+            open(&mut m, 0);
+        }
+        read(&mut m, 2);
+        assert!(click(&mut m, "folder"));
+        assert!(m.panes.iter().any(|p| p.kind == Kind::Terminal), "{:?}", m.panes);
     }
 
     #[test]

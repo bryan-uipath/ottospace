@@ -2412,8 +2412,8 @@ pane has its path, as any viewer's.
 #### Projects on config.ts
 
 With the `config_ts` flag on, the rail has a second cell, Projects (config.ts): the same list, as [a section yours can be](#a-section-of-your-own), to try
-before it takes this one's place. It shows your to-dos, projects, areas and resources, unfolds a folder, opens a file and goes to a task. It adds, ticks, pins, drags
-and archives nothing yet, and leaves out ideas and a note's links. Its code: `~/.ottospace/node_modules/taloplex/projects.builtins.ts`.
+before it takes this one's place. It shows your to-dos, projects, areas and resources, ticks a to-do, unfolds a folder, opens a file or a note's link and goes to a task. It adds, pins, drags
+and archives nothing yet, has no menus, and leaves out ideas. Its code: `~/.ottospace/node_modules/taloplex/projects.builtins.ts`.
 
 #### To-dos
 
@@ -2769,11 +2769,14 @@ section("Notes", {
 ```
 
 `icon` is `book`, `clock`, `folder`, `list`, `robot` or `web`. The file gives rows and Taloplex draws them: a row has a `title`, and if you like a
-`detail` at its end, a `hover`, an `icon`, a `tone` (`dim` or `error`) and `open`, the full path of a file that a click or ↵ opens in the viewer (⇧: below).
+`detail` at its end, a `hover`, an `icon`, a `tone` (`dim` or `error`) and `open`, what a click or ↵ opens (⇧: below): a file in the viewer, by its full path; a folder in a terminal, by one that ends in `/` (one in Repos: its workspace); or a page, `https://…`.
 `key` tells apart two rows of one title from one read to the next, as two repositories' headings. `runners` (names of `runners.list()`) draws those agents' icons at its end. One with `rows` is a heading over them, which folds; headings go eight deep, `folded: true` starts one closed. In another heading its `detail` stands in place of its count; a top one shows its name and count alone. At most 8 sections, 3,000 rows.
 
 - `icon`: `link` (a mark after the title), or before it `web`, `folder`, `robot`, `{ emoji: "🛰️" }` or `{ file: "plan.md" }`, the icon of that kind of file.
-- `check`: a box, ticked or not. It only shows yet.
+- `check`: a box, ticked or not.
+- `press`, in place of `open`: what a click or ↵ runs, `{ run: "tick", with: [12] }`: that function of the section's `run`, given `with`, then for a box whether it is now ticked:
+  `section("To-dos", { icon: "list", rows, run: { tick: (line, done) => … } })`. The box is ticked at once and the function runs after, one press at a time, 60 s at most each; then the rows are read again. A box you ticked
+  stays, struck through, until the section closes, though `rows` leaves it out: another click unticks it. If it throws, the box is as it was and a card says why. Only your press runs it; a quit waits for it, 3 s at most.
 - `facts`: up to three at the row's end, each a `text`, `icon: "pin"` or both, in a `tone` if you like (`warning`, `needs_you`, `error`): `[{ icon: "pin" }, { text: "3d late", tone: "error" }]`.
 - `rows: "later"`: the rows are read only once the heading is open. `rows` is given `{ unfolded }`, the `key` (or title) of each heading that is, and runs again as you open one.
 - `{ task: 12 }` in place of a row: that open task, drawn as Projects draws it; a click goes to it.
@@ -2785,7 +2788,8 @@ nothing, and go if it fails. It may ask what a command may
 (`skills.list()`, `tasks.list()`: your tasks as they are now, without those snoozed from their row or by a device; `repos.list()`, with their worktrees; `agents.list()`: each
 session and what it does now; `cards.list()`: the questions that wait on you; `workspace.current()`: the workspace's `{ name, folder }`, or null; `projects.list()`: each `#` name, with its open tasks;
 `settings.get("notes_dir")` and `settings.get("todo_note")`), but not open a file: `await open.file(path)` is a
-command's, and opens nothing while a box, the palette or the key reference is up. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
+command's, and opens nothing while a box, the palette or the key reference is up. In a command and in what a `press` runs, `files.write(path, text, { was, in: folder })` writes a file in that folder, whole or not at all: only if its text
+still is `was` (null: it is not there yet), it has no unsaved text here, and no link is on the way. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
 
 ### A status bar item of your own
 

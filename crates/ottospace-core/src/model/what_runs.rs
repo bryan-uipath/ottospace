@@ -38,6 +38,9 @@ pub struct Placed {
     pub of: Of,
     pub id: String,
     pub line: u32,
+    /// Another file of Taloplex's own, if not `config.builtins.ts`.
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 /// How its last run went: its end and how long it took (ms), and why it failed.
@@ -68,6 +71,7 @@ pub struct Row {
     /// What sets it off, e.g. "every 5m".
     pub when: String,
     pub line: Option<u32>,
+    pub file: Option<String>,
     pub last: Option<Last>,
 }
 
@@ -80,9 +84,15 @@ impl Row {
             Of::Status => "Status bar item",
             Of::Layer => "City layer",
         };
-        let file = if self.what.built_in { "config.builtins.ts" } else { "config.ts" };
+        let file = self.file();
         let line = self.line.map(|line| format!(":{line}")).unwrap_or_default();
         format!("{of}, {} · {file}{line}", self.when)
+    }
+
+    /// The name of its source: `~/.ottospace/config.ts`, or one of Taloplex's own.
+    fn file(&self) -> &str {
+        let ours = || self.file.as_deref().filter(|name| !name.contains('/')).unwrap_or("config.builtins.ts");
+        if self.what.built_in { ours() } else { "config.ts" }
     }
 
     /// Why its last run failed, for one that still runs.
@@ -115,9 +125,10 @@ impl Model {
         for (all, built_in) in theirs.map(|all| (all, false)).into_iter().chain([(ours, true)]) {
             let mut add = |of, id: &str, title: &str, when: String, state| {
                 let what = What { of, built_in, id: id.into() };
-                let line = all.lines.iter().find(|placed| placed.of == of && placed.id == id).map(|placed| placed.line);
+                let placed = all.lines.iter().find(|placed| placed.of == of && placed.id == id);
+                let (line, file) = (placed.map(|placed| placed.line), placed.and_then(|placed| placed.file.clone()));
                 let last = self.config_ts_ends.get(&what).cloned();
-                rows.push(Row { what, title: title.into(), state, when, line, last });
+                rows.push(Row { what, title: title.into(), state, when, line, file, last });
             };
             let replaced = |yes: bool| if built_in && yes { State::Replaced } else { State::On };
             for own in &all.commands {
@@ -174,7 +185,7 @@ impl Model {
 
     /// Its source, at its line, in the viewer. `folder`: Taloplex's own.
     pub(super) fn what_open(&mut self, row: &Row, folder: &str, effects: &mut Vec<Effect>) {
-        let file = if row.what.built_in { "node_modules/taloplex/config.builtins.ts" } else { "config.ts" };
+        let file = if row.what.built_in { format!("node_modules/taloplex/{}", row.file()) } else { "config.ts".into() };
         // A save that failed left the file another text than the one on: its lines are not these.
         let same = row.what.built_in || self.config_ts_reloads().1;
         // As it is now: a reload while the list was open may have moved it.
@@ -219,7 +230,7 @@ mod tests {
         step(&mut m, Step::Read { file: hash.clone(), on: hash, reloads: true, saved: false, items });
         let ci =
             OwnStatus { title: "CI".into(), id: "ci".into(), every: 300_000, live: false, chars: 12, workspace: false };
-        let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 3 }];
+        let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 3, file: None }];
         let commands = vec![command("One", Some("cmd-ctrl-shift-y"))];
         let said = Ok(Registered { commands, statuses: vec![ci], lines, ..Registered::default() });
         step(&mut m, Step::Ran { hash: "a".into(), said, taken: vec![] });
@@ -312,7 +323,7 @@ mod tests {
         step(&mut m, Step::Read { file, on, reloads: true, saved: true, items: Allowed::default() });
         let ci =
             OwnStatus { title: "CI".into(), id: "ci".into(), every: 300_000, live: false, chars: 12, workspace: false };
-        let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 30 }];
+        let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 30, file: None }];
         let commands = vec![command("One", None)];
         let said = Ok(Registered { commands, statuses: vec![ci], lines, ..Registered::default() });
         step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });

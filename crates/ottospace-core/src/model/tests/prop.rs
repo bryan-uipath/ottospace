@@ -3981,7 +3981,7 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(40) {
+        Action::ConfigTs(match g.rng.below(41) {
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -4038,12 +4038,16 @@ const MAKERS: &[Make] = &[
                 let key = if keys.is_empty() { g.text() } else { keys[g.rng.below(keys.len())].clone() };
                 Step::RowOpen { key, axis: Axis::Right }
             }
+            40 => Step::Pressed { said: if g.rng.coin() { Ok(()) } else { Err(g.text()) } },
             26 => Step::ItemClick { id: g.name(&["one", "two", "live"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
                     |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
-                let deep = vec![row(g, None)];
+                let press = crate::model::own_sections::Act { run: "tick".into(), with: vec![] };
+                let mut todo = row(g, None);
+                (todo.open, todo.check, todo.press) = (None, Some(g.rng.coin()), Some(press));
+                let deep = vec![row(g, None), todo];
                 let mut within = row(g, Some(deep));
                 (within.folded, within.later) = (g.rng.coin(), g.rng.coin());
                 let task = Row { task: Some(g.rng.below(6) as u32), ..Row::default() };
@@ -11496,6 +11500,11 @@ impl Run {
                 Effect::ConfigTsAgain { .. } => {
                     ensure!(matches!(origin, Origin::User), "{origin:?}'s {action:?} calls again what froze")
                 }
+                // The user's press alone, or the next of theirs as the one before ends.
+                Effect::ConfigTsPress { .. } => ensure!(
+                    user || matches!(action, Action::ConfigTs(crate::model::config_ts::Step::Pressed { .. })),
+                    "{origin:?}'s {action:?} presses a row of config.ts"
+                ),
                 // One the user lets run by itself, of the text turned on.
                 Effect::ConfigTsItem { hash, id, .. } => ensure!(
                     m.features.on(Feature::ConfigTs)
@@ -12985,6 +12994,7 @@ fn code(sent: &Envelope) -> String {
             _ if out.starts_with("Action::ConfigTs") && field.as_deref() == Some("of") => {
                 out += &format!("crate::model::what_runs::Of::{token}")
             }
+            _ if token == "Act" && out.starts_with("Action::ConfigTs") => out += "crate::model::own_sections::Act",
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",
             _ if token == "Pin" => out += "crate::model::own_layers::Pin",
