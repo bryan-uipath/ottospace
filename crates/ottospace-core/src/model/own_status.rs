@@ -18,11 +18,11 @@ use crate::spoken::one_line;
 /// The most items with a place.
 pub const MOST: usize = 4;
 const TITLE: usize = 80;
-const TEXT: usize = 80;
+const TEXT: usize = WIDEST_LIVE as usize;
 /// The widest place, in digits: a live one's may hold as many figures as the load.
 const WIDEST: u8 = 24;
 const WIDEST_LIVE: u8 = 90;
-/// The most parts of a text, and dots of one.
+/// The most parts of a text, and dots of each part.
 const PARTS: usize = 8;
 const DOTS: usize = 64;
 const FAILED: usize = 300;
@@ -726,6 +726,8 @@ mod tests {
         let item = cleaned(given);
         assert_eq!((item.parts.len(), item.parts[0].dots.len()), (PARTS, DOTS));
         assert!(item.text.starts_with("CPU 9% · GPU · x"), "{}", item.text);
+        let wide = cleaned(Item { text: "9".repeat(90), ..Item::default() });
+        assert_eq!(wide.text.len(), 90, "the widest place is filled");
         let of = own("a", 0);
         let mut place = Place {
             own: &of,

@@ -245,10 +245,12 @@ function page(open: string): string | null {
 function part(given: any): TextPart {
   const wrong = (what: string) => new Error(`item: a part of its text ${what}`);
   if (typeof given?.text !== "string") throw wrong("has no text");
-  const { text, tone, dots = [] } = given;
+  const { text, tone } = given;
+  // Copied, so that a hole is seen too.
+  const dots = Array.isArray(given.dots ?? []) ? Array.from(given.dots ?? []) : [NaN];
   if (tone != null && !ITEM_TONES.includes(tone)) throw wrong(`has a tone that is none of ${ITEM_TONES.join(", ")}`);
-  if (!Array.isArray(dots) || !dots.every((share) => share >= 0 && share <= 100)) throw wrong("has dots that are not numbers from 0 to 100");
-  return { text: text.toWellFormed(), tone, dots: dots.map(Math.round) };
+  if (!dots.every((share) => typeof share === "number" && share >= 0 && share <= 100)) throw wrong("has dots that are not numbers from 0 to 100");
+  return { text: text.toWellFormed(), tone, dots: dots.map((share) => Math.round(Number(share))) };
 }
 
 /** What an item's `item` gave, if it is right: `host.ts` asks. */
@@ -256,8 +258,9 @@ export function checkedItem(given: any): (Omit<Item, "text"> & { text: string; p
   if (given == null) return null;
   const wrong = (what: string) => new Error(`item: ${what}`);
   const { icon, tone, hover, open } = given;
-  const parts = Array.isArray(given.text) ? given.text.map(part) : undefined;
-  const text = parts ? parts.map((part: TextPart) => part.text).join(" · ") : given.text;
+  const parts = Array.isArray(given.text) ? Array.from(given.text, part) : undefined;
+  // Of parts, Taloplex makes the whole.
+  const text = parts ? "" : given.text;
   if (typeof text !== "string" || parts?.length === 0) throw wrong("it has no text");
   if (icon != null && !ITEM_ICONS.includes(icon)) throw wrong(`its icon is none of ${ITEM_ICONS.join(", ")}`);
   if (tone != null && !ITEM_TONES.includes(tone)) throw wrong(`its tone is none of ${ITEM_TONES.join(", ")}`);
