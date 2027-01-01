@@ -58,8 +58,15 @@ impl Model {
     pub fn update(&mut self, sent: impl Into<Envelope>) -> Vec<Effect> {
         let sent = sent.into();
         let theirs = sent.origin == Origin::User;
-        // ⌘L and a click in the conversation: the user's, wherever the keyboard was.
-        let goes = matches!(sent.action, Action::TalkKeys { on: true });
+        // ⌘L, and a click in the conversation or on what names it (a task's row, its waiting line): the user's,
+        // wherever the keyboard was. ↵ in a list is `ListChoose`, and a client's of these are refused.
+        let goes = matches!(
+            sent.action,
+            Action::TalkKeys { on: true }
+                | Action::TaskTalk { .. }
+                | Action::TaskCard { .. }
+                | Action::SessionOpen { .. }
+        );
         let (was, focused, mode) = (self.keyed(), self.focused, self.mode());
         let users_was = was.is_none() || self.keys_are_users();
         let row = if theirs { self.selected() } else { None };
@@ -248,6 +255,21 @@ mod tests {
                 answers(&m)
             });
             assert_eq!(opened.count() > 0, by == Origin::User, "{by:?}, of {rows}");
+        }
+    }
+
+    /// The list is a client's, its rows changed since: a click names its task, and ↵ there doesn't.
+    #[test]
+    fn the_users_click_on_a_task_takes_the_keyboard_to_its_request_from_any_list() {
+        for click in [|id| Action::TaskTalk { id }, |id| Action::TaskCard { id, ticket: None }] {
+            let (mut m, of) = listed(Section::Tasks);
+            m.update(Action::FocusList.sent_by(Origin::Socket));
+            m.update(new_task().sent_by(Origin::System));
+            let id = of.task().unwrap();
+            m.update(click(id).sent_by(Origin::Socket));
+            assert!(!answers(&m), "a client's");
+            m.update(click(id));
+            assert!(answers(&m), "the user's");
         }
     }
 
