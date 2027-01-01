@@ -949,8 +949,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   `~/.ottospace/machines/<name>.md` on this Mac, one file per machine, shared by every agent (this Mac's:
   `this Mac.md`). **Memory** in a machine's menu (⋯ in Machines) opens it: write a line each, under any heading or
   none. A new session there is given the newest 8 KB, fenced in `<memory>` as above; an agent's own notes never
-  leave this Mac. An agent on this Mac saves one for this Mac (`agent_memory` with `scope` `machine`); one on another
-  machine cannot save yet. No secrets: every task there reads it, and it is kept there with the job (a token goes in
+  leave this Mac. An agent saves one for the machine it runs on, this Mac or another (`agent_memory` with
+  `scope` `machine`): `Remembered · this machine`. One on another machine needs its worker updated first. No secrets: every task there reads it, and it is kept there with the job (a token goes in
   **Variables…**). A machine removed keeps its file, and one paired again under that name has it.
 - **What they do today.** `#project` and `>repo` are used: the home screen groups by project, and
   a task's agent runs in its repository, or in the folder taken from a path's dropdown.
@@ -3010,7 +3010,7 @@ Trusted networks lists this Mac's network interfaces (`Wi-Fi · en0  192.168.1.2
 address says `tailnet`); a click checks one or unchecks it, written to `workers.interfaces`. Under
 them, the address a worker types (`192.168.1.20:7879`) with Copy. To pair a worker: check a network
 it shares with this Mac, Pair a worker…, then on the worker pair with that address (the window's
-field, or `ottospace-worker pair <address>`), which shows a code; type it in the dialog (three
+field, or `ottospace-worker pair <address>`; another Mac's: [`osi worker`](install.md#another-mac-as-a-worker)), which shows a code; type it in the dialog (three
 groups of seven, masked; a paste takes the whole code), Continue ↵. Both show six digits, and the
 dialog what the worker lets this Mac do (its grants to write or run; the rest behind Everything else
 it allows): when they match, Allow on the worker, then Pair here; esc is Doesn't match. The code is good for one pairing within

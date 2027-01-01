@@ -1008,11 +1008,11 @@ impl Model {
 
     /// What `Start here` does: at this Mac's limit, or its repository's, the task waits.
     pub fn ask_stay_verb(&self) -> &'static str {
-        let repo = match self.ask_bar.as_ref().and_then(|bar| bar.proposal.as_ref()) {
-            Some(Decision::NewTask { repo, .. }) => repo.as_deref(),
-            _ => None,
+        let (repo, priority) = match self.ask_bar.as_ref().and_then(|bar| bar.proposal.as_ref()) {
+            Some(Decision::NewTask { repo, priority, .. }) => (repo.as_deref(), *priority),
+            _ => (None, None),
         };
-        if self.no_room(repo) { "Wait in line" } else { "Start here" }
+        if self.no_room(repo, priority) { "Wait in line" } else { "Start here" }
     }
 
     /// The card's proposal has a Start here (`stays_too`).
@@ -1808,7 +1808,9 @@ impl Model {
                     Decision::NewTask { .. } if bar.offered && self.here_busy() => {
                         ("This Mac is busy. Start it on another?", "Start there")
                     }
-                    Decision::NewTask { repo, .. } if bar.offered && self.no_room(repo.as_deref()) => {
+                    Decision::NewTask { repo, priority, .. }
+                        if bar.offered && self.no_room(repo.as_deref(), *priority) =>
+                    {
                         ("This Mac is at its limit. Start it on another?", "Start there")
                     }
                     Decision::NewTask { machine: Some(_), .. } => ("Start it on another machine?", "Start there"),

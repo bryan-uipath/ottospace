@@ -116,6 +116,7 @@ pub(crate) fn carry(event: Event) -> Carried {
             let query = match query {
                 attach::Query::Machines => msg::Query::Machines,
                 attach::Query::TaskNew { line, body, machine } => msg::Query::TaskNew { line, body, machine },
+                attach::Query::Note { key, note } => msg::Query::Note { key, note },
             };
             return Carried::Query(call, query);
         }

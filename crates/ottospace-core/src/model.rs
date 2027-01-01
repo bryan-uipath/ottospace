@@ -7911,7 +7911,7 @@ mod later_start;
 pub mod local_access;
 pub mod looks;
 mod lookups;
-mod memory;
+pub mod memory;
 pub mod mention;
 mod names;
 pub mod needs;
@@ -14309,9 +14309,17 @@ impl Model {
                         let cwd = cwd.or_else(|| self.tasks.get(task).and_then(|task| task.works_in().cloned()));
                         self.seeking.push(agents::Seek { task, runner, cwd, since: at });
                     }
-                    // Its session gone on with: the task runs, as for a new one, and follows it.
+                    // Its session gone on with: followed. Nothing sent, it waits for the user (`chat_state`): idle, it
+                    // holds no place of `max_running_tasks`. In a terminal, what it does is not seen yet: it runs.
+                    // One hidden (snoozed from its row, dismissed) stays so: a state set brings it back.
                     if runner.is_none() && self.tasks.get(task).is_some_and(|task| task.session.is_some()) {
-                        self.tasks.set_state(task, State::Running);
+                        if self.talk_view(&subject) == crate::transcript::View::Native {
+                            if self.tasks.get(task).is_some_and(|task| task.group().is_some()) {
+                                self.chat_state(&subject);
+                            }
+                        } else {
+                            self.tasks.set_state(task, State::Running);
+                        }
                         self.tasks.followed(task, State::Running);
                     }
                     // A new session: the task runs, and follows the session if its id is known.
@@ -31213,10 +31221,19 @@ mod tests {
         }
     }
 
-    /// An adopted session gone on with in the drawer: its task runs at once, as on a new start.
+    /// An adopted session gone on with in the drawer: in a terminal its task runs at once, as on a new start;
+    /// drawn here, it waits for the user's words and runs with them.
     #[test]
-    fn a_task_gone_on_with_runs_at_once() {
+    fn a_task_gone_on_with_runs_at_once_in_a_terminal_and_with_its_first_words_here() {
+        for shows in [crate::transcript::View::Terminal, crate::transcript::View::Native] {
+            gone_on_with(shows);
+        }
+    }
+
+    fn gone_on_with(shows: crate::transcript::View) {
+        let native = shows == crate::transcript::View::Native;
         let mut m = conversations();
+        m.conversation_view = shows;
         m.update(Action::SessionAdopt { runner: "claude".into(), id: IDLE.into() }.sent_by(Origin::Socket));
         assert_eq!(m.tasks.get(1).map(|task| task.state), Some(State::Captured));
         assert_eq!(started(&mut m, Action::TaskTalk { id: 1 }).len(), 1);
@@ -31224,8 +31241,14 @@ mod tests {
         let task = m.tasks.get(1).expect("the task");
         assert_eq!(
             (task.state, task.session.as_ref().and_then(|link| link.state)),
-            (State::Running, Some(State::Running))
+            (if native { State::NeedsYou } else { State::Running }, Some(State::Running))
         );
+        if native {
+            m.update(Action::TalkKeys { on: true }.sent_by(Origin::User));
+            crate::model::chat::tests::typed(&mut m, "go on");
+            m.update(Action::TalkSend.sent_by(Origin::User));
+            assert_eq!(m.tasks.get(1).map(|task| task.state), Some(State::Running));
+        }
         // Its agent gone: the user's to look at.
         m.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
         assert_eq!(m.tasks.get(1).map(|task| task.state), Some(State::NeedsYou));
@@ -31901,12 +31924,13 @@ mod tests {
     }
 
     /// Resumed by us, its session's file not yet written (a touch is no write): a listing read
-    /// meanwhile, quiet since long before, does not take the running task for one that needs you.
+    /// meanwhile, quiet since long before, does not take the task running in a terminal for one that needs you.
     #[test]
     fn a_resumed_task_runs_until_its_file_says_otherwise() {
         const MINUTE: u64 = 60_000;
         const ID: &str = "11111111-1111-4111-8111-111111111111";
         let mut m = Model::default();
+        m.conversation_view = crate::transcript::View::Terminal;
         m.update(Action::SetRepos { repos: listed() });
         let now = 300 * MINUTE;
         // Listed at `at`, its file last written two hours before.

@@ -4075,6 +4075,23 @@ impl Workspace {
         }
     }
 
+    /// Writes task `id`'s agent's checked note and keeps it: the reply, or why it did not land.
+    fn memory_save(
+        &mut self,
+        id: TaskId,
+        save: ottospace_core::model::memory::Save,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let text = memory_write(Path::new(&save.path), &save.agent, &save.op)?;
+        self.dispatch(Action::AgentMemory { id, text, machine: save.machine }, Origin::Socket, window, cx);
+        let memory = match save.machine {
+            true => serde_json::json!({ "machine": save.agent }),
+            false => serde_json::json!({ "agent": save.agent, "section": save.op.section }),
+        };
+        Ok(serde_json::json!({ "ok": true, "memory": memory }).to_string())
+    }
+
     /// How many tasks of `by`'s agent wait to be filed.
     fn filing_by(&self, by: TaskId) -> usize {
         self.filing
@@ -5358,20 +5375,8 @@ impl Workspace {
                     let save = ottospace_core::memory::Scope::read(scope.as_deref())
                         .and_then(|scope| self.model.memory_op(id, scope, key.as_deref(), note.as_deref()))
                         .map_err(String::from)
-                        .and_then(|save| Ok((memory_write(Path::new(&save.path), &save.agent, &save.op)?, save)));
-                    let (text, save) = match save {
-                        Ok(saved) => saved,
-                        Err(why) => {
-                            let _ = reply.send(control::error(&why));
-                            continue;
-                        }
-                    };
-                    self.dispatch(Action::AgentMemory { id, text, machine: save.machine }, Origin::Socket, window, cx);
-                    let memory = match save.machine {
-                        true => serde_json::json!({ "machine": save.agent }),
-                        false => serde_json::json!({ "agent": save.agent, "section": save.op.section }),
-                    };
-                    let _ = reply.send(serde_json::json!({ "ok": true, "memory": memory }).to_string());
+                        .and_then(|save| self.memory_save(id, save, window, cx));
+                    let _ = reply.send(save.unwrap_or_else(|why| control::error(&why)));
                     continue;
                 }
                 Request::CommentReply { comment, text } => {
