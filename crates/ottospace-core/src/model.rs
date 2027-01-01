@@ -6758,6 +6758,8 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
         ask: u64,
+        /// The rows open in it, by key, else title.
+        unfolded: Vec<String>,
     },
     /// Read its status item `id` (`config_ts::Step::ItemSaid`), of the text kept of `hash`.
     ConfigTsItem {

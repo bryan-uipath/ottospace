@@ -86,7 +86,8 @@ pub enum Step {
     /// A section is due (`Model::own_due`): its rows are read.
     SectionRead,
     /// What the read `ask` said, `now` (ms).
-    SectionRows { ask: u64, now: u64, said: Result<Vec<Row>, String> },
+    /// `named`: it asked for the `#` names (`Ask::Projects`).
+    SectionRows { ask: u64, now: u64, named: bool, said: Result<Vec<Row>, String> },
     /// The status item `id` is due (`Model::item_next`): it is read.
     ItemRead { id: String },
     /// What that read said, `now` (ms).
@@ -124,10 +125,21 @@ pub enum Ask {
     Runners,
     /// The skills they can load (`skills::Listed`).
     Skills,
+    /// The `#` names and their open tasks (`projects::Listed`).
+    Projects,
+    /// A setting, by its name in `settings.json`.
+    Setting(Setting),
     /// The workspace it was run in: its repository's name and its folder.
     Workspace,
     /// A file in the viewer.
     Open(String),
+}
+
+/// The settings a file may read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    NotesDir,
+    TodoNote,
 }
 
 /// A line of its pipe.
@@ -137,6 +149,12 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
         Some("windows") => Ok(Ask::Windows),
         Some("runners") => Ok(Ask::Runners),
         Some("skills") => Ok(Ask::Skills),
+        Some("projects") => Ok(Ask::Projects),
+        Some("setting") => match line["key"].as_str() {
+            Some("notes_dir") => Ok(Ask::Setting(Setting::NotesDir)),
+            Some("todo_note") => Ok(Ask::Setting(Setting::TodoNote)),
+            _ => Err(Refused::BadInput),
+        },
         Some("workspace") => Ok(Ask::Workspace),
         Some("open") => {
             let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
@@ -1058,7 +1076,10 @@ mod tests {
         assert_eq!((ask(&of("runners")), ask(&of("skills"))), (Ok(Ask::Runners), Ok(Ask::Skills)));
         assert_eq!(ask(&of("get")), Ok(Ask::Store(Call::Get { key: "k".into() })));
         assert_eq!(ask(&of("set")), Ok(Ask::Store(Call::Set { key: "k".into(), value: "1".into() })));
-        for not in [of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
+        assert_eq!(ask(&of("projects")), Ok(Ask::Projects));
+        let notes = ask(r#"{"op":"setting","key":"notes_dir"}"#);
+        assert_eq!(notes, Ok(Ask::Setting(Setting::NotesDir)));
+        for not in [of("setting"), of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
             assert_eq!(ask(&not), Err(Refused::BadInput), "{not}");
         }
         assert_eq!(crate::applets::ask(&of("windows")).unwrap().call, Err(Refused::BadInput));

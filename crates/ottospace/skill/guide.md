@@ -41,7 +41,7 @@ those tools, see "No MCP?" at the end.
   there, one of the same title replaces it; `{ key: "cmd-ctrl-y" }` as its third argument gives it a key), run
   `ottospace config check`, and ask the user to turn it on in ⌘⇧P. Where `~/.ottospace/config-on/reload` is there they chose reload on
   save: what you save is on about a second later, so check a copy first (`ottospace config check <file>`) and say what you changed. Only they turn it on or run it.
-  `store`, `windows.list`, `runners.list`, `skills.list` and `workspace.current` answer only in a command the user runs, a section's rows, a status item or a list of tags, never as
+  `store`, `windows.list`, `runners.list`, `skills.list`, `projects.list`, `settings.get` and `workspace.current` answer only in a command the user runs, a section's rows, a status item or a list of tags, never as
   the check reads the file; `open.file` only in a command. `section(title, { icon, rows })` adds a list to the left rail the same way, and
   `status(title, { every: "5m", item })` a short text to the status bar ("show me main's CI"), read by itself: one a save adds waits for the user's click there. Say so.
   `tags(title, { mark: "#", list })` gives names to tag a task with ("my folders of ~/work as projects"); `mark: "^"` things it points at ("my Jira tickets"), and `context: async (tag) => text` what its

@@ -3995,10 +3995,12 @@ const MAKERS: &[Make] = &[
                     |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
                 let deep = vec![row(g, None)];
                 let mut within = row(g, Some(deep));
-                within.folded = g.rng.coin();
-                let under = vec![within, row(g, None)];
+                (within.folded, within.later) = (g.rng.coin(), g.rng.coin());
+                within.task = None;
+                let task = Row { task: Some(g.rng.below(6) as u32), ..Row::default() };
+                let under = vec![within, row(g, None), task];
                 let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };
-                Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, said }
+                Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, named: g.rng.coin(), said }
             }
             16 => Step::Open { title: g.text(), path: "/s/a.md".into() },
             9 => Step::ThisVersion,

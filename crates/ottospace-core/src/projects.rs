@@ -549,7 +549,45 @@ type Open<'a> = (crate::tasks::Group, &'a crate::tasks::Task);
 
 use crate::model::own_tags::Tagged;
 
+/// A `#` name of `projects.list()` (`api.ts`), with its open tasks, what needs the user first.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Listed {
+    pub name: String,
+    /// The notes or `config.ts` have it; else only a task does.
+    pub listed: bool,
+    /// The week's focus has it.
+    pub focused: bool,
+    pub tasks: Vec<ListedTask>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedTask {
+    pub id: crate::tasks::TaskId,
+    pub needs_you: bool,
+}
+
 impl crate::model::Model {
+    /// Each `#` name there is, once, whatever its case: the notes', `config.ts`'s, then those only a task has.
+    pub fn names_listed(&self) -> Vec<Listed> {
+        let notes = self.projects.listed.iter().chain(&self.projects.areas);
+        let notes = notes.map(|project| (crate::focus::project_name(&project.path).to_string(), true));
+        let given = self.tags_added().map(|tag| (tag.name.clone(), true));
+        let of_tasks = self.tasks.projects().into_iter().map(|name| (name.to_string(), false));
+        let (mut open, mut seen) = (self.open_by_name(), std::collections::BTreeSet::new());
+        let all = notes.chain(given).chain(of_tasks).filter(|(name, _)| seen.insert(name.to_lowercase()));
+        all.map(|(name, listed)| {
+            let tasks = open.remove(&name.to_lowercase()).unwrap_or_default();
+            let task = |(group, task): (_, &crate::tasks::Task)| ListedTask {
+                id: task.id,
+                needs_you: group == crate::tasks::Group::NeedsYou,
+            };
+            let focused = self.focus.area_of(Some(&name), None).is_some();
+            Listed { name, listed, focused, tasks: tasks.into_iter().map(task).collect() }
+        })
+        .collect()
+    }
+
     /// The Projects section's headings and the rows under each (`Projects::groups`). One with an open
     /// task is active.
     pub fn project_headings(&self) -> Vec<(Group, Vec<&Project>)> {
