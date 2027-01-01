@@ -60,7 +60,7 @@ pub(crate) use crate::uia::{act, read, windows};
 
 #[cfg(not(windows))]
 pub(crate) fn windows() -> Result<Vec<Window>, String> {
-    Err("reading apps is Windows only for now".into())
+    Err("listing windows is Windows only for now".into())
 }
 
 #[cfg(not(windows))]
