@@ -1971,7 +1971,9 @@ pub struct Chip {
 /// The queue docked in the composer: "Send now" (`now`, its tooltip) only while it sends.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Queue {
-    pub when: Option<&'static str>,
+    pub when: Option<String>,
+    /// Who runs and who waits with it, in line (`InLine::text`).
+    pub tip: Option<String>,
     pub now: Option<&'static str>,
     pub rows: Vec<Queued>,
 }
@@ -2231,17 +2233,22 @@ pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Hand
 }
 
 /// When the queue goes, said only when not simply once the agent is done.
-fn queue_when(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option<&'static str> {
-    match () {
+fn queue_when(
+    m: &crate::model::Model,
+    chat: &crate::model::chat::Chat,
+    line: Option<&crate::model::room::InLine>,
+) -> Option<String> {
+    let said = match () {
         _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
         // Another program's session: ↵ cannot send here until Take over.
         _ if m.held_away(chat) => Some("waiting for you: take over here first"),
-        _ if chat.lined => Some("once there's room, by priority: ⌘↵ sends now"),
+        _ if let Some(line) = line => return Some(format!("{} · {}: ⌘↵ sends now", line.place, line.full)),
         _ if chat.held && m.reply_waits(&chat.subject) => Some("waiting for you: ↵ waits for room"),
         _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
         _ if !chat.transcript.live => Some("once the agent runs again"),
         _ => None,
-    }
+    };
+    said.map(String::from)
 }
 
 /// What the queue's Send now does: stop the turn first (`stops`), or go into it.
@@ -2260,7 +2267,9 @@ pub fn queue(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option
     }
     let now = send_now_tip(m.send_now_stops(&chat.subject));
     let rows = queue.iter().map(|q| Queued { id: q.id, text: m.queued_line(q), edit: q.draft.is_none() });
-    Some(Queue { when: queue_when(m, chat), now: m.queue_sends(&chat.subject).then_some(now), rows: rows.collect() })
+    let line = chat.lined.then(|| chat.subject.task().and_then(|id| m.in_line_with(id))).flatten();
+    let (when, tip) = (queue_when(m, chat, line.as_ref()), line.map(|line| line.text()));
+    Some(Queue { when, tip, now: m.queue_sends(&chat.subject).then_some(now), rows: rows.collect() })
 }
 
 /// Task `id`'s brief readout, while it has a row (`Model::brief_row`); `open` only by the user's click.
@@ -4365,6 +4374,7 @@ mod tests {
             chips: vec![Chip { text: "Yes".into(), lit: true }],
             queue: Some(Queue {
                 when: None,
+                tip: None,
                 now: Some("tip"),
                 rows: vec![Queued { id: 7, text: "q".into(), edit: true }],
             }),

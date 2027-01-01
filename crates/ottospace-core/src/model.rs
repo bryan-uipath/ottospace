@@ -6521,6 +6521,9 @@ pub struct Card {
     /// Tokens in the context window of its newest session, and the window, when known.
     pub context: Option<u64>,
     pub window: Option<u64>,
+    /// While it waits in line: for whom, and with whom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<room::InLine>,
 }
 
 /// What the shell must do after an update.
@@ -7020,6 +7023,10 @@ pub enum Effect {
     SpeechCompare(crate::speech_compare::Do),
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
+        text: String,
+    },
+    /// `Told`'s `text`, if it still shows, is over.
+    Untold {
         text: String,
     },
     /// Quote viewer `pane`'s `rows` as drawn: `Action::DiffCommentQuote`.
@@ -8781,6 +8788,8 @@ pub struct Model {
     /// The action being run is the box's ⌘↵: its task starts over the limit (`hold_for_room`).
     #[serde(skip)]
     start_past_limit: bool,
+    /// The task last said to wait in line, and the words, while they may show (`room`).
+    queued_told: Option<(TaskId, String)>,
     /// The divider the user holds (`DividerHold`): its split at the press, and as the drag last left it.
     #[serde(skip)]
     divider: Option<(PaneId, Axis, (Node, Node))>,
@@ -9356,6 +9365,7 @@ impl Default for Model {
             ending: Vec::new(),
             by_user: false,
             start_past_limit: false,
+            queued_told: None,
             divider: None,
             reorder: None,
             next_id: 0,
@@ -11075,6 +11085,7 @@ impl Model {
         self.tasks.finished(&states, self.now);
         self.settle_finish();
         self.settle_replies();
+        self.untell_queued(&mut effects);
         self.repo_unhold();
         // Only the user's own undo links a dismissed task's tabs again.
         let was_done = |id: &TaskId| states.iter().any(|(task, state)| task == id && *state == State::Done);
@@ -18429,7 +18440,10 @@ impl Model {
             // Captured and on hold keep their age: the heading says they wait.
             row.fact = Some(tasks::when(self.back_at(task), now));
         }
-        row.fact = Self::line_fact(lines, task.id).or(row.fact);
+        // In line: why it waits, on a line of its own, in place of an age.
+        if let Some(queued) = self.queued_said(lines, task.id) {
+            (row.live, row.fact) = (Some(queued), None);
+        }
         row
     }
 
@@ -18622,6 +18636,7 @@ impl Model {
             tokens: progress::merged(task.work.iter().flat_map(|w| &w.tokens)),
             context: last.and_then(|w| w.context),
             window: last.and_then(|w| w.window),
+            line: self.in_line_with(id),
         })
     }
 

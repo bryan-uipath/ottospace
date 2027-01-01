@@ -16,8 +16,10 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
 | Never waits | ⌘↵ in the new-task box or a quick note, ⌘↵ or Resume in a conversation, an answer to a card, a message to an agent at work, in a call or to a done task, Start in a conversation, a routine, a phone's start or message |
 | Order | priority, then oldest, replies and starts in one line; a new one does not pass those before it, and takes the free place a less urgent one waits for |
 
-- **Seen**: under Later, first, `next in line`. The word is not "queued": that is a message waiting for an agent.
-- **Held by its repository** (`next in line for app`): a line of its own; other repositories' tasks pass it, and it takes no place
+- **Seen**: under Later, first, `Queued · 2nd in line · 5 of 5 running`: that it waits, its place, and why. Its hover card, and the
+  tip of a conversation's queue, name who runs and who waits. Filed from the box it is said for a few seconds as information
+  (`Effect::Told`), gone at once when it starts (`Untold`); a reply's queue says it, no toast.
+- **Held by its repository** (`Queued · next in line · 3 of 3 running in app`): a line of its own; other repositories' tasks pass it, and it takes no place
   of the Mac's. Its repository is its new worktree's, else that of the checkout it works in.
 - **Set**: the menu of the repository's name in Repos (`Action::RepoLimit`), the user's alone; not in a group or under
   `OTTOSPACE_REPOS`, which have no entry to keep it in.
