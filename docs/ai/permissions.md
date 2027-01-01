@@ -28,6 +28,15 @@ Tried on 2027-01-01 with the app's own bun (1.4.5), `host.ts` and a city layer:
 | Starts a program; the network; a server on this Mac; a Unix socket | refused |
 | The environment (tokens) | only what Taloplex gives it |
 
+That was with its environment emptied by hand. What the build must do, as today's launcher does not:
+
+- **The environment is made, not inherited**: a `GH_TOKEN` Taloplex was started with never gets in, and bun reads no `.env`.
+- **The pipe refuses by default.** Today it answers `windows.list`, `workspace.current`, `skills.list` and `runners.list` for any `config.ts`. Each call is checked in Rust against whose
+  code asks and its answers, as it registers too. Nothing said in the box about itself is believed.
+- **Its answer comes by a pipe**, with a limit, and its folder is read-only. Today it writes `said.json`, which Taloplex then reads: a link there would have Taloplex read what the box cannot.
+- **Reading the repository is its source**: the files git tracks. Not `.git` (a remote's address may hold a password), nor what git ignores (`.env`, a build), nor a link that leads
+  out. Seatbelt's rules are by path, so how (a list of refused paths, or the files read through the pipe) is the first thing to settle in the build. The rest of the folder is a line.
+
 Apple calls `sandbox-exec` deprecated, but it is what there is. If it cannot start, the code does not run: never without the box.
 
 ## What it asks
@@ -36,15 +45,21 @@ Apple calls `sandbox-exec` deprecated, but it is what there is. If it cannot sta
 
 ```ts
 uses({
-  network: { "sentry.io": "read" },
-  run: { issues: ["sentry", "api", "{path}"] },     // shell.run("issues", { path }): one argument, never a shell's text
+  network: { "sentry.io": { access: "read" } },
+  run: { event: { argv: ["sentry", "api", "organizations/acme/issues/{id}/events/latest/"], id: "digits" } },  // shell.run("event", { id })
 });
 ```
 
 - **With no yes at all** it may read its own repository, keep things in its own `store`, and register. So the file can be run to hear what it asks, at each save and pull, with no question:
   Reload on save and This version only go away.
 - **Asked as you first use it** (a layer picked, a command run, a section opened), all its lines in the apps' one dialog. Never by itself.
+- **While you are not there** (a layer read again by itself, a status item's timer) a line you allowed is used, and one you have not answered fails as `not_approved`, said on its own row: no
+  dialog. That something runs by itself is a line too (`alone`), in place of the status items' own question. An app's ▶ stays a press each time.
 - **Kept outside the repository**, by extension: a repository's are for it and all its worktrees. The dialog and the row say whose it is: "from flow-workbench".
+- **Which repository** is its shared `.git` folder on this Mac, which already tells a worktree from a folder that only claims to be one (`git::common_dir`). Another clone asks for
+  itself, and so does one put later in the same place. A name or a remote is never enough.
+- **Each worktree may use only the lines its own file lists.** One that lists fewer takes none away: an answer, a Block too, ends when you take it back or the repository is unlisted.
+- **Answers given before this** were for the files as they were: they end as they said they would, and the next question says the new terms.
 - **Taken back** in the same place as an app's, and in the repository's menu in Repos (What It May Run…, [config-ts/live.md](config-ts/live.md)).
 - **Only you answer**, by a click: no client, no agent.
 
@@ -55,7 +70,8 @@ The price of not asking again, to be said in the dialog:
 - **New code may use an old yes for something else**: with `sentry.io` allowed, a later version can send it what it reads in the repository.
 - **`run` is as wide as the command.** `gh` can write as well as read. A script of the repository's own (`scripts/…`) is whatever the last pull made it, and runs outside
   the box: the line says "runs code from this repository, as it is then". It is never on by default.
-- **`run` names a program and its arguments**, not a shell line: `sh -c` and the like are refused in a repository's.
+- **`run` names a program, its arguments and what may fill each gap** (`digits`, a word of a list, a file of the repository), not a shell line. A program that runs what it is given (`sh`, `node`,
+  `python`, a test runner) is the line "runs code from this repository", whatever its arguments.
 
 ## What this changes
 
@@ -66,10 +82,12 @@ The price of not asking again, to be said in the dialog:
 
 ## Steps
 
-1. **The box, and a repository's `config.ts` in it**, `cityLayer` alone, with no kinds: pins, heat and roads from the repository's own files. No question is needed, as it can reach nothing.
-2. **`uses`, its dialog and its record**, shared with apps: `network`, then `run`. A repository's Sentry layer works.
+1. **The box, and a repository's `config.ts` in it**, `cityLayer` alone, with no kinds and no calls but its own `store`: pins, heat and roads from the repository's own files. No question is needed, as it can reach nothing.
+2. **`uses`, its dialog and its record**, shared with apps: `network`, then `run`. A repository's Sentry layer works, its example in the docs rewritten for `shell.run`.
 3. **Your own `config.ts`** moves into the box, and its question goes.
 4. **A repository's app** keeps its answers as its files change.
+5. **The rest**: a repository's language servers ("runs code from this repository"), then routines. A routine is words to an agent, which no box holds to a line: until an agent's own
+   permissions are lines too, one that changed still asks.
 
 ## Open
 
