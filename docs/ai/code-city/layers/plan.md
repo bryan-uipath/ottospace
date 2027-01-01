@@ -96,13 +96,28 @@ A repository may have `.ottospace/config.ts`, beside its `.ottospace/routines` a
 layers are in the menu of that repository's cities alone, under the repository's name. So no `PROJECTS` table: a team's Sentry layer is
 committed with its code. Taloplex's own could be heat by `scripts/e2e-for.areas`, or a pin at each test that failed on main.
 
-- **Trust is the hard part**: the file runs as you, and a clone or a pull may have brought it. Each repository's is off until you turn it on, by its
-  SHA-256, as yours is. Changed since, by a pull too, it is let go and asks again, with a diff as a routine has. **Never reload on save**: a pull would run
-  someone else's code.
+- **It runs in a box** ([permissions.md](../../permissions.md)): with no yes it reads its own repository and draws from that. What is beyond, as Sentry, is asked line by line and
+  kept as the file changes (Bryan, 2027-01-01); a new line asks.
 - What runs is the file of the repository's own folder, for its worktrees too: an agent's edit in a worktree runs nothing.
 - Its `store` is its own. A title of yours or of Taloplex's is not replaced: each is listed under where it comes from.
 - `cityLayer` alone at first; `command` and `section` there are refused, with why, until wanted.
 - The kinds stay the same closed set: a project gives data, not drawing code. A look they cannot give is a new kind, for all.
+
+### A part of your own file for one repository
+
+Bryan, 2027-01-01: "i guess we could have a section in our config that is scoped to a particular project". The repository's own file is what its team shares; this is what is yours alone, e.g. for
+one you are working on, and it is not committed there.
+
+```ts
+forRepo("~/code/web", () => {
+  cityLayer("Slow tests", { pins: async ({ folder }) => { /* any command: it is your file */ } });
+});
+```
+
+- What it registers is there in that repository and its worktrees alone: a layer is in the menu of its cities, and of no other's.
+- By the repository's folder on this Mac, not its name, which two can share. One that is not listed in Repos registers nothing, and `config check` says so.
+- `cityLayer` alone at first. A command or a section in it, later, would show only while that repository's workspace is in front.
+- It needs no box and no new yes: it is your `config.ts`, so it comes before the repository's own file.
 
 ## Drawing and speed
 
@@ -139,7 +154,7 @@ Each works alone.
    makers, one e2e test with a made-up layer: off at first, picked, drawn, a miss counted, a failure keeps the marks, a client refused. Sentry in the docs.
 2. **`heat`**: a ground, so it takes Hot spots' place. → the bench's heat run. Trace in the docs.
 3. **`actions`**, with Trace's Choose trace….
-4. **A repository's `.ottospace/config.ts`**, as above: the turning on, the diff, the menu's heading.
+4. **`forRepo`** in your own `config.ts`, as above; then **a repository's `.ottospace/config.ts`**, as above: the box, and the menu's heading.
 5. **`road`, `review.tour`**, read again as the tour changes, and Tour in `config.builtins.ts`. → `scripts/shot` beside `review-tour-city`.
 6. **Streets**, later: the road along the ground, in the GPU picture so that buildings hide it, its route round nested folders. The data stays the same.
 
@@ -150,5 +165,4 @@ Each works alone.
 3. A line in the city, shorter than the first mockup's, and worth its place by what it lets you do.
 4. The Tour follows its tour by itself, and so will others.
 
-Open: Tour ships and Sentry and Trace are examples in the docs (recommended); `actions` as above; a project's file never
-reloaded on save.
+Open: Tour ships and Sentry and Trace are examples in the docs (recommended); `actions` as above.
