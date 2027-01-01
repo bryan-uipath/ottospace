@@ -854,8 +854,10 @@ review the export PR >canvas-app @codex $code-review /src/export
 - **How many.** One `#project`, one `>repo`, one `@agent`, one priority: of two, the last one
   counts. Every `/path` and `$skill` is kept, each once (at most 20 of each). With `calls` on, two
   `@agent`s or more call each of them, at most 4: they answer apart, each in a worktree of its own, then
-  the agent in the picker makes the change and answers (`docs/ai/agents-call.md`). Until then none reaches a
-  pane another opened, unless `+shared` is among the tags before your first word. `@agent` and
+  the agent in the picker makes the change and answers (`docs/ai/agents-call.md`). In a running task's
+  composer they review what is there (`docs/ai/group-review.md`): its agent saves a handoff, each answers alone
+  from it and the files it names, then its agent sums up and changes nothing until you say what to take. Until then none reaches a
+  pane another opened, unless `+shared` is among the tags before your first word in the new-task box. `@agent` and
   `$skill` are kept as their file or folder spells them, whatever the case typed.
 - **A runner and a model.** `@claude-opus-5-5` is Claude Code with the model `claude-opus-5-5`
   (Claude's ids start with `claude-`, so the tag is the id); `@codex-gpt-6-astra` is Codex with
@@ -3669,7 +3671,7 @@ first, each in its colour, then every runner's models, each named with its runne
 model or an agent waits for your next message, when the task's agent is asked to save a handoff, then ends, and the one
 picked starts from it, then gets your message; its own agent's row takes the pick back; `@` in the composer lists the
 same agents, and a message that tags one of them, not its own, hands it over the same way, a tag that leads it
-dropped; a message tagging two or more is sent as typed: calls of several agents come later; the chip under the
+dropped; a message tagging two to four (`calls`) calls each of them, and its agent sums up (see [tags](#tags)); the chip under the
 conversation names the task's agent, its model and a pick that waits: `worker · opus-5.5 → bob`), `session_send` and `session_drafts` (a message to another task's agent or a session, waiting at its conversation's foot, sent only by your Send, or copied by your Copy where Taloplex does not run it; and where each of its own is), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
 with each session's id: the user's and the agents' words, never tool payloads or another repository's; labelled
 untrusted), and `task_evidence` (attaches
