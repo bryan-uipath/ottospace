@@ -314,7 +314,7 @@ impl Binding {
             B::ShowKeys => "This list",
             B::EditSettings => "Settings",
             B::FillDisplay => "Fill the display, over the menu bar and Dock",
-            B::Zen => "Zen: this pane alone, full screen / back",
+            B::Zen => "Zen: this pane, or the ⌃G editor, alone, full screen / back",
             B::ReturnKey => "Back here, from any app",
             B::SayAnything => "Say anything, from any app",
             B::Hide => "Hide",
@@ -375,7 +375,7 @@ impl Group {
             Group::Panes => &[("Drag a header", "Split, swap, move")],
             Group::Text => &[
                 ("⇧PgUp ⇧PgDn", "Scroll a page"),
-                ("⌃G", "Compose in your editor"),
+                ("⌃G", "Compose in your editor; ⌘⇧↵ there: zen"),
                 ("⌥⌘N", "New task: its own workspace, or this one"),
             ],
             Group::List => &[

@@ -428,12 +428,12 @@ const TOOLS: [Tool; 61] = [
     Tool {
         name: "agent_memory",
         about: "Your memory across tasks. Save as you go what a later task needs: the user's \
-            preferences and corrections, repo facts. Same key replaces; a key, no note, forgets.",
+            preferences and corrections, repo facts, this machine's quirks (every agent reads them: no secrets). Same key replaces; a key, no note, forgets.",
         cmd: Some("agent_memory"),
         args: &[
             ("note", "string", "max 500 chars", false),
             ("key", "string", "short id", true),
-            ("scope", "string", "general|repo", false),
+            ("scope", "string", "general|repo|machine", false),
         ],
     },
     Tool {

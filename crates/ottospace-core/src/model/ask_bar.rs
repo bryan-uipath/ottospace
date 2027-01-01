@@ -1006,9 +1006,13 @@ impl Model {
         }
     }
 
-    /// What `Start here` does: at this Mac's limit the task waits.
+    /// What `Start here` does: at this Mac's limit, or its repository's, the task waits.
     pub fn ask_stay_verb(&self) -> &'static str {
-        if self.no_room() { "Wait in line" } else { "Start here" }
+        let repo = match self.ask_bar.as_ref().and_then(|bar| bar.proposal.as_ref()) {
+            Some(Decision::NewTask { repo, .. }) => repo.as_deref(),
+            _ => None,
+        };
+        if self.no_room(repo) { "Wait in line" } else { "Start here" }
     }
 
     /// The card's proposal has a Start here (`stays_too`).
@@ -1804,7 +1808,7 @@ impl Model {
                     Decision::NewTask { .. } if bar.offered && self.here_busy() => {
                         ("This Mac is busy. Start it on another?", "Start there")
                     }
-                    Decision::NewTask { .. } if bar.offered && self.no_room() => {
+                    Decision::NewTask { repo, .. } if bar.offered && self.no_room(repo.as_deref()) => {
                         ("This Mac is at its limit. Start it on another?", "Start there")
                     }
                     Decision::NewTask { machine: Some(_), .. } => ("Start it on another machine?", "Start there"),
@@ -3070,12 +3074,12 @@ mod tests {
         m.update(Action::SetRepoDirs { dirs }.sent_by(Origin::System));
         for enter in [Action::Sneak { targets: vec![target] }, Action::WorktreeEdit { repo: "/code/app".into() }] {
             m.update(enter.sent_by(Origin::User));
-            let was = (m.sneak.is_some(), m.mark_input.is_some());
+            let was = (m.sneak.is_some(), m.inline_input.is_some());
             assert!(was.0 || was.1);
             m.ask_bar.as_mut().unwrap().asked.as_mut().unwrap().elsewhere = false;
             m.update(Action::AskBarElsewhere.sent_by(Origin::User));
             assert!(!m.ask_elsewhere_due());
-            assert_eq!((m.sneak.is_some(), m.mark_input.is_some()), was);
+            assert_eq!((m.sneak.is_some(), m.inline_input.is_some()), was);
         }
     }
 

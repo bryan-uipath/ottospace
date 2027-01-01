@@ -1,8 +1,9 @@
-//! At most so many tasks run at once (`max_running_tasks`, `docs/ai/max-running.md`): one the user
+//! At most so many tasks run at once (`max_running_tasks`, `docs/ai/max-running.md`), and of a repository as many
+//! as its entry of `repos` says: one the user
 //! starts over that waits under Later, and starts by itself once there is room (`later_start`). So does the
 //! user's reply to a task whose agent rests.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
@@ -32,6 +33,42 @@ impl Limits {
     pub const NONE: Limits = Limits { working: 0, curtain: 0 };
 }
 
+/// The places left where a task would run: its machine's (none: no limit), and each limited repository's.
+pub(super) struct Places {
+    left: Option<usize>,
+    repos: BTreeMap<String, usize>,
+}
+
+impl Places {
+    fn has(&self, repo: Option<&str>) -> bool {
+        self.left != Some(0) && repo.and_then(|repo| self.repos.get(repo)) != Some(&0)
+    }
+
+    /// `repo`, if its own limit holds one more of it; none: the machine's does.
+    fn held<'a>(&self, repo: Option<&'a str>) -> Option<&'a str> {
+        repo.filter(|repo| self.repos.get(*repo) == Some(&0))
+    }
+
+    /// A task of `repo` takes its place. False: there is none, and nothing is taken.
+    pub(super) fn take(&mut self, repo: Option<&str>) -> bool {
+        let has = self.has(repo);
+        if has {
+            self.left = self.left.map(|left| left - 1);
+            if let Some(left) = repo.and_then(|repo| self.repos.get_mut(repo)) {
+                *left -= 1;
+            }
+        }
+        has
+    }
+}
+
+/// Tasks that wait for the same room, the next to start first.
+pub(super) struct Line {
+    /// The repository whose own limit holds them, by its path.
+    repo: Option<String>,
+    pub(super) tasks: Vec<TaskId>,
+}
+
 /// Why a client may not set them: its tasks are what they hold.
 pub const LIMITS_SETTINGS: &str = "max_running_tasks is the settings'";
 
@@ -39,6 +76,10 @@ impl Model {
     /// The tasks whose agents work on this Mac now, a call of several as one: not one that waits for
     /// the user or a background command, or sleeps.
     pub(crate) fn running_here(&self) -> usize {
+        self.at_work_here().len()
+    }
+
+    fn at_work_here(&self) -> BTreeSet<TaskId> {
         let works = |id: &TaskId| self.agent_works(*id);
         let paused = |id: &TaskId| self.call_phase(self.tasks.host(*id)) == Some(Phase::Paused);
         // A call between its members and its mediator has no agent, and is at work.
@@ -52,7 +93,67 @@ impl Model {
         let all = self.agents.iter().filter_map(Subject::task).filter(works).chain(starting);
         let all = all.chain(self.making.iter().map(|m| m.task)).chain(closing).chain(resumed);
         let here = all.filter(|id| !self.on_worker(&Subject::Task(*id))).map(|id| self.tasks.host(id));
-        here.collect::<BTreeSet<_>>().len()
+        here.collect()
+    }
+
+    /// The most tasks of the repository at `path` that run at once on this Mac. 0: no limit of its own.
+    pub(crate) fn repo_most(&self, path: &str) -> usize {
+        self.repo_dirs.place(path).map_or(0, |at| self.repo_dirs.dirs[at].max_running_tasks)
+    }
+
+    /// What its heading says of a limited repository: how many of its tasks run, and the most that may.
+    pub fn repo_running(&self, path: &str) -> Option<(usize, usize)> {
+        let most = self.repo_most(path);
+        (most > 0).then(|| (self.at_work_in(&self.at_work_here(), path), most))
+    }
+
+    fn at_work_in(&self, running: &BTreeSet<TaskId>, path: &str) -> usize {
+        let of = |id: &&TaskId| self.tasks.get(**id).and_then(|task| self.room_repo(task)) == Some(path);
+        running.iter().filter(of).count()
+    }
+
+    /// The listed repository whose limit holds `task`: its new worktree's, else the one it works in.
+    pub(super) fn room_repo<'a>(&'a self, task: &'a Task) -> Option<&'a str> {
+        let fresh = || task.new_worktree().map(|fresh| fresh.repo.as_str());
+        let works = || self.task_repo(task).map(|repo| repo.path.as_str());
+        // A `#project`'s task in no folder of its own works in the project's notes, which may be in one.
+        let notes = || self.notes_dir(task.id).and_then(|dir| self.repo_holding(&dir));
+        let repo = || fresh().or_else(works).or_else(notes);
+        task.machine.is_none().then(repo).flatten()
+    }
+
+    /// The repository `path` is in: a checkout, or a folder in one.
+    pub(super) fn repo_holding(&self, path: &str) -> Option<&str> {
+        let at = self.checkout_at(path)?;
+        let holds = |repo: &&crate::repos::Repo| super::worktrees::paths(repo).any(|of| of == at);
+        self.repos.iter().find(holds).map(|repo| repo.path.as_str())
+    }
+
+    /// The places left in each limited repository, on this Mac.
+    fn repo_places(&self) -> BTreeMap<String, usize> {
+        if self.repo_dirs.dirs.iter().all(|dir| dir.max_running_tasks == 0) {
+            return BTreeMap::new();
+        }
+        let running = self.at_work_here();
+        let limited = self.repos.iter().map(|repo| (&repo.path, self.repo_most(&repo.path)));
+        let limited = limited.filter(|(_, most)| *most > 0);
+        limited.map(|(path, most)| (path.clone(), most.saturating_sub(self.at_work_in(&running, path)))).collect()
+    }
+
+    /// The places left on a machine (none: this Mac, whose repositories have their own limits too).
+    pub(super) fn places_on(&self, on: Option<WorkerId>) -> Places {
+        let repos = if on.is_none() { self.repo_places() } else { BTreeMap::new() };
+        Places { left: self.room_on(on), repos }
+    }
+
+    /// The user's pick in a repository's menu, written to the settings. 0: no limit.
+    pub(crate) fn repo_limit(&mut self, path: &str, most: usize, effects: &mut Vec<Effect>) {
+        let fixed = self.repo_dirs.fixed;
+        let Some(dir) = self.repo_dirs.dirs.iter_mut().find(|dir| dir.path == path && !fixed) else { return };
+        if dir.max_running_tasks != most {
+            dir.max_running_tasks = most;
+            effects.push(Effect::SaveRepos { dirs: self.repo_dirs.dirs.clone() });
+        }
     }
 
     /// By the agent, not the task's state alone: one put on hold in a turn works on.
@@ -110,7 +211,8 @@ impl Model {
         let Some(task) = subject.task().and_then(|id| self.tasks.live(id)) else { return false };
         let alone = task.board.is_none() && self.tasks.host(task.id) == task.id && !task.dispatched;
         let begun = self.chat(subject).is_some_and(|chat| !chat.transcript.preview);
-        self.later.read && self.room_on(task.machine).is_some() && alone && begun && task.undone()
+        let held = self.room_on(task.machine).is_some() || self.room_repo(task).is_some_and(|r| self.repo_most(r) > 0);
+        self.later.read && held && alone && begun && task.undone()
     }
 
     /// The user's ↵ to `subject`, its agent idle or ended, would wait: no room, or its last one waits already.
@@ -127,10 +229,10 @@ impl Model {
 
     /// `subject`'s queue waits in line from here on.
     pub(super) fn in_line(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+        let full = subject.task().map(|id| self.held_said(id)).unwrap_or_default();
         let Some(chat) = self.chat_mut(subject) else { return };
         (chat.lined, chat.held) = (true, false);
-        let on = subject.task().and_then(|id| self.tasks.get(id)).and_then(|task| task.machine);
-        effects.push(Effect::Notice { text: format!("Later · sends when there's room · {}", self.running_on(on)) });
+        effects.push(Effect::Notice { text: format!("Later · sends when there's room · {full}") });
     }
 
     /// `subject`'s queue waits for room no more: it goes as its agent takes it.
@@ -188,38 +290,95 @@ impl Model {
         }
     }
 
-    /// Every line, this Mac's first.
-    pub(super) fn room_lines(&self) -> Vec<Vec<TaskId>> {
+    /// Every line, this Mac's first, then its repositories' own.
+    pub(super) fn room_lines(&self) -> Vec<Line> {
         let machines = self.workers.iter().map(|w| Some(w.id));
-        std::iter::once(None).chain(machines).map(|on| self.room_line(on)).collect()
+        std::iter::once(None).chain(machines).flat_map(|on| self.lines_on(on)).collect()
     }
 
-    /// Whether one more would be too many on this Mac.
-    pub(super) fn no_room(&self) -> bool {
-        self.no_room_on(None)
+    /// `room_line` as its lines: those only their repository's limit holds have one of their own, and are passed by
+    /// others.
+    fn lines_on(&self, on: Option<WorkerId>) -> Vec<Line> {
+        let waiting = self.room_line(on);
+        let mut lines = vec![Line { repo: None, tasks: Vec::new() }];
+        if waiting.is_empty() {
+            return lines;
+        }
+        // The machine's own limit apart: it holds all alike.
+        let mut places = Places { left: None, ..self.places_on(on) };
+        for id in waiting {
+            let repo = self.tasks.get(id).and_then(|task| self.room_repo(task));
+            let held = repo.filter(|repo| !places.take(Some(repo))).map(String::from);
+            match lines.iter_mut().find(|line| line.repo == held) {
+                Some(line) => line.tasks.push(id),
+                None => lines.push(Line { repo: held, tasks: vec![id] }),
+            }
+        }
+        lines
     }
 
-    /// `full_on`, where one more would wait. Never where Later starts nothing (another instance keeps the arms).
-    pub(super) fn no_room_on(&self, on: Option<WorkerId>) -> bool {
-        self.later.read && self.full_on(on)
+    /// What the new-task box says of a task that would wait: `5 running here · this would be 2nd in line`, for one
+    /// its repository's limit holds `3 running in app · ..`. None: it would start.
+    pub(super) fn would_wait(&self, on: Option<WorkerId>, repo: Option<&str>, priority: u8) -> Option<String> {
+        let places = self.places_after(on, None);
+        if !self.later.read || places.has(repo) {
+            return None;
+        }
+        let held = places.held(repo);
+        // Its repository's tasks in line, else the machine's own line (`line_fact`).
+        let line = match held {
+            Some(_) => self.room_line(on),
+            None => self.lines_on(on).swap_remove(0).tasks,
+        };
+        let ahead = line.into_iter().filter_map(|id| self.tasks.get(id)).filter(|task| task.priority <= priority);
+        let ahead = ahead.filter(|task| held.is_none() || self.room_repo(task) == held).count();
+        let here = if held.is_none() && on.is_none() { " here" } else { "" };
+        Some(format!("{}{here} · this would be {}", self.full_said(on, held), Self::nth_in_line(ahead + 1)))
     }
 
-    /// Whether one more would be too many on a machine (none: this Mac). Tasks already in line count: a less
-    /// urgent one does not pass them.
-    pub(super) fn full_on(&self, on: Option<WorkerId>) -> bool {
-        self.room_on(on).is_some_and(|room| room <= self.room_line(on).len())
+    /// Whether one more of `repo` (a name or a path) would be too many on this Mac.
+    pub(super) fn no_room(&self, repo: Option<&str>) -> bool {
+        let path = repo.and_then(|repo| self.repo_named(repo));
+        self.no_room_on(None, path.as_deref().and_then(|path| self.repo_holding(path)))
+    }
+
+    /// `full_for`, where one more would wait. Never where Later starts nothing (another instance keeps the arms).
+    pub(super) fn no_room_on(&self, on: Option<WorkerId>, repo: Option<&str>) -> bool {
+        self.later.read && self.full_for(on, repo, None)
+    }
+
+    /// Whether one more, of `repo` (by its path), would be too many on a machine (none: this Mac). Tasks already in
+    /// line count: a less urgent one does not pass them. `but`: that one itself, in line already.
+    pub(super) fn full_for(&self, on: Option<WorkerId>, repo: Option<&str>, but: Option<TaskId>) -> bool {
+        !self.places_after(on, but).has(repo)
+    }
+
+    /// The places left once each in line, but `but`, has taken its own.
+    fn places_after(&self, on: Option<WorkerId>, but: Option<TaskId>) -> Places {
+        let mut places = self.places_on(on);
+        if places.left.is_none() && places.repos.is_empty() {
+            return places;
+        }
+        for task in self.room_line(on).into_iter().filter(|id| Some(*id) != but).filter_map(|id| self.tasks.get(id)) {
+            places.take(self.room_repo(task));
+        }
+        places
     }
 
     /// Whether task `id`, started now, would be that one.
     pub(super) fn over_limit(&self, id: TaskId) -> bool {
-        self.later.read && self.full_before(id) && self.agent_start(&Subject::Task(id)).is_some()
+        self.over_limit_in(id, self.tasks.get(id).and_then(|task| self.room_repo(task)))
+    }
+
+    fn over_limit_in(&self, id: TaskId, repo: Option<&str>) -> bool {
+        let on = self.tasks.get(id).and_then(|task| task.machine);
+        self.later.read && self.full_for(on, repo, Some(id)) && self.agent_start(&Subject::Task(id)).is_some()
     }
 
     /// No place for task `id` where it runs. In that line already (Start on, from another), it is not before itself.
     fn full_before(&self, id: TaskId) -> bool {
-        let on = self.tasks.get(id).and_then(|task| task.machine);
-        let before = || self.room_line(on).into_iter().filter(|of| *of != id).count();
-        self.room_on(on).is_some_and(|room| room <= before())
+        let Some(task) = self.tasks.get(id) else { return false };
+        self.full_for(task.machine, self.room_repo(task), Some(id))
     }
 
     /// The user's start of task `id` over the limit: filed under Later, armed, where it was asked for.
@@ -231,14 +390,39 @@ impl Model {
         fresh: Option<Fresh>,
         effects: &mut Vec<Effect>,
     ) -> bool {
-        if !self.by_user || self.start_past_limit || !self.over_limit(id) {
+        if !self.by_user || self.start_past_limit {
+            return false;
+        }
+        // Where it would start (`keep_place`): the box's new worktree, its own folder, else the workspace's.
+        let shared = if shares { self.shared_place() } else { (None, None) };
+        let own = self.tasks.get(id).is_some_and(|task| task.dir().is_some() || task.machine.is_some());
+        let repo = match (&fresh, own) {
+            (Some(fresh), _) => Some(fresh.repo.as_str()),
+            (None, true) => self.tasks.get(id).and_then(|task| self.room_repo(task)),
+            (None, false) => match shared.1.or(shared.0) {
+                Some(dir) => self.repo_holding(&dir),
+                None => self.tasks.get(id).and_then(|task| self.room_repo(task)),
+            },
+        };
+        if !self.over_limit_in(id, repo) {
             return false;
         }
         self.keep_place(id, shares, fresh.as_ref());
         self.later_file(id, Later::room(fresh), effects);
-        let on = self.tasks.get(id).and_then(|task| task.machine);
-        effects.push(Effect::Notice { text: format!("Later · starts when there's room · {}", self.running_on(on)) });
+        let full = self.held_said(id);
+        effects.push(Effect::Notice { text: format!("Later · starts when there's room · {full}") });
         true
+    }
+
+    /// What holds task `id`: `5 running`, or its repository's limit, `3 running in app`.
+    fn held_said(&self, id: TaskId) -> String {
+        let Some(task) = self.tasks.get(id) else { return String::new() };
+        self.full_said(task.machine, self.places_after(task.machine, Some(id)).held(self.room_repo(task)))
+    }
+
+    fn full_said(&self, on: Option<WorkerId>, held: Option<&str>) -> String {
+        let Some(repo) = held else { return self.running_on(on) };
+        format!("{} running in {}", self.at_work_in(&self.at_work_here(), repo), crate::repos::name_of(repo))
     }
 
     /// `5 running`; of a machine's, `5 running on atlas`.
@@ -249,9 +433,12 @@ impl Model {
         }
     }
 
-    /// What its row says of a task in line: `next in line`, `2nd in line`.
-    pub(super) fn line_fact(lines: &[Vec<TaskId>], id: TaskId) -> Option<String> {
-        lines.iter().find_map(|line| line.iter().position(|of| *of == id)).map(|before| Self::nth_in_line(before + 1))
+    /// What its row says of a task in line: `next in line`, `2nd in line`; of one its repository's limit holds,
+    /// `next in line for app`.
+    pub(super) fn line_fact(lines: &[Line], id: TaskId) -> Option<String> {
+        let (line, before) = lines.iter().find_map(|l| Some((l, l.tasks.iter().position(|of| *of == id)?)))?;
+        let of = line.repo.as_deref().map(|repo| format!(" for {}", crate::repos::name_of(repo))).unwrap_or_default();
+        Some(Self::nth_in_line(before + 1) + &of)
     }
 
     /// `next in line`, `2nd in line`.
@@ -418,6 +605,136 @@ pub(super) mod tests {
         m.workers_reach.max_running_tasks.clear();
         let effects = tick(&mut m, 1_200);
         assert_eq!(began(&mut m, &effects), [low]);
+    }
+
+    /// `app` and `web` listed, at most `app` of `app`'s tasks at once.
+    fn of_repos(working: usize, app: usize) -> Model {
+        let mut m = limited(working, working);
+        let repo = |name: &str| {
+            let path = format!("/r/{name}");
+            crate::repos::Repo { name: name.into(), path, branch: None, worktrees: vec![] }
+        };
+        let dir = |path: &str, max_running_tasks| crate::repos::RepoDir {
+            max_running_tasks,
+            ..crate::repos::RepoDir::new(path, path)
+        };
+        let dirs = crate::repos::RepoDirs { dirs: vec![dir("/r/app", app), dir("/r/web", 0)], ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs }.sent_by(Origin::System));
+        m.update(Action::SetRepos { repos: vec![repo("app"), repo("web")] }.sent_by(Origin::System));
+        m
+    }
+
+    /// At most two of `app`: its third waits, another repository's never does, nor waits behind it.
+    #[test]
+    fn a_repositorys_limit_holds_its_own_tasks_alone() {
+        let mut m = of_repos(0, 2);
+        let (first, started) = enter(&mut m, "one >app");
+        assert_eq!(started, [first]);
+        enter(&mut m, "two >app");
+        assert_eq!((m.repo_running("/r/app"), m.repo_running("/r/web")), (Some((2, 2)), None));
+        m.update(Action::OpenCompose { text: "three >app p1".into() }.sent_by(Origin::User));
+        let says = m.box_read().waits().expect("no room in app").line;
+        assert_eq!(says, "2 running in app · this would be next in line");
+        m.update(Action::CloseCompose.sent_by(Origin::User));
+        m.update(Action::OpenCompose { text: "three >web".into() }.sent_by(Origin::User));
+        assert_eq!(m.box_read().waits(), None);
+        m.update(Action::CloseCompose.sent_by(Origin::User));
+        let (waits, started) = enter(&mut m, "three >app p1");
+        assert!(started.is_empty());
+        for line in ["four >web", "five >web", "six"] {
+            let (id, started) = enter(&mut m, line);
+            assert_eq!(started, [id], "{line}");
+        }
+        let fact = |m: &Model, id| Model::line_fact(&m.room_lines(), id).unwrap();
+        assert_eq!(fact(&m, waits), "next in line for app");
+        assert!(!m.due(1_100));
+        ends(&mut m, first);
+        let effects = tick(&mut m, 1_100);
+        assert_eq!(began(&mut m, &effects), [waits]);
+    }
+
+    /// Both limits: one held by its repository leaves this Mac's place to the next in line.
+    #[test]
+    fn one_its_repository_holds_is_passed_in_this_macs_line() {
+        let mut m = of_repos(2, 1);
+        enter(&mut m, "one >app");
+        let (web, _) = enter(&mut m, "two >web");
+        let (app, _) = enter(&mut m, "three >app p1");
+        m.update(Action::OpenCompose { text: "four >web".into() }.sent_by(Origin::User));
+        assert_eq!(m.box_read().waits().unwrap().line, "2 running here · this would be next in line");
+        m.update(Action::CloseCompose.sent_by(Origin::User));
+        let (next, _) = enter(&mut m, "four >web");
+        let fact = |m: &Model, id| Model::line_fact(&m.room_lines(), id).unwrap();
+        assert_eq!([app, next].map(|id| fact(&m, id)), ["next in line for app", "next in line"]);
+        ends(&mut m, web);
+        let effects = tick(&mut m, 1_100);
+        assert_eq!(began(&mut m, &effects), [next]);
+        assert_eq!(m.room_line(None), [app]);
+    }
+
+    /// A `#project`'s task, in no folder said, works in the notes: a repository with a limit counts and holds it.
+    #[test]
+    fn a_projects_task_counts_in_the_repository_of_its_notes() {
+        let mut m = of_repos(0, 1);
+        let (path, title, front) = ("/r/app/projects/plan".into(), "plan".into(), Default::default());
+        let listed = vec![crate::projects::Project { path, title, note: None, modified: 0, front }];
+        let set = Action::SetProjects { unread: false, on: true, listed, areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+        let (first, started) = enter(&mut m, "one #plan");
+        assert_eq!((started, m.repo_running("/r/app")), (vec![first], Some((1, 1))));
+        m.update(Action::OpenCompose { text: "two #plan".into() }.sent_by(Origin::User));
+        assert_eq!(m.box_read().waits().unwrap().line, "1 running in app · this would be next in line");
+        m.update(Action::CloseCompose.sent_by(Origin::User));
+        let (id, started) = enter(&mut m, "two #plan");
+        assert_eq!((started, m.room_line(None)), (vec![], vec![id]));
+    }
+
+    /// A place left that one in line is about to take: the box still names the repository's limit.
+    #[test]
+    fn the_box_names_the_limit_that_holds_its_task() {
+        let mut m = of_repos(0, 1);
+        let (first, _) = enter(&mut m, "one >app");
+        enter(&mut m, "two >app p5");
+        ends(&mut m, first);
+        m.update(Action::OpenCompose { text: "three >app p1".into() }.sent_by(Origin::User));
+        assert_eq!(m.box_read().waits().unwrap().line, "0 running in app · this would be next in line");
+    }
+
+    /// The user's ↵ to an idle task of a repository at its limit waits, with no limit on this Mac.
+    #[test]
+    fn a_reply_waits_for_its_repositorys_room() {
+        let mut m = of_repos(0, 1);
+        let (first, _) = enter(&mut m, "one >app");
+        ends(&mut m, first);
+        let (_, started) = enter(&mut m, "two >app");
+        assert_eq!(started.len(), 1);
+        assert!(m.reply_waits(&Subject::Task(first)));
+        let (web, _) = enter(&mut m, "three >web");
+        ends(&mut m, web);
+        assert!(!m.reply_waits(&Subject::Task(web)));
+    }
+
+    /// A repository's menu sets its limit, the user's alone; lifted, what waits starts.
+    #[test]
+    fn a_repositorys_menu_sets_its_limit() {
+        let mut m = of_repos(0, 1);
+        enter(&mut m, "one >app");
+        let (waits, _) = enter(&mut m, "two >app");
+        m.open_section(crate::model::Section::Repos, &mut Vec::new());
+        let row = MenuOf::Row(crate::list::ListRow::RepoHead("/r/app".into()));
+        let open = Action::RowMenu { row: row.clone(), dots: None, keys: false };
+        assert!(m.refusal(&open, Origin::Socket).is_some());
+        m.update(open.sent_by(Origin::User));
+        let items = m.row_menu().unwrap().1;
+        assert_eq!(items, [0, 1, 2, 3, 4, 5].map(Item::RepoLimit));
+        assert_eq!(m.menu_label(items[1]), "✓ 1 task at once");
+        let effects = m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
+        assert!(matches!(&effects[..], [Effect::SaveRepos { dirs }] if dirs[0].max_running_tasks == 0), "{effects:?}");
+        let effects = tick(&mut m, 1_100);
+        assert_eq!(began(&mut m, &effects), [waits]);
+        // `OTTOSPACE_REPOS` names the list: no entry to keep it in.
+        m.repo_dirs.fixed = true;
+        assert!(m.menu_items(&row).is_empty());
     }
 
     /// ⌘↵ in the conversation of a task in line was its Done: it starts it, over the limit, with what is written.
@@ -840,6 +1157,33 @@ pub(super) mod tests {
         assert!(m.chat(&Subject::Task(asks)).is_some_and(|chat| chat.held && !chat.lined));
     }
 
+    /// An empty ↵ on an ended agent's held queue, as after a restart: with no room it takes its place
+    /// in line, and starts nothing past the limit; again, it stays there. ⌘↵ sends it, never Done.
+    #[test]
+    fn an_empty_enter_on_a_held_reply_waits_for_room() {
+        let (mut m, asks, _) = ended_in_line();
+        m.update(Action::TaskTalk { id: asks }.sent_by(Origin::User));
+        if let Some(chat) = m.chat_mut(&Subject::Task(asks)) {
+            (chat.lined, chat.held) = (false, true);
+        }
+        assert!(m.room_line(None).is_empty());
+        let of = Subject::Task(asks);
+        let queue = crate::chat_page::queue(&m, m.chat(&of).unwrap()).unwrap();
+        assert_eq!(queue.when, Some("waiting for you: ↵ waits for room"));
+        assert!(m.talk_sends(), "⌘↵ is not Done");
+        let enter = || Action::TalkSend.sent_by(Origin::User);
+        assert!(matches!(&m.update(enter())[..], [Effect::Notice { .. }]));
+        assert_eq!(m.room_line(None), [asks]);
+        assert_eq!((m.update(enter()), m.room_line(None)), (vec![], vec![asks]));
+        // Held again: ⌘↵ goes past the line.
+        if let Some(chat) = m.chat_mut(&of) {
+            (chat.lined, chat.held) = (false, true);
+        }
+        let now = m.update(Action::TalkSendNow.sent_by(Origin::User));
+        assert!(now.iter().any(|e| matches!(e, Effect::ReadSession { .. } | Effect::StartAgent { .. })), "{now:?}");
+        assert!(m.chat(&of).is_some_and(|chat| !chat.held && !chat.lined));
+    }
+
     /// Only the user starts one whose folder came back from a machine with settings of its own.
     #[test]
     fn a_reply_only_the_user_may_start_the_agent_of_never_waits() {
@@ -924,7 +1268,7 @@ pub(super) mod tests {
             (4..=4)
                 .chain([11, 21])
                 .map(|n| {
-                    let line: Vec<TaskId> = (1..=n).collect();
+                    let line = Line { repo: None, tasks: (1..=n).collect() };
                     Model::line_fact(&[line], n).unwrap()
                 })
                 .collect::<Vec<_>>(),

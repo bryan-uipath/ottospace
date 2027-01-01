@@ -263,7 +263,7 @@ pub struct Structured {
     /// Its permission mode can change while its process runs, also mid-turn.
     pub set_mode: bool,
     /// A message may carry images: Claude Code as base64 image blocks in its stream-json user
-    /// message, Codex as `localImage` paths in `turn/start`.
+    /// message, Codex as data URLs in `turn/start` (its `localImage` is a path read later, maybe gone by then).
     pub images: bool,
     /// The failure codes of a turn its account's usage limit refused: a new process may go on
     /// with the session on another account (`Action::TalkRestart`).
@@ -499,8 +499,7 @@ const CODEX: RunnerSpec = RunnerSpec {
         // `turn/start` takes a `model` for its turn: not sent yet.
         set_model: false,
         set_mode: false,
-        // Its `localImage` is a path read when the turn starts: off until the file is kept that long.
-        images: false,
+        images: true,
         // `CodexErrorInfo` (0.166 schema): the plan's limit, not a throttle (`rateLimitExceeded`).
         limited: &["usageLimitExceeded"],
     },

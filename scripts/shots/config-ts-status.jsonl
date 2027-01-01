@@ -1,0 +1,21 @@
+# Status bar items of `config.ts` (`config_ts` flag), read by the app's own bun: waiting for the user's yes, the question, read, the hover, one that fails.
+{"env":{"OTTOSPACE_FEATURES":"config_ts","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":41,\"gpu\":8,\"memory\":62}"}}
+{"cmd":"split","kind":"empty"}
+{"until":"config_ts.items","len":3}
+{"settle":400}
+{"shot":"waiting"}
+{"click":"status:item-0"}
+{"until":"state.confirm.config_ts_items","is":true}
+{"settle":300}
+{"shot":"ask"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"until":"config_ts.items.2.read","is":true}
+{"settle":300}
+{"shot":"read"}
+{"hover":{"rect":"config_ts.items.1.rect"}}
+{"settle":800}
+{"shot":"hover"}
+{"until":"config_ts.items.0.failed","is":true}
+{"hover":{"rect":"config_ts.items.0.rect"}}
+{"settle":800}
+{"shot":"failed"}

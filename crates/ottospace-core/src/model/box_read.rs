@@ -451,8 +451,8 @@ impl<'a> BoxRead<'a> {
             _ => dir.or_else(|| {
                 draft
                     .and_then(|draft| draft.project.as_deref())
-                    .and_then(|name| self.project_home(name))
-                    .map(|_| "its notes folder".into())
+                    .filter(|name| self.project_home(name).is_some())
+                    .map(|name| if self.tag_given(name).is_some() { "its folder" } else { "its notes folder" }.into())
             }),
         };
         let folder = place.is_some() && branch.is_none() && !self.box_sends();
@@ -490,7 +490,7 @@ impl<'a> BoxRead<'a> {
     }
 
     pub fn compose_tip(&self) -> Option<String> {
-        if matches!(self.mark_input, Some(MarkInput::Name { .. })) {
+        if matches!(self.inline_input, Some(InlineInput::Name { .. })) {
             return Some("↵ takes the name · Esc cancels".into());
         }
         let status = self.compose_status()?;

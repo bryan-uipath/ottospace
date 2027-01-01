@@ -168,19 +168,37 @@ fn click_at(x: f64, y: f64, double: bool) {
     released(x, y);
 }
 
+/// What takes a click at `x, y`: the windows there, front to back, each with its process, layer and
+/// frame, e.g. `UserNotificationCenter (412) layer 8 [382, 130, 260, 240]`; and where the pointer is.
+fn under(x: f64, y: f64) -> String {
+    let out = |command: &mut Command| {
+        command.output().map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string()).unwrap_or_default()
+    };
+    let there = ottospace_mac::on_screen::windows().into_iter().filter(|w| w.frame.contains(x, y)).map(|w| {
+        let path = out(Command::new("ps").args(["-o", "comm=", "-p", &w.pid.to_string()]));
+        let (name, f) = (path.rsplit('/').next().unwrap_or_default(), w.frame);
+        format!("{name} ({}) layer {} [{:.0}, {:.0}, {:.0}, {:.0}]", w.pid, w.layer, f.x, f.y, f.w, f.h)
+    });
+    let there: Vec<String> = there.collect();
+    let at = ottospace_mac::wheel::pointer();
+    format!("at {x:.0},{y:.0}: {}; the pointer is at {:.0},{:.0}", there.join(", "), at.x, at.y)
+}
+
 /// `click_at` until `done`, the click's first effect: again every 3 s, as a hosted runner now and
 /// then takes no press. Only while `front` is the front app, so no other app gets one.
 fn click_until(what: &str, front: u32, (x, y, double): (f64, f64, bool), done: impl Fn() -> bool) {
     click_at(x, y, double);
     let clicked = std::cell::Cell::new(Instant::now());
     wait_or(what, in_front, || {
-        // `done` last: asking for the front app is slow, and the click may land meanwhile.
-        let again = clicked.get().elapsed() > Duration::from_secs(3) && front_app().0 == front;
+        // `done` last: `under` and asking for the front app are slow, and the click may land meanwhile.
+        let late = clicked.get().elapsed() > Duration::from_secs(3);
+        let seen = late.then(|| under(x, y)).unwrap_or_default();
+        let again = late && front_app().0 == front;
         if done() {
             return Some(());
         }
         if again {
-            report(&format!("{what}: nothing came of the click, clicking again"));
+            report(&format!("{what}: nothing came of the click, clicking again; {seen}"));
             click_at(x, y, double);
             clicked.set(Instant::now());
         }
@@ -3015,6 +3033,71 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     wait_for("the pictures gone", || (!folder.exists()).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A canary with its window up, and that window's id.
+fn canary_and_id(name: &str) -> (Proc, u32) {
+    let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), name, "CANARY_SOCKET", &[]);
+    wait_for("the canary window", || global_frame(&canary, 0));
+    let id = wait_for("its window's id", || ottospace_mac::ax::Window::main_id(canary.child.id() as i32));
+    (canary, id)
+}
+
+/// Two canaries run: `open_app` by name alone is refused and lists both, by `window` it hosts that one, and
+/// the other stays where it was.
+#[test]
+#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
+fn open_app_hosts_the_window_named_when_an_app_runs_twice() {
+    // The older one is what a name alone took.
+    let ((older, older_id), (newer, newer_id)) = (canary_and_id("canary-older"), canary_and_id("canary-newer"));
+    let beside = older.child.id().to_string();
+    let otto = otto_for(&newer, "otto-twice", &[("OTTOSPACE_HOST_BESIDE", &beside)]);
+    let was = global_frame(&older, 0);
+
+    let refused = otto.raw(&json!({"cmd": "open_app", "name": CANARY}));
+    let why = refused["error"].as_str().unwrap_or_else(|| panic!("{refused}"));
+    for (id, of) in [(older_id, &older), (newer_id, &newer)] {
+        assert!(why.contains(&format!("{id} (pid {})", of.child.id())), "{why}");
+    }
+    let other = otto.raw(&json!({"cmd": "open_app", "name": "Finder", "window": newer_id}));
+    assert!(other["error"].as_str().is_some_and(|e| e.contains("not one of Finder's")), "{other}");
+
+    // Asked twice: hosted, then found in its pane.
+    for _ in 0..2 {
+        let reply = otto.call(json!({"cmd": "open_app", "name": CANARY, "window": newer_id}));
+        let panes = reply["state"]["panes"].as_array().cloned().unwrap_or_default();
+        let held: Vec<_> = panes.iter().filter_map(|p| p["kind"]["window"].as_u64()).collect();
+        assert_eq!(held, [newer_id as u64], "{panes:?}");
+    }
+    assert_eq!(global_frame(&older, 0), was, "the other is not moved");
+}
+
+/// Two canaries run: the pane picker has one row for them, and lists the windows of both; the newer one's,
+/// which it once left out, is hosted.
+#[test]
+#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
+fn the_picker_lists_and_hosts_the_windows_of_an_app_that_runs_twice() {
+    let ((older, older_id), (newer, newer_id)) =
+        (canary_and_id("canary-pick-older"), canary_and_id("canary-pick-newer"));
+    let beside = older.child.id().to_string();
+    let otto = otto_for(&newer, "otto-pick-twice", &[("OTTOSPACE_HOST_BESIDE", &beside)]);
+    let was = global_frame(&older, 0);
+    otto.call(json!({"cmd": "picker"}));
+    let apps = otto.call(json!({"cmd": "picker_query", "query": CANARY}))["picker_rows"].clone();
+    assert_eq!(apps.as_array().map(Vec::len), Some(1), "one row: {apps}");
+    let reply = otto.call(json!({"cmd": "picker_choose"}));
+    let rows = reply["picker_rows"].as_array().cloned().unwrap_or_default();
+    let at = |id: u32| rows.iter().position(|row| row["window"] == id);
+    let front = ottospace_mac::on_screen::windows().into_iter().map(|w| w.id);
+    let front: Vec<u32> = front.filter(|id| [older_id, newer_id].contains(id)).collect();
+    assert!(at(front[0]) < at(front[1]), "front to back: {front:?} {rows:?}");
+    assert!(at(older_id).is_some(), "the older one's: {rows:?}");
+    let index = at(newer_id).unwrap_or_else(|| panic!("the newer one's: {rows:?}"));
+    let hosted = otto.call(json!({"cmd": "picker_choose", "index": index}));
+    let panes = hosted["state"]["panes"].as_array().cloned().unwrap_or_default();
+    let held: Vec<_> = panes.iter().filter_map(|p| p["kind"]["window"].as_u64()).collect();
+    assert_eq!(held, [newer_id as u64], "{panes:?}");
+    assert_eq!(global_frame(&older, 0), was, "the other is not moved");
 }
 
 /// While a call's agents work apart, one hosts an app by `open_app`; another is refused that app, and finds

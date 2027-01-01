@@ -74,7 +74,7 @@ impl Model {
         let free = self.compose.is_none()
             && self.mode() == Mode::Normal
             && !self.holds_keyboard()
-            && self.mark_input.is_none()
+            && self.inline_input.is_none()
             && matches!(self.focus_target(), super::zones::Target::Pane(_) | super::zones::Target::Nothing);
         if here.is_some() && origin == Origin::User && free {
             self.by_user = true;

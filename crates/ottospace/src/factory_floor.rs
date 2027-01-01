@@ -19,7 +19,7 @@ use ottospace_core::factories::{Decision, Factory, Kind, Role, Station};
 use ottospace_core::factory_city::{Belt, Canvas, FLAT, Plan, Site, Step};
 use ottospace_core::factory_log::{Entry, How, Packet, PacketId, Run};
 use ottospace_core::factory_work::{Demo, Held, Rides, Tone, Work};
-use ottospace_core::marks::MarkInput;
+use ottospace_core::inline_input::InlineInput;
 use ottospace_core::model::factory_run::Power;
 use ottospace_core::motion::Anim;
 use ottospace_core::palette::dim;
@@ -184,7 +184,7 @@ impl Town {
         scene.tints = city_colours::tints(atlas, &layout.blocks, &rule);
         scene.caps = city_kinds::caps(atlas, &scene.blocks);
         let changes = Default::default();
-        let boxes = Boxes::for_city(&scene, (key.glass, Rest::Glass), atlas, &changes, &layout.blocks, false);
+        let boxes = Boxes::for_city(&scene, (key.glass, Rest::Glass, false), atlas, &changes, &layout.blocks, false);
         Town { boxes, tree: lod::Tree::new(atlas, &layout.blocks), layout, stood: RefCell::default() }
     }
 
@@ -570,7 +570,7 @@ impl Workspace {
     }
 
     /// Takes the pictures made, and forgets the panes gone.
-    pub(crate) fn take_floors(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn take_floors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let made: Vec<Made> = self.floors.painter.borrow().iter().flat_map(|p| p.made.try_iter()).collect();
         let mut drawn = self.floors.drawn.borrow_mut();
         let mut retired = Vec::new();
@@ -597,7 +597,8 @@ impl Workspace {
         }
         drop(drawn);
         for image in retired {
-            cx.drop_image(image, None);
+            // This window too, as `read_city`: a playing factory left 20 textures a second.
+            cx.drop_image(image, Some(&mut *window));
         }
     }
 
@@ -992,7 +993,7 @@ impl Workspace {
             .overflow_y_scroll()
             .children(rows);
         let list = self.bars.area(&format!("factory-queue:{id}:{}", station.id), list, theme::RAISED);
-        let typed = matches!(&self.model.mark_input, Some(MarkInput::Packet { pane, .. }) if *pane == id);
+        let typed = matches!(&self.model.inline_input, Some(InlineInput::Packet { pane, .. }) if *pane == id);
         let write = match typed {
             true => {
                 let line =

@@ -1139,6 +1139,23 @@ pub fn markdown_in(brief: &Brief, dir: Option<&str>) -> String {
     out
 }
 
+/// `brief` for an agent on another machine: what the user captured, without what else was open here, its
+/// repository's path, or a terminal's folder but for its name.
+pub fn for_a_machine(brief: &Brief) -> Brief {
+    let mut brief = brief.clone();
+    brief.ask.repo = None;
+    brief.open_windows =
+        Captured::of(Open { tabs: vec!["(not sent: they stay on the user's Mac)".into()], panes: vec![] });
+    for kept in &mut brief.materials {
+        if let Source::Terminal { cwd, .. } = &mut kept.captured.content.source {
+            // A path cut short (`plain`) ends in a parent's name, not its own.
+            let whole = cwd.take().filter(|cwd| cwd.chars().count() <= MAX_FIELD);
+            *cwd = whole.map(|cwd| cwd.trim_end_matches('/').rsplit('/').next().unwrap_or_default().into());
+        }
+    }
+    brief
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

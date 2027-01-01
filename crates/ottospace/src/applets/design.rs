@@ -20,7 +20,7 @@ use gpui::{
     AnyElement, Context, IntoElement, MouseButton, ParentElement, Pixels, Point, Styled, Window, div, prelude::*, px,
 };
 use ottospace_agents::build::{self, Heard};
-use ottospace_core::marks::MarkInput;
+use ottospace_core::inline_input::InlineInput;
 use ottospace_core::model::design::{DesignAct, DesignJob, DesignNews};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
@@ -605,6 +605,7 @@ impl Workspace {
                 if this.model.pane(pane).is_some() && (asks || !this.model.drawn_panes().contains(&pane)) {
                     return this.design_due(pane, n, window, cx);
                 }
+                this.applet_late(pane, DRAWS.as_millis() as u64);
                 let late = format!("it did not call taloplex.ready() in {} seconds", DRAWS.as_secs());
                 this.design_loaded(pane, n, Some((late, true)), window, cx);
             });
@@ -752,7 +753,7 @@ impl Workspace {
 
     /// ⌘↵ (Keep) or ⌘Z (Undo) in Design's line. `false`: it is not Design's; ⌘Z over typed words is the field's.
     pub(crate) fn design_key(&mut self, act: DesignAct, window: &Window, cx: &mut Context<Self>) -> bool {
-        let Some(MarkInput::Design { pane, text }) = &self.model.mark_input else { return false };
+        let Some(InlineInput::Design { pane, text }) = &self.model.inline_input else { return false };
         let pane = *pane;
         if act == DesignAct::Undo && !text.text().is_empty() {
             return false;
@@ -765,7 +766,7 @@ impl Workspace {
     /// A press while Design's line has the keyboard: its bar's leaves it there, any other gives it to
     /// the app, Design still on. `false`: another line has it.
     pub(crate) fn design_press(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) -> bool {
-        let Some(MarkInput::Design { pane, .. }) = self.model.mark_input else { return false };
+        let Some(InlineInput::Design { pane, .. }) = self.model.inline_input else { return false };
         let on = |name: &&str| self.controls.bounds(&format!("design-{name}:{pane}")).is_some_and(|b| b.contains(&at));
         if !BAR.iter().any(on) {
             self.dispatch(Action::Focus { pane }, self.input, window, cx);

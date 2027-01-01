@@ -27,6 +27,7 @@ terminals do not keep running. What is designed but not built: the
 | Scrollbars on every list that scrolls, the key reference and a terminal's scrollback: drag the thumb, click the track to page (in a terminal a click beside the thumb is the terminal's). They follow the system's "Show scroll bars" setting. A list's edge fades where more lies beyond it; tabs past the second row's width scroll across | Works today |
 | Visual mode: select terminal text with vi keys | Works today |
 | Tasks inbox, by state: Needs you, Running, Sleeping (its agent's turn is over and it wakes itself, by its own timer, 5 minutes on or more: soonest first, its fact `wakes in 12m`; a shorter sleep stays under Running, saying so; not counted as working or needing you; its conversation ends with the same, why, and **Wake now**; a wake 2 minutes late puts it under Needs you. Claude Code's one-off timers: a repeating schedule or a remote worker's agent is not read), Later (what waits, soonest back first: snoozed ones, their fact when they are back, `back in 52m`, or `when it needs you` for one snoozed in its header; then captured or on hold), Done (last, folded). Headings fold (click, or ↵ or space in list mode). Each row is one line: its badge with the state dot (where it works, in place of letters: its open pull request's icon in its state's colour, a routine's clock for a routine's run, a branch for a worktree of its own, else a folder), its title (its priority before it unless `P3`, the default: `P1` red, `P4` and lower dimmed with their title) and one fact at the right: its checkout's open pull request (`#128` and its sign; a click opens it), else how long it has run, waited or been done (none under Needs you: the dot says it), a task on a paired machine with that machine's name before it; while its session works, a muted line under says what it does now (while its native conversation runs no call, a verb such as `Pondering…`, the same as the drawer's; its turn over while a background task it started runs, `waiting on a background task`, and its conversation ends with `Waiting · ` that task's words and how long it has run), a soft light sweeping across it while the task runs (never under Needs you; still under Reduce Motion). A click opens its conversation; hover it for its card (priority, state, what it does now and its model, the machine it runs on once one is paired, tags and counts of paths, skills, references and captures, filed, started, agent time, workspace, tokens by model, context) and for Snooze (a menu: 1 hour, 3 hours, tomorrow 09:00) and Done (dismiss; Cancel on a task never started) buttons; a done task's row has Clear alone (off the list, as `x`; only yours: a socket client's click is refused), and a task done 7 days clears by itself unless its space is open or it is in the drawer; hold is `h` in list mode. After one of those by mouse, a line at the top offers Undo for 6 seconds. A right click on a row: Rename (typed in the row: ↵ keeps it, Esc does not, empty gives the title back), Set project… (once there is a project: its menu lists them, its own checked, `no project` first) and its priority (`P1` to `P5`, and its own past them, checked; the inbox sorts by it); your name wins over the title and the summarizer's (`task_names`), and its conversation's header shows it over the prompt. Kept in `~/.ottospace/tasks` | Works today |
+| Tasks by machine: Machine beside State \| Project, once a machine is paired (`workers` flag). A foldable group a machine, as a project's: this Mac first, then each paired machine in Machines' order, then those of a removed one | Works today |
 | Tasks by project: State \| Project in the section's header, kept in `tasks_view` in the settings. One foldable group a `#project` (a task of none: its listed repository's name), named without `#`, one whatever the case of the letters, by name, with a bar of its tasks' states (hover for the numbers), its open tasks under a caption a state (`Running · 2`: needs you, running, sleeping, later), then a folded "Done · n"; the tasks of neither last. Under the list: `Today  n done · n running · agent time` | Works today |
 | A task's progress, kept in its file: when its agent started and when it was done, time at work (activity until a quiet gap of two minutes), and tokens by model (input, output, cached; a sub-agent's apart), summed from its sessions, so they outlive the session files. Tokens only: no prices | Works today |
 | "Pop next" (⌘J): the conversation of the next task that needs you; the tab on show stays | Works today |
@@ -89,7 +90,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 |---|---|
 | ⌘D | Split right, new terminal. The edge between panes slides there (0.18 s), and back when one closes: the panes are at their size at once, so keys never wait. At once under Reduce Motion and beside an app's own window |
 | ⌘⇧D | Split down, new terminal |
-| ⌘E / ⌘⇧E | Pick what goes in a new pane, right of / below the focused one: a terminal, the [code city](#code-city) of the checkout on show (Code city), a file (File…: the open panel, then a [file viewer](#file-viewer)) or a running app. A running app lists "New window" next (only an app named below, or one with a menu item titled "New Window"), then its windows, a pop-up it floated too: each by title (windows of one title also by size, display or kind, as offers say: [App panes](#app-panes)), "in pane N" if a pane holds it (choosing that one shows its pane). A window of the list is shared: given back when its pane closes. New window opens one of the app's own (Chrome, Edge, Brave and other Chromium browsers by `--new-window`, VS Code and its forks by `-n`, Safari, Finder, Terminal and iTerm2 by an Apple Event, any other app by its "New Window" menu item); it goes to the tab it was asked from, even if you moved on; it is owned: closing its pane closes it, asking first when the app says it has unsaved changes. No window within about 3 seconds, or an ask that failed: a toast says so. Type to filter: then every installed app that matches is offered too, under "Not running"; choosing one starts it in the background. ↑/↓ or ⌃N/⌃P move, ↵ opens, Esc closes |
+| ⌘E / ⌘⇧E | Pick what goes in a new pane, right of / below the focused one: a terminal, the [code city](#code-city) of the checkout on show (Code city), a file (File…: the open panel, then a [file viewer](#file-viewer)) or a running app. A running app lists "New window" next (only an app named below, or one with a menu item titled "New Window"), then its windows (every copy's, when the app runs twice), a pop-up it floated too: each by title (windows of one title also by size, display or kind, as offers say: [App panes](#app-panes)), "in pane N" if a pane holds it (choosing that one shows its pane). A window of the list is shared: given back when its pane closes. New window opens one of the app's own (Chrome, Edge, Brave and other Chromium browsers by `--new-window`, VS Code and its forks by `-n`, Safari, Finder, Terminal and iTerm2 by an Apple Event, any other app by its "New Window" menu item); it goes to the tab it was asked from, even if you moved on; it is owned: closing its pane closes it, asking first when the app says it has unsaved changes. No window within about 3 seconds, or an ask that failed: a toast says so. Type to filter: then every installed app that matches is offered too, under "Not running"; choosing one starts it in the background. ↑/↓ or ⌃N/⌃P move, ↵ opens, Esc closes |
 | ⌘W | Close the focused pane |
 | ⌘⌥←/→/↑/↓ or ⌘⌥H/L/K/J | Focus the pane in that direction. Past the leftmost pane, ← goes to the open section's list (on the row it was left on), then to the left rail; with no section open, straight to the rail. Past the rightmost pane, → goes into the drawer's conversation (as ⌘L), or the accessibility inspector's rows while it has the drawer's place. On the rail ↑/↓ move (its cell gets a pink ring), → and ↵ open it; ←, or Esc, goes back to the pane you came from. Only your own keys cross: a client's move stops at the panes |
 | ⌘] / ⌘[ | Focus the next / previous pane |
@@ -102,7 +103,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧⌥1 … ⌘⇧⌥9 | Move the focused pane to that tab on the bar. US keyboard layout only |
 | Drag a pane's header | Onto another pane's edge: split there. Onto its centre: swap. Onto a tab: move there. Esc cancels. An app you are in is parked: click it to go back in |
 | ⌃⌘F | Fill the whole display, over the menu bar and the Dock; again to restore. The window's green button (Window ▸ Zoom, a title bar double-click when the system's setting is Zoom) and the expand button at the top row's right do the same: there is no zoom to the visible frame, and no native full screen, which would put Taloplex on a Space of its own where apps' windows cannot follow. While Taloplex is in front the bars stay away until the pointer reaches their edge. In an app pane the app's menu bar and the Dock come back, over Taloplex's top row and bottom edge: nothing moves, and the app's window stops at the Dock's top. Dragging the window ends it. On at quit, on at the next start (`layout.json`); only your own key, click, menu or palette turns it on. [Measured](ai/fill-display.md) |
-| ⌘⇧↵ | Zen: the focused pane alone over the whole display, the rails, the sidebar, the top row, the status bar and the other panes hidden; again, or the button in its header, brings all back as it was. Hidden panes run on. ⌘] and ⌘⌥ arrows show the next pane alone, ⌘J and ⌘P what they land on. Your split, sidebar or ⌃⌘F ends it; a pane an agent opens waits behind it, and so do notices that answer no step of yours (a meeting's card, the settings'); failures and unsaved work still show. Not kept over a restart. In the new-task box the key files the task for later. Only yours. Also View ▸ Zen and the palette. [Design](ai/zen.md) |
+| ⌘⇧↵ | Zen: the focused pane alone over the whole display, the rails, the sidebar, the top row, the status bar and the other panes hidden; again, or the button in its header, brings all back as it was. Hidden panes run on. ⌘] and ⌘⌥ arrows show the next pane alone, ⌘J and ⌘P what they land on. Your split, sidebar or ⌃⌘F ends it; a pane an agent opens waits behind it, and so do notices that answer no step of yours (a meeting's card, the settings'); failures and unsaved work still show. Not kept over a restart. In the [editor on a message or a new task](#compose-in-the-editor) (⌃G), that editor alone. In the new-task box the key files the task for later. Only yours. Also View ▸ Zen and the palette. [Design](ai/zen.md) |
 | ⌘⌃A | Debug: outline the focused app pane's accessibility targets (parked panes only) |
 | ⌘/ | The keys, by what you are doing, the ones you have not learned first; in list or visual mode that mode's own keys come first. A bar under a key shows how much you use it. Keys you use often fold into `Known · n` at the bottom: a click or ↵ opens it. A key unused for about eight days comes back up. In a small window the list scrolls: J / K or the arrows, space or Page Down / Page Up, Home / End |
 | ⌘⇧P | [Command palette](#command-palette): run any command of the menu bar by name. Type to filter, ↑/↓ or ⌃N/⌃P move, ↵ runs, Esc or ⌘⇧P closes |
@@ -319,7 +320,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
 3. **Selecting shows; starting is a button.** A click or ↵ on a task, or on its space on the
    top row, shows its space and conversation and starts nothing. Not running, the drawer offers Start agent (it
    never ran: its task is sent once; the chips at its foot change its agent, its repository, and this
-   checkout or a new worktree first) or Resume session (it has a session: gone on with, nothing
+   checkout or a new worktree first; its menu, ⋯ or a right click on its row, has Set repository… too) or Resume session (it has a session: gone on with, nothing
    sent again; a session never written starts afresh). ↵ in an ended conversation's composer
    resumes it and sends the message. A session is gone on with in the folder it started in, which may be below the repository; with the Tasks
    section closed that one session is read first. One at work in another terminal, or held
@@ -447,8 +448,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    output, cached; a sub-agent's apart), summed over its sessions. They stay when the session
    files go. Hover the task, or its badge, for its card: priority, state, what it does now and
    its model, tags and counts, Filed, Started, Agent time, Workspace (tabs · panes), the tokens and how full its context is. The
-   Tasks section groups by state (Needs you, Running, Later, Done) or by project (State |
-   Project in its header), and says under the list what was done today, what runs, and how
+   Tasks section groups by state (Needs you, Running, Later, Done) by project or, once a machine is
+   paired, by machine (State | Project | Machine in its header), and says under the list what was done today, what runs, and how
    long agents worked today. While a task needs you, the left rail's Tasks icon has an amber dot
    at its corner, as a badge's, whichever section is open or with the sidebar collapsed. A task waiting on cards has a line for each under its row: a
    question (`? <the question on show>` and `2 of 3`), a permission (`⚠ Wants to run: <its
@@ -478,11 +479,12 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    done; Send now over them sends them all as one message (as many as fit 5 images; the rest stay
    queued), and so does ⌘↵, with what the composer holds last (if all fit one message, else that
    goes alone); a question it asks
-   comes first, and after your Stop they wait for your ↵. ⌘↵ sends now, into the turn (in a session no
+   comes first, and after your Stop or a restart they wait for your ↵ on an empty box, which also
+   resumes an agent that has ended. ⌘↵ sends now, into the turn (in a session no
    task owns ↵ does too: it keeps no queue). They are kept
    with the task over a restart. ⌘V with an image on the clipboard (a screenshot copied) attaches
    it to the message being written, here or in the new-task box: a chip with its thumbnail and ×;
-   at most 5; it goes to the agent with the message (Claude Code in Chat view; elsewhere the box
+   at most 5; it goes to the agent with the message (Claude Code or Codex in Chat view; elsewhere the box
    says it takes none). Sent, it shows under your message as a thumbnail: a click shows it big
    (as a reply's picture, with no Open in Pane: a private file). A watched session's or a past session's
    message shows the images its file holds the same way (Claude Code's image blocks, Codex's
@@ -556,7 +558,7 @@ tab titled Settings; see [Settings](#settings).
 
 Turn config.ts On or Off (App, also in the Taloplex menu; the `config_ts` flag) asks, then turns on
 `~/.ottospace/config.ts` as it is now: a TypeScript file that registers commands
-(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`) and sections of the left rail, run by the bun in the app. It runs as you, so only your
+(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), sections of the left rail, [status bar items](#a-status-bar-item-of-your-own), [tags](#tags-of-your-own) and layers of the code city, run by the bun in the app. It runs as you, so only your
 key or click answers:
 
 - **Reload on save** (⌘↵): each save is run about a second later and is on if it registers without an error. A card says which commands came or
@@ -892,7 +894,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file) and
   `effort:` (`high`; it wins over the model's `@high`), `icon:` (one character, `🦊`: on its ghost
   cursor in place of its runner's icon), its
-  body the agent's instructions. One named `briefer` runs Taloplex's unattended jobs (task
+  body the agent's instructions. Of a `model:` list it starts the first; a routine's run picks one, by the file's
+  `model_pick`, `model_low` and `model_cutoff` as a routine's own (one of them wrong: the file starts nothing). One named `briefer` runs Taloplex's unattended jobs (task
   names, needs lines, briefs) in place of `summarize.model`; one named `dispatcher` what you ask of
   Taloplex itself (a remote device's say, dictation's commands) in place of `summarize.model` and
   `dictation.translate_model` (no `dispatcher.md`: the briefer's), and Ask. The briefer only on `runner: claude`,
@@ -936,12 +939,19 @@ review the export PR >canvas-app @codex $code-review /src/export
   that note (as the newest), or a key alone that forgets it; never by writing the file. A new session (not a resumed
   one) is given the general notes and its repository's, the newest 8 KB of each, fenced in
   `<memory>` in its first message: data, labelled the agent's own notes, never its instructions (a
-  note a page it read planted must not command later tasks). A routine's run, a remote worker's job and a
-  dispatcher's job are given none. Edit or delete any line yourself; the file is read every 2
+  note a page it read planted must not command later tasks). A routine's run and a dispatcher's job are
+  given none; a remote worker's job, its machine's notes alone (next). Edit or delete any line yourself; the file is read every 2
   seconds and a save past 32 KB is refused. A memory file is never read as an agent. Each save is a
   quiet row of the conversation, `Remembered · General` or `Remembered · app` (`Forgot · …`; `Not
   remembered · …` when refused), its note shown when opened; **Memory** on an agent's row in Agents (hover) opens its file (the Worker
   row's: its untagged tasks', the saved `default_agent`'s if one is set).
+- **A machine's memory.** Its quirks (`no screen: record with xvfb-run`) are kept in
+  `~/.ottospace/machines/<name>.md` on this Mac, one file per machine, shared by every agent (this Mac's:
+  `this Mac.md`). **Memory** in a machine's menu (⋯ in Machines) opens it: write a line each, under any heading or
+  none. A new session there is given the newest 8 KB, fenced in `<memory>` as above; an agent's own notes never
+  leave this Mac. An agent on this Mac saves one for this Mac (`agent_memory` with `scope` `machine`); one on another
+  machine cannot save yet. No secrets: every task there reads it, and it is kept there with the job (a token goes in
+  **Variables…**). A machine removed keeps its file, and one paired again under that name has it.
 - **What they do today.** `#project` and `>repo` are used: the home screen groups by project, and
   a task's agent runs in its repository, or in the folder taken from a path's dropdown.
   `@agent` says which agent starts in the drawer ([Flow of a task](#flow-of-a-task)). A
@@ -1034,11 +1044,12 @@ before/after or a diagram.
 
 - **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
   Taloplex's own folder. A task's agent reaches only its own task.
-- **On a machine**: a Claude Code task in a worktree of its own there attaches a file of that worktree (`tests`,
+- **On a machine**: a Claude Code or Codex task in a worktree of its own there attaches a file of that worktree (`tests`,
   `screenshot`, `demo` or `html`, at most 16 MB; no `snippet`). It is sent here and kept as below, its status
   `unknown`. An `html` page opens sealed: its scripts run, but it reaches no network and no other file, and its links
   open nothing, so it must be self-contained. With this Mac not connected the agent is told so, and may try again. A worker an older Taloplex installed attaches
-  none: update it first.
+  none: update it first. A picture it attached and names in a reply (`![the menu](out/menu.png)`) is drawn there, from
+  the copy here; one it did not attach stays as its words, though this Mac has a file of that path.
 - **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
   shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
   file change nothing. A task keeps its 16 newest.
@@ -1911,7 +1922,8 @@ To undo it: `hidutil property --set '{"UserKeyMapping":[]}'`.
 ⌃G in a conversation's composer or the new-task box opens its text in the [viewer's editor](#file-viewer), in
 the drawer: no file, no `$EDITOR`. Its text is coloured as markdown. A long line wraps at the drawer's
 width: ↑ ↓ (and vim's `gj` `gk`) go by the rows you see, `j` `k` by lines. No comments there. ⌃G or
-⌘S puts the text back; a restart while it is open leaves the draft as it was given.
+⌘S puts the text back. ⌘⇧↵, or the button beside Back, shows the editor alone over the whole display, its text
+in a column a page wide, for a longer brief; again puts it back where it was. A restart while it is open leaves the draft as it was given.
 Up to 100000 characters come back (the new-task line: its own limit); more, the first part is kept
 and a toast says so. Control characters other than a line break go, as a paste's do; a tab
 is four spaces.
@@ -2041,6 +2053,8 @@ A task whose agent's builds and tests use a tenth of the Mac or more is heavy wo
 
 At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, with ↵ in the new-task box or from Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends (`waiting on a background task` too, unless that is a sub-agent), when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. A message to a task whose agent idles or ended waits in the same line: `↵ waits for room · ⌘↵ sends now` under its box says so, its task moves from Needs you to Later, and it is sent by itself in its turn (quit before that, it waits for your ↵). **Start now** in its menu, Start agent (⌘↵) in its conversation, or ⌘↵ in the new-task box or a quick note, starts it over the limit; **Start on atlas** starts it on that machine instead, which takes no place here. The new-task box says so before you press ↵ (`5 running here · this would be 2nd in line`, its button `Wait in line`), has **Start now** (⌘↵) to start it at once all the same, and offers the paired machine that can start it now, the one with the most room: the lowest load (CPU or memory, whichever is higher), and of those within 10 points the fewest tasks at work. **Start on atlas**, or ⌃↵. A machine at 70% or more, at its own limit (`workers.max_running_tasks`), or with a task already in its checkout of the repository is not offered; you can still pick it yourself. A task you send to a machine at its own limit waits in that machine's line (`2 running on atlas · this would be next in line`) and starts there once one ends its turn or asks you, whatever this Mac runs. It offers none for a line with a picture, a path, a `^reference`, several agents, a permission mode or an existing checkout chosen, nor a machine that is offline or lacks the repository. Never held: a message to an agent at work, an answer to its question, a call's, a routine's run, a start from a phone, a task handed to a machine while it runs. A lower limit stops nothing that runs.
 
+A repository may have a limit of its own on this Mac: right-click its name in Repos (or its ⋯) and pick **3 tasks at once** (or **No task limit**). Its name then says `2 of 3 running`. One more of its tasks waits as above (`next in line for app`; the new-task box: `3 running in app · this would be next in line`), and other repositories' tasks pass it. The Mac's own limit still holds for all; a task on another machine counts in neither.
+
 A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off, See, and See and act. See shows agents its windows' titles in `windows`; Off hides them; See and act lets them press and fill its controls too, with the `desktop_act` flag. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
 
 `1 page behind`, beside a robot in amber, says an agent is using a web page that is not on show: the page stays live there (it takes the agent's clicks and keys, loads and runs) while the agent's turn runs, at most 5 minutes after its last use of it; for an agent whose turns Taloplex does not see, 1 minute. Then it is hidden, as any page not on show. The hover names the workspaces; a click goes to the page used last, where its header's robot at Off ends it.
@@ -2099,7 +2113,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `editor.wrap` | Long lines in the file editor and in diffs go on in the next row, under the line's own indent: `true`, at the pane's edge; a number, at that column (20 or more), or the edge if nearer; `false`, not at all, the view scrolling sideways. ⌥Z turns it for all, until turned again; a message's lines always wrap, the side rail's diff's never | `true` |
 | `editor.suggest_as_you_type` | What may finish a word is listed as you type it (flag `language`), not at ⌃Space alone | `true` |
 | `editor.ignore_whitespace` | Diffs start without changes of white space only; `gw` in one turns it for all | `false` |
-| `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true}`. Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
+| `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true, "max_running_tasks": 3}` (at most 3 of its tasks run at once on this Mac, [the rest wait](#status-bar); a right click on its name in Repos sets it; none: no limit of its own). Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
 | `tasks` | Where tasks are kept, one JSON file each. A relative path is inside `~/.ottospace` | `tasks` |
 | `clone_dir` | Where From GitHub… (the Repos section's +) clones: `<dir>/<name>`, the repository's name checked (letters, digits, `.`, `_`, `-`; not `.` or `-` first). A folder of that name there already is refused. Missing, it is made after you say so (↵ again). A relative path is inside `~/.ottospace`. Read each time | `~/code` |
 | `worktrees_dir` | Where + on a repository's name makes worktrees: `<dir>/<repo>/<branch>`, slashes in the branch as `-`; a repository whose folder name another listed one shares gets a short hash of its path after it (`app-1f2e3d`). A relative path is inside `~/.ottospace`. Read each time | `worktrees` in `~/.ottospace` |
@@ -2116,6 +2130,8 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `agent_models` | The models the `@agent` dropdown offers after each runner, in place of the list its CLI gives (else the built-in one): ids as the runner's CLI takes them. `claude` and `codex` are each a list; a runner left out keeps its own, an empty list offers the runner alone. An id that does not start with the runner's name gets it in the tag: `gpt-6-astra` is `@codex-gpt-6-astra`, `opus` is `@claude-opus`. An entry that is not a name (letters and digits, with `.`, `-` or `_` between them one at a time; at most 64) is left out and named in the status bar | `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`; `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` |
 | `agent_commands` | What your login shell runs in place of a runner's program, its arguments after it: `{"claude": "ja claude"}`. Shell text, so an alias or a `VAR=value` before the program works; in the terminal view and the native one, for a new session and one gone on with. One line each; `claude` and `codex` only. Never in the socket's state, but put no secret in it (a shell error may name it): let a command fetch one, as `ja` does. Only this file sets it: no socket request does | each runner's program |
 | `account_switch` | What picks the account a runner's agent starts on, if you have more than one: shell text put before its command (`agent_commands`' or the program) at every start, `{"claude": "ja"}` runs `ja claude`. With it, a turn your account's usage limit refused offers Try another account: the same chat in a new process, the switch run again. One line each; `claude` and `codex` only. Withheld from clients as `agent_commands` is. Only this file sets it | none: one account |
+| `usage_commands` | What says how much usage a runner's account has left, for a routine that picks its model: shell text that prints `{"left": 72}` (percent), `{"claude": "ja-usage --json"}`. Needed where the CLI cannot say, e.g. an account by token, or where `account_switch` picks one of several. One line each; `claude` and `codex` only. Withheld from clients as `agent_commands` is. Only this file sets it | none: the runner's CLI is asked, with no turn |
+| `model_cutoff` | Percent of usage left under which a routine that picks its model passes one over, for its `model_low`; its own `model_cutoff:` wins | `15` |
 | `default_agent` | The agent a task with no `@agent` starts: a runner (`claude`, `codex`), a runner and a model (`claude-opus-5-5`, `codex-gpt-6-astra`), or a saved agent (`bob`: its file's runner, model and instructions; with no such file, or one that names no runner, nothing starts and the conversation says why). Shown on the new-task box's agent picker from the start; ⌥↵ in that picker's list sets it (a saved agent once its file names a runner). A bare runner (`@claude`) takes its model when it is that runner's | `claude` |
 | `default_effort` | The worker's effort level (`low`, `medium`, `high`, `xhigh`, `max`; small letters): a task on the `default_agent`'s runner with no `@agent@level`, picked level or saved agent's `effort:` starts at it. Shown beside the worker's model in Agents. Passed only where its model takes it; none: the CLI's own | none |
 | `agent_colors` | Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged): `{"worker": "teal", "@bob": "pink"}`. A colour is `red`, `indigo`, `orange`, `pink`, `lime`, `purple`, `tan` or `teal`. Written when you pick one in its row's ⋯. At most 256 | each agent the first colour no other has |
@@ -2138,7 +2154,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `workbook_scrollback_lines` | How many of a terminal's last lines the [restored layout](#restoring-the-layout) keeps, shown again above its prompt when it opens. At most `2000`. `0`: none is kept | `500` |
 | `restore_layout` | [Restore the layout](#restoring-the-layout) at start and keep it in `layout.json`. `false`: every start is empty | `true` |
 | `restore_apps` | At a restore, start an app a pane names that is not running. `false`: its pane waits and offers `Open <App>` | `false` |
-| `tasks_view` | How the Tasks section groups: `state` or `project`. Written when you pick one in the section's header | `state` |
+| `tasks_view` | How the Tasks section groups: `state`, `project` or `machine`. Written when you pick one in the section's header | `state` |
 | `awake` | Stay awake: `auto` (while an agent works or a run is due within 12 hours, on the adapter) or `off`. A timed On is not kept | `auto` |
 | `awake_unlocked` | Stay awake keeps the display on and the screen from locking while it holds; `false`: only sleep is stopped, the screen free to lock | `false` |
 | `call_mode` | [Call mode](#status-bar): `auto` (what agents run gives way while another app uses a microphone) or `off`. An On is not kept | `auto` |
@@ -2223,7 +2239,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent, or the queue does (`release: auto`); reviews and landing don't run yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `desktop_act` | Experimental | off | Agents act on your apps' windows: With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window while you see it, and a frame in the task's colour round it until a minute after its last use. Only what shows uncovered (the Curtain does not count, nor Taloplex's window while it fills the display: there only once a picture from before the act is kept for you), never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
-| `config_ts` | Experimental | off | Your own commands and sections (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands and sections, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone. Skills, a section that comes with Taloplex, needs no flag (design: docs/ai/config-ts/plan.md) |
+| `config_ts` | Experimental | off | Your own commands, sections, status bar items, tags and city layers (config.ts): TypeScript in `~/.ottospace/config.ts` registers them, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone. Skills, a section that comes with Taloplex, needs no flag (design: docs/ai/config-ts/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the
@@ -2444,11 +2460,31 @@ open one; a client's + opens nothing.
 Its ▶ runs it now: a task named for the routine, in the routines folder, its agent asked what
 Taloplex says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
 Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` tag), else
-`model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
+its `model` where an `@agent` tag can name it, one picked of several (below) (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
 runs Claude's default model, and an ottobot alias (`investigate`) the default agent. With neither,
 the worker: `default_agent` as it is at the run, one place to change them all. A saved
 agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (`claude/opus`: `--model opus`).
+
+
+A routine may name several models and have one picked at each run:
+
+```yaml
+model: [claude/claude-opus-5-6@high, codex/gpt-6.3-astra@high]
+model_pick: most_left                 # the default; or random, first
+model_low: claude/claude-sonnet-5-6   # when each of them is under the cutoff
+model_cutoff: 20                      # percent left; default: the setting's, 15
+```
+
+`most_left` takes the one whose account has the most left in its fullest window (5 hours or week), the
+first of equals; `random` any with room, `first` the first with room. Under the cutoff on all of them:
+`model_low` (one, or a list: its most left), else the most left all the same. One `model` with a
+`model_low` steps down alone. Usage not known counts as room, behind any known. It is read before a
+scheduled run (which waits for it up to 40 seconds), again after 10 minutes or as a window starts again, and while the section is open, where ▶ goes by the last reading. Picked once a run, never mid-run; the run's first message says which and why
+(`codex/gpt-6.3-astra · effort high: most usage left (claude 12% left, codex 72% left)`), and the row's hover the rule (`agent picked at each run: most usage left; under 20% left, claude/claude-sonnet-5-6`). An `agent:` wins over all of it; a [saved agent](#tags)
+whose own file has these keys (`agent: investigate`) has its models picked from so, its instructions kept (a model with no `@level` runs at the agent's; an alias first in its list stays that alias). Name models by
+their full ids: `claude/opus` runs Claude's default model.
+
 Its effort is the first its model takes of its `effort:` (`high`), its agent's `@high` (`agent:
 claude-opus-5-6@high`) and its model's (`claude/opus@high`; any level its CLI lists, `ultra`), else its
 saved agent's, else `default_effort`. Its row's hover says who runs it and at what (`agent the worker
@@ -2589,6 +2625,7 @@ file but one you pick or drop in it, no network but the hosts you allow it (belo
 | `await taloplex.store.get(key)` | What it kept at `key`, else `null` |
 | `await taloplex.store.set(key, value)` | Keeps a JSON value (at most 1 MB, 16 MB an app), on disk once it answers; `null` takes it out |
 | `await taloplex.fetch(url, { method, headers, body })` | `{ status, body }` from a host you allowed: [the network](#an-apps-network) |
+| `await taloplex.log(name, fields)` | A line in [the log](#an-apps-log): `taloplex.log("refresh", { ms: 5200, full: true })` |
 | `taloplex.theme.kind`, `taloplex.on("theme", fn)` | `dark`; `fn` runs when the theme changes |
 
 A refusal rejects with a `code`: `bad_input`, `too_big`, `unavailable`, `not_approved` or `busy`. The theme's colours are CSS
@@ -2640,6 +2677,20 @@ redirects, and looks its host up itself.
 Taloplex makes any other call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the card
 names each other one it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
 looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
+
+<a id="an-apps-log"></a>**An app's log.** Taloplex's own [log](#the-log) says what went wrong in an app, with no code of the app's: its errors, a
+request that failed, was refused or took 5 s, a permission asked, answered, put off or taken back, what it could not keep, and one that
+showed 10 s without `taloplex.ready()`. An app adds lines with `taloplex.log`: `name` and each key a word (`a-z`, `0-9`, `_`, at most 32), values
+numbers, `true` or `false`, at most 8 (else `bad_input`; over 1 KB `too_big`), and 32 words in all while Taloplex runs (a draft's apart). No words of its page, and no address, go in.
+
+| | |
+|---|---|
+| `app` | The first 8 digits of its id's SHA-256, as an id may be your words: `printf %s stand-up \| shasum -a 256` |
+| `draft` | It is the draft in Design, with limits of its own |
+| Limits | 20 lines an hour for each app and event, your own answers to its cards apart; the rest are counted (`app_dropped`), and the app is not told. The same error, failure or refusal again is one more line once the hour is over, with `n`: how many in all |
+
+An error's message and stack are the app's words, so they are kept apart, up to 20 different ones an hour: the newest 64 KB in `errors.txt`, beside what the app keeps (0600).
+**Show errors**, in the ⋯ of its row and of its pane, opens them, for you alone; Delete app… takes them too.
 
 **Make one.** + in the section's header (with none yet, its one row, + New app, by a click or ↵) opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
 
@@ -2718,6 +2769,171 @@ nothing, and go if it fails. It may ask what a command may
 (`skills.list()`, `workspace.current()`: the workspace's `{ name, folder }`, or null), but not open a file: `await open.file(path)` is a
 command's, and opens nothing while a box, the palette or the key reference is up. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
 
+### A status bar item of your own
+
+With `config_ts` on, `~/.ottospace/config.ts` can put a short text in the [status bar](#status-bar), read again on a timer:
+
+```ts
+import { shell, status } from "taloplex";
+
+status("CI", {
+  every: "5m",
+  item: async () => {
+    const line = "gh run list -R me/app -b main -w ci.yml -s completed -L 1 --json conclusion,url";
+    const [run] = JSON.parse((await shell.cmd(line)).out);
+    if (!run) return null;
+    const ok = run.conclusion === "success";
+    return { text: ok ? "main ok" : "main red", icon: ok ? "check" : "x", tone: ok ? undefined : "error", open: run.url };
+  },
+});
+```
+
+`every` is from `10s` to `24h`, counted from the end of the last read. `item` gives a `text`, and if you like an `icon` (`check`, `x`, `warning`, `clock`, `robot`,
+`web`), a `tone` (`dim`, `warning`, `error`), a `hover`, and `open`: the `https:` page or the file, by its full path, that a click opens; or null, for nothing now. Its place, left of the Mac's
+load, is `chars` digits wide (12 if left out, 4 to 24) and never moves; a longer text is cut. The first four have a place. In a narrow window they go after the load, the last first.
+`on: ["workspace"]` reads it as you switch workspace too, and gives `item` its `{ workspace }`. `id` is what it is known by, its title if left out.
+
+It only shows: no notice, sound or badge. One is read at a time, for 15 s at most, and only while the bar is on show and the screen is not locked; on battery each at most every five minutes, but for a switch of workspace or a save.
+One that fails keeps its last text, dimmed, and its hover says why and since when. It may ask what a section's `rows` may.
+
+Turning `config.ts` on lets its items run by themselves. One that a later save adds, or any, if you turned the file on before Taloplex had items, waits: its place shows its title, dimmed, and a click asks. Only your click
+asks or opens. The state's `config_ts.items` never has a word of them.
+
+### Tags of your own
+
+With `config_ts` on, `~/.ottospace/config.ts` can give names for `#`, beside your [notes' projects](#projects):
+
+```ts
+import { shell, tags } from "taloplex";
+
+const work = `${process.env.HOME}/work`;
+
+tags("Work", {
+  mark: "#",
+  list: async () => {
+    const folders = (await shell.cmd(`ls -d "${work}"/*/`, { ok: [0, 1] })).out.split("\n").filter(Boolean);
+    return folders.map((path) => {
+      const folder = path.slice(0, -1);
+      return { name: folder.slice(work.length + 1), folder };
+    });
+  },
+});
+```
+
+Each has a `name`, and if you like a `title` (how the week's focus names it), a `kind` (`project` or `area`), a `folder` and a `note` (full paths), `links`
+(`{ text, open }`) and `about` (facts, as `{ due: "2027-01-15" }`). A name does what a project of the notes does: the new-task box and a task's Project menu offer it, the
+week's focus lists the projects, a task with no repository works in its `folder` (with a `note` alone, in the note's), and the task's agent is told where its note or folder is, and
+gets the title and links if it asks. An agent that asks for the projects gets the names, notes and `about`. The Projects section does not list them. Of two of one name, the notes' is used, then the list first in the file. At most 8 lists of 500 names.
+
+A list is read once as Taloplex starts or the file changes, then while the box, Tasks or the focus editor is open: every 10 s, or `every` (`10s` to `24h`), counted from the end of the last read; 15 s at most each, on
+battery at most every five minutes, and not while the screen is locked. The last answer is kept in `~/.ottospace/config-on/tags.json`, so the names are there at a start before it is read. A list that
+fails keeps its names, and a card says why, once. It may ask what a section's `rows` may.
+
+Turning `config.ts` on lets its lists run by themselves. One that a later save adds waits: the card says to turn `config.ts` off and on, which lets it. As with the notes' projects, a client's new-task box offers no name that no task has yet and the state's lists leave it out,
+while the `projects` request gives them all. The state's `config_ts.tags` never has a name.
+
+### A layer of your own in the code city
+
+With `config_ts` on, `~/.ottospace/config.ts` can add a layer to the code city: dots over the files it names (`pins`), or a colour for each building
+(`heat`). For example, as dots, your team's Sentry errors
+of the last two weeks, by Sentry's own `sentry` command, signed in as you (`sentry auth login`); put your organization in place of `acme`:
+
+```ts
+import { cityLayer, shell } from "taloplex";
+
+const PROJECTS: Record<string, string> = { app: "web" }; // a repository's name: its Sentry project
+cityLayer("Sentry", {
+  pins: async ({ name, folder }) => {
+    const project = PROJECTS[name];
+    if (!project) throw new Error(`no Sentry project for ${name}: add it to PROJECTS`);
+    const api = async (path: string) => JSON.parse((await shell.cmd(`sentry api '${path}'`, { timeout: 20 })).out);
+    const issues = await api(`organizations/acme/issues/?project=${project}&sort=freq&statsPeriod=14d&limit=20`);
+    const pins = await Promise.all(issues.map(async (issue: any) => {
+      // It goes into a shell line: digits alone.
+      if (!/^\d+$/.test(issue.id)) return [];
+      const event = await api(`organizations/acme/issues/${issue.id}/events/latest/`);
+      const thrown = event.entries.find((entry: any) => entry.type === "exception")?.data.values.at(-1);
+      const frame = thrown?.stacktrace?.frames.findLast((frame: any) => frame.inApp);
+      if (!frame) return [];
+      return [{
+        // `app:///src/pay.ts`, `webpack:///./src/pay.ts`, `./src/pay.ts`, or a full path of this checkout.
+        path: frame.filename.replace(`${folder}/`, "").replace(/^(app|webpack):\/\/\//, "").replace(/^\.\//, ""),
+        line: frame.lineNo, title: `${issue.count} errors`, hover: issue.title, tone: "error" as const,
+        value: Number(issue.count), url: issue.permalink,
+      }];
+    }));
+    return pins.flat();
+  },
+});
+```
+
+It is a row of the city's layers menu, under `config.ts`, off until you pick it; your pick is for that checkout, and lasts until you quit. A client cannot pick one.
+`pins` gets the city's checkout, `{ name, folder }`, and gives at most 500 pins. Each has a `path`, from the checkout's top or whole, and if you like a `line`, a `title`, a `hover`,
+a `value` (the largest is the largest dot, and the five largest are named), a `tone` (`dim` or `error`) and an `https` `url` (with a space in it, `%20` too, the read fails). A click opens the `url` in a web pane
+(⌘: in your browser), else the file at its line. Pins close together are one dot, their values added; a click on it lists them.
+
+A layer may give `heat` in place of `pins`: each a `path`, a `value` from 0, and if you like a `line` and a `title`, at most 20,000. Those of one file add up, and its
+building goes from slate through violet to coral as it nears the hottest file's in the city; pointed at, it names its own hottest. Heat takes the place of Commit colours, Hot spots
+and Fixes in that city, until you pick one of them there. For example, where the time went in a CPU profile (`node --cpu-prof`, or a trace saved in Chrome), each
+sample charged to your own function nearest the top of its stack, so a library's time is its caller's. Run Choose a trace from the palette, then pick Trace:
+
+```ts
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { cityLayer, command, shell, store, workspace } from "taloplex";
+
+command("Choose a trace", async () => {
+  const folder = (await workspace.current())?.folder;
+  if (!folder) throw new Error("no workspace with a folder is open");
+  const { out } = await shell.cmd(`osascript -e 'POSIX path of (choose file with prompt "A .cpuprofile, or a Chrome trace")'`, { timeout: 60 });
+  await store.set("traces", { ...(await store.get("traces") as object | null), [folder]: out.trim() });
+});
+
+cityLayer("Trace", {
+  heat: async ({ folder }) => {
+    const file = (await store.get("traces") as Record<string, string> | null)?.[folder];
+    if (!file) throw new Error("no trace yet: run Choose a trace");
+    const read = JSON.parse(readFileSync(file, "utf8"));
+    // A page and its workers are a profile each, their nodes numbered from 1 in each.
+    const profiles = new Map<string, any[]>(read.nodes ? [["", [{ cpuProfile: read, timeDeltas: read.timeDeltas }]]] : []);
+    for (const { name, pid, id, args } of read.traceEvents ?? []) {
+      if (name === "ProfileChunk") profiles.set(`${pid} ${id}`, [...(profiles.get(`${pid} ${id}`) ?? []), args.data]);
+    }
+    const files = new Set((await shell.cmd("git ls-files -co --exclude-standard -z", { cwd: folder })).out.split("\0"));
+    const own = (url: string) => {
+      try {
+        const path = url.startsWith("file:") ? fileURLToPath(url) : url.startsWith("/") ? url : decodeURIComponent(new URL(url).pathname);
+        return [path.replace(`${folder}/`, ""), path.slice(1)].find((path) => files.has(path));
+      } catch {} // e.g. "", `node:fs`
+    };
+    const heat = new Map<string, { path: string; line: number; title: string; value: number }>();
+    for (const chunks of profiles.values()) {
+      const nodes = chunks.flatMap((chunk) => chunk.cpuProfile?.nodes ?? []);
+      const byId = new Map<number, any>(nodes.map((node) => [node.id, node]));
+      for (const node of nodes) for (const child of node.children ?? []) byId.get(child).parent = node.id;
+      const deltas = chunks.flatMap((chunk) => chunk.timeDeltas ?? []);
+      chunks.flatMap((chunk) => chunk.cpuProfile?.samples ?? []).forEach((id, n) => {
+        let node = byId.get(id);
+        while (node && !own(node.callFrame.url)) node = byId.get(node.parent);
+        if (!node) return;
+        const { url, lineNumber, columnNumber, functionName } = node.callFrame;
+        const [path, line] = [own(url)!, lineNumber + 1];
+        const key = `${path}:${line}:${columnNumber}`;
+        const spot = heat.get(key) ?? { path, line, title: functionName || "(anonymous)", value: 0 };
+        // A clock may step back.
+        spot.value += Math.max(0, deltas[n]) / 1000;
+        heat.set(key, spot);
+      });
+    }
+    return [...heat.values()].map((spot) => ({ ...spot, title: `${spot.title} ${Math.round(spot.value)} ms` }));
+  },
+});
+```
+
+The layer's line, over the layers button, says how many pins, or files with heat, it has; its tooltip, how many are not in this city, the hottest file, and when it was read. Pointed at, it has Refresh and ×.
+`pins`, or `heat`, runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. What was there stays up meanwhile, and if it fails: the line says so, its tooltip why.
+At most 8 layers. The state has counts alone, never a pin's words.
+
 ### Skills
 
 Skills, at the rail's foot under the divider, lists the skills your agents can load: each
@@ -2776,7 +2992,7 @@ offline. It is a heading, as a repository's name in Repos: a click opens what is
 only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its cores, CPU, memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
 lost with jobs running, how long they go on before it stops them (its offline limit); then its sections. **Coding agents**: Claude and Codex, each signed in there or
 not (a provider's machine), and what it may do unasked (`Ask first`, `Auto`, `Full access`; a click changes it on a provider's machine). **Tasks**: those not done, in the Tasks section's rows and
-order (a click opens one, a right click its menu), and a + for another. **Repos** (**Folders** on one paired by hand): the
+order (a click opens one, a right click its menu), one on its way there `moving here`, and a + for another. **Repos** (**Folders** on one paired by hand): the
 repositories it shares, each opening to the worktrees tasks got there. **Resources**: GitHub, signed in there or not. A worktree's row says its branch, who has it (an agent `at
 work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…**, on hover, on one whose task is
 done asks, then removes it there; its branch stays while it has such commits. Open or closed, each is so again after a restart. The **+** on its row, on hover, also New task… in its menu, opens the new-task
@@ -2902,8 +3118,9 @@ gone on with after a change has it. Its agent can read them all, so give only wh
 
 A task on any worker takes its `@agent`'s model, effort and instructions with it, and each `$skill` that is a single
 `SKILL.md`, as words: they go to that machine and are kept there with the job. A skill with more files, one that runs a
-command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
-older Taloplex installed gets the model alone: update it first.
+command as it loads, and what is over 24 KB in all stay on this Mac, and the task's chat says which. The images you
+attach go too, to Claude Code and Codex, with the first message and later ones. A worker an older Taloplex installed
+gets the model alone, or no images: update it first.
 
 **Brief another agent.** **Brief another agent…** in a task's menu (a right click on its row, or ⋯ in its
 conversation's header, which has the same items) puts a second agent on it without ending the first, as a handover
@@ -2916,8 +3133,9 @@ worktree has none of the first agent's changes that are not committed.
 
 **Start a waiting task on a machine.** **Start on atlas** in the menu of a task not started yet (in line, at a time, or filed
 for later) starts it there now, in the shared folder of its repository, on a branch of its own (below). One that cannot go is dimmed and says why (`atlas
-has no web`), and stays in line: so is one with captures, images or a permission mode of its own, which would not go
-along. A new worktree chosen for this Mac is not made. Only you do it.
+has no web`), and stays in line: so is a quick note, or one with a permission mode of its own, which would not go
+along. Its captures and pasted images go with its first message (a worker an older Taloplex installed gets the words
+alone), not what else was open here. A new worktree chosen for this Mac is not made. Only you do it.
 
 **Each task there has its own branch.** A task started on a machine works in a new worktree of the repository shared
 there, `.ottospace/worktrees/<title>`, on the branch `ottospace/<title>`, so two tasks in one repository never share
@@ -2962,7 +3180,7 @@ The state's `machines` gives `listening`, `networks` (each interface's `name`, `
 each worker's `name`, `state`, `cpu`, `memory`, `disk` (`free`, `total` bytes), `lease_left` (ms), `open`, `tasks` (a count) and `counts` (`1 needs you · 2 running`):
 never the code or the digits.
 `ottospace ctl` `{"cmd":"machines"}` (an agent's `machines` tool) lists them for agents, this Mac first.
-A Claude agent on a worker has `machines` (the workers alone, no task's title) and `task_new` too: it files an
+An agent on a worker has `machines` (the workers alone, no task's title) and `task_new` too: it files an
 unstarted task here and may suggest a machine, a chip you pick. Workers set up before version 12: set them up again.
 
 ### Changes
@@ -3310,6 +3528,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `workspace_frames` | Every five minutes and on quit, one summary per sidebar section or `closed` with frames drawn. All workspace renders count, including scrolling and animation. `frames`, `mean_ms`, `max_ms`, `layout_mean_ms`, `layout_max_ms` and counts strictly over 10, 16, 33 and 100 ms measure CPU work. `slowest_us` breaks down the slowest total render in microseconds using the stages below. No titles, paths or input. |
 | `typing_frames` | Five-minute batches and on quit, separately for `terminal` and New Task (`compose`). Each sample starts with user input and skips further input until it completes or times out after 1 s. `paint_ms` measures time to the next workspace paint, `render_ms` that frame’s work, and `observed_ms` time from input to the first observed GPU show timestamp at or after paint, to millisecond precision. An unrelated frame can qualify. `stages_ms` splits that frame into `build`, `layout` (tree built to first child prepaint), `prepaint` and `paint` (CPU only). `panes_build`, `sidebar_build` and `drawer_build` are parts of `build`, as are `trace_start` (including the optional trace write), `web_sync`, `chat_sync` and `compose_sync` (New Task). Virtual rows build during prepaint. Each distribution includes n, p50, p95, p99 and max. `under_10` and `over_100` count observed samples. `missing` counts samples without a qualifying GPU timestamp. No text or key names. |
 | `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |
+| `memory` | Each five minutes: the app's physical footprint (`footprint_mb`) and what Metal holds for it, textures and buffers (`gpu_mb`) |
 | `tasks_stored` | Each hour: what keeping the tasks after every action cost the main thread. `calls`, `tasks` compared, `ms` in all, the longest (`max_ms`), how many took 100 ms or more (`over_100`). And their files, written on a thread of their own: `saves`, `save_ms`, `save_max_ms` |
 | `tasks_store_slow` | One such call took 100 ms or more: `ms`, `tasks`. No file is written in it |
 | `keychain_asked` | Your Keychain is about to be called: `op`, `item`, `why` and `n`, as `keychain`'s. With no `keychain` after it, the app ended while macOS asked |
@@ -3336,6 +3555,13 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `listen_quiet` | No sound 10 s after a start, from an app that was playing: `bundle`, `pids`, `buffers` (none: SCK sent nothing) |
 | `city_gpu_failed` | The code city's GPU did not open: `stage` (`adapter`, `device`, `panic`), wgpu's `error`, the adapter found (`adapter`, `backend`, `device_type`, `driver`), `tries` (failed opens in a row, written the 1st, 2nd, 4th..) and `display_ms` (since the displays last changed) |
 | `city_gpu_lost` | The code city's GPU device was lost: wgpu's `error`. The next picture opens a new one |
+| `app_error` | An error in one of [your apps](#an-apps-log): `kind` (`error`, `rejection`: a promise's nobody caught, `load`: a part that did not, `refused`: one its policy stopped), `class` (JavaScript's own, `TypeError`; else `other`), `code` (a refusal of Taloplex's), `line` and `col` in its file (0: not known). As each of these: `app`, `draft`, `repo` (a repository's), and `n` on a second line, once the hour is over: how many in all |
+| `app_fetch` | An app's request that failed (`status` 400 or more), was refused or did not go through (`code`; `unavailable` also when the app was hidden, or closed after 5 s of it) or took 5 s: `host` (null: none its `app.json` lists), `gh` (with your login), `ms`, `bytes` of its answer. Never the rest of its address, or a word sent or read |
+| `app_permission` | A card was shown, you answered, or took an answer back: `host`, `access` (`read`, `write`), `gh`, `did` (`asked`, `allowed`, `refused`, `later`: its ×, `taken_back`) |
+| `app_store` | A `get` or `set` (`op`) refused: `code`. Never its key |
+| `app_not_ready` | An app showed for `ms` and did not call `taloplex.ready()` |
+| `app_log` | The app's own (`taloplex.log`): its `name`, and its `fields`, kept inside that one |
+| `app_dropped` | Lines `of` an event past an app's 20 in an hour: `dropped`, how many |
 
 Never in it: terminal or transcript text, titles, meetings, passes, paths or file contents. Each event
 keeps only the fields listed here.
@@ -3396,7 +3622,7 @@ changed since), and your click opens one beside the conversation.
 
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
 `app_read`, `app_look`, `capture`, `pane_snapshot`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `machines` (with `workers`: this Mac, then each paired worker: its name, OS and arch, state, folders, runners, the tasks running there, CPU, cores, memory (percent, and bytes used of all), free disk, the lease left while disconnected; never an address, a key or its policy), `calendar` (your meetings: times, titles, places, busy/free; never a link, description, attendees or the feed), `settings` (your `settings.json`, without
-`calendar_ics`, `calendar_email`, `agent_commands`, `account_switch`, `web_profiles`, `workers` and `window_layouts`, which it only names) and `guide` (also
+`calendar_ics`, `calendar_email`, `agent_commands`, `account_switch`, `usage_commands`, `web_profiles`, `workers` and `window_layouts`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, asked at the foot of its conversation; Set it writes it, Keep as it is keeps the file;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
 `agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), `task_move` (its task to a paired machine, asked there too), and `task_new` (a follow-up task
@@ -3484,7 +3710,7 @@ first brainstorm:
 - [code-city/wall-names.md](ai/code-city/wall-names.md): folders' names on their plinths and labels over deeper folders and files, drawn by the city's renderer. Built.
 - [code-city/kinds.md](ai/code-city/kinds.md): a building's roof cap by its file's kind. Built.
 - [code-city/meta-ui.md](ai/code-city/meta-ui.md): an audit (speed, agents' motion, follow, zoom) and a plan for layers and controls. Mostly built (each part says so); not the rain of edits, three mockups.
-- [code-city/layers/plan.md](ai/code-city/layers/plan.md): layers of your own in the code city, from `config.ts` (pins, heat, a road), with a mockup. Proposed, not built.
+- [code-city/layers/plan.md](ai/code-city/layers/plan.md): layers of your own in the code city, from `config.ts` (pins, heat, a road), with a mockup. Pins are built.
 - [file-viewer.md](ai/file-viewer.md): the read-only file viewer pane, and what comes after it (the markdown pass, the explorer, comments).
 - [review/stacks.md](ai/review/stacks.md): reviewing a stack of pull requests (design): one at a time or as one change, each comment to the pull request that last changed its line.
 - [review/plan.md](ai/review/plan.md): reviewing a change (design): a checkout's PR diff from its merge base, seen as the city's changes layer, a change list ordered for reading, and a diff mode of the viewer.

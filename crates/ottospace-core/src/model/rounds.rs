@@ -1249,7 +1249,7 @@ pub(super) mod tests {
         made(&mut m, &paths[0], &all);
         up(&mut m, BOB);
         let text = "## General\n- cause: the index\n".to_string();
-        m.update(Action::AgentMemory { id: 2, text }.sent_by(Origin::Socket));
+        m.update(Action::AgentMemory { id: 2, text, machine: false }.sent_by(Origin::Socket));
         assert!(m.memory_now(3).is_some_and(|told| told.contains("the index")), "one memory");
         let codex = starts(&made(&mut m, &paths[1], &all));
         assert!(!codex[0].1.body.as_ref().unwrap().contains("the index"), "{codex:?}");

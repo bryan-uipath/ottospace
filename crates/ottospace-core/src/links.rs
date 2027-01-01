@@ -133,7 +133,7 @@ fn file(path: &str, repo: Option<&str>) -> Option<Target> {
 
 /// An absolute path with `.`, `..` and repeated `/` taken out. `None`: not absolute, or `..`
 /// above the root.
-fn normal(path: &str) -> Option<String> {
+pub(crate) fn normal(path: &str) -> Option<String> {
     if !path.starts_with('/') {
         return None;
     }
