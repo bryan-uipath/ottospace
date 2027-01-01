@@ -1184,8 +1184,8 @@ impl Model {
         } else if self.compose_elsewhere() {
             self.compose_here();
         }
-        // A draft without that picker (a routine's runs on no machine): kept, for a box of its own.
-        if !self.compose_pickers().contains(&mark) {
+        // A routine's, an agent's, an app's or a quick note's draft: kept, for a box of its own.
+        if self.quick.is_some() || !self.box_tasks() {
             self.put_compose_aside();
             self.open_box(String::new(), false, effects);
         }
@@ -4402,5 +4402,41 @@ pub(super) mod tests {
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((m.compose_line(), m.compose_routine), (Some(&line), true));
+    }
+
+    /// A repository's + in an open box: its task is there, whatever the draft was for.
+    #[test]
+    fn a_repositorys_plus_wins_over_the_drafts_kind_folder_and_machine() {
+        let plus = || Action::RepoNewTask { path: "/code/only-here".into(), axis: None };
+        let mut m = paired();
+        let here = crate::repos::Repo {
+            name: "only-here".into(),
+            path: "/code/only-here".into(),
+            branch: None,
+            worktrees: vec![],
+        };
+        m.repos.push(here);
+        let dir = |m: &Model| m.compose_plan().and_then(|plan| plan.dir);
+        // An app's draft: put aside, a task's box opened.
+        m.update(Action::OpenCompose { text: "a clock".into() });
+        m.compose_applet = true;
+        m.update(plus());
+        assert_eq!((m.compose_applet, m.compose_line().map(String::as_str)), (false, Some("")));
+        assert_eq!(dir(&m).as_deref(), Some("only-here"));
+        m.update(Action::ComposeEscape);
+        // A machine that does not share it: this Mac.
+        m.compose_kept = None;
+        m.update(Action::OpenCompose { text: "fix zoom %atlas >app".into() });
+        assert!(m.box_sends());
+        m.update(plus());
+        let draft = m.compose_draft().unwrap();
+        assert_eq!((draft.title.as_str(), draft.machine.as_deref()), ("fix zoom", None));
+        assert_eq!(dir(&m).as_deref(), Some("only-here"));
+        // A folder taken from the dropdown: its path stays as text.
+        m.update(Action::OpenCompose { text: "plan ~/x/".into() });
+        m.compose_folder = Some(super::super::Taken { typed: "~/x/".into(), place: "/x".into(), repo: None });
+        assert_eq!(dir(&m).as_deref(), Some("~/x/"));
+        m.update(plus());
+        assert_eq!((m.compose_line().unwrap().as_str(), dir(&m).as_deref()), ("plan ~/x/", Some("only-here")));
     }
 }

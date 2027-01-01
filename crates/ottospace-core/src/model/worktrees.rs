@@ -699,8 +699,15 @@ impl Model {
     /// A capture draft keeps the box: only the workspace opens. Its + (no `axis`): the box here, for it.
     pub(crate) fn repo_new_task(&mut self, path: String, axis: Option<Axis>, effects: &mut Vec<Effect>) {
         let Some(axis) = axis else {
-            if self.repo_listed(&path) {
-                self.box_picking('>', self.place_key(&path), effects);
+            if self.repo_listed(&path) && self.capture.is_none() {
+                let name = self.place_key(&path);
+                self.box_picking('>', name.clone(), effects);
+                // A folder taken would win over it; a machine that does not share it refused it.
+                self.compose_folder = None;
+                if self.compose_picked.repo.as_ref() != Some(&name) {
+                    self.compose_pick('%', None);
+                    self.compose_pick('>', Some(name));
+                }
             }
             return;
         };
