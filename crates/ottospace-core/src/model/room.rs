@@ -69,6 +69,11 @@ pub(super) struct Line {
     pub(super) tasks: Vec<TaskId>,
 }
 
+/// A place in line: priority, then age. A new task's is `(priority, NEW)`.
+pub(super) type Turn = (u8, TaskId);
+const NEW: TaskId = TaskId::MAX;
+pub(super) const LAST: Turn = (u8::MAX, NEW);
+
 /// Why a client may not set them: its tasks are what they hold.
 pub const LIMITS_SETTINGS: &str = "max_running_tasks is the settings'";
 
@@ -320,7 +325,7 @@ impl Model {
     /// What the new-task box says of a task that would wait: `5 running here · this would be 2nd in line`, for one
     /// its repository's limit holds `3 running in app · ..`. None: it would start.
     pub(super) fn would_wait(&self, on: Option<WorkerId>, repo: Option<&str>, priority: u8) -> Option<String> {
-        let places = self.places_after(on, None);
+        let places = self.places_after(on, (priority, NEW));
         if !self.later.read || places.has(repo) {
             return None;
         }
@@ -344,25 +349,30 @@ impl Model {
 
     /// `full_for`, where one more would wait. Never where Later starts nothing (another instance keeps the arms).
     pub(super) fn no_room_on(&self, on: Option<WorkerId>, repo: Option<&str>) -> bool {
-        self.later.read && self.full_for(on, repo, None)
+        self.later.read && self.full_for(on, repo, (crate::tasks::default_priority(), NEW))
     }
 
-    /// Whether one more, of `repo` (by its path), would be too many on a machine (none: this Mac). Tasks already in
-    /// line count: a less urgent one does not pass them. `but`: that one itself, in line already.
-    pub(super) fn full_for(&self, on: Option<WorkerId>, repo: Option<&str>, but: Option<TaskId>) -> bool {
-        !self.places_after(on, but).has(repo)
+    /// Whether one more, of `repo` (by its path), would be too many on a machine (none: this Mac). Those in line
+    /// before its `turn` count: it does not pass them.
+    pub(super) fn full_for(&self, on: Option<WorkerId>, repo: Option<&str>, turn: Turn) -> bool {
+        !self.places_after(on, turn).has(repo)
     }
 
-    /// The places left once each in line, but `but`, has taken its own.
-    fn places_after(&self, on: Option<WorkerId>, but: Option<TaskId>) -> Places {
+    /// The places left once each in line before `turn` has taken its own: a P1 takes the free one a P4 waits for.
+    fn places_after(&self, on: Option<WorkerId>, turn: Turn) -> Places {
         let mut places = self.places_on(on);
         if places.left.is_none() && places.repos.is_empty() {
             return places;
         }
-        for task in self.room_line(on).into_iter().filter(|id| Some(*id) != but).filter_map(|id| self.tasks.get(id)) {
+        let line = self.room_line(on).into_iter().filter_map(|id| self.tasks.get(id));
+        for task in line.take_while(|task| (task.priority, task.id) < turn) {
             places.take(self.room_repo(task));
         }
         places
+    }
+
+    fn turn(&self, id: TaskId) -> Turn {
+        (self.tasks.get(id).map_or(crate::tasks::default_priority(), |task| task.priority), id)
     }
 
     /// Whether task `id`, started now, would be that one.
@@ -372,13 +382,13 @@ impl Model {
 
     fn over_limit_in(&self, id: TaskId, repo: Option<&str>) -> bool {
         let on = self.tasks.get(id).and_then(|task| task.machine);
-        self.later.read && self.full_for(on, repo, Some(id)) && self.agent_start(&Subject::Task(id)).is_some()
+        self.later.read && self.full_for(on, repo, self.turn(id)) && self.agent_start(&Subject::Task(id)).is_some()
     }
 
     /// No place for task `id` where it runs. In that line already (Start on, from another), it is not before itself.
     fn full_before(&self, id: TaskId) -> bool {
         let Some(task) = self.tasks.get(id) else { return false };
-        self.full_for(task.machine, self.room_repo(task), Some(id))
+        self.full_for(task.machine, self.room_repo(task), self.turn(id))
     }
 
     /// The user's start of task `id` over the limit: filed under Later, armed, where it was asked for.
@@ -417,7 +427,7 @@ impl Model {
     /// What holds task `id`: `5 running`, or its repository's limit, `3 running in app`.
     fn held_said(&self, id: TaskId) -> String {
         let Some(task) = self.tasks.get(id) else { return String::new() };
-        self.full_said(task.machine, self.places_after(task.machine, Some(id)).held(self.room_repo(task)))
+        self.full_said(task.machine, self.places_after(task.machine, self.turn(id)).held(self.room_repo(task)))
     }
 
     fn full_said(&self, on: Option<WorkerId>, held: Option<&str>) -> String {
@@ -694,10 +704,43 @@ pub(super) mod tests {
     fn the_box_names_the_limit_that_holds_its_task() {
         let mut m = of_repos(0, 1);
         let (first, _) = enter(&mut m, "one >app");
-        enter(&mut m, "two >app p5");
+        enter(&mut m, "two >app p2");
         ends(&mut m, first);
-        m.update(Action::OpenCompose { text: "three >app p1".into() }.sent_by(Origin::User));
-        assert_eq!(m.box_read().waits().unwrap().line, "0 running in app · this would be next in line");
+        m.update(Action::OpenCompose { text: "three >app".into() }.sent_by(Origin::User));
+        assert_eq!(m.box_read().waits().unwrap().line, "0 running in app · this would be 2nd in line");
+    }
+
+    /// A place is free and a P5 waits for it: a P1 takes it at once, never "Later · 0 running".
+    #[test]
+    fn a_more_urgent_task_takes_the_free_place_of_one_in_line() {
+        let mut m = limited(1, 1);
+        let (one, _) = enter(&mut m, "one");
+        let (low, _) = enter(&mut m, "low p5");
+        ends(&mut m, one);
+        let (urgent, started) = enter(&mut m, "urgent p1");
+        assert_eq!((started, m.running_here()), (vec![urgent], 1));
+        assert!(tick(&mut m, 1_001).iter().all(|e| !matches!(e, Effect::StartAgent { .. })));
+        assert_eq!(m.room_line(None), [low]);
+    }
+
+    /// A session gone on with and nothing sent waits for the user: it holds no place, so the line moves.
+    #[test]
+    fn a_resumed_idle_agent_holds_no_place() {
+        const ID: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+        let mut m = limited(1, 1);
+        let (idle, _) = enter(&mut m, "one");
+        ends(&mut m, idle);
+        m.tasks.link(idle, crate::sessions::Link { runner: "claude".into(), id: ID.into(), state: None });
+        m.update(Action::AgentExited { task: Subject::Task(idle) }.sent_by(Origin::System));
+        m.update(Action::TaskTalk { id: idle }.sent_by(Origin::User));
+        m.update(Action::TalkStart.sent_by(Origin::User));
+        let read = Action::SessionRead { runner: "claude".into(), id: ID.into(), found: None, past: Vec::new() };
+        let effects = m.update(read.sent_by(Origin::System));
+        assert_eq!(began(&mut m, &effects), [idle]);
+        assert_eq!((m.tasks.get(idle).unwrap().state, m.running_here()), (State::NeedsYou, 0));
+        assert_eq!(m.agents().working, 0);
+        let (next, started) = enter(&mut m, "two");
+        assert_eq!(started, [next]);
     }
 
     /// The user's ↵ to an idle task of a repository at its limit waits, with no limit on this Mac.
