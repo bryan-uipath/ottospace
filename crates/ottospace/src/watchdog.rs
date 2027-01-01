@@ -46,6 +46,8 @@ const KEEP_STACKS: usize = 100;
 const WAITS: [u64; 4] = [50, 100, 250, 750];
 /// How often `main_waits` is written.
 const HOUR: Duration = Duration::from_secs(3600);
+/// How often `memory` is written: a leak shows beside what was on show then (`workspace_frames`).
+const MEMORY: Duration = Duration::from_secs(300);
 /// A ping waiting this long: the main thread is held. Under `stall::STALL`'s 750 ms too: a frame
 /// that waits for a drawable (`-[CAMetalLayer nextDrawable]`) gives up after 1 s, then the next waits.
 const STALLED: Duration = Duration::from_millis(750);
@@ -238,6 +240,7 @@ pub(crate) fn arm() {
         let (mut watch, mut streak) = (Watch::default(), event_log::Streak::default());
         let mut hold = Hold::default();
         let writer = stacks.then(|| event_log::writer::Writer::start("stall stacks", 8, write_stacks));
+        let (gpu, mut weighed) = (metal::Device::system_default(), base);
         // The sampled ping, when its sample started, when the last kept one did.
         let (mut sampled, mut started, mut kept): (Option<u64>, Option<Instant>, Option<Instant>) = (None, None, None);
         loop {
@@ -307,6 +310,13 @@ pub(crate) fn arm() {
             crate::freeze::answer_ask();
             if let Some(fields) = watch.waits.hour(now) {
                 event_log::event("main_waits", fields);
+            }
+            if now - weighed >= MEMORY {
+                weighed = now;
+                let mb = |bytes: u64| bytes >> 20;
+                let gpu_mb = gpu.as_ref().map(|gpu| mb(gpu.current_allocated_size()));
+                let footprint_mb = ottospace_mac::process::footprint().map(mb);
+                event_log::event("memory", json!({ "footprint_mb": footprint_mb, "gpu_mb": gpu_mb }));
             }
         }
     });

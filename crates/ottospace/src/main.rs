@@ -2054,9 +2054,9 @@ impl Workspace {
             let Ok(bell) = this.update(cx, |this, _| this.city_painter.bell.clone()) else { return };
             loop {
                 bell.rung().await;
-                let took = this.update(cx, |this, cx| {
-                    this.read_city(cx);
-                    this.take_floors(cx);
+                let took = this.update_in(cx, |this, window, cx| {
+                    this.read_city(window, cx);
+                    this.take_floors(window, cx);
                 });
                 if took.is_err() {
                     return;
@@ -2144,8 +2144,8 @@ impl Workspace {
                         this.weigh_status_roots();
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
-                    this.read_city(cx);
-                    this.take_floors(cx);
+                    this.read_city(window, cx);
+                    this.take_floors(window, cx);
                     this.end_demos(window, cx);
                     this.city_card_glide(window, cx);
                     this.city_stop_go(window, cx);
@@ -3965,10 +3965,10 @@ impl Workspace {
     /// that has changed since), and for the socket calls that waited for it.
     fn take_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
         // Before the lines read with them: an `@name` of a saved agent starts what its file says now.
-        if let Some((saved, memories)) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
+        if let Some((saved, memories, machines)) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
             let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
             self.dispatch(Action::SetSavedAgents { saved, dir }, Origin::System, window, cx);
-            self.dispatch(Action::SetAgentMemories { memories }, Origin::System, window, cx);
+            self.dispatch(Action::SetAgentMemories { memories, machines }, Origin::System, window, cx);
         }
         let read = self.tags.as_ref().map(tags::Reader::take).unwrap_or_default();
         for tags::Read { call, line, typing, names, paths, entries, repo } in read {
@@ -5364,8 +5364,11 @@ impl Workspace {
                             continue;
                         }
                     };
-                    self.dispatch(Action::AgentMemory { id, text }, Origin::Socket, window, cx);
-                    let memory = serde_json::json!({ "agent": save.agent, "section": save.op.section });
+                    self.dispatch(Action::AgentMemory { id, text, machine: save.machine }, Origin::Socket, window, cx);
+                    let memory = match save.machine {
+                        true => serde_json::json!({ "machine": save.agent }),
+                        false => serde_json::json!({ "agent": save.agent, "section": save.op.section }),
+                    };
                     let _ = reply.send(serde_json::json!({ "ok": true, "memory": memory }).to_string());
                     continue;
                 }
@@ -13325,8 +13328,13 @@ fn running_apps(hosting: bool, only: Option<i32>) -> Vec<capture::App> {
         (false, _) => Vec::new(),
         (true, Some(pid)) => {
             // One snapshot: with its real window count, or by name if no window of it counts yet.
-            let found: Vec<capture::App> = capture::apps().into_iter().filter(|app| app.pid == pid).collect();
-            let named = || capture::name_of(pid).map(|name| capture::App { name, pid, windows: 1 });
+            // Its `pid` that app's, whichever of its name came first; a second one only if the test named it.
+            let only = |mut app: capture::App| {
+                app.pids.retain(|p| *p == pid || Some(*p) == apps::host_beside());
+                app.pids.contains(&pid).then_some(capture::App { pid, ..app })
+            };
+            let found: Vec<capture::App> = capture::apps().into_iter().filter_map(only).collect();
+            let named = || capture::name_of(pid).map(|name| capture::App { name, pid, pids: vec![pid], windows: 1 });
             if found.is_empty() { named().into_iter().collect() } else { found }
         }
         (true, None) => capture::apps(),
