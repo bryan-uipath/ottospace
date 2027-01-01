@@ -221,6 +221,7 @@ main: the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
 ^crates/ottospace-core/src/model/trees\.rs$                                 worktree_on_a_machine
 ^crates/ottospace-core/src/model/box_name\.rs$                              users_plus_on_routines|agents_sections_plus|^apps_section
 ^crates/ottospace-core/src/model/(box_waits|machine_room)\.rs$                             over_the_most_that_run|no_room_here
+^crates/ottospace-core/src/model/doing\.rs$                                                status_bar|the_curtain|over_the_most_that_run|no_room_here
 ^crates/ottospace-core/src/(model/)?pr_links\.rs$                            a_task_is_found_by_the_pull_request|go_to_reads
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
 ^crates/ottospace-core/src/(dispatch|model/dispatch_rows|model/lookups|model/ask_search|model/question)\.rs$ a_dispatchers_block|the_dispatchers_look|an_ask_is_given|a_look_up_shows|asks_card_is|a_handoff|^a_calls_

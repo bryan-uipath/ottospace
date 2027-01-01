@@ -277,8 +277,7 @@ impl Model {
         if chat.commenting > 0 || self.edits(&subject) {
             return self.chat_act(Action::TalkSend, effects);
         }
-        let waits = !self.stopped(&subject) && self.reply_waits(&subject);
-        let first = self.queue_of(&subject).is_empty();
+        let waits = self.reply_waits(&subject);
         if !self.enqueue(&subject, text, self.draft_images(&subject), effects) {
             return;
         }
@@ -289,8 +288,8 @@ impl Model {
         if waits {
             return self.in_line(&subject, effects);
         }
-        // Behind messages the user's stop held, it waits with them.
-        if let Some(chat) = self.chat_mut(&subject).filter(|_| first || !live) {
+        // What the user's stop held goes before it, as at any ↵.
+        if let Some(chat) = self.chat_mut(&subject) {
             (chat.lined, chat.held) = (false, false);
         }
         match live {
