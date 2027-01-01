@@ -1398,13 +1398,21 @@ command(\"Codes\", async () => {{
             let task = |id, needs_you| ottospace_core::projects::ListedTask { id, needs_you };
             let tasks = vec![task(4, true), task(5, false)];
             answers.projects.0 = vec![Named { name: "CI".into(), listed: true, focused: false, tasks }];
-            let unfolded: Vec<String> =
-                unfolded.iter().map(|path| dir.join("notes").join(path).display().to_string()).collect();
+            let unfolded: Vec<String> = unfolded
+                .iter()
+                .map(|path| {
+                    if path.contains('/') {
+                        dir.join("notes").join(path).display().to_string()
+                    } else {
+                        path.to_string()
+                    }
+                })
+                .collect();
             let all = rows(&bun, BUILT_INS, ("Projects (config.ts)", &unfolded), answers, &AtomicBool::new(false));
             all.map(|all| all.into_iter().map(|row| (row.title, row.rows.unwrap_or_default())).collect::<Vec<_>>())
         };
         let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
-        let all = read(&[], "weekly/now.md").unwrap();
+        let all = read(&["Quiet", "Resources"], "weekly/now.md").unwrap();
         let heads: Vec<_> = all.iter().map(|(title, rows)| (title.as_str(), titles(rows).join(" "))).collect();
         let want = [
             ("To do", "plain starred Backlog"),
@@ -1426,7 +1434,23 @@ command(\"Codes\", async () => {{
         assert_eq!(titles(&under(&atlas[1])), ["summary.md"]);
         let ci = under(&open[3].1[0]);
         assert_eq!((ci[0].title.as_str(), ci[1].task, ci[2].task), ("ci.md", Some(4), Some(5)));
-        assert_eq!(read(&[], "../out.md").unwrap_err(), "todo_note is a path inside your notes folder");
+        // A wrong to-do note hides no project.
+        let wrong = read(&[], "../out.md").unwrap();
+        assert_eq!(titles(&wrong[0].1), ["todo_note is a path inside your notes folder"]);
+        assert_eq!(
+            (titles(&wrong[1].1), wrong.len(), titles(&wrong[2].1).len()),
+            (vec!["Atlas".into(), "beacon".into()], 5, 0)
+        );
+        // Names as `explorer::natural` orders them; headings as the note has them, a bare one ending the last.
+        for (name, title) in [("b", "Éclair"), ("c", "Zulu"), ("d", "zulu 10"), ("e", "zulu 2")] {
+            write(&format!("areas/{name}.md"), &format!("# {title}\n"));
+        }
+        write("areas/atlas.md", "# Of a project's name\n");
+        write("weekly/heads.md", "## 2027\n- [ ] a\n## 2026\n- [ ] b\n##\n- [ ] c\n");
+        let more = read(&[], "weekly/heads.md").unwrap();
+        assert_eq!(titles(&more[0].1), ["c", "2027", "2026"]);
+        let areas = ["CI health", "Of a project's name", "Zulu", "zulu 2", "zulu 10", "Éclair"];
+        assert_eq!(titles(&more[3].1), areas);
         // Its week is ISO's, as the Rust one has it.
         let now = crate::local_days(crate::now_ms());
         let week = ottospace_core::todo::note_on("weekly/{year}-w{week} {date}.md", now).unwrap();

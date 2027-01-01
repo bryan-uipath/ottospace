@@ -11,9 +11,6 @@ use crate::explorer_pane::{self, icon_svg};
 use crate::look::rgb;
 use crate::{Mark, SECTIONS, Tooltip, Workspace, cut_text, now_ms, rect, row_meta, ui, well};
 
-/// From a row's start to past its chevron and the gap after it.
-const FOLD: f32 = 16.;
-
 fn icon_of(icon: Icon) -> &'static str {
     match icon {
         Icon::Book => "icons/skills.svg",
@@ -121,15 +118,15 @@ impl Workspace {
             };
             let indent = line.depth.saturating_sub(1);
             if let Some(task) = line.task {
-                // Its dot is under the names it is among.
-                let row = this.task_under("own-task", task, at, ui::indent(indent) + FOLD, cx);
-                return row.child(this.controls.mark(format!("own-task:{task}")));
+                // Its dot is where the rows it is among have their chevron.
+                let row = this.task_under("own-task", task, at, ui::indent(indent), cx);
+                return row.child(this.controls.mark(format!("project-task:{task}")));
             }
             // One that does not fold lines up with those of its top heading that do.
             let (before, after) = lines.split_at(at);
             let near =
                 before.iter().rev().take_while(|of| of.depth > 0).chain(after.iter().take_while(|of| of.depth > 0));
-            let gap = line.count.is_none() && near.into_iter().any(|of| of.count.is_some());
+            let gap = line.count.is_none() && line.check.is_none() && near.into_iter().any(|of| of.count.is_some());
             // One that opens nothing does not look as if it did.
             let opens = this.model.own_opens(id, &line);
             let kind = if opens || line.count.is_some() { ui::Row::Normal } else { ui::Row::Inert };
@@ -143,8 +140,7 @@ impl Workspace {
             let title = cut_text(line.title).flex_1();
             let title = title.when(line.tone == Some(Tone::Error), |d| d.text_color(rgb(theme::ERROR)));
             let title = title.when(line.check == Some(true), |d| d.line_through().text_color(rgb(theme::MUTED)));
-            // A count, where it says nothing else.
-            let counted = line.count.filter(|_| line.counted && line.facts.is_empty()).map(|count| count.to_string());
+            let counted = line.count.filter(|_| line.counted).map(|count| count.to_string());
             row.when(line.tone == Some(Tone::Dim), |row| row.opacity(0.55))
                 .children(open.map(ui::fold_cell))
                 .children(gap.then(ui::fold_gap))

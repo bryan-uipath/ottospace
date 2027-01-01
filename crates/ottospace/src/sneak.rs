@@ -739,14 +739,10 @@ impl Workspace {
             }
             ("repo-terminal", _) => Some(Action::OpenRepo { path: name.into(), axis: Axis::Right }),
             // The one verb, as a click: the user's starts the conversation, a client's shows the tabs.
-            ("task" | "home-row" | "home-node" | "project-task" | "own-task", _)
-                if self.input == ottospace_core::Origin::User =>
-            {
+            ("task" | "home-row" | "home-node" | "project-task", _) if self.input == ottospace_core::Origin::User => {
                 number.map(|id| Action::TaskTalk { id })
             }
-            ("task" | "home-row" | "home-node" | "project-task" | "own-task", _) => {
-                number.map(|id| Action::TaskGo { id: Some(id) })
-            }
+            ("task" | "home-row" | "home-node" | "project-task", _) => number.map(|id| Action::TaskGo { id: Some(id) }),
             ("space", _) => name.parse().ok().map(|index| Action::SpaceClick { index }),
             ("agent-chip", _) => self.model.agent_chip().map(|chip| chip.click()),
             ("space-hide", _) => {

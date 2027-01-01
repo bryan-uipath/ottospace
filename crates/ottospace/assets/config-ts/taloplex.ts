@@ -135,7 +135,7 @@ export function checked(all: unknown): (Given | { task: number })[] {
       }
       if (row.check != null && typeof row.check !== "boolean") throw wrong("its check is neither true nor false");
       if (row.check != null && row.rows != null) throw wrong("a heading has no check");
-      if (row.count != null && !(Number.isInteger(row.count) && row.count >= 0)) throw wrong("its count is not a whole number");
+      if (row.count != null && !(Number.isSafeInteger(row.count) && row.count >= 0)) throw wrong("its count is not a whole number");
       if (row.facts != null && !(Array.isArray(row.facts) && row.facts.length <= 3)) throw wrong("its facts are not a list of 3 at most");
       for (const fact of row.facts ?? []) {
         if (fact?.icon != null && fact.icon !== "pin") throw wrong("a fact's icon is not pin");

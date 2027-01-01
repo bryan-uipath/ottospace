@@ -572,7 +572,7 @@ impl crate::model::Model {
     pub fn names_listed(&self) -> Vec<Listed> {
         let notes = self.projects.listed.iter().chain(&self.projects.areas);
         let notes = notes.map(|project| (crate::focus::project_name(&project.path).to_string(), true));
-        let given = self.tags_added().map(|tag| (tag.name.clone(), true));
+        let given = self.tags_given().map(|tag| (tag.name.clone(), true));
         let of_tasks = self.tasks.projects().into_iter().map(|name| (name.to_string(), false));
         let (mut open, mut seen) = (self.open_by_name(), std::collections::BTreeSet::new());
         let all = notes.chain(given).chain(of_tasks).filter(|(name, _)| seen.insert(name.to_lowercase()));

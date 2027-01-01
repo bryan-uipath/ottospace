@@ -3988,6 +3988,11 @@ const MAKERS: &[Make] = &[
                 };
                 Step::ItemSaid { now: g.m.now, said }
             }
+            27 => {
+                let keys: Vec<_> = (0..2).flat_map(|id| g.m.own_lines(id)).map(|line| line.key.clone()).collect();
+                let key = if keys.is_empty() { g.text() } else { keys[g.rng.below(keys.len())].clone() };
+                Step::RowOpen { key, axis: Axis::Right }
+            }
             26 => Step::ItemClick { id: g.name(&["one", "two"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
@@ -3996,7 +4001,6 @@ const MAKERS: &[Make] = &[
                 let deep = vec![row(g, None)];
                 let mut within = row(g, Some(deep));
                 (within.folded, within.later) = (g.rng.coin(), g.rng.coin());
-                within.task = None;
                 let task = Row { task: Some(g.rng.below(6) as u32), ..Row::default() };
                 let under = vec![within, row(g, None), task];
                 let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };

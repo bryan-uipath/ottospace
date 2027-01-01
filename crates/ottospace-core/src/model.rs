@@ -5637,6 +5637,7 @@ impl Action {
                 | config_ts::Step::BuiltIn { .. }
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
+                | config_ts::Step::RowOpen { .. }
                 | config_ts::Step::ItemSaid { .. }
                 | config_ts::Step::TagsSaid { .. }
                 | config_ts::Step::ContextSaid { .. },

@@ -159,10 +159,11 @@ export type Row = {
   runners?: string[];
   /**
    * Makes it a heading over these: a click or ↵ folds it. Eight deep at most. `"later"`: read once it is open, when its
-   * key (its title, with none) is in `unfolded`. In another heading, its `detail`, if any, is said in place of its count.
+   * key (its title, with none) is in `unfolded`. In another heading, its `detail`, if any, is said in place of its count;
+   * one with an icon or a fact, e.g. a folder, says none but its own `count`.
    */
   rows?: Entry[] | "later";
-  /** With `rows`: how many it says it holds, in place of those there. */
+  /** With `rows`: how many it says it holds. */
   count?: number;
   /** With `rows`: closed until it is opened. */
   folded?: boolean;

@@ -41402,7 +41402,7 @@ fn the_skills_section_lists_made_up_skills_by_who_loads_them_and_a_click_opens_o
     let rows = otto.wait_for("Global unfolded", |o| drawn(o, &all));
 
     // A click on Codex's skill opens its SKILL.md in a viewer.
-    otto.click(at(rect(&rows[10]["row"]), 0.3, 0.5), 1);
+    otto.user_click(at(rect(&rows[10]["row"]), 0.3, 0.5));
     let file = home.join(".codex/skills/made-up-review/SKILL.md").to_string_lossy().into_owned();
     otto.wait_for("the skill's file open", |o| {
         let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();

@@ -94,6 +94,9 @@ pub enum Step {
     ItemSaid { now: u64, said: Result<Option<Item>, String> },
     /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
     ItemClick { id: String, axis: Axis },
+    /// The user's click, or ↵, on the open section's row `key`: its file, as Projects opens one. Its path is theirs: no
+    /// client opens it to read the path from the state.
+    RowOpen { key: String, axis: Axis },
     /// What the lists of tags of the text of `hash` last gave, by title, as Taloplex starts.
     TagsKept { hash: String, lists: Vec<own_tags::Kept> },
     /// The list of tags `title` is due (`Model::tags_next`): it is read.
@@ -214,9 +217,12 @@ impl Model {
             Step::Layer { .. } | Step::LayerRefresh { .. } | Step::PinOpen { .. } => {
                 (origin != Origin::User).then_some(crate::city_layers::USERS_ALONE)
             }
-            Step::Toggle | Step::ThisVersion | Step::Undo | Step::Key { .. } | Step::ItemClick { .. } => {
-                (origin != Origin::User).then_some(USERS_ALONE)
-            }
+            Step::Toggle
+            | Step::ThisVersion
+            | Step::Undo
+            | Step::Key { .. }
+            | Step::ItemClick { .. }
+            | Step::RowOpen { .. } => (origin != Origin::User).then_some(USERS_ALONE),
             Step::Read { .. }
             | Step::Ran { .. }
             | Step::Tried { .. }
@@ -469,7 +475,7 @@ impl Model {
                 let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
                 self.config_ts_built_in = Registered { commands, sections, layers, ..Registered::default() }
             }
-            Step::SectionRead | Step::SectionRows { .. } => self.own_step(step, effects),
+            Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } => self.own_step(step, effects),
             Step::ItemRead { .. } | Step::ItemSaid { .. } | Step::ItemClick { .. } => self.item_step(step, effects),
             Step::Layer { .. } | Step::LayerRefresh { .. } | Step::LayerPins { .. } | Step::PinOpen { .. } => {
                 self.own_layer_step(step, effects)

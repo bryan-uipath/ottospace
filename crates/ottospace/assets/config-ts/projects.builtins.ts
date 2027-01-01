@@ -2,12 +2,24 @@
 // archive, use Projects, which it is to take the place of.
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { type Entry, type Fact, type Row, projects, section, settings } from "taloplex";
+import { type Entry, type Fact, type Project, type Row, projects, section, settings } from "taloplex";
 
 const DAY = 86_400_000;
 const NOTE_BYTES = 256 * 1024;
-const names = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 const short = (path: string) => (path.startsWith(`${homedir()}/`) ? `~${path.slice(homedir().length)}` : path);
+
+/** Names as Taloplex lists them: case aside, `2` before `10`. */
+function names(a: string, b: string): number {
+  const [x, y] = [a, b].map((name) => name.toLowerCase().split(/([0-9]+)/));
+  const less = (p: string | number, q: string | number) => (p < q ? -1 : p > q ? 1 : 0);
+  for (let at = 0; at < Math.min(x.length, y.length); at++) {
+    // Every second part is a number, of any length.
+    const [p, q] = at % 2 ? [x[at], y[at]].map((digits) => digits.replace(/^0+/, "")) : [x[at], y[at]];
+    const found = (at % 2 && p.length - q.length) || less(p, q);
+    if (found) return found;
+  }
+  return x.length - y.length || less(a, b);
+}
 
 /** What `path` is itself, links not followed; null: it is not there. */
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false }) ?? null;
@@ -47,8 +59,11 @@ function parts(text: string): { front: string[]; lines: string[] } {
   return { front: all.slice(1, Math.max(end, 1)), lines };
 }
 
-/** The words of `## Words ##`; undefined for any other line. */
-const heading = (line: string) => /^\s*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line)?.slice(1)[0];
+/** The words of `## Words ##`, none of a bare `##`; null for any other line. */
+function heading(line: string): string | null {
+  const found = /^\s*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line);
+  return found && (found[1] ?? "");
+}
 
 type Note = {
   path: string;
@@ -130,15 +145,18 @@ function notesIn(dir: string, any = false): Note[] {
     const note = folder ? last && `${path}/${last}` : md(e.name) ? path : undefined;
     const { front, lines } = parts(note ? tried(() => start(note), "") : "");
     const name = folder ? e.name : e.name.replace(/\.md$/i, "");
-    const title = !folder || own ? lines.map(heading).find((words) => words !== undefined) : undefined;
-    return { path, name, folder, title: title || name, changed: changed(path, folder), ...frontOf(any ? [] : front) };
+    const title = !folder || own ? lines.map(heading).find((words) => words !== null) : undefined;
+    // A heading of any length is one row's.
+    return { path, name, folder, title: (title || name).slice(0, 120), changed: changed(path, folder), ...frontOf(any ? [] : front) };
   });
 }
 
 /** What you placed, in your order, and when each was last opened here: Projects keeps both. */
 function kept(): { placed: string[]; used: Record<string, number> } {
   const file = `${process.env.OTTOSPACE_HOME}/projects.json`;
-  return { placed: [], used: {}, ...(stat(file) ? JSON.parse(readFileSync(file, "utf8")) : {}) };
+  // One that does not read holds nothing, as in Projects.
+  const { placed, used } = tried(() => JSON.parse(readFileSync(file, "utf8")), null) ?? {};
+  return { placed: Array.isArray(placed) ? placed : [], used: used ?? {} };
 }
 
 /** Those you placed first, then by priority, due date and title. */
@@ -147,19 +165,19 @@ function ordered(all: Note[], placed: string[]): Note[] {
   const due = (note: Note) => note.due ?? "9999-99";
   return [...all].sort(
     (a, b) =>
-      rank(a) - rank(b) || (a.priority ?? 9) - (b.priority ?? 9) || names.compare(due(a), due(b)) ||
-      names.compare(a.title, b.title) || names.compare(a.path, b.path),
+      rank(a) - rank(b) || (a.priority ?? 9) - (b.priority ?? 9) || names(due(a), due(b)) || names(a.title, b.title) || names(a.path, b.path),
   );
 }
 
 /** `3d late`, `due Fri`, and for one a week or more away `15 Jan`. */
 function dueSays(due: string): Fact & { near: boolean } {
   const [left, day] = [(dayOf(due) ?? 0) - today(), new Date(`${due}T00:00Z`)];
-  const say = (how: Intl.DateTimeFormatOptions) => day.toLocaleDateString("en-GB", { timeZone: "UTC", ...how });
+  const say = (how: Intl.DateTimeFormatOptions) => day.toLocaleDateString("en", { timeZone: "UTC", ...how });
   if (left < 0) return { text: `${-left}d late`, tone: "error", near: true };
-  if (left < 7) return { text: left ? `due ${day.toLocaleDateString("en", { timeZone: "UTC", weekday: "short" })}` : "due today", tone: "needs_you", near: true };
+  if (left < 7) return { text: left ? `due ${say({ weekday: "short" })}` : "due today", tone: "needs_you", near: true };
   const thisYear = day.getUTCFullYear() === new Date().getFullYear();
-  return { text: say(thisYear ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" }), near: false };
+  const month = say({ month: "short" });
+  return { text: thisYear ? `${day.getUTCDate()} ${month}` : `${month} ${day.getUTCFullYear()}`, near: false };
 }
 
 function age(at: number): string {
@@ -196,40 +214,54 @@ function todos(dir: string, pattern: string): Todo[] {
   let under = "";
   const all = parts(readFileSync(note, "utf8")).lines.flatMap((line) => {
     const head = heading(line);
-    if (head !== undefined) under = /^todos?$/i.test(head.replace(/[^\p{L}\p{N}]/gu, "")) ? "" : head;
+    if (head !== null) under = /^todos?$/i.test(head.replace(/[^\p{L}\p{N}]/gu, "")) ? "" : head;
     const [, words] = /^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(.+)$/.exec(line) ?? [];
-    return words?.trim() ? [{ words: words.trim(), under }] : [];
+    return words?.trim() ? [{ words: words.trim().slice(0, 500), under }] : [];
   });
   return all.slice(0, 500);
 }
 
 section("Projects (config.ts)", {
   icon: "folder",
-  empty: "A project keeps a note and its tasks together. An area is one with no end.",
+  empty: "No to-dos, projects, areas or resources yet: Projects adds them",
   rows: async ({ unfolded }) => {
     const [dir, pattern, known] = [await settings.get("notes_dir"), await settings.get("todo_note"), await projects.list()];
     if (!dir || !stat(dir)) throw new Error("your notes folder is not there");
     const { placed, used } = kept();
+    const all = ordered(notesIn(`${dir}/projects`), placed);
+    const areas = ordered(notesIn(`${dir}/areas`), placed);
+    const resources = ordered(notesIn(`${dir}/resources`, true), placed);
+    const tags = new Map(known.map((tag) => [tag.name.toLowerCase(), tag]));
+    // Of two of one name, the first has its tasks.
+    const owners = new Map([...all, ...areas].reverse().map((note) => [note.name.toLowerCase(), note]));
+    const tasksOf = (note: Note) => (owners.get(note.name.toLowerCase()) === note ? (tags.get(note.name.toLowerCase())?.tasks ?? []) : []);
 
-    // What a folder holds, read once it is open; so are those in it. `deep`: the headings over it.
-    const inside = (folder: string, deep: number): Row[] => {
+    // A section has 3,000 rows at most: what is over those always there is for the files of open folders.
+    let left = 2900 - 500 - all.length - areas.length - resources.length - known.reduce((sum, { tasks }) => sum + tasks.length, 0);
+    // What a folder holds, read once it is open; so are those in it. `deep`: the headings over it. `agents`: an agent wrote
+    // it, as all in a project's folder `ai`; null: not said, of a resource.
+    const inside = (folder: string, deep: number, agents: boolean | null): Row[] => {
       const first = (name: string) => Number(name.toLowerCase() === "readme.md");
-      return held(folder, 2000)
-        .sort((a, b) => first(b.name) - first(a.name) || Number(b.isDirectory()) - Number(a.isDirectory()) || names.compare(a.name, b.name))
-        .slice(0, 500)
-        .map((e): Row => {
-          const path = `${folder}/${e.name}`;
-          const row: Row = { title: e.name, key: path, hover: short(path) };
-          if (!e.isDirectory()) return { ...row, icon: { file: e.name }, open: path };
-          const icon = e.name === "ai" ? "robot" : "folder";
-          // Eight deep at most.
-          if (deep > 7) return { ...row, icon };
-          return { ...row, icon, folded: true, rows: unfolded.includes(path) ? inside(path, deep + 1) : "later" };
-        });
+      const files = held(folder, 2000)
+        .sort((a, b) => first(b.name) - first(a.name) || Number(b.isDirectory()) - Number(a.isDirectory()) || names(a.name, b.name))
+        .slice(0, 500);
+      const shown = files.slice(0, Math.max(0, left));
+      left -= shown.length;
+      const rows = shown.map((e): Row => {
+        const path = `${folder}/${e.name}`;
+        const row: Row = { title: e.name, key: path, hover: short(path) };
+        const theirs = agents === null ? null : agents || (e.isDirectory() && e.name === "ai");
+        if (!e.isDirectory()) return { ...row, icon: theirs ? "robot" : { file: e.name }, open: path };
+        const icon = theirs ? "robot" : "folder";
+        // Eight deep at most.
+        if (deep > 7) return { ...row, icon };
+        return { ...row, icon, folded: true, rows: unfolded.includes(path) ? inside(path, deep + 1, theirs) : "later" };
+      });
+      const more = files.length - shown.length;
+      return more ? [...rows, { title: `${more} more: fold another folder to see them`, tone: "dim" }] : rows;
     };
 
-    const tasksOf = ({ name }: Note) => known.find((tag) => tag.name.toLowerCase() === name.toLowerCase());
-    const row = (note: Note, tasks: { id: number; needsYou: boolean }[] = []): Row => {
+    const row = (note: Note, tasks: Project["tasks"], agents: false | null): Row => {
       const { path, title, folder, icon, priority, due, unread } = note;
       const [date, pinned] = [due ? dueSays(due) : null, placed.includes(path)];
       const waiting = tasks.filter(({ needsYou }) => needsYou).length;
@@ -242,12 +274,11 @@ section("Projects (config.ts)", {
         : !date?.near && { text: tasks.length ? `${tasks.length} open` : (date?.text ?? age(Math.max(note.changed, used[path] ?? 0))) },
       ];
       const about = [
-        priority && `priority ${priority}`, pinned && "pinned",
-        due && `due ${new Date(due).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })}`,
+        priority && `priority ${priority}`, pinned && "pinned", due && `due ${due}`,
         unread.length > 0 && `cannot read ${unread.join(", ")}`,
       ];
       const rows = (): Entry[] => [
-        ...(folder ? inside(path, 2) : [{ title: path.slice(path.lastIndexOf("/") + 1), key: `${path} note`, icon: { file: path }, open: path }]),
+        ...(folder ? inside(path, 2, agents) : [{ title: path.slice(path.lastIndexOf("/") + 1), key: `${path} note`, icon: { file: path }, open: path }]),
         ...tasks.map(({ id }) => ({ task: id })),
       ];
       return {
@@ -258,28 +289,33 @@ section("Projects (config.ts)", {
         ...(folder || tasks.length ? { folded: true, rows: unfolded.includes(path) ? rows() : "later" } : { open: path }),
       };
     };
-    const withTasks = (note: Note) => row(note, tasksOf(note)?.tasks);
-
+    const withTasks = (note: Note) => row(note, tasksOf(note), false);
     const active = (note: Note) =>
       placed.includes(note.path) || !!note.priority || !!note.due || Date.now() - note.changed < 30 * DAY ||
-      !!tasksOf(note)?.focused || !!tasksOf(note)?.tasks.length;
-    const open = todos(dir, pattern?.trim() || "todo.md");
-    const box = ({ words }: Todo): Row => ({ title: words, check: false });
-    const { "": plain = [], ...heads } = Object.groupBy(open, ({ under }) => under);
-    const todo = [
-      ...plain.map(box),
-      ...Object.entries(heads).map(([title, those = []]): Row => ({
-        title, key: `to do: ${title}`, folded: /backlog|someday|done/i.test(title), rows: those.map(box),
-      })),
-    ];
-    const all = ordered(notesIn(`${dir}/projects`), placed);
-    const groups: { title: string; rows: Entry[]; folded?: boolean }[] = [
-      { title: "To do", rows: todo },
+      !!tags.get(note.name.toLowerCase())?.focused || tasksOf(note).length > 0;
+
+    const todo = (): Row[] => {
+      const heads = Map.groupBy(todos(dir, pattern ?? "todo.md"), ({ under }) => under);
+      const boxes = (those: Todo[] = []) => those.map(({ words }): Row => ({ title: words, check: false }));
+      const plain = boxes(heads.get(""));
+      heads.delete("");
+      return [...plain, ...[...heads].map(([title, those]): Row => ({
+        title, key: `to do: ${title}`, folded: /backlog|someday|done/i.test(title), rows: boxes(those),
+      }))];
+    };
+    // A to-do note that does not read hides no project.
+    const why = (thrown: unknown): Row[] => [{ title: thrown instanceof Error ? thrown.message : String(thrown), tone: "error" }];
+    let dos: Row[];
+    try { dos = todo(); } catch (thrown) { dos = why(thrown); }
+
+    // One folded at the start gives its rows once it is open.
+    const closed = (title: string, rows: Row[]): Row => ({ title, folded: true, count: rows.length, rows: unfolded.includes(title) ? rows : "later" });
+    return [
+      { title: "To do", rows: dos },
       { title: "Active", rows: all.filter(active).map(withTasks) },
-      { title: "Quiet", rows: all.filter((note) => !active(note)).map(withTasks), folded: true },
-      { title: "Areas", rows: ordered(notesIn(`${dir}/areas`), placed).map(withTasks) },
-      { title: "Resources", rows: ordered(notesIn(`${dir}/resources`, true), placed).map((note) => row(note)), folded: true },
-    ];
-    return groups.filter(({ rows }) => rows.length).map((group) => ({ ...group, key: group.title }));
+      closed("Quiet", all.filter((note) => !active(note)).map(withTasks)),
+      { title: "Areas", rows: areas.map(withTasks) },
+      closed("Resources", resources.map((note) => row(note, [], null))),
+    ].filter(({ count, rows }: Row) => count ?? rows?.length);
   },
 });

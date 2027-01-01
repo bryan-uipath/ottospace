@@ -2766,7 +2766,7 @@ section("Notes", {
 - `facts`: up to three at the row's end, each a `text`, `icon: "pin"` or both, in a `tone` if you like (`warning`, `needs_you`, `error`): `[{ icon: "pin" }, { text: "3d late", tone: "error" }]`.
 - `rows: "later"`: the rows are read only once the heading is open. `rows` is given `{ unfolded }`, the `key` (or title) of each heading that is, and runs again as you open one.
 - `{ task: 12 }` in place of a row: that open task, drawn as Projects draws it; a click goes to it.
-- `count`: how many a heading says it holds, in place of those there.
+- `count`: how many a heading says it holds, in place of those there. One with an icon or a fact, as a folder, says none without it.
 
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
 most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why; another workspace's open

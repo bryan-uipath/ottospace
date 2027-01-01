@@ -137,11 +137,11 @@ pub struct Line {
     pub depth: usize,
     /// A heading, which folds: how many rows it holds, an `entry` counted as one.
     pub count: Option<usize>,
-    /// A row that unfolds, not a name over rows: it has an icon, a fact or a detail. It counts as one.
-    pub entry: bool,
+    /// A row that unfolds, not a name over rows: it has an icon, a fact or a detail. It counts as one, and says no count.
+    entry: bool,
     /// Its rows come once it is open.
     later: bool,
-    /// The count is one to say: its rows are all there, or the file said it.
+    /// The count is one to say: of a heading whose rows are all there, or the file said it.
     pub counted: bool,
     /// It starts folded.
     pub folded: bool,
@@ -267,7 +267,7 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
                 return;
             }
             // Two of one title are two rows.
-            let own = row.key.as_deref().unwrap_or(&title);
+            let own = row.key.as_deref().unwrap_or(if task.is_some() { &title } else { &row.title });
             let named = [over, &[own]].concat().join("\u{1f}");
             let seen = keys.entry(named.clone()).or_default();
             *seen += 1;
@@ -277,15 +277,16 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
             let facts = row.facts.into_iter().take(MOST_FACTS);
             let facts: Vec<Fact> =
                 facts.map(|fact| Fact { text: truncate(&one_line(&fact.text), TITLE), ..fact }).collect();
+            let entry = heads && (row.detail.is_some() || row.icon.is_some() || !facts.is_empty());
             lines.push(Line {
                 key: key.clone(),
                 own: own.to_string(),
                 fold: row.key.clone().unwrap_or_else(|| key.clone()),
                 depth,
                 count: row.rows.as_ref().map(|_| 0),
-                entry: heads && (row.detail.is_some() || row.icon.is_some() || !facts.is_empty()),
+                entry,
                 later: heads && row.later,
-                counted: row.count.is_some() || !row.later,
+                counted: row.count.is_some() || !(row.later || entry),
                 folded: row.folded,
                 check: row.check.filter(|_| !heads),
                 facts,
@@ -302,7 +303,8 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
                 add(rows, &[over, &[key.as_str()]].concat(), lines, keys);
                 // Of those in it: a row that unfolds is one, a heading is what it holds.
                 let in_it = lines[at + 1..].iter().filter(|line| line.depth == depth + 1);
-                let count = in_it.map(|line| if line.entry { 1 } else { line.count.unwrap_or(1) }).sum();
+                let count = in_it.map(|line| if line.entry { 1 } else { line.count.unwrap_or(1) });
+                let count = count.fold(0, usize::saturating_add);
                 lines[at].count = Some(row.count.unwrap_or(count));
             }
         }
@@ -350,8 +352,8 @@ impl Model {
                     return false;
                 }
                 within = (line.count.is_some() && self.own_folded(id, line)).then_some(line.depth);
-                // A task gone since the read has nothing to draw.
-                line.task.is_none_or(|id| self.tasks.get(id).is_some())
+                // A task gone or done since the read is not open.
+                line.task.is_none_or(|id| self.tasks.get(id).is_some_and(|task| task.undone()))
             })
             .collect()
     }
@@ -383,8 +385,8 @@ impl Model {
     /// A heading on show is open and its rows were not asked for.
     fn own_lacks(&self, asked: &Asked) -> bool {
         let id = asked.of.id;
-        let open = |line: &&&Line| line.later && !self.own_folded(id, line) && !asked.unfolded.contains(&line.own);
-        self.own_lines(id).iter().any(|line| open(&line))
+        let open = |line: &Line| line.later && !self.own_folded(id, line) && !asked.unfolded.contains(&line.own);
+        self.own_lines(id).into_iter().any(open)
     }
 
     /// Why its last read failed; and whether one was answered at all.
@@ -409,8 +411,7 @@ impl Model {
     pub fn own_open(&self, key: &str, axis: Axis) -> Option<Action> {
         let Some(Section::Own(id)) = self.sidebar() else { return None };
         let line = self.own_held(id)?.lines.iter().find(|line| line.key == key)?;
-        let path = line.open.clone().filter(|_| self.own_opens(id, line))?;
-        Some(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false })
+        self.own_opens(id, line).then(|| Action::ConfigTs(Step::RowOpen { key: key.into(), axis }))
     }
 
     /// Whether a click on `line` opens a file: none of the workspace before, whose rows stay up while this one's are read.
@@ -460,6 +461,16 @@ impl Model {
                 let (unfolded, names) = (self.own_unfolded(of.id), self.names_listed());
                 effects.push(Effect::ConfigTsRows { hash, title, ask, unfolded: unfolded.clone() });
                 self.own.asked = Some(Asked { of, ask, unfolded, names: Some(names), ended: None });
+            }
+            // By list mode's ↵ too, which a client may press.
+            Step::RowOpen { key, axis } if self.by_user && self.own_open(&key, axis).is_some() => {
+                let line = self.sidebar().and_then(|section| match section {
+                    Section::Own(id) => self.own_held(id)?.lines.iter().find(|line| line.key == key),
+                    _ => None,
+                });
+                if let Some(path) = line.and_then(|line| line.open.clone()) {
+                    self.open_listed(path, axis, effects);
+                }
             }
             Step::SectionRows { ask, now, named, said } => {
                 if self.own.asked.as_ref().is_none_or(|asked| asked.ask != ask) {
@@ -645,6 +656,8 @@ mod tests {
         step(&mut m, Step::SectionRead);
         answer(&mut m, 2, 0, Ok(&more));
         assert_eq!(m.list, Some(3));
+        m.update(Action::ListChoose { axis: Axis::Right }.sent_by(Origin::Socket));
+        assert!(!m.panes.iter().any(|pane| matches!(pane.kind, Kind::File { .. })), "its path is the user's");
         m.update(Action::ListChoose { axis: Axis::Right }.sent_by(Origin::User));
         assert!(m.panes.iter().any(|pane| pane.kind == Kind::File { path: "/s/tidy/SKILL.md".into() }));
         // The second of one title is its own row, and a path that is not full opens nothing.
@@ -752,6 +765,9 @@ mod tests {
         assert_eq!((lines.len(), lines[0].count, lines[1].check), (5, Some(7), Some(true)), "none of a task not there");
         assert_eq!((lines[2].facts[1].text.as_str(), &lines[2].icon), ("3d late", &Some(RowIcon::Emoji("🛰️".into()))));
         assert_eq!(m.own_list_rows(0)[4], ListRow::Task(id));
+        m.tasks.set_state(id, crate::tasks::State::Done);
+        assert_eq!(m.own_lines(0).len(), 4, "nor of one done");
+        m.tasks.set_state(id, crate::tasks::State::Running);
         // Its project now: what `projects.list` gave is old, a second after the read at the soonest.
         m.tasks.get_mut(id).unwrap().project = Some("atlas".into());
         assert!(!m.own_due(false, AGAIN_MS - 1) && m.own_due(false, AGAIN_MS));

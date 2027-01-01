@@ -22,8 +22,6 @@
 {"cmd":"section","section":"projects"}
 {"until":"projects_bar.rows.5"}
 {"settle":800}
-{"drag":{"rect":"projects_bar.rows.3.row"},"at":[0.5,0.5],"by":[0,-90]}
-{"settle":500}
 {"shot":"today"}
 {"click":"projects-row:1"}
 {"settle":800}
