@@ -3104,7 +3104,7 @@ src/main.rs:9:loop
     }
 
     /// Its rows add up to the status bar's counts: a task between turns waits on its background task, dimmed
-    /// on its city; one in no listed repository has a row of its own; a done one is in none.
+    /// on its city, a command's in background, any other at work; one in no listed repository has a row of its own; a done one is in none.
     #[test]
     fn the_curtains_board_adds_up_to_the_status_bar() {
         use crate::curtain::Count;
@@ -3115,22 +3115,27 @@ src/main.rs:9:loop
             let (title, assign) = ("made-up".into(), Assign::default());
             m.update(Action::TaskAdd { title, priority: 3, state, tab: None, assign }.sent_by(Origin::Socket));
         };
-        [State::NeedsYou, State::Running, State::Done].into_iter().for_each(|state| add(&mut m, state));
+        // In review with no agent: nothing of it works, nor runs.
+        [State::NeedsYou, State::Running, State::Done, State::Review].into_iter().for_each(|state| add(&mut m, state));
         m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         let check = |m: &Model, app: Count| {
             let rows: Vec<_> = m.curtain_board("/code/app").into_iter().map(|row| (row.dir, row.count)).collect();
-            let away = Count { working: 0, waiting: 1, needs_you: 1 };
+            let away = Count { working: 1, needs_you: 1, ..Count::default() };
             assert_eq!(rows, [(Some("/code/app".to_string()), app), (None, away)]);
             let sum = |of: fn(&Count) -> usize| rows.iter().map(|(_, n)| of(n)).sum::<usize>();
             let bar = m.agents();
-            assert_eq!((sum(|n| n.working + n.waiting), sum(|n| n.needs_you)), (bar.working, bar.needs_you));
+            let counted = (sum(|n| n.working), sum(|n| n.background), sum(|n| n.needs_you));
+            assert_eq!(counted, (bar.working, bar.background, bar.needs_you));
         };
         events(&mut m, vec![Event::TurnStarted, call("r", Station::Files, "src/lib.rs"), end("r")]);
         check(&m, Count { working: 1, ..Count::default() });
         let runs = Event::Subtask { id: Some("k".into()), description: Text::new("made-up") };
-        events(&mut m, vec![runs, Event::TurnFinished { outcome: Outcome::Completed }]);
-        check(&m, Count { waiting: 1, ..Count::default() });
-        assert_eq!(m.curtain_counted("/code/app").parts(), (Some("1 waiting".into()), None));
+        events(
+            &mut m,
+            vec![call("k", Station::Shell, "made-up"), runs, Event::TurnFinished { outcome: Outcome::Completed }],
+        );
+        check(&m, Count { background: 1, ..Count::default() });
+        assert_eq!(m.curtain_counted("/code/app").parts(), (Some("1 in background".into()), None));
         let agents = m.city_at(At::Curtain).unwrap().agents;
         assert!(agents.len() == 1 && agents[0].over && agents[0].line.is_none());
         // Terminal sessions, each once: between turns, not yet quiet (no city draws it); hidden: in none.
@@ -3139,9 +3144,9 @@ src/main.rs:9:loop
             ..crate::model::tests::session("claude", id, "/code/app", active, 2)
         };
         m.update(Action::SetSessions { found: vec![session("s1", false), session("s2", true)], day: 0 });
-        check(&m, Count { working: 2, waiting: 1, needs_you: 0 });
+        check(&m, Count { working: 2, background: 1, queued: 0, needs_you: 0 });
         m.update(Action::SessionHide { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User));
-        check(&m, Count { working: 1, waiting: 1, needs_you: 0 });
+        check(&m, Count { working: 1, background: 1, queued: 0, needs_you: 0 });
         // One a pane runs, not listed, asks: its repository's.
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let pane = m.panes.iter().find(|p| p.kind == Kind::Terminal).unwrap().id;
@@ -3157,12 +3162,12 @@ src/main.rs:9:loop
             cwd: None,
             busy: false,
         }];
-        check(&m, Count { working: 1, waiting: 1, needs_you: 1 });
-        // Snoozed in its turn: counted nowhere, though its city draws it at work.
+        check(&m, Count { working: 1, background: 1, queued: 0, needs_you: 1 });
+        // Snoozed in its turn: at work still, as its city draws it and the limit counts it.
         events(&mut m, vec![Event::TurnStarted]);
-        check(&m, Count { working: 2, waiting: 0, needs_you: 1 });
+        check(&m, Count { working: 2, background: 0, queued: 0, needs_you: 1 });
         m.tasks.list[0].later = Some(crate::later::Later::back_at(u64::MAX));
-        check(&m, Count { working: 1, waiting: 0, needs_you: 1 });
+        check(&m, Count { working: 2, background: 0, queued: 0, needs_you: 1 });
     }
 
     /// The Curtain's city names nothing: no line of what an agent does or asks, no change, no pull request,

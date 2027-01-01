@@ -212,6 +212,7 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         // The live items' process (`live.rs`): `file` is `ours` or `yours`, never an item's id or words.
         "live_start" => &["files"],
         "live_up" => &["ms"],
+        "live_woke" => &["slept_s"],
         "live_end" => &["locked"],
         "live_gone" => &[],
         "live_froze" | "live_off" => &["file"],
@@ -644,6 +645,7 @@ mod tests {
             ("redrawn", json!({ "kicks": 3, "lasted_ms": 2100, "n": 1 })),
             ("live_start", json!({ "files": 2 })),
             ("live_up", json!({ "ms": 310 })),
+            ("live_woke", json!({ "slept_s": 300 })),
             ("live_end", json!({ "locked": 1 })),
             ("live_froze", json!({ "file": "ours" })),
             ("host_failed", json!({ "window": 77 })),

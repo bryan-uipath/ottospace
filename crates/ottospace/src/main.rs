@@ -2119,6 +2119,7 @@ impl Workspace {
                     }
                     this.serve_control(window, cx);
                     this.serve_remote(window, cx);
+                    this.answer_config_ts();
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
                     this.sync_language(window, cx);
