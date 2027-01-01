@@ -12,7 +12,7 @@ use ottospace_core::model::PickWindow;
 use ottospace_core::new_window::{self, Recipe};
 use ottospace_core::rules::{self, Shape};
 use ottospace_core::{Action, Axis, Origin, PaneId, PickItem, Picker, theme};
-use ottospace_mac::{ax, capture, recovery};
+use ottospace_mac::{ax, capture, on_screen, recovery};
 use serde::Deserialize;
 
 use crate::apps::NOT_THIS_RUNS;
@@ -118,8 +118,7 @@ impl Workspace {
                 Some(PickWindow { window, title, frame, subrole: w.subrole().unwrap_or_default() })
             };
             let mut skipped = Vec::new();
-            // Of each process, when the app runs twice.
-            for w in self.pids_of(app).into_iter().flat_map(ax::Window::all_of) {
+            for w in self.windows_of(app) {
                 // A window that closed while read has no id: said, not lost.
                 let why = unpickable(&w).or_else(|| w.id().is_none().then(|| "no_id".into()));
                 match why {
@@ -144,9 +143,18 @@ impl Workspace {
         self.apps.iter().find(|running| running.name == app).map(|running| running.pid)
     }
 
-    /// Every process of that name, as the picker listed it.
-    fn pids_of(&self, app: &str) -> Vec<i32> {
-        self.apps.iter().find(|running| running.name == app).map(|running| running.pids.clone()).unwrap_or_default()
+    /// The windows of the running app of that name: of each process, front to back, when it runs twice.
+    fn windows_of(&self, app: &str) -> Vec<ax::Window> {
+        let pids = self.apps.iter().find(|running| running.name == app).map_or(&[][..], |running| &running.pids);
+        if let [pid] = pids {
+            return ax::Window::all_of(*pid);
+        }
+        let front: Vec<u32> = on_screen::windows().iter().map(|w| w.id).collect();
+        // Quick: one that hangs does not hold up the other's.
+        let mut windows: Vec<ax::Window> = pids.iter().flat_map(|pid| ax::Window::all_quick(*pid)).collect();
+        let place = |w: &ax::Window| w.id().and_then(|id| front.iter().position(|f| *f == id)).unwrap_or(usize::MAX);
+        windows.sort_by_cached_key(place);
+        windows
     }
 
     /// Carries out `Effect::NewWindow`: asks `app` by `recipe`, then waits for the window
@@ -300,12 +308,9 @@ impl Workspace {
         if !self.hosting {
             return Err("window hosting is off in e2e runs".into());
         }
-        let pids = self.pids_of(app);
-        if pids.is_empty() {
-            return Err(format!("{app} is not running"));
-        }
-        let mut windows = pids.into_iter().flat_map(ax::Window::all_of);
-        let found = windows.find(|w| w.id() == Some(id) && pickable(w)).ok_or("the window is gone")?;
+        self.pid_of(app).ok_or_else(|| format!("{app} is not running"))?;
+        let found = self.windows_of(app).into_iter().find(|w| w.id() == Some(id) && pickable(w));
+        let found = found.ok_or("the window is gone")?;
         if self.host_only.is_some_and(|only| only != found.pid()) {
             return Err(NOT_THIS_RUNS.into());
         }

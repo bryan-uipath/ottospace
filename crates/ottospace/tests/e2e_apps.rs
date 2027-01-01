@@ -3088,6 +3088,9 @@ fn the_picker_lists_and_hosts_the_windows_of_an_app_that_runs_twice() {
     let reply = otto.call(json!({"cmd": "picker_choose"}));
     let rows = reply["picker_rows"].as_array().cloned().unwrap_or_default();
     let at = |id: u32| rows.iter().position(|row| row["window"] == id);
+    let front = ottospace_mac::on_screen::windows().into_iter().map(|w| w.id);
+    let front: Vec<u32> = front.filter(|id| [older_id, newer_id].contains(id)).collect();
+    assert!(at(front[0]) < at(front[1]), "front to back: {front:?} {rows:?}");
     assert!(at(older_id).is_some(), "the older one's: {rows:?}");
     let index = at(newer_id).unwrap_or_else(|| panic!("the newer one's: {rows:?}"));
     let hosted = otto.call(json!({"cmd": "picker_choose", "index": index}));
