@@ -42183,6 +42183,50 @@ fn config_ts_gives_a_section_whose_rows_open_files() {
     });
 }
 
+/// A section of `config.ts` reads the Tasks list (`tasks.list`), by the app's own bun: as it is at each read, and no title of it
+/// is in the state's `config_ts`.
+#[test]
+#[cfg(target_arch = "aarch64")]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_lists_the_tasks_as_they_are() {
+    let home = user_folder("config-ts-tasks", r#"{"restore_layout": false}"#);
+    let seen = home.join("seen.json");
+    let text = format!(
+        "import {{ renameSync, writeFileSync }} from \"node:fs\";\nimport {{ section, tasks }} from \"taloplex\";\n\
+         section(\"Waiting\", {{ icon: \"list\", rows: async () => {{\n  const all = await tasks.list();\n  \
+         writeFileSync(\"{seen}.new\", JSON.stringify(all));\n  renameSync(\"{seen}.new\", \"{seen}\");\n  \
+         return all.map(({{ title }}) => ({{ title }}));\n}} }});\n",
+        seen = seen.display()
+    );
+    // On already, as the user's yes left it.
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), &text).unwrap();
+    }
+    let otto = Otto::launch_with(
+        "config-ts-tasks",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "config_ts")],
+    );
+    let own = || otto.drawn()["config_ts"]["sections"][0].clone();
+    otto.wait_for("the section", |_| own()["own"].is_u64().then_some(()));
+    otto.call(json!({"cmd": "task_new", "line": "Made-up secret one"}));
+    let titles = || -> Option<Vec<String>> {
+        let all: Value = serde_json::from_str(&std::fs::read_to_string(&seen).ok()?).ok()?;
+        Some(all.as_array()?.iter().map(|task| task["title"].as_str().unwrap().to_string()).collect())
+    };
+    let rows = || own()["rows"].as_array().map_or(0, Vec::len);
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    otto.wait_for("its task", |_| (rows() == 1).then_some(()));
+    assert_eq!(titles(), Some(vec!["Made-up secret one".to_string()]));
+    // Another since: there as it is opened again.
+    otto.call(json!({"cmd": "task_new", "line": "Made-up secret two"}));
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    otto.wait_for("both", |_| (rows() == 2).then_some(()));
+    assert_eq!(titles().map(|all| all.len()), Some(2));
+    assert!(!otto.drawn()["config_ts"].to_string().contains("secret"), "the user's words");
+}
+
 /// Items of the status bar from `config.ts`: with a yes from before there were any, none runs until the user says so by a
 /// click; then each is read by itself, a failure keeps its text dimmed, its place never moves, a client's click does
 /// nothing, the user's opens its file, and no word of it is in the state. A stand-in for bun.

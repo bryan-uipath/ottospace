@@ -123,6 +123,8 @@ pub enum Ask {
     Skills,
     /// The workspace it was run in: its repository's name and its folder.
     Workspace,
+    /// The Tasks list, as it is now (`Model::remote_tasks`).
+    Tasks,
     /// A file in the viewer.
     Open(String),
 }
@@ -135,6 +137,7 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
         Some("runners") => Ok(Ask::Runners),
         Some("skills") => Ok(Ask::Skills),
         Some("workspace") => Ok(Ask::Workspace),
+        Some("tasks") => Ok(Ask::Tasks),
         Some("open") => {
             let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
             path.map(|path| Ask::Open(path.into())).ok_or(Refused::BadInput)
@@ -1051,12 +1054,56 @@ mod tests {
         let of = |op: &str| format!(r#"{{"op":"{op}","key":"k","value":"1","token":"0123456789abcdef","id":1}}"#);
         assert_eq!(ask(&of("windows")), Ok(Ask::Windows));
         assert_eq!((ask(&of("runners")), ask(&of("skills"))), (Ok(Ask::Runners), Ok(Ask::Skills)));
+        assert_eq!(ask(&of("tasks")), Ok(Ask::Tasks));
         assert_eq!(ask(&of("get")), Ok(Ask::Store(Call::Get { key: "k".into() })));
         assert_eq!(ask(&of("set")), Ok(Ask::Store(Call::Set { key: "k".into(), value: "1".into() })));
         for not in [of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
             assert_eq!(ask(&not), Err(Refused::BadInput), "{not}");
         }
-        assert_eq!(crate::applets::ask(&of("windows")).unwrap().call, Err(Refused::BadInput));
+        for not in ["windows", "tasks"] {
+            assert_eq!(crate::applets::ask(&of(not)).unwrap().call, Err(Refused::BadInput), "{not}");
+        }
+    }
+
+    /// `api.ts` says what `tasks.list` gives: each field, and each word of a group and a state.
+    #[test]
+    fn a_task_is_as_its_type_says() {
+        let mut m = Model::default();
+        m.update(Action::TaskAdd {
+            title: "Rebase it".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        let row = serde_json::json!(m.remote_tasks()[0]);
+        let of = crate::applets::API.split_once("export type Task = {").unwrap().1.split_once("\n};").unwrap().0;
+        let field = |line: &str| {
+            Some(line.strip_prefix("  ")?.split_once(':')?.0.to_string())
+                .filter(|name| name.chars().all(|c| c.is_ascii_lowercase()))
+        };
+        let typed: std::collections::BTreeSet<String> = of.lines().filter_map(field).collect();
+        assert_eq!(typed, row.as_object().unwrap().keys().cloned().collect());
+        let words = |name: &str| {
+            let line = of.lines().find(|line| line.starts_with(&format!("  {name}:"))).unwrap();
+            line.split('"').skip(1).step_by(2).map(String::from).collect::<Vec<_>>()
+        };
+        use crate::tasks::{Group::*, State};
+        let said = |word: serde_json::Value| word.as_str().unwrap().to_string();
+        let groups = [NeedsYou, Running, Sleeping, Captured, OnHold, Done].map(|group| said(serde_json::json!(group)));
+        assert_eq!(words("group"), groups);
+        let states = [
+            State::Captured,
+            State::Triaged,
+            State::Running,
+            State::NeedsYou,
+            State::Review,
+            State::Stale,
+            State::Parked,
+            State::Done,
+            State::Cleaned,
+        ];
+        assert_eq!(words("state"), states.map(|state| said(serde_json::json!(state))));
     }
 
     #[test]

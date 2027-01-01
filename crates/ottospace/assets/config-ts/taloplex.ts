@@ -20,11 +20,13 @@ import type {
   Spot,
   Store,
   Tag,
+  Task,
+  Tasks,
   Windows,
   Workspaces,
 } from "./api";
 
-export type { AppWindow, Failure, Item, Model, Pin, Repo, Row, Runner, Skill, Spot, Tag };
+export type { AppWindow, Failure, Item, Model, Pin, Repo, Row, Runner, Skill, Spot, Tag, Task };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -429,5 +431,7 @@ export const runners: Runners = { list: () => ask("runners.list", () => ({ op: "
 export const skills: Skills = { list: () => ask("skills.list", () => ({ op: "skills" })) };
 
 export const workspace: Workspaces = { current: () => ask("workspace.current", () => ({ op: "workspace" })) };
+
+export const tasks: Tasks = { list: () => ask("tasks.list", () => ({ op: "tasks" })) };
 
 export const open: Open = { file: (path) => ask("open.file", () => ({ op: "open", path })) };

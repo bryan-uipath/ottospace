@@ -253,6 +253,11 @@ impl Listener {
         let _ = to.send(sealed(reply, token));
     }
 
+    /// `text` as what leaves Rust may have it: no live pass, nor its token.
+    pub(crate) fn hide(&self, text: &str) -> String {
+        hidden(text, self.running.as_ref().map_or("", |running| running.token.as_str()))
+    }
+
     /// A device waits for a new task's line to be read: the loop keeps looking (`Workspace::load`).
     pub(crate) fn filing(&self) -> bool {
         !self.filing.is_empty()

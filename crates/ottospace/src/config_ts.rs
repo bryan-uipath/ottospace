@@ -54,11 +54,15 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const ITEM_TIMEOUT: Duration = Duration::from_secs(15);
 /// The most a command may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// The most a run waits for the main loop to read the model: under `TIMEOUT`, so a section says what failed.
+const MODEL_TIMEOUT: Duration = Duration::from_secs(3);
 const NO_BUN: &str = "this build of Taloplex carries no bun, and none is installed (https://bun.sh)";
 
 type Stamps = (Option<Stamp>, Option<Stamp>);
 /// What a run said, and the text of a save that ran.
 type Heard = (Step, String);
+/// A run's question for the model, and where its answer, as JSON, goes.
+type Asked = (Ask, Sender<Result<String, Refused>>);
 
 pub(crate) struct ConfigTs {
     /// The file and the text turned on at the last look, and as last read into the core.
@@ -70,6 +74,8 @@ pub(crate) struct ConfigTs {
     built_in_due: Option<u64>,
     built_in_failed: bool,
     ran: (Sender<Heard>, Receiver<Heard>),
+    /// What runs ask of the model: answered on the main loop (`answer_config_ts`).
+    asked: (Sender<Asked>, Receiver<Asked>),
     /// The runs that go on, to end with ottospace.
     runs: Vec<JoinHandle<()>>,
     quits: Arc<AtomicBool>,
@@ -119,6 +125,7 @@ impl Default for ConfigTs {
             built_in_due: Some(0),
             built_in_failed: false,
             ran: channel(),
+            asked: channel(),
             runs: Vec::new(),
             quits: Default::default(),
             hosted: Default::default(),
@@ -357,6 +364,8 @@ pub(crate) struct Answers {
     pub(crate) skills: (Option<Globals>, Option<PathBuf>),
     /// That folder's repository, by name.
     pub(crate) workspace: Option<String>,
+    /// Asks the main loop, which has the model, and waits.
+    pub(crate) model: Box<dyn Fn(Ask) -> Result<String, Refused> + Send>,
     /// Opens a file in the viewer; none while a section, a status item or a list of tags is read, which nobody pressed.
     pub(crate) open: Option<Box<dyn Fn(String) + Send>>,
 }
@@ -366,7 +375,15 @@ impl Answers {
     #[cfg(test)]
     pub(crate) fn kept_in(data: PathBuf) -> Self {
         let runners = agents::Models::default().listed();
-        Self { data, windows: Box::new(Vec::new), runners, skills: (None, None), workspace: None, open: None }
+        Self {
+            data,
+            windows: Box::new(Vec::new),
+            runners,
+            skills: (None, None),
+            workspace: None,
+            model: Box::new(|_| Err(Refused::Unavailable)),
+            open: None,
+        }
     }
 
     /// Answers each line of `pipe` until its other end closes. No program but bun has that end, as any has of the
@@ -387,6 +404,7 @@ impl Answers {
                     let now = named.map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }));
                     Ok(serde_json::json!(now).to_string())
                 }
+                ask @ Ask::Tasks => (self.model)(ask),
                 Ask::Open(path) => match &self.open {
                     Some(open) => {
                         open(path);
@@ -410,6 +428,16 @@ impl Answers {
             }
         }
     }
+}
+
+/// Sends a run's questions to the main loop, which `wake` wakes, and waits `most` for each answer.
+fn of_model(asks: Sender<Asked>, wake: fn(), most: Duration) -> Box<dyn Fn(Ask) -> Result<String, Refused> + Send> {
+    Box::new(move |ask| {
+        let (answer, answered) = channel();
+        asks.send((ask, answer)).map_err(|_| Refused::Unavailable)?;
+        wake();
+        answered.recv_timeout(most).unwrap_or(Err(Refused::Unavailable))
+    })
 }
 
 /// What is run of a text: a command, a section's rows, a status item, a list of tags, or a city layer's pins for a repository (its folder and name).
@@ -646,6 +674,18 @@ impl Workspace {
         }
     }
 
+    /// Answers what runs ask of the model, as it is now. Each step: a run waits for it.
+    pub(crate) fn answer_config_ts(&self) {
+        for (ask, answer) in self.config_ts.asked.1.try_iter() {
+            let said = match ask {
+                Ask::Tasks => Ok(self.remote.hide(&serde_json::json!(self.model.remote_tasks()).to_string())),
+                _ => Err(Refused::Unavailable),
+            };
+            // A run that gave up has gone.
+            let _ = answer.send(said);
+        }
+    }
+
     /// Binds the commands' keys as they are now, after Taloplex's own: GPUI takes no single binding back.
     fn bind_config_ts(&mut self, cx: &mut Context<Self>) {
         let keys = self.model.config_ts_keys();
@@ -765,6 +805,7 @@ impl Workspace {
             open,
             workspace,
             windows: self.windows_lister(),
+            model: of_model(self.config_ts.asked.0.clone(), ottospace_mac::wake::post, MODEL_TIMEOUT),
             runners: self.model.models().listed(),
             skills: (config::skills_globals(), folder.map(PathBuf::from)),
         };
@@ -1097,6 +1138,39 @@ command(\"Codes\", async () => {{
         // `() => shell.cmd(…)` is a tail call: no line is known.
         assert!(call("Left").is_err_and(|why| why.starts_with("`kill -9 $$` did not run")));
         assert_eq!(call("Other"), Err("config.ts did not register it this time".into()));
+    }
+
+    /// A section lists the tasks the main loop gives, as they are at each read; one that does not answer is no wait for good.
+    #[test]
+    fn a_section_reads_the_tasks_of_the_main_loop_and_gives_up_on_one_that_does_not_answer() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-tasks-{}", std::process::id()));
+        let text = "import { section, tasks } from \"taloplex\";\nsection(\"Mine\", { icon: \"list\", rows: async () => (await tasks.list()).map(({ title }) => ({ title })) });";
+        let (asks, asked) = channel::<Asked>();
+        let read = |most| {
+            let mut answers = Answers::kept_in(dir.join("data"));
+            answers.model = of_model(asks.clone(), || {}, most);
+            rows(&bun, text, "Mine", answers, &AtomicBool::new(false))
+        };
+        let late = read(Duration::from_millis(50));
+        assert_eq!(late, Err("line 2: tasks.list: unavailable".into()));
+        // The question given up on: its answer goes nowhere.
+        assert!(asked.try_recv().unwrap().1.send(Ok("[]".into())).is_err());
+        let main = std::thread::spawn(move || {
+            for title in ["One", "Two"] {
+                let (ask, answer) = asked.recv().unwrap();
+                assert_eq!(ask, Ask::Tasks);
+                answer.send(Ok(serde_json::json!([{ "title": title }]).to_string())).unwrap();
+            }
+        });
+        for title in ["One", "Two"] {
+            let said = read(Duration::from_secs(3)).unwrap();
+            assert_eq!(said.iter().map(|row| row.title.as_str()).collect::<Vec<_>>(), [title]);
+        }
+        main.join().unwrap();
+        // The file's top level, which a client may run, gets none.
+        let top = "import { tasks } from \"taloplex\";\nawait tasks.list();";
+        assert!(run(&bun, top, None, None).is_err_and(|why| why.contains("tasks.list: only in a command")));
     }
 
     /// A section's rows as its file gives them, or what is wrong with them. With the bun of this machine.
