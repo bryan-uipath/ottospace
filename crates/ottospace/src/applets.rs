@@ -304,6 +304,9 @@ fn about(mut place: Place, mut app: App) -> (App, Place) {
     let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
     let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
     place.data = place.apart(asks).into();
+    if place.in_a_repo() && !app.about.uses.is_empty() {
+        app.about.stamp = ottospace_routines::applets::contents(&place.dir);
+    }
     app.about.errors = place.errors(&app.id).is_some();
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
     (app, place)
@@ -326,7 +329,7 @@ impl Render for Card {
             (Some(why), _) => (theme::ERROR, format!("Can't open: {why}")),
             (None, true) => (theme::WARNING, "A draft you have not kept".into()),
             (None, false) => {
-                let whose = about.repo.as_ref().map_or("Yours".into(), |repo| format!("From {repo}"));
+                let whose = about.repo.clone().unwrap_or_else(|| "Global".into());
                 (theme::BORDER_STRONG, whose)
             }
         };
@@ -339,7 +342,7 @@ impl Render for Card {
                 (None, _) => "Not asked yet",
             };
             let said = div().flex_none().text_color(rgb(theme::MUTED)).child(said);
-            div().flex().justify_between().gap_2().child(cut_text(line.label())).child(said)
+            div().flex().justify_between().gap_2().child(div().min_w_0().child(line.label())).child(said)
         });
         let may: Vec<_> = may.collect();
         let may = (!may.is_empty()).then(|| {
@@ -622,7 +625,7 @@ impl Workspace {
     /// What apps' pages asked since the last look, to the thread that answers, and its answers back.
     pub(crate) fn applets_heard(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         // First: what an app lists is asked before its page's first call is.
-        self.applets_opened();
+        self.applets_opened(window, cx);
         let mut loaded = Vec::new();
         for (pane, line) in self.web.applet_take() {
             let Some((ask, id)) = applets::ask(&line).zip(self.applet_in(pane)) else { continue };
@@ -705,7 +708,7 @@ impl Workspace {
     }
 
     fn applet_hover(&self, app: &App) -> Card {
-        let may = self.model.applets.may(app).map(|(line, answer)| (line.clone(), answer)).collect();
+        let may = self.model.applets.may(app).into_iter().map(|(line, answer)| (line.clone(), answer)).collect();
         Card { app: app.clone(), file: self.applet_file(&app.id), may }
     }
 

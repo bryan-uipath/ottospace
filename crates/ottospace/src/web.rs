@@ -2535,6 +2535,8 @@ mod cef_pages {
                 }
                 if !kept {
                     ASKED.with_borrow_mut(|asked| page.asked.iter().for_each(|id| drop(asked.remove(id))));
+                    // What waits on it is told (`applets_opened`).
+                    super::PAINTED.ring();
                 }
                 kept
             });

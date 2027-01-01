@@ -84,6 +84,11 @@ impl Line {
         }
     }
 
+    /// Its place: what carries the user's login is first.
+    pub(super) fn later(&self) -> bool {
+        self.login.is_none()
+    }
+
     /// Its switch as it is first asked: off for what changes things as the user.
     fn starts_on(&self) -> bool {
         self.login.is_none() || self.access == Access::Read
@@ -150,6 +155,11 @@ impl Answers {
     pub fn lines(&self) -> &[Answer] {
         &self.lines
     }
+
+    /// They are for the files of `stamp`.
+    pub(super) fn is_for(&self, stamp: &str) -> bool {
+        self.stamp == stamp
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -202,6 +212,10 @@ impl Asked {
     fn new(line: Line) -> Self {
         Self { on: line.starts_on(), line, seen: false, calls: Vec::new() }
     }
+
+    fn refuse(&self, why: Refused, effects: &mut Vec<Effect>) {
+        effects.extend(self.calls.iter().map(|n| Effect::AppletMay { n: *n, may: Err(why) }));
+    }
 }
 
 /// What an app lists and the user has not answered, asked over its pane.
@@ -215,6 +229,8 @@ pub struct Card {
     stamp: String,
     /// What the user lets it do already: what it reads can leave by those too.
     allowed: Vec<Line>,
+    /// A draft's: the hosts its app lists, which may ask for them later.
+    apps: Vec<String>,
     draft: bool,
     keeps: bool,
     repo: Option<String>,
@@ -247,11 +263,16 @@ impl Card {
             0 => hosts.join(", "),
             more => format!("{} and {more} more", hosts[..NAMED].join(", ")),
         };
-        let said = format!("It can send {has} to {any}{}", some(&hosts));
-        if had.is_empty() {
-            return format!("{said}.");
+        let mut said = format!("It can send {has} to {any}{}", some(&hosts));
+        if !had.is_empty() {
+            said += &format!("; and to {}, which you already allowed", some(&had));
         }
-        format!("{said}; and to {}, which you already allowed.", some(&had))
+        let apps = self.apps.iter().map(String::as_str).filter(|host| !hosts.contains(host) && !had.contains(host));
+        let apps: Vec<&str> = apps.collect();
+        if !apps.is_empty() {
+            said += &format!("; the app itself also lists {}", some(&apps));
+        }
+        said + "."
     }
 
     /// How long a yes holds, and for a draft what it covers.
@@ -323,10 +344,11 @@ impl Model {
     fn applet_card(&mut self, asks: Use, effects: &mut Vec<Effect>) {
         let answers = self.applets.answered(&asks.app);
         let allowed = answers.iter().filter(|answer| answer.allowed).map(|answer| answer.line.clone()).collect();
+        let saved = self.applets.listed.iter().find(|app| asks.draft && app.id == asks.app);
+        let apps = saved.map_or(vec![], |app| app.about.uses.iter().map(|line| line.host.clone()).collect());
         let open = asks.uses.into_iter().filter(|line| answers.iter().all(|answer| answer.line != *line));
         let mut lines: Vec<Asked> = open.map(Asked::new).collect();
-        // What carries the user's login first.
-        lines.sort_by_key(|asked| asked.line.login.is_none());
+        lines.sort_by_key(|asked| asked.line.later());
         let mut card = Card {
             n: 0,
             pane: asks.pane,
@@ -334,6 +356,7 @@ impl Model {
             lines,
             stamp: asks.stamp,
             allowed,
+            apps,
             draft: asks.draft,
             keeps: asks.keeps,
             repo: asks.repo,
@@ -347,11 +370,15 @@ impl Model {
             }
             for was in &up.lines {
                 let Some(now) = card.lines.iter_mut().find(|now| now.line == was.line) else {
-                    let not_listed = Err(Refused::NotApproved);
-                    effects.extend(was.calls.iter().map(|n| Effect::AppletMay { n: *n, may: not_listed }));
+                    was.refuse(Refused::NotApproved, effects);
                     continue;
                 };
-                now.calls.clone_from(&was.calls);
+                // Asked of other files than a yes would now be for.
+                if up.stamp == card.stamp {
+                    now.calls.clone_from(&was.calls);
+                } else {
+                    was.refuse(Refused::Unavailable, effects);
+                }
                 // Switched off, it stays so; on by the user, only for these very files.
                 now.on = was.on && (now.on || up.stamp == card.stamp);
             }
@@ -436,8 +463,7 @@ impl Model {
     /// The dialogs `ends` picks go unanswered, and their calls with them.
     fn applet_cards_end(&mut self, ends: impl Fn(&Card) -> bool, effects: &mut Vec<Effect>) {
         for card in self.applets.cards.extract_if(.., |card| ends(card)) {
-            let calls = card.lines.iter().flat_map(|asked| &asked.calls);
-            effects.extend(calls.map(|n| Effect::AppletMay { n: *n, may: Err(Refused::Unavailable) }));
+            card.lines.iter().for_each(|asked| asked.refuse(Refused::Unavailable, effects));
         }
     }
 
@@ -454,14 +480,31 @@ impl Model {
         }
     }
 
-    /// The folder was read: a line an app no longer lists ends its answer. Not while its draft waits, which may.
+    /// The folder was read: a line an app no longer lists ends its answer, and leaves its dialog. Not while its draft
+    /// waits, which may list it; nor a draft's own dialog.
     pub(crate) fn applet_uses_read(&mut self, effects: &mut Vec<Effect>) {
         for app in self.applets.listed.clone() {
             if app.why.is_none() && !app.about.draft {
                 let listed = |answer: &Answer| app.about.uses.contains(&answer.line);
                 self.applet_lines_end(&app.id, |answers| answers.lines.retain(listed), effects);
+                self.applet_lines_gone(&app.id, &app.about.uses, effects);
             }
         }
+    }
+
+    /// App `id` lists `uses` alone now: what its dialogs ask besides goes, and each is then another.
+    fn applet_lines_gone(&mut self, id: &str, uses: &[Line], effects: &mut Vec<Effect>) {
+        let mut cards = std::mem::take(&mut self.applets.cards);
+        for card in cards.iter_mut().filter(|card| card.app == id && !card.draft) {
+            let gone: Vec<Asked> = card.lines.extract_if(.., |asked| !uses.contains(&asked.line)).collect();
+            if !gone.is_empty() {
+                gone.iter().for_each(|asked| asked.refuse(Refused::NotApproved, effects));
+                card.lines.iter_mut().for_each(|asked| asked.seen = false);
+                card.n = self.applet_card_n();
+            }
+        }
+        cards.retain(|card| !card.lines.is_empty());
+        self.applets.cards = cards;
     }
 
     /// The user takes back their answer to line `at` of app `id`: it asks again. At once: what is on its way stops.
@@ -816,6 +859,16 @@ mod tests {
         }
     }
 
+    /// A draft's answer is its app's too: what its app lists besides is named.
+    #[test]
+    fn a_drafts_dialog_names_what_its_app_lists_besides() {
+        let (a, b) = (line("a.example.com", Access::Read), line("b.example.com", Access::Read));
+        let (mut m, pane) = open(vec![a.clone(), b]);
+        ask(&mut m, Use { draft: true, ..asks(pane, 1, vec![a]) });
+        let goes = "It can send what it has to a.example.com; the app itself also lists b.example.com.";
+        assert_eq!(m.applets.cards[0].goes(), goes);
+    }
+
     #[test]
     fn a_dialog_that_says_something_else_now_takes_no_click_meant_for_it_before() {
         let (a, b) = (line("a.example.com", Access::Read), line("b.example.com", Access::Read));
@@ -849,6 +902,50 @@ mod tests {
         assert!(up(&m, pane)[0].1);
         ask(&mut m, Use { call: None, stamp: "two".into(), ..asks(pane, 0, uses) });
         assert!(!up(&m, pane)[0].1);
+    }
+
+    /// A dialog up as the app's files change: nothing is allowed that they no longer ask for.
+    #[test]
+    fn a_dialog_up_keeps_to_what_the_app_lists_now() {
+        let (a, b) = (line("a.example.com", Access::Read), line("b.example.com", Access::Read));
+        let both = vec![a.clone(), b.clone()];
+        let (mut m, pane) = open(both.clone());
+        ask(&mut m, asks(pane, 1, both.clone()));
+        let was = m.applets.cards[0].n;
+        listed(&mut m, both.clone());
+        assert_eq!(m.applets.cards[0].n, was, "the same list moves nothing");
+        assert_eq!(may(&listed(&mut m, vec![b.clone()])), [(1, NO)]);
+        assert_eq!(up(&m, pane), [("read b.example.com".to_string(), true)]);
+        assert!(m.applets.cards[0].n != was && !m.applets.cards[0].seen());
+        listed(&mut m, vec![]);
+        assert!(m.applets.cards.is_empty());
+
+        // A call from before the files were others is not let go by a yes to these.
+        listed(&mut m, both.clone());
+        ask(&mut m, asks(pane, 2, both.clone()));
+        let now = Use { stamp: "two".into(), ..to("b.example.com", asks(pane, 3, both)) };
+        assert_eq!(ask(&mut m, now), [(2, NOT_HERE)]);
+        assert_eq!(answer(&mut m, pane, true), [(3, Ok(()))]);
+    }
+
+    /// What Apps says of each line: in the dialog's order, and nothing of an answer for other files.
+    #[test]
+    fn a_rows_hover_says_each_lines_answer() {
+        let gh = Line { login: Some(Login::Gh), ..line("api.github.com", Access::Read) };
+        let uses = vec![line("a.example.com", Access::Read), gh.clone()];
+        let (mut m, pane) = open(vec![gh.clone()]);
+        opens(&mut m, pane, &[gh]);
+        answer(&mut m, pane, true);
+        listed(&mut m, uses);
+        let says = |m: &Model, stamp: Option<&str>| {
+            let mut app = m.applets.listed[0].clone();
+            app.about.stamp = stamp.map(String::from);
+            m.applets.may(&app).iter().map(|(line, answer)| (line.host.clone(), *answer)).collect::<Vec<_>>()
+        };
+        let of = |gh| [("api.github.com".to_string(), gh), ("a.example.com".to_string(), None)];
+        assert_eq!(says(&m, None), of(Some(true)));
+        assert_eq!(says(&m, Some("one")), of(Some(true)));
+        assert_eq!(says(&m, Some("two")), of(None));
     }
 
     /// The same app in two panes.

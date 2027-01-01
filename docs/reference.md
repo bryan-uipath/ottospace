@@ -2671,7 +2671,7 @@ the document as Taloplex read it, comments gone; one with a `"""` string is refu
 redirects, and looks its host up itself.
 
 Taloplex makes any other call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the dialog
-names every host it asks for and every one you allowed already. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
+names where that is: the hosts it asks for, those you allowed already and, for a draft, those its app lists besides, the first three of each by name. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
 looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
 
 <a id="an-apps-log"></a>**An app's log.** Taloplex's own [log](#the-log) says what went wrong in an app, with no code of the app's: its errors, a

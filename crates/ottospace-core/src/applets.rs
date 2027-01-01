@@ -155,6 +155,8 @@ pub struct About {
     pub repo: Option<String>,
     /// What it lists in `uses`, asked of the user as it opens (`grants`).
     pub uses: Vec<grants::Line>,
+    /// A repository's that lists any: its files now, which an answer is for (`grants::Answers.stamp`).
+    pub stamp: Option<String>,
     /// Its page erred: there is a file of it (`log::FILE`).
     pub errors: bool,
     /// `app.json`'s `model`: the Claude model that builds it.
@@ -262,12 +264,15 @@ impl Apps {
         self.kept.grants.get(id).map_or(&[], |answers| answers.lines())
     }
 
-    /// Each line `app` lists, with the user's answer to it. None: not asked yet.
-    pub fn may<'a>(&'a self, app: &'a App) -> impl Iterator<Item = (&'a grants::Line, Option<bool>)> {
-        let answers = self.answered(&app.id);
-        let answer =
-            |line: &grants::Line| answers.iter().find(|answer| answer.line == *line).map(|answer| answer.allowed);
-        app.about.uses.iter().map(move |line| (line, answer(line)))
+    /// Each line `app` lists, in its dialog's order, with the user's answer to it. None: not asked yet, or an answer
+    /// for other files.
+    pub fn may<'a>(&'a self, app: &'a App) -> Vec<(&'a grants::Line, Option<bool>)> {
+        let of = |answers: &&grants::Answers| app.about.stamp.as_deref().is_none_or(|now| answers.is_for(now));
+        let answers = self.kept.grants.get(&app.id).filter(of).map_or(&[][..], |answers| answers.lines());
+        let answer = |line: &grants::Line| answers.iter().find(|said| said.line == *line).map(|said| said.allowed);
+        let mut may: Vec<_> = app.about.uses.iter().map(|line| (line, answer(line))).collect();
+        may.sort_by_key(|(line, _)| line.later());
+        may
     }
 
     /// The model that builds app `id`.

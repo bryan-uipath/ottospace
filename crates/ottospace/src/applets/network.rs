@@ -348,10 +348,14 @@ impl Workspace {
     }
 
     /// Each app page that is another document since the last look: what it lists and is not answered is asked.
-    pub(super) fn applets_opened(&mut self) {
+    pub(super) fn applets_opened(&mut self, window: &Window, cx: &mut Context<Self>) {
         let of = |pane: PaneId| Some((pane, self.applet_in(pane)?, self.web.applet_doc_of(pane)?));
         let open: Vec<_> = self.model.panes.iter().filter_map(|pane| of(pane.id)).collect();
-        self.applets.network.opened.retain(|pane, _| open.iter().any(|(of, ..)| of == pane));
+        let gone = |pane: &PaneId, _: &mut String| open.iter().all(|(of, ..)| of != pane);
+        let gone: Vec<PaneId> = self.applets.network.opened.extract_if(gone).map(|(pane, _)| pane).collect();
+        for pane in gone {
+            self.dispatch(Action::AppletGone { pane }, Origin::System, window, cx);
+        }
         for (pane, app, doc) in open {
             if self.applets.network.opened.insert(pane, doc.clone()).as_ref() != Some(&doc) {
                 self.applet_look(&app, pane, doc, None);
@@ -573,7 +577,7 @@ impl Workspace {
         // Neither is filled: what the user lets an app do is theirs to weigh (`docs/ai/ui.md`).
         let button = |id: &'static str, name: &'static str, label: &'static str, press: Press, state: ui::State| {
             let action = ui::dialog::action(id, ui::Button::Secondary(label.into()), &[], state).flex_none();
-            action.child(mark(name)).on_click(click(press)).into_any_element()
+            action.child(mark(name)).child(lays(&laid, None)).on_click(click(press)).into_any_element()
         };
         let close = ui::dialog::close("applet-later", ui::State::Rest).child(mark("later"));
         let close = close.on_click(click(Press::Later));

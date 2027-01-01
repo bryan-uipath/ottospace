@@ -43153,19 +43153,7 @@ fn apps_section_puts_a_question_off_until_the_app_is_opened_anew() {
         pane
     };
     let press = |name: &str, pane: u64| otto.user_click(at(otto.control(&format!("applet-{name}:{pane}")), 0.5, 0.5));
-    let open = || {
-        if otto.drawn()["overlays"]["sidebar"].is_null() {
-            otto.call(json!({"cmd": "section", "section": "apps"}));
-        }
-        let row = otto.wait_for("the app's row, at rest", |o| {
-            let drawn = o.drawn();
-            drawn["overlays"]["sidebar"].as_array()?;
-            let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
-            let row = &drawn["apps_bar"]["rows"][0]["row"];
-            (rest && !row.is_null()).then(|| at(rect(row), 0.3, 0.5))
-        });
-        otto.user_click(row);
-    };
+    let open = || open_first_app(&otto);
     open();
     let pane = card();
     // Typed for the app, or a client's: neither puts it off.
@@ -43320,6 +43308,21 @@ done
     got(json!([3, "unavailable"]));
     otto.call(json!({"cmd": "close", "pane": pane}));
     let (_, body) = open();
+    // Its folder is a link, as the window next draws: its page closes, and its dialog with it. Back, it opens anew.
+    let away = root.join("away");
+    let draws = || {
+        otto.user_key("cmd-;");
+        otto.user_key("escape");
+    };
+    let cards = |o: &Otto| o.call(json!({"cmd": "state"}))["apps_bar"]["cards"].as_array().map_or(0, Vec::len);
+    otto.wait_for("its dialog", |o| (cards(o) == 1).then_some(()));
+    std::fs::rename(&dir, &away).unwrap();
+    std::os::unix::fs::symlink(&away, &dir).unwrap();
+    draws();
+    otto.wait_for("no dialog over no page", |o| (cards(o) == 0).then_some(()));
+    std::fs::remove_file(&dir).unwrap();
+    std::fs::rename(&away, &dir).unwrap();
+    draws();
     allow("read api.example.com");
     otto.user_click(body);
     got(json!([1, 200]));
