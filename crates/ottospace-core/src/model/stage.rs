@@ -79,6 +79,7 @@ impl Model {
             MenuOf::Pane(id) | MenuOf::Title(id) | MenuOf::Link(_, Some(id)) => *id == stage,
             MenuOf::Task(id)
             | MenuOf::HeadProject(id)
+            | MenuOf::HeadRepo(id)
             | MenuOf::HeadPriority(id)
             | MenuOf::Snooze(id)
             | MenuOf::Start(id, _) => talks(&Subject::Task(*id)),

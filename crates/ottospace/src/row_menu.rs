@@ -59,7 +59,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Permission(_) => Some("talk:talk-mode".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::HeadPriority(_) => Some("talk:talk-priority".into()),
-        MenuOf::Task(_) | MenuOf::HeadProject(_) => Some("talk:talk-more".into()),
+        MenuOf::Task(_) | MenuOf::HeadProject(_) | MenuOf::HeadRepo(_) => Some("talk:talk-more".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ReviewBase(at) => Some(crate::stack_strip::control(*at, "base")),
@@ -75,7 +75,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Back => Some("top:back".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
-        MenuOf::Row(ListRow::Task(id)) | MenuOf::TaskProject(id) => Some(format!("task:{id}")),
+        MenuOf::Row(ListRow::Task(id)) | MenuOf::TaskProject(id) | MenuOf::TaskRepo(id) => Some(format!("task:{id}")),
         MenuOf::Row(ListRow::Agent(key)) => Some(format!("agent-menu:{key}")),
         MenuOf::Row(ListRow::RoutineRun(id)) => Some(format!("routine-runmenu:{id}")),
         MenuOf::Pane(id) => Some(format!("slot-dots:{id}")),
@@ -262,6 +262,11 @@ impl Workspace {
                             crate::routines::discuss(&self.model, *task)
                         }
                         (MenuOf::Row(ListRow::Applet(id)), Some(Item::Discuss)) => self.applet_discuss(id),
+                        // The user's alone: it is the app's words.
+                        (of, Some(Item::AppletErrors)) if self.input == Origin::User => {
+                            let pane = if let MenuOf::Pane(pane) = of { Some(*pane) } else { None };
+                            self.model.menu_applet(of).and_then(|id| self.applet_errors(id, pane))
+                        }
                         _ => None,
                     }
                 });

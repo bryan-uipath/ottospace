@@ -621,6 +621,36 @@ mod tests {
         assert_eq!(m.tasks.get(id).and_then(|t| t.repo.as_deref()), Some("/r/r299"));
     }
 
+    /// Set repository… in its row's menu and its conversation's ⋯: the chip's choice, a client's no more than there.
+    /// None once it starts.
+    #[test]
+    fn a_tasks_menu_sets_the_repository_it_starts_in() {
+        use crate::list::ListRow;
+        use crate::row_menu::Item;
+        let choose = |m: &mut Model, of: &MenuOf, item: &dyn Fn(&Model, Item) -> bool| {
+            let at = m.menu_items(of).into_iter().position(|one| item(m, one)).expect("offered");
+            m.update(Action::RowMenuChoose { index: Some(at) });
+        };
+        for head in [false, true] {
+            let (mut m, id) = filed();
+            m.update(Action::ToggleSection { section: crate::Section::Tasks });
+            let (of, then) = match head {
+                true => (MenuOf::Task(id), MenuOf::HeadRepo(id)),
+                false => (MenuOf::Row(ListRow::Task(id)), MenuOf::TaskRepo(id)),
+            };
+            let open = |row: &MenuOf| Action::RowMenu { row: row.clone(), dots: None, keys: false };
+            assert!(m.refusal(&open(&then), Origin::Socket).is_some());
+            m.update(open(&of));
+            choose(&mut m, &of, &|_, item| item == Item::SetRepo);
+            assert_eq!(m.row_menu().map(|(menu, _)| menu.row.clone()), Some(then.clone()));
+            choose(&mut m, &then, &|m, item| m.menu_label(item) == "web");
+            assert!(m.row_menu().is_none());
+            assert_eq!(m.tasks.get(id).and_then(|t| t.repo.as_deref()), Some("/r/web"));
+            m.update(Action::TalkStart);
+            assert!(!m.menu_items(&of).contains(&Item::SetRepo), "started");
+        }
+    }
+
     #[test]
     fn only_the_user_opens_or_takes_from_the_menu() {
         let (mut m, id) = filed();

@@ -18,6 +18,7 @@ pub mod fetch;
 pub mod gh;
 pub mod grants;
 mod graphql;
+pub mod log;
 
 /// The types of what a page may call, for those who write one: the builder, and `config.ts`, which shares them.
 pub const API: &str = include_str!("../assets/api.ts");
@@ -154,6 +155,8 @@ pub struct About {
     pub repo: Option<String>,
     /// What it lists in `uses`, asked of the user at first use (`grants`).
     pub uses: Vec<grants::Line>,
+    /// Its page erred: there is a file of it (`log::FILE`).
+    pub errors: bool,
     /// `app.json`'s `model`: the Claude model that builds it.
     pub model: Option<String>,
 }
@@ -294,6 +297,13 @@ pub enum Refused {
 }
 
 impl Refused {
+    /// The one a page names by its `code`.
+    fn of(code: &str) -> Option<Self> {
+        const ALL: [Refused; 5] =
+            [Refused::BadInput, Refused::TooBig, Refused::Unavailable, Refused::NotApproved, Refused::Busy];
+        ALL.into_iter().find(|refused| refused.code() == code)
+    }
+
     pub fn code(self) -> &'static str {
         match self {
             Refused::BadInput => "bad_input",
@@ -400,6 +410,12 @@ pub enum Call {
     Broke {
         why: String,
     },
+    /// An error of its own, in Design or not, for the log (`log`).
+    Error(log::Failure),
+    /// `taloplex.log`.
+    Log(log::Entry),
+    /// A `get`, `set` or `fetch` the page's side refused, so never sent: for the log.
+    Unsent(log::Said),
     /// What is under comment mode's pointer in it, the outermost first.
     Parts {
         parts: Vec<Part>,
@@ -424,6 +440,8 @@ pub struct Ask {
     pub id: u64,
     /// The document that says so (`web::Bytes`): only it was given the word.
     pub doc: String,
+    /// `get`, `set` or `fetch`, also of a call refused as it is read; else none.
+    pub op: Option<&'static str>,
     pub call: Result<Call, Refused>,
 }
 
@@ -439,6 +457,17 @@ pub fn ask(line: &str) -> Option<Ask> {
     let call = match line["op"].as_str() {
         Some("ready") => Ok(Call::Ready),
         Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
+        Some("error") => line["value"].as_str().ok_or(Refused::BadInput).and_then(log::Failure::read).map(Call::Error),
+        Some("unsent") => key(&line).and_then(|op| {
+            let code = line["value"].as_str().and_then(Refused::of);
+            // The two its own script refuses: any other is what ottospace saw, not the page's to say.
+            let code = code.filter(|code| matches!(code, Refused::BadInput | Refused::TooBig));
+            code.and_then(|code| log::Said::refused(&op, code)).map(Call::Unsent).ok_or(Refused::BadInput)
+        }),
+        Some("log") => key(&line).and_then(|name| {
+            let value = line["value"].as_str().ok_or(Refused::BadInput)?;
+            log::Entry::read(&name, value).map(Call::Log)
+        }),
         Some("parts") => {
             let parts = line["value"].as_str().and_then(|text| serde_json::from_str::<Vec<Part>>(text).ok());
             parts.filter(|parts| parts.len() <= 64).map(|parts| Call::Parts { parts }).ok_or(Refused::BadInput)
@@ -449,17 +478,21 @@ pub fn ask(line: &str) -> Option<Ask> {
         _ => stored(&line),
     };
     let doc = line["doc"].as_str().unwrap_or_default().to_string();
-    Some(Ask { token, id, doc, call })
+    let op = ["get", "set", "fetch"].into_iter().find(|op| line["op"] == *op);
+    Some(Ask { token, id, doc, op, call })
+}
+
+fn key(line: &Value) -> Result<String, Refused> {
+    let key = line["key"].as_str().filter(|key| !key.is_empty() && key.len() <= MAX_KEY);
+    key.map(String::from).ok_or(Refused::BadInput)
 }
 
 /// A line as a call of the store, a page's or `config.ts`'s.
 pub(crate) fn stored(line: &Value) -> Result<Call, Refused> {
-    let key = line["key"].as_str().filter(|key| !key.is_empty() && key.len() <= MAX_KEY);
-    let key = || key.map(String::from).ok_or(Refused::BadInput);
     match line["op"].as_str() {
-        Some("get") => Ok(Call::Get { key: key()? }),
+        Some("get") => Ok(Call::Get { key: key(line)? }),
         Some("set") => {
-            let (key, value) = (key()?, line["value"].as_str().ok_or(Refused::BadInput)?);
+            let (key, value) = (key(line)?, line["value"].as_str().ok_or(Refused::BadInput)?);
             if value.len() > MAX_VALUE { Err(Refused::TooBig) } else { Ok(Call::Set { key, value: value.into() }) }
         }
         _ => Err(Refused::BadInput),
@@ -785,6 +818,15 @@ mod tests {
         m.update(Action::RowMenu { row, dots: None, keys: false });
         assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::Discuss, Item::DeleteApplet]));
         assert_eq!(m.update(Action::RowMenuChoose { index: Some(0) }), vec![], "the shell sends it");
+        // One that erred: its file of them, which the shell opens too.
+        let mut listed = m.applets.listed.clone();
+        listed[0].about.errors = true;
+        m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::RowMenu { row: MenuOf::Row(ListRow::Applet("wheel".into())), dots: None, keys: false });
+        let items = vec![Item::Discuss, Item::AppletErrors, Item::DeleteApplet];
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(items));
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![]);
+        assert!(m.row_menu().is_none());
         let of = |id: &str| Action::AppletDiscuss {
             id: id.into(),
             dir: "/apps/wheel".into(),

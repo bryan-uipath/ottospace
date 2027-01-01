@@ -71,6 +71,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use screencapturekit::cm::CMSampleBufferSCExt;
 use screencapturekit::prelude::*;
 
+use crate::apps::Which;
 use crate::look::rgb;
 
 mod agent_mode;
@@ -2947,6 +2948,7 @@ impl Workspace {
         }
         // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
         self.typing_log.borrow_mut().tick(Instant::now(), None, true);
+        self.applets_logged(true);
         event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len(), "relaunch": self.reopens }));
         // Ideas typed since the last save: only their saves are carried out, no window being there.
         self.save_ideas(|this, action| {
@@ -4693,10 +4695,11 @@ impl Workspace {
             let action = match request {
                 Request::State => None,
                 Request::Quit => Some(Action::Quit),
-                Request::OpenApp { name, axis } => {
+                Request::OpenApp { name, window: id, axis } => {
                     // A task's agent's opens in its workspace; a dead pass opens nothing.
                     let opened = self.model.file_owner(caller, None);
-                    failure = opened.and_then(|task| self.open_app(&name, axis, false, task, window, cx)).err();
+                    let app = (name.as_str(), id.map_or(Which::Main, Which::Window));
+                    failure = opened.and_then(|task| self.open_app(app, axis, false, task, window, cx)).err();
                     None
                 }
                 Request::Split { pane: Some(pane), .. } if self.model.pane(pane).is_none() => {
@@ -7393,11 +7396,11 @@ impl Workspace {
         None
     }
 
-    /// Hosts the app's main window in a pane: of `task`'s workspace, if its agent asked. The error
+    /// Hosts the app's window (`Which`) in a pane: of `task`'s workspace, if its agent asked. The error
     /// also shows in the Apps list.
     fn open_app(
         &mut self,
-        name: &str,
+        app: (&str, Which),
         axis: Axis,
         new_tab: bool,
         task: Option<TaskId>,
@@ -7406,7 +7409,7 @@ impl Workspace {
     ) -> Result<(), String> {
         // Cleared first: a notice hosting sets (a window found off screen) outlives a success.
         self.error = None;
-        let result = self.try_open_app(name, axis, new_tab, task, window, cx);
+        let result = self.try_open_app(app, axis, new_tab, task, window, cx);
         if let Err(err) = &result {
             self.error = Some(err.clone());
         }
@@ -7416,7 +7419,7 @@ impl Workspace {
 
     fn try_open_app(
         &mut self,
-        name: &str,
+        app: (&str, Which),
         axis: Axis,
         new_tab: bool,
         task: Option<TaskId>,
@@ -7426,21 +7429,10 @@ impl Workspace {
         if !self.hosting {
             return Err("window hosting is off in e2e runs".into());
         }
-        let target = match self.host_only {
-            // By pid, not by name: another process may share the canary's name.
-            Some(pid) if capture::name_of(pid).as_deref() == Some(name) => capture::find_pid(pid, window_managed)?,
-            Some(_) => return Err("this test run may host only the app it started".into()),
-            None => match capture::find(name, window_managed) {
-                Ok(target) => target,
-                Err(err) => return Err(err),
-            },
-        };
+        let (name, which) = app;
+        let target = self.app_target(name, which, task)?;
         // An app another agent of the task's call has, any window of it, while they work apart: refused.
-        if let Some(task) = task {
-            let pid = target.window.pid();
-            let mut held = self.hosted.iter().filter(|(_, h)| h.pid == pid);
-            held.try_for_each(|(pane, _)| self.model.apart(*pane, Caller::Task(task)))?;
-        }
+        self.app_apart(target.window.pid(), task)?;
         // Already in a pane: go to it (and its tab) instead of doing nothing.
         if let Some((pane, _)) = self.hosted.iter().find(|(_, h)| h.window_id == target.id) {
             let pane = *pane;
@@ -7550,7 +7542,8 @@ impl Workspace {
                             .is_ok()
                 }
                 None => self.with_origin(launch.origin, |this| {
-                    this.open_app(&app.name, launch.axis, launch.new_tab, None, window, cx).is_ok()
+                    this.open_app((&app.name, Which::Process(app.pid)), launch.axis, launch.new_tab, None, window, cx)
+                        .is_ok()
                 }),
             });
             self.launched_later = false;

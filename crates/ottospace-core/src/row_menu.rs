@@ -116,6 +116,8 @@ pub enum Item {
     DeleteApplet,
     /// An app's row, or its pane's ⋯: the user's answer at this place in `Apps::answered`, taken back.
     AppletLine(u8),
+    /// An app's row, or its pane's ⋯: its file of errors in a viewer (`applets::log::FILE`).
+    AppletErrors,
     /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
@@ -174,6 +176,8 @@ pub enum Item {
     Back(u8),
     /// A task row's Set project…: its projects' menu, in the same place.
     SetProject,
+    /// Set repository…: opens `MenuOf::TaskRepo`, or `HeadRepo`.
+    SetRepo,
     /// A choice there: its place in `Model::project_picks`, and that row's key (as `Start`'s).
     Project(u16, u64),
     /// A task row's priority, 1 most urgent: the inbox sorts by it.
@@ -300,6 +304,7 @@ impl Item {
             Item::DeleteNote => "delete_note",
             Item::DeleteApplet => "delete_app",
             Item::AppletLine(_) => "app_line",
+            Item::AppletErrors => "app_errors",
             Item::Discuss => "discuss",
             Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
@@ -335,6 +340,7 @@ impl Item {
             Item::CrumbFile(_) => "crumb_file",
             Item::Back(_) => "back",
             Item::SetProject => "set_project",
+            Item::SetRepo => "set_repository",
             Item::NoteSet(Key::Icon) => "note_icon",
             Item::NoteSet(Key::Due) => "note_due",
             Item::NoteSet(Key::Link) => "note_link",
@@ -406,6 +412,7 @@ impl Item {
             Item::DeleteNote => "Delete…",
             Item::DeleteApplet => "Delete app…",
             Item::AppletLine(_) => "Take back",
+            Item::AppletErrors => "Show errors",
             Item::Discuss => "Discuss",
             Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
@@ -441,6 +448,7 @@ impl Item {
             Item::CrumbFile(_) => "File",
             Item::Back(_) => "Back",
             Item::SetProject => "Set project…",
+            Item::SetRepo => "Set repository…",
             Item::NoteSet(Key::Icon) => "Icon…",
             Item::NoteSet(Key::Due) => "Due…",
             Item::NoteSet(Key::Link) => "Add link…",
@@ -504,6 +512,10 @@ pub enum MenuOf {
     RowSnooze(crate::tasks::TaskId),
     /// A task row's projects, chosen from its menu's Set project…, while its row is listed.
     TaskProject(crate::tasks::TaskId),
+    /// A task's Set repository…, as its row's menu: the repositories a task not started may start in. From its
+    /// conversation's ⋯: `HeadRepo`.
+    TaskRepo(crate::tasks::TaskId),
+    HeadRepo(crate::tasks::TaskId),
     /// A task's conversation header's ⋯: what its row's right click offers.
     Task(crate::tasks::TaskId),
     /// That menu's Set project.
@@ -545,6 +557,17 @@ pub enum MenuOf {
     Host(crate::hosts::HostId),
     /// What an agent may do unasked on a provider's machine: its row under Coding agents.
     Access(crate::hosts::HostId, crate::runner::RunnerId),
+}
+
+impl MenuOf {
+    /// The choice of a task not started that this menu holds.
+    pub(crate) fn start_pick(&self) -> Option<(crate::tasks::TaskId, StartPick)> {
+        match self {
+            MenuOf::Start(id, pick) => Some((*id, *pick)),
+            MenuOf::TaskRepo(id) | MenuOf::HeadRepo(id) => Some((*id, StartPick::Repo)),
+            _ => None,
+        }
+    }
 }
 
 impl From<ListRow> for MenuOf {
@@ -668,6 +691,7 @@ impl Model {
             MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) if let Some(task) = self.tasks.get(*id) => {
                 let levels = priority_items(task.priority);
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
+                let repo = (self.start_rows(*id, StartPick::Repo).len() > 1).then_some(Item::SetRepo);
                 return (self.waits_to_start(*id).then_some(Item::StartNow).into_iter())
                     .chain(self.starters(*id).into_iter().map(|w| Item::StartOn(w.id)))
                     .chain([Item::Rename])
@@ -675,6 +699,7 @@ impl Model {
                     .chain(self.audited(*id).then_some(Item::Steps))
                     .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
                     .chain(project)
+                    .chain(repo)
                     .chain(levels)
                     .chain(self.slowable(*id).then_some(Item::RunSlower))
                     .chain(self.move_items(*id))
@@ -809,6 +834,10 @@ impl Model {
                 let rows = if shown { self.start_rows(*id, *pick) } else { Vec::new() };
                 return (0..=u16::MAX).zip(&rows).map(|(at, row)| Item::Start(at, row.key())).collect();
             }
+            MenuOf::TaskRepo(id) | MenuOf::HeadRepo(id) => {
+                let rows = self.start_rows(*id, StartPick::Repo);
+                return (0..=u16::MAX).zip(&rows).map(|(at, row)| Item::Start(at, row.key())).collect();
+            }
             MenuOf::Permission(subject) => {
                 let shown = self.talk_lane().as_ref() == Some(subject);
                 let count = if shown && self.talk_modes(subject) { Permission::ALL.len() } else { 0 };
@@ -853,8 +882,8 @@ impl Model {
         items
     }
 
-    /// The app a menu lists the answers of: its row's, or its pane's.
-    fn menu_applet<'a>(&'a self, of: &'a MenuOf) -> Option<&'a str> {
+    /// The app a menu is of: its row's, or its pane's.
+    pub fn menu_applet<'a>(&'a self, of: &'a MenuOf) -> Option<&'a str> {
         match of {
             MenuOf::Row(ListRow::Applet(id)) => Some(id),
             MenuOf::Pane(pane) => match &self.pane(*pane)?.kind {
@@ -866,7 +895,9 @@ impl Model {
     }
 
     fn applet_items(&self, id: &str) -> impl Iterator<Item = Item> + use<> {
-        (0..self.applets.answered(id).len()).map(|at| Item::AppletLine(at as u8))
+        let errors = self.applets.listed.iter().any(|app| app.id == id && app.about.errors);
+        let lines = (0..self.applets.answered(id).len()).map(|at| Item::AppletLine(at as u8));
+        errors.then_some(Item::AppletErrors).into_iter().chain(lines)
     }
 
     /// A slot's menu: Edit slot…, Offer again (while it passed over any), Give back the window
@@ -1090,8 +1121,8 @@ impl Model {
             }
             // Its name, the task's own checked: `✓ codex`.
             Item::Start(at, _) => {
-                let MenuOf::Start(id, pick) = &menu.row else { return String::new() };
-                let Some(row) = self.start_rows(*id, *pick).into_iter().nth(usize::from(at)) else {
+                let Some((id, pick)) = menu.row.start_pick() else { return String::new() };
+                let Some(row) = self.start_rows(id, pick).into_iter().nth(usize::from(at)) else {
                     return String::new();
                 };
                 format!("{}{}", if row.on { "✓ " } else { "" }, row.name)
@@ -1113,9 +1144,11 @@ impl Model {
     /// Whether `of`'s menu can be open: its row is listed, or the transcript is shown; and it offers something.
     fn menu_there(&self, of: &MenuOf) -> bool {
         let there = match of {
-            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => self.task_listed(*id),
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) | MenuOf::TaskRepo(id) => {
+                self.task_listed(*id)
+            }
             MenuOf::Row(row) => self.list_rows().contains(row),
-            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadPriority(id) => {
+            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadRepo(id) | MenuOf::HeadPriority(id) => {
                 self.talk.as_ref().is_some_and(|talk| talk.open && self.hosted(&talk.task).task() == Some(*id))
             }
             MenuOf::ProjectPriority(path) => {
@@ -1489,6 +1522,14 @@ impl Model {
                 let keys = menu.selected.is_some();
                 return Some(Action::RowMenu { row: MenuOf::HeadProject(*id), dots: menu.dots, keys });
             }
+            (MenuOf::Row(ListRow::Task(id)), Item::SetRepo) => {
+                let keys = menu.selected.is_some();
+                return Some(Action::RowMenu { row: MenuOf::TaskRepo(*id), dots: menu.dots, keys });
+            }
+            (MenuOf::Task(id), Item::SetRepo) => {
+                let keys = menu.selected.is_some();
+                return Some(Action::RowMenu { row: MenuOf::HeadRepo(*id), dots: menu.dots, keys });
+            }
             (MenuOf::Row(ListRow::ProjectEntry(path)), Item::NotePriority) => {
                 let keys = menu.selected.is_some();
                 return Some(Action::RowMenu { row: MenuOf::ProjectPriority(path.clone()), dots: menu.dots, keys });
@@ -1519,6 +1560,10 @@ impl Model {
             (MenuOf::Row(ListRow::RoutineRun(_) | ListRow::Applet(_)), Item::Discuss) => {
                 return Some(Action::RowMenuClose);
             }
+            // As Discuss: the shell knows where the file is.
+            (MenuOf::Row(ListRow::Applet(_)) | MenuOf::Pane(_), Item::AppletErrors) => {
+                return Some(Action::RowMenuClose);
+            }
             // Waits as the row's `diff` does (visual mode).
             (MenuOf::Row(ListRow::Routine(name)), Item::OpenDiff) => {
                 return Some(Action::RoutineDiff { name: name.clone() });
@@ -1534,7 +1579,7 @@ impl Model {
             )
             | (MenuOf::HeadPriority(_), Item::Priority(_))
             | (MenuOf::TaskProject(_) | MenuOf::HeadProject(_), Item::Project(..))
-            | (MenuOf::Start(..), Item::Start(..)) => {
+            | (MenuOf::Start(..) | MenuOf::TaskRepo(_) | MenuOf::HeadRepo(_), Item::Start(..)) => {
                 return Some(Action::RowMenuClose);
             }
             (MenuOf::Space(id), Item::Rename) => *id,
@@ -1649,9 +1694,10 @@ impl Model {
             }
             return;
         }
-        if let Some(RowMenu { row: MenuOf::Start(id, pick), selected, .. }) = &menu {
+        if let Some((RowMenu { selected, .. }, (id, pick))) = menu.as_ref().and_then(|m| Some((m, m.row.start_pick()?)))
+        {
             if let Some(at) = index.or(*selected) {
-                self.start_pick(*id, *pick, at, effects);
+                self.start_pick(id, pick, at, effects);
             }
             return;
         }

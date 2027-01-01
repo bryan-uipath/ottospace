@@ -14,6 +14,7 @@ use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*,
 use ottospace_core::applets::fetch::{self, Request};
 use ottospace_core::applets::gh::{self, Asked};
 use ottospace_core::applets::grants::{Line, Use};
+use ottospace_core::applets::log::{Did, SLOW_MS, Said, Who};
 use ottospace_core::applets::{self, Ask, Refused};
 use ottospace_core::{Action, Origin, PaneId, calendar, theme};
 
@@ -33,6 +34,9 @@ pub(super) struct Call {
     host: String,
     /// As its line says, `gh` makes it.
     gh: Option<Asked>,
+    /// Whose it is, for the log; and its app.json lists `host`: else that is the page's words.
+    who: Who,
+    listed: bool,
 }
 
 /// What an app's files said as its page asked.
@@ -51,7 +55,28 @@ pub(super) struct Looked {
 struct Running {
     app: String,
     call: Call,
+    since: Instant,
     stop: Arc<AtomicBool>,
+}
+
+/// What came of one: as its page is told, and for the log.
+pub(super) struct Answer {
+    text: String,
+    status: u16,
+    bytes: usize,
+}
+
+impl Answer {
+    fn new(status: u16, body: &str) -> Self {
+        let text = serde_json::json!({ "status": status, "body": body }).to_string();
+        Self { text, status, bytes: body.len() }
+    }
+}
+
+/// How a request ended, and how long it took (ms), read as it ends: the window may be late to hear.
+pub(super) struct Came {
+    answer: Result<Answer, Refused>,
+    ms: u64,
 }
 
 #[derive(Default)]
@@ -60,7 +85,7 @@ pub(super) struct Network {
     waiting: HashMap<u64, (String, Call)>,
     running: HashMap<u64, Running>,
     /// When each card was first drawn.
-    seen: std::cell::RefCell<HashMap<(PaneId, u64), Instant>>,
+    seen: std::cell::RefCell<HashMap<(PaneId, u64), (Instant, bool)>>,
 }
 
 /// An address and its host, as it is asked for: `https:`, a name, no port or login of its own. No fragment.
@@ -75,9 +100,9 @@ fn target(url: &str) -> Option<(String, String)> {
 }
 
 impl Call {
-    pub(super) fn new(pane: PaneId, ask: Ask, request: Request) -> Result<Self, Refused> {
+    pub(super) fn new(who: Who, pane: PaneId, ask: Ask, request: Request) -> Result<Self, Refused> {
         let (url, host) = target(&request.url).ok_or(Refused::BadInput)?;
-        Ok(Self { pane, ask, request, url, host, gh: None })
+        Ok(Self { pane, ask, request, url, host, gh: None, who, listed: false })
     }
 
     /// App `id`'s files now, on the thread that answers pages. `design`: as in `Work`;
@@ -119,6 +144,7 @@ impl Call {
             Some((uses, stamp, keeps))
         })();
         let found = found.ok_or(Refused::Unavailable).and_then(|found| {
+            self.listed = found.0.iter().any(|line| line.host == self.host);
             // Parsed before it is asked: whether it writes is in its document.
             if found.0.iter().any(|line| line.host == self.host && line.login.is_some()) {
                 self.gh = Some(gh::asked(&self.request, &self.url)?);
@@ -161,8 +187,8 @@ fn addresses(host: &str) -> Option<Vec<IpAddr>> {
     calendar::may_pin(&found).then_some(found)
 }
 
-/// The request made, until `stop`: `{status, body}` as JSON. Why it failed goes no further than its code.
-fn made(call: &Request, url: &str, host: &str, stop: &AtomicBool) -> Result<String, Refused> {
+/// The request made, until `stop`. Why it failed goes no further than its code.
+fn made(call: &Request, url: &str, host: &str, stop: &AtomicBool) -> Result<Answer, Refused> {
     // A test run's stand-in for curl reads the same config; nothing is looked up.
     let test = std::env::var_os("OTTOSPACE_E2E").and(std::env::var_os("OTTOSPACE_CURL"));
     let pins = if test.is_some() { Vec::new() } else { addresses(host).ok_or(Refused::Unavailable)? };
@@ -177,7 +203,7 @@ fn sent(
     host: &str,
     pins: &[IpAddr],
     stop: &AtomicBool,
-) -> Result<String, Refused> {
+) -> Result<Answer, Refused> {
     let body =
         call.body.as_ref().map(|body| Held::new(body.as_bytes())).transpose().map_err(|_| Refused::Unavailable)?;
     let file = body.as_ref().map(|held| held.0.to_str().ok_or(Refused::Unavailable)).transpose()?;
@@ -197,14 +223,14 @@ fn sent(
         return Err(Refused::TooBig);
     }
     match said.err.trim().parse::<u16>() {
-        Ok(status @ 100..) if said.ok => Ok(serde_json::json!({ "status": status, "body": said.out }).to_string()),
+        Ok(status @ 100..) if said.ok => Ok(Answer::new(status, &said.out)),
         _ => Err(Refused::Unavailable),
     }
 }
 
 /// The request made by the user's `gh`, its token never seen here: what it says on stderr is dropped, and of its answer
 /// the headers. In no repository's folder: gh would read its config.
-fn by_gh(asked: Asked, stop: &AtomicBool) -> Result<String, Refused> {
+fn by_gh(asked: Asked, stop: &AtomicBool) -> Result<Answer, Refused> {
     let gh = crate::prs::found().ok_or(Refused::Unavailable)?;
     let mut command = crate::prs::command(&gh);
     // Its debug log has requests in it; another host or repository the shell names is not for this one.
@@ -223,7 +249,7 @@ fn by_gh(asked: Asked, stop: &AtomicBool) -> Result<String, Refused> {
     if body.len() as u64 > fetch::MAX_ANSWER || said.out.len() as u64 >= most {
         return Err(Refused::TooBig);
     }
-    Ok(serde_json::json!({ "status": status, "body": body }).to_string())
+    Ok(Answer::new(status, body))
 }
 
 impl Workspace {
@@ -256,14 +282,40 @@ impl Workspace {
         cx.notify();
     }
 
-    fn applet_refused(&self, call: &Call, why: Refused) {
+    /// Each card drawn, to the log, once: one behind another in its pane was not asked yet.
+    pub(super) fn applets_asked(&mut self) {
+        let seen = self.applets.network.seen.get_mut();
+        let new = |card: &&applets::grants::Card| {
+            let of = card.calls.first().and_then(|n| seen.get_mut(&(card.pane, *n)));
+            of.is_some_and(|(_, told)| !std::mem::replace(told, true))
+        };
+        for card in self.model.applets.cards.iter().filter(new).cloned().collect::<Vec<_>>() {
+            self.applet_card_said(card, Did::Asked);
+        }
+    }
+
+    fn applet_card_said(&mut self, card: applets::grants::Card, did: Did) {
+        let who = self.applet_who(&card.app, Some(card.pane));
+        self.applet_said(&who, &Said::Permission { host: card.line.host.clone(), line: Some(card.line), did });
+    }
+
+    fn applet_refused(&mut self, call: &Call, why: Refused) {
+        self.applet_fetched(call, Err(why), 0, 0);
         self.web.applet_run(call.pane, &script(&call.ask, Err(why)));
+    }
+
+    /// A call is over: the log is told of one that failed, was refused or was slow.
+    fn applet_fetched(&mut self, call: &Call, came: Result<u16, Refused>, ms: u64, bytes: usize) {
+        let host = call.listed.then(|| call.host.clone());
+        if let Some(said) = Said::fetch(host, call.gh.is_some(), came, ms, bytes) {
+            self.applet_said(&call.who, &said);
+        }
     }
 
     /// `Effect::AppletMay`: the request is made, or its page told why not.
     pub(crate) fn applet_may(&mut self, n: u64, may: Result<(), Refused>) {
         let Some((app, call)) = self.applets.network.waiting.remove(&n) else { return };
-        self.applet_calls_gone();
+        self.applets_fetched();
         let running = &mut self.applets.network.running;
         let full = running.values().filter(|one| one.app == app).count() >= fetch::AT_ONCE;
         if let Err(why) = may.and(if full { Err(Refused::Busy) } else { Ok(()) }) {
@@ -271,37 +323,52 @@ impl Workspace {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let (request, url, host, gh) = (call.request.clone(), call.url.clone(), call.host.clone(), call.gh.clone());
-        running.insert(n, Running { app, call, stop: stop.clone() });
+        running.insert(n, Running { app, call, since: Instant::now(), stop: stop.clone() });
         let done = self.applets.fetched.0.clone();
         std::thread::spawn(move || {
+            let began = Instant::now();
             let answer = match gh {
                 Some(asked) => by_gh(asked, &stop),
                 None => made(&request, &url, &host, &stop),
             };
-            let _ = done.send((n, answer));
+            let _ = done.send((n, Came { answer, ms: began.elapsed().as_millis() as u64 }));
             web::PAINTED.ring();
         });
     }
 
-    /// The requests of a document no longer there end: they are nobody's, and none of the next one's four.
+    /// The requests of a document no longer there end: they are nobody's, and none of the next one's four. One that hung
+    /// until then is told as slow.
     fn applet_calls_gone(&mut self) {
         let web = &self.web;
         let gone = |_: &u64, one: &mut Running| web.applet_doc(one.call.pane, &one.call.ask.doc).is_none();
-        self.applets.network.running.extract_if(gone).for_each(|(_, one)| one.stop.store(true, SeqCst));
-    }
-
-    /// The requests that are over, to their pages.
-    pub(super) fn applets_fetched(&mut self) {
-        self.applet_calls_gone();
-        while let Ok((n, answer)) = self.applets.fetched.1.try_recv() {
-            if let Some(Running { call, .. }) = self.applets.network.running.remove(&n) {
-                self.web.applet_run(call.pane, &script(&call.ask, answer));
+        let ended: Vec<Running> = self.applets.network.running.extract_if(gone).map(|(_, one)| one).collect();
+        for Running { call, since, stop, .. } in ended {
+            stop.store(true, SeqCst);
+            let ms = since.elapsed().as_millis() as u64;
+            if ms >= SLOW_MS {
+                self.applet_fetched(&call, Err(Refused::Unavailable), ms, 0);
             }
         }
     }
 
+    /// The requests that are over, to their pages; the log is told of one whose page went meanwhile too.
+    pub(super) fn applets_fetched(&mut self) {
+        while let Ok((n, Came { answer, ms })) = self.applets.fetched.1.try_recv() {
+            if let Some(Running { call, .. }) = self.applets.network.running.remove(&n) {
+                let came = answer.as_ref().map(|answer| answer.status).map_err(|why| *why);
+                let bytes = answer.as_ref().map_or(0, |answer| answer.bytes);
+                self.applet_fetched(&call, came, ms, bytes);
+                self.web.applet_run(call.pane, &script(&call.ask, answer.map(|answer| answer.text)));
+            }
+        }
+        self.applet_calls_gone();
+        self.applets_asked();
+    }
+
     /// `Effect::AppletStop`: `app`'s requests to `host` end now, unanswered by it.
     pub(crate) fn applet_stop(&mut self, app: &str, host: &str) {
+        let taken = Said::Permission { host: host.into(), line: None, did: Did::TakenBack };
+        self.applet_said(&self.applet_who(app, None), &taken);
         let ended = self.applets.network.running.extract_if(|_, one| one.app == app && one.call.host == host);
         let ended: Vec<Running> = ended.map(|(_, one)| one).collect();
         for Running { call, stop, .. } in ended {
@@ -313,17 +380,22 @@ impl Workspace {
     /// A button of `pane`'s card (`applet-<name>:<pane>`), clicked: it has no sneak label (`sneak::permission`).
     fn click_applet_card(&mut self, name: &str, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
         let first = |card: &&applets::grants::Card| card.pane == pane;
-        let Some(n) = self.model.applets.cards.iter().find(first).and_then(|card| card.calls.first().copied()) else {
-            return;
-        };
+        let card = self.model.applets.cards.iter().find(first);
+        let Some((n, card)) = card.and_then(|card| Some((*card.calls.first()?, card.clone()))) else { return };
         let seen = self.applets.network.seen.borrow().get(&(pane, n)).copied();
-        if seen.is_some_and(|since| since.elapsed() >= ARMED) {
-            let allowed = match name {
-                "allow" => Some(true),
-                "block" => Some(false),
-                _ => None,
+        if seen.is_some_and(|(since, _)| since.elapsed() >= ARMED) {
+            self.applets_asked();
+            // × is no answer: neither yes nor no.
+            let (allowed, did) = match name {
+                "allow" => (Some(true), Did::Allowed),
+                "block" => (Some(false), Did::Refused),
+                _ => (None, Did::Later),
             };
             self.dispatch(Action::AppletAnswer { pane, n, allowed }, self.input, window, cx);
+            // Only the user's is taken: the card is then gone.
+            if !self.model.applets.cards.iter().any(|card| card.calls.first() == Some(&n)) {
+                self.applet_card_said(card, did);
+            }
             cx.notify();
         }
     }
@@ -344,7 +416,7 @@ impl Workspace {
         let n = *card.calls.first()?;
         let mut seen = self.applets.network.seen.borrow_mut();
         seen.retain(|(of, n), _| cards.iter().any(|card| card.pane == *of && card.calls.first() == Some(n)));
-        seen.entry((pane, n)).or_insert_with(Instant::now);
+        seen.entry((pane, n)).or_insert_with(|| (Instant::now(), false));
         let mark = |name: &str| self.controls.mark(format!("applet-{name}:{pane}"));
         let click = |name: &'static str| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
@@ -385,7 +457,8 @@ pub(super) mod tests {
         let ask = r#"{"token":"0123456789abcdef","id":1,"op":"fetch","value":"{\"url\":\"https://a.example.com/\",\"method\":\"GET\",\"headers\":[]}"}"#;
         let ask = applets::ask(ask).unwrap();
         let Ok(applets::Call::Fetch(request)) = ask.call.clone() else { panic!("{ask:?}") };
-        let call = Call::new(1, ask, request).unwrap();
+        let who = Who { app: "1a2b3c4d".into(), draft: false, repo: false };
+        let call = Call::new(who, 1, ask, request).unwrap();
         call.look("a".into(), place, design, served.map(Arc::from), bound).found.ok().map(|(_, _, keeps)| keeps)
     }
 
@@ -430,16 +503,16 @@ pub(super) mod tests {
         let ask = r#"{"token":"0123456789abcdef","id":1,"op":"fetch","value":"{\"url\":\"https://a.example/\",\"method\":\"POST\",\"headers\":[],\"body\":\"secret\"}"}"#;
         let Some(Ok(applets::Call::Fetch(request))) = applets::ask(ask).map(|ask| ask.call) else { panic!() };
         let go = |stop: bool| sent(&curl, &request, "https://a.example/", "a.example", &[], &AtomicBool::new(stop));
-        let answer: serde_json::Value = serde_json::from_str(&go(false).unwrap()).unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&go(false).unwrap().text).unwrap();
         assert_eq!(answer, serde_json::json!({ "status": 302, "body": "-q --config -|secret|600\n" }));
         let left = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten();
         let ours = format!("ottospace-applet-{}-", std::process::id());
         assert_eq!(left.filter(|e| e.file_name().to_string_lossy().starts_with(&ours)).count(), 0, "a body is left");
         std::fs::write(&curl, "#!/bin/sh\nexec sleep 20\n").unwrap();
         let began = Instant::now();
-        assert_eq!(go(true), Err(Refused::Unavailable));
+        assert_eq!(go(true).err(), Some(Refused::Unavailable));
         assert!(began.elapsed() < Duration::from_secs(10), "taken back, it ends");
         std::fs::write(&curl, "#!/bin/sh\nhead -c 6000000 /dev/zero | tr '\\0' a\nprintf 200 >&2\n").unwrap();
-        assert_eq!(go(false), Err(Refused::TooBig));
+        assert_eq!(go(false).err(), Some(Refused::TooBig));
     }
 }

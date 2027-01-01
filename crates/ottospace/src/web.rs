@@ -213,8 +213,12 @@ const PARTS: &str = include_str!("../assets/applet/parts.css");
 /// `doc` names this document, by which its asks are known; `design`: it is loaded in Design.
 fn app_head(theme: &ottospace_core::theme::Theme, doc: &str, design: bool) -> String {
     let otto = include_str!("../assets/applet/otto.js");
-    let says = format!("<script>window.__ottoDoc=\"{doc}\";window.__ottoLoad={design}</script>");
-    format!("<!doctype html><meta charset=utf-8>{says}<script>{otto}</script>{}", app_style(theme))
+    let rest = format!("<script>{otto}</script>{}", app_style(theme));
+    // Its lines, so that an error's is told as the app's own file has it.
+    let above = rest.matches('\n').count();
+    let says =
+        format!("<script>window.__ottoDoc=\"{doc}\";window.__ottoLoad={design};window.__ottoAbove={above}</script>");
+    format!("<!doctype html><meta charset=utf-8>{says}{rest}")
 }
 
 /// The theme's colours (`theme_script` replaces them), then the sizes and parts.
