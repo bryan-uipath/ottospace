@@ -15418,6 +15418,51 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// What this Mac's own worker runs for another Mac is on the Curtain, read from the worker's socket: its
+/// repository's city and row, with no agent of ours.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_curtain_shows_what_this_macs_worker_runs() {
+    use std::io::{BufRead, BufReader, Write};
+    let root = support::temp(&format!("ottospace-e2e-curtain-hosted-{}", std::process::id()));
+    let repo = root.join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["remote", "add", "origin", "git@github.com:Made-Up/app.git"]);
+    let repo = repo.canonicalize().unwrap();
+    // A short name: a socket's path holds 103 bytes.
+    let home = user_folder("hw", &json!({"repos": [repo], "restore_layout": false}).to_string());
+    std::fs::create_dir_all(home.join("worker")).unwrap();
+    // The worker's half: one job, in a turn.
+    let listener = std::os::unix::net::UnixListener::bind(home.join("worker/control.sock")).unwrap();
+    let job = json!({"id": "1", "main": "studio", "main_key": "00", "alias": "app", "running": true,
+        "lease_left": null, "cwd": repo, "turn": true, "waiting": 0});
+    let policy = serde_json::to_value(ottospace_worker_core::policy::Policy::default()).unwrap();
+    let state = json!({"mains": [], "jobs": [job], "policy": policy, "locked": false});
+    let reply = json!({"ok": true, "text": "", "state": state}).to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let mut asked = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut asked);
+            let _ = writeln!(&stream, "{reply}");
+        }
+    });
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("OTTOSPACE_CURTAIN_BOARD", "1"),
+    ];
+    let otto = Otto::launch_with("curtain-hosted", &env);
+    otto.wait_for("the repository is listed", |o| {
+        o.call(json!({"cmd": "state"}))["repos_bar"][0].is_object().then_some(())
+    });
+    otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    let rows = json!([{"name": "Made-Up/app", "working": 1, "waiting": 0, "needs_you": 0, "here": true}]);
+    otto.wait_for("its repository's row, its city showing", |o| {
+        (o.call(json!({"cmd": "state"}))["curtain_drawn"]["board"]["rows"] == rows).then_some(())
+    });
+}
+
 /// An agent's question, written beside it on its city, is nowhere on the Curtain's.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -22477,9 +22522,10 @@ fn call_setup(name: &str, fixtures: &[(&str, String)], extra: &[(String, String)
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"]);
     std::fs::rename(root.join("bin/claude"), root.join("bin/stand-in")).unwrap();
     let script = r#"#!/bin/sh
-case "$PWD" in *-bob) who=bob ;; *-alice) who=alice ;; *) who=host ;; esac
+case "$PWD" in *-bob|*-bob-[0-9]*) who=bob ;; *-alice|*-alice-[0-9]*) who=alice ;; *) who=host ;; esac
 export FAKE_DIR="$ROOT/record/$who" FAKE_FIXTURES="$ROOT/fixtures/$who"
 mkdir -p "$FAKE_DIR"
+pwd >"$FAKE_DIR/cwd"
 # `dies`, a line for each start that ends before it reads anything (KILL: no crash report on this Mac).
 if [ -s "$FAKE_FIXTURES/dies" ]; then
   sed -i '' 1d "$FAKE_FIXTURES/dies"
@@ -22570,6 +22616,79 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
     assert_eq!(head(&otto), tasks);
     otto.wait_for("no tab moved", |o| (o.control("talk:lane:2") == tab).then_some(()));
     assert_eq!(state(&otto)["drawer"]["note"], Value::Null);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Two agents tagged in a running task, twice: its agent saves a handoff, each reviews in a worktree of its
+/// own with the new file it names, then its agent is told both answers; the file stays as it was. Each
+/// round's board is under its message.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_calls_rounds_in_a_running_task_each_draw_a_board_in_chromium() {
+    // The handoff turns last while the test saves one by its pass.
+    let fixtures = [
+        ("bob/turn1.jsonl", said("Keep both versions.")),
+        ("alice/turn1.jsonl", said("Use a key per draft.")),
+        ("host/turn1.jsonl", said("The proposal is written.")),
+        ("host/turn2.jsonl", format!("{}\n{}", r#"{"_sleep":3}"#, said("Handoff saved."))),
+        ("host/turn3.jsonl", said("Two edits suggested.")),
+        ("host/turn4.jsonl", format!("{}\n{}", r#"{"_sleep":3}"#, said("Handoff saved."))),
+        ("host/turn5.jsonl", said("Nothing left.")),
+    ];
+    let name = "call-rounds";
+    let extra = [("OTTOSPACE_FEATURES", "calls"), ("FAKE_SAY_PASS", "1")];
+    let (root, env) = call_setup(name, &fixtures, &extra.map(|(key, value)| (key.into(), value.into())));
+    let otto = launch_env(name, &env);
+    let read = |file: &str| std::fs::read_to_string(root.join("record").join(file)).unwrap_or_default();
+    let line = |file: &str| {
+        otto.wait_for(file, |_| {
+            Some(read(file)).filter(|text| text.ends_with('\n')).map(|text| text.trim().to_string())
+        })
+    };
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let board = |o: &Otto| state(o)["drawer"]["page"]["rows"]["board"].clone();
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "write a proposal >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let (pass, home) = (line("host/pass"), PathBuf::from(line("host/cwd")));
+    let quiet = |o: &Otto| {
+        let chat = state(o)["drawer"]["native"]["chats"]["1"]["transcript"].clone();
+        (chat["live"] == true && chat["turn"].is_null()).then_some(())
+    };
+    otto.wait_for("the turn's end", quiet);
+    std::fs::write(home.join("proposal.md"), "Last write wins.\n").unwrap();
+    for (round, words) in [(1, "first"), (2, "again")] {
+        let starts = |who: &str| read(&format!("{who}/starts")).lines().count();
+        otto.user_click(at(otto.wait_for("the composer", |o| o.control_opt("talk:field")), 0.5, 0.5));
+        let typed: Vec<String> = words.chars().map(String::from).collect();
+        otto.user_key(&format!("@ b o b space @ a l i c e space {} enter", typed.join(" ")));
+        // Asked for a handoff; nobody starts before its turn is over.
+        otto.wait_for("the ask", |_| (read("host/stdin").matches("task_handoff").count() >= round).then_some(()));
+        let save = json!({"cmd": "task_handoff", "pass": pass, "summary": format!("note-{words}"),
+            "files": ["proposal.md"]});
+        otto.call(save);
+        for who in ["bob", "alice"] {
+            otto.wait_for("a member's start", |_| (starts(who) == round).then_some(()));
+            otto.wait_for("its words", |_| {
+                let told = read(&format!("{who}/stdin"));
+                (told.contains(words) && told.contains(&format!("note-{words}"))).then_some(())
+            });
+            let at = PathBuf::from(line(&format!("{who}/cwd")));
+            assert_ne!(at, home, "{who} has a worktree of its own");
+            assert_eq!(std::fs::read_to_string(at.join("proposal.md")).unwrap(), "Last write wins.\n");
+        }
+        let told = otto.wait_for("both answers", |_| {
+            Some(read("host/stdin")).filter(|text| text.matches("Use a key per draft.").count() == round)
+        });
+        assert_eq!(told.matches("Keep both versions.").count(), round, "{told}");
+        let over = otto.wait_for("its board folded", |o| Some(board(o)).filter(|b| b["open"] == false));
+        assert_eq!(over["posts"], 2, "{over}");
+        otto.wait_for("the sum-up's end", quiet);
+    }
+    assert_eq!(std::fs::read_to_string(home.join("proposal.md")).unwrap(), "Last write wins.\n");
+    assert_eq!(read("host/starts").lines().count(), 1, "its agent's own session all along");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

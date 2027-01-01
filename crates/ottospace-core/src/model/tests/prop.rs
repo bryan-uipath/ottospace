@@ -11,9 +11,10 @@ use crate::ax_mode::By;
 use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
-use crate::call::{Call, Member, Phase, Seat};
+use crate::call::{Call, Member, Phase, Round, Seat};
 use crate::clip::{Amount, Verb};
 use crate::compose::{Known, Names, PathFound, SkillName};
+use crate::curtain::Hosted;
 use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
@@ -1255,7 +1256,16 @@ impl Gen<'_> {
             [Phase::Filed, Phase::Filed, Phase::Apart, Phase::Closing, Phase::Answer, Phase::Over, Phase::Paused];
         let phase = self.rng.pick(&phases);
         let answered = matches!(phase, Phase::Answer | Phase::Over) && self.rng.coin();
-        Call { phase, answered, shared: self.rng.one_in(4), ..Call::new(members) }
+        // A running task's round, half the time as its agent saves the handoff.
+        let round = (phase != Phase::Filed && self.rng.one_in(3)).then(|| Round {
+            message: "@bob @ana look".into(),
+            images: Vec::new(),
+            before: self.rng.coin().then_some(1),
+            was: None,
+            handed: self.rng.coin(),
+        });
+        let phase = if round.is_some() && self.rng.coin() { Phase::Handoff } else { phase };
+        Call { round, phase, answered, shared: self.rng.one_in(4), ..Call::new(members) }
     }
 
     fn kept_task(&mut self) -> Task {
@@ -1310,6 +1320,7 @@ impl Gen<'_> {
             call: None,
             asleep: None,
             board: self.rng.one_in(4).then(|| self.call()),
+            rounds: if self.rng.one_in(8) { vec![self.call()] } else { Vec::new() },
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
@@ -2359,6 +2370,7 @@ const MAKERS: &[Make] = &[
     |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
     |_| Action::CurtainFrontLost,
+    |g| Action::SetHosted { jobs: vec![Hosted { dir: g.name(DIRS), asks: g.rng.coin() }] },
     |g| Action::SetPower {
         power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
         battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),
@@ -5759,11 +5771,16 @@ fn check_members(m: &Model) -> Result<(), String> {
         ensure!(host.is_some(), "member {} of {:?}, which is not on the list", t.id, t.member_of);
         ensure!(m.task_space(t.id) == m.task_space(m.tasks.host(t.id)), "member {} is not in its task's space", t.id);
     }
+    for task in &m.tasks.list {
+        ensure!(task.rounds.iter().all(|call| call.phase == Phase::Over), "task {}'s past call goes on", task.id);
+        let round = task.board.as_ref().filter(|call| call.round.is_some());
+        ensure!(round.is_none_or(|call| call.phase != Phase::Filed), "task {}'s round is filed", task.id);
+    }
     for (task, call) in m.tasks.list.iter().filter_map(|task| Some((task, task.board.as_ref()?))) {
         let mine = |id: TaskId| m.tasks.members.iter().any(|t| t.id == id && t.member_of == Some(task.id));
         ensure!(call.members.len() <= crate::call::MOST, "task {} calls {} agents", task.id, call.members.len());
         ensure!(call.members.iter().filter_map(|m| m.task).all(mine), "task {} calls a task not its member", task.id);
-        let begun = !matches!(call.phase, Phase::Filed | Phase::Apart);
+        let begun = !matches!(call.phase, Phase::Filed | Phase::Handoff | Phase::Apart);
         ensure!(!begun || call.members.iter().all(Member::settled), "{:?}, a member not through", call.phase);
         ensure!(
             !call.answered || matches!(call.phase, Phase::Answer | Phase::Over),
@@ -11271,10 +11288,12 @@ impl Run {
                         && (matches!(action, Action::TaskDone { id } | Action::TaskDoneAsked { id, .. } if id == host)
                             || (matches!(action, Action::QuitConfirm) && done_asked == Some(host)));
                     let through = host != *task
-                        && m.tasks
-                            .get(host)
-                            .and_then(|t| t.board.as_ref())
-                            .is_some_and(|call| matches!(call.phase, Phase::Closing | Phase::Answer));
+                        && m.tasks.get(host).and_then(|t| t.board.as_ref()).is_some_and(|call| match call.phase {
+                            Phase::Closing | Phase::Answer => true,
+                            // A round whose own agent is gone: its answers wait for it.
+                            Phase::Paused => call.round.is_some(),
+                            _ => false,
+                        });
                     // The user's yes to "Remove this worktree?" alone forces it, its changes with it.
                     let discards = user && matches!(action, Action::QuitConfirm) && discard_asked == Some(*task);
                     // Only on its task's own branch.
@@ -12143,6 +12162,30 @@ const CALLS: &[(&str, Setup)] = &[
         ],
     ),
     (
+        // A running task's message tagged two agents: its own saves their handoff.
+        "round",
+        &[
+            |_| Action::SetRepoDirs { dirs: RepoDirs { worktrees: Some("/w".into()), ..Default::default() } },
+            |_| Action::SetRepos { repos: vec![app_repo(&[])] },
+            |_| filed("host"),
+            |m| {
+                let mut task = m.tasks.list[0].clone();
+                task.repo = Some("/code/app".into());
+                Action::RestoreTasks { tasks: vec![task], floor: 0 }
+            },
+            |_| Action::TaskTalk { id: 1 },
+            |_| Action::TalkStart,
+            |_| Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 },
+            |_| Action::AgentEvents {
+                task: Subject::Task(1),
+                events: vec![Said::TurnFinished { outcome: Outcome::Completed }],
+                at: 2,
+            },
+            |_| Action::FieldEdit { edit: Edit::Insert("@claude @codex look".into()) },
+            |_| Action::TalkSend,
+        ],
+    ),
+    (
         // Begun by its task's start, its members' worktrees made and both at work.
         "apart",
         &[
@@ -12417,6 +12460,7 @@ fn code(sent: &Envelope) -> String {
         "ModelTokens",
         "Worker",
         "HostId",
+        "Hosted",
         "Vitals",
         "Job",
         "Rect",

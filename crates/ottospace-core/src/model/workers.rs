@@ -4310,6 +4310,7 @@ pub(super) mod tests {
             seed: 0,
             refused: Vec::new(),
             from: None,
+            with: Vec::new(),
             tail: String::new(),
             why: None,
             there: false,

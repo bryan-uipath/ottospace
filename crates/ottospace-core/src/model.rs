@@ -1862,6 +1862,10 @@ pub enum Action {
     /// Another app came to the front, or another Space shows, while the Curtain is up: the
     /// shell's alone.
     CurtainFrontLost,
+    /// What this Mac's own worker runs for other Macs, read while the Curtain is up. The shell's alone.
+    SetHosted {
+        jobs: Vec<crate::curtain::Hosted>,
+    },
     /// The power source and the battery's charge (percent; None with no battery), at launch and
     /// on each change. The shell's alone.
     SetPower {
@@ -5216,6 +5220,7 @@ impl Action {
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
+            | Action::SetHosted { .. }
             | Action::SetPower { .. }
             | Action::LimitsAsk { .. }
             | Action::WorkerPaired { .. }
@@ -5742,6 +5747,7 @@ impl Action {
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
+            | Action::SetHosted { .. }
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. }
             | Action::AgentOpen { .. }
@@ -8846,6 +8852,10 @@ pub struct Model {
     /// The repository whose city the Curtain shows, by its folder (`curtain_pick`). Not in the state: a path.
     #[serde(skip)]
     pub(crate) curtain_city: Option<String>,
+    /// What this Mac's worker runs for other Macs (`SetHosted`): the Curtain alone counts it. Not in the
+    /// state: paths.
+    #[serde(skip)]
+    pub(crate) hosted: Vec<crate::curtain::Hosted>,
     /// The Factories section's list. Not in the state: names and paths are the user's (`factories_bar`).
     #[serde(skip)]
     pub factories: crate::factories::Factories,
@@ -9392,6 +9402,7 @@ impl Default for Model {
             curtain: None,
             curtain_noted: false,
             curtain_city: None,
+            hosted: Vec::new(),
             factories: Default::default(),
             applets: Default::default(),
             history: crate::history::History::default(),
@@ -9984,6 +9995,7 @@ impl Model {
             }
             Action::CurtainAnswer { .. } if origin != Origin::System => Some(crate::curtain::SYSTEMS_ALONE),
             Action::CurtainFrontLost if origin != Origin::System => Some(crate::curtain::FRONT_SHELLS),
+            Action::SetHosted { .. } if origin != Origin::System => Some(crate::curtain::HOSTED_SHELLS),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
@@ -14758,6 +14770,8 @@ impl Model {
             Action::CurtainAnswer { .. } => {}
             Action::CurtainFrontLost if !self.by_user => self.curtain_front_lost(effects),
             Action::CurtainFrontLost => {}
+            Action::SetHosted { jobs } if !self.by_user => self.hosted = jobs,
+            Action::SetHosted { .. } => {}
             Action::SetPower { power, battery } if !self.by_user => {
                 self.awake.power = power;
                 self.awake.battery = battery;
@@ -15795,7 +15809,12 @@ impl Model {
         if let Some(task) = id.task() {
             self.move_drop(task);
             self.back_drop(task, effects);
+            // A round's Stop stops its members: the task's own agent, asked nothing by it, stays.
+            let stays = self.call_waits(task) && self.round_holds(task);
             self.call_stop(task, effects);
+            if stays {
+                return;
+            }
         }
         // A resume waiting on its read is asked for no more, nor a switch of view.
         self.awaiting.retain(|subject| *subject != id);
@@ -21369,6 +21388,7 @@ mod tests {
         Action::CurtainPoint { .. },
         Action::CurtainAnswer { .. },
         Action::CurtainFrontLost,
+        Action::SetHosted { .. },
         Action::SetPower { .. },
         Action::LimitsAsk { .. },
         Action::WorkerPaired { .. },
@@ -22247,6 +22267,7 @@ mod tests {
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
+            Action::SetHosted { jobs: Vec::new() },
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
             Action::NoticeSaid {
                 notice: crate::notice::Notice { kind: crate::notice::Kind::Told, text: text() },
@@ -23723,6 +23744,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
+                    Action::SetHosted { .. } if origin == Origin::Socket => Some(crate::curtain::HOSTED_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
@@ -35547,6 +35569,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
+                    Action::SetHosted { .. } if origin == Origin::Socket => Some(crate::curtain::HOSTED_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }

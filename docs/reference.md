@@ -854,8 +854,10 @@ review the export PR >canvas-app @codex $code-review /src/export
 - **How many.** One `#project`, one `>repo`, one `@agent`, one priority: of two, the last one
   counts. Every `/path` and `$skill` is kept, each once (at most 20 of each). With `calls` on, two
   `@agent`s or more call each of them, at most 4: they answer apart, each in a worktree of its own, then
-  the agent in the picker makes the change and answers (`docs/ai/agents-call.md`). Until then none reaches a
-  pane another opened, unless `+shared` is among the tags before your first word. `@agent` and
+  the agent in the picker makes the change and answers (`docs/ai/agents-call.md`). In a running task's
+  composer they review what is there (`docs/ai/group-review.md`): its agent saves a handoff, each answers alone
+  from it and the files it names, then its agent sums up and changes nothing until you say what to take. Until then none reaches a
+  pane another opened, unless `+shared` is among the tags before your first word in the new-task box. `@agent` and
   `$skill` are kept as their file or folder spells them, whatever the case typed.
 - **A runner and a model.** `@claude-opus-5-5` is Claude Code with the model `claude-opus-5-5`
   (Claude's ids start with `claude-`, so the tag is the id); `@codex-gpt-6-astra` is Codex with
@@ -2273,7 +2275,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   the dark and back into it. On the power adapter it turns slowly, never under Reduce Motion. Under it its `owner/name` (its folder's name with no GitHub remote) and its
   agents' counts, the name typed as its turn comes and taken back as it goes; no file, folder, task,
   change or pull request is named, and no agent says in words what it does or asks (its icon shows its tool). Every other display lists each repository with an agent, as a terminal
-  would: `agents --all` typed, then a row each with its counts, a blinking cursor at the one whose city shows, and `no repository` last for the agents in none Repos lists. An agent is `working`, `waiting` (its turn over, a background task or a wake to come: a hollow block; dimmed on the city over the file it was last at, if any) or needs you, so the rows add up to the status bar's. With the `workers` flag, `machines --all` is typed under them: this Mac, then each paired machine by name, a dot a core coloured by its load (12 at most, neighbours together), its CPU and memory in percent and its agents; one that is not up says so instead. Those that do not fit are the last line, `2 more`, never one with agents while another can go. A key or click dims it with the prompt. While macOS
+  would: `agents --all` typed, then a row each with its counts, a blinking cursor at the one whose city shows, and `no repository` last for the agents in none Repos lists. An agent is `working`, `waiting` (its turn over, a background task or a wake to come: a hollow block; dimmed on the city over the file it was last at, if any) or needs you, so the rows add up to the status bar's. What this Mac's own worker ([`taloplex-worker`](install.md#another-mac-as-a-worker)) runs for another Mac is counted too, and its repository's city shown where Repos lists it: one at work as `working`, one that asks something, answered on the other Mac, as needs you; it is in no count or list outside the Curtain. With the `workers` flag, `machines --all` is typed under them: this Mac, then each paired machine by name, a dot a core coloured by its load (12 at most, neighbours together), its CPU and memory in percent and its agents; one that is not up says so instead. Those that do not fit are the last line, `2 more`, never one with agents while another can go. A key or click dims it with the prompt. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings Taloplex forward, so keys go
@@ -3674,7 +3676,7 @@ first, each in its colour, then every runner's models, each named with its runne
 model or an agent waits for your next message, when the task's agent is asked to save a handoff, then ends, and the one
 picked starts from it, then gets your message; its own agent's row takes the pick back; `@` in the composer lists the
 same agents, and a message that tags one of them, not its own, hands it over the same way, a tag that leads it
-dropped; a message tagging two or more is sent as typed: calls of several agents come later; the chip under the
+dropped; a message tagging two to four (`calls`) calls each of them, and its agent sums up (see [tags](#tags)); the chip under the
 conversation names the task's agent, its model and a pick that waits: `worker · opus-5.5 → bob`), `session_send` and `session_drafts` (a message to another task's agent or a session, waiting at its conversation's foot, sent only by your Send, or copied by your Copy where Taloplex does not run it; and where each of its own is), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
 with each session's id: the user's and the agents' words, never tool payloads or another repository's; labelled
 untrusted), and `task_evidence` (attaches
