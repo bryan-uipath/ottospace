@@ -139,7 +139,7 @@ impl Workspace {
                         .children((0..blocks.needs_you).map(|_| block(theme::WARNING))),
                 )
                 .child(count(11.2, row.count.working, "working", theme::MUTED))
-                .child(count(15., row.count.background, "in background", theme::MUTED))
+                .child(count(17.7, row.count.background, "in background", theme::MUTED))
                 .child(count(
                     13.7,
                     row.count.needs_you,
