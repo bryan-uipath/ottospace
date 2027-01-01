@@ -73,7 +73,7 @@ Every new extension point edits the same four files. **Land the three `config.ts
 | **Where a click goes** | `open` (a path, or a page too), `url` on a pin, `links[].open` | `open`, which takes either |
 | **Tone** | `dim`, `error`; status adds `warning`; #2014 adds `needs_you` | One `Tone` |
 | **Icons** | three lists: a section's, an item's, a row's | One `Icon` |
-| **`Act`** | #2014: what a press does. The first draft of this plan: what a device may do | The plan's is now `DeviceAct` |
+| **`Act`** | #2014: what a press does. The first draft of this plan: what a device may do | The plan has none now |
 
 ## Docs behind the code
 

@@ -6,27 +6,30 @@ What extensions can do today: [audit.md](audit.md).
 
 ## The answer
 
-**The page, its routes and what is sent become a `remote.ts`. The socket, the devices and the act itself stay in Rust.**
+**You trust the extension; it decides where it is hosted and who connects.** Bryan, 2027-01-01: "you trust the extension (by approving the permission or implementing it yourself in config.ts), and then you can decide where its
+hosted (is it lcoal? cloudflare tunnel, etc) and then an arbitrary client coudl connect to it (phone app, vr headset, etc)".
 
 ```
-phone ──► Rust: listens, knows the device, checks its grants
-            ├─ a write ─────────────► Rust does it, as that device. The file is never asked
-            └─ a read or a socket ──► remote.ts ──► taloplex.tasks / events ──► the model
+phone, headset, bot ──► remote.ts: listens or dials out, knows its clients, its own protocol
+                          └─ taloplex.tasks / cards / terminals / events ──► Rust: is this extension allowed it? ──► the model
 ```
+
+Rust knows extensions and their permissions, not phones. An earlier draft kept the socket, the devices and their acts in Rust; that is gone.
 
 - **Push comes first.** "Listen for all the task events and push them up a socket" needs no phone, page or device: steps 1 to 5.
 - **Most of the data is there; no call reaches it.** `config.ts`'s pipe answers six kinds of call, none about tasks (`model/config_ts.rs:131`).
-- **Today's wire stays in Rust, as it is,** for the headset and `ottospace-remote-client`, until they move. `remote.ts` has its own page and its own protocol.
+- **Today's wire stays in Rust, as it is,** for the headset and `ottospace-remote-client`, until they move to `remote.ts`.
 
 ## Decided
 
 Bryan, 2027-01-01:
 
-1. A device's writes go through `acts`. **An extension may start tasks by itself, by a permission of its own.**
-2. Repositories and machines from a phone wait for your OK on the Mac, to start with.
+1. **An extension acts by itself, by permission**: it starts tasks, messages any task and answers its questions, which a phone needs to steer.
+2. Adding a repository or a machine waits for your OK on the Mac, to start with.
 3. **A changed file asks again**, with a way to always allow, for development.
-4. **Typing in a terminal is a permission** any extension can ask for.
+4. **Typing in a terminal is a permission** any extension can ask for. A phone types through the extension, so the extension types.
 5. Push first, then the phone.
+6. **Hosting and clients are the extension's**: local, a tunnel or a relay; a phone, a headset or a bot.
 
 ## The API
 
@@ -48,8 +51,30 @@ export type Tasks = {
   list(): Promise<Task[]>;
   /** What is said in one, without what you typed and did not send. */
   conversation(id: number): Promise<Conversation>;
-  /** Starts a task by itself: `tasks: "start"`. `started: false`: filed, and it waits. `busy`: past a limit. */
+  /** Permission `tasks: "start"`. `started: false`: filed, and it waits. `busy`: past a limit. `repo`: its folder. */
   start(task: { title: string; body?: string; repo?: string }): Promise<{ id: number; started: boolean }>;
+  /** Permission `tasks: "steer"`, as are the two below. Queued if its agent works. */
+  message(id: number, text: string): Promise<void>;
+  /** Ends its turn. */
+  stop(id: number): Promise<void>;
+  snooze(id: number, until: number): Promise<void>;
+};
+export type Cards = {
+  /** The questions that wait on you. */
+  list(): Promise<Card[]>;
+  /** Permission `cards: "answer"`. `run` and `card` as `list` gave them; `stale`: no longer the one asked. */
+  answer(answer: { task: number; run: number; card: number; picks: number[][] }): Promise<void>;
+};
+export type Card = {
+  task: number; run: number; card: number; title: string;
+  questions: { question: string; multi: boolean; options: { label: string; description: string }[] }[];
+};
+export type Terminals = {
+  list(): Promise<{ id: number; title: string; task: number | null }[]>;
+  /** Permission `terminals: "read"`. */
+  screen(id: number): Promise<string>;
+  /** Permission `terminals: "type"`: as strong as a shell. */
+  type(id: number, text: string): Promise<void>;
 };
 export type Conversation = { task: number; run: number; order: number[]; rows: Entry[]; /** Older ones are no longer kept. */ cut: boolean };
 export type Entry = { id: number } & (
@@ -82,33 +107,15 @@ export type Events = {
 };
 
 // ---- A service: runs while it is on, window hidden, screen locked. Turned on by your click
-export type DeviceAct =
-  | "tasks.create" | "tasks.message" | "tasks.stop" | "tasks.sendQueue" | "tasks.snooze" | "cards.answer"
-  | "speech.send" | "say" | "terminals.type" | "repos.propose" | "machines.propose";
-export type Device = { id: string; name: string; grants: Record<"read" | "answer" | "start" | "control", boolean> };
-export type Asked = { device: Device; params: Record<string, string>; query: Record<string, string> };
-export type Socket = {
-  device: Device;
-  /** Settles once it is written, which is not that it came; throws `gone`. */
-  send(json: unknown): Promise<void>;
-  messages: AsyncIterable<Json>;
-};
 export declare function service(title: string, how: {
   id: string;
   /** Once it is up. If it throws it is run again, later each time, a minute at most. */
-  run?: () => Promise<void>;
-  // Steps 10 and 11:
-  /** A folder beside the file. What is served is the copy you said yes to. */
-  page?: string;
-  get?: Record<string, (asked: Asked) => unknown>;
-  socket?: (socket: Socket) => Promise<void>;
-  /** By `POST <path>`, or `socket <op>`. Rust reads the request, checks it and does it. */
-  acts?: Record<`POST ${string}` | `socket ${string}`, DeviceAct>;
+  run: () => Promise<void>;
 }): void;
 ```
 
-And, by the same path: `repos.list`, `machines.list`, `agents.list`, `cards.list`, `routines.list`, `prs.list`, `projects.list` (#2014); later `tasks.brief`, `changes`, `diff`, `workspace`, `city`,
-`terminals.screen`, `mac.status`. `Failure.code` gains `not_found`, `stale` and `gone`.
+And, by the same path: `repos.list`, `machines.list`, `agents.list`, `routines.list`, `prs.list`, `projects.list` (#2014); later `tasks.brief`, `changes`, `diff`, `workspace`, `city`,
+`mac.status`; `repos.propose`, `machines.propose`. `Failure.code` gains `not_found`, `stale` and `gone`.
 
 ### Push, whole
 
@@ -128,7 +135,7 @@ service("Push", {
 });
 ```
 
-bun's own `WebSocket` does until the box; then a `dial` to a host you allowed takes its place.
+bun's own `WebSocket` does until the box; then a `dial` to a host you allowed, and a `listen`, take its place.
 
 ### A bot that starts tasks
 
@@ -149,28 +156,44 @@ service("Chat", {
 });
 ```
 
-### The phone, in part
+### A phone, in part
 
 ```ts
-import { events, service, tasks } from "taloplex";
+import { cards, events, service, tasks, terminals } from "taloplex";
 
 service("Phone", {
   id: "remote",
-  page: "remote",
-  get: {
-    "tasks/:task/conversation": ({ params }) => tasks.conversation(Number(params.task)),
-  },
-  socket: async (socket) => {
-    await socket.send({ type: "hello", grants: socket.device.grants });
-    for await (const batch of events.follow({ tasks: "open" })) await socket.send(batch);
-  },
-  acts: {
-    "POST tasks": "tasks.create",
-    "POST tasks/:task/message": "tasks.message",
-    "POST cards/:task/answer": "cards.answer",
+  run: async () => {
+    const secret = process.env.REMOTE_SECRET;
+    if (!secret) throw new Error("no REMOTE_SECRET");
+    const act: Record<string, (said: any) => Promise<unknown>> = {
+      start: ({ title }) => tasks.start({ title }),
+      message: ({ task, text }) => tasks.message(task, text),
+      answer: (said) => cards.answer(said),
+      type: ({ terminal, text }) => terminals.type(terminal, text),
+    };
+    // On this Mac alone: `cloudflared tunnel --url http://127.0.0.1:7900`, or Tailscale, takes it further.
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 7900,
+      fetch: (asked, server) =>
+        asked.headers.get("authorization") === `Bearer ${secret}` && server.upgrade(asked) ? undefined : new Response("no", { status: 401 }),
+      websocket: {
+        open: (client) => client.subscribe("all"),
+        message: async (client, text) => {
+          const said = JSON.parse(String(text));
+          try { client.send(JSON.stringify({ re: said.re, ok: await act[said.op](said) })); }
+          catch (why) { client.send(JSON.stringify({ re: said.re, failed: String(why) })); }
+        },
+      },
+    });
+    try { for await (const batch of events.follow({ tasks: "open" })) server.publish("all", JSON.stringify(batch)); }
+    finally { server.stop(true); }
   },
 });
 ```
+
+Ours adds what this leaves out: the page, each client paired by a code with a credential of its own and removable, the whole list as one connects, and an act done once if sent twice. It is plain TypeScript, to copy.
 
 ## How it works
 
@@ -180,10 +203,10 @@ found a hole in those, and two would cut deltas. A reader that comes back gets t
 **`order` says what there is.** Rows are not only added: a note can swap with the row before it, a resume takes the last one out, a terminal session read anew uses its numbers again (`transcript.rs:1397`, `:1807`, `:2281`). The chat
 page already solves this, sending changed rows, their order and a reset (`chat_page.rs:1550`): the same way, on rows made for reading.
 
-**What each follower has is kept beside it, in Rust**, not in the phone's listener: push works with `remote` off. Only followed tasks are looked at, and only where a transcript's revision, or a draft its rows show, has changed. The
+**What each follower has is kept beside it, in Rust**, not in today's listener: push works with `remote` off. Only followed tasks are looked at, and only where a transcript's revision, or a draft its rows show, has changed. The
 phone's own digest walks every open task ten times a second while a device waits (`model/remote.rs:567`), and a service always waits.
 
-**Hidden in Rust, before any cut.** `pass::hide` finds whole passes alone, so unfinished hex at a row's end is held back. It hides Taloplex's passes and the devices' tokens, **not your secrets**: a `GH_TOKEN` an agent prints goes out, as it
+**Hidden in Rust, before any cut.** `pass::hide` finds whole passes alone, so unfinished hex at a row's end is held back. It hides Taloplex's passes and today's remote token, **not your secrets**: a `GH_TOKEN` an agent prints goes out, as it
 does to the phone today. The core is handed the hiding, as it has no access to the live passes.
 
 **A process for each file with a service**, on #2031's keeper but not its rules: that one rests at screen lock. Memory limit, started again, and off after three *crashes*. A lost network is none.
@@ -192,26 +215,27 @@ does to the phone today. The core is handed the hiding, as it has no access to t
 
 ## Trust
 
-**A device's act is Rust's to do.** `acts` names it; the file never sees it. It is checked again when it is done, not only when asked, and a queued message remembers *which* device sent it (`tasks.rs:1054` keeps only that one did).
+**The permission is the boundary, and Rust keeps it.** Each call is checked against what you allowed that file, each time. What the file does with it, and for whom, is the file's.
 
-**By itself a file can do one thing, if allowed: start a task.** The one exception to "what runs by itself never acts" ([foundation.md](../config-ts/foundation.md)), which is there to stop an event that starts a task that fires the event. So:
+**So whoever an extension lets in can do all it may.** Rust cannot tell your phone from a stranger the extension took for it. The question says so in those words, and a tunnel makes it matter: with `terminals: "type"`, a leaked secret is a shell on
+this Mac. Ours gives each client its own credential; someone else's may not.
 
-- **Its words are words.** A new task's line can name an agent, a skill, a repository or an open tab (`@`, `$`, `>`, `^`). A stranger's message must not: `title` and `body` are never read for tags.
-- **Its agent asks.** Always started in a mode that does. Looking is not enough: what we look at is set for routines alone (`model/remote.rs:696`), and misses your own Claude `defaultMode`.
-- **Limits that hold**: 10 an hour and 5 unfinished for a file, kept across restarts, and the limits on tasks at once, which today count only what you start (`model/room.rs:393`).
-- **Said**: on its row, and to its agent, which extension it is from. An origin of its own in the core.
+**"What runs by itself never acts"** ([foundation.md](../config-ts/foundation.md)) becomes "acts only as you allowed". The rule is there to stop an event that starts a task that fires the event, and a stranger's words that become orders. So:
 
-**A change asks again**, for the file, what it imports and its page's files, if it has a service. What runs and is served is the copy you said yes to. The question's second answer is **Allow every change**, for that file, by your click alone: a permission
+- **Words are words.** A new task's line, or a message, can name an agent, a skill, a repository or an open tab (`@`, `$`, `>`, `^`). From an extension none is read for tags.
+- **A task it starts asks.** Always started in a mode that does. Looking is not enough: what we look at is set for routines alone (`model/remote.rs:696`), and misses your own Claude `defaultMode`. To start one that does not ask, or to message one, is a permission apart (`tasks: "unasked"`).
+- **Limits on starting**: 10 an hour and 5 unfinished for a file, yours to raise, kept across restarts, beside the limits on tasks at once, which today count only what you start (`model/room.rs:393`).
+- **Said**: on the task's row, by a message, and to its agent, which extension it is from. An origin of its own in the core (`Origin::Extension`); a queued message remembers it.
+
+**A change asks again**, for the file and what it imports, if it has a service. What runs is the copy you said yes to. The question's second answer is **Allow every change**, for that file, by your click alone: a permission
 it did not have still asks, and What Runs shows it and takes it back. Never for a repository's file.
 
-**Permissions**, each its own yes: `tasks` (`read`, `start`), `conversations`, `cards`, `terminals`, `changes`, `listen`, and `devices` (`answer`, `start`, `control`), the most a device may do through it. `control` is typing in a terminal, as strong as a
-shell; the device needs it too.
+**Permissions**, each its own yes: `tasks` (`read`, `start`, `steer`, `unasked`), `conversations`, `cards` (`read`, `answer`), `terminals` (`read`, `type`), `changes`; `repos` and `machines` (`propose`); with the box, `listen` and `dial`.
 
 **What none of this stops:**
 
 - **Your own `config.ts` runs as you, outside a box, until #2045's.** It can read your files and use the network today. Until then the permissions catch mistakes, not malice. **Other people's extensions wait for the box.**
 - **A file that reads conversations can send them anywhere.** That is what it is for; the question says so.
-- **An extension's page can press its own buttons** while it is open on your phone, within that phone's grants. The question says so too.
 
 ## Steps
 
@@ -225,25 +249,21 @@ Each is one pull request, or says how many.
 | 4 | **The stream in the core** | Property test: from any point, at any speed, what a follower holds is what `conversation` says; no pass in it. Its cost on the main loop, measured |
 | 5 | **The keeper and a numbered pipe; `service({ run })` and `events.follow`** (two) | **Push, above, to a server of yours; a night with the screen locked** |
 | 6 | Permissions and their question, Allow every change (two; on #2039's dialog) | A changed file, or one new permission, asks |
-| 7 | `tasks.start` | Chat, above; property test of each rule |
-| 8 | More files than `config.ts` ([foundation.md](../config-ts/foundation.md), step 6) | One that fails leaves the others |
-| 9 | Each device its own credential and grants; reads checked; Remove (the hub's slice 1) | Two devices; one removed while it waits |
-| 10 | `page`, `get`, `socket` (two) | A small read-only dashboard |
-| 11 | `acts`, each done once if sent twice (two) | Property test: nothing done past either's grants |
-| 12 | `remote.ts` and its page, beside today's | Every thing today's page does, on both |
-| 13 | It becomes the default; today's page goes, and the old wire once the headset and the command-line client have moved | Two weeks of your use |
-| 14 | `repos.propose`, `machines.propose`, as a device's act: one at a time, in needs-you | You say no, and nothing happened |
-| 15 | The box (#2045) and `dial` | Then, and only then, other people's |
+| 7 | `tasks.start`, `Origin::Extension` | Chat, above; property test of each rule |
+| 8 | `tasks.message`, `stop`, `snooze`; `cards.answer` (two) | The same property test; a stale answer does nothing |
+| 9 | `terminals.list`, `screen`, `type` | Without the permission, nothing typed |
+| 10 | More files than `config.ts` ([foundation.md](../config-ts/foundation.md), step 6) | One that fails leaves the others |
+| 11 | **`remote.ts`: hosting, pairing, its page**, beside today's (two) | Every thing today's page does, on both; one client removed while it waits |
+| 12 | It becomes the default; today's page goes, and the old wire once the headset and the command-line client have moved | Two weeks of your use |
+| 13 | `repos.propose`, `machines.propose`: one at a time, in needs-you | You say no, and nothing happened |
+| 14 | The box (#2045), `listen` and `dial` | Then, and only then, other people's |
 
 **To settle on the way:** #2045 says a yes stays as the code changes; decision 3 says not for a service. And `open` has two shapes, before #2041 lands ([audit](audit.md#names-and-shapes-that-disagree)).
 
-**At step 10:** a cookie goes to every port of a host, so each service's has a name of its own, and Rust checks where a request comes from. A client that is no browser keeps its token in the path.
-
-**The hub** ([plan](../hub/plan.md)): its closed list of task operations is `DeviceAct` and the reads, written once. Its phone step becomes this. The MacBook's encrypted link stays native.
+**The hub** ([plan](../hub/plan.md)): its phone step, and its credential for each device, become `remote.ts`'s. The MacBook's encrypted link stays native.
 
 ## Open
 
-- May an extension **message a task it started**? A chat bot will want to follow up. Recommended: yes, its own alone, as a permission of its own, after step 7.
 - **Telling a phone in a pocket** that an agent needs you: a Push to a notifier does it from step 5; the page itself needs HTTPS and Web Push.
 
 Not verified: the main loop's pace with the screen locked; a service's memory; the headset's code, which is not here. The types are checked against the three examples; nothing of them was run.
