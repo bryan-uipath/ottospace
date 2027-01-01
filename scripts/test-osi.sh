@@ -10,7 +10,7 @@ target="aarch64-apple-darwin"
 zip="ottospace-$target-web.app.zip"
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'pkill -f "$work/home/.*/ottospace-worker run" || true; rm -rf "$work"' EXIT
 
 # Nothing from the caller's environment may point osi at a real directory.
 unset OTTOSPACE_HOME OSI_BIN_DIR OSI_APP_DIR OTTOSPACE_CHANNEL OTTOSPACE_VERSION
@@ -30,6 +30,9 @@ mkdir -p "$HOME" "$FAKE_GH_DIR"
 bin="$HOME/.local/bin"
 state="$HOME/.ottospace/install"
 app="$HOME/Applications/ottospace.app"
+worker="$app/Contents/Helpers/Taloplex Worker.app/Contents/MacOS/ottospace-worker"
+# Set: make_build's app has a worker inside ($work/worker, as both binaries).
+with_worker=""
 
 passed=0
 failed=0
@@ -84,6 +87,15 @@ make_build() {
   # A real Mach-O, so the signature check in osi has something to verify.
   cp /usr/bin/true "$stage/ottospace.app/Contents/MacOS/ottospace"
   printf '%s' "$id" >"$stage/ottospace.app/Contents/Resources/id"
+  if [ -n "$with_worker" ]; then
+    local inside="$stage/ottospace.app/Contents/Helpers/Taloplex Worker.app/Contents/MacOS"
+    mkdir -p "$inside"
+    cp "$work/worker" "$inside/ottospace-worker"
+    cp "$work/worker" "$inside/ottospace-worker-window"
+    printf '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>ottospace-worker-window</string></dict></plist>' \
+      >"$inside/../Info.plist"
+    codesign --force --sign - "$inside/ottospace-worker" "$inside/../.." 2>/dev/null
+  fi
   codesign --force --sign - "$stage/ottospace.app" 2>/dev/null
   ditto -c -k --keepParent "$stage/ottospace.app" "$dir/$zip"
   printf 'version=0.1.0\ncommit=%s\ndate=2026-11-12T08:09:00Z\ntarget=%s\n' "$sha" "$target" >"$dir/BUILD$suffix"
@@ -628,6 +640,79 @@ make_build "$main_dir" W6 "$(commit 6)"
 run sh "$root/install.sh"
 check "install.sh installs main over it" installed_is W6
 
+echo "# worker"
+# No worker inside W6.
+run "$osi" worker
+check "a build with no worker: refused" [ "$status" != 0 ]
+check "and says to update" says "osi update, then osi worker"
+# A program, not a script: osi finds the running worker by its command line. It answers from files in $HOME.
+cat >"$work/worker.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+static FILE *at(const char *name, const char *mode) {
+  char path[1024];
+  snprintf(path, sizeof path, "%s/%s", getenv("HOME"), name);
+  return fopen(path, mode);
+}
+static void show(const char *name) {
+  FILE *f = at(name, "r");
+  for (int c; f && (c = fgetc(f)) != EOF;) putchar(c);
+}
+int main(int argc, char **argv) {
+  if (strstr(argv[0], "-window")) {
+    FILE *f = at("window-path", "w");
+    fprintf(f, "%s", getenv("PATH"));
+    return fclose(f);
+  }
+  const char *cmd = argc > 1 ? argv[1] : "";
+  if (!strcmp(cmd, "run")) return sleep(60);
+  if (!strcmp(cmd, "status")) return show("worker-status"), 0;
+  if (!strcmp(cmd, "start-at-login")) {
+    if (argc < 3) return show("worker-login"), 0;
+    FILE *f = at("worker-login", "w");
+    fprintf(f, "%s\n", argv[2]);
+    return fclose(f);
+  }
+  printf("worker got %s %s\n", cmd, argc > 2 ? argv[2] : "");
+  return 0;
+}
+EOF
+cc -o "$work/worker" "$work/worker.c"
+with_worker=1
+make_build "$main_dir" W7 "$(commit 7)"
+run "$osi" update
+check "the worker comes with an update" [ -x "$worker" ]
+mkdir -p "$HOME/.ottospace/worker"
+run env PATH="/caller/bin:$PATH" "$osi" worker
+check "osi worker opens its window" says "Opened the worker's window"
+for _ in $(seq 50); do [ -s "$HOME/window-path" ] && break; sleep 0.1; done
+check "with the caller's PATH" grep -q "^/caller/bin:" "$HOME/window-path"
+run "$osi" worker pair 192.0.2.10:7879
+check "its other commands are the worker's" says "worker got pair 192.0.2.10:7879"
+run "$osi" worker restart
+check "restart with none running: refused" says "the worker is not running"
+worker_pid() { pgrep -f "$HOME/Applications/.*/ottospace-worker run"; }
+"$worker" run &
+disown
+old="$(worker_pid)"
+make_build "$main_dir" W8 "$(commit 8)"
+run "$osi" update
+check "an update says the worker runs the old build" says "osi worker restart"
+printf 'main studio: connected\njob 7: running, lease 9 s left\njob 8: exited\n' >"$HOME/worker-status"
+run "$osi" worker restart
+check "restart with a task running: refused" says "1 task(s) run on it"
+check "and it goes on" [ "$(worker_pid)" = "$old" ]
+run "$osi" worker restart --force
+check "--force restarts it" says "Restarted the worker."
+now="$(worker_pid || true)"
+check "as another process" [ "${now:-$old}" != "$old" ]
+printf 'job 8: exited\n' >"$HOME/worker-status"
+run "$osi" worker restart
+check "restart with no task running" says "Restarted the worker."
+echo on >"$HOME/worker-login"
+
 echo "# uninstall"
 echo '{}' >"$HOME/.ottospace/settings.json"
 mkdir -p "$HOME/.ottospace/tasks"
@@ -636,6 +721,8 @@ check "removes the command" [ ! -e "$bin/ottospace" ]
 check "and taloplex" [ ! -e "$bin/taloplex" ]
 check "removes osi" [ ! -e "$bin/osi" ]
 check "removes the app" [ ! -e "$app" ]
+check "stops the worker" eval '! worker_pid'
+check "and its start at login" [ "$(cat "$HOME/worker-login")" = off ]
 check "removes its state" [ ! -e "$state" ]
 check "removes ottospace Web.app" [ ! -e "$web_app" ]
 check "removes ottospace-web" [ ! -e "$bin/ottospace-web" ]
