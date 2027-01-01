@@ -4001,6 +4001,8 @@ mod cef_pages {
                     if let Some(work) = BEFORE_SHUTDOWN.take() {
                         work();
                     }
+                    // Not in view for that wait. After the work: until then the Curtain brings its window back.
+                    ottospace_mac::quit::off_screen();
                     shutdown();
                 }
                 // Kept from here on, as the pages' are (`Live`): a release could reach freed state.

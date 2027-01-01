@@ -103,7 +103,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧⌥1 … ⌘⇧⌥9 | Move the focused pane to that tab on the bar. US keyboard layout only |
 | Drag a pane's header | Onto another pane's edge: split there. Onto its centre: swap. Onto a tab: move there. Esc cancels. An app you are in is parked: click it to go back in |
 | ⌃⌘F | Fill the whole display, over the menu bar and the Dock; again to restore. The window's green button (Window ▸ Zoom, a title bar double-click when the system's setting is Zoom) and the expand button at the top row's right do the same: there is no zoom to the visible frame, and no native full screen, which would put Taloplex on a Space of its own where apps' windows cannot follow. While Taloplex is in front the bars stay away until the pointer reaches their edge. In an app pane the app's menu bar and the Dock come back, over Taloplex's top row and bottom edge: nothing moves, and the app's window stops at the Dock's top. Dragging the window ends it. On at quit, on at the next start (`layout.json`); only your own key, click, menu or palette turns it on. [Measured](ai/fill-display.md) |
-| ⌘⇧↵ | Zen: the focused pane alone over the whole display, the rails, the sidebar, the top row, the status bar and the other panes hidden; again, or the button in its header, brings all back as it was. Hidden panes run on. ⌘] and ⌘⌥ arrows show the next pane alone, ⌘J and ⌘P what they land on. Your split, sidebar or ⌃⌘F ends it; a pane an agent opens waits behind it, and so do notices that answer no step of yours (a meeting's card, the settings'); failures and unsaved work still show. Not kept over a restart. In the new-task box the key files the task for later. Only yours. Also View ▸ Zen and the palette. [Design](ai/zen.md) |
+| ⌘⇧↵ | Zen: the focused pane alone over the whole display, the rails, the sidebar, the top row, the status bar and the other panes hidden; again, or the button in its header, brings all back as it was. Hidden panes run on. ⌘] and ⌘⌥ arrows show the next pane alone, ⌘J and ⌘P what they land on. Your split, sidebar or ⌃⌘F ends it; a pane an agent opens waits behind it, and so do notices that answer no step of yours (a meeting's card, the settings'); failures and unsaved work still show. Not kept over a restart. In the [editor on a message or a new task](#compose-in-the-editor) (⌃G), that editor alone. In the new-task box the key files the task for later. Only yours. Also View ▸ Zen and the palette. [Design](ai/zen.md) |
 | ⌘⌃A | Debug: outline the focused app pane's accessibility targets (parked panes only) |
 | ⌘/ | The keys, by what you are doing, the ones you have not learned first; in list or visual mode that mode's own keys come first. A bar under a key shows how much you use it. Keys you use often fold into `Known · n` at the bottom: a click or ↵ opens it. A key unused for about eight days comes back up. In a small window the list scrolls: J / K or the arrows, space or Page Down / Page Up, Home / End |
 | ⌘⇧P | [Command palette](#command-palette): run any command of the menu bar by name. Type to filter, ↑/↓ or ⌃N/⌃P move, ↵ runs, Esc or ⌘⇧P closes |
@@ -484,7 +484,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    task owns ↵ does too: it keeps no queue). They are kept
    with the task over a restart. ⌘V with an image on the clipboard (a screenshot copied) attaches
    it to the message being written, here or in the new-task box: a chip with its thumbnail and ×;
-   at most 5; it goes to the agent with the message (Claude Code in Chat view; elsewhere the box
+   at most 5; it goes to the agent with the message (Claude Code or Codex in Chat view; elsewhere the box
    says it takes none). Sent, it shows under your message as a thumbnail: a click shows it big
    (as a reply's picture, with no Open in Pane: a private file). A watched session's or a past session's
    message shows the images its file holds the same way (Claude Code's image blocks, Codex's
@@ -1914,7 +1914,8 @@ To undo it: `hidutil property --set '{"UserKeyMapping":[]}'`.
 ⌃G in a conversation's composer or the new-task box opens its text in the [viewer's editor](#file-viewer), in
 the drawer: no file, no `$EDITOR`. Its text is coloured as markdown. A long line wraps at the drawer's
 width: ↑ ↓ (and vim's `gj` `gk`) go by the rows you see, `j` `k` by lines. No comments there. ⌃G or
-⌘S puts the text back; a restart while it is open leaves the draft as it was given.
+⌘S puts the text back. ⌘⇧↵, or the button beside Back, shows the editor alone over the whole display, its text
+in a column a page wide, for a longer brief; again puts it back where it was. A restart while it is open leaves the draft as it was given.
 Up to 100000 characters come back (the new-task line: its own limit); more, the first part is kept
 and a toast says so. Control characters other than a line break go, as a paste's do; a tab
 is four spaces.
@@ -2983,8 +2984,9 @@ gone on with after a change has it. Its agent can read them all, so give only wh
 
 A task on any worker takes its `@agent`'s model, effort and instructions with it, and each `$skill` that is a single
 `SKILL.md`, as words: they go to that machine and are kept there with the job. A skill with more files, one that runs a
-command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
-older Taloplex installed gets the model alone: update it first.
+command as it loads, and what is over 24 KB in all stay on this Mac, and the task's chat says which. The images you
+attach go too, to Claude Code and Codex, with the first message and later ones. A worker an older Taloplex installed
+gets the model alone, or no images: update it first.
 
 **Brief another agent.** **Brief another agent…** in a task's menu (a right click on its row, or ⋯ in its
 conversation's header, which has the same items) puts a second agent on it without ending the first, as a handover
@@ -2997,7 +2999,7 @@ worktree has none of the first agent's changes that are not committed.
 
 **Start a waiting task on a machine.** **Start on atlas** in the menu of a task not started yet (in line, at a time, or filed
 for later) starts it there now, in the shared folder of its repository, on a branch of its own (below). One that cannot go is dimmed and says why (`atlas
-has no web`), and stays in line: so is one with captures, images or a permission mode of its own, which would not go
+has no web`), and stays in line: so is one with captures or a permission mode of its own, which would not go
 along. A new worktree chosen for this Mac is not made. Only you do it.
 
 **Each task there has its own branch.** A task started on a machine works in a new worktree of the repository shared

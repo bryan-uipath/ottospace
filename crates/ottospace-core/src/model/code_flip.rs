@@ -114,9 +114,7 @@ impl Model {
         if self.capture.is_some() {
             return effects.push(Effect::Notice { text: super::zen::CAPTURING.into() });
         }
-        if self.zen.is_some() {
-            self.zen_toggle(effects);
-        }
+        self.zen_end(effects);
         self.code_keys(effects);
         // The box at an empty place's foot would be typed in unseen.
         if self.compose_placed() {

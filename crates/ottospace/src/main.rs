@@ -832,7 +832,7 @@ const MAX_SPACE: f32 = 220.;
 const NARROW_SPACE: f32 = 100.;
 /// Home's house, over the welcome screen's heading.
 const HOME_ICON: &str = "icons/home.svg";
-/// The top row's Fill the Whole Display button: off (arrows out), on (arrows in).
+/// Fill the Whole Display and zen buttons: off (arrows out), on (arrows in).
 const FILL_ICONS: [&str; 2] = ["icons/fill-expand.svg", "icons/fill-collapse.svg"];
 /// The bug button's icon, and its key (in its tooltip only).
 const BUG_ICON: &str = "icons/bug.svg";
@@ -13679,9 +13679,11 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &FillDisplay, window, cx| {
                 this.dispatch(Action::FillDisplay, this.input, window, cx);
             }))
-            // A box that is open has the key: the new-task box files for later (`compose_key`).
+            // A box that is open has the key: the new-task box files for later (`compose_key`), but not
+            // while the editor has its line.
             .on_action(cx.listener(|this, _: &Zen, window, cx| {
-                if this.model.compose_keys() || this.model.bug.is_some() {
+                let boxed = this.model.compose_keys() && !this.model.editor_keys();
+                if boxed || this.model.bug.is_some() {
                     return cx.propagate();
                 }
                 // Held down, it neither flickers nor starts zen once the box closed.
@@ -14038,8 +14040,8 @@ impl Render for Workspace {
         });
         // Zoomed out at rest the tiles cover the panes area: the tab under them is not drawn.
         let (zoom, covered) = self.render_zoom(window, cx);
-        // Zen draws its one pane in the tab's place.
-        let zen = self.render_zen(cx);
+        // Zen draws its one pane, or the editor on a message, in the tab's place.
+        let zen = self.render_editor_zen(cx).or_else(|| self.render_zen(cx));
         let zoned = zen.is_none();
         let covered = covered || !zoned;
         // The code view, in the panes' place too (`code_flip`).

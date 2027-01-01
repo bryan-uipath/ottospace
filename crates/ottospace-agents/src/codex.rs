@@ -315,7 +315,8 @@ impl Codex {
         let thread_request = match start {
             Start::New { .. } => ("thread/start", json!({"cwd": cwd, "model": model})),
             Start::Resume { id } if ottospace_core::agents::is_uuid(id) => {
-                ("thread/resume", json!({"threadId": id, "cwd": cwd, "model": model}))
+                // Its past turns are not read: with their images they may be past a line's cap, and it never starts.
+                ("thread/resume", json!({"threadId": id, "cwd": cwd, "model": model, "excludeTurns": true}))
             }
             Start::Resume { .. } => return None,
         };
@@ -352,7 +353,10 @@ impl Codex {
     /// A message: a new turn; while one runs, into it (`turn/steer`, for the turn it names).
     fn turn_start(&mut self, thread: &str, text: String, images: Vec<crate::Image>) -> String {
         let text = (!text.is_empty()).then(|| json!({"type": "text", "text": text, "text_elements": []}));
-        let images = images.into_iter().map(|image| json!({"type": "localImage", "path": image.path}));
+        let images = images.into_iter().map(|image| {
+            let url = format!("data:{};base64,{}", image.media.mime(), crate::claude::base64(&image.bytes));
+            json!({"type": "image", "url": url})
+        });
         let input: Vec<Value> = text.into_iter().chain(images).collect();
         match self.turn.clone() {
             Some(turn) => {
@@ -1512,6 +1516,14 @@ mod tests {
             inside("/work/app", "/work/app") && inside("/work/app", "./x") && !inside("/work/app", "/work/app-2/x")
         );
         assert!(!inside("/work/app", "src/../../etc") && !inside("/work/app", "/work/app/../x"));
+    }
+
+    #[test]
+    fn an_image_goes_as_its_bytes() {
+        let image = crate::Image { media: crate::Media::Png, bytes: b"foo".to_vec() };
+        let line = codex().turn_start(UUID, String::new(), vec![image]);
+        let input = json!([{"type": "image", "url": "data:image/png;base64,Zm9v"}]);
+        assert_eq!(sent(&line)["params"]["input"], input);
     }
 
     /// `attach`'s tools, given to a new thread and answered by request; one it has not is refused.

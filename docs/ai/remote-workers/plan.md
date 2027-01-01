@@ -40,7 +40,8 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
    task is never re-routed.
 8. **Frames stay on the worker; evidence is sent.** Screenshots and image blocks are stripped before sending.
    Apart from a task's work brought back (§11) and a routine's `Artifacts` (§7: text), a file goes only when the
-   job's agent attaches it by name, from its own worktree (§12).
+   job's agent attaches it by name, from its own worktree (§12). The other way, the user's images go with their
+   message (`Image`, version 13), to the agent as bytes: no file is written there.
 9. **Only a runner the worker can confine** (`RunnerSpec::confined`): Claude Code by its flags, Codex by its thread's
    own fields (refused until probed, 2026-12-29: §5).
 
@@ -61,7 +62,7 @@ deferred. Chosen: Noise over TCP, any carrier.
 | Main → worker | Worker → main |
 |---|---|
 | `Start{job, runner, model, alias, mode, prompt, policy_rev, effort, told}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
-| `Resume{job}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
+| `Resume{job}`, `Image{job, op, data, last}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
 | `Answer{job, ticket, digest, policy_rev, answer}` | `Ev{job, seq, event}`, `Pending{job, tickets}` |
 | `Interrupt{job}`, `Stop{job}` | `Gap{job, from, to}`, `Snapshot{job, …}` |
 | `Ack{job, seq}`, `Renew{jobs}` | `Exited{job, code, signal}`, `Vitals{…}` |

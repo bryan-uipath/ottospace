@@ -715,6 +715,10 @@ impl Workspace {
                 self.editor_click(window, cx);
                 return true;
             }
+            ("talk", "editor-zen", _) => {
+                self.editor_expand(window, cx);
+                return true;
+            }
             ("talk", "editor-done", _) => {
                 self.editor_end(window, cx);
                 return true;

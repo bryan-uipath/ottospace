@@ -775,11 +775,10 @@ impl Workspace {
         let job = ottospace_link::msg::JobId(record.id.clone());
         let unsent = record.stage == ottospace_core::workers::JobState::Unsent;
         let (name, up) = (w.name.clone(), w.link == ottospace_core::workers::Link::Up);
+        let images = self.images_of(&launch.images);
         let remote = self.workers.jobs.start(worker, task_id, record);
+        self.workers.jobs.picture(&job, &images);
         // What a worker's `Start` cannot carry is said, never dropped unseen.
-        if fresh && !launch.images.is_empty() {
-            left.push("its images".into());
-        }
         if !left.is_empty() {
             self.workers.jobs.note(&job, &format!("Not sent to the worker: {}.", left.join("; ")));
         }
