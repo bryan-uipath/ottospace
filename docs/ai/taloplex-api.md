@@ -17,7 +17,7 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 
 ## Who has what
 
-`config.ts` here is a command you ran, an offered action you pressed, the `rows` of a section that is open, the `item` of a status item, the `list` of `tags`, or the `pins` of a city layer that is on: those have what a command has but `open.file`, as nobody pressed anything. A rule (`when`) has `windows.list` alone.
+`config.ts` here is a command you ran, an offered action you pressed, the `rows` of a section that is open, the `item` of a status item, the `list` of `tags`, or the `pins`, `heat` or a pressed button (`actions`) of a city layer that is on: all but the first two have what a command has but `open.file`. A rule (`when`) has `windows.list` alone.
 The file's top level has `command`, `section`, `status`, `tags`, `cityLayer` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
 
 | Call | An app | `config.ts` | Built |
@@ -41,7 +41,7 @@ The file's top level has `command`, `section`, `status`, `tags`, `cityLayer` and
 | `section` | no: its place is its pane, and its page would have to run while it is closed | yes | `config.ts` |
 | `status`, on a timer ([status.md](config-ts/status.md)); live: a plan | no: it shows only in its pane | yes | `config.ts` |
 | `tags`, for `#` | no: it is closed as you type, and its names would be an agent's to read | yes | `config.ts` |
-| `cityLayer` ([design](code-city/layers/plan.md)) | no: as `section` | yes | `pins` |
+| `cityLayer` ([design](code-city/layers/plan.md)) | no: as `section` | yes | `pins`, `heat`, `actions` |
 | `review.tour(folder)` (proposed there) | not yet: once allowed, as its paths and words are yours | yes | no |
 | `open.file` | not yet: `editor.open` has its own files | yes, in a command alone | `config.ts` |
 | `workspace.current` | not yet: once allowed, as a path is yours | yes | `config.ts` |
@@ -59,14 +59,15 @@ The file's top level has `command`, `section`, `status`, `tags`, `cityLayer` and
   old name of the apps' global, for the apps there are.)
 - **One parser in the core**, whichever place asked, and the action says which: a page is held to what you allowed in its `uses`,
   `config.ts` to the text you turned on. Errors are the apps' (`Failure`, by its `code`); `shell.cmd` adds `failed` and `timeout`.
-- **Trust stays apart.** An app is in a box and asks line by line. `config.ts` runs as you once turned on, so asking again would guard
+- **Trust stays apart.** **To change (agreed 2027-01-01): [permissions.md](permissions.md).** An app is in a box and asks line by line. `config.ts` runs as you once turned on, so asking again would guard
   nothing. That yes also gives it window titles, which the control socket withholds. Neither does what only the user may: send a task,
   answer a card, turn itself on.
 
 ## Sketched
 
 Not agreed and not built: shapes to start from when something needs one, in `config.ts` first. They come from asking what Marks would need
-([config-ts/marks.md](config-ts/marks.md)). `Row` is `section`'s.
+([config-ts/marks.md](config-ts/marks.md)). `Row` is `section`'s. [config-ts/projects.md](config-ts/projects.md) proposes `tags` (who gives the names of `#` and `^`),
+`tool` (one for agents), `files`, `notice`, and another shape for `go`, `actions` and `input`.
 
 | Call | What for | Who else may want it |
 |---|---|---|

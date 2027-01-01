@@ -461,10 +461,11 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
 - `agent_memory` saves a note to the memory of the calling task's agent (its pass):
   `<agent>.memory.md` in the agents folder (the worker's `worker.memory.md`; the dispatcher and
   briefer keep none). `key` (needed: up to 40 of `a-z 0-9 - _`; that note is replaced, moved to the newest;
-  with no `note`, forgotten), `note` (one line, up to 500 characters; longer is refused), `scope` `general` (the default) or `repo`
-  (the task's repository's section, named by its path; a task in none is refused; a routine's run,
-  a remote worker's job and a dispatcher's job are given none). The reply, once on disk, has
-  `agent` and `section`, never the words. A new session of that agent is given its general notes and the
+  with no `note`, forgotten), `note` (one line, up to 500 characters; longer is refused), `scope` `general` (the default), `repo`
+  (the task's repository's section, named by its path; a task in none is refused) or `machine` (this Mac's
+  notes, `machines/this Mac.md` beside the agents folder, every agent's; refused to a routine's or a factory's run). A routine's run and a
+  dispatcher's job are given none; a remote worker's job, its machine's notes alone. The reply, once on disk, has
+  `agent` and `section`, or `machine`, never the words. A new session of that agent is given its general notes and the
   task's repository's, fenced in `<memory>`; the user may edit or delete any note.
 - `routine_note` (a task's agent alone, its pass) leaves a note for a listed routine's next run:
   `routine` (its name; a repository's also as `app/ci`, if only one is called that), `text` (up to 1000 characters), `why` (one line for the user, up to 280).

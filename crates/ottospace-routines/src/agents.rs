@@ -56,13 +56,25 @@ pub fn read(dir: &Path) -> Vec<Saved> {
 /// Each agent's memory in `dir` (`<name>.memory.md`, `ottospace_core::memory`): its name and text, by
 /// name. A file that does not read is left out.
 pub fn memories(dir: &Path) -> Vec<(String, String)> {
+    notes(dir, ".memory.md")
+}
+
+/// Each machine's notes in `dir` (`<name>.md`), the same way.
+pub fn machines(dir: &Path) -> Vec<(String, String)> {
+    notes(dir, ".md")
+}
+
+/// The files of `dir` that end in `end`, whatever the case: each its name before that, and its text.
+fn notes(dir: &Path, end: &str) -> Vec<(String, String)> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<(String, PathBuf)> = entries
         .flatten()
         .filter_map(|entry| {
-            let file = entry.file_name().into_string().ok().filter(|name| memory::is_memory_file(name))?;
-            let name = file[..file.len() - ".memory.md".len()].to_string();
-            (!name.starts_with('.')).then(|| (name, entry.path()))
+            let file = entry.file_name().into_string().ok()?;
+            let at = file.len().checked_sub(end.len()).filter(|at| file.is_char_boundary(*at))?;
+            let (name, tail) = file.split_at(at);
+            let ours = tail.eq_ignore_ascii_case(end) && !name.is_empty() && !name.starts_with('.');
+            ours.then(|| (name.to_string(), entry.path()))
         })
         .collect();
     // Sorted before the cap, as `read`: the same files each time.

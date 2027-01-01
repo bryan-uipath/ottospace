@@ -102,6 +102,8 @@ pub enum Step {
     Layer { folder: String, layer: u16 },
     /// The user has it read again.
     LayerRefresh { folder: String, layer: u16 },
+    /// The user presses its button `action` (its place), then it is read again.
+    LayerAct { folder: String, layer: u16, action: u8 },
     /// What the read `ask` of a layer said, `now` (ms).
     LayerPins { ask: u64, now: u64, said: Result<Vec<Pin>, String> },
     /// The user's click on the pin at `pin` of the read `read`: its page (`browser`: there), else its file, in
@@ -190,7 +192,7 @@ pub(super) struct Before {
 impl Model {
     pub(super) fn config_ts_refusal(step: &Step, origin: Origin) -> Option<&'static str> {
         match step {
-            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::PinOpen { .. } => {
+            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::LayerAct { .. } | Step::PinOpen { .. } => {
                 (origin != Origin::User).then_some(crate::city_layers::USERS_ALONE)
             }
             Step::Toggle | Step::ThisVersion | Step::Undo | Step::Key { .. } | Step::ItemClick { .. } => {
@@ -449,9 +451,11 @@ impl Model {
             }
             Step::SectionRead | Step::SectionRows { .. } => self.own_step(step, effects),
             Step::ItemRead { .. } | Step::ItemSaid { .. } | Step::ItemClick { .. } => self.item_step(step, effects),
-            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::LayerPins { .. } | Step::PinOpen { .. } => {
-                self.own_layer_step(step, effects)
-            }
+            Step::Layer { .. }
+            | Step::LayerRefresh { .. }
+            | Step::LayerAct { .. }
+            | Step::LayerPins { .. }
+            | Step::PinOpen { .. } => self.own_layer_step(step, effects),
             Step::TagsKept { .. } | Step::TagsRead { .. } | Step::TagsSaid { .. } => self.tags_step(step, effects),
             // One that ended opens nothing over what the user does by then.
             Step::Open { title, path } if self.config_ts_calls.contains(&title) => {
