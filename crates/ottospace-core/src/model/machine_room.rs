@@ -37,10 +37,15 @@ impl Model {
 
     /// How many agents of this Mac's tasks work or start on `worker`.
     pub(super) fn at_work_on(&self, worker: WorkerId) -> usize {
+        self.at_work_there(worker).len()
+    }
+
+    pub(super) fn at_work_there(&self, worker: WorkerId) -> Vec<crate::tasks::TaskId> {
         // A resume whose session is still read is on its way too.
         let coming = self.starting.iter().map(|(of, _)| of).chain(&self.awaiting);
         let starts = |id| coming.clone().any(|of| *of == Subject::Task(id));
-        self.worker_tasks(worker).into_iter().filter(|t| self.agent_works(t.id) || starts(t.id)).count()
+        let works = self.worker_tasks(worker).into_iter().filter(|t| self.agent_works(t.id) || starts(t.id));
+        works.map(|t| t.id).collect()
     }
 }
 
