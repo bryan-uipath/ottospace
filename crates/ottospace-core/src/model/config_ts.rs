@@ -238,13 +238,13 @@ impl Model {
             1 => "; 1 status bar item waits for your click there".into(),
             n => format!("; {n} status bar items wait for your click there"),
         };
-        // They have no place to click.
+        // They have no place to click: said first, as a card cuts its end.
         let tags = match self.tag_lists_waiting() {
             0 => "",
-            _ => "; its new tags wait until you turn config.ts off and on",
+            _ => "turn it off and on for its new tags; ",
         };
         let text =
-            format!("config.ts reloaded: {}{waits}{tags}", changes(&before.registered, self.config_ts_registered()?));
+            format!("config.ts reloaded: {tags}{}{waits}", changes(&before.registered, self.config_ts_registered()?));
         Some((Notice { kind: Kind::ConfigTsReloaded, text }, self.config_ts.reloaded))
     }
 

@@ -526,7 +526,7 @@ mod tests {
         assert_eq!(m.tag_lists_waiting(), 1);
         assert_eq!(step(&mut m, Step::TagsRead { title: "New".into() }), [], "it waits");
         let card = m.config_ts_reloaded().unwrap().0.text;
-        assert!(card.ends_with("added “New”; its new tags wait until you turn config.ts off and on"), "{card}");
+        assert_eq!(card, "config.ts reloaded: turn it off and on for its new tags; added “New”");
         save(&mut m, "c", &["New"]);
         assert_eq!(names(&m), [""; 0], "gone from the file");
     }

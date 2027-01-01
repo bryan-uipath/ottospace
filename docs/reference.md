@@ -2817,7 +2817,7 @@ A list is read once as Taloplex starts or the file changes, then while the box, 
 battery at most every five minutes, and not while the screen is locked. The last answer is kept in `~/.ottospace/config-on/tags.json`, so the names are there at a start before it is read. A list that
 fails keeps its names, and a card says why, once. It may ask what a section's `rows` may.
 
-Turning `config.ts` on lets its lists run by themselves. One that a later save adds waits: the card says so, and turning `config.ts` off and on lets it. As with the notes' projects, a client's new-task box offers no name that no task has yet and the state's lists leave it out,
+Turning `config.ts` on lets its lists run by themselves. One that a later save adds waits: the card says to turn `config.ts` off and on, which lets it. As with the notes' projects, a client's new-task box offers no name that no task has yet and the state's lists leave it out,
 while the `projects` request gives them all. The state's `config_ts.tags` never has a name.
 
 ### A layer of your own in the code city
