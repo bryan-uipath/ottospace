@@ -34537,6 +34537,10 @@ fn several_cursors_type_together_and_are_undone_together() {
     assert_eq!(others(&otto.user_key("ctrl-n ctrl-x")), json!([0]));
     let reply = otto.user_key("ctrl-n c o escape");
     assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([0, 6]), json!(4)));
+    // ⌃A and ⌃X with none of ⌃N's: the number up and down.
+    let reply = otto.user_key("escape g g d G i 9 escape ctrl-a");
+    assert_eq!(view(&reply, 2)["cursor"], 1, "10, on its last digit");
+    assert_eq!(view(&otto.user_key("ctrl-x"), 2)["cursor"], 0, "9");
     // An ⌥-drag is a column; ⌃V a block.
     otto.user_key("escape g g d G i e b b enter f l o w enter n e a p escape g g");
     let drag = |action: &str, column: f64, row: f64| {

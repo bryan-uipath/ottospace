@@ -115,6 +115,7 @@ const VIM_KEYS: &[&str] = &[
     "I",
     "A",
     "ctrl-x",
+    "ctrl-a",
     "R",
     "d",
     "c",
