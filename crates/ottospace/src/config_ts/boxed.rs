@@ -11,7 +11,7 @@ const PROFILE: &str = r#"(version 1)
 (deny default)
 (allow process-exec (literal (param "BUN")))
 (allow sysctl-read)
-(allow file-read-metadata)
+(allow file-read-metadata (path-ancestors (param "RUN")) (path-ancestors (param "BUN")))
 (allow file-read* (literal "/") (literal (param "BUN")) (subpath (param "RUN")) (subpath "/usr/lib")
   (subpath "/System/Library") (subpath "/System/Volumes/Preboot/Cryptexes")
   (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom"))
@@ -30,15 +30,13 @@ pub(super) fn run(bun: &Path, text: &str) -> Result<Registered, String> {
 
 fn said(bun: &Path, text: &str) -> Result<Registered, String> {
     let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
+    config::write_private(&dir.0, "boxed.ts", HOST.as_bytes())
+        .map_err(|err| format!("it could not be written: {err}"))?;
     let bun = bun.canonicalize().map_err(|err| format!("bun: {err}"))?;
     let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
     let mut command = Command::new("/bin/sh");
     command.args(["-c", PIPED, "sh", "/usr/bin/sandbox-exec", "-p", PROFILE, "-D"]);
-    command.arg(param("BUN", &bun)).arg("-D").arg(param("RUN", &dir.0)).arg(&bun).args([
-        "--no-install",
-        "host.ts",
-        "--boxed",
-    ]);
+    command.arg(param("BUN", &bun)).arg("-D").arg(param("RUN", &dir.0)).arg(&bun).args(["--no-install", "boxed.ts"]);
     // Nothing of Taloplex's own environment, which may hold a token.
     command.current_dir(&dir.0).env_clear().env("NO_COLOR", "1");
     command.stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs)));
@@ -47,8 +45,9 @@ fn said(bun: &Path, text: &str) -> Result<Registered, String> {
         let whole = ours.take(MAX_ANSWER + 1).read_to_string(&mut said).is_ok() && said.len() as u64 <= MAX_ANSWER;
         whole.then_some(said)
     });
-    let ended =
-        child::run_group(command, TIMEOUT, MAX_SAID, &|| false).map_err(|why| why.replacen("sh ", "bun ", 1))?;
+    // In this process's group, where ⌃C reaches it: in the box it has started no other.
+    let ended = child::run_fed(command, None, TIMEOUT, MAX_SAID, &|| false, false)
+        .map_err(|why| why.replacen("sh ", "bun ", 1))?;
     let said = heard.join().ok().flatten().ok_or("what it gave is over 16 MB, or no text")?;
     let Said::Registered(all) = answered(&said, &ended, &dir)? else {
         return Err("it gave rows, not what it registers".into());
@@ -103,12 +102,13 @@ mod tests {
         std::fs::write(dir.join("secret"), "s").unwrap();
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let text = format!(
-            r#"import {{ readFileSync, readdirSync, writeFileSync }} from "node:fs";
+            r#"import {{ readFileSync, readdirSync, statSync, writeFileSync }} from "node:fs";
 import {{ spawnSync }} from "node:child_process";
 import {{ cityLayer }} from "taloplex";
 const tried = [];
 const on = async (run) => {{ try {{ await run(); tried.push("went"); }} catch (thrown) {{ tried.push("no"); }} }};
 await on(() => readFileSync("{dir}/secret"));
+await on(() => statSync("{dir}/secret"));
 await on(() => readdirSync("{dir}"));
 await on(() => writeFileSync("{dir}/made", ""));
 await on(() => writeFileSync(import.meta.dir + "/said.json", "{{}}"));
@@ -120,7 +120,7 @@ cityLayer(tried.join(" ") + " " + Object.keys(process.env).filter((key) => key !
             port = server.local_addr().unwrap().port()
         );
         let all = run(&bun, &text).unwrap();
-        assert_eq!(all.layers[0].title, "no no no no no no went 0");
+        assert_eq!(all.layers[0].title, "no no no no no no no went 0");
         assert!(!dir.join("made").exists());
         let why = |text: &str| run(&bun, &format!("import * as t from \"taloplex\";\n{text}")).map(|_| ()).unwrap_err();
         assert!(why("t.command(\"A\", () => {});").ends_with("city layers of its own alone for now"));
