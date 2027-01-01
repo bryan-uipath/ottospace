@@ -91,5 +91,8 @@ The price of not asking again, to be said in the dialog:
 
 ## Decided
 
-**Your own `config.ts` may ask to "Run any command as you"** (Bryan, 2027-01-01): a line of its own, for your file alone, never a repository's. One yes keeps `shell.cmd` and what you have
-working. Without the line, a file is held to what it lists. With it the box holds nothing back, as a command runs outside it: the dialog says so.
+**A `config.ts` may ask to "Run any command as you"**, yours or a repository's (Bryan, 2027-01-01: "i might have a repository that i'm working on that i want to run commands"). A line of its
+own, so one yes keeps `shell.cmd` and what you have working. Without it, a file is held to what it lists.
+
+- With it the box holds nothing back, as a command runs outside it, and the dialog says so.
+- A repository's is for that repository alone. Its line also says what the yes is to: "whatever its files say, also after a pull". It starts switched off, and is never in an Allow all.
