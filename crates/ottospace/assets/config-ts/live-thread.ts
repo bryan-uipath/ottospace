@@ -35,7 +35,17 @@ self.onmessage = async ({ data: { n, id, now } }) => {
   try {
     const chosen = statuses.find((status) => status.id === id);
     if (!chosen) throw new Error("config.ts did not register it this time");
-    const item = checkedItem(await vm.runInNewContext("item(now)", { item: chosen.item, now }, { timeout: 1000 }));
+    // Caught here: an error that goes through `vm` has the lines of the file as bun compiled it.
+    const call = () => {
+      try {
+        return { got: chosen.item(now) };
+      } catch (thrown) {
+        return { ...failed(thrown) };
+      }
+    };
+    const { got, ...threw } = vm.runInNewContext("call()", { call }, { timeout: 1000 });
+    if (threw.error !== undefined) return postMessage({ n, ...threw });
+    const item = checkedItem(await got);
     if (JSON.stringify(item).length > MOST) throw new Error("item: it is over 100 KB");
     // Of calls that end nothing is kept.
     samplingProfilerStackTraces();

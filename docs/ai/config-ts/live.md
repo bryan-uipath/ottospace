@@ -1,6 +1,6 @@
 # The live process: what a file has that stays up
 
-2026-12-31. Agreed in outline (Bryan: "great"), not built. First used by [status.md](status.md)'s `live` items; `when()` and events
+2026-12-31. The global process is built, for `status`'s `live` items (`ottospace-core/src/live.rs` its rules, `ottospace/src/live.rs` its keeper); the project's is not. First used by [status.md](status.md)'s `live` items; `when()` and events
 ([plan.md](plan.md), slice 12) come here too, handed what they need as an item is.
 
 It is what the goal ([plan.md](plan.md)) stands on: logic that answers at once, changes as it is saved, and can be looked into. The Mac's load is its
@@ -34,8 +34,8 @@ its own note comes first.
 ## When a function freezes
 
 In both processes. A live call has a second; short runs keep the limits they have (a section 5 s, an item on a timer 15 s, a command 60 s). A thread
-that is late is told to end. **If it has not closed a second later, or the process has grown past 500 MB, Rust ends the process with all it started, and
-starts it again without that file**; the last values are sent again.
+that is late (no answer in 2 s) is told to end. **If it has not closed a second later, or the process has grown past 500 MB, Rust ends the process with all it
+started, and starts it again**; the last values are sent again. As built, the file comes back too: what goes is the one item that froze, after three times.
 
 Tried on the bundled bun (1.4.5), two threads, one made to freeze:
 
@@ -76,7 +76,9 @@ Worker asked every 0.2 s, beside a file's that froze in turn.
   So it costs **80 to 95 MB, not 25** (a bare item, one thread, no profiler). A rise from freezes is slow, and the 500 MB limit catches it.
 - **Not shown:** sleep and waking, saves, a stack after an `await`.
 - **bun itself crashed once** (`EXC_BREAKPOINT`), in a try before this run, cause not found: Rust must take the process's own end as a freeze, and start it again.
-- **Conditions:** the 500 MB limit is looked at often (looked at each 0.2 s, the file that eats memory still reached 2.1 GB); one late answer on a busy Mac is no freeze: the text stays, and only a second in a row ends a Worker.
+- **Conditions:** the 500 MB limit is looked at often (looked at each 0.2 s, the file that eats memory still reached 2.1 GB); one late answer on a busy Mac is no freeze. As built: a late answer has a second more than a loop, the text
+  stays meanwhile, and it takes three to turn an item off.
+- **The bun matters:** 1.3.10 answers no more after a loop is stopped; the app's own, 1.4.5, does. Tail calls are off in the process, or an error in `() => shell.cmd("x")` has no line.
 
 **The stack comes from bun's sampling profiler** (`bun:jsc`), read once the call is stopped. For a made-up loop in `smooth`, called by `item`:
 
@@ -89,7 +91,7 @@ item     config.ts:9
 - The profiler on: 0.95 ms of CPU a call against 0.26, once each 100 ms, its samples cleared each time. At one call in 2 s, under 0.1 % of a core. To be
   measured over hours, for memory.
 - bun's debugger does not do it: asked to pause, it answers when idle, and not at all while a loop runs.
-- After three freezes in a row a file's live functions are off until it changes, or you say try again. The other files go on.
+- After three freezes within ten minutes that one item is off until the file changes, or you click it. The file's others go on.
 
 Where it is said: the item's hover (`Froze in smooth, config.ts:9 · click to open`), and `ottospace config check --run <title>` for an agent that
 fixes it. It runs in the caller's own bun, never through the app. Never a notice. The stack quotes no values, but names are the user's: not in the state, nor in a bug report.

@@ -178,10 +178,8 @@ impl Kept {
             };
             let mut wants = false;
             for tell in first.into_iter().chain(told.try_iter()) {
-                match tell {
-                    Tell::Want(want) => (self.want, wants) = (want, true),
-                    tell => self.told(tell),
-                }
+                wants |= matches!(tell, Tell::Want(_));
+                self.told(tell);
             }
             let is = !self.want.is_empty() && locked();
             if std::mem::replace(&mut self.locked, is) != is || wants {
@@ -356,6 +354,8 @@ impl Kept {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "exec 3>&1 >/dev/null && exec \"$@\"", "sh"]).arg(bun);
         command.args(["--no-install", "live.ts"]).current_dir(dir.path()).env("NO_COLOR", "1");
+        // Else `() => shell.cmd("x")` leaves no frame, so an error there has no line.
+        command.env("BUN_JSC_useTailCalls", "0");
         let lined = Lined::start(command).map_err(|err| format!("bun did not start: {err}"))?;
         Ok(Process { lined, dir, weighed: None, bytes: 0 })
     }
@@ -368,15 +368,18 @@ pub(crate) fn name(built_in: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
-    use crate::config_ts::bun;
 
     const HEAD: &str = "import { status } from \"taloplex\";\nconst live = (id, item) => status(id, { live: true, on: [\"mac.load\"], item });\n";
 
     /// Calls the live items `ids` of `text` with `cpu: 1`, 2, … as each says something, until `done` of all that was said.
     fn hears(text: &str, ids: &[&str], secs: u64, done: impl Fn(&[Said]) -> bool) -> Option<(Vec<Said>, Live)> {
-        let Ok(bun) = bun() else {
-            eprintln!("skipped: no bun");
+        // The app's, from `scripts/web-bundle`: the user's may be one whose thread says no more after a loop is stopped (1.3.10).
+        let bun = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/web/ottospace.app/Contents/Helpers/bun");
+        let Ok(bun) = bun.canonicalize() else {
+            eprintln!("skipped: no bun, run scripts/web-bundle");
             return None;
         };
         let (tx, rx) = channel();
