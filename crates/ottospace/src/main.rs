@@ -155,6 +155,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod live;
 mod local_access;
 mod look;
 mod machines;
@@ -2343,6 +2344,7 @@ impl Workspace {
                         this.tick_own_section(window, cx);
                         this.tick_status_items(window, cx);
                         this.tick_tags(window, cx);
+                        this.tick_live_items(window);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
@@ -3446,6 +3448,7 @@ impl Workspace {
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsRows { .. }
                 | Effect::ConfigTsItem { .. }
+                | Effect::ConfigTsAgain { .. }
                 | Effect::ConfigTsItems { .. }
                 | Effect::ConfigTsTagsRead { .. }
                 | Effect::ConfigTsContext { .. }
@@ -3512,6 +3515,13 @@ impl Workspace {
                     Ok(()) => self.read_settings_now(true, window, cx),
                     Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
                 },
+                Effect::SaveHereLimit { most, was } => {
+                    if let Err(why) = config::save_here_limit(*most) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                        let limits = ottospace_core::model::room::Limits { working: *was, ..self.model.limits };
+                        self.model.update(Action::MaxRunning { limits }.sent_by(Origin::System));
+                    }
+                }
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     if let Err(why) = config::save_workers_interfaces(interfaces) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3744,6 +3754,7 @@ impl Workspace {
                 Effect::SaveTranslate { yes } => self.dictate_save_translate(*yes),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
+                Effect::Untold { text } => self.told = self.told.take().filter(|(told, _)| told != text),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
                 // its bottom, so it waits until the picture of what is on show is taken.
                 Effect::Visual { pane, on: false } if self.snapshot_pending(*pane) => self.visual_after.push(*pane),

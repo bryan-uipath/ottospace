@@ -3580,6 +3580,11 @@ pub enum Action {
         path: String,
         most: usize,
     },
+    /// The status bar's task limits: the most tasks at once on this Mac while the user is at it, kept in the settings
+    /// (0: no limit). The user's alone.
+    HereLimit {
+        most: usize,
+    },
     /// Lock worktree or Unlock worktree on a linked worktree's row (`git worktree lock`). The user's alone.
     WorktreeLock {
         path: String,
@@ -5001,6 +5006,7 @@ impl Action {
             | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
             | Action::RepoLimit { .. }
+            | Action::HereLimit { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
@@ -6105,6 +6111,7 @@ impl Action {
             | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
             | Action::RepoLimit { .. }
+            | Action::HereLimit { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
@@ -6521,6 +6528,9 @@ pub struct Card {
     /// Tokens in the context window of its newest session, and the window, when known.
     pub context: Option<u64>,
     pub window: Option<u64>,
+    /// While it waits in line: for whom, and with whom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<room::InLine>,
 }
 
 /// What the shell must do after an update.
@@ -6801,6 +6811,10 @@ pub enum Effect {
         ask: u64,
         asked: Vec<(String, own_tags::Tag)>,
     },
+    /// Call its live item `id` again, which froze too often.
+    ConfigTsAgain {
+        id: String,
+    },
     /// Keep the ids of the status items and lists of tags that may run by themselves.
     ConfigTsItems {
         ids: Vec<String>,
@@ -6863,6 +6877,12 @@ pub enum Effect {
     /// The user's pick of the call menu: write `call_mode` in the settings file.
     SaveCallMode {
         mode: crate::call_mode::Mode,
+    },
+    /// The user's pick of this Mac's task limit: write `max_running_tasks.working` in the settings file, the rest as
+    /// it is there. Not written: `was` holds again.
+    SaveHereLimit {
+        most: usize,
+        was: usize,
     },
     /// The user's check of a network in Machines: `workers.interfaces` written as these, the rest
     /// of the file as it is now (a port set by hand stays).
@@ -7020,6 +7040,10 @@ pub enum Effect {
     SpeechCompare(crate::speech_compare::Do),
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
+        text: String,
+    },
+    /// `Told`'s `text`, if it still shows, is over.
+    Untold {
         text: String,
     },
     /// Quote viewer `pane`'s `rows` as drawn: `Action::DiffCommentQuote`.
@@ -8782,6 +8806,10 @@ pub struct Model {
     /// The action being run is the box's ⌘↵: its task starts over the limit (`hold_for_room`).
     #[serde(skip)]
     start_past_limit: bool,
+    /// The task last said to wait in line, and the words, while they may show (`room`).
+    queued_told: Option<(TaskId, String)>,
+    /// Tasks started, or sent their reply, by their turn in line lately, and when (`room`).
+    picked: Vec<(TaskId, u64)>,
     /// The divider the user holds (`DividerHold`): its split at the press, and as the drag last left it.
     #[serde(skip)]
     divider: Option<(PaneId, Axis, (Node, Node))>,
@@ -9357,6 +9385,8 @@ impl Default for Model {
             ending: Vec::new(),
             by_user: false,
             start_past_limit: false,
+            queued_told: None,
+            picked: Vec::new(),
             divider: None,
             reorder: None,
             next_id: 0,
@@ -9902,7 +9932,7 @@ impl Model {
                 Some(crate::sneak_apps::USERS_ALONE)
             }
             // A directory added to the Repos list and one taken off it.
-            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } => {
+            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } | Action::HereLimit { .. } => {
                 Some(crate::settings::USERS_ALONE)
             }
             // A clone writes a folder and the settings: no client or timer opens the dialog, types
@@ -10125,6 +10155,17 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Awake) =>
             {
                 Some(crate::awake::USERS_ALONE)
+            }
+            // The task limits hold clients' own tasks: the user's alone.
+            Action::RowMenu {
+                row: crate::row_menu::MenuOf::Limits | crate::row_menu::MenuOf::RepoLimits(_), ..
+            } => Some(room::LIMITS_SETTINGS),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| {
+                    matches!(menu.row, crate::row_menu::MenuOf::Limits | crate::row_menu::MenuOf::RepoLimits(_))
+                }) =>
+            {
+                Some(room::LIMITS_SETTINGS)
             }
             // The call menu slows agents' own work, as `CallMode`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::CallMode, .. } => Some(crate::call_mode::USERS_ALONE),
@@ -11076,6 +11117,8 @@ impl Model {
         self.tasks.finished(&states, self.now);
         self.settle_finish();
         self.settle_replies();
+        self.untell_queued(&mut effects);
+        self.sync_replies(&mut effects);
         self.repo_unhold();
         // Only the user's own undo links a dismissed task's tabs again.
         let was_done = |id: &TaskId| states.iter().any(|(task, state)| task == id && *state == State::Done);
@@ -11931,6 +11974,7 @@ impl Model {
             Action::WorktreesDelete => self.worktrees_delete_ask(effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoLimit { path, most } => self.repo_limit(&path, most, effects),
+            Action::HereLimit { most } => self.here_limit(most, effects),
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
@@ -14725,7 +14769,11 @@ impl Model {
             }
             Action::SetRoutineArms { kept } => self.routines.restore(kept),
             // The shell's read of `later.json`; a user's is no read, and arms nothing.
-            Action::SetLaterArms { arms } if !self.by_user => (self.later.arms, self.later.read) = (arms, true),
+            Action::SetLaterArms { arms } if !self.by_user => {
+                let (arms, replies) = arms.into_iter().partition(|arm| arm.sends.is_none());
+                (self.later.arms, self.later.read) = (arms, true);
+                self.restore_replies(replies);
+            }
             Action::SetLaterArms { .. } => {}
             Action::SetZone { zone } if !self.by_user => self.zone = zone,
             Action::SetZone { .. } => {}
@@ -18387,6 +18435,9 @@ impl Model {
         // Its pull request says more than an age: `#877 ✓` in place of `6h`, beside `wakes in 12m`.
         let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none() || group == tasks::Group::Sleeping);
+        // It waited and no one started it: said, so the line is seen to move.
+        let picked = group == tasks::Group::Running && pr.is_none() && self.was_picked(task.id, now);
+        let fact = if picked { Some("from the queue".into()) } else { fact };
         let machine = self.machine_of(task).map(String::from);
         let worktree = self.worktree_label(task.id).filter(|_| machine.is_none());
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
@@ -18430,8 +18481,15 @@ impl Model {
             // Captured and on hold keep their age: the heading says they wait.
             row.fact = Some(tasks::when(self.back_at(task), now));
         }
-        row.fact = Self::line_fact(lines, task.id).or(row.fact);
+        self.say_queued(&mut row, lines);
         row
+    }
+
+    /// In line: why it waits, on a line of its own, in place of an age. In every view.
+    fn say_queued(&self, row: &mut TaskRow, lines: &[room::Line]) {
+        if let Some(queued) = self.queued_said(lines, row.id) {
+            (row.live, row.fact) = (Some(queued), None);
+        }
     }
 
     /// The Tasks section's State view as drawn: Needs you, Running, Sleeping, Later (captured and
@@ -18525,9 +18583,10 @@ impl Model {
     fn drawn_groups(&self, view: TasksView, now: u64) -> Vec<ProjectGroup> {
         let groups = self.named_groups(view);
         let (folded_groups, open_done) = self.named_folds(view);
-        let folds = self.project_folds(&groups);
+        let (folds, lines) = (self.project_folds(&groups), self.room_lines());
         let row = |(group, task): &(tasks::Group, &Task)| {
             let mut row = self.task_row(task, *group, now);
+            self.say_queued(&mut row, &lines);
             row.fold = folds.fold(task.id);
             // Its heading names the machine: its rows need not.
             row.machine = row.machine.filter(|_| view != TasksView::Machine);
@@ -18623,6 +18682,7 @@ impl Model {
             tokens: progress::merged(task.work.iter().flat_map(|w| &w.tokens)),
             context: last.and_then(|w| w.context),
             window: last.and_then(|w| w.window),
+            line: self.in_line_with(id),
         })
     }
 
@@ -21257,6 +21317,7 @@ mod tests {
         Action::WorktreesDelete,
         Action::WorktreeLock { .. },
         Action::RepoLimit { .. },
+        Action::HereLimit { .. },
         Action::LocalDay { .. },
         Action::DiskLow { .. },
         Action::CallWorktree { .. },
@@ -22125,6 +22186,7 @@ mod tests {
             Action::WorktreesDelete,
             Action::WorktreeLock { path: String::new(), lock: true },
             Action::RepoLimit { path: String::new(), most: 3 },
+            Action::HereLimit { most: 3 },
             Action::LocalDay { day: 0 },
             Action::DiskLow { low: true },
             Action::CallWorktree { asked: text(), left: Vec::new(), why: None },
@@ -22715,7 +22777,10 @@ mod tests {
 
     /// A directory added to or taken off the Repos list: refused from all but the user on its own ground.
     fn writes_settings(action: &Action) -> bool {
-        matches!(action, Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. })
+        matches!(
+            action,
+            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } | Action::HereLimit { .. }
+        )
     }
 
     /// A workbook made, opened, renamed or put back: the user's alone, as those are.

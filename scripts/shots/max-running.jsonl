@@ -20,6 +20,9 @@
 {"section":"tasks"}
 {"settle":500}
 {"shot":"waiting"}
+{"hover":"task:3","at":[0.3,0.3]}
+{"sleep_ms":1500}
+{"shot":"hover"}
 {"click":"task:5","button":"right"}
 {"until":"row_menu.items","exists":true}
 {"shot":"menu"}
