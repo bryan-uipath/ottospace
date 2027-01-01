@@ -1,6 +1,6 @@
 //! `@` in a running task's composer: a dropdown of the agents its model menu hands it to
 //! (`talk_agents`), and on ↵ one tag hands the task over at that message (step 10's handover).
-//! Two tags or more are a call of several agents (step 12, not built): sent as typed, said once.
+//! Two tags or more call each (`calls` flag, `rounds.rs`); with it off, sent as typed, said once.
 
 use super::chat::{Chat, Handover};
 use super::{Action, Effect, Menu, Model};
@@ -42,7 +42,9 @@ enum Plan {
     Switch { model: String, text: String },
     /// A machine: it moves there, the words left (`text`, maybe none) its first message there.
     Move { id: crate::tasks::TaskId, worker: crate::workers::WorkerId, text: String },
-    /// Two or more: sent as typed, said once.
+    /// Two or more: each is called on this message.
+    Round { id: crate::tasks::TaskId, members: Vec<crate::call::Member> },
+    /// The same, `calls` off: sent as typed, said once.
     Several,
     /// Not sent: why.
     Refuse(&'static str),
@@ -241,6 +243,62 @@ impl Model {
         (self.several.as_ref() == Some(subject)).then_some(SEVERAL)
     }
 
+    /// What ↵ does with two tags or more in a running task's draft, its agent up or ended: a round. None: not one.
+    fn round_plan(&self) -> Option<Plan> {
+        let chat = self.shown_draft_chat().filter(|chat| !chat.transcript.preview && !chat.deny)?;
+        let id = chat.subject.task().filter(|id| self.tasks.host(*id) == *id && !self.call_waits(*id))?;
+        let begun = chat.transcript.live || self.tasks.get(id).is_some_and(|task| task.session.is_some());
+        if !self.features.on(crate::features::Feature::Calls) || !begun {
+            return None;
+        }
+        // Its own runner's models too: a member is an agent of its own.
+        let mut agents = self.talk_targets(&chat.subject);
+        let models = crate::runner::RunnerId::ALL.into_iter().flat_map(|of| {
+            self.models.of(of).iter().map(move |id| (crate::agents::tag(of, id), crate::agents::tag(of, id)))
+        });
+        let aliases = self.models.aliases().into_iter().filter(|(name, ..)| self.alias(name).is_some());
+        let aliases = aliases.map(|(name, runner, id)| (name, crate::agents::tag(runner, &id)));
+        for (key, tag) in aliases.chain(models) {
+            if !agents.iter().any(|to| to.key == key) {
+                agents.push(Handover { name: key.clone(), key, tag, colour: None });
+            }
+        }
+        match self.round_called(id, &tagged(chat.draft.text(), &agents)) {
+            Err(why) => Some(Plan::Refuse(why)),
+            Ok(members) => (!members.is_empty()).then_some(Plan::Round { id, members }),
+        }
+    }
+
+    /// The shown draft, which tags `members`, waits for its turn as any message and then calls them
+    /// (`round_start`). Not taken (no room in the queue, a comment's picture still kept): it stays.
+    fn round_send(&mut self, id: crate::tasks::TaskId, members: Vec<crate::call::Member>, effects: &mut Vec<Effect>) {
+        let subject = Subject::Task(id);
+        let Some(chat) = self.chat(&subject) else { return };
+        let (text, live) = (chat.draft.text().to_string(), chat.transcript.live);
+        if chat.commenting > 0 || self.edits(&subject) {
+            return self.chat_act(Action::TalkSend, effects);
+        }
+        let (waits, first) = (self.reply_waits(&subject), self.queue_of(&subject).is_empty());
+        if !self.enqueue(&subject, text, self.draft_images(&subject), effects) {
+            return;
+        }
+        if let Some(queued) = self.queue_mut(&subject).and_then(|queue| queue.last_mut()) {
+            queued.calls = members;
+        }
+        self.clear_draft(&subject);
+        if waits {
+            return self.in_line(&subject, effects);
+        }
+        // Behind messages the user's stop held, it waits with them.
+        if let Some(chat) = self.chat_mut(&subject).filter(|_| first || !live) {
+            (chat.lined, chat.held) = (false, false);
+        }
+        match live {
+            true => self.send_queued(&subject, effects),
+            false => self.talk_to(subject, true, effects),
+        }
+    }
+
     /// What the shown draft's tags make of ↵. None: no agent tagged, or not a running task's.
     fn mention_plan(&self) -> Option<Plan> {
         let chat = self.shown_draft_chat().filter(|chat| chat.transcript.live && !chat.deny)?;
@@ -282,7 +340,8 @@ impl Model {
         };
         self.several = None;
         let sent = |m: &Model| m.chat(&subject).is_none_or(|chat| chat.draft.text().trim().is_empty());
-        match self.mention_plan() {
+        match self.round_plan().or_else(|| self.mention_plan()) {
+            Some(Plan::Round { id, members }) => self.round_send(id, members, effects),
             None => self.chat_act(action, effects),
             Some(Plan::Refuse(why)) => effects.push(Effect::Notice { text: why.into() }),
             Some(Plan::Own { id, key }) => {
@@ -567,6 +626,8 @@ mod tests {
         assert!(m.handing(id).is_none());
         assert_eq!(texts(&m, &two), ["@worker go on"]);
         events(&mut m, &two, vec![Event::TurnFinished { outcome: Outcome::Completed }, Event::TurnStarted]);
+        // With `calls` off.
+        m.features = m.features.clone().with(crate::features::Feature::Calls, false);
         typed(&mut m, "@bob and @ana, compare");
         m.update(Action::TalkSend);
         assert!(m.handing(id).is_none());

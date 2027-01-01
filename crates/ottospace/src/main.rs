@@ -3642,7 +3642,9 @@ impl Workspace {
                     let root = Some(root.clone()).filter(|root| config::worktrees_dir().as_ref() == Some(root));
                     let warm = config::live().warm_target.unwrap_or(true);
                     let (repo, branch, path, from) = (repo.clone(), branch.clone(), path.clone(), from.clone());
-                    worktree::start(repo, branch, path, root, *fresh, *there, *restore, from, warm, done);
+                    // The untracked files of `from` its handoff names go too.
+                    let with = self.model.worktree_with(&path).to_vec();
+                    worktree::start(repo, branch, path, root, *fresh, *there, *restore, (from, with), warm, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::StopStray { group, started } => self.strays.stop(*group, *started),

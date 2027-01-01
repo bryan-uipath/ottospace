@@ -15691,6 +15691,10 @@ impl Model {
         if let Some(task) = id.task() {
             self.move_drop(task);
             self.back_drop(task, effects);
+            // A round's Stop stops its members: the task's own agent, asked nothing by it, stays.
+            if self.round_stop(task, effects) {
+                return;
+            }
             self.call_stop(task, effects);
         }
         // A resume waiting on its read is asked for no more, nor a switch of view.

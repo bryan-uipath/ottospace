@@ -1609,7 +1609,8 @@ pub fn from_session(name: &str) -> String {
 
 /// A message another session sent by the runner's own tool: no task's colour, no status here.
 fn peer_row(item: &Item, name: &transcript::Text, text: &transcript::Text, goes: bool) -> MessageRow {
-    let who = from_session(name.text());
+    let own = name.text() == crate::call::TALOPLEX && !goes;
+    let who = if own { "From Taloplex: the answers, to sum up".into() } else { from_session(name.text()) };
     let colour = crate::theme::identity(None);
     let (id, born) = (item.id, item.born);
     MessageRow { id, born, goes, who, colour, reply: None, text: clean(text.text()), status: None }

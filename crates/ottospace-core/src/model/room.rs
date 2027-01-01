@@ -209,7 +209,9 @@ impl Model {
     /// `subject` is a started task whose replies the limit holds: not a call's, nor the dispatcher's.
     pub(super) fn limited(&self, subject: &Subject) -> bool {
         let Some(task) = subject.task().and_then(|id| self.tasks.live(id)) else { return false };
-        let alone = task.board.is_none() && self.tasks.host(task.id) == task.id && !task.dispatched;
+        // A round over holds no place.
+        let called = task.board.as_ref().is_some_and(|call| call.round.is_none() || call.phase.goes());
+        let alone = !called && self.tasks.host(task.id) == task.id && !task.dispatched;
         let begun = self.chat(subject).is_some_and(|chat| !chat.transcript.preview);
         let held = self.room_on(task.machine).is_some() || self.room_repo(task).is_some_and(|r| self.repo_most(r) > 0);
         self.later.read && held && alone && begun && task.undone()
