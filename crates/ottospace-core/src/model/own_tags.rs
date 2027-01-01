@@ -1,4 +1,4 @@
-//! Names for `#` that the user's `config.ts` gives (`tags` in `taloplex.ts`), beside the notes' own projects. What a tag
+//! Names for `#` and `^` that the user's `config.ts` gives (`tags` in `taloplex.ts`), beside the notes' own projects. What a tag
 //! does is Taloplex's: the new-task box, Tasks, the week's focus and what an agent is told ask here for a name, whoever gave it
 //! (`Model::tagged`). A list is read by itself, one short run of bun at a time (`Effect::ConfigTsTagsRead`), once the user lets
 //! it (`own_status::Allowed`); its last answer is kept, so names are there at a start before bun runs. Names, titles and
@@ -25,26 +25,36 @@ const TEXT: usize = 300;
 const MOST_TEXTS: usize = 20;
 const FAILED: usize = 300;
 
+/// What a list's names are typed after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mark {
+    /// What a task is part of: one a task.
+    #[default]
+    #[serde(rename = "#")]
+    PartOf,
+    /// What it points at, e.g. a ticket: many a task.
+    #[serde(rename = "^")]
+    PointsAt,
+}
+
 /// A list as registered.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct OwnTags {
     pub title: String,
+    #[serde(default)]
+    pub mark: Mark,
+    /// It gives a task's agent more about a name (`tag_context`).
+    #[serde(default)]
+    pub context: bool,
     /// In ms, from the end of one read to the next.
     pub every: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TagKind {
-    #[default]
-    Project,
-    Area,
-}
-
-/// Its `open` is not needed yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
     pub text: String,
+    #[serde(default)]
+    pub open: String,
 }
 
 /// A name as its list gave it.
@@ -52,13 +62,27 @@ pub struct Link {
 #[serde(default)]
 pub struct Tag {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    pub kind: TagKind,
+    /// For `#`, `area` or a project; for `^` any word, e.g. `ticket`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     pub links: Vec<Link>,
     pub about: BTreeMap<String, String>,
 }
+
+impl Tag {
+    pub(crate) fn area(&self) -> bool {
+        self.kind.as_deref() == Some("area")
+    }
+}
+
+/// What a list last gave, as kept for the next start: its title, its mark and its tags.
+pub type Kept = (String, Mark, Vec<Tag>);
 
 /// A name a task can be tagged with, whoever gave it.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,7 +99,7 @@ impl<'a> From<&'a Tag> for Tagged<'a> {
     fn from(tag: &'a Tag) -> Self {
         Self {
             title: tag.title.as_deref().unwrap_or(&tag.name),
-            area: tag.kind == TagKind::Area,
+            area: tag.area(),
             path: tag.folder.as_deref().or(tag.note.as_deref()),
             note: tag.note.as_deref(),
             links: tag.links.iter().map(|link| link.text.as_str()).collect(),
@@ -86,6 +110,7 @@ impl<'a> From<&'a Tag> for Tagged<'a> {
 #[derive(Debug, PartialEq)]
 struct Held {
     title: String,
+    mark: Mark,
     /// The text it was last read of, and the one `tags` are of: a read that fails leaves them.
     hash: String,
     given: String,
@@ -108,6 +133,7 @@ pub(super) fn registered(all: Vec<OwnTags>) -> Vec<OwnTags> {
     let kept = |own: OwnTags| OwnTags {
         title: truncate(&one_line(&own.title), TITLE),
         every: own.every.clamp(super::own_status::LEAST_EVERY, super::own_status::MOST_EVERY),
+        ..own
     };
     all.into_iter().take(MOST).map(kept).collect()
 }
@@ -118,9 +144,15 @@ fn cleaned(tags: Vec<Tag>) -> Vec<Tag> {
     let named = |tag: &Tag| tag.name == one_line(&tag.name) && !tag.name.is_empty() && tag.name.chars().count() <= NAME;
     let kept = |tag: Tag| Tag {
         title: tag.title.map(|title| text(&title)).filter(|title| !title.is_empty()),
+        kind: tag.kind.map(|kind| text(&kind)).filter(|kind| !kind.is_empty()),
         folder: tag.folder.filter(|path| sound(path)),
         note: tag.note.filter(|path| sound(path)),
-        links: tag.links.iter().take(MOST_TEXTS).map(|link| Link { text: text(&link.text) }).collect(),
+        links: tag
+            .links
+            .iter()
+            .take(MOST_TEXTS)
+            .map(|link| Link { text: text(&link.text), open: text(&link.open) })
+            .collect(),
         about: tag.about.iter().take(MOST_TEXTS).map(|(key, value)| (text(key), text(value))).collect(),
         ..tag
     };
@@ -128,10 +160,16 @@ fn cleaned(tags: Vec<Tag>) -> Vec<Tag> {
 }
 
 impl Model {
-    /// The tags the user's `config.ts` gives, in its order; of two of one name, both.
-    pub(crate) fn tags_given(&self) -> impl Iterator<Item = &Tag> {
+    /// The tags for `mark` the user's `config.ts` gives, each with its list's title, in its order; of two of one name, both.
+    pub(crate) fn tags_of(&self, mark: Mark) -> impl Iterator<Item = (&str, &Tag)> {
         let on = self.features.on(Feature::ConfigTs) && self.config_ts_status() == Status::On;
-        self.own_tags.held.iter().filter(move |_| on).flat_map(|held| &held.tags)
+        let held = self.own_tags.held.iter().filter(move |held| on && held.mark == mark);
+        held.flat_map(|held| held.tags.iter().map(|tag| (held.title.as_str(), tag)))
+    }
+
+    /// Those for `#`.
+    pub(crate) fn tags_given(&self) -> impl Iterator<Item = &Tag> {
+        self.tags_of(Mark::PartOf).map(|(_, tag)| tag)
     }
 
     /// The one of them called `name`, in any case, but for a name the notes have: theirs is first.
@@ -189,9 +227,10 @@ impl Model {
         self.config_ts_tags().iter().map(|own| tags_title(&own.title))
     }
 
-    /// A list of the names is on show: the box, Tasks or the week's focus.
-    fn names_show(&self) -> bool {
-        self.sidebar() == Some(Section::Tasks) || self.focus_edit.is_some() || self.compose.is_some()
+    /// A list of the names for `mark` is on show: the box, and for `#` Tasks or the week's focus.
+    fn names_show(&self, mark: Mark) -> bool {
+        let tasks = || self.sidebar() == Some(Section::Tasks) || self.focus_edit.is_some();
+        self.compose.is_some() || mark == Mark::PartOf && tasks()
     }
 
     /// The list to read next and when; 0: at once. One not read of this text yet is due whatever shows, as a task that
@@ -200,11 +239,10 @@ impl Model {
         if self.own_tags.asked.is_some() || self.config_ts_pending() || !self.features.on(Feature::ConfigTs) {
             return None;
         }
-        let shows = self.names_show();
         let at = |own: &OwnTags| match self.own_tags.held.iter().find(|held| held.title == own.title) {
             // Ended later than now: the clock was put back.
             Some(held) if Some(&held.hash) == self.config_ts.on.as_ref() && (1..=now).contains(&held.ended) => {
-                shows.then(|| held.ended + self.own_every(own.every))
+                self.names_show(own.mark).then(|| held.ended + self.own_every(own.every))
             }
             _ => Some(0),
         };
@@ -220,8 +258,9 @@ impl Model {
                     && self.config_ts.on.as_ref() == Some(&hash)
                     && self.own_tags.held.is_empty()
                 {
-                    let held = |(title, tags)| Held {
+                    let held = |(title, mark, tags)| Held {
                         title,
+                        mark,
                         hash: hash.clone(),
                         given: hash.clone(),
                         tags: cleaned(tags),
@@ -242,13 +281,14 @@ impl Model {
             Step::TagsSaid { now, said } => {
                 let Some((title, hash)) = self.own_tags.asked.take() else { return };
                 // Of another text by now, or no longer there: dropped, and read again.
-                let there = self.config_ts_tags().iter().any(|own| own.title == title);
-                if !there || self.config_ts.on.as_ref() != Some(&hash) {
+                let there = self.config_ts_tags().iter().find(|own| own.title == title);
+                let Some(mark) = there.filter(|_| self.config_ts.on.as_ref() == Some(&hash)).map(|own| own.mark) else {
                     return;
-                }
+                };
                 let at = self.own_tags.held.iter().position(|held| held.title == title).unwrap_or_else(|| {
                     let none = Held {
                         title: title.clone(),
+                        mark,
                         hash: String::new(),
                         given: String::new(),
                         tags: vec![],
@@ -267,7 +307,7 @@ impl Model {
                         if held.given != hash || held.tags != tags {
                             (held.given, held.tags) = (hash.clone(), tags);
                             let of = self.own_tags.held.iter().filter(|held| held.given == hash);
-                            let lists = of.map(|held| (held.title.clone(), held.tags.clone())).collect();
+                            let lists = of.map(|held| (held.title.clone(), held.mark, held.tags.clone())).collect();
                             effects.push(Effect::ConfigTsTagsKeep { hash, lists });
                         }
                     }
@@ -283,13 +323,14 @@ impl Model {
         }
     }
 
-    /// After what is registered changed: the lists no longer there go, the rest are in the file's order.
+    /// After what is registered changed: the lists no longer there, or for another mark now, go; the rest are in the file's
+    /// order.
     pub(super) fn tags_settle(&mut self) {
         if self.config_ts_pending() {
             return;
         }
-        let titles: Vec<String> = self.config_ts_tags().iter().map(|own| own.title.clone()).collect();
-        let at = |held: &Held| titles.iter().position(|title| *title == held.title);
+        let all: Vec<(String, Mark)> = self.config_ts_tags().iter().map(|own| (own.title.clone(), own.mark)).collect();
+        let at = |held: &Held| all.iter().position(|(title, mark)| *title == held.title && *mark == held.mark);
         self.own_tags.held.retain(|held| at(held).is_some());
         self.own_tags.held.sort_by_key(at);
     }
@@ -314,7 +355,7 @@ mod tests {
     }
 
     fn list(title: &str) -> OwnTags {
-        OwnTags { title: title.into(), every: 10_000 }
+        OwnTags { title: title.into(), mark: Mark::PartOf, context: false, every: 10_000 }
     }
 
     fn tag(name: &str) -> Tag {
@@ -367,6 +408,20 @@ mod tests {
         Project { front, note: Some(format!("{path}/README.md")), title: title.into(), modified: 0, path }
     }
 
+    #[test]
+    fn a_list_for_another_mark_now_keeps_none_of_its_names() {
+        let mut m = on(&["Work"]);
+        says(&mut m, 1, Ok(vec![tag("atlas")]));
+        read(&mut m, "b", Allowed::All);
+        let tags = vec![OwnTags { mark: Mark::PointsAt, ..list("Work") }];
+        step(
+            &mut m,
+            Step::Ran { hash: "b".into(), said: Ok(Registered { tags, ..Registered::default() }), taken: vec![] },
+        );
+        says(&mut m, 2, Err("no answer"));
+        assert_eq!((m.tags_of(Mark::PartOf).count(), m.tags_of(Mark::PointsAt).count()), (0, 0));
+    }
+
     fn write_task(m: &mut Model, line: &str) -> crate::tasks::TaskId {
         let before: Vec<_> = m.tasks.list.iter().map(|task| task.id).collect();
         m.update(Action::OpenCompose { text: line.into() });
@@ -382,7 +437,7 @@ mod tests {
     fn a_tag_does_the_same_whoever_gives_it() {
         let given = |kind: &str, name: &str, title: &str| {
             let of = folder(kind, name, title);
-            let kind = if kind == "areas" { TagKind::Area } else { TagKind::Project };
+            let kind = Some(if kind == "areas" { "area" } else { "project" }.into());
             let about = BTreeMap::from([("due".to_string(), crate::note_front::iso(20_834))]);
             Tag { title: Some(of.title), kind, folder: Some(of.path), note: of.note, about, ..tag(name) }
         };
@@ -460,7 +515,10 @@ mod tests {
 
     #[test]
     fn the_last_answer_is_there_at_a_start_before_bun_and_of_that_text_alone() {
-        let kept = |hash: &str| Step::TagsKept { hash: hash.into(), lists: vec![("Mine".into(), vec![tag("atlas")])] };
+        let kept = |hash: &str| Step::TagsKept {
+            hash: hash.into(),
+            lists: vec![("Mine".into(), Mark::PartOf, vec![tag("atlas")])],
+        };
         let start = |hash: &str| {
             let mut m = Model::default();
             m.features = m.features.with(Feature::ConfigTs, true);
@@ -486,7 +544,10 @@ mod tests {
     fn it_is_read_at_once_then_only_while_names_show() {
         let mut m = on(&["Mine"]);
         assert_eq!(m.tags_next(5), Some((0, "Mine")));
-        let keeps = Effect::ConfigTsTagsKeep { hash: "a".into(), lists: vec![("Mine".into(), vec![tag("atlas")])] };
+        let keeps = Effect::ConfigTsTagsKeep {
+            hash: "a".into(),
+            lists: vec![("Mine".into(), Mark::PartOf, vec![tag("atlas")])],
+        };
         assert_eq!(says(&mut m, 5, Ok(vec![tag("atlas")])), [keeps]);
         assert_eq!(m.tags_next(99_999), None, "no name shows");
         m.update(Action::OpenCompose { text: String::new() });
@@ -538,7 +599,7 @@ mod tests {
         says(&mut m, 5, Ok(vec![tag("beacon")]));
         save(&mut m, "b", &["One", "Two"]);
         says(&mut m, 9, Err("no"));
-        let lists = vec![("Two".to_string(), vec![tag("cobalt")])];
+        let lists = vec![("Two".to_string(), Mark::PartOf, vec![tag("cobalt")])];
         assert_eq!(says(&mut m, 9, Ok(vec![tag("cobalt")])), [Effect::ConfigTsTagsKeep { hash: "b".into(), lists }]);
         assert_eq!(names(&m), ["atlas", "cobalt"], "up until it is read");
     }
