@@ -870,11 +870,14 @@ Apps:
 
 ```sh
 ottospace ctl '{"cmd":"open_app","name":"Safari","axis":"right"}'
+ottospace ctl '{"cmd":"open_app","name":"UiPath Studio","window":52}'
 ottospace ctl '{"cmd":"enter","pane":4}'
 ottospace ctl '{"cmd":"leave"}'
 ```
 
-`open_app` hosts a running app's main window in a pane. From a task's agent (its pass) the pane is in
+`open_app` hosts a running app's main window in a pane, or its `window`, an id from `windows`. An app that
+runs twice needs `window`: by name alone it is refused, and the error lists each process's main window
+(id and pid). From a task's agent (its pass) the pane is in
 that task's workspace, and the user's keyboard and the tab on show stay as they were; an app already
 in a pane stays there (`workspace` lists it, maybe under `elsewhere`). It is refused while that app is in front (start it with `open -g`), or while the
 user is in that workspace with no pane open: try again later. While your call's agents work apart, an app
