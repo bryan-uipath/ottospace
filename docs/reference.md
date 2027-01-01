@@ -813,7 +813,7 @@ read out of the line; the rest is the title.
 | `%machine` | The paired worker it runs on (`workers` flag); no tag, this Mac. With no `>repo` it takes the repository the box would use here if that worker shares it, else the only folder it shares. A line it cannot take (no such folder there, no such runner, words a client wrote) is kept and says why: it never runs here instead. Only you pick one, by the tag or its picker; `task_new`'s `machine` only suggests one, a chip in the task's drawer your click picks. Ask's dispatcher may name one you asked for, always as a proposal: it runs there once you send it | Each paired worker, its state and how many folders it shares; `>` then offers its folders |
 | `/path` | A path the task is about: a word that starts with `/`, `~/` (or is `~`), `./` or `../`. It stays in the title. A folder taken from the dropdown is where the agent runs | The directories, then the files, of the folder typed |
 | `$skill` | A skill to load for the task | The skills the line's runner loads (its `@agent`, else the default's), from the Skills section's folders: Claude Code's `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), its plugins' skills and the `>repo`'s `.claude/skills`; Codex's `~/.codex/skills` (or `$CODEX_HOME/skills`), `~/.agents/skills` and the `>repo`'s `.codex/skills` and `.agents/skills`. A skill its runner does not load stays in the title. A saved agent: its file's runner's; one that names none, any |
-| `^reference` | Something open that the task points at. A space in the name has a backslash before it: `^Tab\ 1` | What is open now: each tab (its title), each pane (a terminal by its directory's name, an app pane by the app's), and the installed apps that are not running. Two of one name: the later one is `name-2` |
+| `^reference` | Something the task points at. A space in the name has a backslash before it: `^Tab\ 1` | What is open now: each tab (its title), each pane (a terminal by its directory's name, an app pane by the app's), and the installed apps that are not running; then the names your `config.ts` [gives](#tags-of-your-own). Two open of one name: the later one is `name-2` |
 | `p1` to `p9` | The priority. 1 is most urgent; 3 when none is given | |
 
 ```
@@ -826,7 +826,7 @@ review the export PR >canvas-app @codex $code-review /src/export
   line means one thing as long as the line is there: a second pane of that name is `name-2`.
   A name is read as typed first (`^notes\ v1.`), then without the punctuation a clause ends in.
   - **In the task's file** (`tasks/<id>.json`, which may be in a folder you share): what it
-    is (`tab`, `pane`, `app`), its name, its id then, and the app's name. A terminal
+    is (`tab`, `pane`, `app`, `tag`), its name, its id then, and the app's name or the tag's list. A terminal
     is named by its directory's name only.
   - **In memory, and in the state, until Taloplex quits**: also a tab's title, an app
     pane's window title, a terminal's full directory and its program, where an app is
@@ -2800,7 +2800,7 @@ asks or opens. The state's `config_ts.items` never has a word of them.
 
 ### Tags of your own
 
-With `config_ts` on, `~/.ottospace/config.ts` can give names for `#`, beside your [notes' projects](#projects):
+With `config_ts` on, `~/.ottospace/config.ts` can give names for `#`, what a task is part of, beside your [notes' projects](#projects), and for `^`, what it points at:
 
 ```ts
 import { shell, tags } from "taloplex";
@@ -2819,21 +2819,45 @@ tags("Work", {
 });
 ```
 
-Each has a `name`, and if you like a `title` (how the week's focus names it), a `kind` (`project` or `area`), a `folder` and a `note` (full paths), `links`
-(`{ text, open }`) and `about` (facts, as `{ due: "2027-01-15" }`). A name does what a project of the notes does: the new-task box and a task's Project menu offer it, the
+Each has a `name`, and if you like a `title` (how the week's focus and the `^` list name it), a `kind` (`project` or `area`; for `^` any word, e.g. `ticket`), a `folder` and a `note` (full paths), `links`
+(`{ text, open }`) and `about` (facts, as `{ due: "2027-01-15" }`). A name for `#` does what a project of the notes does: the new-task box and a task's Project menu offer it, the
 week's focus lists the projects, a task with no repository works in its `folder` (with a `note` alone, in the note's), and the task's agent is told where its note or folder is, and
 gets the title and links if it asks. An agent that asks for the projects gets the names, notes and `about`. The Projects section does not list them. Of two of one name, the notes' is used, then the list first in the file. At most 8 lists of 500 names.
 
-A list is read once as Taloplex starts or the file changes, then while the box, Tasks or the focus editor is open: every 10 s, or `every` (`10s` to `24h`), counted from the end of the last read; 15 s at most each, on
+Tickets, by a `my-jira` command of your own, for agents that start having read them:
+
+```ts
+import { shell, tags } from "taloplex";
+
+type Issue = { key: string; summary: string; text: string };
+const jira = async (jql: string): Promise<Issue[]> => JSON.parse((await shell.cmd(`my-jira search --json ${JSON.stringify(jql)}`)).out);
+
+tags("Tickets", {
+  mark: "^",
+  every: "5m",
+  list: async () => (await jira("assignee = currentUser()")).map(({ key, summary }) => ({ name: key, title: summary, kind: "ticket" })),
+  context: async ({ name }) => (await jira(`key = ${name}`))[0]?.text ?? null,
+});
+```
+
+`^` lists them after what is open, whose names come first. `fix the export ^MST-1234` keeps the ticket on the task with its list's title, in the task's file too: a tab of that name that
+closed since never becomes the ticket, nor one list's ticket another's. The task's agent is told its name and title. One its list gives no more (a ticket closed since) is told by name alone, its `context` not run: the task's file, where the name is, may be shared.
+
+`context`, for either mark, tells it more: it runs once, as the task's new session starts, and its text goes in the first message, marked as data, as a ticket may quote anyone: 8,000
+characters a tag and 40,000 in all at most. The start waits 5 s at most, its conversation saying `reading ^MST-1234 for its agent…`; late or failed, the agent starts without it and a card says so. The conversation's context dot lists the tags. None
+runs for a routine's or a factory's run, a draft, or a task on another machine.
+
+A list is read once as Taloplex starts or the file changes, then while the box (for `#` Tasks or the focus editor too) is open: every 10 s, or `every` (`10s` to `24h`), counted from the end of the last read; 15 s at most each, on
 battery at most every five minutes, and not while the screen is locked. The last answer is kept in `~/.ottospace/config-on/tags.json`, so the names are there at a start before it is read. A list that
-fails keeps its names, and a card says why, once. It may ask what a section's `rows` may.
+fails keeps its names, and a card says why, once. It and its `context` may ask what a section's `rows` may.
 
 Turning `config.ts` on lets its lists run by themselves. One that a later save adds waits: the card says to turn `config.ts` off and on, which lets it. As with the notes' projects, a client's new-task box offers no name that no task has yet and the state's lists leave it out,
 while the `projects` request gives them all. The state's `config_ts.tags` never has a name.
 
 ### A layer of your own in the code city
 
-With `config_ts` on, `~/.ottospace/config.ts` can add a layer to the code city: dots over the files it names. For example, your team's Sentry errors
+With `config_ts` on, `~/.ottospace/config.ts` can add a layer to the code city: dots over the files it names (`pins`), or a colour for each building
+(`heat`). For example, as dots, your team's Sentry errors
 of the last two weeks, by Sentry's own `sentry` command, signed in as you (`sentry auth login`); put your organization in place of `acme`:
 
 ```ts
@@ -2870,9 +2894,74 @@ It is a row of the city's layers menu, under `config.ts`, off until you pick it;
 a `value` (the largest is the largest dot, and the five largest are named), a `tone` (`dim` or `error`) and an `https` `url` (with a space in it, `%20` too, the read fails). A click opens the `url` in a web pane
 (⌘: in your browser), else the file at its line. Pins close together are one dot, their values added; a click on it lists them.
 
-The layer's line, over the layers button, says how many pins it has; its tooltip, how many are of files not in this city, and when they were read. Pointed at, it has Refresh and ×.
-`pins` runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. The pins before stay up meanwhile, and if it fails: the line says so, its tooltip why.
+A layer may give `heat` in place of `pins`: each a `path`, a `value` from 0, and if you like a `line` and a `title`, at most 20,000. Those of one file add up, and its
+building goes from slate through violet to coral as it nears the hottest file's in the city; pointed at, it names its own hottest. Heat takes the place of Commit colours, Hot spots
+and Fixes in that city, until you pick one of them there. For example, where the time went in a CPU profile (`node --cpu-prof`, or a trace saved in Chrome), each
+sample charged to your own function nearest the top of its stack, so a library's time is its caller's. Pick Trace, then press Choose trace… on its line:
+
+```ts
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { cityLayer, shell, store } from "taloplex";
+
+cityLayer("Trace", {
+  actions: {
+    "Choose trace…": async ({ folder }) => {
+      // Cancelled, it says nothing: the trace before stays.
+      const { out } = await shell.cmd(`osascript -e 'POSIX path of (choose file with prompt "A .cpuprofile, or a Chrome trace")' || true`, { timeout: 60 });
+      if (out.trim()) await store.set("traces", { ...(await store.get("traces") as object | null), [folder]: out.trim() });
+    },
+  },
+  heat: async ({ folder }) => {
+    const file = (await store.get("traces") as Record<string, string> | null)?.[folder];
+    if (!file) throw new Error("no trace yet: press Choose trace…");
+    const read = JSON.parse(readFileSync(file, "utf8"));
+    // A page and its workers are a profile each, their nodes numbered from 1 in each.
+    const profiles = new Map<string, any[]>(read.nodes ? [["", [{ cpuProfile: read, timeDeltas: read.timeDeltas }]]] : []);
+    for (const { name, pid, id, args } of read.traceEvents ?? []) {
+      if (name === "ProfileChunk") profiles.set(`${pid} ${id}`, [...(profiles.get(`${pid} ${id}`) ?? []), args.data]);
+    }
+    const files = new Set((await shell.cmd("git ls-files -co --exclude-standard -z", { cwd: folder })).out.split("\0"));
+    const own = (url: string) => {
+      try {
+        const path = url.startsWith("file:") ? fileURLToPath(url) : url.startsWith("/") ? url : decodeURIComponent(new URL(url).pathname);
+        return [path.replace(`${folder}/`, ""), path.slice(1)].find((path) => files.has(path));
+      } catch {} // e.g. "", `node:fs`
+    };
+    const heat = new Map<string, { path: string; line: number; title: string; value: number }>();
+    for (const chunks of profiles.values()) {
+      const nodes = chunks.flatMap((chunk) => chunk.cpuProfile?.nodes ?? []);
+      const byId = new Map<number, any>(nodes.map((node) => [node.id, node]));
+      for (const node of nodes) for (const child of node.children ?? []) byId.get(child).parent = node.id;
+      const deltas = chunks.flatMap((chunk) => chunk.timeDeltas ?? []);
+      chunks.flatMap((chunk) => chunk.cpuProfile?.samples ?? []).forEach((id, n) => {
+        let node = byId.get(id);
+        while (node && !own(node.callFrame.url)) node = byId.get(node.parent);
+        if (!node) return;
+        const { url, lineNumber, columnNumber, functionName } = node.callFrame;
+        const [path, line] = [own(url)!, lineNumber + 1];
+        const key = `${path}:${line}:${columnNumber}`;
+        const spot = heat.get(key) ?? { path, line, title: functionName || "(anonymous)", value: 0 };
+        // A clock may step back.
+        spot.value += Math.max(0, deltas[n]) / 1000;
+        heat.set(key, spot);
+      });
+    }
+    return [...heat.values()].map((spot) => ({ ...spot, title: `${spot.title} ${Math.round(spot.value)} ms` }));
+  },
+});
+```
+
+The layer's line, over the layers button, says how many pins, or files with heat, it has; its tooltip, how many are not in this city, the hottest file, and when it was read. Pointed at, it has the layer's own buttons, Refresh and ×.
+Its own are its `actions`, by name, 2 at most: one runs as you press it, with the city's checkout, then the layer is read again (two minutes at most for both). If it fails, so does the read.
+`pins`, or `heat`, runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. What was there stays up meanwhile, and if it fails: the line says so, its tooltip why.
 At most 8 layers. The state has counts alone, never a pin's words.
+
+### What Runs
+
+With `config_ts` on, ⌘⇧P, What Runs… lists each command, section, status bar item and city layer of `config.ts` and of `config.builtins.ts`, the file that
+comes with Taloplex: what sets it off and its line, and at the row's end its last run since Taloplex started (when it ended and how long it took), or
+that it waits for your click, or that yours replaced it. One that failed says why. ↵ opens its source at its line; nothing runs from here. Its rows are never in the state.
 
 ### Skills
 
@@ -2925,7 +3014,8 @@ field, or `ottospace-worker pair <address>`), which shows a code; type it in the
 groups of seven, masked; a paste takes the whole code), Continue ↵. Both show six digits, and the
 dialog what the worker lets this Mac do (its grants to write or run; the rest behind Everything else
 it allows): when they match, Allow on the worker, then Pair here; esc is Doesn't match. The code is good for one pairing within
-two minutes. The listener takes `workers.port` on loopback and the checked interfaces only while a
+two minutes. On another network too (home, work), add this Mac's address there on the worker (Add address… in its window, or
+`ottospace-worker address add <mac> <address>`): it tries each, with no new pairing. The listener takes `workers.port` on loopback and the checked interfaces only while a
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says
@@ -3022,7 +3112,7 @@ in its task's folder alone, with no network; more than that, a commit too, comes
 Full access reaches the other's sign-in: they share the account.
 
 A question an agent has is still asked. With full access a task needs no repository: `%atlas check the disk` starts in the
-machine's home folder, `%atlas fix it >app` in `app`. Only you change it, here or there (`ottospace-worker access
+machine's home folder, `%atlas fix it >app` in `app`. Only you change it, here or there (its window's Grants, or `ottospace-worker access
 ask|auto|full`), never an agent; less than it had stops the tasks running there. With Auto or Full access an agent can read all that machine
 holds, the worker's own key too, so keep nothing on it that agents may not have. A worker an older Taloplex installed
 has no Auto: Set up again… first.
@@ -3641,6 +3731,7 @@ first brainstorm:
 - [quick-capture.md](ai/1-initial-brainstorm/quick-capture.md): quick capture and task lifecycle.
 - [screen-share-privacy.md](ai/1-initial-brainstorm/screen-share-privacy.md): hiding panes from screen sharing.
 - [scripting.md](ai/1-initial-brainstorm/scripting.md): scripting in TypeScript.
+- [permissions.md](ai/permissions.md): one permission model for apps and `config.ts`: a box, and a yes to each line that stays as the code changes. Agreed, not built.
 - [taloplex-api.md](ai/taloplex-api.md): one API, `taloplex`, for apps and `config.ts`: who may call what. A plan.
 - [config-ts/plan.md](ai/config-ts/plan.md): `config.ts`, commands and rules of your own beside `settings.json`. Commands run; rules are a plan.
 - [zoom-meeting.md](ai/1-initial-brainstorm/zoom-meeting.md): Zoom meeting layout and participants.

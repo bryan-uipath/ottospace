@@ -664,26 +664,33 @@ struct Key {
     /// The places whose files its agents and their sub-agents read or edit: rows on their roofs.
     worked: Vec<(String, u32, [RowOf; scene::ROWS])>,
     /// The open roof's file (a place id) and its lines (`Roof`), drawn on it once near.
-    open: Option<(String, Lined)>,
+    open: Option<(String, ByRead<[scene::Bar]>)>,
     /// Its commits, drawn behind it (`city_commits`).
     ranges: Option<ranges::Ranged>,
+    /// A layer's heat, its buildings' colours (`own_layers`): it recolours the plan there is, read again for none.
+    heat: Option<ByRead<ottospace_core::model::own_layers::Heat>>,
 }
 
-/// An open roof's lines as a picture's key holds them: compared by where they are, one read each.
-#[derive(Clone)]
-struct Lined(Arc<[scene::Bar]>);
+/// An open roof's lines, or a layer's heat, as a picture's key holds them: compared by where they are, one read each.
+struct ByRead<T: ?Sized>(Arc<T>);
 
-impl PartialEq for Lined {
+impl<T: ?Sized> Clone for ByRead<T> {
+    fn clone(&self) -> Self {
+        ByRead(self.0.clone())
+    }
+}
+
+impl<T: ?Sized> PartialEq for ByRead<T> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-impl Eq for Lined {}
+impl<T: ?Sized> Eq for ByRead<T> {}
 
-impl std::hash::Hash for Lined {
+impl<T: ?Sized> std::hash::Hash for ByRead<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.as_ptr().hash(state);
+        Arc::as_ptr(&self.0).cast::<()>().hash(state);
     }
 }
 
@@ -1658,7 +1665,10 @@ fn make(
             // Each building in its folder's colour (`city_colours`).
             let user = key.folders.iter().cloned().collect();
             let rule = FolderColours::new(&user).unwrap_or_else(|_| FolderColours::built_in());
-            let tints = city_colours::tints(plan, &layout.blocks, &rule);
+            let tints = match &key.heat {
+                Some(heat) => city_colours::heated(plan, &layout.blocks, &heat.0),
+                None => city_colours::tints(plan, &layout.blocks, &rule),
+            };
             let changed = match key.changes.is_empty() {
                 true => Vec::new(),
                 false => ottospace_core::review::block_changes(plan, &layout.blocks, &key.changes.files),
@@ -1677,7 +1687,14 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::for_city(&scene, (key.glass, key.rest), plan, &key.changes, &layout.blocks, key.dots))
+        Arc::new(Boxes::for_city(
+            &scene,
+            (key.glass, key.rest, key.heat.is_some()),
+            plan,
+            &key.changes,
+            &layout.blocks,
+            key.dots,
+        ))
     });
     let tree = tree.unwrap_or_else(|| {
         let tree = lod::Tree::new(plan, &layout.blocks).with_files(plan, &layout.blocks, &key.changes.files);
@@ -2037,6 +2054,7 @@ impl Drawn {
             "lit": lit, "labels": names.len(), "names": names, "spots": made.map(|made| spots(made, [x, y, w, h])), "failed": failed, "reads": reads,
             "renders": self.renders, "paints": self.paints, "render_us": made.map(|made| made.render_us),
             "prs": place.iter().flat_map(|place| &place.pulls).map(pulls::PullIcon::said).collect::<Vec<_>>(),
+            "heat": made.and_then(|made| made.key.heat.as_ref()).map(|heat| heat.0.files.len()),
             "own_pins": place.iter().flat_map(|place| &place.own_pins).map(pins::PinDot::said).collect::<Vec<_>>(),
             "hovered": hovered, "lit_tops": tops, "lit_beams": lit_beams, "pictures": self.in_use(),
             "first_ms": place.and_then(|place| place.first_ms),
@@ -2429,6 +2447,7 @@ impl Workspace {
         // Not over the side rail's files, where the city is a map.
         let shows = at != At::Rail || self.city_ranges_fit(at);
         let layered = if shows { self.city_pins(city.dir) } else { Default::default() };
+        let heat = self.model.city_heat(city.dir).filter(|_| shows).cloned().map(ByRead);
         let lines = if behind || !shows { None } else { self.city_pin_lines(at, city.dir, &layered, &plan, cx) };
         let cursor = city.cursor.map(String::from);
         let dots = self.on(ottospace_core::features::Feature::ChangeDots);
@@ -2642,6 +2661,7 @@ impl Workspace {
                     moving,
                     detail_at: 0,
                     ranges: ranges.clone(),
+                    heat: heat.clone(),
                     ..asked.clone()
                 };
                 drawn.pictures.contains_key(&want)
@@ -2799,13 +2819,15 @@ impl Workspace {
                     walls: !behind,
                     scale: (scale * 100.).round() as u32,
                     close: floor == Floor::Curtain,
-                    kinds: true,
+                    // Under heat a roof is its heat's (`Boxes::for_city`).
+                    kinds: heat.is_none(),
                     dots,
                     changes: changes.clone(),
                     perched: perched.clone(),
                     worked: worked.clone(),
                     open,
                     ranges: ranges.clone(),
+                    heat: heat.clone(),
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
                 // Another folder in the same place (the main window's tab switched): its own first
@@ -5915,6 +5937,10 @@ fn beacon(
             text.push_str(&format!(" · +{} −{}", file.added, file.removed));
         }
     }
+    // Its hottest, in its layer's words.
+    if let Some(warm) = made.key.heat.as_ref().filter(|_| !folder).and_then(|heat| heat.0.of(&place.id)) {
+        text.push_str(&format!(" · {}", warm.said));
+    }
     let line = loop {
         let line = shape(&text, colour, theme::TEXT_XS, window);
         let count = text.chars().count();
@@ -6270,6 +6296,7 @@ mod tests {
             worked: Vec::new(),
             open: None,
             ranges: None,
+            heat: None,
         };
         let mut place = Place { asked: Some(key(1)), newest: Some(key(0)), ..Place::default() };
         place.forget_older(|k| *k == key(1));
@@ -6389,6 +6416,7 @@ mod tests {
             worked: Vec::new(),
             open: None,
             ranges: None,
+            heat: None,
         };
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
@@ -6588,6 +6616,7 @@ mod tests {
             worked: Vec::new(),
             open: None,
             ranges: None,
+            heat: None,
         };
         assert!(key.grid());
         let (made, _) =
@@ -6637,6 +6666,7 @@ mod tests {
             worked: Vec::new(),
             open: None,
             ranges: None,
+            heat: None,
         };
         let mut last = Layouts::new();
         let mut detail = None;

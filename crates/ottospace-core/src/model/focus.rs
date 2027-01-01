@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use super::own_tags::{TagKind, Tagged};
+use super::own_tags::Tagged;
 use super::{Action, Effect, Model};
 use crate::focus::{Area, MAX_AREAS, SetBy, project_name};
 use crate::tasks::TaskId;
@@ -172,7 +172,7 @@ impl Model {
     fn focus_editor(&self, areas: &[Area]) -> Edit {
         let entries = self.projects.ordered().into_iter().map(|p| Row::Project(p.path.clone()));
         // An area is no week's project.
-        let given = self.tags_added().filter(|tag| tag.kind == TagKind::Project).map(|tag| Row::Tag(tag.name.clone()));
+        let given = self.tags_added().filter(|tag| !tag.area()).map(|tag| Row::Tag(tag.name.clone()));
         let entries: Vec<Row> = entries.chain(given).collect();
         let entry = |area: &Area| entries.iter().position(|row| row.name().is_some_and(|name| links(area, name)));
         // An entry stands for the first area linking it; a second one is kept as is (its own row).
