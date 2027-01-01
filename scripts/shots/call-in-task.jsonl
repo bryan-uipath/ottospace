@@ -1,6 +1,6 @@
 # Three agents called in a running task (docs/ai/group-review.md): its agent saves a handoff, they review apart,
 # it sums up and changes nothing; then a second round. `tagged`: the message; `handoff`; `apart`: some answers in;
-# `summed`; `board`: the first round's, opened; `again`: round two's sum-up. Agents are scripted (`bin/agent.py`).
+# `summed`; `again`: round two's sum-up. Agents are scripted (`bin/agent.py`).
 {"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_MODELS": "{ROOT}/models", "OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_E2E_WINDOW": "700x900"}}
 {"write": "models", "text": "#!/bin/sh\nif [ \"$1\" = app-server ]; then\n  echo '{\"id\":2,\"result\":{\"data\":[{\"model\":\"gpt-6.3-astra\"},{\"model\":\"gpt-6.2-astra\"},{\"model\":\"gpt-6.2-sol\"},{\"model\":\"gpt-6-luna\"}]}}'\nelse\n  echo '{\"type\":\"control_response\",\"response\":{\"request_id\":\"ottospace-models\",\"response\":{\"models\":[{\"value\":\"opus\",\"resolvedModel\":\"claude-opus-5-6\"},{\"value\":\"fable\",\"resolvedModel\":\"claude-fable-5-2\"},{\"value\":\"sonnet\",\"resolvedModel\":\"claude-sonnet-5-6\"},{\"value\":\"haiku\",\"resolvedModel\":\"claude-haiku-5-5\"}]}}}'\nfi\n", "executable": true, "first": true}
 {"commit": "repos/notes"}

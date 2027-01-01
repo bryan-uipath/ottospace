@@ -5734,7 +5734,6 @@ fn check_members(m: &Model) -> Result<(), String> {
     }
     for task in &m.tasks.list {
         ensure!(task.rounds.iter().all(|call| call.phase == Phase::Over), "task {}'s past call goes on", task.id);
-        // Its own agent is sent nothing of the queue's while others have the task.
         let round = task.board.as_ref().filter(|call| call.round.is_some());
         ensure!(round.is_none_or(|call| call.phase != Phase::Filed), "task {}'s round is filed", task.id);
     }

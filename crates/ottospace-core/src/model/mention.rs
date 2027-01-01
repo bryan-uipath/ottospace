@@ -246,23 +246,22 @@ impl Model {
     /// What ↵ does with two tags or more in a running task's draft, its agent up or ended: a round. None: not one.
     fn round_plan(&self) -> Option<Plan> {
         let chat = self.shown_draft_chat().filter(|chat| !chat.transcript.preview && !chat.deny)?;
-        let id = chat.subject.task().filter(|id| self.tasks.host(*id) == *id && !self.call_waits(*id))?;
+        let id = chat.subject.task().filter(|id| self.tasks.host(*id) == *id)?;
         let begun = chat.transcript.live || self.tasks.get(id).is_some_and(|task| task.session.is_some());
-        if !self.features.on(crate::features::Feature::Calls) || !begun {
+        // A call from the new-task box at work: its tags pick which of its agents hear this (`call_say`).
+        let boxed = self.call_waits(id) && self.tasks.get(id)?.board.as_ref()?.round.is_none();
+        if !self.features.on(crate::features::Feature::Calls) || !begun || boxed {
             return None;
         }
         // Its own runner's models too: a member is an agent of its own.
-        let mut agents = self.talk_targets(&chat.subject);
+        let mut agents = self.every_agent(&chat.subject);
         let models = crate::runner::RunnerId::ALL.into_iter().flat_map(|of| {
             self.models.of(of).iter().map(move |id| (crate::agents::tag(of, id), crate::agents::tag(of, id)))
         });
         let aliases = self.models.aliases().into_iter().filter(|(name, ..)| self.alias(name).is_some());
         let aliases = aliases.map(|(name, runner, id)| (name, crate::agents::tag(runner, &id)));
-        for (key, tag) in aliases.chain(models) {
-            if !agents.iter().any(|to| to.key == key) {
-                agents.push(Handover { name: key.clone(), key, tag, colour: None });
-            }
-        }
+        agents.extend(aliases.chain(models).map(|(key, tag)| Handover { name: key.clone(), key, tag, colour: None }));
+        agents.extend(self.movers(id).into_iter().map(super::sending::as_target));
         match self.round_called(id, &tagged(chat.draft.text(), &agents)) {
             Err(why) => Some(Plan::Refuse(why)),
             Ok(members) => (!members.is_empty()).then_some(Plan::Round { id, members }),
@@ -278,7 +277,8 @@ impl Model {
         if chat.commenting > 0 || self.edits(&subject) {
             return self.chat_act(Action::TalkSend, effects);
         }
-        let (waits, first) = (self.reply_waits(&subject), self.queue_of(&subject).is_empty());
+        let waits = !self.stopped(&subject) && self.reply_waits(&subject);
+        let first = self.queue_of(&subject).is_empty();
         if !self.enqueue(&subject, text, self.draft_images(&subject), effects) {
             return;
         }

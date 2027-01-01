@@ -6,7 +6,6 @@ root, cwd = sys.argv[2], os.getcwd()
 who = next((w for w in ("astra", "fable", "opus") if cwd.endswith("-" + w)), "host")
 model = {"astra": "gpt-6.3-astra", "fable": "claude-fable-5-2"}.get(who, "claude-opus-5-6")
 rec = f"{root}/record"; os.makedirs(rec, exist_ok=True)
-if who == "host": open(f"{rec}/cwd", "w").write(cwd + "\n")
 DOC = "docs/offline-drafts.md"
 READ = ("Read", {"file_path": f"{cwd}/{DOC}"})
 HOST = [
@@ -33,7 +32,6 @@ def handoff():
     return [1.5, "Handoff saved.", 0]
 def out(o): print(json.dumps(o), flush=True)
 def lines(steps):
-    n = 0
     for s in steps:
         if isinstance(s, (int, float)): time.sleep(s)
         elif isinstance(s, str) and s.endswith(".md") and " " not in s:

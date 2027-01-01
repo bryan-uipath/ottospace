@@ -62,7 +62,7 @@ pub(crate) struct MoveAsks {
 }
 
 /// A worker as what a task may go on with: `%atlas`.
-fn as_target(w: &Worker) -> Handover {
+pub(super) fn as_target(w: &Worker) -> Handover {
     Handover { key: format!("%{}", w.name), tag: String::new(), name: w.name.clone(), colour: None }
 }
 

@@ -857,7 +857,7 @@ review the export PR >canvas-app @codex $code-review /src/export
   the agent in the picker makes the change and answers (`docs/ai/agents-call.md`). In a running task's
   composer they review what is there (`docs/ai/group-review.md`): its agent saves a handoff, each answers alone
   from it and the files it names, then its agent sums up and changes nothing until you say what to take. Until then none reaches a
-  pane another opened, unless `+shared` is among the tags before your first word. `@agent` and
+  pane another opened, unless `+shared` is among the tags before your first word in the new-task box. `@agent` and
   `$skill` are kept as their file or folder spells them, whatever the case typed.
 - **A runner and a model.** `@claude-opus-5-5` is Claude Code with the model `claude-opus-5-5`
   (Claude's ids start with `claude-`, so the tag is the id); `@codex-gpt-6-astra` is Codex with

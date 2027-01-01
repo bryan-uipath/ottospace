@@ -263,6 +263,8 @@ impl Model {
         let (apart, answer) = match call.phase {
             Phase::Answer => (StepState::Done, StepState::On),
             Phase::Over if call.answered => (StepState::Done, StepState::Done),
+            // Stopped as the handoff was saved: nobody was called.
+            Phase::Over if call.members.iter().all(|m| m.task.is_none()) => (StepState::Todo, StepState::Todo),
             // Stopped, or cut by a quit as the mediator answered.
             Phase::Over => (StepState::Done, StepState::Todo),
             Phase::Paused if begun => (StepState::Done, StepState::Todo),

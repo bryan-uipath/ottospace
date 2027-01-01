@@ -62,8 +62,7 @@ pub fn start(
         let warm = root.as_ref().filter(|_| warm).and_then(|root| Warm::stage(Path::new(&repo), Path::new(root)));
         let new = from.as_ref().map(|from| untracked(Path::new(from))).unwrap_or_default();
         let top = from.as_deref().unwrap_or_default();
-        let named = |path: &String| with.iter().any(|item| ottospace_core::call::names_file(item, top, path));
-        let (with, left): (Vec<String>, Vec<String>) = new.into_iter().partition(named);
+        let (with, left) = ottospace_core::call::named_files(&with, top, new);
         let from = from.as_deref().map(|from| (from, &with[..]));
         let made = match &root {
             Some(root) => {
@@ -787,6 +786,16 @@ mod tests {
         // In the commit it starts at: nothing of its own keeps the worktree.
         assert_eq!(git_out(&at, &["status", "--porcelain"]).unwrap(), "");
         assert!(git_out(&repo, &["status", "--porcelain"]).unwrap().contains("docs/"), "the checkout is as it was");
+        // A tracked change git cannot take: none is made without it.
+        git_in(&repo, &["config", "filter.bad.clean", "false"]);
+        git_in(&repo, &["config", "filter.bad.required", "true"]);
+        fs::write(repo.join(".git/info/attributes"), "*.rs filter=bad\n").unwrap();
+        fs::write(repo.join("bad.rs"), "one\n").unwrap();
+        git_in(&repo, &["-c", "filter.bad.clean=cat", "add", "bad.rs"]);
+        fs::write(repo.join("bad.rs"), "two two\n").unwrap();
+        let with = ["notes.txt".to_string()];
+        let within = Duration::from_secs(30);
+        assert_eq!(ottospace_moves::take::tree_with(&repo, "--update", &with, within), None);
     }
 
     #[test]

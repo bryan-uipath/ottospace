@@ -258,8 +258,16 @@ pub(crate) fn heard(text: &str) -> Option<(&str, &str)> {
     Some((message.strip_suffix("\n\n").unwrap_or(message), words))
 }
 
+/// `paths` of the checkout at `top`, apart: those a handoff's `items` name, and the rest. An item names one:
+/// the longest, as `a b.md` is not `a`.
+pub fn named_files(items: &[String], top: &str, paths: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let named = |item: &String| paths.iter().filter(|path| names_file(item, top, path)).max_by_key(|path| path.len());
+    let named: Vec<String> = items.iter().filter_map(named).cloned().collect();
+    paths.into_iter().partition(|path| named.contains(path))
+}
+
 /// A handoff's `item` names the file at `path` of the checkout at `top`: `docs/plan.md: the proposal`.
-pub fn names_file(item: &str, top: &str, path: &str) -> bool {
+fn names_file(item: &str, top: &str, path: &str) -> bool {
     let item = item.trim().trim_start_matches('`');
     let item = item.strip_prefix(top).map_or(item, |rest| rest.trim_start_matches('/'));
     let rest = item.strip_prefix("./").unwrap_or(item).strip_prefix(path);
@@ -324,6 +332,13 @@ mod tests {
             assert!(names(item), "{item}");
         }
         assert!(!["docs/plan.mdx", "plan.md", "see docs/plan.md", "/code/docs/plan.md"].into_iter().any(names));
+    }
+
+    #[test]
+    fn a_handoffs_item_brings_one_file() {
+        let paths = ["proposal", "proposal draft.md", "notes.txt"].map(String::from).to_vec();
+        let (with, left) = named_files(&["proposal draft.md: read this".to_string()], "/code/app", paths);
+        assert_eq!((with, left), (vec!["proposal draft.md".into()], vec!["proposal".into(), "notes.txt".into()]));
     }
 
     #[test]

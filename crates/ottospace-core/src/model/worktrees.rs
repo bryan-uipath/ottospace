@@ -45,7 +45,7 @@ pub(crate) struct Making {
     pub(crate) refused: Vec<String>,
     /// The checkout it starts from (a call's member's); none: the repository's HEAD.
     pub(crate) from: Option<String>,
-    /// The untracked files of `from` it takes too, as a handoff names them (`call::names_file`).
+    /// The untracked files of `from` it takes too, as a handoff names them (`call::named_files`).
     pub(crate) with: Vec<String>,
     /// What ends its branch after the pair: `-bob`, a member's. Else empty.
     pub(crate) tail: String,

@@ -15692,10 +15692,11 @@ impl Model {
             self.move_drop(task);
             self.back_drop(task, effects);
             // A round's Stop stops its members: the task's own agent, asked nothing by it, stays.
-            if self.round_stop(task, effects) {
+            let stays = self.call_waits(task) && self.round_holds(task);
+            self.call_stop(task, effects);
+            if stays {
                 return;
             }
-            self.call_stop(task, effects);
         }
         // A resume waiting on its read is asked for no more, nor a switch of view.
         self.awaiting.retain(|subject| *subject != id);

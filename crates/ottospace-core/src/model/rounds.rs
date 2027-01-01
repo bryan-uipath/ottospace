@@ -26,9 +26,11 @@ pub(crate) const TOO_MANY: &str = "at most 4 agents in a call";
 
 const STOPPED: &str = "stopped";
 
+/// A task's earlier rounds, in its file: no more than this many bytes.
+const MOST_KEPT: usize = 512 << 10;
+
 /// Why a running task's message that tags several agents is not sent.
 pub(crate) const UNDER_WAY: &str = "agents are on this task already: send this once they are through";
-const USERS_ROUND: &str = "only a message you wrote calls several agents: write it again";
 const HERE_ALONE: &str = "a call runs on this Mac: tag no machine with it";
 const NO_REPO: &str = "a call needs a repository, for its agents' worktrees";
 const ELSEWHERE: &str = "its session is open elsewhere: end it there first";
@@ -79,8 +81,6 @@ impl Model {
         }
         let queued = self.queue_of(&Subject::Task(id)).iter().any(|queued| !queued.calls.is_empty());
         Err(match () {
-            // Each is a turn the user pays: a client's ↵ calls none.
-            _ if !self.by_user => USERS_ROUND,
             _ if members.len() > call::MOST => TOO_MANY,
             _ if tags.iter().any(|to| to.is_machine()) => HERE_ALONE,
             _ if self.tasks.get(id).is_some_and(|task| task.machine.is_some()) => HERE_ALONE,
@@ -131,6 +131,10 @@ impl Model {
             // Paused, it is gone on with no more.
             last.end(Phase::Over, STOPPED, now);
             task.rounds.push(last);
+            // The oldest go first: a task's file is read only under 2 MiB (`config.rs`).
+            while task.rounds.len() > 1 && serde_json::to_string(&task.rounds).is_ok_and(|all| all.len() > MOST_KEPT) {
+                task.rounds.remove(0);
+            }
         }
         let call = Call { round: Some(round), phase: Phase::Handoff, mode, began: now, ..Call::new(members) };
         task.board = Some(call);
@@ -160,15 +164,6 @@ impl Model {
             }
             _ => Ok(false),
         }
-    }
-
-    /// The user's Stop of a round whose members have the task: they stop, its own agent stays.
-    pub(crate) fn round_stop(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
-        let stops = self.call_waits(id) && self.round_holds(id);
-        if stops {
-            self.call_stop(id, effects);
-        }
-        stops
     }
 
     /// The handoff's turn is over, saved or not: the members are called. Stopped, or its agent gone: nobody is.
@@ -276,7 +271,7 @@ impl Model {
     fn call_begin(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         let (now, no_builds) = (self.now, self.low_disk);
         let Some(mut host) = self.tasks.get(id).cloned() else { return };
-        let Some(mut call) = host.board.clone() else { return };
+        let Some(mut call) = host.board.take() else { return };
         let mut with = Vec::new();
         if let Some(round) = &mut call.round {
             let handoff = host.handoff.as_ref().filter(|handoff| Some(handoff.at) != round.was);
@@ -592,6 +587,13 @@ impl Model {
         said_in(&self.chat(&Subject::Task(id))?.transcript).map(String::from)
     }
 
+    /// The turn that sums up is over, answered or not: what its queue sends next is not the round's.
+    pub(super) fn round_ends(&mut self, id: TaskId) {
+        if let Some(call) = self.board(id).filter(|call| call.round.is_some() && call.phase == Phase::Answer) {
+            call.phase = Phase::Over;
+        }
+    }
+
     /// A turn of task `id`'s agent ended with an answer: its call has it, whatever its next turn comes to.
     pub(super) fn call_answered(&mut self, id: TaskId) {
         // Its session's next turn may be any: a round's answer comes to the turn it was asked in.
@@ -855,6 +857,7 @@ pub(super) fn answer_in(t: &Transcript) -> bool {
 pub(super) mod tests {
     use super::*;
     use crate::agents::{Launch, Saved, Start};
+    use crate::board::StepState;
     use crate::model::Origin;
     use crate::model::chat::tests::typed;
     use crate::repos::{Repo, RepoDirs, Worktree};
@@ -1734,6 +1737,63 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_second_round_is_refused_as_the_first_works_and_one_tag_still_speaks_to_one() {
+        let mut m = running();
+        let names = ["bob", "alice", "carol", "dan"];
+        let saved = names.map(|name| Saved::new(name.into(), Some("claude"), None, "Be brief.")).to_vec();
+        system(&mut m, Action::SetSavedAgents { saved, dir: None });
+        enter(&mut m, ASKED);
+        let refused = |m: &mut Model, text: &str| {
+            let effects = enter(m, text);
+            assert_eq!((notices(&effects), draft(m).as_str()), (vec![UNDER_WAY], text));
+            assert!(sent_to(&effects).is_empty() && m.queue_of(&HOST).is_empty());
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
+        };
+        refused(&mut m, "@bob @alice again");
+        handoff(&mut m, 2_000, &[]);
+        let paths = asked(&says(&mut m, HOST, "Saved."));
+        let all: Vec<&str> = paths.iter().map(String::as_str).collect();
+        for (path, task) in paths.iter().zip([BOB, ALICE]) {
+            made(&mut m, path, &all);
+            up(&mut m, task);
+        }
+        refused(&mut m, "@bob @alice again");
+        refused(&mut m, "@carol @dan review this instead");
+        enter(&mut m, "@bob and the tests");
+        assert_eq!((draft(&m).as_str(), m.queue_of(&BOB).len(), m.queue_of(&ALICE).len()), ("", 1, 0));
+    }
+
+    /// The round is over at its own turn's end, so what waited behind it does not hold the next one back.
+    #[test]
+    fn a_message_queued_behind_the_sum_up_is_no_part_of_the_round() {
+        let mut m = running();
+        let (paths, tasks) = round(&mut m, ASKED, 2_000);
+        tasks.iter().for_each(|task| drop(says(&mut m, Subject::Task(*task), "ok")));
+        cleared(&mut m, &paths, &tasks);
+        assert_eq!(call(&m).phase, Phase::Answer);
+        enter(&mut m, "then merge it");
+        assert_eq!(sent_to(&says(&mut m, HOST, "the table")), [(HOST, "then merge it".to_string())]);
+        assert_eq!((call(&m).phase, call(&m).answered), (Phase::Over, true));
+    }
+
+    /// Past what a task's file may hold, the oldest rounds go.
+    #[test]
+    fn many_long_rounds_keep_the_tasks_file_readable() {
+        let mut m = running();
+        let long = format!("{ASKED} {}", "word ".repeat(18_000));
+        for at in 0..10 {
+            enter(&mut m, &long);
+            says(&mut m, HOST, "Nothing to save.");
+            m.update(Action::TaskStop { id: HOST });
+            let now = 10_000 * (at + 1);
+            system(&mut m, Action::Tick { now });
+        }
+        let task = m.tasks.get(1).unwrap();
+        assert!(!task.rounds.is_empty() && task.rounds.len() < 9, "{}", task.rounds.len());
+        assert!(task.file_json().to_string().len() < 1 << 20);
+    }
+
+    #[test]
     fn a_message_that_cannot_call_keeps_the_draft_and_says_why() {
         let refused = |m: &mut Model, text: &str, why: &str| {
             let effects = enter(m, text);
@@ -1783,6 +1843,8 @@ pub(super) mod tests {
         let effects = system(&mut m, Action::AgentEvents { task: HOST, events, at: 1_500 });
         assert!(asked(&effects).is_empty());
         assert_eq!((call(&m).phase, m.tasks.members.len()), (Phase::Over, 0));
+        let steps: Vec<_> = m.call_boards(1)[0].1.steps.iter().map(|step| step.state).collect();
+        assert_eq!(steps[1..], [StepState::Todo; 2], "nobody worked apart");
     }
 
     #[test]

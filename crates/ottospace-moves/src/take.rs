@@ -113,9 +113,9 @@ pub fn tree_with(checkout: &Path, add: &str, with: &[String], within: Duration) 
     let scratch = Scratch::new("tree").ok()?;
     let copy = scratch.0.join("index");
     copied(&index, &copy)?;
-    let tree = added(&git, &[add], Some(&copy));
+    let tree = added(&git, &[add], Some(&copy))?;
     if with.is_empty() {
-        return tree;
+        return Some(tree);
     }
     let with: Vec<String> = with.iter().map(|path| format!(":(top,literal){path}")).collect();
     added(&git, &["--"].into_iter().chain(with.iter().map(String::as_str)).collect::<Vec<_>>(), Some(&copy))

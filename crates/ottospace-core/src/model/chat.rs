@@ -573,7 +573,14 @@ impl Model {
     /// ottospace's jobs. Its own runner's models are `talk_models`: those switch in place.
     pub fn talk_agents(&self, subject: &Subject) -> Vec<Handover> {
         // A call's agents are its own: none is handed to another while it goes on.
-        let Some(_) = subject.task().filter(|id| !self.call_draws(*id)) else { return Vec::new() };
+        match subject.task().filter(|id| !self.call_draws(*id)) {
+            Some(_) => self.every_agent(subject),
+            None => Vec::new(),
+        }
+    }
+
+    /// `talk_agents`, in a call too.
+    pub(super) fn every_agent(&self, subject: &Subject) -> Vec<Handover> {
         // Its own runner's never: those switch in place, or not at all (Codex).
         let here = self.runner_of(subject);
         let models = RunnerId::ALL.into_iter().filter(|runner| Some(*runner) != here).flat_map(|runner| {
@@ -1507,7 +1514,7 @@ impl Model {
     }
 
     /// Messages wait that the user's stop held: only their empty ↵ lets them go.
-    fn stopped(&self, subject: &Subject) -> bool {
+    pub(super) fn stopped(&self, subject: &Subject) -> bool {
         self.chat(subject).is_some_and(|chat| chat.held) && !self.queue_of(subject).is_empty()
     }
 
@@ -2250,6 +2257,9 @@ impl Model {
                 // Before the queue's next turn, or an exit in the batch: either may be cut.
                 if answered && let Some(id) = subject.task() {
                     self.call_answered(id);
+                }
+                if ended && let Some(id) = subject.task() {
+                    self.round_ends(id);
                 }
                 if well && let Some(id) = subject.task() {
                     self.acts_cheer(id, at);
