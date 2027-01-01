@@ -153,7 +153,7 @@ pub struct About {
     pub draft: bool,
     /// The repository whose folder it is in, by name (`IN_REPO`); none: the user's own.
     pub repo: Option<String>,
-    /// What it lists in `uses`, asked of the user at first use (`grants`).
+    /// What it lists in `uses`, asked of the user as it opens (`grants`).
     pub uses: Vec<grants::Line>,
     /// Its page erred: there is a file of it (`log::FILE`).
     pub errors: bool,

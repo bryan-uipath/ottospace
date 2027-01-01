@@ -409,7 +409,7 @@ By one gate (`control::test_refusal`).
   `site`, `target` `this_mac` or `network`) and the panes whose site has an answer kept (`kept`). Null outside a
   test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
 - State field `permission_buttons`: where each button of a permission card is, by id (those, and an app's
-  `applet-allow:<pane>`, `applet-block:<pane>`, `applet-later:<pane>`): none has a sneak label. Null outside a test run.
+  `applet-allow:<pane>`, `applet-block:<pane>`, `applet-later:<pane>`, `applet-switch:<pane>:<n>`): none has a sneak label. Null outside a test run.
 - State field `drawer.page.head.number` (null outside a test run): the number the page's header shows, e.g. `T1`.
 - State field `drawer.page.card_drawn`: whether the page painted the shown conversation's waiting card, so a key
   may answer it. Null outside a test run.

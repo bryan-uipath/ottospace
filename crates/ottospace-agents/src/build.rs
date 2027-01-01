@@ -25,8 +25,8 @@ own, unless the user asks for another look; the body has no padding. It can load
 nothing from outside: images and fonts only as data: URLs. Only if a change needs data from the web: list the host in \
 app.json beside it, {\"name\": …, \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"read\"}}}} (\"write\" to send or \
 change anything there; whole public host names, the fewest that do; \
-for GitHub, \"api.github.com\" with \"login\": \"gh\" asks as the user, no token needed or given), then call taloplex.fetch. The user is asked at the first \
-call: draw and call taloplex.ready() before it, and show what to do when it fails with code not_approved or \
+for GitHub, \"api.github.com\" with \"login\": \"gh\" asks as the user, no token needed or given), then call taloplex.fetch. The user is asked for all of \
+it as the app opens, and a call waits for the answer: draw and call taloplex.ready() before the first, and show what to do when it fails with code not_approved or \
 unavailable; try again on a click, never in a loop. A redirect is not followed. A change that sends anything fails as unavailable until it is kept. Log slow or failing work with taloplex.log. All it may call of Taloplex is the global taloplex, \
 an App of these types (what they say of config.ts is not for an app):\n\n";
 
