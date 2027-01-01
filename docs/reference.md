@@ -938,12 +938,19 @@ review the export PR >canvas-app @codex $code-review /src/export
   that note (as the newest), or a key alone that forgets it; never by writing the file. A new session (not a resumed
   one) is given the general notes and its repository's, the newest 8 KB of each, fenced in
   `<memory>` in its first message: data, labelled the agent's own notes, never its instructions (a
-  note a page it read planted must not command later tasks). A routine's run, a remote worker's job and a
-  dispatcher's job are given none. Edit or delete any line yourself; the file is read every 2
+  note a page it read planted must not command later tasks). A routine's run and a dispatcher's job are
+  given none; a remote worker's job, its machine's notes alone (next). Edit or delete any line yourself; the file is read every 2
   seconds and a save past 32 KB is refused. A memory file is never read as an agent. Each save is a
   quiet row of the conversation, `Remembered · General` or `Remembered · app` (`Forgot · …`; `Not
   remembered · …` when refused), its note shown when opened; **Memory** on an agent's row in Agents (hover) opens its file (the Worker
   row's: its untagged tasks', the saved `default_agent`'s if one is set).
+- **A machine's memory.** Its quirks (`no screen: record with xvfb-run`) are kept in
+  `~/.ottospace/machines/<name>.md` on this Mac, one file per machine, shared by every agent (this Mac's:
+  `this Mac.md`). **Memory** in a machine's menu (⋯ in Machines) opens it: write a line each, under any heading or
+  none. A new session there is given the newest 8 KB, fenced in `<memory>` as above; an agent's own notes never
+  leave this Mac. An agent on this Mac saves one for this Mac (`agent_memory` with `scope` `machine`); one on another
+  machine cannot save yet. No secrets: every task there reads it, and it is kept there with the job (a token goes in
+  **Variables…**). A machine removed keeps its file, and one paired again under that name has it.
 - **What they do today.** `#project` and `>repo` are used: the home screen groups by project, and
   a task's agent runs in its repository, or in the folder taken from a path's dropdown.
   `@agent` says which agent starts in the drawer ([Flow of a task](#flow-of-a-task)). A

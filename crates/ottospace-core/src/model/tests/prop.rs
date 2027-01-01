@@ -2193,6 +2193,7 @@ const MAKERS: &[Make] = &[
         id: g.task(),
         // A file as written: made up, now and then empty.
         text: g.rng.pick(&["", "## General\n- [k] x\n", "## /code/app\n- [e] y\n"]).into(),
+        machine: g.rng.coin(),
     },
     |g| Action::TaskSetState { id: g.task(), state: g.state() },
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
@@ -4335,7 +4336,8 @@ const MAKERS: &[Make] = &[
     |g| {
         // Memories read back: an agent's name of the pool's, its text made up.
         let memories = (0..g.rng.below(3)).map(|_| (g.name(AGENTS), g.text())).collect();
-        Action::SetAgentMemories { memories }
+        let machines = (0..g.rng.below(3)).map(|_| (g.rng.pick(&["this Mac", "atlas"]).into(), g.text())).collect();
+        Action::SetAgentMemories { memories, machines }
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::DispatcherJob {
@@ -12505,12 +12507,15 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
-    if let Action::SetAgentMemories { memories } = &sent.action {
-        let memories: Vec<String> =
-            memories.iter().map(|(name, text)| format!("({name:?}.into(), {text:?}.into())")).collect();
+    if let Action::SetAgentMemories { memories, machines } = &sent.action {
+        let said = |of: &[(String, String)]| {
+            let each = of.iter().map(|(name, text)| format!("({name:?}.into(), {text:?}.into())"));
+            each.collect::<Vec<_>>().join(", ")
+        };
         return format!(
-            "Action::SetAgentMemories {{ memories: vec![{}] }}.sent_by(Origin::{:?})",
-            memories.join(", "),
+            "Action::SetAgentMemories {{ memories: vec![{}], machines: vec![{}] }}.sent_by(Origin::{:?})",
+            said(memories),
+            said(machines),
             sent.origin
         );
     }
@@ -13883,7 +13888,7 @@ fn a_members_memory_is_not_in_its_tasks_file() {
     replay(&[
         Action::SetSavedAgents { saved: vec![], dir: Some("/home/agents".into()) }.sent_by(Origin::User),
         restore_tasks(tasks, 54).sent_by(Origin::System),
-        Action::AgentMemory { id: 54, text: "## General\n- [k] x\n".into() }.sent_by(Origin::Socket),
+        Action::AgentMemory { id: 54, text: "## General\n- [k] x\n".into(), machine: false }.sent_by(Origin::Socket),
         Action::RemoteMessage { task: 53, text: "rebase it".into() }.sent_by(Origin::Remote(grants)),
     ])
     .unwrap();
