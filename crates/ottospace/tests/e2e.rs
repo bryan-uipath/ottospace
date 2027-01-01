@@ -42116,8 +42116,12 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
     // A button of its own runs, then the layer is read again; a client's press does neither.
     std::fs::write(home.join("after.json"), pins.to_string()).unwrap();
     let act = at(otto.control("city:own-act-1-0:tab"), 0.5, 0.5);
+    // `state` leaves the line, whose buttons show only under the pointer.
+    let pointed = || otto.call(json!({"cmd": "mouse", "action": "move", "x": act[0], "y": act[1], "as": "user"}));
+    pointed();
     otto.click(act, 1);
-    assert!(!state()["city"]["layers"][0]["reading"].as_bool().unwrap_or(false));
+    assert!(state()["city"]["layers"][0]["reading"] == false && !home.join("acts").exists());
+    pointed();
     otto.user_click(act);
     let city = otto.wait_for("a read after it", |_| {
         Some(state()["city"].clone()).filter(|city| city["layers"][0]["failed"] == false && home.join("acts").exists())
