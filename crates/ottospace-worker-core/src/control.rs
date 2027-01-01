@@ -47,6 +47,9 @@ pub struct State {
     pub policy: Policy,
     /// The screen is locked: app control paused.
     pub locked: bool,
+    /// The runners found here, by name: those the user gives a level.
+    #[serde(default)]
+    pub runners: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
