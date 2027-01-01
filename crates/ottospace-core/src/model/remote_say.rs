@@ -474,7 +474,7 @@ impl Model {
     /// in `repo` for `agent`: up, plugged in, its load said. The core's choice from what the workers say, never
     /// the router's.
     fn freer_machine(&self, repo: Option<&str>, agent: Option<&str>, words: &str) -> Option<String> {
-        if !self.here_busy() && !self.no_room() {
+        if !self.here_busy() && !self.no_room(repo) {
             return None;
         }
         let ruled = |w: &crate::workers::Worker| negated(&w.name, words) || kept_out(&w.name, words);

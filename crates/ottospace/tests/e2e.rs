@@ -12902,6 +12902,58 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
     otto.wait_for("the third at work, over the limit", |o| runs(o, 3).and_then(|()| runs(o, 2)));
 }
 
+/// A repository's limit, picked in its name's menu: written to the settings, its next task waits, another's starts.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_repositorys_limit_makes_its_next_task_wait_for_room() {
+    let root = support::temp(&format!("ottospace-e2e-repo-limit-{}", std::process::id()));
+    let (bin, sessions) = (root.join("bin"), root.join("sessions"));
+    fake_agents(&bin, &sessions);
+    for name in ["app", "web"] {
+        // Its task gets a worktree: git's own repository, with a commit.
+        let repo = root.join("repos").join(name);
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    }
+    let app = root.join("repos/app").canonicalize().unwrap().to_string_lossy().into_owned();
+    let settings = json!({"repos": repos_in(&root.join("repos")), "conversation_view": "terminal"});
+    let home = user_folder("repo-limit", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("repo-limit", &env);
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    let p = at(otto.control(&format!("repo-fold:{app}")), 0.3, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    assert_eq!(otto.drawn()["row_menu"]["items"][1]["label"], "1 task at once");
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    let limit = |o: &Otto| {
+        let bar = o.drawn()["repos_bar"].clone();
+        bar.as_array().unwrap().iter().find(|repo| repo["name"] == "app").unwrap()["running"].clone()
+    };
+    assert_eq!(limit(&otto), json!([0, 1]));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    let entries = written["repos"].as_array().unwrap();
+    assert!(entries.iter().any(|entry| entry["max_running_tasks"] == 1), "{entries:?}");
+    let task = |o: &Otto, id: usize| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][id - 1].clone();
+    for line in ["o n e space > a p p space", "t w o space > a p p space", "t h r e e space > w e b space"] {
+        otto.user_key("cmd-n");
+        otto.user_key(line);
+        otto.user_key("enter");
+    }
+    for id in [1, 3] {
+        otto.wait_for("at work", |o| (task(o, id)["state"] == "running").then_some(()));
+    }
+    assert_eq!(task(&otto, 2)["later"]["when"], "room", "{}", task(&otto, 2));
+    assert_eq!(limit(&otto), json!([1, 1]));
+}
+
 /// Where's list in the new-task box: its Existing branch tab, clicked, lists the repository's checkouts by branch,
 /// the list still open; the one taken is where ↵ starts the agent. A client's click changes nothing.
 #[test]
