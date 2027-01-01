@@ -779,6 +779,9 @@ impl Workspace {
                         if version >= ottospace_link::msg::QUERIES {
                             self.send_to(worker, vec![ToWorker::TakesQueries]);
                         }
+                        if version >= ottospace_link::msg::NOTES {
+                            self.send_to(worker, vec![ToWorker::TakesNotes]);
+                        }
                         let out = self.workers.jobs.outgoing(worker, true);
                         self.send_to(worker, out);
                     }

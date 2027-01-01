@@ -41,6 +41,8 @@ pub enum Item {
     /// A linked worktree `git worktree lock`ed, or unlocked: a locked one is never deleted.
     LockWorktree,
     UnlockWorktree,
+    /// A repository's name: a worktree of it, its branch typed in its rows.
+    NewWorktree,
     /// A repository's name: at most this many of its tasks at once on this Mac; 0, no limit (`Model::repo_most`).
     RepoLimit(usize),
     /// The Repos section's +: the folder picker, as before; or a repository cloned from GitHub.
@@ -266,6 +268,7 @@ impl Item {
             Item::Level(_) => "level",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
+            Item::NewWorktree => "new_worktree",
             Item::RepoLimit(_) => "repo_limit",
             Item::LocalFolder => "local_folder",
             Item::FromGitHub => "from_github",
@@ -376,6 +379,7 @@ impl Item {
             Item::Level(access) => access.title(),
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
+            Item::NewWorktree => "New worktree…",
             Item::RepoLimit(_) => "Tasks at once",
             Item::LocalFolder => "Local folder…",
             Item::FromGitHub => "From GitHub…",
@@ -653,12 +657,13 @@ impl Model {
                 }
                 return items;
             }
-            // One the settings name as itself: a group's, and `OTTOSPACE_REPOS`', have no entry to keep it in.
+            // Its limit only for one the settings name as itself: a group's, and `OTTOSPACE_REPOS`', have no entry to keep it in.
             MenuOf::Row(ListRow::RepoHead(path)) => {
                 let own = !self.repo_dirs.fixed && self.repo_dirs.dirs.iter().any(|dir| dir.path == *path);
                 // One written by hand past them, too.
                 let past = Some(self.repo_most(path)).filter(|most| *most > 5);
-                return (0..=5).chain(past).filter(|_| own).map(Item::RepoLimit).collect();
+                let limits = (0..=5).chain(past).filter(|_| own).map(Item::RepoLimit);
+                return std::iter::once(Item::NewWorktree).chain(limits).collect();
             }
             // A folder; a file; a link (shown, never read through).
             MenuOf::Explorer(pane, path) => {
@@ -1518,6 +1523,9 @@ impl Model {
             (MenuOf::Link(..), _) => return Some(Action::RowMenuClose),
             // A title's acts: done as the menu closes (`title_act`), none to wait for.
             (MenuOf::Title(_) | MenuOf::Crumb(..), _) => return Some(Action::RowMenuClose),
+            (MenuOf::Row(ListRow::RepoHead(path)), Item::NewWorktree) => {
+                return Some(Action::WorktreeEdit { repo: path.clone() });
+            }
             (MenuOf::Row(ListRow::RepoHead(path)), Item::RepoLimit(most)) => {
                 return Some(Action::RepoLimit { path: path.clone(), most: *most });
             }
@@ -1778,9 +1786,15 @@ impl Model {
             }
         }
         // A name typed from the menu takes the keyboard from the new task: its line goes aside,
-        // as for the same act by a click (`beside_box`). A project's name and an idea's page too: other items stay as they were.
-        let renames =
-            matches!(action, Action::TaskRename { .. } | Action::TabEdit { .. } | Action::WorkbookEdit { .. });
+        // as for the same act by a click (`beside_box`). A new worktree's branch, a project's name and an idea's page too:
+        // other items stay as they were.
+        let renames = matches!(
+            action,
+            Action::TaskRename { .. }
+                | Action::TabEdit { .. }
+                | Action::WorkbookEdit { .. }
+                | Action::WorktreeEdit { .. }
+        );
         let makes = matches!(action, Action::ProjectAdd { add: Add::Project | Add::Area | Add::Idea | Add::Todo });
         if (renames || makes) && self.beside_box(&action) == Some(true) {
             self.put_compose_aside();
@@ -1799,6 +1813,7 @@ impl Model {
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
             action @ Action::ListenShow { .. } => self.listen_act(action, effects),
+            Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoLimit { path, most } => self.repo_limit(&path, most, effects),

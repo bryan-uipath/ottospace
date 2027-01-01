@@ -34,6 +34,7 @@ osi --version         # osi's version, and the build it installed
 osi update            # install the channel's newer build, if there is one (waits like install)
 osi update --check    # only say whether there is one
 osi rollback          # put the previous build back; again to undo
+osi worker            # make this Mac a worker another Mac's Taloplex runs tasks on (below)
 osi uninstall         # remove ottospace and osi; settings and tasks are kept
 osi self-update       # replace osi with the one on main
 ```
@@ -74,7 +75,24 @@ Gatekeeper refuses to open the app; `osi` uses `curl`, which sets no such flag. 
 replace an `ottospace.app` it did not install (one you built, say) without
 `--force`.
 
-By hand: download [the DMG](https://github.com/bryan-uipath/taloplex/releases/download/main-latest/ottospace-aarch64-apple-darwin-web.dmg) (`main-latest`), open it and drag
+## Another Mac as a worker
+
+With Taloplex on both Macs, one can run tasks the other sends it (experimental):
+
+1. On the Mac that sends them: turn on the `workers` flag; in Machines, check the network both share, Copy the
+   address under it, then Pair a worker….
+2. On the other: `taloplex-worker` (or `osi worker`) opens its window. Type that address, Pair, and type the code it shows on the first Mac.
+   When both show the same six digits: Allow there, then Pair here.
+3. Add folder… in the window grants a folder tasks may work in. The worker starts at each login from then on.
+
+The worker is inside the app, so `osi update` brings a new one; a running one moves to it with `osi worker restart`
+(refused while tasks run on it; `--force` ends them). Over SSH, with no window: `osi worker pair <address>`, and
+`ottospace-worker`'s other commands the same way (`osi worker status`). `osi uninstall` stops it and its start at login;
+its key stays in your login Keychain (`ottospace-worker`), and its pairings in `~/.ottospace/worker`.
+
+## By hand
+
+Download [the DMG](https://github.com/bryan-uipath/taloplex/releases/download/main-latest/ottospace-aarch64-apple-darwin-web.dmg) (`main-latest`), open it and drag
 ottospace to Applications. Its window says the rest: macOS blocks the first open; choose
 System Settings › Privacy & Security › Open Anyway.
 

@@ -473,8 +473,14 @@ impl Model {
     /// While this Mac is busy, or runs as many tasks as it may, the paired worker with the most room for a task
     /// in `repo` for `agent`: up, plugged in, its load said. The core's choice from what the workers say, never
     /// the router's.
-    fn freer_machine(&self, repo: Option<&str>, agent: Option<&str>, words: &str) -> Option<String> {
-        if !self.here_busy() && !self.no_room(repo) {
+    fn freer_machine(
+        &self,
+        repo: Option<&str>,
+        agent: Option<&str>,
+        priority: Option<u8>,
+        words: &str,
+    ) -> Option<String> {
+        if !self.here_busy() && !self.no_room(repo, priority) {
             return None;
         }
         let ruled = |w: &crate::workers::Worker| negated(&w.name, words) || kept_out(&w.name, words);
@@ -986,10 +992,10 @@ impl Model {
     /// `words` keep it here; whether it is.
     pub(super) fn balanced(&self, mut decision: Decision, words: &str) -> (Decision, bool) {
         let mut offered = false;
-        if let Decision::NewTask { repo, agent, machine: machine @ None, later: false, .. } = &mut decision
+        if let Decision::NewTask { repo, agent, priority, machine: machine @ None, later: false, .. } = &mut decision
             && !stays(words)
         {
-            *machine = self.freer_machine(repo.as_deref(), agent.as_deref(), words);
+            *machine = self.freer_machine(repo.as_deref(), agent.as_deref(), *priority, words);
             offered = machine.is_some();
         }
         (decision, offered)

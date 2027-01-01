@@ -285,6 +285,11 @@ impl Workspace {
                 if self.input == Origin::User && matches!(stood, Some(Action::MachineNewTask { .. })) {
                     self.read_for_box(cx);
                 }
+                // New worktree…: its folder as the settings say now.
+                if matches!(stood, Some(Action::WorktreeEdit { .. })) {
+                    let dirs = crate::config::repo_dirs();
+                    self.model.update(Action::SetRepoDirs { dirs }.sent_by(Origin::System));
+                }
                 if matches!(stood, Some(Action::ReviewOpen { .. })) {
                     self.review_opens(window, cx);
                 }

@@ -3004,7 +3004,7 @@ fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_o
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
+fn a_repository_folds_its_plus_opens_a_task_and_its_menu_makes_a_worktree() {
     // A real repository, one commit on `main` and a branch `feat/map`; a made-up one beside it.
     let root = support::temp(&format!("ottospace-e2e-worktrees-{}", std::process::id()));
     std::fs::create_dir_all(root.join("repos/app")).unwrap();
@@ -3073,7 +3073,7 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     otto.call(json!({"cmd": "key", "keys": "right escape"}));
     assert_eq!(otto.drawn()["repos_bar"][0]["folded"], false);
 
-    // The + shows on the name under the pointer. A client's click or label opens no field.
+    // The + shows on the name under the pointer. A client's click or label opens no new-task box.
     let plus = format!("repo-add:{app}");
     otto.mouse("move", at(rect(&otto.drawn()["repos_bar"][0]["header"]), 0.5, 0.5));
     let frame = otto.control(&plus);
@@ -3081,14 +3081,23 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     let middle = |r: [f64; 4]| r[1] + r[3] / 2.;
     assert!((middle(frame) - middle(head)).abs() <= 1., "+ {frame:?} off the middle of its name {head:?}");
     let reply = otto.click(at(frame, 0.5, 0.5), 1);
-    assert!(reply["state"]["mark_input"].is_null(), "a client's click opened {}", reply["state"]["mark_input"]);
+    assert!(reply["state"]["compose"].is_null(), "a client's click opened {}", reply["state"]["compose"]);
     otto.mouse("move", at(frame, 0.5, 0.5));
-    assert!(sneak_to(&otto, &plus)["state"]["mark_input"].is_null());
+    assert!(sneak_to(&otto, &plus)["state"]["compose"].is_null());
+    // The user's: the box for it, the workspace on show as it was.
+    otto.mouse("move", at(frame, 0.5, 0.5));
+    let before = otto.call(json!({"cmd": "state"}))["spaces"].clone();
+    let reply = otto.user_click(at(frame, 0.5, 0.5));
+    assert_eq!((&reply["mode"], &reply["spaces"]), (&json!("compose"), &before));
+    assert_eq!(reply["compose_worktree"]["repo"], "app", "{}", reply["compose_worktree"]);
+    otto.user_key("escape");
 
-    // The user's: a field in the repository's rows. A client's keys do not type in it.
+    // New worktree…, its ⋯'s first: a field in the repository's rows. A client's keys do not type in it.
     let open_field = || {
-        otto.mouse("move", at(frame, 0.5, 0.5));
-        let reply = otto.user_click(at(frame, 0.5, 0.5));
+        otto.mouse("move", at(rect(&otto.drawn()["repos_bar"][0]["header"]), 0.5, 0.5));
+        otto.user_click(at(otto.control(&format!("repo-menu:{app}")), 0.5, 0.5));
+        assert_eq!(otto.drawn()["row_menu"]["items"][0]["label"], "New worktree…");
+        let reply = otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
         assert_eq!(reply["state"]["mark_input"]["type"], "worktree", "{}", reply["state"]["mark_input"]);
         reply
     };
@@ -12931,8 +12940,8 @@ fn a_repositorys_limit_makes_its_next_task_wait_for_room() {
     for action in ["down", "up"] {
         otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
     }
-    assert_eq!(otto.drawn()["row_menu"]["items"][1]["label"], "1 task at once");
-    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["row_menu"]["items"][2]["label"], "1 task at once");
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let limit = |o: &Otto| {
         let bar = o.drawn()["repos_bar"].clone();
         bar.as_array().unwrap().iter().find(|repo| repo["name"] == "app").unwrap()["running"].clone()
@@ -41608,6 +41617,113 @@ fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
     assert_eq!((&last["t"], &last["packet"], &last["auto"]), (&json!("started"), &json!(3), &json!(true)));
 }
 
+/// A fix is reviewed by itself, in its worktree, by one started to read only; sent back once, then approved.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_factorys_fix_is_reviewed_by_itself() {
+    let home =
+        user_folder("factory-review", r#"{"restore_layout": false, "conversation_view": "native", "sessions": false}"#);
+    let (app, bin, record) = (home.join("app"), home.join("bin"), home.join("record"));
+    for dir in [&app, &bin, &record, &home.join("agents"), &home.join("factories")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let app = app.canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(&app).args(["-c", "user.name=a", "-c", "user.email=a@b.c"]);
+        let out = git.args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    std::fs::write(app.join("made_up.rs"), "fn made_up() {}\n").unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "made up"]);
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    for name in ["fixer", "reviewer"] {
+        let file = home.join(format!("agents/made-up-{name}.md"));
+        std::fs::write(file, "---\nrunner: claude\n---\nMade up.\n").unwrap();
+    }
+    let file = home.join("factories/a.yml");
+    let text = format!(
+        "version: 1\nname: made-up\nrepo: {}\nstations:\n  todo:\n    queue: priority\n    release: auto\n    to: fix\n  \
+         fix:\n    agent: made-up-fixer\n    unasked: true\n    worktree: new\n    to: review\n  review:\n    agent: \
+         made-up-reviewer\n    access: read\n    worktree: fix\n    on: {{ approve: land, changes: fix }}\n    rounds: 2\n  \
+         land:\n    gate: ready-to-land\n",
+        app.display()
+    );
+    std::fs::write(&file, &text).unwrap();
+    let say = |n: usize, more: Value| {
+        let mut said = json!({"cmd": "factory_result", "done": true, "summary": "Made up"});
+        said.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        std::fs::write(record.join(format!("say-{n}")), said.to_string()).unwrap();
+    };
+    say(1, json!({}));
+    say(2, json!({"decision": "changes", "findings": ["made_up.rs:1: with 0 it is wrong"]}));
+    say(3, json!({}));
+    say(4, json!({"decision": "approve"}));
+    let ottospace = support::app();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "factories"),
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", record.to_str().unwrap()),
+        ("FAKE_CTL", "{}"),
+        ("FAKE_OTTOSPACE", ottospace.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("factory-review", &env);
+    otto.call(json!({"cmd": "repo_add", "path": app.to_str().unwrap()}));
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    let city = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| is(&o.call(json!({"cmd": "state"}))["viewers"]["2"]["factory"]).then_some(()))
+    };
+    let click = |control: &str| otto.user_click(at(otto.control(control), 0.5, 0.5));
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok().filter(|text| text.ends_with('\n'));
+    let started = |n: usize| {
+        otto.wait_for("its agent", |_| (read("starts")?.lines().count() == n).then_some(()));
+        otto.wait_for("what it was started with", |_| read("argv").filter(|argv| argv.contains("factory_result")))
+    };
+    let answered = |n: usize| {
+        std::fs::write(record.join(format!("ask-{n}")), "").unwrap();
+        let reply = otto.wait_for("its answer taken", |_| read(&format!("ctl-own-{n}")));
+        assert_eq!(serde_json::from_str::<Value>(reply.trim()).unwrap(), json!({"ok": true}), "{n}");
+    };
+
+    city("off", &|c| c["stations"] == 4 && c["power"] == "Off");
+    click("factory-power:2");
+    otto.wait_for("asked", |o| (o.call(json!({"cmd": "state"}))["state"]["confirm"]["factory"] == true).then_some(()));
+    otto.user_key("cmd-enter");
+    city("on", &|c| c["power"] == "On");
+    click("factory-station:2:todo");
+    click("factory-write:2");
+    otto.user_key("o n e enter");
+    otto.user_key("escape");
+    assert!(started(1).contains("bypassPermissions"));
+    answered(1);
+    let argv = started(2);
+    assert!(argv.contains("dontAsk") && argv.contains("Read,Grep,Glob,Bash") && !argv.contains("bypass"), "{argv}");
+    city("in review", &|c| c["held"] == json!([0, 0, 1, 0]));
+    answered(2);
+    assert!(started(3).contains("bypassPermissions"));
+    answered(3);
+    assert!(started(4).contains("dontAsk"));
+    answered(4);
+    city("approved", &|c| c["held"] == json!([0, 0, 0, 1]));
+    assert_eq!(git(&["worktree", "list"]).lines().count(), 2, "one worktree for all of it");
+
+    let runs = std::fs::read_dir(home.join("factory-runs")).unwrap().next().unwrap().unwrap().path();
+    let log = std::fs::read_to_string(runs.join("log.jsonl")).unwrap();
+    let log: Vec<Value> = log.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let starts: Vec<&Value> = log.iter().filter(|entry| entry["t"] == "started").collect();
+    let head = git(&["rev-parse", "HEAD"]);
+    let commits: Vec<&Value> = starts.iter().map(|entry| &entry["commit"]).collect();
+    assert_eq!(json!(commits), json!([null, head.trim(), null, head.trim()]));
+    assert_eq!(log.last().unwrap()["decision"], "approve");
+}
+
 /// What a routine's run finds goes to its factory's queue by itself: each finding a packet that rides there, none twice.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -44856,6 +44972,58 @@ fn a_paired_workers_agent_files_a_task_and_suggests_a_machine() {
         (&json!("Shoot the menu"), &json!(1), &Value::Null)
     );
     assert!(task["suggested"].is_number() && task["started_at"].is_null(), "{task}");
+}
+
+/// An agent on a worker saves a quirk of its machine: kept here in that machine's file, the user's words in it
+/// left, its call a memory row; the next task there is given it. Its own general notes it cannot reach.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_paired_workers_agent_saves_its_machines_quirk() {
+    let save = |id: &str, arguments: Value, failed: bool| {
+        let call =
+            json!({"type": "tool_use", "id": id, "name": "mcp__ottospace_task__agent_memory", "input": arguments});
+        let params = json!({"name": "agent_memory", "arguments": arguments});
+        let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+        let request = json!({"subtype": "mcp_message", "server_name": "ottospace_task", "message": message});
+        [
+            json!({"type": "assistant", "session_id": RIG_SESSION, "parent_tool_use_id": null,
+                "message": {"id": format!("m-{id}"), "role": "assistant", "content": [call]}})
+            .to_string(),
+            json!({"type": "control_request", "request_id": id, "request": request}).to_string(),
+            json!({"type": "user", "session_id": RIG_SESSION, "parent_tool_use_id": null, "message": {"content":
+                [{"type": "tool_result", "tool_use_id": id, "content": "made-up", "is_error": failed}]}})
+            .to_string(),
+        ]
+    };
+    let mut turn = vec![rig_init()];
+    turn.extend(save("n1", json!({"scope": "machine", "key": "screen", "note": "No screen-7f3a: xvfb-run"}), false));
+    turn.extend(save("n2", json!({"scope": "general", "key": "k", "note": "made up"}), true));
+    turn.extend([rig_text("Hello from atlas."), rig_result()]);
+    let rig = Rig::new("machines-notes", &[("turn1.jsonl", turn)]);
+    let file = rig.home.join("machines/atlas.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "gh is signed out\n").unwrap();
+    rig.file("s a y space h i space % a t l a s space > a p p");
+    let answer = |id: &str| -> Value {
+        let line = rig.otto().wait_for("a call's answer", |_| {
+            rig.stdin().lines().find(|l| l.contains(&format!(r#""request_id":"{id}""#))).map(str::to_string)
+        });
+        serde_json::from_str::<Value>(&line).unwrap()["response"]["response"]["mcp_response"]["result"].clone()
+    };
+    let saved = answer("n1");
+    assert_eq!(saved["isError"], false, "{saved}");
+    assert!(saved["content"][0]["text"].as_str().unwrap().contains(r#""machine":"atlas""#), "{saved}");
+    assert_eq!(answer("n2")["isError"], true);
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(kept.contains("gh is signed out") && kept.contains("- [screen] No screen-7f3a: xvfb-run"), "{kept}");
+    // Its rows say so, as a local one's do.
+    rig.otto().wait_for("the saves' rows", |_| {
+        let chat = rig.chat();
+        let rows = chat["transcript"]["entries"].as_array()?.iter().filter(|e| e["memory"] == "remembered").count();
+        (rows == 1).then_some(())
+    });
+    rig.file("a g a i n space % a t l a s space > a p p");
+    rig.otto().wait_for("the next task's first message", |_| rig.stdin().contains("No screen-7f3a").then_some(()));
 }
 
 /// What a job's agent attaches on its worker is on its task's shelf here: the picture whole, more than one part
