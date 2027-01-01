@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ottospace_core::live::{Do, File, Heard, Keeper, OURS};
 use ottospace_core::model::own_status::Item;
@@ -75,6 +75,9 @@ impl Live {
                 keeper: Keeper::default(),
                 began: Instant::now(),
                 process: None,
+                started: None,
+                clocks: (Instant::now(), SystemTime::now()),
+                repeats: false,
                 want: Vec::new(),
                 locked: false,
                 value: Value::Null,
@@ -128,6 +131,12 @@ struct Kept {
     keeper: Keeper,
     began: Instant,
     process: Option<Process>,
+    /// When it started, or the Mac woke, until its first answer after.
+    started: Option<Instant>,
+    /// Both clocks as last looked at: the first stands still while the Mac sleeps.
+    clocks: (Instant, SystemTime),
+    /// What froze before is only said again: no news for the log.
+    repeats: bool,
     want: Vec<File>,
     locked: bool,
     value: Value,
@@ -179,6 +188,7 @@ impl Kept {
                     told => told.ok(),
                 },
             };
+            self.woke();
             let (mut wants, mut changed, mut again) = (false, false, Vec::new());
             for tell in first.into_iter().chain(told.try_iter()) {
                 match tell {
@@ -207,6 +217,16 @@ impl Kept {
         }
     }
 
+    /// A sleep the process lived through is logged, then its first answer.
+    fn woke(&mut self) {
+        let (up, wall) = std::mem::replace(&mut self.clocks, (Instant::now(), SystemTime::now()));
+        let slept = slept(up.elapsed(), wall.elapsed().unwrap_or_default());
+        if let Some(secs) = slept.filter(|_| self.process.is_some()) {
+            self.started = Some(Instant::now());
+            self.log("live_woke", json!({ "slept_s": secs }));
+        }
+    }
+
     /// The time that stands still while the Mac sleeps: a sleep is no freeze.
     fn now(&self) -> u64 {
         self.began.elapsed().as_millis() as u64
@@ -217,7 +237,9 @@ impl Kept {
         // The loop may have let go of what they said: each is said again.
         self.last.clear();
         let all = self.keeper.want(want, self.now());
+        self.repeats = true;
         self.carry_out(all);
+        self.repeats = false;
     }
 
     /// Hears what the process says, for as long as a call is out: `BUSY` at most, then looks again.
@@ -229,6 +251,7 @@ impl Kept {
                 Err(RecvTimeoutError::Timeout) => return,
                 Err(RecvTimeoutError::Disconnected) => {
                     self.process = None;
+                    self.log("live_gone", json!({}));
                     let all = self.keeper.heard(Heard::Gone, self.now());
                     return self.carry_out(all);
                 }
@@ -257,6 +280,9 @@ impl Kept {
                         (None, _) => Ok(item),
                     };
                     self.said(of, id, said);
+                    if let Some(at) = self.started.take() {
+                        self.log("live_up", json!({ "ms": at.elapsed().as_millis() as u64 }));
+                    }
                 }
                 Heard::Answered { n, froze }
             }
@@ -275,6 +301,13 @@ impl Kept {
         let last = self.last.insert((file.name.clone(), id.clone()), said.clone());
         if last.as_ref() != Some(&said) {
             (self.say)(Said::Item { file, id, said });
+        }
+    }
+
+    /// For the log, to tell later how a start, a lock or a sleep went: whose file, never an id or a word of it.
+    fn log(&self, event: &str, fields: Value) {
+        if !cfg!(test) {
+            crate::event_log::event(event, fields);
         }
     }
 
@@ -302,9 +335,16 @@ impl Kept {
     fn carry_out(&mut self, all: Vec<Do>) {
         for one in all {
             match one {
-                Do::Kill => self.process = None,
+                Do::Kill => {
+                    self.process = None;
+                    self.log("live_end", json!({ "locked": u8::from(self.locked) }));
+                }
                 Do::Start => match self.start() {
-                    Ok(process) => self.process = Some(process),
+                    Ok(process) => {
+                        self.process = Some(process);
+                        self.started = Some(Instant::now());
+                        self.log("live_start", json!({ "files": self.want.len() }));
+                    }
                     Err(why) => return self.cannot(&why),
                 },
                 Do::Load { file, hash } => {
@@ -327,11 +367,17 @@ impl Kept {
                     self.ask(json!({ "file": file, "n": n, "id": id, "now": { "load": self.value } }));
                 }
                 Do::Froze { file, id, why } => {
+                    if !self.repeats {
+                        self.log("live_froze", json!({ "file": file }));
+                    }
                     if let Some(file) = self.file(&file) {
                         self.said(file, id, Err(why));
                     }
                 }
                 Do::Off { file, id } => {
+                    if !self.repeats {
+                        self.log("live_off", json!({ "file": file }));
+                    }
                     if let Some(file) = self.file(&file) {
                         (self.say)(Said::Off { file, id });
                     }
@@ -362,6 +408,11 @@ impl Kept {
         let lined = Lined::start(command).map_err(|err| format!("bun did not start: {err}"))?;
         Ok(Process { lined, dir, weighed: None, bytes: 0 })
     }
+}
+
+/// How long the Mac slept, in seconds: what the wall clock ran ahead by. Under 5 s is the clock set right, or no sleep to tell of.
+fn slept(up: Duration, wall: Duration) -> Option<u64> {
+    Some(wall.saturating_sub(up).as_secs()).filter(|secs| *secs >= 5)
 }
 
 /// What a file is called in the process: ours, or the user's `config.ts`.
@@ -421,11 +472,12 @@ mod tests {
     #[test]
     fn each_value_is_said_and_a_throw_and_a_call_of_taloplex_say_where() {
         let text = "live(\"load\", ({ load }) => { console.log(\"{}\"); return { text: `CPU ${load.cpu}%` }; });
-import { shell, store } from \"taloplex\";
+import { shell, store, tasks } from \"taloplex\";
 live(\"cmd\", () => shell.cmd(\"date\"));
 live(\"store\", () => store.get(\"a\"));
-live(\"throws\", () => { throw new Error(\"no\"); });";
-        let ids = ["load", "cmd", "store", "throws"];
+live(\"throws\", () => { throw new Error(\"no\"); });
+live(\"tasks\", () => tasks.list());";
+        let ids = ["load", "cmd", "store", "throws", "tasks"];
         let all = |all: &[Said]| said(all, "load").len() > 2 && ids.iter().all(|id| !said(all, id).is_empty());
         let Some((heard, _live)) = hears(text, &ids, 60, all) else { return };
         assert!(said(&heard, "load").iter().all(|said| said.is_ok_and(|text| text.starts_with("CPU "))), "{heard:?}");
@@ -433,6 +485,7 @@ live(\"throws\", () => { throw new Error(\"no\"); });";
         assert_eq!(said(&heard, "cmd"), [Err(format!("line 5: shell.cmd: {refused}").as_str())]);
         assert_eq!(said(&heard, "store"), [Err(format!("line 6: store.get: {refused}").as_str())]);
         assert_eq!(said(&heard, "throws"), [Err("line 7: no")], "once, as it stays the same");
+        assert_eq!(said(&heard, "tasks"), [Err(format!("line 8: tasks.list: {refused}").as_str())]);
     }
 
     #[test]
@@ -503,6 +556,17 @@ live(\"load\", ({{ load }}) => ({{ text: String(load.cpu) }}));",
         live.now(vec![File { name: "yours".into(), hash: "a".into(), ids: vec!["a".into()] }], Value::Null);
         let heard = [rx.recv_timeout(Duration::from_secs(5)).unwrap()];
         assert_eq!(said(&heard, "a"), [Err("no bun")]);
+    }
+
+    #[test]
+    fn a_sleep_is_what_the_wall_clock_ran_ahead_by() {
+        let secs = Duration::from_secs;
+        assert_eq!(slept(secs(1), secs(301)), Some(300));
+        assert_eq!(
+            (slept(secs(30), secs(31)), slept(secs(30), secs(2))),
+            (None, None),
+            "busy, or set back, is no sleep"
+        );
     }
 
     #[test]

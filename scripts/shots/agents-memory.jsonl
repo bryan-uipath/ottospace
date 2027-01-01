@@ -1,4 +1,4 @@
-# An agent's memory: made-up `bob` saves two notes and forgets one (`agent_memory`), each a quiet
+# An agent's memory: made-up `bob` saves three notes (one on the machine) and forgets one (`agent_memory`), each a quiet
 # row of the conversation; then Bob's Agents row hovered (Memory beside ✎) and Memory clicked: his
 # memory's file in a viewer. The stand-in `claude` replays agents-memory/fixtures. Bob's file is
 # in agents-memory/home: a folder made before the app starts.

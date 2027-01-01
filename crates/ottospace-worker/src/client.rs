@@ -60,7 +60,10 @@ pub(crate) fn ask(home: &Path, req: &Req) -> Asked {
 
 #[cfg(unix)]
 fn connect(home: &Path) -> Option<std::os::unix::net::UnixStream> {
-    std::os::unix::net::UnixStream::connect(home.join(SOCKET)).ok()
+    let stream = std::os::unix::net::UnixStream::connect(home.join(SOCKET)).ok()?;
+    // Ends the reading thread too, where a stuck worker never answers.
+    stream.set_read_timeout(Some(REPLY)).ok()?;
+    Some(stream)
 }
 
 /// The pipe by the name the worker wrote in its home, never letting it impersonate the client

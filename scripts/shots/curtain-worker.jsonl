@@ -1,0 +1,20 @@
+# The Curtain on a Mac that is another's worker: no agent of its own, its worker's two jobs in `app` counted and that
+# repository's city shown. Before: its face, no agent.
+# `h` is its home by a shorter name: a socket's path holds 103 bytes.
+{"env": {"OTTOSPACE_HOME": "{ROOT}/h", "OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_FEATURES": "workers"}}
+{"tree": "repos/app", "files": 400}
+{"commit": "repos/app", "remote": "git@github.com:made-up/app.git"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/app"}
+{"sleep_ms": 1000}
+{"cmd": "type", "text": "{ROOT}/bin/worker {ROOT}/home {ROOT}/repos/app\r"}
+{"sleep_ms": 1500}
+{"cmd": "key", "keys": "cmd-shift-p", "as": "user"}
+{"sleep_ms": 500}
+{"keys_typed": "Draw the Curtain"}
+{"sleep_ms": 700}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"sleep_ms": 15000}
+{"settle": 3000}
+{"shot": "city"}

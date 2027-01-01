@@ -42,7 +42,7 @@ those tools, see "No MCP?" at the end.
   there, one of the same title replaces it; `{ key: "cmd-ctrl-y" }` as its third argument gives it a key), run
   `ottospace config check`, and ask the user to turn it on in ⌘⇧P. Where `~/.ottospace/config-on/reload` is there they chose reload on
   save: what you save is on about a second later, so check a copy first (`ottospace config check <file>`) and say what you changed. Only they turn it on or run it.
-  `store`, `windows.list`, `runners.list`, `skills.list` and `workspace.current` answer only in a command the user runs, a section's rows, a status item or a list of tags, never as
+  `store`, `windows.list`, `runners.list`, `skills.list`, `projects.list`, `settings.get` and `workspace.current` answer only in a command the user runs, a section's rows, a status item or a list of tags, never as
   the check reads the file; `open.file` only in a command. `section(title, { icon, rows })` adds a list to the left rail the same way, and
   `status(title, { every: "5m", item })` a short text to the status bar ("show me main's CI"), read by itself: one a save adds waits for the user's click there. Say so.
   `tags(title, { mark: "#", list })` gives names to tag a task with ("my folders of ~/work as projects"); `mark: "^"` things it points at ("my Jira tickets"), and `context: async (tag) => text` what its
@@ -137,6 +137,7 @@ task_evidence {}
 task_handoff {"summary":"Retry fix done; docs left","open":["docs/reference.md"],"verify":["cargo test"]}
 task_link_pr {"pr":"https://github.com/o/r/pull/12"}
 factory_result {"done":true,"summary":"The menu says Settings","pr":"o/r#12"}
+factory_result {"done":true,"summary":"One case is wrong","decision":"changes","findings":["src/retry.rs:42: with 0 tries it waits forever"]}
 factory_result {"done":true,"summary":"Two tests fail on main","packets":[{"title":"The menu test reads the old name","key":"the_menu_opens","about":"tests/menu.rs:41: Setings"}]}
 agent_memory {"key":"terse","note":"The user wants terse PR bodies"}
 agent_memory {"key":"disk","note":"Run free-space before a build","scope":"machine"}
@@ -160,6 +161,7 @@ review_tour {"checkout":"/Users/me/code/app","stops":[{"file":"src/retry.rs","li
 - `task_handoff`: `summary` up to 2000 characters, each list up to 20 items of 500, 8000 in all.
 - `factory_result`: only when you were told you are a factory's station. Ends your work packet, once: `done` false if you
   could not, with why; `output`, each field you were asked for. An error says what to mend: call it again.
+  As its reviewer: `decision`, and for `changes` each of `findings`, `file:line` first.
   Told so as a routine's run: `packets`, each thing to fix, [] if none (`done` false: you could not look); `key` stays the same at every run for the same
   thing. At most 50. The reply counts the `new`, the `known` (there already, or refused by the user) and those `over` the limit.
 - `task_link_pr` links your task to a pull request, so the user finds the task by it (⌘P). Those you open

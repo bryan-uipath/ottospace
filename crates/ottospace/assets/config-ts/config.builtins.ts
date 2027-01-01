@@ -139,3 +139,6 @@ status("Mac load", {
     return text.length ? { text, hover: busiest.map(({ name, cpu }) => `${name} ${cpu}%`).join("\n") } : null;
   },
 });
+
+// Your to-dos, projects, areas and resources: a file of its own.
+await import("./projects.builtins.ts");
