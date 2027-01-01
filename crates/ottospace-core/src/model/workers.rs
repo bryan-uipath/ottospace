@@ -1824,9 +1824,7 @@ pub(super) mod tests {
         let row = |name: &str, cpu, memory, cores| (name.to_string(), None, Some(cpu), Some(memory), cores);
         assert_eq!(said, [row("this Mac", 3, 70, 10), row("atlas", 12, 50, 2)]);
         let agents = |m: &Model| board(m).iter().map(|b| b.agents).collect::<Vec<_>>();
-        let count = |m: &Model| {
-            m.curtain_board("").iter().map(|r| r.count).fold(0, |n, c| n + c.working + c.waiting + c.needs_you)
-        };
+        let count = |m: &Model| m.curtain_board("").iter().map(|r| r.count).fold(0, |n, c| n + c.agents());
         // On atlas one at work and one that needs the user; here, one at work.
         let states = [(ran, crate::tasks::State::Running), (waits, crate::tasks::State::NeedsYou)];
         for (id, state) in states {
@@ -4378,6 +4376,7 @@ pub(super) mod tests {
             seed: 0,
             refused: Vec::new(),
             from: None,
+            with: Vec::new(),
             tail: String::new(),
             why: None,
             there: false,

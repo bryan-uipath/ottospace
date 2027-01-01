@@ -1560,7 +1560,7 @@ impl Workspace {
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
         crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
         // A call's board: no transcript's row.
-        if id == ottospace_core::model::lanes::BOARD {
+        if ottospace_core::model::lanes::is_board(id) {
             return self.toggle_row(subject, id, cx);
         }
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).

@@ -47,6 +47,8 @@ pub(crate) struct Making {
     pub(crate) refused: Vec<String>,
     /// The checkout it starts from (a call's member's); none: the repository's HEAD.
     pub(crate) from: Option<String>,
+    /// The untracked files of `from` it takes too, as a handoff names them (`call::named_files`).
+    pub(crate) with: Vec<String>,
     /// What ends its branch after the pair: `-bob`, a member's. Else empty.
     pub(crate) tail: String,
     /// Why git refused it, as last said (`CallWorktree`).
@@ -67,6 +69,7 @@ impl Making {
             seed,
             refused: Vec::new(),
             from: None,
+            with: Vec::new(),
             tail: String::new(),
             why: None,
             there: false,
@@ -510,6 +513,11 @@ impl Model {
     pub(crate) fn ask_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
         let NewWorktree { repo, branch, root, seed, there } = new;
         self.make_worktree(Making { there, ..Making::new(id, repo, root, branch, seed) }, effects);
+    }
+
+    /// The untracked files the worktree asked for at `asked` takes too (`Making::with`).
+    pub fn worktree_with(&self, asked: &str) -> &[String] {
+        self.making.iter().find(|making| making.asked == asked).map_or(&[], |making| &making.with)
     }
 
     /// Asks git for a new task's worktree, on a new branch, or the one picked.

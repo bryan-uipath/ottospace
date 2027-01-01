@@ -1868,6 +1868,10 @@ pub enum Action {
     /// Another app came to the front, or another Space shows, while the Curtain is up: the
     /// shell's alone.
     CurtainFrontLost,
+    /// What this Mac's own worker runs for other Macs, read while the Curtain is up. The shell's alone.
+    SetHosted {
+        jobs: Vec<crate::curtain::Hosted>,
+    },
     /// The power source and the battery's charge (percent; None with no battery), at launch and
     /// on each change. The shell's alone.
     SetPower {
@@ -5217,6 +5221,7 @@ impl Action {
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
+            | Action::SetHosted { .. }
             | Action::SetPower { .. }
             | Action::LimitsAsk { .. }
             | Action::WorkerPaired { .. }
@@ -5654,6 +5659,7 @@ impl Action {
                 | config_ts::Step::BuiltIn { .. }
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
+                | config_ts::Step::RowOpen { .. }
                 | config_ts::Step::ItemSaid { .. }
                 | config_ts::Step::TagsSaid { .. }
                 | config_ts::Step::Ended { .. }
@@ -5742,6 +5748,7 @@ impl Action {
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
+            | Action::SetHosted { .. }
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. }
             | Action::AgentOpen { .. }
@@ -6522,6 +6529,9 @@ pub struct Card {
     /// Tokens in the context window of its newest session, and the window, when known.
     pub context: Option<u64>,
     pub window: Option<u64>,
+    /// While it waits in line: for whom, and with whom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<room::InLine>,
 }
 
 /// What the shell must do after an update.
@@ -6777,6 +6787,8 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
         ask: u64,
+        /// The rows open in it, by key, else title.
+        unfolded: Vec<String>,
     },
     /// Read its status item `id` (`config_ts::Step::ItemSaid`), of the text kept of `hash`.
     ConfigTsItem {
@@ -7019,6 +7031,10 @@ pub enum Effect {
     SpeechCompare(crate::speech_compare::Do),
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
+        text: String,
+    },
+    /// `Told`'s `text`, if it still shows, is over.
+    Untold {
         text: String,
     },
     /// Quote viewer `pane`'s `rows` as drawn: `Action::DiffCommentQuote`.
@@ -7833,6 +7849,7 @@ mod cursors;
 pub mod desktop;
 mod diff_caret;
 pub mod displays;
+pub mod doing;
 pub mod drafts;
 mod evidence;
 pub mod focus;
@@ -8779,6 +8796,8 @@ pub struct Model {
     /// The action being run is the box's ⌘↵: its task starts over the limit (`hold_for_room`).
     #[serde(skip)]
     start_past_limit: bool,
+    /// The task last said to wait in line, and the words, while they may show (`room`).
+    queued_told: Option<(TaskId, String)>,
     /// The divider the user holds (`DividerHold`): its split at the press, and as the drag last left it.
     #[serde(skip)]
     divider: Option<(PaneId, Axis, (Node, Node))>,
@@ -8838,6 +8857,10 @@ pub struct Model {
     /// The repository whose city the Curtain shows, by its folder (`curtain_pick`). Not in the state: a path.
     #[serde(skip)]
     pub(crate) curtain_city: Option<String>,
+    /// What this Mac's worker runs for other Macs (`SetHosted`): the Curtain alone counts it. Not in the
+    /// state: paths.
+    #[serde(skip)]
+    pub(crate) hosted: Vec<crate::curtain::Hosted>,
     /// The Factories section's list. Not in the state: names and paths are the user's (`factories_bar`).
     #[serde(skip)]
     pub factories: crate::factories::Factories,
@@ -9350,6 +9373,7 @@ impl Default for Model {
             ending: Vec::new(),
             by_user: false,
             start_past_limit: false,
+            queued_told: None,
             divider: None,
             reorder: None,
             next_id: 0,
@@ -9384,6 +9408,7 @@ impl Default for Model {
             curtain: None,
             curtain_noted: false,
             curtain_city: None,
+            hosted: Vec::new(),
             factories: Default::default(),
             applets: Default::default(),
             history: crate::history::History::default(),
@@ -9976,6 +10001,7 @@ impl Model {
             }
             Action::CurtainAnswer { .. } if origin != Origin::System => Some(crate::curtain::SYSTEMS_ALONE),
             Action::CurtainFrontLost if origin != Origin::System => Some(crate::curtain::FRONT_SHELLS),
+            Action::SetHosted { .. } if origin != Origin::System => Some(crate::curtain::HOSTED_SHELLS),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
@@ -11071,6 +11097,7 @@ impl Model {
         self.tasks.finished(&states, self.now);
         self.settle_finish();
         self.settle_replies();
+        self.untell_queued(&mut effects);
         self.repo_unhold();
         // Only the user's own undo links a dismissed task's tabs again.
         let was_done = |id: &TaskId| states.iter().any(|(task, state)| task == id && *state == State::Done);
@@ -14754,6 +14781,8 @@ impl Model {
             Action::CurtainAnswer { .. } => {}
             Action::CurtainFrontLost if !self.by_user => self.curtain_front_lost(effects),
             Action::CurtainFrontLost => {}
+            Action::SetHosted { jobs } if !self.by_user => self.hosted = jobs,
+            Action::SetHosted { .. } => {}
             Action::SetPower { power, battery } if !self.by_user => {
                 self.awake.power = power;
                 self.awake.battery = battery;
@@ -15791,7 +15820,12 @@ impl Model {
         if let Some(task) = id.task() {
             self.move_drop(task);
             self.back_drop(task, effects);
+            // A round's Stop stops its members: the task's own agent, asked nothing by it, stays.
+            let stays = self.call_waits(task) && self.round_holds(task);
             self.call_stop(task, effects);
+            if stays {
+                return;
+            }
         }
         // A resume waiting on its read is asked for no more, nor a switch of view.
         self.awaiting.retain(|subject| *subject != id);
@@ -18419,8 +18453,15 @@ impl Model {
             // Captured and on hold keep their age: the heading says they wait.
             row.fact = Some(tasks::when(self.back_at(task), now));
         }
-        row.fact = Self::line_fact(lines, task.id).or(row.fact);
+        self.say_queued(&mut row, lines);
         row
+    }
+
+    /// In line: why it waits, on a line of its own, in place of an age. In every view.
+    fn say_queued(&self, row: &mut TaskRow, lines: &[room::Line]) {
+        if let Some(queued) = self.queued_said(lines, row.id) {
+            (row.live, row.fact) = (Some(queued), None);
+        }
     }
 
     /// The Tasks section's State view as drawn: Needs you, Running, Sleeping, Later (captured and
@@ -18514,9 +18555,10 @@ impl Model {
     fn drawn_groups(&self, view: TasksView, now: u64) -> Vec<ProjectGroup> {
         let groups = self.named_groups(view);
         let (folded_groups, open_done) = self.named_folds(view);
-        let folds = self.project_folds(&groups);
+        let (folds, lines) = (self.project_folds(&groups), self.room_lines());
         let row = |(group, task): &(tasks::Group, &Task)| {
             let mut row = self.task_row(task, *group, now);
+            self.say_queued(&mut row, &lines);
             row.fold = folds.fold(task.id);
             // Its heading names the machine: its rows need not.
             row.machine = row.machine.filter(|_| view != TasksView::Machine);
@@ -18612,6 +18654,7 @@ impl Model {
             tokens: progress::merged(task.work.iter().flat_map(|w| &w.tokens)),
             context: last.and_then(|w| w.context),
             window: last.and_then(|w| w.window),
+            line: self.in_line_with(id),
         })
     }
 
@@ -21365,6 +21408,7 @@ mod tests {
         Action::CurtainPoint { .. },
         Action::CurtainAnswer { .. },
         Action::CurtainFrontLost,
+        Action::SetHosted { .. },
         Action::SetPower { .. },
         Action::LimitsAsk { .. },
         Action::WorkerPaired { .. },
@@ -22243,6 +22287,7 @@ mod tests {
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
+            Action::SetHosted { jobs: Vec::new() },
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
             Action::NoticeSaid {
                 notice: crate::notice::Notice { kind: crate::notice::Kind::Told, text: text() },
@@ -23719,6 +23764,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
+                    Action::SetHosted { .. } if origin == Origin::Socket => Some(crate::curtain::HOSTED_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
@@ -35583,6 +35629,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
+                    Action::SetHosted { .. } if origin == Origin::Socket => Some(crate::curtain::HOSTED_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
