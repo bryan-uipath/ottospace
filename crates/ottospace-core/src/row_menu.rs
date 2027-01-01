@@ -20,6 +20,7 @@ use crate::list::ListRow;
 use crate::model::city::At;
 use crate::model::config_ts::Step;
 use crate::model::rail_review::Page;
+use crate::model::room::limit_picks;
 use crate::model::start_picks::StartPick;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
 use crate::note_front::{Key, Set};
@@ -683,12 +684,10 @@ impl Model {
             // Its limit only for one the settings name as itself: a group's, and `OTTOSPACE_REPOS`', have no entry to keep it in.
             MenuOf::Row(ListRow::RepoHead(path)) | MenuOf::RepoLimits(path) => {
                 let own = !self.repo_dirs.fixed && self.repo_dirs.dirs.iter().any(|dir| dir.path == *path);
-                // One written by hand past them, too.
-                let past = Some(self.repo_most(path)).filter(|most| *most > 5);
-                let limits = (0..=5).chain(past).filter(|_| own).map(Item::RepoLimit);
+                let picks = if own { limit_picks(self.repo_most(path)) } else { Vec::new() };
                 // The limits' own list, from the status bar: no worktree there.
                 let new = matches!(of, MenuOf::Row(_)).then_some(Item::NewWorktree);
-                return new.into_iter().chain(limits).collect();
+                return new.into_iter().chain(picks.into_iter().map(Item::RepoLimit)).collect();
             }
             // A folder; a file; a link (shown, never read through).
             MenuOf::Explorer(pane, path) => {

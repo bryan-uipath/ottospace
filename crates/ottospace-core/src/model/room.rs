@@ -73,8 +73,14 @@ pub(super) struct Line {
 
 /// A place in line: priority, since when it waits, then age.
 pub(super) type Turn = (u8, u64, TaskId);
-/// This Mac's limits the status bar's menu offers. 0: none.
-const HERE_PICKS: [usize; 7] = [0, 1, 2, 3, 5, 8, 10];
+/// The limits a menu offers, this Mac's or a repository's: these, and `now`, one written by hand. 0: none.
+pub(crate) fn limit_picks(now: usize) -> Vec<usize> {
+    let mut picks = vec![0, 1, 2, 3, 4, 5, 8, 10, now];
+    picks.sort_unstable();
+    picks.dedup();
+    picks
+}
+
 /// A task in line is one more urgent for each hour it has waited, up to P2: a P1 still goes first.
 pub(super) const RAISE_MS: u64 = 60 * 60_000;
 const RAISED: u8 = 2;
@@ -222,9 +228,6 @@ impl Model {
 
     /// The status bar's task limits: this Mac's picks, then each repository with a limit or an open task, then what the settings alone set.
     pub(crate) fn limit_items(&self) -> Vec<Item> {
-        let now = Some(self.limits.working).filter(|most| !HERE_PICKS.contains(most));
-        let mut picks: Vec<usize> = HERE_PICKS.into_iter().chain(now).collect();
-        picks.sort();
         let open = self.tasks.list.iter().filter(|task| task.undone());
         let busy: BTreeSet<&str> = open.filter_map(|task| self.room_repo(task)).collect();
         // One in a group, or of `OTTOSPACE_REPOS`, has no limit of its own to set.
@@ -233,6 +236,7 @@ impl Model {
         let listed = listed.filter(|(_, repo)| own(&repo.path));
         let listed = listed.filter(|(_, repo)| self.repo_most(&repo.path) > 0 || busy.contains(repo.path.as_str()));
         let repos = listed.filter_map(|(at, _)| u16::try_from(at).ok()).map(Item::LimitsOf);
+        let picks = limit_picks(self.limits.working);
         picks.into_iter().map(Item::HereLimit).chain(repos).chain([Item::LimitSettings]).collect()
     }
 
@@ -1146,7 +1150,7 @@ pub(super) mod tests {
         assert!(m.refusal(&open, Origin::Socket).is_some());
         m.update(open.sent_by(Origin::User));
         let items = m.row_menu().unwrap().1;
-        assert_eq!((items[0], &items[1..]), (Item::NewWorktree, &[0, 1, 2, 3, 4, 5].map(Item::RepoLimit)[..]));
+        assert_eq!((items[0], &items[1..]), (Item::NewWorktree, &[0, 1, 2, 3, 4, 5, 8, 10].map(Item::RepoLimit)[..]));
         assert_eq!(m.menu_label(items[2]), "✓ 1 task at once");
         let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
         assert!(matches!(&effects[..], [Effect::SaveRepos { dirs }] if dirs[0].max_running_tasks == 0), "{effects:?}");
@@ -1764,10 +1768,10 @@ pub(super) mod tests {
         let rows = said(&m);
         assert_eq!(rows[..2], ["No task limit", "1 task at once"]);
         let rest = ["✓ 5 tasks at once", "8 tasks at once", "10 tasks at once", "app: 1 of 2 running…"];
-        assert_eq!(rows[4..8], rest);
-        assert_eq!(rows[8..], ["web: no limit, 1 running…", "Under the Curtain 5: in settings…"]);
+        assert_eq!(rows[5..9], rest);
+        assert_eq!(rows[9..], ["web: no limit, 1 running…", "Under the Curtain 5: in settings…"]);
         // To a repository's, and its pick kept as from Repos.
-        m.update(Action::RowMenuChoose { index: Some(7) }.sent_by(Origin::User));
+        m.update(Action::RowMenuChoose { index: Some(8) }.sent_by(Origin::User));
         assert_eq!(said(&m)[2], "✓ 2 tasks at once");
         let effects = m.update(Action::RowMenuChoose { index: Some(3) }.sent_by(Origin::User));
         assert!(effects.iter().any(|e| matches!(e, Effect::SaveRepos { .. })) && m.repo_most("/r/app") == 3);
