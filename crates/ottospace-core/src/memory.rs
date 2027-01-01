@@ -53,7 +53,7 @@ pub fn is_memory_file(name: &str) -> bool {
     name.len() > ".memory.md".len() && name.to_ascii_lowercase().ends_with(".memory.md")
 }
 
-/// One save: into `section`, the note keyed `key` (`None`: forget it).
+/// One save: into `section` (empty: a machine's file, whole), the note keyed `key` (`None`: forget it).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Op {
     pub section: String,
@@ -159,6 +159,24 @@ pub fn apply(text: &str, agent: &str, op: &Op) -> Result<String, &'static str> {
     } else {
         text.lines().map(str::to_string).collect()
     };
+    // A machine's notes are its whole file, under any heading: the newest last, as `machine_part` keeps them.
+    if section.is_empty() {
+        let found = lines.iter().position(|line| key_of(line) == Some(&key));
+        if found.is_none() && note.is_none() {
+            return Err(NO_KEY);
+        }
+        found.map(|at| lines.remove(at));
+        while lines.last().is_some_and(|last| last.trim().is_empty()) {
+            lines.pop();
+        }
+        if let Some(note) = note {
+            if !lines.last().is_some_and(|last| last.starts_with("- ")) {
+                lines.push(String::new());
+            }
+            lines.push(format!("- [{key}] {note}"));
+        }
+        return sized(lines, text);
+    }
     let start = lines.iter().position(|line| heading(line).is_some_and(|name| name.eq_ignore_ascii_case(&section)));
     let end = |start: usize, lines: &[String]| {
         lines[start + 1..].iter().position(|line| heading(line).is_some()).map_or(lines.len(), |at| start + 1 + at)
@@ -198,6 +216,11 @@ pub fn apply(text: &str, agent: &str, op: &Op) -> Result<String, &'static str> {
     while lines.last().is_some_and(|last| last.trim().is_empty()) {
         lines.pop();
     }
+    sized(lines, text)
+}
+
+/// The file of `lines`, in place of `text`.
+fn sized(lines: Vec<String>, text: &str) -> Result<String, &'static str> {
     let mut out = lines.join("\n");
     out.push('\n');
     // Past the cap only a save that shrinks it (a forget, a shorter note), whoever grew it.
@@ -330,6 +353,19 @@ mod tests {
         let five = apply(&four, "bob", &op(GENERAL, "terse", None)).unwrap();
         assert_eq!(section(&five, GENERAL), ["My own line.", "- [draft] Draft PRs by default."]);
         assert_eq!(apply(&five, "bob", &op(GENERAL, "gone", None)), Err(NO_KEY));
+    }
+
+    /// A machine's note goes last in its file, past the user's headings, and its key is found under any.
+    #[test]
+    fn a_machines_note_is_its_files_newest_wherever_its_key_was() {
+        let one = apply("", "atlas", &op("", "gh", Some("signed in"))).unwrap();
+        assert_eq!(one, format!("# atlas's memory\n\n{ABOUT}\n\n- [gh] signed in\n"));
+        let user = format!("{one}\n## Setup\n\n{}", "- mine\n".repeat(GIVEN_MAX / 4));
+        let two = apply(&user, "atlas", &op("", "gh", Some("signed out"))).unwrap();
+        assert!(two.ends_with("- mine\n- [gh] signed out\n") && !two.contains("signed in"));
+        assert!(given_there("atlas", &two).unwrap().contains("signed out"));
+        let gone = apply(&two, "atlas", &op("", "gh", None)).unwrap();
+        assert!(!gone.contains("[gh]") && apply(&gone, "atlas", &op("", "gh", None)) == Err(NO_KEY));
     }
 
     /// Past the cap a save that grows the file is refused; one that shrinks it, even of a file the

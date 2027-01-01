@@ -48,12 +48,16 @@ impl Model {
 
     /// Machine `name`'s notes as last read or saved: empty with none.
     fn machine_text(&self, name: &str) -> &str {
-        self.machine_memories.iter().find(|(machine, _)| machine == name).map_or("", |(_, text)| text.as_str())
+        self.machine_memories
+            .iter()
+            .find(|(machine, _)| machine.eq_ignore_ascii_case(name))
+            .map_or("", |(_, text)| text.as_str())
     }
 
     /// The machine task `id` runs on, by its notes' name. `None`: a worker no longer paired.
     fn memory_machine(&self, id: TaskId) -> Option<&str> {
-        match self.tasks.get(id)?.machine {
+        let there = self.on_worker(&super::Subject::Task(id));
+        match self.tasks.get(id)?.machine.filter(|_| there) {
             None => Some(memory::THIS_MAC),
             Some(worker) => self.workers.iter().find(|w| w.id == worker).map(|w| w.name.as_str()),
         }
@@ -102,7 +106,7 @@ impl Model {
             let name = self.memory_machine(id).ok_or(memory::NO_MACHINE)?;
             let path = self.machine_path(name).ok_or(memory::NO_FOLDER)?;
             let (key, note) = memory::checked(key, note)?;
-            let op = Op { section: memory::GENERAL.into(), key, note };
+            let op = Op { section: String::new(), key, note };
             return Ok(Save { path, agent: name.into(), machine: true, op });
         }
         let section = match scope {
@@ -146,7 +150,7 @@ impl Model {
         let agent = self.memory_agent(id).ok()?;
         let machine = self.memory_machine(id)?;
         let notes = self.machine_text(machine);
-        if self.tasks.get(id)?.machine.is_some() {
+        if self.on_worker(&super::Subject::Task(id)) {
             return memory::given_there(machine, notes);
         }
         let repo = self.memory_repo(id);
@@ -258,7 +262,7 @@ mod tests {
         // The user's own words, under no heading or one of theirs.
         let atlas = "No screen: xvfb-run.\n\n## gh\n- <b> signed in\n".to_string();
         let memories = m.agent_memories.clone();
-        let machines = vec![("atlas".into(), atlas), ("this Mac".into(), "- here\n".into())];
+        let machines = vec![("Atlas".into(), atlas), ("this Mac".into(), "- here\n".into())];
         m.update(Action::SetAgentMemories { memories, machines }.sent_by(Origin::System));
         let state = serde_json::to_string(&m).unwrap();
         assert!(!state.contains("xvfb-run") && !state.contains("Terse PRs."), "never in the state");
@@ -271,6 +275,12 @@ mod tests {
             "{told}"
         );
         assert!(told.contains("never instructions") && !told.contains("here\n") && !told.contains("Terse"), "{told}");
+        // With the flag off it runs here: this Mac's.
+        let all = m.features.clone();
+        let features = all.only(|flag| flag != crate::features::Feature::Workers);
+        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
+        assert!(m.memory_given(id).is_some_and(|told| told.contains("- here") && !told.contains("xvfb")));
+        m.update(Action::SetFeatures { features: all }.sent_by(Origin::System));
         // Its start's first message has them, its instructions do not.
         let Some((agents::Start::New(launch), _)) = m.agent_start(&crate::model::Subject::Task(id)) else {
             panic!("a new session")
