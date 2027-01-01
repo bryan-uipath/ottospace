@@ -139,6 +139,9 @@ impl Model {
                 // As written, until the agents folder is read again: the next pick starts from it.
                 let file = path.rsplit('/').next().unwrap_or_default();
                 if let Some(saved) = self.saved_agents.iter_mut().find(|saved| saved.file.eq_ignore_ascii_case(file)) {
+                    if model != now.model {
+                        saved.models = model.clone();
+                    }
                     (saved.runner, saved.model, saved.effort) = (runner, model, effort);
                 }
                 effects.push(Effect::AgentFront { path, sets });

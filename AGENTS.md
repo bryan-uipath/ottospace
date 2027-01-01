@@ -51,6 +51,10 @@ Goals, which the rules below serve:
   shows progress, and makes the right things satisfying to do. Small wins keep the person in flow,
   almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
   delight now and then in how the app looks and moves.
+- **An environment fitted to its person.** A native core gives the primitives (agents, tasks, routines, panes, windows,
+  the bar) and guards trust, speed and drawing. The aim: the logic around them is code the person and their agents
+  can read, change and see take effect without a compile, until ottospace fits them alone. Today that is commands and
+  sections (`config.ts`); the rest is still Rust. Steps: `docs/ai/config-ts/foundation.md`.
 
 Design rules for every feature. Each change answers to all seven.
 
@@ -144,10 +148,15 @@ Design note: `docs/ai/comment-anywhere.md`.
 
 - Before a feature goes in Rust, try what is there: a command in `config.ts` (behind `config_ts`), an app, a
   routine, a skill, a saved agent. e.g. Toggle Dock is a command in `config.builtins.ts`, not a `Command`.
-- If one almost can, add the piece it lacks, once two uses want it (a call, an event, a place to show), then
-  build the feature on it.
+- If one almost can, add the piece it lacks (a call, an event, a place to show), shaped for the use at hand and a second
+  you can name, then build the feature on it.
 - Rust is for what these cannot do or must not: trust, drawing and typing speed, system APIs. A pull request
   that builds a feature in says why.
+- **Ours is made as theirs is.** What comes with ottospace uses the same calls, in `config.builtins.ts`, so it can be read,
+  copied and replaced without a compile. A feature already in Rust moves there only when asked, in its own pull request,
+  shown side by side, once it is as good.
+- A call is a read, an offer or an act. A read tells no more than its caller may know; an offer waits for the person; an act
+  runs only in what the person pressed. Code that runs by itself shows or offers.
 - What everyone should have lands in the repository: the missing piece, or a command in `config.builtins.ts`
   (`crates/ottospace/assets/config-ts/`). One that changes the Mac or keeps something of the person's has a unit test with
   stand-ins, its steps made to fail (`dock.rs`). The person's own `~/.ottospace` files change only when they ask.

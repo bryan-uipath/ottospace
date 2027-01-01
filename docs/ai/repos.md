@@ -18,7 +18,8 @@ workspace of that checkout, else makes one with it as its default worktree: `doc
   repository: …", nothing written. It goes at the end; one listed already is selected.
 - **Writing**: the whole list, in order (`Effect::SaveRepos { dirs }`, `settings::with_repos`),
   into the file as it is now; a `repos` that is not a list of entries is left alone and the
-  status bar says so. Only `RepoAdd`, `RepoRemove` (and the confirm that follows it) write it.
+  status bar says so. Only `RepoAdd`, `RepoRemove` (and the confirm that follows it), a move and
+  `RepoLimit` (`max-running.md`) write it.
 - **Migration** (nothing is rewritten): an old entry that is a repository is an entry. One that
   is a folder of repositories (the old "root") is kept as a **group**: one row, `~/clients/ · 12`,
   folded until the user unfolds it (`repos_open`, not kept), its repositories by name under it,
