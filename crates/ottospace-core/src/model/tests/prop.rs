@@ -12392,6 +12392,7 @@ fn code(sent: &Envelope) -> String {
         "ModelTokens",
         "Worker",
         "HostId",
+        "Hosted",
         "Vitals",
         "Job",
         "Rect",

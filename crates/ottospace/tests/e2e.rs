@@ -15421,7 +15421,8 @@ fn the_curtain_shows_what_this_macs_worker_runs() {
     git(&repo, &["init", "-q"]);
     git(&repo, &["remote", "add", "origin", "git@github.com:Made-Up/app.git"]);
     let repo = repo.canonicalize().unwrap();
-    let home = user_folder("curtain-hosted", &json!({"repos": [repo], "restore_layout": false}).to_string());
+    // A short name: a socket's path holds 103 bytes.
+    let home = user_folder("hw", &json!({"repos": [repo], "restore_layout": false}).to_string());
     std::fs::create_dir_all(home.join("worker")).unwrap();
     // The worker's half: one job, in a turn.
     let listener = std::os::unix::net::UnixListener::bind(home.join("worker/control.sock")).unwrap();
