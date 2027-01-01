@@ -663,7 +663,7 @@ impl Model {
         file.into_iter().for_each(|file| self.save_text(file, anyway, effects));
     }
 
-    fn save_text(&mut self, file: String, anyway: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn save_text(&mut self, file: String, anyway: bool, effects: &mut Vec<Effect>) {
         let save = self.saves + 1;
         let Some(doc) = self.buffers.get_mut(&file) else { return };
         if doc.saving.is_some() || (!anyway && (doc.conflict.is_some() || !doc.buffer.dirty())) {
@@ -680,6 +680,9 @@ impl Model {
 
     /// What the shell's write `save` of file `file` did.
     pub(super) fn viewer_saved(&mut self, file: &str, save: u64, saved: Saved, effects: &mut Vec<Effect>) {
+        if self.rename_written(save, &saved, effects) {
+            return;
+        }
         let Some(doc) = self.buffers.get_mut(file) else { return };
         let Some((_, revision)) = doc.saving.filter(|(id, _)| *id == save) else { return };
         doc.saving = None;

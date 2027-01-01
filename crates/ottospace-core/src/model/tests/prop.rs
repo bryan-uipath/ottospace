@@ -4024,8 +4024,17 @@ const MAKERS: &[Make] = &[
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(27) {
+        Action::Language(match g.rng.below(30) {
             25 => Step::References,
+            27 => Step::Rename,
+            28 => Step::Renames { ask, said: Ok(g.name(&["tide", "'a b'"]).into()) },
+            29 => {
+                use crate::model::rename::Changed;
+                let at = |column| Spot { file: file.clone(), line: 0, column, utf16: true };
+                let edits = vec![Edit { from: at(0), to: at(4), text: "swell".into() }];
+                let text = g.rng.coin().then(|| ("tide;\n".into(), Some([1, 6, 1])));
+                Step::Renamed { ask, said: Ok(vec![Changed { file: file.clone(), edits, text }]) }
+            }
             26 => {
                 let mut one = |line: u32| {
                     let column = g.rng.below(9) as u32;
@@ -6518,7 +6527,7 @@ fn check(m: &Model) -> Result<(), String> {
         (
             Some((
                 "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
-                | "packet" | "board",
+                | "packet" | "board" | "rename",
                 field,
             )),
             Some(name),
@@ -6798,6 +6807,11 @@ fn check(m: &Model) -> Result<(), String> {
         Some(InlineInput::Design { pane, text }) => {
             ensure!(m.design.as_ref().is_some_and(|d| d.pane == *pane), "a change is typed for {pane}, not in Design");
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
+        }
+        Some(InlineInput::Rename { pane, .. }) => {
+            use crate::model::language::Shows;
+            let card = m.language_hover().filter(|hover| matches!(hover.shows, Shows::Naming { .. }));
+            ensure!(card.is_some_and(|hover| hover.pane == *pane), "a name is typed in viewer {pane}, with no card");
         }
         Some(InlineInput::Packet { pane, station, .. }) => {
             ensure!(m.packet_typed_in(*pane, station), "a packet is typed for {station}, whose card is closed");
@@ -10215,8 +10229,19 @@ impl Run {
                     // What a ⌘S on its way at ⌘↵ had missed.
                     let again = matches!(action, Action::ViewerSaved { .. })
                         && m.program_edits.iter().any(|w| m.file_viewers(file).contains(&w.pane));
+                    // A rename's: a file open here, or one no viewer has, whose write put another's aside.
+                    let step = |action: &Action| {
+                        matches!(action, Action::Language(crate::model::language::Step::Renamed { .. }))
+                    };
+                    let closed = !m.buffers.contains_key(file);
+                    let renames = step(&action) && (same || closed)
+                        || closed
+                            && matches!(
+                                &action,
+                                Action::ViewerSaved { saved: crate::caret::Saved::Displaced { .. }, .. }
+                            );
                     ensure!(
-                        same && (idea || again || user && asked && shows),
+                        renames || same && (idea || again || user && asked && shows),
                         "{origin:?}'s {action:?} wrote {file:?}"
                     );
                 }
@@ -11341,6 +11366,10 @@ impl Run {
                 }
                 Effect::LanguageAsk { repo, .. } => {
                     ensure!(m.language_on(repo), "{action:?} asked a server of {repo}, not turned on")
+                }
+                Effect::LanguageRename { repo, .. } => {
+                    let typed = matches!(action, Action::InlineSubmit);
+                    ensure!(user && typed && m.language_on(repo), "{origin:?}'s {action:?} renamed by {repo}'s server")
                 }
                 Effect::LanguageAdds { repo, .. } => {
                     ensure!(user && m.language_on(repo), "{origin:?}'s {action:?} took an offer of {repo}'s server")

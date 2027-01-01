@@ -208,6 +208,14 @@ fn written(mut file: fs::File, text: &str) -> io::Result<caret::Stamp> {
     Ok(stamp_of(&file.metadata()?))
 }
 
+/// A file's text, whole, and the stamp it had all along; none as `read_text`, or if it changed meanwhile.
+pub(crate) fn text_and_stamp(path: &Path) -> Option<(Arc<str>, caret::Stamp)> {
+    let stamp = || fs::metadata(path).ok().filter(fs::Metadata::is_file).and_then(|meta| stamp_of(&meta));
+    let was = stamp()?;
+    let text = read_text(path)?;
+    (stamp() == Some(was)).then(|| (text.into(), Some(was)))
+}
+
 /// A displaced file's text, whole; none if it is past the viewer's cap or not UTF-8.
 fn read_text(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();

@@ -89,6 +89,13 @@ pub enum InlineInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// A new name for what viewer `pane`'s caret is on is being typed in the card beside it (`model::rename`). The
+    /// user's alone; it is code, so never in the state.
+    Rename {
+        pane: PaneId,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
     /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
     /// in the state.
     Name {
@@ -112,6 +119,7 @@ impl InlineInput {
             InlineInput::Name { .. } => "name",
             InlineInput::Packet { .. } => "packet",
             InlineInput::Board { .. } => "board",
+            InlineInput::Rename { .. } => "rename",
         }
     }
 
@@ -128,6 +136,7 @@ impl InlineInput {
             | InlineInput::Design { text, .. }
             | InlineInput::Packet { text, .. }
             | InlineInput::Board { text, .. }
+            | InlineInput::Rename { text, .. }
             | InlineInput::Todo { text }
             | InlineInput::Name { text } => text,
         }
@@ -145,6 +154,7 @@ impl InlineInput {
             | InlineInput::Design { text, .. }
             | InlineInput::Packet { text, .. }
             | InlineInput::Board { text, .. }
+            | InlineInput::Rename { text, .. }
             | InlineInput::Todo { text }
             | InlineInput::Name { text } => text,
         }
@@ -227,6 +237,7 @@ impl Model {
             Some(InlineInput::Name { .. }) => self.name_typed(),
             Some(InlineInput::Packet { .. }) => self.packet_submit(effects),
             Some(InlineInput::Board { .. }) => self.board_submit(effects),
+            Some(InlineInput::Rename { .. }) => self.rename_submit(effects),
             _ => {}
         }
     }

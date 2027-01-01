@@ -16,13 +16,14 @@ use ottospace_core::model::language::{
 };
 use ottospace_core::model::problems::{Fault, Level};
 use ottospace_core::model::references::{MOST, Reference};
+use ottospace_core::model::rename::{Changed, MOST as MOST_RENAMED};
 use ottospace_core::settings::expand_home;
 use ottospace_core::snippet;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
 use ottospace_lsp::client::{
     Completion, Diagnostic, Event, additions, address, completion_item, completions, definition, diagnostics,
-    highlights, hover_text, references,
+    highlights, hover_text, references, renamed, renames,
 };
 use ottospace_lsp::known::TYPESCRIPT;
 use ottospace_lsp::position::{Encoding, Position, position};
@@ -70,15 +71,17 @@ enum About {
     Word(Want),
     /// What else this offer, taken, changes.
     Item(Value),
+    /// It named this, everywhere.
+    Rename(String),
 }
 
 /// Question `was` stays beside a new one of `want`: one asked by itself takes only its own's place, a file's problems
-/// the same file's, never the user's. An offer taken is always answered.
+/// the same file's, never the user's. An offer taken, and a rename, is always answered.
 fn apart(was: &Question, want: Want, file: &str) -> bool {
     let own = |want: Want| matches!(want, Want::Uses | Want::Problems).then_some(want);
     match was.about {
         About::Word(of) => own(of) != own(want) || want == Want::Problems && was.file != file,
-        About::Item(_) => true,
+        About::Item(_) | About::Rename(_) => true,
     }
 }
 
@@ -163,6 +166,20 @@ fn read_references(found: Vec<(PathBuf, [Position; 2])>, open: HashMap<String, S
         Reference { at: spot_of(file, from, utf16), ends, line }
     };
     found.into_iter().map(&mut read).collect()
+}
+
+/// Each file a rename's `answer` changes, with its text unless it is one of those `open`.
+fn read_changed(answer: &Value, open: &HashSet<String>, utf16: bool) -> Result<Vec<Changed>, String> {
+    let files = renamed(answer).ok_or("it asks for more than changes of text")?;
+    if files.len() > MOST_RENAMED {
+        return Err(format!("it changes {} files, more than the {MOST_RENAMED} one rename may", files.len()));
+    }
+    let read = |(path, edits): (PathBuf, _)| {
+        let file = crate::viewer::real_path(&path.to_string_lossy());
+        let text = (!open.contains(&file)).then(|| crate::editing::text_and_stamp(Path::new(&file))).flatten();
+        Changed { edits: edits_of(&file, edits, utf16), file, text }
+    };
+    Ok(files.into_iter().map(read).collect())
 }
 
 fn edits_of(file: &str, edits: Vec<([Position; 2], String)>, utf16: bool) -> Vec<Edit> {
@@ -256,6 +273,11 @@ impl Running {
                 params["context"] = json!({ "includeDeclaration": true });
                 ("textDocument/references", params)
             }
+            About::Word(Want::Rename) => ("textDocument/prepareRename", params),
+            About::Rename(to) => {
+                params["newName"] = json!(to);
+                ("textDocument/rename", params)
+            }
             About::Word(Want::Completion) => ("textDocument/completion", params),
             About::Word(Want::Uses) => ("textDocument/documentHighlight", params),
             About::Word(Want::Problems) => {
@@ -304,6 +326,10 @@ impl Workspace {
                     let (about, repo, file) = (About::Item(item.clone()), repo.clone(), file.clone());
                     self.languages.held.push(Question { ask: *ask, about, repo, file, byte: 0 });
                 }
+            }
+            Effect::LanguageRename { ask, repo, file, byte, to } => {
+                let (about, repo, file) = (About::Rename(to.clone()), repo.clone(), file.clone());
+                self.languages.held.push(Question { ask: *ask, about, repo, file, byte: *byte });
             }
             _ => {}
         }
@@ -359,6 +385,16 @@ impl Workspace {
                         let utf16 = running.server.encoding() == Some(Encoding::Utf16);
                         let want = match question.about {
                             About::Word(want) => want,
+                            About::Rename(_) => {
+                                let open = self.model.texts_open().map(str::to_string).collect();
+                                let tx = languages.placed.0.clone();
+                                std::thread::spawn(move || {
+                                    let said = result.and_then(|said| read_changed(&said, &open, utf16));
+                                    let _ = tx.send(Step::Renamed { ask, said });
+                                    ottospace_mac::wake::post();
+                                });
+                                continue;
+                            }
                             // Of another text by now, or once an import before it is in: asked again.
                             About::Item(_)
                                 if revision != self.model.revision_now(&question.file)
@@ -377,6 +413,12 @@ impl Workspace {
                         steps.push(match want {
                             Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
                             Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
+                            Want::Rename => {
+                                let said = result.and_then(|said| {
+                                    renames(&said).map(str::to_string).ok_or("no name is here".into())
+                                });
+                                Step::Renames { ask, said }
+                            }
                             Want::References => {
                                 let found = match result {
                                     Ok(said) => first_references(references(&said), &question.file),
@@ -556,6 +598,13 @@ impl Workspace {
             Shows::Nothing => words("Nothing is known here.".into()),
             Shows::Offers(_) => self.completion_rows(list.as_ref()?, f32::from(tallest) - 10., cx),
             Shows::Failed(why) => words(format!("TypeScript's server: {}", clean(why))),
+            Shows::Said(text) => words(text.clone()),
+            Shows::Naming { wrong, .. } => {
+                let field = div().flex().w(px(LIST)).px_2().py_1().rounded(px(theme::RADIUS_SM)).border_1();
+                let field = field.border_color(rgb(theme::MARK)).font_family(crate::terminal::font_family());
+                let wrong = wrong.map(|why| div().text_xs().text_color(rgb(theme::ERROR)).child(why));
+                div().flex().flex_col().gap_1().child(field.child(self.render_field("A new name", cx))).children(wrong)
+            }
             Shows::Trust { repo } => {
                 let name = Path::new(repo).file_name().unwrap_or_default().to_string_lossy();
                 let does = "It runs on this Mac as you, and reads the repository's code and settings.";
@@ -632,7 +681,8 @@ impl Workspace {
     pub(crate) fn language_json(&self) -> Option<serde_json::Value> {
         std::env::var_os("OTTOSPACE_E2E")?;
         let shows = self.model.language_shown().map(|hover| match &hover.shows {
-            Shows::Text(text) => json!({ "text": text }),
+            Shows::Text(text) | Shows::Said(text) => json!({ "text": text }),
+            Shows::Naming { was, wrong } => json!({ "naming": { "was": was, "wrong": wrong } }),
             Shows::Failed(why) => json!({ "failed": why }),
             Shows::Trust { repo } => json!({ "trust": repo }),
             Shows::Offers(_) => {

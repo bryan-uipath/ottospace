@@ -3434,7 +3434,8 @@ impl Workspace {
                 Effect::LanguagePlace { .. }
                 | Effect::LanguageRead { .. }
                 | Effect::LanguageAsk { .. }
-                | Effect::LanguageAdds { .. } => self.language_effect(effect),
+                | Effect::LanguageAdds { .. }
+                | Effect::LanguageRename { .. } => self.language_effect(effect),
                 Effect::ConfigTsOn { .. }
                 | Effect::ConfigTsOff
                 | Effect::ConfigTsTry { .. }
@@ -12752,6 +12753,7 @@ impl Workspace {
                 Some(InlineInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(InlineInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(InlineInput::Rename { .. }) => ("", "↵ rename everywhere · esc cancels"),
                 Some(InlineInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Board { .. }) => ("", "↵ leave it, then the next · ⇧↵ new line · esc ends"),
                 Some(InlineInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),

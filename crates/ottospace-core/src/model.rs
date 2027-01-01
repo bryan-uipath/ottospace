@@ -6808,6 +6808,15 @@ pub enum Effect {
         repo: String,
         file: String,
     },
+    /// Ask `repo`'s server to name what is at `byte` of `file` `to`, and read each file it changes that is not open
+    /// (`language::Step::Renamed`).
+    LanguageRename {
+        ask: u64,
+        repo: String,
+        file: String,
+        byte: usize,
+        to: String,
+    },
     /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
     SaveDesktopGrant {
         app: String,
@@ -7824,6 +7833,7 @@ pub mod remote_city;
 pub mod remote_prs;
 pub mod remote_routines;
 pub mod remote_say;
+pub mod rename;
 pub mod room;
 pub mod shelve;
 pub mod side_rail;
@@ -10279,6 +10289,14 @@ impl Model {
             {
                 Some(crate::routine_board::USERS_ALONE)
             }
+            Action::FieldEdit { .. }
+            | Action::InlineSubmit
+            | Action::InlineCancel
+            | Action::InlineLeave
+                if matches!(self.inline_input, Some(InlineInput::Rename { .. })) =>
+            {
+                Some(language::USERS_ALONE)
+            }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
             Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                 Some(pr_comments::SHELLS_ALONE)
@@ -12472,12 +12490,13 @@ impl Model {
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
                     "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
-                    | "packet" | "board",
+                    | "packet" | "board" | "rename",
                 ) => {
                     if let Some(input) = &mut self.inline_input {
                         input.text_mut().apply(edit);
                     }
                     self.comment_typed(effects);
+                    self.rename_typed();
                 }
                 Some("cookie") => {
                     if let Some(dialog) = &mut self.cookie_import {
@@ -19050,7 +19069,7 @@ impl Model {
             "btw" => self.btw_field(),
             "slot" => self.slot_words(),
             "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
-            | "packet" | "board" => {
+            | "packet" | "board" | "rename" => {
                 self.inline_input.as_ref().filter(|input| input.name() == of).map(InlineInput::text)
             }
             _ => self.compose.as_ref(),

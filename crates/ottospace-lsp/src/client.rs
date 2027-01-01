@@ -282,11 +282,29 @@ pub fn completion_item(answer: &Value, at: usize) -> Option<&Value> {
 /// What a completion's item changes elsewhere in the file: each range, and the text for it.
 pub fn additions(answer: &Value) -> Vec<([Position; 2], String)> {
     let edits = answer["additionalTextEdits"].as_array().into_iter().flatten();
-    let read = |edit: &Value| {
-        let range = &edit["range"];
-        Some(([place(&range["start"])?, place(&range["end"])?], edit["newText"].as_str()?.to_string()))
-    };
-    edits.filter_map(read).collect()
+    edits.filter_map(text_edit).collect()
+}
+
+/// The name a `textDocument/prepareRename` answer says may be changed; none: nothing there.
+pub fn renames(answer: &Value) -> Option<&str> {
+    answer["placeholder"].as_str()
+}
+
+/// Each file a `textDocument/rename` answer changes, and how. None: a file it names is not one on this Mac, or it does
+/// more than change text.
+pub fn renamed(answer: &Value) -> Option<Vec<(PathBuf, Vec<([Position; 2], String)>)>> {
+    let edits = |edits: &Value| edits.as_array()?.iter().map(text_edit).collect::<Option<Vec<_>>>();
+    if let Some(files) = answer["documentChanges"].as_array() {
+        let file = |file: &Value| Some((path(file["textDocument"]["uri"].as_str()?)?, edits(&file["edits"])?));
+        return files.iter().map(file).collect();
+    }
+    let files = answer["changes"].as_object().into_iter().flatten();
+    files.map(|(uri, changes)| Some((path(uri)?, edits(changes)?))).collect()
+}
+
+fn text_edit(edit: &Value) -> Option<([Position; 2], String)> {
+    let range = &edit["range"];
+    Some(([place(&range["start"])?, place(&range["end"])?], edit["newText"].as_str()?.to_string()))
 }
 
 /// A `Position` as a server writes it.
@@ -340,6 +358,7 @@ impl Client {
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": {},
                     "references": {},
+                    "rename": { "prepareSupport": true },
                     "documentHighlight": {},
                     "diagnostic": {},
                     // Without it TypeScript names no range for `aria-label`, whose word is `label` to us.
@@ -584,6 +603,26 @@ mod tests {
 
     fn methods(sent: &[Value]) -> Vec<&str> {
         sent.iter().filter_map(|message| message["method"].as_str()).collect()
+    }
+
+    #[test]
+    fn a_renames_changes_are_read_whole_or_not_at_all() {
+        let at = |line, from, to| json!({ "start": {"line": line, "character": from}, "end": {"line": line, "character": to} });
+        let edit = |line| json!({ "range": at(line, 1, 5), "newText": "swell" });
+        let of = |line| ([Position { line, character: 1 }, Position { line, character: 5 }], "swell".to_string());
+        let files = vec![(PathBuf::from("/a b.ts"), vec![of(3), of(0)])];
+        let plain = json!({ "changes": { "file:///a%20b.ts": [edit(3), edit(0)] } });
+        assert_eq!(renamed(&plain), Some(files.clone()));
+        let document =
+            json!({ "textDocument": { "uri": "file:///a%20b.ts", "version": 1 }, "edits": [edit(3), edit(0)] });
+        assert_eq!(renamed(&json!({ "documentChanges": [document.clone()] })), Some(files));
+        let moves = json!({ "kind": "rename", "oldUri": "file:///a.ts", "newUri": "file:///b.ts" });
+        assert_eq!(renamed(&json!({ "documentChanges": [document, moves] })), None);
+        assert_eq!(renamed(&json!({ "changes": { "untitled:a": [edit(0)] } })), None);
+        assert_eq!(renamed(&json!({ "changes": { "file:///a.ts": [{ "newText": "x" }] } })), None);
+        assert_eq!(renamed(&Value::Null), Some(Vec::new()));
+        assert_eq!(renames(&json!({ "range": at(0, 1, 5), "placeholder": "tide" })), Some("tide"));
+        assert_eq!(renames(&Value::Null), None);
     }
 
     #[test]
