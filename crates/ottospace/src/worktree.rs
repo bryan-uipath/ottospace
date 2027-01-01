@@ -294,7 +294,11 @@ fn tip(repo: &Path, from: &Path, with: &[String]) -> Result<String, String> {
         if git_out(from, &["rev-parse", &format!("{head}^{{tree}}")])? == tree {
             return Ok(head);
         }
-        return git_out(from, &["commit-tree", &tree, "-p", &head, "-m", "Uncommitted work"]);
+        // Git with no name for the user refuses to commit: this one is then Taloplex's.
+        let named = git_out(from, &["var", "GIT_COMMITTER_IDENT"]).is_ok();
+        let ours: &[&str] =
+            if named { &[] } else { &["-c", "user.name=Taloplex", "-c", "user.email=taloplex@localhost"] };
+        return git_out(from, &[ours, &["commit-tree", &tree, "-p", &head, "-m", "Uncommitted work"]].concat());
     }
     Err(format!("{} is being committed to: try again", from.display()))
 }
@@ -786,6 +790,12 @@ mod tests {
         // In the commit it starts at: nothing of its own keeps the worktree.
         assert_eq!(git_out(&at, &["status", "--porcelain"]).unwrap(), "");
         assert!(git_out(&repo, &["status", "--porcelain"]).unwrap().contains("docs/"), "the checkout is as it was");
+        // With no name of the user's, all the same.
+        git_in(&repo, &["config", "user.name", ""]);
+        let files = ["notes.txt".to_string()];
+        let tip = tip(&repo, &repo, &files).unwrap();
+        assert_eq!(git_out(&repo, &["log", "-1", "--format=%an", &tip]).unwrap(), "Taloplex");
+        git_in(&repo, &["config", "user.name", "t"]);
         // A tracked change git cannot take: none is made without it.
         git_in(&repo, &["config", "filter.bad.clean", "false"]);
         git_in(&repo, &["config", "filter.bad.required", "true"]);

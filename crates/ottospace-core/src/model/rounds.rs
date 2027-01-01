@@ -1680,6 +1680,9 @@ pub(super) mod tests {
         let entries: Vec<Entry> = t.items().map(|item| item.entry.clone()).collect();
         assert!(matches!(&entries[0], Entry::User { text, .. } if text.text() == ASKED));
         assert!(matches!(&entries[1], Entry::Peer { .. }));
+        // A line alone: the board over it has the answers.
+        let row = crate::chat_page::message_row(&m, &HOST, t.items().last().unwrap()).unwrap();
+        assert_eq!((row.who.as_str(), row.text.as_str()), ("From Taloplex: the answers, to sum up", ""));
     }
 
     #[test]

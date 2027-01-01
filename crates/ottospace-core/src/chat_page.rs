@@ -1613,7 +1613,9 @@ fn peer_row(item: &Item, name: &transcript::Text, text: &transcript::Text, goes:
     let who = if own { "From Taloplex: the answers, to sum up".into() } else { from_session(name.text()) };
     let colour = crate::theme::identity(None);
     let (id, born) = (item.id, item.born);
-    MessageRow { id, born, goes, who, colour, reply: None, text: clean(text.text()), status: None }
+    // Its words are the answers again, drawn on the board over it.
+    let text = if own { String::new() } else { clean(text.text()) };
+    MessageRow { id, born, goes, who, colour, reply: None, text, status: None }
 }
 
 /// A picture under a message's words: one it carried, or a capture its task was filed with (💬, ✎,
