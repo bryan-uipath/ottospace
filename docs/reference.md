@@ -103,7 +103,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧⌥1 … ⌘⇧⌥9 | Move the focused pane to that tab on the bar. US keyboard layout only |
 | Drag a pane's header | Onto another pane's edge: split there. Onto its centre: swap. Onto a tab: move there. Esc cancels. An app you are in is parked: click it to go back in |
 | ⌃⌘F | Fill the whole display, over the menu bar and the Dock; again to restore. The window's green button (Window ▸ Zoom, a title bar double-click when the system's setting is Zoom) and the expand button at the top row's right do the same: there is no zoom to the visible frame, and no native full screen, which would put Taloplex on a Space of its own where apps' windows cannot follow. While Taloplex is in front the bars stay away until the pointer reaches their edge. In an app pane the app's menu bar and the Dock come back, over Taloplex's top row and bottom edge: nothing moves, and the app's window stops at the Dock's top. Dragging the window ends it. On at quit, on at the next start (`layout.json`); only your own key, click, menu or palette turns it on. [Measured](ai/fill-display.md) |
-| ⌘⇧↵ | Zen: the focused pane alone over the whole display, the rails, the sidebar, the top row, the status bar and the other panes hidden; again, or the button in its header, brings all back as it was. Hidden panes run on. ⌘] and ⌘⌥ arrows show the next pane alone, ⌘J and ⌘P what they land on. Your split, sidebar or ⌃⌘F ends it; a pane an agent opens waits behind it, and so do notices that answer no step of yours (a meeting's card, the settings'); failures and unsaved work still show. Not kept over a restart. In the new-task box the key files the task for later. Only yours. Also View ▸ Zen and the palette. [Design](ai/zen.md) |
+| ⌘⇧↵ | Zen: the focused pane alone over the whole display, the rails, the sidebar, the top row, the status bar and the other panes hidden; again, or the button in its header, brings all back as it was. Hidden panes run on. ⌘] and ⌘⌥ arrows show the next pane alone, ⌘J and ⌘P what they land on. Your split, sidebar or ⌃⌘F ends it; a pane an agent opens waits behind it, and so do notices that answer no step of yours (a meeting's card, the settings'); failures and unsaved work still show. Not kept over a restart. In the [editor on a message or a new task](#compose-in-the-editor) (⌃G), that editor alone. In the new-task box the key files the task for later. Only yours. Also View ▸ Zen and the palette. [Design](ai/zen.md) |
 | ⌘⌃A | Debug: outline the focused app pane's accessibility targets (parked panes only) |
 | ⌘/ | The keys, by what you are doing, the ones you have not learned first; in list or visual mode that mode's own keys come first. A bar under a key shows how much you use it. Keys you use often fold into `Known · n` at the bottom: a click or ↵ opens it. A key unused for about eight days comes back up. In a small window the list scrolls: J / K or the arrows, space or Page Down / Page Up, Home / End |
 | ⌘⇧P | [Command palette](#command-palette): run any command of the menu bar by name. Type to filter, ↑/↓ or ⌃N/⌃P move, ↵ runs, Esc or ⌘⇧P closes |
@@ -321,7 +321,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
 3. **Selecting shows; starting is a button.** A click or ↵ on a task, or on its space on the
    top row, shows its space and conversation and starts nothing. Not running, the drawer offers Start agent (it
    never ran: its task is sent once; the chips at its foot change its agent, its repository, and this
-   checkout or a new worktree first) or Resume session (it has a session: gone on with, nothing
+   checkout or a new worktree first; its menu, ⋯ or a right click on its row, has Set repository… too) or Resume session (it has a session: gone on with, nothing
    sent again; a session never written starts afresh). ↵ in an ended conversation's composer
    resumes it and sends the message. A session is gone on with in the folder it started in, which may be below the repository; with the Tasks
    section closed that one session is read first. One at work in another terminal, or held
@@ -895,7 +895,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file) and
   `effort:` (`high`; it wins over the model's `@high`), `icon:` (one character, `🦊`: on its ghost
   cursor in place of its runner's icon), its
-  body the agent's instructions. One named `briefer` runs Taloplex's unattended jobs (task
+  body the agent's instructions. Of a `model:` list it starts the first; a routine's run picks one, by the file's
+  `model_pick`, `model_low` and `model_cutoff` as a routine's own (one of them wrong: the file starts nothing). One named `briefer` runs Taloplex's unattended jobs (task
   names, needs lines, briefs) in place of `summarize.model`; one named `dispatcher` what you ask of
   Taloplex itself (a remote device's say, dictation's commands) in place of `summarize.model` and
   `dictation.translate_model` (no `dispatcher.md`: the briefer's), and Ask. The briefer only on `runner: claude`,
@@ -1915,7 +1916,8 @@ To undo it: `hidutil property --set '{"UserKeyMapping":[]}'`.
 ⌃G in a conversation's composer or the new-task box opens its text in the [viewer's editor](#file-viewer), in
 the drawer: no file, no `$EDITOR`. Its text is coloured as markdown. A long line wraps at the drawer's
 width: ↑ ↓ (and vim's `gj` `gk`) go by the rows you see, `j` `k` by lines. No comments there. ⌃G or
-⌘S puts the text back; a restart while it is open leaves the draft as it was given.
+⌘S puts the text back. ⌘⇧↵, or the button beside Back, shows the editor alone over the whole display, its text
+in a column a page wide, for a longer brief; again puts it back where it was. A restart while it is open leaves the draft as it was given.
 Up to 100000 characters come back (the new-task line: its own limit); more, the first part is kept
 and a toast says so. Control characters other than a line break go, as a paste's do; a tab
 is four spaces.
@@ -2045,6 +2047,8 @@ A task whose agent's builds and tests use a tenth of the Mac or more is heavy wo
 
 At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, with ↵ in the new-task box or from Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends (`waiting on a background task` too, unless that is a sub-agent), when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. A message to a task whose agent idles or ended waits in the same line: `↵ waits for room · ⌘↵ sends now` under its box says so, its task moves from Needs you to Later, and it is sent by itself in its turn (quit before that, it waits for your ↵). **Start now** in its menu, Start agent (⌘↵) in its conversation, or ⌘↵ in the new-task box or a quick note, starts it over the limit; **Start on atlas** starts it on that machine instead, which takes no place here. The new-task box says so before you press ↵ (`5 running here · this would be 2nd in line`, its button `Wait in line`), has **Start now** (⌘↵) to start it at once all the same, and offers the paired machine that can start it now, the one with the most room: the lowest load (CPU or memory, whichever is higher), and of those within 10 points the fewest tasks at work. **Start on atlas**, or ⌃↵. A machine at 70% or more, at its own limit (`workers.max_running_tasks`), or with a task already in its checkout of the repository is not offered; you can still pick it yourself. A task you send to a machine at its own limit waits in that machine's line (`2 running on atlas · this would be next in line`) and starts there once one ends its turn or asks you, whatever this Mac runs. It offers none for a line with a picture, a path, a `^reference`, several agents, a permission mode or an existing checkout chosen, nor a machine that is offline or lacks the repository. Never held: a message to an agent at work, an answer to its question, a call's, a routine's run, a start from a phone, a task handed to a machine while it runs. A lower limit stops nothing that runs.
 
+A repository may have a limit of its own on this Mac: right-click its name in Repos (or its ⋯) and pick **3 tasks at once** (or **No task limit**). Its name then says `2 of 3 running`. One more of its tasks waits as above (`next in line for app`; the new-task box: `3 running in app · this would be next in line`), and other repositories' tasks pass it. The Mac's own limit still holds for all; a task on another machine counts in neither.
+
 A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off, See, and See and act. See shows agents its windows' titles in `windows`; Off hides them; See and act lets them press and fill its controls too, with the `desktop_act` flag. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
 
 `1 page behind`, beside a robot in amber, says an agent is using a web page that is not on show: the page stays live there (it takes the agent's clicks and keys, loads and runs) while the agent's turn runs, at most 5 minutes after its last use of it; for an agent whose turns Taloplex does not see, 1 minute. Then it is hidden, as any page not on show. The hover names the workspaces; a click goes to the page used last, where its header's robot at Off ends it.
@@ -2103,7 +2107,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `editor.wrap` | Long lines in the file editor and in diffs go on in the next row, under the line's own indent: `true`, at the pane's edge; a number, at that column (20 or more), or the edge if nearer; `false`, not at all, the view scrolling sideways. ⌥Z turns it for all, until turned again; a message's lines always wrap, the side rail's diff's never | `true` |
 | `editor.suggest_as_you_type` | What may finish a word is listed as you type it (flag `language`), not at ⌃Space alone | `true` |
 | `editor.ignore_whitespace` | Diffs start without changes of white space only; `gw` in one turns it for all | `false` |
-| `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true}`. Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
+| `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true, "max_running_tasks": 3}` (at most 3 of its tasks run at once on this Mac, [the rest wait](#status-bar); a right click on its name in Repos sets it; none: no limit of its own). Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
 | `tasks` | Where tasks are kept, one JSON file each. A relative path is inside `~/.ottospace` | `tasks` |
 | `clone_dir` | Where From GitHub… (the Repos section's +) clones: `<dir>/<name>`, the repository's name checked (letters, digits, `.`, `_`, `-`; not `.` or `-` first). A folder of that name there already is refused. Missing, it is made after you say so (↵ again). A relative path is inside `~/.ottospace`. Read each time | `~/code` |
 | `worktrees_dir` | Where + on a repository's name makes worktrees: `<dir>/<repo>/<branch>`, slashes in the branch as `-`; a repository whose folder name another listed one shares gets a short hash of its path after it (`app-1f2e3d`). A relative path is inside `~/.ottospace`. Read each time | `worktrees` in `~/.ottospace` |
@@ -2471,7 +2475,8 @@ first of equals; `random` any with room, `first` the first with room. Under the 
 `model_low` (one, or a list: its most left), else the most left all the same. One `model` with a
 `model_low` steps down alone. Usage not known counts as room, behind any known. It is read before a
 scheduled run (which waits for it up to 40 seconds), again after 10 minutes or as a window starts again, and while the section is open, where ▶ goes by the last reading. Picked once a run, never mid-run; the run's first message says which and why
-(`codex/gpt-6.3-astra · effort high: most usage left (claude 12% left, codex 72% left)`), and the row's hover the rule (`agent picked at each run: most usage left; under 20% left, claude/claude-sonnet-5-6`). An `agent:` wins over all of it. Name models by
+(`codex/gpt-6.3-astra · effort high: most usage left (claude 12% left, codex 72% left)`), and the row's hover the rule (`agent picked at each run: most usage left; under 20% left, claude/claude-sonnet-5-6`). An `agent:` wins over all of it; a [saved agent](#tags)
+whose own file has these keys (`agent: investigate`) has its models picked from so, its instructions kept (a model with no `@level` runs at the agent's; an alias first in its list stays that alias). Name models by
 their full ids: `claude/opus` runs Claude's default model.
 
 Its effort is the first its model takes of its `effort:` (`high`), its agent's `@high` (`agent:
@@ -2613,6 +2618,7 @@ file but one you pick or drop in it, no network but the hosts you allow it (belo
 | `await taloplex.store.get(key)` | What it kept at `key`, else `null` |
 | `await taloplex.store.set(key, value)` | Keeps a JSON value (at most 1 MB, 16 MB an app), on disk once it answers; `null` takes it out |
 | `await taloplex.fetch(url, { method, headers, body })` | `{ status, body }` from a host you allowed: [the network](#an-apps-network) |
+| `await taloplex.log(name, fields)` | A line in [the log](#an-apps-log): `taloplex.log("refresh", { ms: 5200, full: true })` |
 | `taloplex.theme.kind`, `taloplex.on("theme", fn)` | `dark`; `fn` runs when the theme changes |
 
 A refusal rejects with a `code`: `bad_input`, `too_big`, `unavailable`, `not_approved` or `busy`. The theme's colours are CSS
@@ -2664,6 +2670,20 @@ redirects, and looks its host up itself.
 Taloplex makes any other call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the card
 names each other one it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
 looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
+
+<a id="an-apps-log"></a>**An app's log.** Taloplex's own [log](#the-log) says what went wrong in an app, with no code of the app's: its errors, a
+request that failed, was refused or took 5 s, a permission asked, answered, put off or taken back, what it could not keep, and one that
+showed 10 s without `taloplex.ready()`. An app adds lines with `taloplex.log`: `name` and each key a word (`a-z`, `0-9`, `_`, at most 32), values
+numbers, `true` or `false`, at most 8 (else `bad_input`; over 1 KB `too_big`), and 32 words in all while Taloplex runs (a draft's apart). No words of its page, and no address, go in.
+
+| | |
+|---|---|
+| `app` | The first 8 digits of its id's SHA-256, as an id may be your words: `printf %s stand-up \| shasum -a 256` |
+| `draft` | It is the draft in Design, with limits of its own |
+| Limits | 20 lines an hour for each app and event, your own answers to its cards apart; the rest are counted (`app_dropped`), and the app is not told. The same error, failure or refusal again is one more line once the hour is over, with `n`: how many in all |
+
+An error's message and stack are the app's words, so they are kept apart, up to 20 different ones an hour: the newest 64 KB in `errors.txt`, beside what the app keeps (0600).
+**Show errors**, in the ⋯ of its row and of its pane, opens them, for you alone; Delete app… takes them too.
 
 **Make one.** + in the section's header (with none yet, its one row, + New app, by a click or ↵) opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
 
@@ -2984,8 +3004,9 @@ worktree has none of the first agent's changes that are not committed.
 
 **Start a waiting task on a machine.** **Start on atlas** in the menu of a task not started yet (in line, at a time, or filed
 for later) starts it there now, in the shared folder of its repository, on a branch of its own (below). One that cannot go is dimmed and says why (`atlas
-has no web`), and stays in line: so is one with captures or a permission mode of its own, which would not go
-along. A new worktree chosen for this Mac is not made. Only you do it.
+has no web`), and stays in line: so is a quick note, or one with a permission mode of its own, which would not go
+along. Its captures and pasted images go with its first message (a worker an older Taloplex installed gets the words
+alone), not what else was open here. A new worktree chosen for this Mac is not made. Only you do it.
 
 **Each task there has its own branch.** A task started on a machine works in a new worktree of the repository shared
 there, `.ottospace/worktrees/<title>`, on the branch `ottospace/<title>`, so two tasks in one repository never share
@@ -3404,6 +3425,13 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `listen_quiet` | No sound 10 s after a start, from an app that was playing: `bundle`, `pids`, `buffers` (none: SCK sent nothing) |
 | `city_gpu_failed` | The code city's GPU did not open: `stage` (`adapter`, `device`, `panic`), wgpu's `error`, the adapter found (`adapter`, `backend`, `device_type`, `driver`), `tries` (failed opens in a row, written the 1st, 2nd, 4th..) and `display_ms` (since the displays last changed) |
 | `city_gpu_lost` | The code city's GPU device was lost: wgpu's `error`. The next picture opens a new one |
+| `app_error` | An error in one of [your apps](#an-apps-log): `kind` (`error`, `rejection`: a promise's nobody caught, `load`: a part that did not, `refused`: one its policy stopped), `class` (JavaScript's own, `TypeError`; else `other`), `code` (a refusal of Taloplex's), `line` and `col` in its file (0: not known). As each of these: `app`, `draft`, `repo` (a repository's), and `n` on a second line, once the hour is over: how many in all |
+| `app_fetch` | An app's request that failed (`status` 400 or more), was refused or did not go through (`code`; `unavailable` also when the app was hidden, or closed after 5 s of it) or took 5 s: `host` (null: none its `app.json` lists), `gh` (with your login), `ms`, `bytes` of its answer. Never the rest of its address, or a word sent or read |
+| `app_permission` | A card was shown, you answered, or took an answer back: `host`, `access` (`read`, `write`), `gh`, `did` (`asked`, `allowed`, `refused`, `later`: its ×, `taken_back`) |
+| `app_store` | A `get` or `set` (`op`) refused: `code`. Never its key |
+| `app_not_ready` | An app showed for `ms` and did not call `taloplex.ready()` |
+| `app_log` | The app's own (`taloplex.log`): its `name`, and its `fields`, kept inside that one |
+| `app_dropped` | Lines `of` an event past an app's 20 in an hour: `dropped`, how many |
 
 Never in it: terminal or transcript text, titles, meetings, passes, paths or file contents. Each event
 keeps only the fields listed here.

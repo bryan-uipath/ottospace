@@ -8,7 +8,7 @@ use std::{fs, io};
 
 use ottospace_core::repos::{RepoDir, RepoDirs};
 use ottospace_core::runner::RunnerId;
-use ottospace_core::settings::{Settings, expand_home, repos_of, with_repos};
+use ottospace_core::settings::{PinnedRepo, RepoEntry, Settings, expand_home, repos_of, with_repos};
 use ottospace_core::tasks::Task;
 use ottospace_sessions::ConfigDirs;
 
@@ -125,20 +125,20 @@ pub fn settings_file() -> Result<PathBuf, String> {
 /// else the settings' `repos` as the Repos section last changed them; none by default. Each as
 /// named and resolved (links, `..`) now: a link may point elsewhere since the start.
 pub fn repo_dirs() -> RepoDirs {
-    let resolved = |text: String, path: PathBuf, pinned: bool| {
+    let resolved = |text: &str, path: PathBuf| {
         let path = path.canonicalize().unwrap_or(path).to_string_lossy().into_owned();
-        RepoDir { text, path, pinned }
+        RepoDir::new(text, &path)
     };
     if let Some(list) = std::env::var_os("OTTOSPACE_REPOS") {
         let named = std::env::split_paths(&list).filter(|p| !p.as_os_str().is_empty());
-        let dirs = named.map(|p| resolved(p.to_string_lossy().into_owned(), p, false)).collect();
+        let dirs = named.map(|p| resolved(&p.to_string_lossy(), p.clone())).collect();
         return RepoDirs { dirs, fixed: true, worktrees: worktrees_dir(), clone: clone_dir() };
     }
     let changed = NAMED.lock().ok().and_then(|named| named.clone());
-    let settings = || get().settings.repos.iter().map(|entry| (entry.path().to_string(), entry.pinned())).collect();
-    let dirs = changed.unwrap_or_else(settings).into_iter().map(|(text, pinned)| {
-        let path = PathBuf::from(expand_home(&text, &user_home()));
-        resolved(text, path, pinned)
+    let dirs = changed.unwrap_or_else(|| get().settings.repos.clone()).into_iter().map(|entry| {
+        let path = PathBuf::from(expand_home(entry.path(), &user_home()));
+        let (pinned, max_running_tasks) = (entry.pinned(), entry.max_running_tasks());
+        RepoDir { pinned, max_running_tasks, ..resolved(entry.path(), path) }
     });
     let mut dirs = RepoDirs { dirs: dirs.collect(), fixed: false, worktrees: worktrees_dir(), clone: clone_dir() };
     dirs.settle();
@@ -298,15 +298,15 @@ pub fn skills_globals() -> Option<ottospace_routines::skills::Globals> {
     Some(ottospace_routines::skills::Globals { home: named("HOME"), claude: runners.claude, codex: runners.codex })
 }
 
-/// The settings' `repos` as the Repos section last changed them: each entry as named, and pinned.
-static NAMED: Mutex<Option<Vec<(String, bool)>>> = Mutex::new(None);
+/// The settings' `repos` as the Repos section last changed them.
+static NAMED: Mutex<Option<Vec<RepoEntry>>> = Mutex::new(None);
 
 /// The file's `repos` as it is now, for an act on the list to start from: an entry written by
 /// hand since the start stays. Not read (no file, not a list of entries): as before.
 pub fn reread_repos() {
     let Some(Ok(entries)) = settings_text().map(|text| repos_of(&text)) else { return };
     if let Ok(mut named) = NAMED.lock() {
-        *named = Some(entries.iter().map(|entry| (entry.path().to_string(), entry.pinned())).collect());
+        *named = Some(entries);
     }
 }
 
@@ -318,7 +318,11 @@ pub fn repo_roots() -> Vec<PathBuf> {
 /// The model's entries changed: later reads of the list look there.
 pub fn set_repo_roots(dirs: &RepoDirs) {
     if let Ok(mut named) = NAMED.lock() {
-        *named = Some(dirs.dirs.iter().map(|dir| (dir.text.clone(), dir.pinned)).collect());
+        let entry = |dir: &RepoDir| {
+            let (path, pinned, max_running_tasks) = (dir.text.clone(), dir.pinned, dir.max_running_tasks);
+            RepoEntry::Entry(PinnedRepo { path, pinned, max_running_tasks })
+        };
+        *named = Some(dirs.dirs.iter().map(entry).collect());
     }
 }
 

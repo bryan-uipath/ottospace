@@ -71,6 +71,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use screencapturekit::cm::CMSampleBufferSCExt;
 use screencapturekit::prelude::*;
 
+use crate::apps::Which;
 use crate::look::rgb;
 
 mod agent_mode;
@@ -832,7 +833,7 @@ const MAX_SPACE: f32 = 220.;
 const NARROW_SPACE: f32 = 100.;
 /// Home's house, over the welcome screen's heading.
 const HOME_ICON: &str = "icons/home.svg";
-/// The top row's Fill the Whole Display button: off (arrows out), on (arrows in).
+/// Fill the Whole Display and zen buttons: off (arrows out), on (arrows in).
 const FILL_ICONS: [&str; 2] = ["icons/fill-expand.svg", "icons/fill-collapse.svg"];
 /// The bug button's icon, and its key (in its tooltip only).
 const BUG_ICON: &str = "icons/bug.svg";
@@ -2947,6 +2948,7 @@ impl Workspace {
         }
         // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
         self.typing_log.borrow_mut().tick(Instant::now(), None, true);
+        self.applets_logged(true);
         event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len(), "relaunch": self.reopens }));
         // Ideas typed since the last save: only their saves are carried out, no window being there.
         self.save_ideas(|this, action| {
@@ -4690,10 +4692,11 @@ impl Workspace {
             let action = match request {
                 Request::State => None,
                 Request::Quit => Some(Action::Quit),
-                Request::OpenApp { name, axis } => {
+                Request::OpenApp { name, window: id, axis } => {
                     // A task's agent's opens in its workspace; a dead pass opens nothing.
                     let opened = self.model.file_owner(caller, None);
-                    failure = opened.and_then(|task| self.open_app(&name, axis, false, task, window, cx)).err();
+                    let app = (name.as_str(), id.map_or(Which::Main, Which::Window));
+                    failure = opened.and_then(|task| self.open_app(app, axis, false, task, window, cx)).err();
                     None
                 }
                 Request::Split { pane: Some(pane), .. } if self.model.pane(pane).is_none() => {
@@ -6144,8 +6147,11 @@ impl Workspace {
             let name_cut = cut_drawn(&repo.name, at);
             // The group's folder it is drawn under, if any.
             let group = self.model.repo_dirs.group_of(&repo.path).map(|dir| &dir.path);
+            // Its tasks at work and the most that may be: null without a limit of its own.
+            let running = self.model.repo_running(&repo.path);
             serde_json::json!({
                 "name": repo.name, "path": repo.path, "group": group, "header": header, "folded": folded, "dot": dot,
+                "running": running,
                 "rows": rows,
                 "name_cut": name_cut,
             })
@@ -7390,11 +7396,11 @@ impl Workspace {
         None
     }
 
-    /// Hosts the app's main window in a pane: of `task`'s workspace, if its agent asked. The error
+    /// Hosts the app's window (`Which`) in a pane: of `task`'s workspace, if its agent asked. The error
     /// also shows in the Apps list.
     fn open_app(
         &mut self,
-        name: &str,
+        app: (&str, Which),
         axis: Axis,
         new_tab: bool,
         task: Option<TaskId>,
@@ -7403,7 +7409,7 @@ impl Workspace {
     ) -> Result<(), String> {
         // Cleared first: a notice hosting sets (a window found off screen) outlives a success.
         self.error = None;
-        let result = self.try_open_app(name, axis, new_tab, task, window, cx);
+        let result = self.try_open_app(app, axis, new_tab, task, window, cx);
         if let Err(err) = &result {
             self.error = Some(err.clone());
         }
@@ -7413,7 +7419,7 @@ impl Workspace {
 
     fn try_open_app(
         &mut self,
-        name: &str,
+        app: (&str, Which),
         axis: Axis,
         new_tab: bool,
         task: Option<TaskId>,
@@ -7423,21 +7429,10 @@ impl Workspace {
         if !self.hosting {
             return Err("window hosting is off in e2e runs".into());
         }
-        let target = match self.host_only {
-            // By pid, not by name: another process may share the canary's name.
-            Some(pid) if capture::name_of(pid).as_deref() == Some(name) => capture::find_pid(pid, window_managed)?,
-            Some(_) => return Err("this test run may host only the app it started".into()),
-            None => match capture::find(name, window_managed) {
-                Ok(target) => target,
-                Err(err) => return Err(err),
-            },
-        };
+        let (name, which) = app;
+        let target = self.app_target(name, which, task)?;
         // An app another agent of the task's call has, any window of it, while they work apart: refused.
-        if let Some(task) = task {
-            let pid = target.window.pid();
-            let mut held = self.hosted.iter().filter(|(_, h)| h.pid == pid);
-            held.try_for_each(|(pane, _)| self.model.apart(*pane, Caller::Task(task)))?;
-        }
+        self.app_apart(target.window.pid(), task)?;
         // Already in a pane: go to it (and its tab) instead of doing nothing.
         if let Some((pane, _)) = self.hosted.iter().find(|(_, h)| h.window_id == target.id) {
             let pane = *pane;
@@ -7547,7 +7542,8 @@ impl Workspace {
                             .is_ok()
                 }
                 None => self.with_origin(launch.origin, |this| {
-                    this.open_app(&app.name, launch.axis, launch.new_tab, None, window, cx).is_ok()
+                    this.open_app((&app.name, Which::Process(app.pid)), launch.axis, launch.new_tab, None, window, cx)
+                        .is_ok()
                 }),
             });
             self.launched_later = false;
@@ -11061,8 +11057,9 @@ impl Workspace {
     }
 
     /// A repository's name: a chevron that folds its rows (a click anywhere on the line does),
-    /// the name and the number of its checkouts; → (its own folder); under the pointer, + (a
-    /// worktree) and the trash (stop listing it). `at`: its place among the list's rows.
+    /// the name and the number of its checkouts, `2 of 3 running` when its tasks have a limit; → (its own
+    /// folder); under the pointer, + (a worktree), the trash (stop listing it) and ⋯, also a right click: its
+    /// menu (the limit). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
         (n, at): (usize, usize),
@@ -11102,6 +11099,11 @@ impl Workspace {
         // Its name drags it to another place: one the settings name as itself.
         let own = self.model.repo_dirs.dirs.iter().any(|dir| dir.path == repo.path) && !self.model.repo_dirs.fixed;
         let dragged = own.then(|| reorder::DraggedItem { item: ReorderItem::Repo { path: path.clone() }, place: 0 });
+        let menu = MenuOf::Row(ottospace_core::list::ListRow::RepoHead(path.clone()));
+        let dots = own.then(|| self.row_dots(("repo-menu", n), format!("repo-menu:{path}"), menu.clone(), cx));
+        // Its menu open, its ⋯ stays drawn: the menu hangs from it.
+        let shown = selected || self.model.row_menu_of() == Some(&menu);
+        let tip = path.clone();
         ui::section_heading(("repo-head", n), !folded, repo.name.clone(), count, dot, ui::State::focus(selected))
             .when_some(dragged, |d, dragged| {
                 d.on_mouse_down(
@@ -11113,20 +11115,36 @@ impl Workspace {
             .group("repo-name")
             .when(at > 0, |d| d.mt_1())
             .mb_1()
+            // Cut before the name is; gives way to the words over it.
+            .children(self.model.repo_running(&repo.path).filter(|_| !shown).map(|(runs, most)| {
+                let mut said = cut_text(format!("{runs} of {most} running")).text_size(px(theme::TEXT_XS));
+                said.style().flex_shrink = Some(1_000.);
+                let said = said.pr(px(theme::SPACE_1_5)).text_color(rgb(theme::MUTED));
+                said.group_hover("repo-name", |s| s.invisible())
+            }))
             .child(go.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(
-                words::words("repo-name", selected)
+                words::words("repo-name", shown)
                     .right(px(28.)) // left of →
                     .top_0()
                     .bottom_0()
                     .items_center()
                     .child(add)
                     .children(remove)
-                    // A press on + or the trash is theirs: an unsteady one must not carry the name.
+                    .children(dots)
+                    // A press on one of them is theirs: an unsteady one must not carry the name.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             )
             .child(mark(&self.marks, Mark::Repo(n)))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             .child(self.controls.mark(format!("repo-fold:{path}")))
+            .on_mouse_down(MouseButton::Right, {
+                let menu = menu.clone();
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_row_menu_at(menu.clone(), e.position, window, cx);
+                })
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::RepoFold { path: path.clone(), fold: None }, this.input, window, cx);
             }))
@@ -13689,9 +13707,11 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &FillDisplay, window, cx| {
                 this.dispatch(Action::FillDisplay, this.input, window, cx);
             }))
-            // A box that is open has the key: the new-task box files for later (`compose_key`).
+            // A box that is open has the key: the new-task box files for later (`compose_key`), but not
+            // while the editor has its line.
             .on_action(cx.listener(|this, _: &Zen, window, cx| {
-                if this.model.compose_keys() || this.model.bug.is_some() {
+                let boxed = this.model.compose_keys() && !this.model.editor_keys();
+                if boxed || this.model.bug.is_some() {
                     return cx.propagate();
                 }
                 // Held down, it neither flickers nor starts zen once the box closed.
@@ -14048,8 +14068,8 @@ impl Render for Workspace {
         });
         // Zoomed out at rest the tiles cover the panes area: the tab under them is not drawn.
         let (zoom, covered) = self.render_zoom(window, cx);
-        // Zen draws its one pane in the tab's place.
-        let zen = self.render_zen(cx);
+        // Zen draws its one pane, or the editor on a message, in the tab's place.
+        let zen = self.render_editor_zen(cx).or_else(|| self.render_zen(cx));
         let zoned = zen.is_none();
         let covered = covered || !zoned;
         // The code view, in the panes' place too (`code_flip`).
