@@ -5902,6 +5902,8 @@ mod tests {
             let mut git = std::process::Command::new("git");
             git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
             git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            // The driver's `cat` would wait on a terminal's input, a pager on its keys.
+            git.env("GIT_PAGER", "cat").stdin(std::process::Stdio::null());
             if reads {
                 crate::child::git_only_reads(&mut git, &top)?;
             }

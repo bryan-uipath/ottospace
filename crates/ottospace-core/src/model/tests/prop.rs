@@ -4602,7 +4602,7 @@ const MAKERS: &[Make] = &[
             };
             let who =
                 g.rng.coin().then(|| crate::later::Who { agents: (0..g.rng.below(3)).map(|_| starts(g)).collect() });
-            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task), who }
+            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task), who, sends: None }
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
     },
@@ -10895,7 +10895,15 @@ impl Run {
                         fired || spent || asked || origin == Origin::User,
                         "{origin:?}'s {action:?} wrote the arms"
                     );
-                    ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
+                    let held: Vec<_> = m.later.arms.iter().chain(&m.later.replies).cloned().collect();
+                    ensure!(*arms == held, "{action:?} wrote arms the model does not hold");
+                    // A reply's: its queue as it is.
+                    let (arms, replies): (Vec<_>, Vec<_>) = arms.iter().partition(|arm| arm.sends.is_none());
+                    let queued = |arm: &crate::later::Arm| m.tasks.get(arm.task).map(|task| &task.queued);
+                    ensure!(
+                        replies.iter().all(|arm| arm.sends.as_ref().map(|sends| &sends.queued) == queued(arm)),
+                        "{action:?} armed a reply not as it is queued"
+                    );
                     // Only the user's own ↵ with a time on the clock arms one more, or Start on a machine at its limit.
                     let files = origin == Origin::User
                         && (matches!(
