@@ -381,7 +381,16 @@ mod tests {
 
     /// `config.ts` on, with these layers.
     fn on(m: &mut Model, hash: &str, titles: &[&str]) -> Vec<Effect> {
-        step(m, Step::Read { file: Some(hash.into()), on: Some(hash.into()), reloads: false, saved: true });
+        step(
+            m,
+            Step::Read {
+                file: Some(hash.into()),
+                on: Some(hash.into()),
+                reloads: false,
+                saved: true,
+                items: Default::default(),
+            },
+        );
         let layers = titles
             .iter()
             .map(|title| OwnLayer { title: title.to_string(), heat: title.starts_with("Trace") })
@@ -473,14 +482,32 @@ mod tests {
         on(&mut m, "a", &["Sentry"]);
         pick(&mut m);
         answer(&mut m, 1, Ok(r#"[{"path": "a.rs"}]"#));
-        step(&mut m, Step::Read { file: Some("b".into()), on: Some("a".into()), reloads: true, saved: true });
+        step(
+            &mut m,
+            Step::Read {
+                file: Some("b".into()),
+                on: Some("a".into()),
+                reloads: true,
+                saved: true,
+                items: Default::default(),
+            },
+        );
         let layers = vec![OwnLayer { title: "Sentry".into(), heat: false }];
         let said = Ok(Registered { layers, ..Registered::default() });
         let effects = step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });
         assert!(effects.contains(&read("b", 2)[0]), "{effects:?}");
         assert_eq!(held(&m).pins.len(), 1, "those before stay");
         // Undone: the text before, once it has said what it registers.
-        step(&mut m, Step::Read { file: Some("a".into()), on: Some("a".into()), reloads: true, saved: true });
+        step(
+            &mut m,
+            Step::Read {
+                file: Some("a".into()),
+                on: Some("a".into()),
+                reloads: true,
+                saved: true,
+                items: Default::default(),
+            },
+        );
         assert_eq!(m.city_layers_on(DIR).len(), 1);
         // What the undone one says by then is dropped.
         answer(&mut m, 2, Ok("[]"));
@@ -550,7 +577,16 @@ mod tests {
             user(&mut m, Step::Layer { folder: DIR.into(), layer });
         }
         let text = |m: &mut Model, hash: &str, heat: [bool; 3]| {
-            step(m, Step::Read { file: Some(hash.into()), on: Some(hash.into()), reloads: false, saved: true });
+            step(
+                m,
+                Step::Read {
+                    file: Some(hash.into()),
+                    on: Some(hash.into()),
+                    reloads: false,
+                    saved: true,
+                    items: Default::default(),
+                },
+            );
             let all = ["Sentry", "Trace", "Trace 2"].into_iter().zip(heat);
             let layers = all.map(|(title, heat)| OwnLayer { title: title.into(), heat }).collect();
             let said = Ok(Registered { layers, ..Registered::default() });

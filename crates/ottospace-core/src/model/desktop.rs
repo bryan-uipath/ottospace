@@ -37,6 +37,30 @@ pub const NO_WINDOWS: &str = "name one window or more";
 /// Why `app_open` is refused: an app's name or bundle id is no path or flag.
 pub const BAD_APP: &str = "give an app's name or bundle id: not empty, no `/`, no leading `-`";
 
+/// A running process of the app `open_app` names, and the window its name would mean (none: none may go in a pane).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Running {
+    pub pid: i32,
+    pub window: Option<u32>,
+}
+
+/// The process `open_app` means by `name` alone: the only one, else the only one with a window. Several: refused,
+/// each one's window named, never one picked silently.
+pub fn one_running(name: &str, running: &[Running]) -> Result<Running, String> {
+    let shown: Vec<(Running, u32)> = running.iter().filter_map(|r| Some((*r, r.window?))).collect();
+    match (running, &shown[..]) {
+        ([], _) => Err(format!("{name} is not running")),
+        (_, [(only, _)]) => Ok(*only),
+        // None may go in a pane: the shell says why of the first.
+        ([first, ..], []) => Ok(*first),
+        (_, several) => {
+            let each: Vec<String> = several.iter().map(|(r, id)| format!("{id} (pid {})", r.pid)).collect();
+            let (n, each) = (several.len(), each.join(", "));
+            Err(format!("{name} runs {n} times: name a `window`, an id from `windows`. Their main ones: {each}"))
+        }
+    }
+}
+
 /// Why a window is not read or acted on: the user cannot see the window (`in_view`).
 pub const NOT_IN_VIEW: &str = "that window is not in view: it is covered, minimized, on another Space, or the screen is locked. Ask the user to bring it up";
 /// Why no window is read or acted on with no task's pass.
@@ -1215,6 +1239,18 @@ mod tests {
 
     fn frame(m: &Model, id: u32) -> Frame {
         m.desktop().windows.iter().find(|w| w.id == id).map(|w| w.frame).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_name_two_processes_share_is_refused_with_each_ones_window() {
+        let run = |pid, window| Running { pid, window };
+        let one = |running: &[Running]| one_running("Studio", running);
+        assert_eq!(one(&[]), Err("Studio is not running".into()));
+        assert_eq!(one(&[run(12, None)]), Ok(run(12, None)), "alone: the shell says it has no window");
+        assert_eq!(one(&[run(12, None), run(34, Some(52))]), Ok(run(34, Some(52))), "only one has a window");
+        assert_eq!(one(&[run(12, None), run(34, None)]), Ok(run(12, None)));
+        let why = one(&[run(12, Some(41)), run(34, Some(52))]).unwrap_err();
+        assert!(why.contains("runs 2 times") && why.contains("41 (pid 12), 52 (pid 34)"), "{why}");
     }
 
     #[test]

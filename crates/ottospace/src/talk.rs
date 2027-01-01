@@ -192,7 +192,7 @@ impl Workspace {
         // A worker's task runs there (`workers` flag), never here.
         let machine = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|t| t.machine);
         if let Some(worker) = machine.filter(|_| self.model.features.on(ottospace_core::features::Feature::Workers)) {
-            return self.start_remote(subject, worker, start);
+            return self.start_remote(subject, worker, start, brief);
         }
         // The notes' path is in no error: the state gives it.
         let notes = subject.task().and_then(|id| self.model.tasks.get(id)).filter(|task| task.dir().is_none());
@@ -300,12 +300,18 @@ impl Workspace {
             let (notes, _) = crate::config::notes_dir()?;
             folder.starts_with(std::fs::canonicalize(notes).ok()?).then_some(folder)
         };
-        let home = home.and_then(|home| std::fs::canonicalize(home).ok()).or_else(app).or_else(notes);
+        // Or the folder `config.ts` gives for its project.
+        let given = || {
+            let folder = std::fs::canonicalize(task?.notes.as_deref()?).ok()?;
+            let now = std::fs::canonicalize(self.model.project_home(task?.project.as_deref()?)?).ok()?;
+            (now == folder).then_some(folder)
+        };
+        let home = home.and_then(|home| std::fs::canonicalize(home).ok()).or_else(app).or_else(notes).or_else(given);
         match (home, std::fs::canonicalize(dir).ok()) {
             (Some(home), Some(real)) if real == home => Ok(()),
             // One of a notes folder the settings no longer name: said with no path.
             _ => self.in_checkout(dir).map_err(|why| match task.and_then(|task| task.notes.as_deref()) {
-                Some(notes) if notes == dir => "it started in a notes folder the settings no longer name".into(),
+                Some(notes) if notes == dir => "it started in a project's folder that is no longer listed".into(),
                 _ => why,
             }),
         }
@@ -642,7 +648,7 @@ impl Workspace {
             ("talk", "talk-close", _) => Action::TalkToggle,
             ("talk", "dial" | "dial-marker", _) => Action::DialToggle,
             // The page header's pull request (`chat_page`): the native one's id names its checkout.
-            ("talk", "talk-pr", _) => match shown.as_ref().and_then(|subject| self.chat_checkout(subject)) {
+            ("talk", "talk-pr", _) => match shown.as_ref().and_then(|of| self.chat_checkout(&self.model.hosted(of))) {
                 Some(path) => Action::PrOpen { path, browser: false },
                 None => return true,
             },
@@ -713,6 +719,10 @@ impl Workspace {
             }
             ("talk", "editor-text", _) => {
                 self.editor_click(window, cx);
+                return true;
+            }
+            ("talk", "editor-zen", _) => {
+                self.editor_expand(window, cx);
                 return true;
             }
             ("talk", "editor-done", _) => {
@@ -1027,13 +1037,14 @@ impl Workspace {
         self.agent_line_in(subject, self.agent_dir(subject))
     }
 
-    /// `agent_line` as the socket's state gives it: no folder of the user's notes its agent works in for want
+    /// `agent_line` as the socket's state gives it: no folder of the user's notes, or of a project's, its agent works in for want
     /// of another (`Task::notes`).
     fn agent_line_told(&self, subject: &Subject) -> talk::AgentLine {
         let task = subject.task().and_then(|id| self.model.tasks.get(id));
         // As it started, and as it would: the settings may name another folder since.
         let kept = task.and_then(|task| task.notes.clone()).map(std::path::PathBuf::from);
-        let notes = kept.into_iter().chain(crate::config::notes_dir().map(|(dir, _)| dir));
+        let given = task.and_then(|task| self.model.project_home(task.project.as_deref()?)).map(Into::into);
+        let notes = kept.into_iter().chain(crate::config::notes_dir().map(|(dir, _)| dir)).chain(given);
         let notes: Vec<_> = notes.filter(|_| task.is_none_or(|task| task.dir().is_none())).collect();
         let hidden = |dir: &String| notes.iter().any(|notes| std::path::Path::new(dir).starts_with(notes));
         self.agent_line_in(subject, self.agent_dir(subject).filter(|dir| !hidden(dir)))
@@ -1304,12 +1315,13 @@ impl Workspace {
         if let Some(face) = self.model.chat(subject).and_then(|chat| chat.drilled()).cloned() {
             return Some(self.drilled_header(subject, &title, &face, cx));
         }
+        // On every tab of a call the header is its task's, but the tab's own Stop and view.
         // Its name, as its row says it; the prompt under it when they differ, but not over a call's tabs.
         let place = &self.model.hosted(subject);
         let title = place.task().and_then(|id| self.model.tasks.get(id)).map_or(title, |task| task.title.clone());
         let (name, prompt) = self.head_name(place, &title);
         let prompt = prompt.filter(|_| self.model.lanes(place).is_empty());
-        let line = self.agent_line(subject);
+        let line = self.agent_line(place);
         let facts: gpui::SharedString =
             line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\n").into();
         // A session's: Adopt makes it a task, its conversation and all.
@@ -1371,8 +1383,8 @@ impl Workspace {
         // The lights' row has the picture; without it, the badge leads the title.
         // Not over the editor: it takes the conversation's place.
         let covered = self.model.editor_shown();
-        let lights = (!covered).then(|| self.talk_lights(subject, cx)).flatten();
-        let badge = match shown.and_then(|task| self.task_badge(task.id, 18.)) {
+        let lights = (!covered).then(|| self.talk_lights(place, cx)).flatten();
+        let badge = match place.task().and_then(|id| self.task_badge(id, 18.)) {
             Some(badge) => badge,
             None => home::dot(color),
         };
@@ -1382,9 +1394,9 @@ impl Workspace {
             .items_center()
             .gap_2()
             .when(lights.is_none(), |row| row.child(badge))
-            .children(self.dial_marker(subject, cx))
+            .children(self.dial_marker(place, cx))
             // Its number, as its ghost cursor says it.
-            .children(subject.task().map(|id| {
+            .children(place.task().map(|id| {
                 div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::tasks::number(id))
             }))
             .child(
@@ -1436,17 +1448,24 @@ impl Workspace {
             .relative()
             .child(title_row)
             .children(prompt)
-            .children(self.talk_where(subject, cx))
+            .children(self.talk_where(place, cx))
             .children(lights)
             .child(controls)
-            .children((!covered).then(|| self.context_bar(subject)).flatten());
+            .children((!covered).then(|| self.context_bar(place)).flatten());
         Some(header.id("drawer-head"))
     }
 
     /// A call's tabs under the native header, as the page's (`drawHead`): each agent, what it does.
     fn lane_tabs(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
         use ottospace_core::chat_page::HeadState;
-        let lanes = self.model.lanes(&self.model.hosted(subject));
+        let host = &self.model.hosted(subject);
+        let lanes = self.model.lanes(host);
+        if lanes.is_empty() {
+            return None;
+        }
+        // The tab's sub-agents, while the lights are open; a sub-agent's view has its own.
+        let own = !self.model.dial_collapsed(host) && self.model.chat(subject).is_some_and(|c| c.drilled().is_none());
+        let faces = own.then(|| self.faces_row(subject, None, cx)).flatten();
         let tab = |lane: ottospace_core::board::Lane| {
             let who = rgb(lane.colour);
             let need = lane.state == HeadState::Need;
@@ -1469,7 +1488,8 @@ impl Workspace {
                     drop(this.dispatch(Action::TalkLane { task }, this.input, window, cx))
                 }))
         };
-        (!lanes.is_empty()).then(|| div().flex().children(lanes.into_iter().map(tab)))
+        let tabs = div().flex().children(lanes.into_iter().map(tab));
+        Some(div().child(tabs).children(faces.map(|faces| faces.px_3().py_1())))
     }
 
     /// The header's title, one line: a task's name as its row says it (`Task::shown_name`), and

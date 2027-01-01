@@ -216,7 +216,8 @@ impl Workspace {
     /// and both rails, the user's click dismisses them (the core says what closes). The click goes
     /// on to what is under it. Over an overlay nothing here is hovered: it never arrives.
     pub(crate) fn overlay_press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.model.on_left.is_some() || !self.model.drawer_collapsed();
+        // The editor alone on the display covers them.
+        let open = !self.model.editor_zen && (self.model.on_left.is_some() || !self.model.drawer_collapsed());
         // ⌥-click is the new-task box's reference to what is under it (`compose_point`), not outside it.
         let alt = event.modifiers.alt;
         if !open || alt || event.button != MouseButton::Left || self.on_rails(event.position, window) {

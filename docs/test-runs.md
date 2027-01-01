@@ -134,6 +134,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   `OTTOSPACE_HOST_ONLY=<pid>`: then only that app (the canary, `{"cmd":"play"}` on its socket) is
   heard by SCK and the real recogniser. A test run never downloads the speech model and shows no
   menu-bar dot. The meter and its label are draw-only: never in the state.
+- `OTTOSPACE_HOST_BESIDE=<pid>`, with `OTTOSPACE_HOST_ONLY`: a second process of the same name, which
+  `open_app` by name counts and lists, and never hosts.
 - `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run
   starts Chromium, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). `cargo e2e` sets it for every test that names a home:
@@ -408,6 +410,7 @@ By one gate (`control::test_refusal`).
   test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
 - State field `permission_buttons`: where each button of a permission card is, by id (those, and an app's
   `applet-allow:<pane>`, `applet-block:<pane>`, `applet-later:<pane>`): none has a sneak label. Null outside a test run.
+- State field `drawer.page.head.number` (null outside a test run): the number the page's header shows, e.g. `T1`.
 - State field `drawer.page.card_drawn`: whether the page painted the shown conversation's waiting card, so a key
   may answer it. Null outside a test run.
 - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many

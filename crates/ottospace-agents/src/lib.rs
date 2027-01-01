@@ -24,7 +24,7 @@ pub mod translate;
 
 use std::fmt;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::Receiver;
 
 use ottospace_core::activity::Station;
@@ -226,10 +226,9 @@ impl Media {
     }
 }
 
-/// An image the user attached. Codex is sent its path, Claude its bytes.
+/// An image the user attached: its agent is sent its bytes.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Image {
-    pub path: PathBuf,
     pub media: Media,
     pub bytes: Vec<u8>,
 }
@@ -260,7 +259,7 @@ impl Image {
         let mut bytes = Vec::new();
         file.take(MAX_IMAGE + 1).read_to_end(&mut bytes)?;
         let media = Media::sniff(&bytes).ok_or_else(|| invalid("not a PNG, JPEG, GIF or WebP image"))?;
-        Ok(Self { path: path.to_path_buf(), media, bytes })
+        Ok(Self { media, bytes })
     }
 }
 
@@ -630,7 +629,7 @@ pub fn structured(
 
 /// `structured`, held to `access` on the worker's settings alone (`RunnerSpec::confined`): Claude by its
 /// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `tools`: those of
-/// `attach`'s it has (Claude alone as yet).
+/// `attach`'s it has.
 pub fn confined(
     runner: RunnerId,
     cwd: &Path,
@@ -646,7 +645,7 @@ pub fn confined(
             Some((attach::allow(argv, tools), Box::new(claude::Claude::with_tools(tools))))
         }
         RunnerId::Claude => Some((argv, wire)),
-        RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write)?))),
+        RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write, tools)?))),
     }
 }
 

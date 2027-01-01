@@ -138,8 +138,8 @@ mod tests {
         let whole = Path::new(&cwd).join("out/a.png").to_str().unwrap().to_string();
         assert_eq!(open(&cwd, "out/a.png").map(|(_, len)| len), Ok(4));
         assert!(open(&cwd, &whole).is_ok(), "its whole path too");
-        let up = named(&cwd, "../tree/out/a.png".into());
-        assert_eq!((up.path, up.said), (format!("{}/out/a.png", up.root), "../tree/out/a.png".into()));
+        let there = named(&cwd, whole.clone());
+        assert_eq!((there.path, there.said), (format!("{}/out/a.png", there.root), whole));
         let refuses = |path: &str, why: &str| {
             let said = open(&cwd, path).map(|(_, len)| len).unwrap_err();
             assert!(said.contains(why), "{path}: {said}");
@@ -154,8 +154,13 @@ mod tests {
         ] {
             refuses(path, why);
         }
+        #[cfg(windows)]
+        refuses("../tree/out/a.png", "worktree");
         #[cfg(unix)]
         {
+            // Windows refuses any `..` by its text (`paths::local`): no such file is sent.
+            let up = named(&cwd, "../tree/out/a.png".into());
+            assert_eq!((up.path, up.said), (format!("{}/out/a.png", up.root), "../tree/out/a.png".into()));
             std::os::unix::fs::symlink(scratch.0.join("secret.png"), tree.join("soft.png")).unwrap();
             std::os::unix::fs::symlink(&scratch.0, tree.join("up")).unwrap();
             refuses("soft.png", "worktree");

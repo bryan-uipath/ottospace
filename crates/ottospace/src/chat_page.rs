@@ -1087,8 +1087,10 @@ impl Workspace {
             return None;
         }
         let (t, chat) = self.page_transcript(subject)?;
-        // A call's tabs keep their task's title and buttons, without its line: the board is under it.
+        // On every tab of a call the header is its task's; the tab's own: Stop, view, faces and context.
         let place = &self.model.hosted(subject);
+        let unread = Transcript::default();
+        let task_t = self.model.kept_transcript(place).unwrap_or(&unread);
         let lanes = self.model.lanes(place);
         let title = match place {
             Subject::Task(id) => self.model.tasks.get(*id)?.title.clone(),
@@ -1096,7 +1098,7 @@ impl Workspace {
         };
         let (title, prompt) = self.head_name(place, &title);
         let prompt = prompt.filter(|_| lanes.is_empty());
-        let line = self.agent_line(subject);
+        let line = self.agent_line(place);
         // Not its running time: the line shows it, and a tip that changes each second is a push each second.
         let facts = line.facts.iter().filter(|(name, _)| *name != "Running");
         let facts: Vec<String> = facts.map(|(name, value)| format!("{name}: {value}")).collect();
@@ -1141,10 +1143,10 @@ impl Workspace {
         }
         // To the second: its times and shares move once a second, so the head does too.
         let now = crate::now_ms() / 1000 * 1000;
-        let collapsed = self.model.dial_collapsed(subject);
-        let mut readout = chat_page::readout(t, now, self.model.watched_ended(subject));
+        let collapsed = self.model.dial_collapsed(place);
+        let mut readout = chat_page::readout(task_t, now, self.model.watched_ended(place));
         // The mediator waits: what a member does, or asks. `bob: cargo test -p auth`.
-        if let Some((of, name)) = self.model.call_at_work(subject)
+        if let Some((of, name)) = self.model.call_at_work(place)
             && let Some((t, _)) = self.page_transcript(&of)
         {
             let theirs = chat_page::readout(t, now, None);
@@ -1155,19 +1157,19 @@ impl Workspace {
             };
             (readout.state, readout.dots, readout.status) = (theirs.state, theirs.dots, status);
         }
-        let worker = self.model.worker_of(subject);
-        if let Some(worker) = self.model.away_worker(subject) {
+        let worker = self.model.worker_of(place);
+        if let Some(worker) = self.model.away_worker(place) {
             chat_page::readout_away(&mut readout, &worker.name);
         }
         Some(chat_page::Head {
             readout,
             lanes,
             badge,
-            number: subject.task().map(ottospace_core::tasks::number),
+            number: place.task().map(ottospace_core::tasks::number),
             title,
             prompt,
             tip,
-            place: self.head_place(subject),
+            place: self.head_place(place),
             machine: worker.map(|worker| chat_page::machine(worker, now)),
             controls,
             // None on a page read from its file: it says Chat, the view it is not in.
@@ -2559,7 +2561,7 @@ impl Workspace {
             | Ask::Now
             | Ask::Chip(_) => {}
             Ask::Pr { browser } => {
-                if let Some(path) = self.chat_checkout(subject) {
+                if let Some(path) = self.chat_checkout(&self.model.hosted(subject)) {
                     self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
                 }
             }
@@ -2700,6 +2702,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "faces": head.faces.as_ref().map_or(0, |f| f.shown.len()),
             "faces_more": head.faces.as_ref().map_or(0, |f| f.more),
             "switcher": head.faces.as_ref().is_some_and(|f| f.list.is_some()),
+            "number": if test { head.number.as_deref() } else { None },
             "rects": rects,
         })
     });

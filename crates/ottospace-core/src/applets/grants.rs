@@ -406,7 +406,7 @@ mod tests {
     use crate::applets::{About, App};
     use crate::list::ListRow;
     use crate::model::{Action, Origin};
-    use crate::row_menu::MenuOf;
+    use crate::row_menu::{Item, MenuOf};
 
     fn line(host: &str, access: Access) -> Line {
         Line { host: host.into(), login: None, access }
@@ -745,6 +745,15 @@ mod tests {
         m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
         assert!(m.row_menu.is_none() && m.applets.answered("wheel").is_empty());
         assert_eq!(ask(&mut m, asks(pane, 3, uses)), []);
+        // It erred: its file of them is there too, first.
+        answer(&mut m, pane, 3, false);
+        let mut listed = m.applets.listed.clone();
+        listed[0].about.errors = true;
+        m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::RowMenu { row: MenuOf::Pane(pane), dots: None, keys: false }.sent_by(Origin::User));
+        assert_eq!(m.row_menu.as_ref().unwrap().items, [Item::AppletErrors, Item::AppletLine(0)]);
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User)), [], "the shell opens it");
+        assert!(m.row_menu.is_none() && m.applets.answered("wheel").len() == 1);
     }
 
     #[test]
