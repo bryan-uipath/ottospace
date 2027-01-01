@@ -1,7 +1,7 @@
 //! A task run on a worker (`docs/ai/remote-workers/plan.md` §7): `Remote`, the conversation's
 //! `Process`, and the link's book of jobs, what each still has to send and what came back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -158,6 +158,8 @@ pub(crate) struct Jobs {
     /// Changes taken, not yet on disk (`saved`): no `Start` is written meanwhile, so a quit never
     /// leaves a job the worker has kept as unsent.
     saving: bool,
+    /// The tasks whose captures are still being written: no `Start` of theirs is until then.
+    waits: HashSet<TaskId>,
     /// Each worker's `Hello.version`, as it last connected.
     versions: HashMap<WorkerId, u32>,
     /// The moves whose work its worker refused at its `Start`, and why.
@@ -173,6 +175,7 @@ impl Default for Jobs {
             asked,
             changes: Vec::new(),
             saving: false,
+            waits: HashSet::new(),
             versions: HashMap::new(),
             unmoved: Vec::new(),
         }
@@ -249,6 +252,38 @@ impl Jobs {
     pub(crate) fn picture(&mut self, job: &JobId, images: &[Image]) {
         if let Some(j) = self.jobs.get_mut(job).filter(|j| !j.answered) {
             j.first = parts(job, 0, images).collect();
+        }
+    }
+
+    /// Task `id`'s captures are being written (`on`), or are.
+    pub(crate) fn wait(&mut self, id: TaskId, on: bool) {
+        match on {
+            true => self.waits.insert(id),
+            false => self.waits.remove(&id),
+        };
+    }
+
+    pub(crate) fn waits(&self, id: TaskId) -> bool {
+        self.waits.contains(&id)
+    }
+
+    /// Whether task `id` has a job here its worker cannot have, and no moved work's: its agent was told already.
+    pub(crate) fn unsent(&self, id: TaskId) -> bool {
+        self.jobs.values().any(|j| j.task == id && j.record.stage == JobState::Unsent && j.record.work.is_none())
+    }
+
+    /// Task `id`'s captures, for its job not sent yet: `text` after its prompt, `images` with it, `left` said.
+    pub(crate) fn captured(&mut self, id: TaskId, text: &str, images: &[Image], left: &[String]) {
+        let mine = |(_, j): &(&JobId, &mut Job)| j.task == id && j.record.stage == JobState::Unsent;
+        let Some((job, j)) = self.jobs.iter_mut().find(mine) else { return };
+        j.record.prompt.push_str(text);
+        if let ToWorker::Start { prompt, .. } = &mut j.start {
+            prompt.push_str(text);
+        }
+        j.first = parts(job, 0, images).collect();
+        self.changes.push((id, Some(j.record.clone())));
+        if !left.is_empty() {
+            drop(j.tx.send(Event::Note { text: note(&format!("Not sent to the worker: {}.", left.join("; "))) }));
         }
     }
 
@@ -339,10 +374,14 @@ impl Jobs {
         // Changes not yet taken are not on disk either.
         let saving = self.saving || !self.changes.is_empty();
         let version = self.version(worker);
+        let waits = &self.waits;
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
             j.link += u64::from(connected);
             j.held |= connected;
             j.again |= connected;
+            if j.record.stage == JobState::Unsent && waits.contains(&j.task) {
+                continue;
+            }
             if !j.answered && (j.again || !j.sent) {
                 // Kept as sent before it is: written once that is on disk, at a later call.
                 if j.record.stage == JobState::Unsent {
@@ -949,6 +988,37 @@ mod tests {
             jobs.hello(WorkerId(1), 1, msg::TELLS);
             assert_eq!(jobs.outgoing(WorkerId(1), true).len(), 1, "updated: sent");
         }
+    }
+
+    /// Its captures still being written, its `Start` waits, and goes with them.
+    #[test]
+    fn a_start_waits_for_its_captures() {
+        let mut jobs = Jobs::default();
+        jobs.wait(1, true);
+        let remote = jobs.start(WorkerId(1), 1, Kept { prompt: "fix it".into(), ..kept("j", JobState::Unsent) });
+        jobs.hello(WorkerId(1), 1, msg::SEES);
+        for connected in [true, false] {
+            on_disk(&mut jobs);
+            assert!(jobs.outgoing(WorkerId(1), connected).is_empty());
+        }
+        assert!(jobs.unsent(1));
+        jobs.captured(
+            1,
+            " and its brief",
+            &[Image { media: ottospace_agents::Media::Png, bytes: vec![7] }],
+            &["a picture".into()],
+        );
+        jobs.wait(1, false);
+        on_disk(&mut jobs);
+        assert!(jobs.outgoing(WorkerId(1), false).is_empty(), "kept as sent first");
+        let changes = jobs.take_changes();
+        let record = changes.last().and_then(|(_, record)| record.clone()).expect("kept");
+        assert_eq!(record.prompt, "fix it and its brief", "a retry asks the same");
+        jobs.saved();
+        let out = jobs.outgoing(WorkerId(1), false);
+        let [ToWorker::Image { .. }, ToWorker::Start { prompt, .. }] = &out[..] else { panic!("{out:?}") };
+        assert_eq!(prompt, "fix it and its brief");
+        assert_eq!(remote.events.try_iter().count(), 1, "what stays is said");
     }
 
     /// A worktree of its own is asked of a worker that makes them; of an older one, that it has none is said.
