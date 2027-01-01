@@ -8647,6 +8647,9 @@ impl Run {
             let asked = match &action {
                 Action::ToggleSection { section: Section::Calendar } if !m.calendar.on => Some(sidebar),
                 Action::ToggleSection { section: Section::Own(id) } if m.own_section(*id).is_none() => Some(sidebar),
+                Action::ToggleSection { section: Section::Machines } if !m.features.on(Feature::Workers) => {
+                    Some(sidebar)
+                }
                 Action::ToggleSection { section } => Some((sidebar != Some(*section)).then_some(*section)),
                 Action::CloseSidebar => Some(None),
                 _ => None,
@@ -14734,6 +14737,17 @@ fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
         Action::RepoNewTask { path: "/code/app-2".into(), axis: Some(Axis::Right) }.into(),
         Action::ComposeTag { mark: '>' }.sent_by(Origin::System),
         Action::ComposeComplete.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// Without the `workers` flag, Machines does not open beside a capture's draft (seed 37).
+#[test]
+fn machines_stays_shut_without_its_flag_beside_a_draft() {
+    replay(&[
+        Action::CaptureStart { pane: None, draft: "d1".into(), word: "w".into(), facts: vec![], images: true }.into(),
+        set_features(&["calls"]).sent_by(Origin::User),
+        Action::ToggleSection { section: Section::Machines }.into(),
     ])
     .unwrap();
 }
