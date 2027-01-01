@@ -246,7 +246,7 @@ pub(super) fn registered(all: Vec<OwnStatus>) -> Vec<OwnStatus> {
     let kept = |own: OwnStatus| OwnStatus {
         title: truncate(&one_line(&own.title), TITLE),
         id: truncate(&one_line(&own.id), TITLE),
-        every: own.every.clamp(LEAST_EVERY, MOST_EVERY),
+        every: if own.live { 0 } else { own.every.clamp(LEAST_EVERY, MOST_EVERY) },
         chars: own.chars.clamp(4, 24),
         ..own
     };
@@ -683,6 +683,7 @@ mod tests {
         let long = OwnStatus { every: 1, chars: 200, title: "x\n".repeat(99), ..own("a", 0) };
         let kept = registered(vec![long; 6]);
         assert_eq!((kept.len(), kept[0].every, kept[0].chars), (MOST, LEAST_EVERY, 24));
+        assert_eq!(registered(vec![OwnStatus { live: true, ..own("a", 5) }])[0].every, 0);
         assert!(kept[0].title.chars().count() <= TITLE + 1 && !kept[0].title.contains('\n'));
         assert_eq!([30_000, 5 * M, 120 * M].map(every), ["every 30s", "every 5m", "every 2h"]);
     }
