@@ -8549,8 +8549,16 @@ impl Run {
                 && !m.compose_theirs
                 && line_before.as_ref().is_some_and(|l| !l.is_empty())
                 && m.compose_line() == line_before.as_ref();
+            // A group's + takes the tags it picks over off it, never a word.
+            let words = |text: &str| {
+                let words = text.split_whitespace().filter(|w| !w.starts_with(['#', '>', '%']));
+                words.map(String::from).collect::<Vec<_>>()
+            };
+            let retagged = origin == Origin::User
+                && matches!(action, Action::GroupNewTask { .. })
+                && m.compose_line().is_some_and(|now| words(now) == words(line.text()));
             ensure!(
-                aside || later || m.compose.as_ref() == Some(&line),
+                aside || later || retagged || m.compose.as_ref() == Some(&line),
                 "{origin:?}'s {action:?} lost the line put aside"
             );
         }

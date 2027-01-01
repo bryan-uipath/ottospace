@@ -1210,7 +1210,7 @@ impl Model {
         if view == TasksView::Machine {
             match group {
                 Some(name) => self.group_worker(&name).into_iter().for_each(|id| self.machine_new_task(id, effects)),
-                None if self.task_box(effects) => self.compose_pick('%', None),
+                None if self.task_box(effects) => self.group_pick('%', None),
                 None => {}
             }
             return;
@@ -1219,18 +1219,30 @@ impl Model {
             return;
         }
         let Some(name) = group else {
-            self.compose_pick('#', None);
-            return self.compose_pick('>', None);
+            self.group_pick('#', None);
+            return self.group_pick('>', None);
         };
         let repo = self.repos.iter().find(|repo| repo.name.eq_ignore_ascii_case(&name)).map(|repo| repo.path.clone());
         if let Some(path) = repo {
-            self.compose_pick('#', None);
-            return self.compose_pick('>', Some(self.place_key(&path)));
+            // A folder taken from the dropdown would win over it.
+            self.compose_folder = None;
+            self.group_pick('#', None);
+            return self.group_pick('>', Some(self.place_key(&path)));
         }
         let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.eq_ignore_ascii_case(&name));
-        self.compose_pick('#', listed);
+        self.group_pick('#', listed);
         if let Some(repo) = self.named_project_repo(&name).filter(|_| !self.compose_place_said()) {
-            self.compose_pick('>', Some(repo));
+            self.group_pick('>', Some(repo));
+        }
+    }
+
+    /// `compose_pick`, but a word that only looks like a tag (`>results`, no repository) stays in the line.
+    fn group_pick(&mut self, mark: char, name: Option<String>) {
+        let line = self.compose.clone();
+        let tagged = self.compose_spans().iter().any(|span| span.mark == mark);
+        self.compose_pick(mark, name);
+        if !tagged {
+            self.compose = line;
         }
     }
 
@@ -4423,5 +4435,22 @@ pub(super) mod tests {
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((m.compose_line(), m.compose_routine), (Some(&line), true));
+    }
+
+    /// Nor is a new app's lost under the task a group's + began.
+    #[test]
+    fn a_groups_plus_leaves_a_kept_apps_draft_for_later() {
+        let mut m = paired();
+        m.update(Action::AppletNew);
+        assert!(m.compose_applet);
+        m.compose = Some(crate::model::Field::lines_of("a timer", 100));
+        m.update(Action::GroupNewTask { view: TasksView::Machine, group: None });
+        assert!(!m.compose_applet && m.compose_line().is_some_and(|line| line.is_empty()));
+        m.compose = Some(crate::model::Field::lines_of("tidy", 100));
+        m.put_compose_aside();
+        m.update(Action::OpenCompose { text: String::new() });
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_line().map(String::as_str), m.compose_applet), (Some("a timer"), true));
     }
 }
