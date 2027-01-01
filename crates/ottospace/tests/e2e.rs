@@ -41460,9 +41460,12 @@ fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
     otto.call(json!({"cmd": "task_new", "line": "madeup task #madeup-atlas"}));
     otto.wait_for("both", |o| (sections(o).len() == 2).then_some(()));
     otto.user_click(at(otto.control("rail:own-1"), 0.5, 0.5));
-    // Kind and depth of each line, once all are drawn.
+    // Kind and depth of each line, once all are drawn and the sidebar is at rest: a click on one sliding in misses it.
     let lines = |o: &Otto, want: &[&str]| {
-        let own = sections(o).get(1)?.clone();
+        let drawn = o.drawn();
+        let rest =
+            drawn["overlays"]["sidebar"].is_array() && (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+        let own = drawn["config_ts"]["sections"].get(1).filter(|_| rest)?.clone();
         let rows = own["rows"].as_array()?.clone();
         let line = |row: &Value| format!("{} {}", row["kind"].as_str().unwrap_or_default(), row["depth"]);
         let drawn = rows.iter().all(|row| row["depth"] == 0 || row["row"].is_array());
