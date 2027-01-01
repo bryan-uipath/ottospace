@@ -26,6 +26,7 @@ The file's top level has `command`, `section`, `cityLayer` and `shell.cmd` alone
 | `shell.cmd` | never: a page runs no command | yes | `config.ts` |
 | `source`, `on("source")` | a command you approved | no: it has `shell.cmd` | no |
 | `ready`, `theme`, `on("theme")` | yes | no: it has no page | apps |
+| `log` | names and numbers, never text | not yet | apps |
 | `view` | yes | no: it has no page | no |
 | `store` | yes, the app's own | yes, `config.ts`'s own | both |
 | `fetch` | a host you allowed, to read or to write | any host; `login: "gh"` for `api.github.com` alone, as in apps | no: apps' in #1888, #1889 |

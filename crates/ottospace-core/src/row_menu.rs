@@ -116,6 +116,8 @@ pub enum Item {
     DeleteApplet,
     /// An app's row, or its pane's ⋯: the user's answer at this place in `Apps::answered`, taken back.
     AppletLine(u8),
+    /// An app's row, or its pane's ⋯: its file of errors in a viewer (`applets::log::FILE`).
+    AppletErrors,
     /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
@@ -302,6 +304,7 @@ impl Item {
             Item::DeleteNote => "delete_note",
             Item::DeleteApplet => "delete_app",
             Item::AppletLine(_) => "app_line",
+            Item::AppletErrors => "app_errors",
             Item::Discuss => "discuss",
             Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
@@ -409,6 +412,7 @@ impl Item {
             Item::DeleteNote => "Delete…",
             Item::DeleteApplet => "Delete app…",
             Item::AppletLine(_) => "Take back",
+            Item::AppletErrors => "Show errors",
             Item::Discuss => "Discuss",
             Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
@@ -878,8 +882,8 @@ impl Model {
         items
     }
 
-    /// The app a menu lists the answers of: its row's, or its pane's.
-    fn menu_applet<'a>(&'a self, of: &'a MenuOf) -> Option<&'a str> {
+    /// The app a menu is of: its row's, or its pane's.
+    pub fn menu_applet<'a>(&'a self, of: &'a MenuOf) -> Option<&'a str> {
         match of {
             MenuOf::Row(ListRow::Applet(id)) => Some(id),
             MenuOf::Pane(pane) => match &self.pane(*pane)?.kind {
@@ -891,7 +895,9 @@ impl Model {
     }
 
     fn applet_items(&self, id: &str) -> impl Iterator<Item = Item> + use<> {
-        (0..self.applets.answered(id).len()).map(|at| Item::AppletLine(at as u8))
+        let errors = self.applets.listed.iter().any(|app| app.id == id && app.about.errors);
+        let lines = (0..self.applets.answered(id).len()).map(|at| Item::AppletLine(at as u8));
+        errors.then_some(Item::AppletErrors).into_iter().chain(lines)
     }
 
     /// A slot's menu: Edit slot…, Offer again (while it passed over any), Give back the window
@@ -1552,6 +1558,10 @@ impl Model {
             }
             // The shell starts it as the menu closes (`RoutineDiscuss`, `AppletDiscuss`: it knows the files' paths).
             (MenuOf::Row(ListRow::RoutineRun(_) | ListRow::Applet(_)), Item::Discuss) => {
+                return Some(Action::RowMenuClose);
+            }
+            // As Discuss: the shell knows where the file is.
+            (MenuOf::Row(ListRow::Applet(_)) | MenuOf::Pane(_), Item::AppletErrors) => {
                 return Some(Action::RowMenuClose);
             }
             // Waits as the row's `diff` does (visual mode).
