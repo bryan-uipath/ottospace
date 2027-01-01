@@ -1856,6 +1856,12 @@ const MAKERS: &[Make] = &[
     |g| Action::RepoClick { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoNewTask { path: g.repo_path(), axis: g.axis() },
     |g| Action::ProjectNewTask { path: g.project_path() },
+    |g| {
+        let view = g.rng.pick(&[TasksView::State, TasksView::Project, TasksView::Machine]);
+        let groups = if view == TasksView::Machine { g.m.machine_groups(0) } else { g.m.project_groups(0) };
+        let named: Vec<Option<String>> = groups.into_iter().map(|of| of.project).collect();
+        Action::GroupNewTask { view, group: g.one_of(&named, |g| g.rng.coin().then(|| g.name(REPOS))) }
+    },
     |g| Action::RepoFold { path: g.repo_path(), fold: g.rng.pick(&[None, Some(true), Some(false)]) },
     |g| Action::WorktreeEdit { repo: g.repo_path() },
     |g| Action::WorktreeAdded {

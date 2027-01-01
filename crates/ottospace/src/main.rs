@@ -9154,6 +9154,13 @@ impl Workspace {
         self.dispatch(Action::MachineNewTask { worker }, self.input, window, cx);
     }
 
+    /// The + on a group's name in Tasks: the box with it picked (`Action::GroupNewTask`), as ⌘N reads the repositories first.
+    pub(crate) fn group_new_task(&mut self, group: Option<String>, window: &Window, cx: &mut Context<Self>) {
+        self.read_for_box(cx);
+        let view = self.model.tasks_shown();
+        self.dispatch(Action::GroupNewTask { view, group }, self.input, window, cx);
+    }
+
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
     fn new_task_here(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));

@@ -1,6 +1,6 @@
 //! The paired workers and each task's machine (`workers` flag; `crate::workers`).
 
-use super::{Action, Effect, Model};
+use super::{Action, Effect, Model, TasksView};
 use crate::clone::Standing;
 use crate::compose::Draft;
 use crate::hosts::{Ask as HostAsk, Gh, HostId, Login, Stage, Step, VarsDo};
@@ -1162,26 +1162,76 @@ impl Model {
         self.workers.iter().any(|w| w.id == worker) && !self.leaving(worker)
     }
 
-    /// A machine's New task…: the box as ⌘N opens it, or the open one brought here, that machine picked,
-    /// whichever its line had.
+    /// A machine's New task…: the box (`task_box`), that machine picked, whichever its line had.
     fn machine_new_task(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
         let name = self.workers.iter().find(|w| w.id == worker).map(|w| w.name.clone());
-        let Some(name) = name.filter(|_| self.takes_new_task(worker) && self.capture.is_none()) else { return };
+        let Some(name) = name.filter(|_| self.takes_new_task(worker)) else { return };
+        if self.task_box(effects) {
+            self.compose_pick('%', Some(name));
+        }
+    }
+
+    /// A task's box as ⌘N opens it, or the open one brought here. False: something is in its way.
+    fn task_box(&mut self, effects: &mut Vec<Effect>) -> bool {
+        if self.capture.is_some() {
+            return false;
+        }
         if self.compose.is_none() {
             let open = Action::OpenCompose { text: String::new() };
             if self.waits(&open).is_some() {
-                return;
+                return false;
             }
             self.act(open, effects);
         } else if self.compose_elsewhere() {
             self.compose_here();
         }
-        // A routine's, an agent's or a quick note's draft runs on no machine: kept, for a box of its own.
-        if !self.compose_pickers().contains(&'%') {
+        // A routine's, an agent's, an app's or a quick note's draft is no task's: kept, for a box of its own.
+        if !self.box_tasks() || self.quick.is_some() {
             self.put_compose_aside();
             self.open_box(String::new(), false, effects);
         }
-        self.compose_pick('%', Some(name));
+        true
+    }
+
+    /// The paired machine the Machine view's group `name` stands for, if it takes a new task.
+    fn group_worker(&self, name: &str) -> Option<WorkerId> {
+        let named = self.workers.iter().filter(|w| w.name.eq_ignore_ascii_case(name)).map(|w| w.id);
+        named.into_iter().find(|id| self.takes_new_task(*id))
+    }
+
+    /// Whether a group's name in Tasks has a +: not a removed machine's, nor one being deleted.
+    pub fn group_takes_task(&self, view: TasksView, group: Option<&str>) -> bool {
+        view != TasksView::Machine || group.is_none_or(|name| self.group_worker(name).is_some())
+    }
+
+    /// The + on a group's name in Tasks: the box with what puts its task in that group, whatever its line
+    /// had. A repository's name picks it, another the `#project` (and the repository its note links).
+    pub(super) fn group_new_task(&mut self, view: TasksView, group: Option<String>, effects: &mut Vec<Effect>) {
+        if view == TasksView::Machine {
+            match group {
+                Some(name) => self.group_worker(&name).into_iter().for_each(|id| self.machine_new_task(id, effects)),
+                None if self.task_box(effects) => self.compose_pick('%', None),
+                None => {}
+            }
+            return;
+        }
+        if view != TasksView::Project || !self.task_box(effects) {
+            return;
+        }
+        let Some(name) = group else {
+            self.compose_pick('#', None);
+            return self.compose_pick('>', None);
+        };
+        let repo = self.repos.iter().find(|repo| repo.name.eq_ignore_ascii_case(&name)).map(|repo| repo.path.clone());
+        if let Some(path) = repo {
+            self.compose_pick('#', None);
+            return self.compose_pick('>', Some(self.place_key(&path)));
+        }
+        let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.eq_ignore_ascii_case(&name));
+        self.compose_pick('#', listed);
+        if let Some(repo) = self.named_project_repo(&name).filter(|_| !self.compose_place_said()) {
+            self.compose_pick('>', Some(repo));
+        }
     }
 
     /// `worker`'s tasks not done, as the Tasks section draws and orders them: what its row shows open.
@@ -4328,6 +4378,27 @@ pub(super) mod tests {
         let gone = m.workers[0].id;
         assert!(!m.takes_new_task(gone));
         m.update(Action::MachineNewTask { worker: gone });
+        assert_eq!(m.compose_line(), None);
+    }
+
+    /// The Machine view's +: as a machine's New task…, and this Mac's takes a kept line back here.
+    #[test]
+    fn a_machine_groups_plus_picks_that_machine_or_this_mac() {
+        let mut m = paired();
+        let plus =
+            |group: Option<&str>| Action::GroupNewTask { view: TasksView::Machine, group: group.map(Into::into) };
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.update(plus(Some("atlas")));
+        let of = |m: &Model| m.compose_draft().map(|draft| (draft.title, draft.machine));
+        assert_eq!(of(&m), Some(("fix zoom".into(), Some("atlas".into()))));
+        m.update(plus(None));
+        assert_eq!(of(&m), Some(("fix zoom".into(), None)));
+        // A removed machine takes none: no +, no box.
+        m.update(Action::ComposeEscape);
+        let gone = "a removed machine";
+        let takes = |group| m.group_takes_task(TasksView::Machine, group);
+        assert_eq!((takes(None), takes(Some("atlas")), takes(Some(gone))), (true, true, false));
+        m.update(plus(Some(gone)));
         assert_eq!(m.compose_line(), None);
     }
 

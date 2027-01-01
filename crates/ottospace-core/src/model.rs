@@ -1354,6 +1354,12 @@ pub enum Action {
     ProjectNewTask {
         path: String,
     },
+    /// The + on a group's name in Tasks: the new-task box, its project (or repository) or machine picked.
+    /// `None`: of no project, or this Mac. Only the user's.
+    GroupNewTask {
+        view: TasksView,
+        group: Option<String>,
+    },
     /// Fold a repository's rows under its name, or a group's repositories under its folder's
     /// (`fold`: `None` toggles what is shown).
     RepoFold {
@@ -4984,6 +4990,7 @@ impl Action {
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
             | Action::ProjectNewTask { .. }
+            | Action::GroupNewTask { .. }
             | Action::RepoFold { .. }
             | Action::AgentFold { .. }
             | Action::AgentOpen { .. }
@@ -6082,6 +6089,7 @@ impl Action {
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
             | Action::ProjectNewTask { .. }
+            | Action::GroupNewTask { .. }
             | Action::RepoFold { .. }
             | Action::WorktreeEdit { .. }
             | Action::WorktreeAdded { .. }
@@ -10396,6 +10404,7 @@ impl Model {
             | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
             Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+            Action::GroupNewTask { .. } => Some(worktrees::GROUP_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
             Action::ComposePen => Some(capture::USERS_ALONE),
@@ -10772,14 +10781,16 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.inline_input.is_some();
-        // The open box takes the machine itself.
-        let held = held && !(matches!(action, Action::MachineNewTask { .. }) && self.composing());
+        // The open box takes the machine, or the group, itself.
+        let picks = matches!(action, Action::MachineNewTask { .. } | Action::GroupNewTask { .. });
+        let held = held && !(picks && self.composing());
         if matches!(
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
                 | Action::HostUnclone { .. }
                 | Action::MachineNewTask { .. }
+                | Action::GroupNewTask { .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
         ) && held
@@ -12173,6 +12184,7 @@ impl Model {
             Action::RepoClick { path, axis } => self.repo_click(path, axis, self.by_user, effects),
             Action::RepoNewTask { path, axis } => self.repo_new_task(path, axis, effects),
             Action::ProjectNewTask { path } => self.project_new_task(&path, effects),
+            Action::GroupNewTask { view, group } => self.group_new_task(view, group, effects),
             Action::OpenRepo { path, axis } => {
                 // Only a listed path: the list is what the user sees and can choose from. Its
                 // terminal is in the tab on show if it is empty or its focused pane is, else in
@@ -20807,6 +20819,7 @@ mod tests {
         Action::RepoClick { .. },
         Action::RepoNewTask { .. },
         Action::ProjectNewTask { .. },
+        Action::GroupNewTask { .. },
         Action::RepoFold { .. },
         Action::AgentFold { .. },
         Action::AgentOpen { .. },
@@ -21589,6 +21602,7 @@ mod tests {
             Action::RepoClick { path: text(), axis: Right },
             Action::RepoNewTask { path: text(), axis: Right },
             Action::ProjectNewTask { path: text() },
+            Action::GroupNewTask { view: TasksView::Project, group: None },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
             Action::AgentOpen { name: text(), memory: false },
@@ -23764,6 +23778,7 @@ mod tests {
                     | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+                    Action::GroupNewTask { .. } => Some(worktrees::GROUP_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
@@ -30405,6 +30420,38 @@ mod tests {
         );
     }
 
+    /// The + on a group's name: the task written in its box lands in that group, whatever the kept line said.
+    #[test]
+    fn a_project_groups_plus_opens_the_box_with_that_group_picked_for_the_user_alone() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        filed(&mut m, &[("a", Some("APP"), State::Captured), ("b", Some("web"), State::Captured)]);
+        let plus =
+            |group: Option<&str>| Action::GroupNewTask { view: TasksView::Project, group: group.map(Into::into) };
+        for origin in [Origin::Socket, Origin::System] {
+            m.update(plus(Some("web")).sent_by(origin));
+            assert_eq!(m.compose_line(), None);
+        }
+        let of = |m: &Model| {
+            let draft = m.compose_draft().unwrap();
+            (draft.title, draft.project, draft.repo)
+        };
+        m.update(plus(Some("APP")));
+        assert_eq!(of(&m), (String::new(), None, Some("app".into())), "a repository's name: it");
+        m.update(Action::ComposeEscape);
+        m.update(plus(Some("web")));
+        assert_eq!(of(&m), (String::new(), Some("web".into()), None));
+        // A line kept in the box, or open in it, keeps its words alone.
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: "fix zoom #web >zed".into() });
+        m.put_compose_aside();
+        m.update(plus(Some("APP")));
+        assert_eq!(of(&m), ("fix zoom".into(), None, Some("app".into())));
+        m.update(plus(None));
+        assert_eq!(of(&m), ("fix zoom".into(), None, None));
+        assert!(m.compose_picked.no_repo, "nor the repository in front");
+    }
+
     #[test]
     fn the_sessions_read_for_work_are_of_open_tasks_and_those_done_just_now_running_first() {
         let mut m = Model::default();
@@ -35545,6 +35592,7 @@ mod tests {
                     | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+                    Action::GroupNewTask { .. } => Some(worktrees::GROUP_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),

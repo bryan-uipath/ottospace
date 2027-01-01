@@ -13,6 +13,8 @@ use crate::workbook::Workbook;
 
 /// Why a client's → on a repository is refused: it opens the box over the user's work.
 pub const NEW_TASK_USERS: &str = "only the user opens a new task from a repository's →";
+/// The same of the + on a group's name in Tasks.
+pub const GROUP_USERS: &str = "only the user opens a new task from a group's +";
 
 /// How often a folder an agent moved into, that the Repos list does not hold yet, is looked for
 /// again (ms), and for how long: a worktree made a moment ago may not be read yet.
