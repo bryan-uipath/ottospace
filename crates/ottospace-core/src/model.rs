@@ -8790,6 +8790,8 @@ pub struct Model {
     start_past_limit: bool,
     /// The task last said to wait in line, and the words, while they may show (`room`).
     queued_told: Option<(TaskId, String)>,
+    /// Tasks started, or sent their reply, by their turn in line lately, and when (`room`).
+    picked: Vec<(TaskId, u64)>,
     /// The divider the user holds (`DividerHold`): its split at the press, and as the drag last left it.
     #[serde(skip)]
     divider: Option<(PaneId, Axis, (Node, Node))>,
@@ -9366,6 +9368,7 @@ impl Default for Model {
             by_user: false,
             start_past_limit: false,
             queued_told: None,
+            picked: Vec::new(),
             divider: None,
             reorder: None,
             next_id: 0,
@@ -11086,6 +11089,7 @@ impl Model {
         self.settle_finish();
         self.settle_replies();
         self.untell_queued(&mut effects);
+        self.sync_replies(&mut effects);
         self.repo_unhold();
         // Only the user's own undo links a dismissed task's tabs again.
         let was_done = |id: &TaskId| states.iter().any(|(task, state)| task == id && *state == State::Done);
@@ -14735,7 +14739,11 @@ impl Model {
             }
             Action::SetRoutineArms { kept } => self.routines.restore(kept),
             // The shell's read of `later.json`; a user's is no read, and arms nothing.
-            Action::SetLaterArms { arms } if !self.by_user => (self.later.arms, self.later.read) = (arms, true),
+            Action::SetLaterArms { arms } if !self.by_user => {
+                let (arms, replies) = arms.into_iter().partition(|arm| arm.sends.is_none());
+                (self.later.arms, self.later.read) = (arms, true);
+                self.restore_replies(replies);
+            }
             Action::SetLaterArms { .. } => {}
             Action::SetZone { zone } if !self.by_user => self.zone = zone,
             Action::SetZone { .. } => {}
@@ -18397,6 +18405,9 @@ impl Model {
         // Its pull request says more than an age: `#877 ✓` in place of `6h`, beside `wakes in 12m`.
         let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none() || group == tasks::Group::Sleeping);
+        // It waited and no one started it: said, so the line is seen to move.
+        let picked = group == tasks::Group::Running && pr.is_none() && self.was_picked(task.id, now);
+        let fact = if picked { Some("from the queue".into()) } else { fact };
         let machine = self.machine_of(task).map(String::from);
         let worktree = self.worktree_label(task.id).filter(|_| machine.is_none());
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);

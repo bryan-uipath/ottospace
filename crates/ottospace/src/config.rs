@@ -818,11 +818,17 @@ const LATER_MOST: u64 = 16 * 1024 * 1024;
 /// in an instance without `routines.lock`.
 pub fn save_later_arms(arms: &[ottospace_core::later::Arm]) -> io::Result<()> {
     let Some(home) = get().home.as_ref().filter(|home| routines_locked(home)) else { return Ok(()) };
-    let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
-    if text.len() as u64 > LATER_MOST {
-        return Err(io::Error::other("too large"));
-    }
-    write_mode(home, "later.json", text.as_bytes(), Some(0o600))
+    let write = || {
+        let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
+        if text.len() as u64 > LATER_MOST {
+            return Err(io::Error::other("too large"));
+        }
+        write_mode(home, "later.json", text.as_bytes(), Some(0o600))
+    };
+    // Not written (a full disk): none is kept, so what was spent never goes again after a restart.
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(home.join("later.json"));
+    })
 }
 
 /// Writes `keys.json`, as `save_task` writes a task. Nothing in a test run that named no folder.
