@@ -7,7 +7,7 @@
 use ottospace_core::dispatch::Want;
 use serde_json::{Value, json};
 
-use crate::mcp::{self, Served};
+use crate::mcp::{self, Back, Served};
 
 /// The answer to any other tool.
 pub const REFUSED: &str = "refused: only tasks, and brief with a task's id";
@@ -45,15 +45,6 @@ pub struct Call {
     pub(crate) back: Back,
 }
 
-/// How a call's answer goes back.
-#[derive(Debug, PartialEq)]
-pub(crate) enum Back {
-    /// In the control line that asked (Claude Code).
-    Control { request: Value, id: Value },
-    /// As its JSON-RPC request's result (`thread`).
-    Rpc { id: Value },
-}
-
 /// What `line` asks, if it asks anything. Everything but the two look-ups is refused here.
 pub fn heard(line: &str) -> Option<Heard> {
     let record: Value = serde_json::from_str(line).ok().filter(|record: &Value| record["type"] == "control_request")?;
@@ -73,14 +64,7 @@ pub fn heard(line: &str) -> Option<Heard> {
 
 /// The line that gives `call` its answer.
 pub fn told(call: &Call, said: &Result<String, String>) -> String {
-    match &call.back {
-        Back::Control { request, id } => mcp::told(request, id, said),
-        Back::Rpc { id } => {
-            let (Ok(text) | Err(text)) = said;
-            let content = json!([{ "type": "inputText", "text": text }]);
-            json!({ "id": id, "result": { "contentItems": content, "success": said.is_ok() } }).to_string()
-        }
-    }
+    mcp::told(&call.back, said)
 }
 
 /// The look-up a tool's `name` is, its `arguments` exactly its own.

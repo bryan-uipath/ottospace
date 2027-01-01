@@ -465,7 +465,10 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
-            0 if self.rng.coin() => MenuOf::TaskProject(self.task()),
+            0 if self.rng.coin() => {
+                let id = self.task();
+                self.rng.pick(&[MenuOf::TaskProject(id), MenuOf::TaskRepo(id), MenuOf::HeadRepo(id)])
+            }
             2 if self.rng.one_in(3) => MenuOf::ProjectPriority(self.project_path()),
             1 if self.rng.one_in(3) => MenuOf::Task(self.task()),
             1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
@@ -1161,7 +1164,10 @@ impl Gen<'_> {
     fn repo_dirs(&mut self) -> RepoDirs {
         // `/code`: a folder of repositories, from the old settings: a group.
         let dir = |g: &mut Self| if g.rng.one_in(4) { "/code".to_string() } else { g.name(DIRS) };
-        let entry = |g: &mut Self| RepoDir { pinned: g.rng.one_in(3), ..RepoDir::new(&dir(g), "") };
+        let entry = |g: &mut Self| {
+            let (pinned, max_running_tasks) = (g.rng.one_in(3), g.rng.below(3));
+            RepoDir { pinned, max_running_tasks, ..RepoDir::new(&dir(g), "") }
+        };
         let dirs = (0..self.rng.below(4)).map(|_| entry(self)).map(|d| RepoDir { path: d.text.clone(), ..d }).collect();
         let (fixed, worktrees) = (self.rng.below(4) == 0, self.rng.coin().then(|| "/w".into()));
         RepoDirs { dirs, fixed, worktrees, clone: self.rng.coin().then(|| "/code".into()) }
@@ -3709,6 +3715,7 @@ const MAKERS: &[Make] = &[
     |g| Action::WorktreeDelete { path: g.checkout() },
     |_| Action::WorktreesDelete,
     |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
+    |g| Action::RepoLimit { path: g.name(DIRS), most: g.rng.below(3) },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
@@ -3727,6 +3734,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkFaces { open: g.rng.coin() },
     |_| Action::FillDisplay,
     |_| Action::Zen,
+    |_| Action::ZenLeave,
     |_| Action::FillEnded,
     |g| g.displays(),
     |g| {
@@ -3918,6 +3926,8 @@ const MAKERS: &[Make] = &[
         use crate::model::config_ts::{Own, Registered, Step};
         use crate::model::own_layers::{OwnLayer, Pin};
         use crate::model::own_sections::{Icon, OwnSection, Row};
+        use crate::model::own_status::{Allowed, Item, OwnStatus};
+        use crate::model::own_tags::{OwnTags, Tag};
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
@@ -3925,17 +3935,29 @@ const MAKERS: &[Make] = &[
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
             let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
+            let status =
+                |id: &str| OwnStatus { title: "It".into(), id: id.into(), every: 10_000, chars: 12, workspace: true };
+            let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
             let layers = if g.rng.coin() {
                 vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()] }]
             } else {
                 vec![]
             };
-            Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] }, layers }
+            let sections = if g.rng.coin() { vec![section] } else { vec![] };
+            let tags = if g.rng.coin() { vec![OwnTags { title: "Mine".into(), every: 10_000 }] } else { vec![] };
+            Registered { commands: vec![own(g)], sections, statuses, tags, layers }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
         let (folder, layer) = (g.repo_path(), g.rng.below(2) as u16);
-        Action::ConfigTs(match g.rng.below(23) {
-            22 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
+        let tags = |g: &mut Gen| {
+            let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
+            vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
+        };
+        Action::ConfigTs(match g.rng.below(33) {
+            32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
+            27 => Step::TagsKept { hash: hash(g), lists: vec![("Mine".into(), tags(g))] },
+            28 | 29 => Step::TagsRead { title: "Mine".into() },
+            30 | 31 => Step::TagsSaid { now: g.m.now, said: if g.rng.coin() { Ok(tags(g)) } else { Err(g.text()) } },
             17 | 18 => Step::Layer { folder, layer },
             19 => Step::LayerRefresh { folder, layer },
             20 => {
@@ -3950,6 +3972,17 @@ const MAKERS: &[Make] = &[
                 let beside = g.rng.coin().then(|| g.pane());
                 Step::PinOpen { folder, layer, read, pin, browser: g.rng.coin(), beside }
             }
+            22 | 23 => Step::ItemRead { id: g.name(&["one", "two"]).into() },
+            24 | 25 => {
+                let open = Some(g.name(&["https://example.com/", "/s/a.md", "file:///s"]).to_string());
+                let said = if g.rng.coin() {
+                    Ok(Some(Item { text: g.text(), open, ..Item::default() }))
+                } else {
+                    Err(g.text())
+                };
+                Step::ItemSaid { now: g.m.now, said }
+            }
+            26 => Step::ItemClick { id: g.name(&["one", "two"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
@@ -3981,7 +4014,9 @@ const MAKERS: &[Make] = &[
             4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => {
                 let (file, on) = (g.rng.coin().then(|| hash(g)), g.rng.coin().then(|| hash(g)));
-                Step::Read { file, on, reloads: g.rng.coin(), saved: g.rng.coin() }
+                let one = || Allowed::These(vec!["one".into()]);
+                let items = if g.rng.coin() { one() } else { Allowed::All };
+                Step::Read { file, on, reloads: g.rng.coin(), saved: g.rng.coin(), items }
             }
         })
     },
@@ -4325,7 +4360,8 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
-        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo")];
+        let two = "claude/claude-opus-5-6@high | codex/gpt-6-astra";
+        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo"), Some(two)];
         let saved = (0..g.rng.below(3))
             .map(|_| {
                 let (name, runner, model) =
@@ -6701,6 +6737,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if let Some(id) = confirm.audit => m.audited(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
+            None if let Some(ids) = &confirm.config_ts_items => !ids.is_empty() && m.items_ask(ids),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
@@ -6904,10 +6941,12 @@ fn check(m: &Model) -> Result<(), String> {
     // A row's menu is of a row the open section lists, on one of its items.
     if let Some((menu, items)) = m.row_menu() {
         let listed = match &menu.row {
-            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.task_listed(*id),
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) | MenuOf::TaskRepo(id) => {
+                m.task_listed(*id)
+            }
             MenuOf::Row(row) => m.list_rows().contains(row),
             // The header's ⋯ and `P3 ▾`: of the conversation on show.
-            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadPriority(id) => {
+            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadRepo(id) | MenuOf::HeadPriority(id) => {
                 m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
             }
             MenuOf::ProjectPriority(path) => m.list_rows().contains(&ListRow::ProjectEntry(path.clone())),
@@ -8017,7 +8056,7 @@ impl Run {
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
         let filled_before = m.fill_display;
-        let zen_before = m.zen.is_some();
+        let (zen_before, editor_zen_before) = (m.zen.is_some(), m.editor_zen);
         let (chosen_before, restored_before) = (m.agent.chosen.clone(), m.agent.restored.clone());
         // The level each empty pane that waits to be filled from a record is kept at.
         let unfilled = m.unfilled.iter();
@@ -8464,6 +8503,14 @@ impl Run {
         if let Some(zen) = &m.zen {
             ensure!(m.focused == Some(zen.pane), "zen's pane {} is not the focused {:?}", zen.pane, m.focused);
             ensure!(m.shown_panes().contains(&zen.pane) && m.fill_display, "zen on a pane or window not on show");
+        }
+        // So is the editor's, while it is on show and nothing under it has the keyboard.
+        ensure!(!m.editor_zen || editor_zen_before || zens, "{origin:?}'s {action:?} started the editor's zen");
+        if m.editor_zen {
+            ensure!(m.editor_shown() && m.fill_display, "the editor alone, not on show");
+            let under =
+                matches!(m.mode(), Mode::Normal | Mode::Inline | Mode::List | Mode::App | Mode::Talk | Mode::Inspect);
+            ensure!(m.editor_keys() || !under, "the editor alone, the keyboard under it");
         }
         // A notice is said to the user: only their dismissal, its time, or (the settings' line they
         // dispatched) an agent that has it takes one off the bar, and only a read of the settings (their
@@ -10749,7 +10796,7 @@ impl Run {
                     // What the user asked the dispatcher to start, over the limit: filed for room.
                     let asked = origin == Origin::System
                         && matches!(action, Action::AskRouted { .. })
-                        && !m.room_lines().concat().is_empty();
+                        && m.room_lines().iter().any(|line| !line.tasks.is_empty());
                     ensure!(
                         fired || spent || asked || origin == Origin::User,
                         "{origin:?}'s {action:?} wrote the arms"
@@ -10761,7 +10808,7 @@ impl Run {
                             action,
                             Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere
                         ) || (matches!(action, Action::RowMenuChoose { .. })
-                            && m.room_lines().iter().skip(1).any(|line| !line.is_empty())));
+                            && m.workers.iter().any(|w| !m.room_line(Some(w.id)).is_empty())));
                     ensure!(
                         arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"
@@ -11013,6 +11060,8 @@ impl Run {
                         action,
                         Action::RepoAdd { .. }
                             | Action::RepoRemove { .. }
+                            | Action::RepoLimit { .. }
+                            | Action::RowMenuChoose { .. }
                             | Action::QuitConfirm
                             | Action::ReorderDrop
                             | Action::CloneDone { .. }
@@ -11330,6 +11379,26 @@ impl Run {
                     });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
                 }
+                // One the user lets run by itself, of the text turned on.
+                Effect::ConfigTsItem { hash, id, .. } => ensure!(
+                    m.features.on(Feature::ConfigTs)
+                        && m.config_ts.on.as_ref() == Some(hash)
+                        && m.config_ts.items.lets(id),
+                    "{action:?} reads an item the user did not let run"
+                ),
+                Effect::ConfigTsTagsRead { hash, title } => ensure!(
+                    m.features.on(Feature::ConfigTs)
+                        && m.config_ts.on.as_ref() == Some(hash)
+                        && m.config_ts.items.lets(&crate::model::own_tags::tags_title(title)),
+                    "{action:?} reads tags the user did not let run"
+                ),
+                Effect::ConfigTsTagsKeep { hash, .. } => {
+                    ensure!(m.config_ts.on.as_ref() == Some(hash), "{action:?} keeps the tags of another text")
+                }
+                Effect::ConfigTsItems { .. } => ensure!(
+                    user || matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Ran { .. })),
+                    "{origin:?}'s {action:?} lets items run"
+                ),
                 // Of a layer that is on alone, of the text turned on or Taloplex's own; picked by the user alone.
                 Effect::ConfigTsPins { hash, title, folder, action: button, ask: _ } => {
                     let all = m.city_layers_on(folder);
@@ -12737,6 +12806,15 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Own" | "Registered") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::model::config_ts::{token}")
             }
+            _ if matches!(token.as_str(), "OwnStatus" | "Item") && text.get(end + 1) == Some(&'{') => {
+                out += &format!("crate::model::own_status::{token}")
+            }
+            _ if matches!(token.as_str(), "OwnTags" | "Tag") && text.get(end + 1) == Some(&'{') => {
+                out += &format!("crate::model::own_tags::{token}")
+            }
+            _ if token == "Project" && out.starts_with("Action::ConfigTs") => {
+                out += "crate::model::own_tags::TagKind::Project"
+            }
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",
             _ if token == "Pin" => out += "crate::model::own_layers::Pin",
@@ -12763,6 +12841,10 @@ fn code(sent: &Envelope) -> String {
             _ => out += &token,
         }
         at = end;
+    }
+    if let Action::ConfigTs(_) = &sent.action {
+        // A map: `MAKERS` sends none in it.
+        out = out.replace("about: {}", "about: Default::default()");
     }
     if let Action::SetAppletGrants { .. } = &sent.action {
         // A map, whose `Debug` is no code: `MAKERS` sends none in it.

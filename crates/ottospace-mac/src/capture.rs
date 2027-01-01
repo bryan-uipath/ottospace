@@ -50,21 +50,21 @@ pub struct Target {
     pub id: u32,
 }
 
-/// Finds `app_name`'s main window via AX, among the windows `keep` accepts, plus its matching
-/// SCK window. Prompts for Screen Recording on first use.
-pub fn find(app_name: &str, keep: impl Fn(&ax::Window) -> bool) -> Result<Target, String> {
+/// The processes named `name`, in SCK's order: several when an app runs twice. Not this one. Prompts
+/// for Screen Recording on first use.
+pub fn pids(name: &str) -> Result<Vec<i32>, String> {
     let content = SCShareableContent::get().map_err(|e| format!("{e:?}"))?;
-    let pid = content
-        .applications()
-        .iter()
-        .find(|a| a.application_name() == app_name)
-        .map(|a| a.process_id())
-        .ok_or_else(|| format!("{app_name} is not running"))?;
-    find_pid(pid, keep)
+    let me = std::process::id() as i32;
+    let named = content.applications().into_iter().filter(|a| a.application_name() == name).map(|a| a.process_id());
+    Ok(named.filter(|pid| *pid != me).collect())
 }
 
-/// The main window of the process `pid`, among the windows `keep` accepts. Test runs use it to
-/// host exactly the app they started.
+/// The process window `id` is of.
+pub fn owner(id: u32) -> Option<i32> {
+    Some(sc_window(id).ok()?.owning_application()?.process_id())
+}
+
+/// The main window of the process `pid`, among the windows `keep` accepts.
 pub fn find_pid(pid: i32, keep: impl Fn(&ax::Window) -> bool) -> Result<Target, String> {
     target(ax::Window::main_where(pid, keep).ok_or("no window that may be put in a pane")?)
 }

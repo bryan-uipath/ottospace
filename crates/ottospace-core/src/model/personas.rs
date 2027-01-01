@@ -414,8 +414,13 @@ impl Model {
 
     /// `name` is a saved agent's, as a tag reads it: a runner or its model never is.
     pub(super) fn is_saved(&self, name: &str) -> bool {
-        agents::read(name, &self.models).runner.is_none()
-            && self.saved_agents.iter().any(|saved| saved.name.eq_ignore_ascii_case(name))
+        self.saved_named(name).is_some()
+    }
+
+    /// The saved agent a tag of `name` starts.
+    pub(super) fn saved_named(&self, name: &str) -> Option<&agents::Saved> {
+        let mut saved = self.saved_agents.iter().filter(|_| agents::read(name, &self.models).runner.is_none());
+        saved.find(|saved| saved.name.eq_ignore_ascii_case(name))
     }
 }
 

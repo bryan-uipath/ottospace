@@ -36,6 +36,7 @@ mod load;
 mod moves;
 mod pair;
 mod paths;
+mod pictures;
 #[cfg(windows)]
 mod pipe;
 mod query;

@@ -420,7 +420,16 @@ mod tests {
 
     /// `config.ts` on, with these sections.
     fn on(m: &mut Model, hash: &str, titles: &[&str]) {
-        step(m, Step::Read { file: Some(hash.into()), on: Some(hash.into()), reloads: false, saved: true });
+        step(
+            m,
+            Step::Read {
+                file: Some(hash.into()),
+                on: Some(hash.into()),
+                reloads: false,
+                saved: true,
+                items: Default::default(),
+            },
+        );
         let sections = titles.iter().map(|title| own(title)).collect();
         let said = Ok(Registered { commands: vec![], sections, ..Registered::default() });
         step(m, Step::Ran { hash: hash.into(), said, taken: vec![] });
@@ -460,7 +469,16 @@ mod tests {
         assert_eq!((m.sidebar(), m.section_title(Section::Own(mine))), (Some(Section::Own(mine)), "Mine"));
         // Another text without it: it closes. The built-in one is Taloplex's again.
         on(&mut m, "b", &[]);
-        step(&mut m, Step::Read { file: Some("b".into()), on: Some("b".into()), reloads: false, saved: true });
+        step(
+            &mut m,
+            Step::Read {
+                file: Some("b".into()),
+                on: Some("b".into()),
+                reloads: false,
+                saved: true,
+                items: Default::default(),
+            },
+        );
         let now: Vec<(String, bool)> = all(&m);
         assert_eq!((m.sidebar(), now), (None, vec![("Skills".to_string(), true)]));
         open(&mut m, mine);
@@ -483,7 +501,16 @@ mod tests {
         // Another text: at once, and what the one before still says is dropped.
         assert_eq!(step(&mut m, Step::SectionRead), read(2));
         assert!(!m.own_due(false, 60_000) && m.own_due(true, 60_000), "it still runs; opened again, anew");
-        step(&mut m, Step::Read { file: Some("b".into()), on: Some("a".into()), reloads: true, saved: true });
+        step(
+            &mut m,
+            Step::Read {
+                file: Some("b".into()),
+                on: Some("a".into()),
+                reloads: true,
+                saved: true,
+                items: Default::default(),
+            },
+        );
         let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")], ..Registered::default() });
         step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });
         assert!(m.sidebar() == Some(Section::Own(0)) && m.own_due(false, 1_001), "a reload keeps it open");
@@ -571,7 +598,16 @@ mod tests {
         step(&mut m, Step::SectionRead);
         answer(&mut m, 1, 0, Ok(SKILLS));
         // As Undo on the reload card leaves it: another text on, which has not said what it registers.
-        step(&mut m, Step::Read { file: Some("b".into()), on: Some("b".into()), reloads: false, saved: true });
+        step(
+            &mut m,
+            Step::Read {
+                file: Some("b".into()),
+                on: Some("b".into()),
+                reloads: false,
+                saved: true,
+                items: Default::default(),
+            },
+        );
         assert_eq!((m.sidebar(), m.own_lines(0).len()), (Some(Section::Own(0)), 5));
         assert!(!m.own_due(true, 60_000), "nothing to ask yet");
         let said = Ok(Registered { commands: vec![], sections: vec![own("Mine")], ..Registered::default() });

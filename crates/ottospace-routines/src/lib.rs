@@ -60,6 +60,18 @@ impl Model {
     }
 }
 
+/// `model_pick`, `model_low` and `model_cutoff`, a routine's or a saved agent's.
+pub(crate) fn rule(by: Option<&str>, low: Option<Model>, cutoff: Option<i64>) -> Result<Rule, String> {
+    let take = match by {
+        None => Default::default(),
+        Some(by) => By::named(by.trim()).ok_or_else(|| format!("model_pick {by:?}: not most_left, random or first"))?,
+    };
+    let percent = |cutoff: i64| u8::try_from(cutoff).ok().filter(|cutoff| *cutoff <= 100);
+    let wrong = |cutoff| format!("model_cutoff {cutoff}: not a percent left, 0 to 100, e.g. 20");
+    let cutoff = cutoff.map(|cutoff| percent(cutoff).ok_or_else(|| wrong(cutoff))).transpose()?;
+    Ok(Rule { take, low: low.map(Model::text), cutoff })
+}
+
 #[derive(Deserialize)]
 struct Spec {
     cron: Option<String>,
@@ -165,14 +177,7 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
     let name = front.name.filter(|name| !name.trim().is_empty());
     let name = name.unwrap_or_else(|| md_stem(stem).unwrap_or(stem).to_string());
     let model = front.model.map(Model::text);
-    let take = match front.model_pick.as_deref() {
-        None => Default::default(),
-        Some(by) => By::named(by.trim()).ok_or_else(|| format!("model_pick {by:?}: not most_left, random or first"))?,
-    };
-    let percent = |cutoff: i64| u8::try_from(cutoff).ok().filter(|cutoff| *cutoff <= 100);
-    let wrong = |cutoff| format!("model_cutoff {cutoff}: not a percent left, 0 to 100, e.g. 20");
-    let cutoff = front.model_cutoff.map(|cutoff| percent(cutoff).ok_or_else(|| wrong(cutoff))).transpose()?;
-    let pick = Rule { take, low: front.model_low.map(Model::text), cutoff };
+    let pick = rule(front.model_pick.as_deref(), front.model_low, front.model_cutoff)?;
     let agent = front.agent.map(|agent| agent.trim().to_string()).filter(|agent| !agent.is_empty());
     let effort = front.effort.map(|effort| effort.trim().to_string()).filter(|effort| !effort.is_empty());
     if let Some(effort) = effort.as_deref().filter(|effort| !ottospace_core::agents::is_effort(effort)) {

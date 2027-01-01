@@ -26,36 +26,89 @@ pub(super) fn repicked(body: &str, why: Option<&str>) -> String {
     kept + why.unwrap_or_default()
 }
 
+/// A run's agent and level, its models picked from.
+pub(crate) struct Picked {
+    pub who: (Option<String>, Option<String>),
+    /// The saved agent the model was picked for: its instructions, and its row in Agents.
+    pub persona: Option<String>,
+    /// Why that model, as the run's first message ends.
+    pub why: Option<String>,
+}
+
 impl Model {
+    /// `routine` as its model is picked: itself, or with the models and rule of the saved agent it names, and
+    /// that agent. None: no choice.
+    pub(super) fn routing(&self, routine: &Routine) -> Option<(Routine, Option<String>)> {
+        if routine.chooses() {
+            return Some((routine.clone(), None));
+        }
+        let agent = routine.agent.as_deref()?;
+        let whole = self.is_saved(agent);
+        let name = if whole { agent } else { agents::split_file(agent).0 };
+        let saved = self.saved_named(name)?;
+        // `runner: codex` with `[gpt-6-astra, gpt-6-luna]`: that runner's.
+        let named = |models: &str| {
+            let one = |one: &str| match saved.runner {
+                Some(runner) if !one.contains('/') && self.candidate_runner(one).is_none() => {
+                    format!("{}/{one}", runner.name())
+                }
+                _ => one.to_string(),
+            };
+            models.split('|').map(str::trim).filter(|one| !one.is_empty()).map(one).collect::<Vec<_>>().join(" | ")
+        };
+        let pick = crate::model_pick::Rule { low: saved.pick.low.as_deref().map(named), ..saved.pick.clone() };
+        // The agent's own `effort:`, whose file's models then name none.
+        let own = saved.effort.clone().filter(|_| !saved.models.as_ref().is_some_and(|models| models.contains('@')));
+        let model = saved.models.as_deref().map(named);
+        let effort = routine.efforts(whole).into_iter().next().or(own);
+        let routed = Routine { agent: None, model, pick, effort, ..routine.clone() };
+        routed.chooses().then(|| (routed, Some(saved.name.clone())))
+    }
+
     /// The runner a routine's model names (`codex/gpt-6-astra@high`).
     fn candidate_runner(&self, model: &str) -> Option<RunnerId> {
         agents::read(&agents::model_tag(None, Some(model))?, &self.models).runner
     }
 
-    /// The agent and level `routine`'s run starts with, its model picked now, and why that one, as its first
-    /// message ends.
-    pub(super) fn routine_picked(&self, routine: &Routine) -> ((Option<String>, Option<String>), Option<String>) {
-        let models = routine.model.as_deref().filter(|_| routine.chooses());
-        let pick = models.and_then(|models| {
-            let runner = |model: &str| self.candidate_runner(model);
-            let left = |runner| self.usage.left(runner, self.now);
-            // Chance is the clock's, and the routine's: two due at once are not picked alike.
-            let seed = routine.name.bytes().fold(self.now, |seed, b| seed.wrapping_mul(31).wrapping_add(b.into()));
-            routine.pick.pick(models, self.model_cutoff, runner, left, seed)
-        });
-        let Some(pick) = pick else { return (self.routine_who(routine), None) };
-        let who = self.routine_who(&Routine { model: Some(pick.model.clone()), ..routine.clone() });
-        // The level it starts at: the file's `effort:` wins over the model's own.
-        let level = who.1.as_ref().map(|level| format!(" · effort {level}")).unwrap_or_default();
+    /// The agent and level `routine`'s run starts with, its model picked now.
+    pub(crate) fn routine_picked(&self, routine: &Routine) -> Picked {
+        let plain = || Picked { who: self.routine_who(routine), persona: None, why: None };
+        let Some((routed, persona)) = self.routing(routine) else { return plain() };
+        let models = routed.model.as_deref().unwrap_or_default();
+        let runner = |model: &str| self.candidate_runner(model);
+        let left = |runner| self.usage.left(runner, self.now);
+        // Chance is the clock's, and the routine's: two due at once are not picked alike.
+        let seed = routine.name.bytes().fold(self.now, |seed, b| seed.wrapping_mul(31).wrapping_add(b.into()));
+        let Some(pick) = routed.pick.pick(models, self.model_cutoff, runner, left, seed) else { return plain() };
+        let picked = Routine { model: Some(pick.model.clone()), ..routed.clone() };
+        let saved = persona.as_deref().map(|name| self.agent(name).runner);
+        // A saved agent's first model is the one it starts by its name, an alias kept (`claude/opus`), unless its
+        // `runner:` is another's.
+        let first = models.split(" | ").next() == Some(pick.model.as_str());
+        let who = match saved {
+            Some(starts) if first && starts == runner(&pick.model) => self.routine_who(routine),
+            // The routine's own levels, all of them, then the model's.
+            Some(_) => {
+                let whole = routine.agent.as_deref().is_some_and(|name| self.is_saved(name));
+                self.routine_at(picked.agent(), [routine.efforts(whole), picked.efforts(false)].concat())
+            }
+            None => self.routine_who(&picked),
+        };
+        // The level it starts at, as `effort_at` has it.
+        let asked = who.1.clone().or_else(|| self.agent(persona.as_deref()?).effort);
+        let (default, worker) = (self.default_agent(), self.default_effort.as_deref());
+        let name = who.0.as_deref().unwrap_or(default);
+        let level = agents::effort(name, asked.as_deref(), default, worker, &self.models, &self.saved_agents);
+        let level = level.map(|level| format!(" · effort {level}")).unwrap_or_default();
         let model = pick.model.split('@').next().unwrap_or_default();
-        let why = format!("{PICKED}{model}{level}: {}.", pick.why);
-        (who, Some(why))
+        let why = Some(format!("{PICKED}{model}{level}: {}.", pick.why));
+        Picked { who, persona, why }
     }
 
     /// The runners `routine` picks from: none where it leaves no choice, or names no runner.
     fn picks_of(&self, routine: &Routine) -> BTreeSet<RunnerId> {
-        let models = routine.model.as_deref().filter(|_| routine.chooses());
-        let candidates = models.into_iter().flat_map(|models| routine.pick.candidates(models));
+        let Some((routed, _)) = self.routing(routine) else { return BTreeSet::new() };
+        let candidates = routed.model.as_deref().into_iter().flat_map(|models| routed.pick.candidates(models));
         candidates.filter_map(|model| self.candidate_runner(model)).collect()
     }
 
