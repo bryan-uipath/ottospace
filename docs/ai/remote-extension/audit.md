@@ -1,5 +1,7 @@
 # The extension surface, as of 2027-01-01
 
+> Since this was written, #2001, #2028 and #2045 (the docs of one permission model) landed: read them below as on `main`.
+
 Read from `main` at `b00ff704a` and the eleven open pull requests that touch it. For [plan.md](plan.md), and to settle names before more is built on them.
 
 **In short:** an extension can *show* a lot and *see* almost nothing of Taloplex. Seven ways to put something on screen are built or open; no call reads a task, an agent, a repository or a machine.
