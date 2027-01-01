@@ -376,7 +376,7 @@ pub(crate) struct Answers {
     pub(crate) skills: (Option<Globals>, Option<PathBuf>),
     /// That folder's repository, by name.
     pub(crate) workspace: Option<String>,
-    /// The `#` names as a section is read; else as they are as the run starts. The flag: they were asked for.
+    /// The `#` names as the run starts. The flag: they were asked for.
     pub(crate) projects: (Vec<Named>, Arc<AtomicBool>),
     /// The notes folder, and `todo_note` as the settings have it.
     pub(crate) notes: (Option<String>, Option<String>),
