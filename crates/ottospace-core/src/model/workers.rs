@@ -1219,20 +1219,25 @@ impl Model {
         if view != TasksView::Project || !self.task_box(effects) {
             return;
         }
-        // What the last group's + brought goes, with what was read there; the user's own pick stays.
-        // Typed, or picked by its path, it is the same repository.
-        let place = |m: &Model| {
-            let repo = m.compose_draft().and_then(|draft| draft.repo);
-            (repo.map(|repo| m.repo_named(&repo).unwrap_or(repo)), m.compose_picked.no_repo)
-        };
-        let users = (!self.compose_picked.grouped).then(|| place(self));
-        if users.is_none() {
-            let picked = &mut self.compose_picked;
-            (picked.repo, picked.branch, picked.no_repo) = (None, None, false);
+        // What the last group's + brought goes, with what was read there; the user's own choice stays.
+        let users = self.place_chosen();
+        let picked = &mut self.compose_picked;
+        if picked.grouped {
+            (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
             (self.known.paths, self.known_line) = (Vec::new(), None);
         }
         self.group_project(group, effects);
-        self.compose_picked.grouped = users != Some(place(self));
+        self.compose_picked.grouped = self.place_chosen() != users;
+    }
+
+    /// Where the user said the box's task goes: the repository typed, else picked (its path: the same however it is
+    /// spelled), or "no repository". Not what a group's + brought, nor a machine's one folder.
+    fn place_chosen(&self) -> (Option<String>, bool) {
+        let typed = self.compose_line().and_then(|line| self.draft(line).repo);
+        let picked = Some(&self.compose_picked).filter(|picked| typed.is_none() && !picked.grouped);
+        let none = picked.is_some_and(|picked| picked.no_repo);
+        let repo = typed.or_else(|| picked?.repo.clone());
+        (repo.map(|repo| self.repo_named(&repo).unwrap_or(repo)), none)
     }
 
     /// The open box's task in the Project view's `group`.
@@ -4598,6 +4603,27 @@ pub(super) mod tests {
             m.update(plus(Some("beta")));
             assert_eq!(of(&m), is("beta", "zed"), "{text} {path:?}");
         }
+    }
+
+    /// Typed over what a group's + brought, a repository is the user's; a machine's one folder never is.
+    #[test]
+    fn a_groups_plus_knows_the_users_repository_from_a_groups_and_a_machines() {
+        let plus = |group| group_plus(TasksView::Project, Some(group));
+        let repo = |m: &Model| m.compose_draft().unwrap().repo;
+        let mut m = paired();
+        linked(&mut m);
+        m.update(plus("alpha"));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom >zed".into()) });
+        m.update(plus("zed"));
+        m.update(plus("beta"));
+        assert_eq!(repo(&m).as_deref(), Some("zed"));
+        (m.compose, m.compose_kept) = (None, None);
+        m.update(Action::OpenCompose { text: "fix zoom %atlas".into() });
+        assert_eq!(repo(&m).as_deref(), Some("app"), "atlas's one folder");
+        m.update(plus("app"));
+        m.update(Action::ComposePick { mark: '%', name: None });
+        m.update(plus("beta"));
+        assert_eq!(repo(&m).as_deref(), Some("web"));
     }
 
     /// No project: nor the one folder a kept machine would give it, which is a group's.
