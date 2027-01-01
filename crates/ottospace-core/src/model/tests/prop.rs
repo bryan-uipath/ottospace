@@ -2096,6 +2096,13 @@ const MAKERS: &[Make] = &[
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
     },
     |g| {
+        // Mostly of an open app's own page.
+        let app = |p: &&Pane| matches!(&p.kind, Kind::Page { page: crate::model::web::Page::App { .. } });
+        let pane = g.m.panes.iter().find(app).map(|p| p.id).unwrap_or_else(|| g.pane());
+        let url = g.name(&["https://a.example.com/1", "https://a.example.com/2", "http://a.example.com"]);
+        Action::AppletLink { pane, url, theirs: g.rng.coin() }
+    },
+    |g| {
         use crate::model::call_rows::{Go, Opened};
         if g.rng.one_in(3) {
             return Action::CallGo { go: Go::Task(g.rng.below(6) as _) };
@@ -5174,6 +5181,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ViewerConflict { choice: crate::caret::Choice::Diff, .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
+            | Action::AppletLink { .. }
             // A project's link, as `LinkOpen` or `RepoClick` (seed 63302).
             | Action::ProjectLink { .. }
             // A page a pane shows already is focused there (seed 19498).
@@ -9256,6 +9264,7 @@ impl Run {
                 action,
                 Some(
                     Action::LinkOpen { .. }
+                        | Action::AppletLink { .. }
                         | Action::CallGo { .. }
                         | Action::PrOpen { browser: false, .. }
                         | Action::CityPrOpen { browser: false, .. }
@@ -11559,7 +11568,14 @@ impl Run {
                 }
                 // A web pane goes where the user typed, a web page or a file; steps by the user's ‹ › ↻ alone.
                 Effect::WebLoad { pane, url } => {
-                    ensure!(user && matches!(action, Action::InlineSubmit), "{origin:?}'s {action:?} loaded {url}");
+                    // Their address, or a link of an app's in the web pane that is its own.
+                    let sent = match &action {
+                        Action::AppletLink { pane: app, theirs, .. } => {
+                            !theirs && m.applets.beside.get(app) == Some(pane)
+                        }
+                        _ => matches!(action, Action::InlineSubmit),
+                    };
+                    ensure!(user && sent, "{origin:?}'s {action:?} loaded {url}");
                     let web = crate::model::web::page_url(url).as_deref() == Some(url.as_str());
                     ensure!(web, "{url} is loaded in pane {pane}");
                 }

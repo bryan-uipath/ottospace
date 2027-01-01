@@ -646,7 +646,7 @@ impl Workspace {
         // First: what an app lists is asked before its page's first call is.
         self.applets_opened(window, cx);
         let mut loaded = Vec::new();
-        for (pane, line) in self.web.applet_take() {
+        for (pane, line, at) in self.web.applet_take() {
             let Some((ask, id)) = applets::ask(&line).zip(self.applet_in(pane)) else { continue };
             // Said by the page before this one (Design gave the pane another): it is nobody's, whatever it says it is.
             let Some(load) = self.web.applet_doc(pane, &ask.doc) else { continue };
@@ -678,12 +678,11 @@ impl Workspace {
                 _ => {}
             }
             let mut ask = ask;
-            let (of, at) = (who.clone(), ask.clone());
             let call = match &ask.call {
-                Ok(Call::Fetch(request)) => Some(network::Call::fetch(of, pane, at, request.clone())),
+                Ok(Call::Fetch(request)) => Some(network::Call::fetch(who.clone(), pane, ask.clone(), request.clone())),
                 Ok(Call::Open { url }) => {
-                    let click = self.web.applet_clicked(pane, &ask.doc);
-                    Some(network::Call::open(of, pane, at, url, click))
+                    let click = self.web.applet_clicked(pane, &ask.doc, at);
+                    Some(network::Call::open(who.clone(), pane, ask.clone(), url, click))
                 }
                 _ => None,
             };

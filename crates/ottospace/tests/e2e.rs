@@ -43310,7 +43310,8 @@ fn apps_section_opens_an_allowed_site_by_the_users_click_alone() {
     let (home, app) = (temp.join("home"), temp.join("home/apps/board"));
     std::fs::create_dir_all(&app).unwrap();
     std::fs::write(app.join("app.json"), r#"{"name": "Made-up board", "uses": {"links": ["example.com"]}}"#).unwrap();
-    // Four bands, top to bottom: two opens in one click, a link, a link to a site it does not list, and ↵ on a button.
+    // Four bands, top to bottom: two opens in one click, a link, a link to a site it does not list, and a button that loads
+    // the page anew on a click and opens on ↵.
     let page = r##"<!doctype html><style>button, a { position: fixed; left: 0; width: 100%; height: 25vh; font-size: 20px }</style>
     <button id=b style="top:0">Open</button><a style="top:25vh" href="https://example.com/link#two">Link</a>
     <a style="top:50vh" href="https://example.org/">Other</a><button id=k style="top:75vh">Key</button>
@@ -43322,7 +43323,9 @@ fn apps_section_opens_an_allowed_site_by_the_users_click_alone() {
             await taloplex.store.set("got", all);
         };
         b.onclick = () => { open("https://example.com/one"); open("https://example.com/two"); };
+        k.onclick = e => e.detail && location.reload();
         k.onkeydown = e => e.key === "Enter" && open("https://example.com/key");
+        k.focus();
         await taloplex.ready();
         await open("https://example.com/alone");
     </script>"##;
@@ -43381,9 +43384,32 @@ fn apps_section_opens_an_allowed_site_by_the_users_click_alone() {
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(opened(&otto), (vec![], 1), "a site it does not list, and a client's click");
 
+    // The click that loads it anew opens nothing in the new page.
     otto.user_click(band(3.));
+    got(json!(["unavailable"]));
+    assert_eq!(opened(&otto), (vec![], 1));
     otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     beside("↵");
+
+    // Two links share a pane. Typed in, it is the user's: the next link gets its own.
+    otto.user_click(band(0.));
+    let first = otto.wait_for("a click", |o| opened(o).0.first().copied());
+    std::thread::sleep(Duration::from_millis(600));
+    otto.user_click(band(1.));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(opened(&otto).0, [first], "its links share one pane");
+    otto.call(json!({"cmd": "key", "keys": "a", "as": "user"}));
+    otto.user_click(band(0.));
+    let second = otto.wait_for("one of its own", |o| opened(o).0.iter().copied().find(|id| *id != first));
+    std::thread::sleep(Duration::from_millis(600));
+    otto.user_click(band(1.));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(opened(&otto).0, [first, second], "the first still shows that link's page");
+    for web in [first, second] {
+        otto.call(json!({"cmd": "close", "pane": web}));
+    }
+    otto.wait_for("both closed", |o| opened(o).0.is_empty().then_some(()));
+    std::thread::sleep(Duration::from_millis(300));
 
     // Taken back: its next click asks nothing of the page, and opens nothing until it is allowed again.
     otto.user_click(at(otto.control(&format!("slot-dots:{pane}")), 0.5, 0.5));

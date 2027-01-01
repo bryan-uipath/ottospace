@@ -233,6 +233,8 @@ pub struct Apps {
     pub(crate) asked: u64,
     /// The panes whose dialog the user put off (×): not asked there again until the app is opened anew.
     pub(crate) put_off: BTreeSet<crate::PaneId>,
+    /// The web pane each app's links share, by the app's pane, while it is still the app's (`Model::applet_link`).
+    pub beside: BTreeMap<crate::PaneId, crate::PaneId>,
 }
 
 impl Apps {

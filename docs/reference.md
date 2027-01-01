@@ -2671,9 +2671,10 @@ so a site counts in the dialog's line on where what the app has could go.
 
 | | |
 |---|---|
-| A click | The page opens in a web pane beside the app, by the same rule as any link of Taloplex's: a pane open on that very address is shown instead. It has your default profile for web panes; the app can't read it |
+| A click | The page opens in a web pane beside the app, in your default profile; the app can't read it, nor learn which pane it is |
+| The next click | The app's links share that pane: the page takes the place of the one there. It gets a pane of its own once you closed the first or made it yours: typed, clicked, pasted or dropped a file in it, went elsewhere there, gave it another profile, or moved it to another workspace or the second display. A task's act in it counts as yours; a page's own redirect (a sign-in) does not. A pane already on that very address is shown as it is, whatever its profile |
 | ⌘click | In your browser |
-| What opens it | `taloplex.open(url)`, or a plain `<a href>`, as you click or press ↵ in the app: one page for each, within 2 s. Never the app by itself, nor an agent's click |
+| What opens it | `taloplex.open(url)`, or a plain `<a href>`, as you click or press ↵ in the app: one page for each, within 2 s. Never the app by itself, nor an agent's click. A click on a site you have not answered for asks; click again once you allowed it |
 | Opens nothing | A site not listed or that you blocked (`not_approved`); `http:`, a port, a login in the address (`bad_input`); no click of yours, or a draft in Design (`unavailable`) |
 
 **GitHub, as you.** `"api.github.com": {"login": "gh", "access": "read"}` asks with your `gh` login; the login is its own line, and for

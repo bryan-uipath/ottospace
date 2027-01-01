@@ -180,8 +180,10 @@
   };
   // A link opens as `open` does: the page itself goes nowhere. After the app's own handlers, which may prevent it.
   addEventListener("click", e => {
-    const at = e.composedPath().find(at => at instanceof HTMLAnchorElement && at.protocol === "https:");
-    if (at) setTimeout(() => e.defaultPrevented || ask("open", undefined, at.href).catch(() => {}));
+    const at = e.isTrusted && e.composedPath().find(at => at instanceof HTMLAnchorElement && at.protocol === "https:");
+    // As it is clicked: a handler may use the element for another page.
+    const url = at && at.href;
+    if (url) setTimeout(() => e.defaultPrevented || ask("open", undefined, url).catch(() => {}));
   }, true);
   // Four at a time, as Taloplex makes them: the rest wait here, not refused as busy.
   let out = 0;
@@ -218,7 +220,7 @@
       return turn(() => ask("fetch", undefined, JSON.stringify(asks)));
     },
     // A page of a site in `links` of `app.json` the user allowed: beside, or with ⌘ in their browser. Once for each click.
-    open: async url => ask("open", undefined, String(url)),
+    open: async url => ask("open", undefined, String(url).toWellFormed()),
     // A line in Taloplex's log: a word, and numbers, yes or no by word. Past its few an hour it is counted, not refused.
     log: async (name, fields = {}) => ask("log", name, JSON.stringify(fields)),
     theme: Object.freeze({

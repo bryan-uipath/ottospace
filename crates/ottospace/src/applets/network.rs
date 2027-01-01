@@ -19,7 +19,7 @@ use ottospace_core::applets::gh::{self, Asked};
 use ottospace_core::applets::grants::{Access, Called, Card, Line, Use};
 use ottospace_core::applets::log::{Did, SLOW_MS, Said, Who};
 use ottospace_core::applets::{Ask, Refused};
-use ottospace_core::{Action, Origin, PaneId, calendar, theme};
+use ottospace_core::{Action, Effect, Origin, PaneId, calendar, theme};
 
 use super::{Bound, Listed, Place, STORE, Work, script};
 use crate::look::rgb;
@@ -48,7 +48,8 @@ pub(super) enum What {
     /// `gh`: as its line says, that makes it.
     Fetch { request: Request, gh: Option<Asked> },
     /// Its page opened, in the user's browser or a pane beside: as their click says, never the app.
-    Open { browser: bool },
+    /// `at`: when they made it.
+    Open { browser: bool, at: Instant },
 }
 
 /// What an app's files said as it opened, or its page asked.
@@ -191,12 +192,20 @@ impl Call {
         Ok(Self { pane, ask, what, url, host, who, listed: false, repository: None })
     }
 
-    /// `click`: whether the user's click that asks for it had ⌘. None: they made none, or it opened a page already.
-    pub(super) fn open(who: Who, pane: PaneId, ask: Ask, url: &str, click: Option<bool>) -> Result<Self, Refused> {
+    /// `click`: the user's click that asks for it, and whether it had ⌘. None: they made none, or it opened a page
+    /// already.
+    pub(super) fn open(
+        who: Who,
+        pane: PaneId,
+        ask: Ask,
+        url: &str,
+        click: Option<(Instant, bool)>,
+    ) -> Result<Self, Refused> {
         let (url, host) = target(url).ok_or(Refused::BadInput)?;
         // As `Action::LinkOpen` reads it.
         ottospace_core::links::target(&url, None).ok_or(Refused::BadInput)?;
-        let what = What::Open { browser: click.ok_or(Refused::Unavailable)? };
+        let (at, browser) = click.ok_or(Refused::Unavailable)?;
+        let what = What::Open { browser, at };
         Ok(Self { pane, ask, what, url, host, who, listed: false, repository: None })
     }
 
@@ -471,11 +480,21 @@ impl Workspace {
         }
     }
 
-    /// A page opens as the user's click on a link of ottospace's own does: `browser`, or a pane beside the app's.
+    /// A page opens: in the user's `browser`, or in the web pane beside the app that its links share.
     fn applet_open(&mut self, call: &Call, browser: bool, window: &Window, cx: &mut Context<Self>) {
-        let open = Action::LinkOpen { url: call.url.clone(), pane: Some(call.pane), browser };
+        let (pane, url) = (call.pane, call.url.clone());
+        let theirs = self.model.applets.beside.get(&pane).is_some_and(|web| web::used(*web));
+        let open = match browser {
+            true => Action::LinkOpen { url, pane: Some(pane), browser },
+            false => Action::AppletLink { pane, url, theirs },
+        };
         // The click was theirs (`Pages::applet_clicked`).
-        self.dispatch(open, Origin::User, window, cx);
+        for effect in self.dispatch(open, Origin::User, window, cx) {
+            // Sent there by the app's link: nothing of the user's is in it yet.
+            if let Effect::WebLoad { pane, .. } = effect {
+                web::unused(pane);
+            }
+        }
         self.web.applet_run(call.pane, &script(&call.ask, Ok("null".into())));
     }
 
@@ -484,8 +503,11 @@ impl Workspace {
         let Some((app, call)) = self.applets.network.waiting.remove(&n) else { return };
         let (request, gh) = match &call.what {
             What::Fetch { request, gh } => (request.clone(), gh.clone()),
-            What::Open { browser } => {
-                return match may {
+            What::Open { browser, at } => {
+                // Its files were slow to read: the user is elsewhere by now.
+                let late = !ottospace_core::ax_web::users_click(at.elapsed(), None)
+                    || self.web.applet_doc(call.pane, &call.ask.doc).is_none();
+                return match may.and(if late { Err(Refused::Unavailable) } else { Ok(()) }) {
                     Ok(()) => self.applet_open(&call, *browser, window, cx),
                     Err(why) => self.applet_refused(&call, why),
                 };

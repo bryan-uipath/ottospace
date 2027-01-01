@@ -173,9 +173,9 @@ export type App = {
   /** Asks a host that `uses` of `app.json` lists and the user allowed, over `https:`. No redirect is followed. */
   fetch(url: string, how?: Request): Promise<{ status: number; body: string }>;
   /**
-   * Opens a page of a site that `links` in `uses` of `app.json` lists and the user allowed, `https:` only: in a pane beside
-   * the app, or with ⌘ in their browser. Only as the user clicks or presses ↵ in the app, one page each time. A plain
-   * `<a href>` to such a site does the same; any other link opens nothing.
+   * Opens a page of a site that `links` in `uses` of `app.json` lists and the user allowed, `https:` only: in the one pane
+   * beside the app that its links share, or with ⌘ in their browser. Only as the user clicks or presses ↵ in the app, one
+   * page each time. A plain `<a href>` to such a site does the same; any other link opens nothing.
    */
   open(url: string): Promise<void>;
   /** A line in the user's log, for work that is slow or fails: a fixed snake_case name, at most 8 fields, never text. */

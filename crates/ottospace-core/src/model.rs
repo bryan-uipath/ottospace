@@ -1630,6 +1630,13 @@ pub enum Action {
         pane: PaneId,
         url: String,
     },
+    /// The user's click on a link of the app in `pane`, to `url` (`grants`): its web pane beside goes there
+    /// (`Apps.beside`). `theirs`: the user typed or clicked in that one since, so it is no more the app's.
+    AppletLink {
+        pane: PaneId,
+        url: String,
+        theirs: bool,
+    },
     /// The user's ⌘-click on a terminal's link (`term_links::link_at`), or click on a chat's or
     /// viewer's: it opens in the browser, or with `web_panes` beside `pane` (none: the focused one).
     /// `browser`: the browser even with `web_panes` (a chat's ⌘-click, a terminal's without ⇧).
@@ -5003,6 +5010,7 @@ impl Action {
             | Action::PrOpen { .. }
             | Action::CityPrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::AppletLink { .. }
             | Action::CallGo { .. }
             | Action::WebOpen { .. }
             | Action::TerminalOpen { .. }
@@ -6101,6 +6109,7 @@ impl Action {
             | Action::PrOpen { .. }
             | Action::CityPrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::AppletLink { .. }
             | Action::CallGo { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
@@ -10181,7 +10190,7 @@ impl Model {
             }
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
-            Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+            Action::LinkOpen { .. } | Action::AppletLink { .. } => Some(crate::term_links::USERS_ALONE),
             Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
             Action::WebNew { .. }
             | Action::WebTools { .. }
@@ -11957,6 +11966,7 @@ impl Model {
             Action::LocalKept { pane, kept } => self.local_kept(pane, kept),
             Action::LocalForget { pane } => self.local_forget(pane, effects),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, Axis::Right, effects),
+            Action::AppletLink { pane, url, theirs } => self.applet_link(pane, url, theirs, effects),
             Action::CallGo { go } => self.call_go(go, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
@@ -20872,6 +20882,7 @@ mod tests {
         Action::LocalKept { .. },
         Action::LocalForget { .. },
         Action::LinkOpen { .. },
+        Action::AppletLink { .. },
         Action::CallGo { .. },
         Action::RestoreTasks { .. },
         Action::TaskAdd { .. },
@@ -21647,7 +21658,11 @@ mod tests {
             },
             Action::AppletMade { app: None, make: crate::applets::Start::Words { words: text() }.into() },
             Action::AppletUse(crate::applets::grants::Use {
-                call: Some(crate::applets::grants::Called { n: 1, host: "api.example.com".into(), does: crate::applets::grants::Access::Read }),
+                call: Some(crate::applets::grants::Called {
+                    n: 1,
+                    host: "api.example.com".into(),
+                    does: crate::applets::grants::Access::Read,
+                }),
                 pane: 1,
                 app: "wheel".into(),
                 uses: Vec::new(),
@@ -21677,6 +21692,7 @@ mod tests {
             Action::LocalKept { pane: 1, kept: true },
             Action::LocalForget { pane: 1 },
             Action::LinkOpen { url: text(), pane: None, browser: false },
+            Action::AppletLink { pane: 1, url: text(), theirs: false },
             Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
@@ -23635,7 +23651,7 @@ mod tests {
                         Some(crate::repos::USERS_ALONE)
                     }
                     Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
-                    Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::LinkOpen { .. } | Action::AppletLink { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
@@ -35417,7 +35433,7 @@ mod tests {
                         Some(crate::repos::USERS_ALONE)
                     }
                     Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
-                    Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::LinkOpen { .. } | Action::AppletLink { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }

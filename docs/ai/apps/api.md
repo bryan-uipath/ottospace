@@ -181,8 +181,12 @@ call that would write over the network, open a link, propose a task or raise a p
 - 1 MB out, 5 MB back, 30 s, 4 at a time; only while the app shows.
 
 **`taloplex.open`** (built). Opens a site listed in `links`, `https:` only: a click in a web
-pane beside the app, a ⌘click in your browser (decided 2026-12-30), as links in a conversation do (`Action::LinkOpen`): a pane
-already on that address is shown, any other page gets its own, in your default profile.
+pane beside the app, a ⌘click in your browser (decided 2026-12-30), in your default profile.
+
+- **An app's links share one web pane** (`Apps.beside`, by the app's pane): a click goes there, in place of the page it showed,
+  until you close it or make it yours (`web::used`: typed, clicked, pasted, dropped a file, went elsewhere; or moved it, or
+  changed its profile). Then the next gets its own. A page's own redirect is not yours. A pane already on that very address is
+  shown as it is. The page can't name a pane, nor learn what is in one.
 
 - Only as you click or press ↵ in the page, by ottospace's own record of your input, never the page's word nor an
   agent's click. One opening a click, within 2 s of it (`Pages::applet_clicked`). Never in a draft.
