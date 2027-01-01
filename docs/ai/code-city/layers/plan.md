@@ -103,6 +103,22 @@ committed with its code. Taloplex's own could be heat by `scripts/e2e-for.areas`
 - `cityLayer` alone at first; `command` and `section` there are refused, with why, until wanted.
 - The kinds stay the same closed set: a project gives data, not drawing code. A look they cannot give is a new kind, for all.
 
+### A part of your own file for one repository
+
+Bryan, 2027-01-01: "i guess we could have a section in our config that is scoped to a particular project". The repository's own file is what its team shares; this is what is yours alone, e.g. for
+one you are working on, and it is not committed there.
+
+```ts
+forRepo("~/code/web", () => {
+  cityLayer("Slow tests", { pins: async ({ folder }) => { /* any command: it is your file */ } });
+});
+```
+
+- What it registers is there in that repository and its worktrees alone: a layer is in the menu of its cities, and of no other's.
+- By the repository's folder on this Mac, not its name, which two can share. One that is not listed in Repos registers nothing, and `config check` says so.
+- `cityLayer` alone at first. A command or a section in it, later, would show only while that repository's workspace is in front.
+- It needs no box and no new yes: it is your `config.ts`, so it comes before the repository's own file.
+
 ## Drawing and speed
 
 | Kind | Drawn by |
@@ -137,7 +153,7 @@ Each works alone.
    makers, one e2e test with a made-up layer: off at first, picked, drawn, a miss counted, a failure keeps the marks, a client refused. Sentry in the docs.
 2. **`heat`**: a ground, so it takes Hot spots' place. → the bench's heat run. Trace in the docs.
 3. **`actions`**, with Trace's Choose trace….
-4. **A repository's `.ottospace/config.ts`**, as above: the box, and the menu's heading.
+4. **`forRepo`** in your own `config.ts`, as above; then **a repository's `.ottospace/config.ts`**, as above: the box, and the menu's heading.
 5. **`road`, `review.tour`**, read again as the tour changes, and Tour in `config.builtins.ts`. → `scripts/shot` beside `review-tour-city`.
 6. **Streets**, later: the road along the ground, in the GPU picture so that buildings hide it, its route round nested folders. The data stays the same.
 
