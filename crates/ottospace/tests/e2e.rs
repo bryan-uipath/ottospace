@@ -27920,6 +27920,11 @@ fn an_agent_saves_its_memory_and_its_next_task_is_given_it() {
         json!({"cmd": "agent_memory", "pass": pass, "note": "e2e needs a screen-7f3a", "key": "e2e", "scope": "repo"}),
     );
     assert!(saved["memory"]["section"].as_str().is_some_and(|s| s.ends_with("/repos/app")), "{saved}");
+    // This Mac's, in a file of its own beside the agents'.
+    let quirk = json!({"cmd": "agent_memory", "pass": pass, "note": "a quirk-7f3a", "key": "q", "scope": "machine"});
+    assert_eq!(save(quirk)["memory"], json!({"machine": "this Mac"}));
+    let machine = std::fs::read_to_string(root.join("home/machines/this Mac.md")).unwrap();
+    assert!(machine.contains("- [q] a quirk-7f3a"), "{machine}");
     assert_eq!(save(json!({"cmd": "agent_memory", "pass": pass, "note": "x", "key": "no spaces"}))["ok"], false);
     let file = otto.wait_for("bob's memory", |_| std::fs::read_to_string(agents.join("bob.memory.md")).ok());
     assert!(
@@ -27940,6 +27945,7 @@ fn an_agent_saves_its_memory_and_its_next_task_is_given_it() {
         std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("e2e needs a screen-7f3a"))
     });
     assert!(stdin.contains("<memory>") && stdin.contains("terse PRs-7f3a"), "{stdin}");
+    assert!(stdin.contains("a quirk-7f3a"), "{stdin}");
     // Gone from disk before the reply says so: a key with no note forgets it.
     let forgot = save(json!({"cmd": "agent_memory", "pass": pass, "key": "terse"}));
     assert_eq!(forgot["ok"], true, "{forgot}");
@@ -37482,6 +37488,17 @@ fn a_live_citys_hovered_beam_turns_with_its_picture() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The textures and buffers of 4 MB or more the app holds (`vmmap`): GPUI's atlas's smallest is 4 MB.
+fn big_textures(otto: &Otto) -> usize {
+    let out = Command::new("/usr/bin/vmmap").args(["-w", &otto.child.id().to_string()]).output().expect("vmmap");
+    assert!(out.status.success(), "vmmap: {}", String::from_utf8_lossy(&out.stderr));
+    let bytes = |line: &str| {
+        let (from, to) = line.strip_prefix("IOAccelerator (graphics)")?.split_whitespace().next()?.split_once('-')?;
+        Some(u64::from_str_radix(to, 16).ok()? - u64::from_str_radix(from, 16).ok()?)
+    };
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(bytes).filter(|bytes| *bytes >= 4 << 20).count()
+}
+
 /// The Metal drawables the app holds (`vmmap`): each live layer's, and the window's own.
 fn drawables(otto: &Otto) -> usize {
     let out = Command::new("/usr/bin/vmmap").args(["-w", &otto.child.id().to_string()]).output().expect("vmmap");
@@ -41774,6 +41791,12 @@ fn a_factorys_file_is_its_city() {
     otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
     city("work in its queue", &|c| c["demo"] == true && held(c) > 0);
     city("an item on a belt", &|c| c["moving"].as_u64() > Some(0));
+    // A picture replaced leaves the GPU: about 40 are made in this time.
+    let before = big_textures(&otto);
+    assert!(before > 0 || !says_shown(), "vmmap names no texture: nothing is counted");
+    std::thread::sleep(Duration::from_secs(2));
+    let after = big_textures(&otto);
+    assert!(after <= before + 5, "textures kept while it plays: {before}, then {after}");
     otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
     city("no work again", &|c| c["demo"] == false && c["moving"] == 0 && held(c) == 0);
 
@@ -44029,8 +44052,8 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     sneak_to(&otto, "machine-more:0");
     assert_eq!(otto.drawn()["row_menu"], Value::Null, "a client's sneak opens no menu");
     otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
-    assert_eq!(otto.drawn()["row_menu"]["items"][1]["item"], "remove_machine");
-    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["row_menu"]["items"][2]["item"], "remove_machine");
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     // A right click on the row as it asks opens nothing.
     let p = at(otto.control("machine:0"), 0.2, 0.5);
     for action in ["down", "up"] {
@@ -44040,7 +44063,7 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.user_click(at(otto.control("machine-keep:0"), 0.5, 0.5));
     assert_eq!(otto.control_opt("machine-remove:0"), None, "kept");
     otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| {
         let m = o.drawn()["machines"].clone();
@@ -44463,14 +44486,14 @@ echo $! > "$D/run"
     otto.wait_for("its link back", online);
     // Set up again, in its one row's menu: the same worker.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:6"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     let m = otto.wait_for("online again", online);
     assert_eq!(m["workers"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(std::fs::read_to_string(vm.0.join("installs")).unwrap(), "x\n", "the same build: installed once");
     // Removed: told over its link.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:6"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| (o.drawn()["machines"]["listening"] == false).then_some(()));
     otto.wait_for("the worker told", |_| {
@@ -44496,7 +44519,7 @@ echo $! > "$D/run"
     otto.wait_for("online once more", online);
     // Its menu's last: Delete machine….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:8"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));
@@ -45543,6 +45566,8 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
         std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("task_handoff"))
     });
     assert!(rig.stdin().is_empty(), "nothing runs there yet");
+    // Its machine lists it already.
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["counts"], "1 moving here");
     otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "half done-7f3a"}));
     let stdin = otto.wait_for("the agent there told", |_| Some(rig.stdin()).filter(|s| s.contains("<handoff>")));
     assert!(stdin.contains("half done-7f3a") && stdin.contains("fix it"), "{stdin}");

@@ -2176,7 +2176,7 @@ impl Workspace {
     /// Asks for the folders of the empty places on show, on the titles' cadence; takes the
     /// pictures made; forgets the places gone and drops the pictures none shows. Redraws when
     /// a read or a picture came.
-    pub(crate) fn read_city(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn read_city(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut roots = None;
         let exclude = Rules::live(self.model.city_layers.ground);
         let mut on_show: HashMap<String, Asked> = HashMap::new();
@@ -2368,7 +2368,8 @@ impl Workspace {
         let retired = std::mem::take(&mut drawn.retired);
         drop(drawn);
         for image in retired {
-            cx.drop_image(image, None);
+            // This window too: `None` misses the one being updated, and its texture stays for good.
+            cx.drop_image(image, Some(&mut *window));
         }
         if redraw {
             cx.notify();

@@ -169,6 +169,8 @@ runner and the trust with the least.
 14. **A process that stays**, for what is live, and a project's own `config.ts`, turned on in Repos. Proposed: [live.md](live.md).
 15. **`cityLayer(title, { pins | heat | road })`**: a layer of the code city. `pins`, `heat` and `actions` are built, the rest proposed, and with it a repository's own
     `.ottospace/config.ts`: [code-city/layers/plan.md](../code-city/layers/plan.md).
+14. **`tags(title, { mark, list, context })`**, who gives the names of `#` and `^`; and Projects as an extension on it, its notes and to-dos out of Rust. Proposed:
+    [projects.md](projects.md).
 
 ## Other ways
 
