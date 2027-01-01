@@ -21,6 +21,8 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
   (`Queued · 5 of 5 running`, no place: it goes stale; `Effect::Told`), gone at once when it starts (`Untold`); a reply's queue says it, no toast.
 - **Held by its repository** (`next in line · 3 of 3 running in app`): a line of its own; other repositories' tasks pass it, and it takes no place
   of the Mac's. Its repository is its new worktree's, else that of the checkout it works in.
+- **Every limit**: the status bar's `2 queued`, or a right click on its agents (`MenuOf::Limits`, `Action::HereLimit`, the user's
+  alone): this Mac's while you are at it, each repository's, and what the settings alone set.
 - **Set**: the menu of the repository's name in Repos (`Action::RepoLimit`), the user's alone; not in a group or under
   `OTTOSPACE_REPOS`, which have no entry to keep it in.
 - **Picked up**: for 5 minutes its row says `from the queue`.

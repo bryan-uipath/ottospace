@@ -5,16 +5,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Effect, Model, State, Subject};
 use crate::call::Phase;
 use crate::later::{Arm, Fresh, Later, Runs, Sends, When};
+use crate::row_menu::Item;
 use crate::tasks::{Task, TaskId};
 use crate::workers::WorkerId;
 
 /// `max_running_tasks` in the settings. 0: no limit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     /// While the user works at the Mac, and in a call.
@@ -72,6 +73,8 @@ pub(super) struct Line {
 
 /// A place in line: priority, since when it waits, then age.
 pub(super) type Turn = (u8, u64, TaskId);
+/// This Mac's limits the status bar's menu offers. 0: none.
+const HERE_PICKS: [usize; 7] = [0, 1, 2, 3, 5, 8, 10];
 /// A task in line is one more urgent for each hour it has waited, up to P2: a P1 still goes first.
 pub(super) const RAISE_MS: u64 = 60 * 60_000;
 const RAISED: u8 = 2;
@@ -85,7 +88,7 @@ const fn newest(priority: u8) -> Turn {
 }
 
 /// What a task in line waits for: who runs, and who waits with it (its hover card, the queue's tip).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct InLine {
     /// `2nd in line`.
     pub place: String,
@@ -207,6 +210,50 @@ impl Model {
             dir.max_running_tasks = most;
             effects.push(Effect::SaveRepos { dirs: self.repo_dirs.dirs.clone() });
         }
+    }
+
+    /// The user's pick in the status bar's task limits, written to the settings: this Mac's, while they are at it.
+    pub(crate) fn here_limit(&mut self, most: usize, effects: &mut Vec<Effect>) {
+        if self.limits.working != most {
+            self.limits.working = most;
+            effects.push(Effect::SaveLimits { limits: self.limits });
+        }
+    }
+
+    /// The status bar's task limits: this Mac's picks, then each repository with a limit, or a task that runs or
+    /// waits, then what the settings alone set.
+    pub(crate) fn limit_items(&self) -> Vec<Item> {
+        let now = Some(self.limits.working).filter(|most| !HERE_PICKS.contains(most));
+        let mut picks: Vec<usize> = HERE_PICKS.into_iter().chain(now).collect();
+        picks.sort();
+        let here = self.at_work_here();
+        let goes = here.iter().filter_map(|id| self.tasks.get(*id));
+        let goes = goes.chain(self.tasks.list.iter().filter(|task| self.waits_for_place(task)));
+        let busy: BTreeSet<&str> = goes.filter_map(|task| self.room_repo(task)).collect();
+        // One in a group, or of `OTTOSPACE_REPOS`, has no limit of its own to set.
+        let own = |path: &str| !self.repo_dirs.fixed && self.repo_dirs.dirs.iter().any(|dir| dir.path == path);
+        let listed = self.repos.iter().enumerate();
+        let listed = listed.filter(|(_, repo)| own(&repo.path));
+        let listed = listed.filter(|(_, repo)| self.repo_most(&repo.path) > 0 || busy.contains(repo.path.as_str()));
+        let repos = listed.filter_map(|(at, _)| u16::try_from(at).ok()).map(Item::LimitsOf);
+        picks.into_iter().map(Item::HereLimit).chain(repos).chain([Item::LimitSettings]).collect()
+    }
+
+    /// `ottospace: 3 of 3 running…`, `web: no limit, 2 running…`: the repository at `at` in Repos.
+    pub(crate) fn repo_limit_said(&self, at: u16) -> Option<String> {
+        let repo = self.repos.get(usize::from(at))?;
+        let running = self.at_work_in(&self.at_work_here(), &repo.path);
+        Some(match self.repo_most(&repo.path) {
+            0 => format!("{}: no limit, {running} running…", repo.name),
+            most => format!("{}: {running} of {most} running…", repo.name),
+        })
+    }
+
+    /// `Under the Curtain 10, atlas 2: in settings…`.
+    pub(crate) fn limits_elsewhere(&self) -> String {
+        let most = |most: usize| if most == 0 { "no limit".to_string() } else { most.to_string() };
+        let machines = self.workers.iter().map(|w| format!(", {} {}", w.name, most(self.machine_limit(w))));
+        format!("Under the Curtain {}{}: in settings…", most(self.limits.curtain), machines.collect::<String>())
     }
 
     /// By the agent, not the task's state alone: one put on hold in a turn works on.
@@ -1701,6 +1748,37 @@ pub(super) mod tests {
         let (second, _) = enter(&mut m, "second p2");
         assert_eq!(m.room_line(None), [urgent, low, usual, second]);
         assert_eq!(m.tasks.get(low).unwrap().priority, 4, "its own priority stays");
+    }
+
+    /// The status bar's menu: this Mac's limit picked and kept, a repository's from there, the settings' last. None of a
+    /// client's.
+    #[test]
+    fn the_status_bars_menu_holds_every_limit() {
+        use crate::row_menu::MenuOf;
+        let mut m = of_repos(5, 2);
+        enter(&mut m, "one >app");
+        enter(&mut m, "two >web");
+        let open = |row| Action::RowMenu { row, dots: None, keys: false };
+        m.update(open(MenuOf::Limits).sent_by(Origin::User));
+        let said = |m: &Model| {
+            let (_, items) = m.row_menu().unwrap();
+            items.iter().map(|item| m.menu_label(*item)).collect::<Vec<_>>()
+        };
+        let rows = said(&m);
+        assert_eq!(rows[..2], ["No task limit", "1 task at once"]);
+        let rest = ["✓ 5 tasks at once", "8 tasks at once", "10 tasks at once", "app: 1 of 2 running…"];
+        assert_eq!(rows[4..8], rest);
+        assert_eq!(rows[8..], ["web: no limit, 1 running…", "Under the Curtain 5: in settings…"]);
+        // To a repository's, and its pick kept as from Repos.
+        m.update(Action::RowMenuChoose { index: Some(7) }.sent_by(Origin::User));
+        assert_eq!(said(&m)[2], "✓ 2 tasks at once");
+        let effects = m.update(Action::RowMenuChoose { index: Some(3) }.sent_by(Origin::User));
+        assert!(effects.iter().any(|e| matches!(e, Effect::SaveRepos { .. })) && m.repo_most("/r/app") == 3);
+        m.update(open(MenuOf::Limits).sent_by(Origin::User));
+        let effects = m.update(Action::RowMenuChoose { index: Some(3) }.sent_by(Origin::User));
+        assert!(effects.contains(&Effect::SaveLimits { limits: Limits { working: 3, curtain: 5 } }), "{effects:?}");
+        assert_eq!((m.limits.working, m.row_menu().is_none()), (3, true));
+        assert!(m.refusal(&Action::HereLimit { most: 9 }, Origin::Socket).is_some());
     }
 
     /// Started by its turn in line, its row says so for a few minutes; started by the user, never.
