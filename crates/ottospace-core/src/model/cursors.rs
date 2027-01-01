@@ -1251,7 +1251,7 @@ mod tests {
         let (mut m, id) = at("a\nb\nc\nd\n", &[[2, 0]]);
         m.update(Action::ViewerComment { pane: id, line: 2 });
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let kept = |m: &Model| m.diff_comments.iter().map(|c| (c.rows, c.outdated)).collect::<Vec<_>>();
         assert_eq!(kept(&m), [([2, 2], false)]);
         click(&mut m, id, [0, 0], Pointer::Down { clicks: 1, shift: false });

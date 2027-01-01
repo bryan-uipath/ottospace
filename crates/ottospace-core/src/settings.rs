@@ -193,6 +193,13 @@ pub struct Settings {
     /// Per-runner command prefixes for account selection. Enables Try another account after a usage limit.
     #[serde(default)]
     pub account_switch: Option<std::collections::BTreeMap<String, String>>,
+    /// Per-runner shell commands that print `{"left": 72}`, the percent of usage left, for routines that pick
+    /// a model. Default: asked of the runner's CLI. Only the user can set them.
+    #[serde(default)]
+    pub usage_commands: Option<std::collections::BTreeMap<String, String>>,
+    /// Percent of usage left under which a routine's run passes a model over (`model_low`). Default: 15.
+    #[serde(default)]
+    pub model_cutoff: Option<i64>,
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
@@ -298,8 +305,8 @@ pub struct Settings {
     /// waits and offers "Open <App>".
     #[serde(default)]
     pub restore_apps: Option<bool>,
-    /// How the Tasks section groups its tasks: `state` (default) or `project`. Written when the
-    /// user picks one in the section's header.
+    /// How the Tasks section groups its tasks: `state` (default), `project` or `machine`. Written
+    /// when the user picks one in the section's header.
     #[serde(default)]
     pub tasks_view: Option<crate::model::TasksView>,
     /// Stay awake: `auto` (default) or `off`. Written when the user picks in the ☕
@@ -661,6 +668,11 @@ impl Terminal {
 }
 
 impl Settings {
+    /// `model_cutoff`, checked as it was read.
+    pub(crate) fn cutoff(&self) -> u8 {
+        self.model_cutoff.and_then(|left| u8::try_from(left).ok()).unwrap_or(crate::model_pick::CUTOFF)
+    }
+
     /// Reads the file's text. An empty file is the defaults. The error names the place, e.g.
     /// `unknown field "font_family" at line 1 column 28`.
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -725,7 +737,11 @@ impl Settings {
         }
         let commands = settings.agent_commands.iter().flatten().map(|(runner, text)| (runner, text, " {runner}"));
         let switches = settings.account_switch.iter().flatten().map(|(runner, text)| (runner, text, ""));
-        for (runner, command, after) in commands.chain(switches) {
+        let usage = settings.usage_commands.iter().flatten().map(|(runner, text)| (runner, text, "-usage --json"));
+        if let Some(left) = settings.model_cutoff.filter(|left| !(0..=100).contains(left)) {
+            return Err(format!("{left} is not a percent left, 0 to 100, e.g. 20"));
+        }
+        for (runner, command, after) in commands.chain(switches).chain(usage) {
             if crate::runner::RunnerId::named(runner).is_none() {
                 return Err(format!("{runner:?} is not `claude` or `codex`"));
             }
@@ -835,7 +851,9 @@ impl Settings {
             });
         }
         // Its text may be private: a wrong shape is said without it.
-        for (key, example) in [("agent_commands", "ja claude"), ("account_switch", "ja")] {
+        for (key, example) in
+            [("agent_commands", "ja claude"), ("account_switch", "ja"), ("usage_commands", "ja-usage --json")]
+        {
             let commands = keys.get(key);
             if commands
                 .is_some_and(|c| !c.as_object().is_some_and(|map| map.values().all(serde_json::Value::is_string)))
@@ -1443,6 +1461,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Told to the core again on each good read.
         agent_commands: _,
         account_switch: _,
+        usage_commands: _,
+        model_cutoff: _,
         default_agent: _,
         default_effort: _,
         agent_colors: _,
@@ -1752,8 +1772,16 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
 /// command may name one, a profile at `off` is named (`workspace` lists the others), a layout holds
 /// windows' titles.
-pub const WITHHELD: [&str; 7] =
-    ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles", "workers", "window_layouts"];
+pub const WITHHELD: [&str; 8] = [
+    "calendar_ics",
+    "calendar_email",
+    "agent_commands",
+    "account_switch",
+    "usage_commands",
+    "web_profiles",
+    "workers",
+    "window_layouts",
+];
 
 /// A problem's line (`key: why`), a private key's without what it says: that may quote the value.
 fn redacted(line: &str) -> String {
@@ -2114,6 +2142,20 @@ mod tests {
             assert!(wrong[0].starts_with("agent_commands: ") && wrong[0].contains(said), "{wrong:?}");
             assert!(!wrong[0].contains("private"), "its text is never said: {wrong:?}");
         }
+    }
+
+    #[test]
+    fn the_model_cutoff_is_a_percent_and_usage_commands_one_line_each() {
+        let read = |text: &str| Settings::read(text);
+        let (settings, wrong) = read(r#"{ "model_cutoff": 20, "usage_commands": { "claude": "ja-usage --json" } }"#);
+        assert_eq!((settings.cutoff(), wrong.len(), settings.usage_commands.unwrap().len()), (20, 0, 1));
+        for left in ["101", "300", "-5"] {
+            let (settings, wrong) = read(&format!(r#"{{ "model_cutoff": {left} }}"#));
+            assert_eq!(settings.cutoff(), crate::model_pick::CUTOFF);
+            assert_eq!(wrong, [format!("model_cutoff: {left} is not a percent left, 0 to 100, e.g. 20")]);
+        }
+        let (_, wrong) = read(r#"{ "usage_commands": { "claude": "a\nb" } }"#);
+        assert!(wrong[0].contains("ja-usage --json"), "{wrong:?}");
     }
 
     #[test]

@@ -1,0 +1,477 @@
+//! Who put the keyboard where it is. A request takes `a`, `d`, ↵ and digits, and a letter typed for a terminal is an
+//! answer once the keyboard has moved under it. So a request that waits has the keyboard only where the user's own
+//! step put it, and what another's step put there leaves as one comes.
+
+use super::{Action, Effect, Envelope, Mode, Model, Origin, PaneId, Section};
+use crate::list::ListRow;
+use crate::talk::Subject;
+use crate::tasks::TaskId;
+use crate::transcript::View;
+
+/// Why a client's ⌘L onto a waiting request is refused.
+pub const REQUEST_USERS: &str = "a request waits there: only the user moves the keyboard onto it";
+
+/// Why its ⌘L into an agent's own terminal is refused: what it asks there, ottospace doesn't see.
+pub const TERMINAL_USERS: &str = "its agent's terminal may ask at any time: only the user moves the keyboard into it";
+
+/// What has the keyboard, of what may ask.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Keyed {
+    /// The drawer's conversation, and its picked tab.
+    Talk(Subject, Subject),
+    /// A city's card, of this task.
+    City(TaskId),
+}
+
+/// The user's part in it (`Model::users_keys`). No part of what the model shows, so its `Debug` says nothing of it.
+#[derive(Clone, Default)]
+pub(crate) struct UsersKeys {
+    /// Where their own step last put the keyboard, while it is there.
+    at: Option<Keyed>,
+    /// The step being run is theirs, from a place that is.
+    step: bool,
+    /// It put the keyboard there, though it was there already (⌘L, a click).
+    put: bool,
+    /// It follows the user there, or goes back to them, whoever's step it is (`keys_stay_users`).
+    stay: bool,
+    /// The pane in focus before another moved the keyboard, which gets it back.
+    from: Option<PaneId>,
+    /// Another opened the list or the menu that has the keyboard: a letter the user types for a terminal may choose
+    /// in it.
+    others: bool,
+    /// What the list selects by the user's own steps alone, since they opened it. None once anyone else changed it.
+    row: Option<Selected>,
+}
+
+impl std::fmt::Debug for UsersKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UsersKeys")
+    }
+}
+
+/// The list's section and its selected row: its index says nothing once the rows change.
+type Selected = (Option<Section>, ListRow);
+
+impl Model {
+    /// One step (`update_step`), then whose the keyboard is. A request that waits has it only by the user's own move
+    /// there, from a place they put it: not from a list, a menu or a conversation another put it in.
+    pub fn update(&mut self, sent: impl Into<Envelope>) -> Vec<Effect> {
+        let sent = sent.into();
+        let theirs = sent.origin == Origin::User;
+        // ⌘L and a click in the conversation: the user's, wherever the keyboard was.
+        let goes = matches!(sent.action, Action::TalkKeys { on: true });
+        let (was, focused, mode) = (self.keyed(), self.focused, self.mode());
+        let users_was = was.is_none() || self.keys_are_users();
+        let row = if theirs { self.selected() } else { None };
+        let own_list = row == self.users_keys.row;
+        let listed = self.list.is_some();
+        let user = theirs && (goes || !self.users_keys.others && (own_list || !listed));
+        let outer = std::mem::replace(&mut self.users_keys.step, user);
+        let mut effects = self.update_step(sent);
+        self.users_keys.step = outer;
+        let (put, stay) = (std::mem::take(&mut self.users_keys.put), std::mem::take(&mut self.users_keys.stay));
+        let now = self.keyed();
+        // ↵ or ⌃G where a client put the keyboard leaves it a client's.
+        let users = stay || user && (users_was || goes || now != was);
+        if put || stay || now != was {
+            self.users_keys.from = focused.filter(|_| now.is_some() && !users);
+            self.users_keys.at = now.filter(|_| users);
+        }
+        if theirs {
+            let own = if listed { own_list } else { user };
+            self.users_keys.row = self.selected().filter(|_| own);
+        }
+        let menu = |mode| {
+            matches!(
+                mode,
+                Mode::List | Mode::Pick | Mode::Palette | Mode::Clone | Mode::Sneak | Mode::Inline | Mode::Confirm
+            )
+        };
+        let now = self.mode();
+        self.users_keys.others = menu(now) && if now == mode { self.users_keys.others } else { !user };
+        self.keys_taken_back(&mut effects);
+        effects
+    }
+
+    /// None with no list open: its rows are read only then.
+    fn selected(&self) -> Option<Selected> {
+        let at = self.list?;
+        let row = self.list_rows().into_iter().nth(at)?;
+        Some((self.sidebar(), row))
+    }
+
+    /// A request that waits where the user did not put the keyboard: it goes back to the pane it came from.
+    fn keys_taken_back(&mut self, effects: &mut Vec<Effect>) {
+        if self.keys_are_users() {
+            return;
+        }
+        let asks = self.talk_asks();
+        let talk = self.talk.as_mut().filter(|talk| talk.keys && asks);
+        let taken = talk.map(|talk| talk.keys = false).is_some();
+        self.city_card.iter_mut().for_each(|card| card.keys = false);
+        let from = self.users_keys.from.take_if(|_| taken);
+        let Some(id) = from.filter(|id| self.focused != Some(*id)) else { return };
+        if self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(&id)) {
+            self.focus(id, effects);
+        }
+    }
+
+    fn keyed(&self) -> Option<Keyed> {
+        if let Some(card) = self.city_card.filter(|card| card.keys) {
+            return Some(Keyed::City(card.task));
+        }
+        let talk = self.talk.as_ref().filter(|talk| talk.keys)?;
+        Some(Keyed::Talk(talk.task.clone(), self.lane(&talk.task)))
+    }
+
+    /// The keyboard is in the conversation, or a city's card, because the user put it there: what gives it back to
+    /// the conversation later (a closed palette, the box, a workspace) gives back only that.
+    pub(crate) fn keys_are_users(&self) -> bool {
+        let now = self.keyed();
+        now.is_some() && now == self.users_keys.at
+    }
+
+    /// The step being run may put the keyboard on a request that waits: the user's, or one that gives them back
+    /// their place (`keys_stay_users`). Noted, if so.
+    pub(super) fn may_key_request(&mut self) -> bool {
+        self.users_keys.put |= self.users_keys.step;
+        self.users_keys.step || self.users_keys.stay
+    }
+
+    /// The keyboard follows the user's own words there, their conversation's new name, or goes back to their place
+    /// as what was over it closes: theirs, whoever's step it is.
+    pub(super) fn keys_stay_users(&mut self) {
+        self.users_keys.stay = true;
+    }
+
+    /// A request waits in the drawer's conversation, or may: its CLI's own terminal asks unseen by ottospace.
+    pub(super) fn talk_asks(&self) -> bool {
+        self.request_refusal().is_some()
+    }
+
+    /// Why a client puts no keyboard there now.
+    pub(super) fn request_refusal(&self) -> Option<&'static str> {
+        let of = self.addressed(&self.talk.as_ref()?.task);
+        if self.chat(&of).is_some_and(|chat| chat.card_shown().is_some()) {
+            return Some(REQUEST_USERS);
+        }
+        (self.talk_live(&of) && self.talk_view(&of) == View::Terminal).then_some(TERMINAL_USERS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::chat::tests::{card, events, two_live};
+    use super::super::{Axis, Kind};
+    use super::*;
+
+    /// A conversation on show whose request waits, and the user in a terminal beside it.
+    fn asked_beside() -> (Model, Subject) {
+        let (mut m, of) = beside();
+        ask(&mut m, &of);
+        (m, of)
+    }
+
+    /// The terminal the user is in.
+    fn there(m: &Model) -> bool {
+        m.mode() == Mode::Normal && m.focused.and_then(|id| m.pane(id)).is_some_and(|p| p.kind == Kind::Terminal)
+    }
+
+    fn beside() -> (Model, Subject) {
+        let mut m = two_live();
+        let of = m.talk.as_ref().unwrap().task.clone();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let talk = m.talk.as_ref().unwrap();
+        assert!(talk.open && !talk.keys && talk.task == of, "{talk:?}");
+        (m, of)
+    }
+
+    fn ask(m: &mut Model, of: &Subject) {
+        events(m, of, vec![crate::transcript::Event::TurnStarted, card(1, false)]);
+        assert!(m.talk_asks());
+    }
+
+    /// The user's next letter would answer: the conversation has the keyboard.
+    fn answers(m: &Model) -> bool {
+        m.talk_asks() && m.talk.as_ref().is_some_and(|talk| talk.keys)
+    }
+
+    /// Focus put there by a client while nothing waited.
+    fn clients_there() -> (Model, Subject) {
+        let (mut m, of) = beside();
+        m.update(Action::TalkKeys { on: true }.sent_by(Origin::Socket));
+        assert_eq!(m.mode(), Mode::Talk, "no request: as ever");
+        (m, of)
+    }
+
+    #[test]
+    fn a_client_moves_no_keyboard_onto_a_request_and_the_user_does() {
+        let (mut m, _) = asked_beside();
+        let keys = || Action::TalkKeys { on: true };
+        assert_eq!(m.refusal(&keys(), Origin::Socket), Some(REQUEST_USERS));
+        for origin in [Origin::Socket, Origin::System] {
+            m.update(keys().sent_by(origin));
+            assert!(!m.talk.as_ref().unwrap().keys, "{origin:?}");
+        }
+        m.update(keys());
+        assert!(answers(&m));
+        // There already, by the user: another's changes nothing.
+        assert_ne!(m.refusal(&keys(), Origin::Socket), Some(REQUEST_USERS));
+        m.update(keys().sent_by(Origin::Socket));
+        assert!(answers(&m));
+    }
+
+    /// The keyboard is moved first, and the request comes after.
+    #[test]
+    fn a_request_takes_no_keyboard_a_client_put_there_and_the_users_own_move_does() {
+        let (mut m, of) = clients_there();
+        // Typed for the terminal, and gone into the draft: no move of theirs.
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("c".into()) });
+        ask(&mut m, &of);
+        assert!(there(&m), "back in the terminal: {:?}", m.focused);
+        m.update(Action::TalkKeys { on: true });
+        assert!(answers(&m), "the user's ⌘L or click");
+    }
+
+    /// A client opens the list onto the conversation: the Space of the user's `git add` opens it, and `a` answers nothing.
+    #[test]
+    fn a_space_typed_into_a_clients_list_puts_no_keyboard_on_a_request() {
+        for by in [Origin::Socket, Origin::User] {
+            let listed = || listed(Section::Tasks).0;
+            let rows = listed().list_rows().len();
+            let opened = (0..rows).filter(|row| {
+                let mut m = listed();
+                m.update(Action::FocusList.sent_by(by));
+                let delta = *row as i32 - m.list.unwrap_or_default() as i32;
+                m.update(Action::ListMove { delta }.sent_by(by));
+                m.update(Action::ListChoose { axis: Axis::Right });
+                answers(&m)
+            });
+            assert_eq!(opened.count() > 0, by == Origin::User, "{by:?}, of {rows}");
+        }
+    }
+
+    /// `asked_beside`, with this section open.
+    fn listed(section: Section) -> (Model, Subject) {
+        let (mut m, of) = asked_beside();
+        m.set_sidebar(Some(section));
+        (m, of)
+    }
+
+    /// The user goes to row `at` of the open section.
+    fn go_to(m: &mut Model, at: usize) {
+        m.update(Action::FocusList);
+        m.update(Action::ListMove { delta: at as i32 - m.list.unwrap() as i32 });
+        assert_eq!(m.list, Some(at));
+    }
+
+    /// One that sorts above the others.
+    fn new_task() -> Action {
+        Action::TaskAdd {
+            title: "new".into(),
+            priority: 1,
+            state: crate::tasks::State::Running,
+            tab: None,
+            assign: Default::default(),
+        }
+    }
+
+    /// The same place in the list, another section under it: the user's Space chooses what the client put there.
+    #[test]
+    fn a_client_changing_the_section_puts_no_request_under_the_users_choice() {
+        let at = {
+            let (m, of) = listed(Section::Tasks);
+            m.list_rows().iter().position(|row| *row == ListRow::Task(of.task().unwrap())).unwrap()
+        };
+        for by in [Origin::Socket, Origin::User] {
+            let (mut m, _) = listed(Section::Repos);
+            let repo = |n| crate::repos::Repo {
+                name: format!("r{n}"),
+                path: format!("/code/r{n}"),
+                branch: None,
+                worktrees: vec![],
+            };
+            m.update(Action::SetRepos { repos: (0..4).map(repo).collect() }.sent_by(Origin::System));
+            go_to(&mut m, at);
+            m.update(Action::ToggleSection { section: Section::Tasks }.sent_by(by));
+            assert_eq!(m.list, Some(at), "{by:?}");
+            m.update(Action::ListChoose { axis: Axis::Right });
+            assert_eq!(answers(&m), by == Origin::User, "{by:?}");
+        }
+    }
+
+    /// The selected row goes, and the request's slides under the selection: by a client, or by nobody.
+    #[test]
+    fn a_request_that_slides_under_the_selection_gets_no_keyboard() {
+        for by in [Origin::Socket, Origin::System] {
+            let (mut m, of) = listed(Section::Tasks);
+            let asked = of.task().unwrap();
+            // Above the request in its group, and no agent of its own: it can go.
+            let Action::TaskAdd { title, priority, tab, assign, .. } = new_task() else { unreachable!() };
+            let state = crate::tasks::State::NeedsYou;
+            m.update(Action::TaskAdd { title, priority, state, tab, assign }.sent_by(Origin::System));
+            let above = m.tasks.list.iter().map(|task| task.id).max().unwrap();
+            let at = m.list_rows().iter().position(|row| *row == ListRow::Task(above)).unwrap();
+            go_to(&mut m, at);
+            m.update(Action::TaskDismiss { id: above }.sent_by(by));
+            assert_eq!(m.list_rows().get(at), Some(&ListRow::Task(asked)), "slid: {:?}", m.list_rows());
+            assert_eq!(m.list, Some(at));
+            m.update(Action::ListChoose { axis: Axis::Right });
+            assert!(
+                m.talk.as_ref().is_some_and(|talk| talk.open) && !answers(&m),
+                "{by:?}: shown, without the keyboard"
+            );
+        }
+    }
+
+    /// Nobody's step slid the request under the selection: a key of the user's that chooses nothing makes it no more
+    /// theirs, whatever it is, and their own move to it does.
+    #[test]
+    fn a_users_key_that_chooses_nothing_takes_no_slid_row_as_theirs() {
+        let slid = || {
+            let (mut m, of) = listed(Section::Tasks);
+            let asked = ListRow::Task(of.task().unwrap());
+            let at = m.list_rows().iter().position(|row| *row == asked).unwrap();
+            go_to(&mut m, at);
+            // As a poll would: another row at the same place, the selection not following.
+            m.users_keys.row = Some((m.sidebar(), ListRow::Task(TaskId::MAX)));
+            m
+        };
+        for action in super::super::tests::samples() {
+            let mut m = slid();
+            let row = m.selected();
+            m.update(action.clone());
+            if m.list.is_none() || m.selected() != row {
+                continue;
+            }
+            m.update(Action::ListChoose { axis: Axis::Right });
+            assert!(!answers(&m), "{action:?}");
+        }
+        let mut m = slid();
+        m.users_keys.row = m.selected();
+        m.update(Action::ListMove { delta: 1 });
+        m.update(Action::ListMove { delta: -1 });
+        m.update(Action::ListChoose { axis: Axis::Right });
+        assert!(answers(&m), "a normal move, then ↵");
+    }
+
+    /// The user's ↵ typed where a client put the keyboard, before anything asks: still the client's place.
+    #[test]
+    fn a_users_words_where_a_client_put_the_keyboard_make_it_no_more_theirs() {
+        for action in super::super::tests::samples() {
+            if matches!(action, Action::TalkKeys { on: true }) {
+                continue;
+            }
+            let (mut m, of) = clients_there();
+            let was = m.keyed();
+            m.update(action.clone());
+            if m.keyed() == was {
+                assert!(!m.keys_are_users(), "{action:?} of {of:?}");
+            }
+        }
+    }
+
+    /// A client's fold of the group over the request, and its new row there: the selection follows its row, or the
+    /// row that took its place is not the user's choice.
+    #[test]
+    fn a_clients_fold_or_new_row_leaves_the_users_choice_the_row_they_chose() {
+        let rows = listed(Section::Tasks).0.list_rows();
+        let headings = rows.iter().filter_map(|row| match row {
+            ListRow::Heading(heading) => Some(Action::ToggleGroup { heading: *heading }),
+            _ => None,
+        });
+        for action in headings.chain([new_task()]) {
+            for at in 0..rows.len() {
+                let (mut m, of) = listed(Section::Tasks);
+                go_to(&mut m, at);
+                m.update(action.clone().sent_by(Origin::Socket));
+                let same = m.selected().is_some_and(|(_, row)| row == rows[at]);
+                m.update(Action::ListChoose { axis: Axis::Right });
+                let want = same && rows[at] == ListRow::Task(of.task().unwrap());
+                assert_eq!(answers(&m), want, "{action:?}, row {at}");
+            }
+        }
+    }
+
+    /// The user's place under the key reference stays theirs, though a client closes it.
+    #[test]
+    fn a_client_closing_the_key_reference_gives_the_user_their_request_back() {
+        for asks_first in [true, false] {
+            let (mut m, of) = beside();
+            m.update(Action::TalkKeys { on: true });
+            if asks_first {
+                ask(&mut m, &of);
+            }
+            m.update(Action::ToggleKeys);
+            m.update(Action::CloseKeys.sent_by(Origin::Socket));
+            if !asks_first {
+                ask(&mut m, &of);
+            }
+            assert!(answers(&m), "{asks_first}");
+        }
+    }
+
+    /// What closes gives the keyboard back: a client's place is no more the user's for it.
+    #[test]
+    fn the_users_step_over_a_clients_place_makes_it_no_more_theirs() {
+        let overs = [
+            (Action::ToggleKeys, Action::CloseKeys),
+            (Action::OpenCompose { text: String::new() }, Action::CloseCompose),
+        ];
+        for (open, close) in overs {
+            for users in [false, true] {
+                let (mut m, of) = clients_there();
+                if users {
+                    m.update(Action::TalkKeys { on: true });
+                }
+                m.update(open.clone());
+                m.update(close.clone());
+                ask(&mut m, &of);
+                assert_eq!(answers(&m), users, "{open:?}");
+            }
+        }
+    }
+
+    /// A client starts the labels, or types the first letter: the user's next, typed for a terminal, presses nothing.
+    #[test]
+    fn a_label_a_client_began_is_not_ended_by_the_users_letter() {
+        for clients in 0..3 {
+            let (mut m, _) = asked_beside();
+            let by = |n: usize| if clients == n { Origin::Socket } else { Origin::User };
+            let frame = |n: usize| crate::ax::Frame { x: n as f64 * 30., y: 0., w: 20., h: 20. };
+            let source = |n| crate::ax::Source::Own { id: format!("c{n}") };
+            let control =
+                |n| crate::ax::Target { beside: false, frame: frame(n), source: source(n), clip: None, key: None };
+            let targets = (0..40).map(control).collect();
+            m.update(Action::Sneak { targets }.sent_by(by(1)));
+            let labels = &m.sneak.as_ref().unwrap().targets;
+            let label = labels.iter().map(|t| t.label.clone()).find(|label| label.len() == 2).unwrap();
+            m.update(Action::SneakType { text: label[..1].into() }.sent_by(by(2)));
+            let pressed = m.update(Action::SneakType { text: label[1..].into() });
+            assert_eq!(pressed.iter().any(|e| matches!(e, Effect::Activate { .. })), clients == 0, "{clients}");
+            assert!(m.sneak.is_none());
+        }
+    }
+
+    #[test]
+    fn a_request_where_the_user_is_takes_their_key_whatever_others_do() {
+        let (mut m, of) = beside();
+        m.update(Action::TalkKeys { on: true });
+        ask(&mut m, &of);
+        assert!(answers(&m));
+        m.update(Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::Socket));
+        assert!(answers(&m), "a client's pane beside takes no keys");
+    }
+
+    /// Every action there is, sent by another while the user types in a terminal: the next letter answers nothing.
+    #[test]
+    fn no_step_of_anothers_makes_the_users_next_letter_an_answer() {
+        for action in super::super::tests::samples() {
+            for origin in [Origin::Socket, Origin::System] {
+                let (mut m, _) = asked_beside();
+                m.update(action.clone().sent_by(origin));
+                assert!(!answers(&m), "{origin:?}'s {action:?}");
+            }
+        }
+    }
+}

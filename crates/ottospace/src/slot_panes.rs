@@ -9,9 +9,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px, svg,
 };
 use objc2_core_foundation::CGSize;
-use ottospace_core::marks::same_app;
 use ottospace_core::model::slots::{By, Choice};
 use ottospace_core::model::{Action, Kind, Origin, PaneId};
+use ottospace_core::records::same_app;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::slot::{Look, Matching, Pick, Seen, Status, Test};
 use ottospace_core::theme;
