@@ -43313,7 +43313,7 @@ fn apps_section_opens_an_allowed_site_by_the_users_click_alone() {
     // Four bands, top to bottom: two opens in one click, a link, a link to a site it does not list, and a button that loads
     // the page anew on a click and opens on ↵.
     let page = r##"<!doctype html><style>button, a { position: fixed; left: 0; width: 100%; height: 25vh; font-size: 20px }</style>
-    <button id=b style="top:0">Open</button><a style="top:25vh" href="https://example.com/link#two">Link</a>
+    <button id=b style="top:0">Open</button><a style="top:25vh" href="https://example.com/link?q=two%20words#two">Link</a>
     <a style="top:50vh" href="https://example.org/">Other</a><button id=k style="top:75vh">Key</button>
     <script type=module>
         const all = [];
@@ -43383,6 +43383,7 @@ fn apps_section_opens_an_allowed_site_by_the_users_click_alone() {
     click_with(&otto, band(1.), &[], false);
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(opened(&otto), (vec![], 1), "a site it does not list, and a client's click");
+    assert_eq!(otto.drawn()["notice"], "This app does not list the site of that link");
 
     // The click that loads it anew opens nothing in the new page.
     otto.user_click(band(3.));

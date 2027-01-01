@@ -2648,7 +2648,7 @@ pane's (design: [apps/plan.md](ai/apps/plan.md)).
 {"access": "read"}}}`; `read` is `GET` and `HEAD`, `write` every method. A list with a word it does not know makes the app say so
 and stay shut. Listing only asks: as the app opens, one dialog over it lists every line you have not answered, whether or not a call needs it yet, each with a switch:
 **Allow selected**, or **Block all**; a line switched off is blocked. A single line has no switch: **Allow** or **Block**. What changes things on GitHub as you starts
-switched off, the rest on. The dialog also says where what the app has could go, and how long a yes holds. The page draws behind it, and a call for a line not answered waits.
+switched off, the rest on. The dialog also says where what the app has could go, and how long a yes holds. The page draws behind it, and a fetch for a line not answered waits.
 **Allow** works once every line was whole on show (with more than fit, `Scroll to see all 7`); **Block all** and × always. A pane with no room for a line and the buttons asks for a larger one instead.
 Only your click answers, never a key, a sneak label, a client or an agent, half a second after the dialog came or changed, and for Allow after the last line was seen, at the earliest. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
 app's folder; the ⋯ of its row and of its pane lists each (**Take back**, or **Ask again** for a no), at once: a call on its way ends.
@@ -2671,11 +2671,11 @@ so a site counts in the dialog's line on where what the app has could go.
 
 | | |
 |---|---|
-| A click | The page opens in a web pane beside the app, in your default profile; the app can't read it, nor learn which pane it is |
-| The next click | The app's links share that pane: the page takes the place of the one there. It gets a pane of its own once you closed the first or made it yours: typed, clicked, pasted or dropped a file in it, went elsewhere there, gave it another profile, or moved it to another workspace or the second display. A task's act in it counts as yours; a page's own redirect (a sign-in) does not. A pane already on that very address is shown as it is, whatever its profile |
+| A click | A pane already on that very address is shown as it is, whatever its tab or profile. Otherwise the page opens in a web pane beside the app, in your default profile. The app can't read it, nor learn which pane it is |
+| The next click | The app's links share that pane: the page takes the place of the one there. It gets a pane of its own once you closed the first or made it yours: typed, clicked, pasted or dropped a file in it, went elsewhere there, gave it another profile, or moved it to another workspace or the second display. A task's act in it counts as yours; a page's own redirect (a sign-in) does not. |
 | ⌘click | In your browser |
-| What opens it | `taloplex.open(url)`, or a plain `<a href>`, as you click or press ↵ in the app: one page for each, within 2 s. Never the app by itself, nor an agent's click. A click on a site you have not answered for asks; click again once you allowed it |
-| Opens nothing | A site not listed or that you blocked (`not_approved`); `http:`, a port, a login in the address (`bad_input`); no click of yours, or a draft in Design (`unavailable`) |
+| What opens it | `taloplex.open(url)`, or a plain `<a href>`, as you click or press ↵ in the app: one page for each, within 2 s. Never the app by itself, nor an agent's click. A click on a site you have not answered for asks; click again once you allowed it. After ×, open the app again to be asked |
+| Opens nothing | A site not listed or that you blocked (`not_approved`); `http:`, a port, a login in the address (`bad_input`); no click of yours, or a draft in Design (`unavailable`). After a click of yours a toast says why |
 
 **GitHub, as you.** `"api.github.com": {"login": "gh", "access": "read"}` asks with your `gh` login; the login is its own line, and for
 that host alone. `gh` makes the call (`gh api`, fixed arguments, the words on its standard input): neither the page nor Taloplex sees the token, and

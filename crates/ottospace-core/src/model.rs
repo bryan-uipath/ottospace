@@ -1631,10 +1631,11 @@ pub enum Action {
         url: String,
     },
     /// The user's click on a link of the app in `pane`, to `url` (`grants`): its web pane beside goes there
-    /// (`Apps.beside`). `theirs`: the user typed or clicked in that one since, so it is no more the app's.
+    /// (`Apps.beside`), or with ⌘ their `browser`. `theirs`: the user typed or clicked in that one since, so it is no more the app's.
     AppletLink {
         pane: PaneId,
         url: String,
+        browser: bool,
         theirs: bool,
     },
     /// The user's ⌘-click on a terminal's link (`term_links::link_at`), or click on a chat's or
@@ -11966,7 +11967,7 @@ impl Model {
             Action::LocalKept { pane, kept } => self.local_kept(pane, kept),
             Action::LocalForget { pane } => self.local_forget(pane, effects),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, Axis::Right, effects),
-            Action::AppletLink { pane, url, theirs } => self.applet_link(pane, url, theirs, effects),
+            Action::AppletLink { pane, url, browser, theirs } => self.applet_link(pane, url, browser, theirs, effects),
             Action::CallGo { go } => self.call_go(go, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
@@ -21692,7 +21693,7 @@ mod tests {
             Action::LocalKept { pane: 1, kept: true },
             Action::LocalForget { pane: 1 },
             Action::LinkOpen { url: text(), pane: None, browser: false },
-            Action::AppletLink { pane: 1, url: text(), theirs: false },
+            Action::AppletLink { pane: 1, url: text(), browser: false, theirs: false },
             Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },

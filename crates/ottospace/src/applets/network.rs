@@ -48,8 +48,7 @@ pub(super) enum What {
     /// `gh`: as its line says, that makes it.
     Fetch { request: Request, gh: Option<Asked> },
     /// Its page opened, in the user's browser or a pane beside: as their click says, never the app.
-    /// `at`: when they made it.
-    Open { browser: bool, at: Instant },
+    Open { click: web::Click },
 }
 
 /// What an app's files said as it opened, or its page asked.
@@ -192,20 +191,19 @@ impl Call {
         Ok(Self { pane, ask, what, url, host, who, listed: false, repository: None })
     }
 
-    /// `click`: the user's click that asks for it, and whether it had ⌘. None: they made none, or it opened a page
-    /// already.
+    /// `click`: the user's that asks for it. None: they made none, or it opened a page already.
     pub(super) fn open(
         who: Who,
         pane: PaneId,
         ask: Ask,
         url: &str,
-        click: Option<(Instant, bool)>,
+        click: Option<web::Click>,
     ) -> Result<Self, Refused> {
         let (url, host) = target(url).ok_or(Refused::BadInput)?;
-        // As `Action::LinkOpen` reads it.
-        ottospace_core::links::target(&url, None).ok_or(Refused::BadInput)?;
-        let (at, browser) = click.ok_or(Refused::Unavailable)?;
-        let what = What::Open { browser, at };
+        if url.len() > ottospace_core::links::MAX_LINK {
+            return Err(Refused::BadInput);
+        }
+        let what = What::Open { click: click.ok_or(Refused::Unavailable)? };
         Ok(Self { pane, ask, what, url, host, who, listed: false, repository: None })
     }
 
@@ -483,13 +481,10 @@ impl Workspace {
     /// A page opens: in the user's `browser`, or in the web pane beside the app that its links share.
     fn applet_open(&mut self, call: &Call, browser: bool, window: &Window, cx: &mut Context<Self>) {
         let (pane, url) = (call.pane, call.url.clone());
+        web::used_keep(|pane| self.model.panes.iter().any(|open| open.id == pane));
         let theirs = self.model.applets.beside.get(&pane).is_some_and(|web| web::used(*web));
-        let open = match browser {
-            true => Action::LinkOpen { url, pane: Some(pane), browser },
-            false => Action::AppletLink { pane, url, theirs },
-        };
         // The click was theirs (`Pages::applet_clicked`).
-        for effect in self.dispatch(open, Origin::User, window, cx) {
+        for effect in self.dispatch(Action::AppletLink { pane, url, browser, theirs }, Origin::User, window, cx) {
             // Sent there by the app's link: nothing of the user's is in it yet.
             if let Effect::WebLoad { pane, .. } = effect {
                 web::unused(pane);
@@ -503,12 +498,11 @@ impl Workspace {
         let Some((app, call)) = self.applets.network.waiting.remove(&n) else { return };
         let (request, gh) = match &call.what {
             What::Fetch { request, gh } => (request.clone(), gh.clone()),
-            What::Open { browser, at } => {
-                // Its files were slow to read: the user is elsewhere by now.
-                let late = !ottospace_core::ax_web::users_click(at.elapsed(), None)
-                    || self.web.applet_doc(call.pane, &call.ask.doc).is_none();
-                return match may.and(if late { Err(Refused::Unavailable) } else { Ok(()) }) {
-                    Ok(()) => self.applet_open(&call, *browser, window, cx),
+            What::Open { click } => {
+                // Its files were slow to read: the user, or the page, is elsewhere by now.
+                let holds = self.web.applet_click_holds(call.pane, click);
+                return match may.and(if holds { Ok(()) } else { Err(Refused::Unavailable) }) {
+                    Ok(()) => self.applet_open(&call, click.cmd, window, cx),
                     Err(why) => self.applet_refused(&call, why),
                 };
             }
@@ -608,8 +602,9 @@ impl Workspace {
             Press::Later => None,
         };
         self.dispatch(Action::AppletAnswer { pane, n, allowed }, self.input, window, cx);
-        // Only the user's is taken: the dialog is then gone.
+        // Only the user's is taken: the dialog is then gone. A click before it opens nothing by this answer.
         if !self.model.applets.cards.iter().any(|card| card.n == n) {
+            self.web.applet_turn(pane);
             let one = card.lines.len() == 1;
             for asked in card.lines {
                 let did = match allowed {

@@ -84,7 +84,7 @@ a dialog or a file of its own.
     and the buttons asks for a larger one. A host is whole in its own row; the last line names three, then how many more.
   - One line alone is the plain card: Block, Allow.
   - A line the app adds later is asked alone, as it next opens.
-  - The page draws behind it. A call that needs a line not answered waits; a blocked one fails with `not_approved`, and is
+  - The page draws behind it. A fetch that needs a line not answered waits, and a link opens nothing until clicked again; a blocked one fails with `not_approved`, and is
     not asked again until you change it. Only you answer, never a client, and by a click.
 - **Kept in `~/.ottospace/apps.json`**, outside the app's folder: neither its page nor its builder can grant anything.
 - **Editing your own app's page never asks again.** A new or changed line does, for that line. A line taken out ends its

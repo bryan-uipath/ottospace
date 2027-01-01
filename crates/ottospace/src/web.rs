@@ -180,6 +180,17 @@ fn use_now(pane: ottospace_core::PaneId) {
     USED.with_borrow_mut(|used| used.insert(pane));
 }
 
+/// A click or ↵ of the user's in an app's page, as ottospace handed it over.
+#[derive(Clone)]
+pub(crate) struct Click {
+    at: std::time::Instant,
+    /// The document it was in, and the page's turn then (`Frame.turn`).
+    doc: String,
+    turn: u64,
+    /// With ⌘.
+    pub cmd: bool,
+}
+
 /// Whether what web pane `pane` shows is the user's by now: a link of an app's no longer takes its place.
 pub(crate) fn used(pane: ottospace_core::PaneId) -> bool {
     USED.with_borrow(|used| used.contains(&pane))
@@ -187,6 +198,11 @@ pub(crate) fn used(pane: ottospace_core::PaneId) -> bool {
 
 pub(crate) fn unused(pane: ottospace_core::PaneId) {
     USED.with_borrow_mut(|used| used.remove(&pane));
+}
+
+/// Only the panes that `open` passes are remembered.
+pub(crate) fn used_keep(open: impl Fn(ottospace_core::PaneId) -> bool) {
+    USED.with_borrow_mut(|used| used.retain(|pane| open(*pane)));
 }
 
 /// Whether page of ours `url` is an app's: it loads nothing else, opens no link, and asks (`applets`).
@@ -460,15 +476,6 @@ mod cef_pages {
     /// How far the pointer may go between a click's press and release, in points: further is a drag.
     const CLICK: f64 = 8.;
 
-    /// A click or ↵ of the user's in an app's page, as ottospace handed it over.
-    struct Clicked {
-        at: std::time::Instant,
-        /// The document it was in.
-        doc: String,
-        /// With ⌘.
-        cmd: bool,
-    }
-
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
         /// The address its pane was last sent to (the user's, `web_go`'s, `web_open`'s): a certificate
@@ -550,11 +557,21 @@ mod cef_pages {
         presses: ottospace_core::web_steps::RightPresses,
         /// The user's last click or ↵ in an app's page, until it opens something (`Pages::applet_clicked`), another key or
         /// press comes, or the page loads anew.
-        clicked: Option<Clicked>,
+        clicked: Option<super::Click>,
         /// Where the user's left button went down in an app's page, in which document: a click once it is let go there.
         pressed: Option<(Point<Pixels>, String)>,
+        /// Goes up as the page loads anew, and as its dialog is answered: a click before is for nothing after.
+        turn: u64,
         /// A task's hold on it: each step of a navigation checked at its profile's reach.
         guard: Guard,
+    }
+
+    impl Frame {
+        /// A click before now is for nothing after.
+        fn turned(&mut self) {
+            self.turn += 1;
+            (self.clicked, self.pressed) = (None, None);
+        }
     }
 
     /// While a task holds a page (`Model::web_guard`), each step of its navigations (a redirect, a
@@ -2098,8 +2115,7 @@ mod cef_pages {
                 if super::local_allows(&self.allowed, &url) {
                     // Loaded anew: a click in the one before is not for it.
                     if main {
-                        let mut frame = self.painter.frame.borrow_mut();
-                        (frame.clicked, frame.pressed) = (None, None);
+                        self.painter.frame.borrow_mut().turned();
                     }
                     return 0;
                 }
@@ -2751,6 +2767,10 @@ mod cef_pages {
                             self.applet_click(pane, Some(&doc), modifiers.platform);
                         }
                     }
+                    // Gone further is a drag, back where it began or not.
+                    Pointer::Move(_) => {
+                        page.frame.borrow_mut().pressed.take_if(|(from, _)| (at - *from).magnitude() > CLICK);
+                    }
                     _ => {}
                 }
                 press(page, at, pointer, modifiers);
@@ -2764,23 +2784,36 @@ mod cef_pages {
                 && let Pages::Running(pages) = self
                 && let Some(page) = pages.get(&pane)
             {
-                page.frame.borrow_mut().clicked = Some(Clicked { at: std::time::Instant::now(), doc, cmd });
+                let mut frame = page.frame.borrow_mut();
+                let turn = frame.turn;
+                frame.clicked = Some(super::Click { at: std::time::Instant::now(), doc, turn, cmd });
             }
         }
 
-        /// The user's click in document `doc` of app pane `pane`, taken by what the page said at `said`: when it was, and
-        /// whether it had ⌘. None: none lately before that (`ax_web::users_click`), or it was taken already.
-        pub(crate) fn applet_clicked(
-            &self,
-            pane: PaneId,
-            doc: &str,
-            said: std::time::Instant,
-        ) -> Option<(std::time::Instant, bool)> {
+        /// The user's click in document `doc` of app pane `pane`, taken by what the page said at `said`. None: none lately
+        /// before that (`ax_web::users_click`), or it was taken already.
+        pub(crate) fn applet_clicked(&self, pane: PaneId, doc: &str, said: std::time::Instant) -> Option<super::Click> {
             let Pages::Running(pages) = self else { return None };
             let mut frame = pages.get(&pane)?.frame.borrow_mut();
             let click = frame.clicked.take_if(|click| click.at <= said && click.doc == doc)?;
             let task = frame.guard.task_at.map(|at| at.elapsed());
-            ottospace_core::ax_web::users_click(click.at.elapsed(), task).then_some((click.at, click.cmd))
+            ottospace_core::ax_web::users_click(click.at.elapsed(), task).then_some(click)
+        }
+
+        /// Whether `click`, taken, may still open a page: lately made, in the page as it still is.
+        pub(crate) fn applet_click_holds(&self, pane: PaneId, click: &super::Click) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            pages.get(&pane).is_some_and(|page| page.frame.borrow().turn == click.turn)
+                && self.applet_doc(pane, &click.doc).is_some()
+                && ottospace_core::ax_web::users_click(click.at.elapsed(), None)
+        }
+
+        /// The user answered app pane `pane`'s dialog (`Frame.turn`).
+        pub(crate) fn applet_turn(&self, pane: PaneId) {
+            let Pages::Running(pages) = self else { return };
+            if let Some(page) = pages.get(&pane) {
+                page.frame.borrow_mut().turned();
+            }
         }
 
         /// The conversation page at `host` (`chat_page`): opened once `open` (the flag on; the shown
@@ -4618,6 +4651,7 @@ mod cef_pages {
             presses: Default::default(),
             clicked: None,
             pressed: None,
+            turn: 0,
             guard: Guard {
                 fresh: true,
                 cleared: Some(url.to_string()),

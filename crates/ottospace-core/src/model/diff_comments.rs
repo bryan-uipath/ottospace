@@ -466,7 +466,7 @@ impl Model {
     }
 
     /// The workspace of the tab that holds `pane`; the rail's diff is in none.
-    pub(crate) fn pane_space(&self, pane: PaneId) -> Option<&Owner> {
+    pub(super) fn pane_space(&self, pane: PaneId) -> Option<&Owner> {
         if pane == super::rail_review::RAIL {
             return Some(self.rail_space());
         }

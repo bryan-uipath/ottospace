@@ -2100,7 +2100,7 @@ const MAKERS: &[Make] = &[
         let app = |p: &&Pane| matches!(&p.kind, Kind::Page { page: crate::model::web::Page::App { .. } });
         let pane = g.m.panes.iter().find(app).map(|p| p.id).unwrap_or_else(|| g.pane());
         let url = g.name(&["https://a.example.com/1", "https://a.example.com/2", "http://a.example.com"]);
-        Action::AppletLink { pane, url, theirs: g.rng.coin() }
+        Action::AppletLink { pane, url, browser: g.rng.one_in(4), theirs: g.rng.coin() }
     },
     |g| {
         use crate::model::call_rows::{Go, Opened};
@@ -11655,7 +11655,9 @@ impl Run {
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open { n, .. } } if m.brief_link(*id, *n).as_ref() == Some(url));
                     // A sign-in the user opened: GitHub's own page.
                     let signs = signs_in(&action, origin) && url == crate::hosts::DEVICE_PAGE;
-                    ensure!(link || popped || briefed || signs, "{origin:?}'s {action:?} opened {url}");
+                    // An app's link, with ⌘.
+                    let apps = user && matches!(action, Action::AppletLink { browser: true, .. });
+                    ensure!(link || popped || briefed || signs || apps, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
                 }

@@ -90,7 +90,7 @@ impl Line {
             (None, Access::Read) => "It gets no login of yours there.",
             (None, Access::Write) => "It can post, change and delete there. It gets no login of yours.",
             (_, Access::Open) => {
-                "Only as you click or press ↵. The address can carry what the app has. The app can't read the page."
+                "As you click or press ↵, it can send what it has in the address. It can't read the page."
             }
         }
     }
@@ -422,12 +422,25 @@ impl Model {
                 None if self.applets.put_off.contains(&asks.pane) => Err(Refused::Unavailable),
                 // A page opens as the user clicks, not once they answered: they click again.
                 None if call.does == Access::Open => {
-                    self.applet_card(Use { call: None, ..asks }, effects);
+                    self.applet_card(Use { call: None, ..asks.clone() }, effects);
                     Err(Refused::Unavailable)
                 }
                 None => return self.applet_card(asks, effects),
             },
         };
+        // The user clicked, and sees nothing open: why. A plain link's page can't say.
+        if let (Access::Open, true, Err(why)) = (call.does, shows, may) {
+            let text = match why {
+                _ if asks.draft => "Links open once you keep the draft".into(),
+                Refused::NotApproved if asks.uses.iter().any(|line| call.is_by(line)) => {
+                    format!("You blocked opening {} for this app: its ⋯ has Ask again", call.host)
+                }
+                Refused::NotApproved => "This app does not list the site of that link".into(),
+                _ if self.applets.put_off.contains(&asks.pane) => "Open the app again to allow its links".into(),
+                _ => "Click the link again once you allowed it".into(),
+            };
+            effects.push(Effect::Notice { text });
+        }
         effects.push(Effect::AppletMay { n: call.n, may });
     }
 
@@ -668,29 +681,37 @@ impl Model {
         self.applet_answers_change("", Some(repository), change, effects);
     }
 
-    /// The user's click on a link of the app in `app`: the page goes to the one web pane its links share, in place of
-    /// the one there, or to a new one beside if it has none or the user made it `theirs`. A pane on that very address
-    /// is shown as it is.
-    pub(crate) fn applet_link(&mut self, app: PaneId, url: String, theirs: bool, effects: &mut Vec<Effect>) {
+    /// The user's click on a link of the app in `app`, for their `browser` or a pane: the page goes to the one web pane
+    /// its links share, in place of the one there, or to a new one beside if it has none or the user made it `theirs`.
+    /// A pane on that very address is shown as it is.
+    pub(crate) fn applet_link(
+        &mut self,
+        app: PaneId,
+        url: String,
+        browser: bool,
+        theirs: bool,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some(url) = crate::model::web::web_url(&url) else { return };
         if !self.pane(app).is_some_and(|pane| matches!(&pane.kind, Kind::Page { page: Page::App { .. } })) {
             return;
         }
-        let there = self.web_pane(|of| of == url).is_some();
-        let beside = self.applets.beside.get(&app).copied().filter(|_| !theirs && !there);
+        if browser {
+            return effects.push(Effect::OpenWeb { url });
+        }
+        (self.list, self.rail_focus) = (None, None);
+        if let Some(there) = self.web_pane(|of| of == url) {
+            return self.focus(there, effects);
+        }
+        let beside = self.applets.beside.get(&app).copied().filter(|_| !theirs);
         if let Some(web) = beside
             && let Some(Kind::Web { url: was, .. }) =
                 self.panes.iter_mut().find(|pane| pane.id == web).map(|pane| &mut pane.kind)
         {
             was.clone_from(&url);
             effects.push(Effect::WebLoad { pane: web, url });
-            (self.list, self.rail_focus) = (None, None);
             return self.focus(web, effects);
         }
-        if there {
-            return self.link_open(url, Some(app), false, crate::Axis::Right, effects);
-        }
-        (self.list, self.rail_focus) = (None, None);
         // In the default profile, whichever web pane has the keyboard by now.
         let shown = Some(app).filter(|app| self.shown_panes().contains(app));
         self.open(Kind::Web { url, profile: None }, crate::Axis::Right, shown, effects);
@@ -701,11 +722,12 @@ impl Model {
 
     /// Whether web pane `web` is still beside the app in `app`: both open, in one workspace, in the default profile, and
     /// not sent to the second display.
-    fn applet_beside(&self, app: PaneId, web: PaneId) -> bool {
+    fn applet_beside(&self, app: PaneId, web: PaneId, tabs: &[Vec<PaneId>]) -> bool {
         let is_app = self.pane(app).is_some_and(|pane| matches!(&pane.kind, Kind::Page { page: Page::App { .. } }));
         let is_web = self.pane(web).is_some_and(|pane| matches!(&pane.kind, Kind::Web { profile: None, .. }));
         let away = self.stage().is_some_and(|stage| [app, web].contains(&stage));
-        is_app && is_web && !away && self.pane_space(app) == self.pane_space(web)
+        let space = |pane| tabs.iter().position(|panes| panes.contains(&pane)).map(|at| &self.tabs[at].space);
+        is_app && is_web && !away && space(app) == space(web)
     }
 
     /// Another document is in `pane`: the calls of the one before are nobody's.
@@ -716,9 +738,11 @@ impl Model {
 
     /// Each step: a dialog goes with its app's pane, and a web pane moved away is its app's no more.
     pub(crate) fn settle_applet_cards(&mut self, effects: &mut Vec<Effect>) {
-        let mut beside = std::mem::take(&mut self.applets.beside);
-        beside.retain(|app, web| self.applet_beside(*app, *web));
-        self.applets.beside = beside;
+        if !self.applets.beside.is_empty() {
+            let (mut beside, tabs) = (std::mem::take(&mut self.applets.beside), self.tab_panes());
+            beside.retain(|app, web| self.applet_beside(*app, *web, &tabs));
+            self.applets.beside = beside;
+        }
         let over = |card: &&Card| !self.applet_open_in(card.pane, &card.app);
         let over: Vec<PaneId> = self.applets.cards.iter().filter(over).map(|card| card.pane).collect();
         self.applet_cards_end(|card| over.contains(&card.pane), effects);
@@ -845,6 +869,14 @@ mod tests {
         assert_eq!(ask(&mut m, opening(asks(pane, 2, both.clone()))), [(2, Ok(()))]);
         assert_eq!(ask(&mut m, asks(pane, 3, both.clone())), [(3, NO)]);
         assert_eq!(ask(&mut m, to("b.example.com", opening(asks(pane, 4, both.clone())))), [(4, NO)]);
+        // A click that opens nothing says so; its host only if the app lists it. A fetch says nothing.
+        let told = |m: &mut Model, asks: Use| -> Vec<String> {
+            let text = |e: Effect| if let Effect::Notice { text } = e { Some(text) } else { None };
+            m.update(Action::AppletUse(asks).sent_by(Origin::System)).into_iter().filter_map(text).collect()
+        };
+        let other = to("b.example.com", opening(asks(pane, 5, both.clone())));
+        assert_eq!(told(&mut m, other), ["This app does not list the site of that link"]);
+        assert_eq!(told(&mut m, asks(pane, 6, both.clone())), [""; 0]);
         // Never from a draft, and never by a fetch's line.
         let draft = Use { draft: true, ..opening(asks(pane, 5, both.clone())) };
         assert_eq!(ask(&mut m, draft), [(5, NOT_HERE)]);
@@ -875,7 +907,7 @@ mod tests {
         };
         let link = |m: &mut Model, page: &str, theirs: bool| {
             let url = format!("https://a.example.com/{page}");
-            let effects = m.update(Action::AppletLink { pane: app, url, theirs }.sent_by(Origin::User));
+            let effects = m.update(Action::AppletLink { pane: app, url, browser: false, theirs }.sent_by(Origin::User));
             effects.iter().any(|e| matches!(e, Effect::WebLoad { .. }))
         };
         assert!(!link(&mut m, "1", false), "a new pane opens at its address");
@@ -918,9 +950,11 @@ mod tests {
         assert!(m.stage().is_none() && m.applets.beside.is_empty());
         // By the user's click alone, and from an app's pane.
         let url = || "https://a.example.com/7".to_string();
-        m.update(Action::AppletLink { pane: app, url: url(), theirs: false }.sent_by(Origin::Socket));
-        m.update(Action::AppletLink { pane: first, url: url(), theirs: false }.sent_by(Origin::User));
+        let go = |pane, browser| Action::AppletLink { pane, url: url(), browser, theirs: false };
+        m.update(go(app, false).sent_by(Origin::Socket));
+        m.update(go(first, false).sent_by(Origin::User));
         assert_eq!(webs(&m).len(), 3);
+        assert_eq!(m.update(go(app, true).sent_by(Origin::User)), [Effect::OpenWeb { url: url() }]);
     }
 
     #[test]
