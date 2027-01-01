@@ -48,6 +48,18 @@ fn question(q: &Question) -> msg::Question {
     }
 }
 
+/// `detail`, a path or Codex's arguments with one, with `/` for `separator` in the path alone.
+fn slashed(detail: &str, separator: char) -> String {
+    let slash = |path: &str| path.replace(separator, "/");
+    match serde_json::from_str::<serde_json::Value>(detail) {
+        Ok(mut given) if given["path"].is_string() => {
+            given["path"] = slash(given["path"].as_str().unwrap_or_default()).into();
+            given.to_string()
+        }
+        _ => slash(detail),
+    }
+}
+
 pub(crate) fn carry(event: Event) -> Carried {
     use msg::Event as E;
     Carried::Ev(match event {
@@ -59,7 +71,7 @@ pub(crate) fn carry(event: Event) -> Carried {
             let mut detail = detail.text().to_string();
             // The main finds the piece by its file's name, and splits no Windows path.
             if tool == ottospace_core::evidence::TOOL {
-                detail = detail.replace(std::path::MAIN_SEPARATOR, "/");
+                detail = slashed(&detail, std::path::MAIN_SEPARATOR);
             }
             E::ToolStart { id, parent, tool, station: station.id().into(), label, detail }
         }
@@ -121,4 +133,16 @@ pub(crate) fn carry(event: Event) -> Carried {
         Event::Unknown { kind } => E::Unknown { kind },
         Event::Exited { code, signal, stderr: _ } => return Carried::Exited { code, signal },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// Codex's arguments stay JSON on Windows: a quote in its summary is escaped by the path's separator.
+    #[test]
+    fn a_path_alone_is_slashed() {
+        let given = serde_json::json!({ "path": r"out\a.png", "summary": r#"The "Save" button"# });
+        let said: serde_json::Value = serde_json::from_str(&super::slashed(&given.to_string(), '\\')).unwrap();
+        assert_eq!(said, serde_json::json!({ "path": "out/a.png", "summary": r#"The "Save" button"# }));
+        assert_eq!(super::slashed(r"out\a.png", '\\'), "out/a.png");
+    }
 }

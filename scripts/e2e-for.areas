@@ -170,13 +170,14 @@ main: the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
 /src/(.*/)?(sneak|sneak_place|sneak_apps)(\.rs|/)                            sneak
 /src/(.*/)?block\.rs                                                    -
 /src/(.*/)?comment\.rs                                                  capture
-/src/(.*/)?marks(\.rs|/)                                                     mark|rename|layout
+/src/(.*/)?(records|inline_input|host_window)(\.rs|/)                          rename|layout
 /src/(.*/)?(projects|shelve|note_front|todo)(\.rs|/)                                             projects_section|a_project_dragged|archived_with_undo|front_matter|a_to_do_is
 /src/(.*/)?(routines|routine_board)(\.rs|/)                                                  routines_section|routines_run
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section|apps_section|factories_section
 /src/(.*/)?(factories|factory_city|factory_log|factory_run|factory_store|factory_work|factory_floor)(\.rs|/)                       factories_section|a_factorys_
 /src/(.*/)?config_ts\.rs                                                     config_ts
 /src/(.*/)?own_(sections|status)\.rs                                                config_ts
+/src/(.*/)?own_layers\.rs                                                    config_ts
 ^crates/ottospace/assets/config-ts/                                          config_ts|an_apps_page
 /src/(.*/)?applets(\.rs|/)                                                   apps_section
 ^crates/ottospace-core/src/model/design\.rs$                                  apps_section
@@ -187,6 +188,7 @@ main: the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
 /src/(.*/)?model/mention\.rs                                                  agent_tagged_in_the_composer|agent_picked_in_the_model_menu|composer
 /src/(.*/)?(front|model/agent_front)\.rs                                     the_bar_over_an_agents_file
 /src/(.*/)?models_read\.rs                                                     the_models_are_the_clis|agent_tag_names
+/src/(.*/)?(usage_read|model_pick|model/usage)\.rs                                 a_routine_under_its_cutoff|a_routine_runs_the_worker|an_armed_routine_fires
 /src/(.*/)?changes(\.rs|/)                                                   changes_section
 /src/(.*/)?history(\.rs|/)                                                   history_section
 /src/(.*/)?double_cmd(\.rs|/)                                                double_tap_of_cmd

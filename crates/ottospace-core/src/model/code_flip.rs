@@ -9,7 +9,7 @@ use super::spaces::Owner;
 use super::{Action, Effect, Envelope, Mode, Model, Origin};
 use crate::Node;
 use crate::features::Feature;
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 
 /// Why a client's step that would take the keyboard to a hidden app waits.
 pub const IN_CODE: &str = "the user is reading the code view";
@@ -114,9 +114,7 @@ impl Model {
         if self.capture.is_some() {
             return effects.push(Effect::Notice { text: super::zen::CAPTURING.into() });
         }
-        if self.zen.is_some() {
-            self.zen_toggle(effects);
-        }
+        self.zen_end(effects);
         self.code_keys(effects);
         // The box at an empty place's foot would be typed in unseen.
         if self.compose_placed() {
@@ -177,7 +175,7 @@ impl Model {
 
     /// Its diff has the keyboard: nothing over it does but a comment on it.
     pub(super) fn code_reads(&self) -> bool {
-        let comment = || matches!(self.mark_input, Some(MarkInput::Comment { pane: RAIL, .. }));
+        let comment = || matches!(self.inline_input, Some(InlineInput::Comment { pane: RAIL, .. }));
         self.code_here() && !self.keys && (comment() || self.mode() == Mode::Code)
     }
 

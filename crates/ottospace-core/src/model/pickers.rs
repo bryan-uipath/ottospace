@@ -13,8 +13,8 @@ use super::{Action, Effect, Model};
 use crate::agents;
 use crate::complete::{self, Dropdown, Row};
 use crate::compose;
+use crate::inline_input::InlineInput;
 use crate::later::{CLOCKS, Clock};
-use crate::marks::MarkInput;
 use crate::runner::RunnerId;
 use crate::workers::Access;
 
@@ -459,7 +459,9 @@ impl Model {
             }
             '@' if self.compose_applet => {
                 let names = agents::names(&self.models, Vec::new()).into_iter().filter(|name| self.builds_apps(name));
-                let names = names.map(|name| row("agent", name, String::new()));
+                // The default's row is its alias's already.
+                let names = names.filter(|name| name != crate::applets::BUILDS);
+                let names = names.map(|name| row("agent", name.clone(), self.alias_detail(&name).unwrap_or_default()));
                 std::iter::once(row(NONE, crate::applets::BUILDS.into(), "default".into())).chain(names).collect()
             }
             '@' => {
@@ -514,8 +516,16 @@ impl Model {
 
     /// Whether agent `name` can build an app: a model of `BUILDER`'s (`applets::Make::model`).
     pub(super) fn builds_apps(&self, name: &str) -> bool {
-        let agent = agents::read(name, &self.models);
+        let agent = self.builder(name);
         agent.runner == Some(crate::applets::BUILDER) && agent.model.is_some()
+    }
+
+    /// What `name` runs in the new-app box: an alias's model, never a saved agent's.
+    pub(super) fn builder(&self, name: &str) -> agents::Agent {
+        match self.alias(name) {
+            Some((runner, model)) => agents::Agent { runner: Some(runner), model: Some(model), effort: None },
+            None => agents::read(name, &self.models),
+        }
     }
 
     /// The open picker's list: its rows, the one highlighted (that ↑ ↓ went to, else the line's
@@ -593,7 +603,7 @@ impl Model {
     /// last none (back to typing). One step, whatever the size of `delta`.
     pub(super) fn picker_step(&mut self, delta: i32) {
         // From the name's field: what is typed is kept.
-        let naming = matches!(self.mark_input, Some(MarkInput::Name { .. }));
+        let naming = matches!(self.inline_input, Some(InlineInput::Name { .. }));
         if naming && !self.by_user {
             return;
         }
@@ -696,7 +706,7 @@ impl Model {
         let menu = self.picker_menu().filter(|menu| menu.mark == '@' && !self.compose_applet)?;
         let name = &menu.rows.get(menu.selected?)?.name;
         // A saved agent too, once its file names a runner: a default must start something.
-        let built_in = RunnerId::named(name).is_some() || agents::typed(name).is_some();
+        let built_in = RunnerId::named(name).is_some() || agents::typed(name).is_some() || self.alias(name).is_some();
         if built_in {
             return Some(name.clone());
         }
