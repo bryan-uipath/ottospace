@@ -42281,7 +42281,6 @@ fn config_ts_tells_an_agent_of_its_ticket_and_one_that_hangs_holds_no_start() {
     let (root, record, mut env) =
         native_setup("config-ts-context", &[("turn1.jsonl", turn.clone()), ("turn2.jsonl", turn)], &[]);
     let home = root.join("home");
-    let bun = home.join("bun");
     let tags =
         json!({"tagged": [{"name": "ZEB-1", "title": "Zebra fails"}, {"name": "ZEB-2", "title": "Zebra hangs"}]});
     std::fs::write(home.join("tags.json"), tags.to_string()).unwrap();
@@ -42296,15 +42295,13 @@ fn config_ts_tells_an_agent_of_its_ticket_and_one_that_hangs_holds_no_start() {
          echo '{{\"commands\":[]}}' > said.json\n",
         home = home.display()
     );
-    std::fs::write(&bun, script).unwrap();
-    std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     std::fs::create_dir_all(home.join("config-on")).unwrap();
     for file in ["config.ts", "config-on/config.ts"] {
         std::fs::write(home.join(file), "// made up\n").unwrap();
     }
     std::fs::write(home.join("config-on/items.json"), json!(["tags\nZebra list"]).to_string()).unwrap();
     env.push(("OTTOSPACE_FEATURES".into(), "config_ts".into()));
-    env.push(("OTTOSPACE_BUN".into(), bun.to_str().unwrap().into()));
+    env.push(("OTTOSPACE_BUN".into(), executable(&home, "bun", &script)));
     let otto = launch_env("config-ts-context", &env);
     let state = |o: &Otto| {
         let state = o.call(json!({"cmd": "state"}));

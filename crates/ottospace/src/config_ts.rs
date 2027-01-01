@@ -93,8 +93,8 @@ pub(crate) struct ConfigTs {
     pub(crate) tags_at: Option<u64>,
     /// The list that is read now.
     tags_read: Option<String>,
-    /// The lists asked for what each start waits for.
-    contexts: Vec<(u64, Vec<String>)>,
+    /// What each start waits for, until when, and the lists asked.
+    contexts: Vec<(u64, std::time::Instant, Vec<String>)>,
     /// What the save now heard of was: what is kept is what ran, not the file as it is by then.
     saved: String,
 }
@@ -622,7 +622,15 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
 impl Workspace {
     /// The file and the text turned on to the core when either changed, and what a run said.
     pub(crate) fn sync_config_ts(&mut self, window: &Window, cx: &mut Context<Self>) {
-        for (step, saved) in self.config_ts.ran.1.try_iter().collect::<Vec<_>>() {
+        let mut steps: Vec<_> = self.config_ts.ran.1.try_iter().collect();
+        // A run slow to end (a program it left holds its pipes) holds no start: what it says later is dropped.
+        let late = self.config_ts.contexts.iter().filter(|(_, until, _)| *until <= std::time::Instant::now());
+        steps.extend(
+            late.map(|(ask, ..)| {
+                (Step::ContextSaid { ask: *ask, said: Err("it took too long".into()) }, String::new())
+            }),
+        );
+        for (step, saved) in steps {
             self.config_ts.saved = saved;
             // Skills is one of its sections: a Mac too busy as Taloplex starts must not leave it out until the next start.
             if let Step::BuiltIn { said } = &step {
@@ -635,9 +643,9 @@ impl Workspace {
             }
             // What a list told a start again: the card that it did not goes.
             if let Step::ContextSaid { ask, said } = &step
-                && let Some(at) = self.config_ts.contexts.iter().position(|(of, _)| of == ask)
+                && let Some(at) = self.config_ts.contexts.iter().position(|(of, ..)| of == ask)
             {
-                for (title, said) in self.config_ts.contexts.remove(at).1.iter().zip(said.iter().flatten()) {
+                for (title, said) in self.config_ts.contexts.remove(at).2.iter().zip(said.iter().flatten()) {
                     let title = context_title(title);
                     self.config_ts.failed.retain(|(of, _)| said.error.is_some() || of.as_ref() != Some(&title));
                 }
@@ -760,7 +768,7 @@ impl Workspace {
             }
             Effect::ConfigTsContext { hash, ask, asked } => {
                 let lists = asked.iter().map(|(title, _)| title.clone()).collect();
-                self.config_ts.contexts.push((*ask, lists));
+                self.config_ts.contexts.push((*ask, std::time::Instant::now() + CONTEXT_TIMEOUT, lists));
                 return self.run_config_ts(home, For::Context(hash.clone(), *ask, asked.clone()));
             }
             Effect::ConfigTsTagsKeep { hash, lists } => {
