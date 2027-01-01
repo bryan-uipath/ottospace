@@ -3004,7 +3004,7 @@ fn a_right_click_on_a_worktree_deletes_it_after_the_question_and_keeps_a_dirty_o
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
+fn a_repository_folds_its_plus_opens_a_task_and_its_menu_makes_a_worktree() {
     // A real repository, one commit on `main` and a branch `feat/map`; a made-up one beside it.
     let root = support::temp(&format!("ottospace-e2e-worktrees-{}", std::process::id()));
     std::fs::create_dir_all(root.join("repos/app")).unwrap();
