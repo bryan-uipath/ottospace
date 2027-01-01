@@ -4683,9 +4683,8 @@ impl Workspace {
                 Request::OpenApp { name, window: id, axis } => {
                     // A task's agent's opens in its workspace; a dead pass opens nothing.
                     let opened = self.model.file_owner(caller, None);
-                    failure = opened
-                        .and_then(|task| self.open_app((&name, Which::of(id)), axis, false, task, window, cx))
-                        .err();
+                    let app = (name.as_str(), id.map_or(Which::Main, Which::Window));
+                    failure = opened.and_then(|task| self.open_app(app, axis, false, task, window, cx)).err();
                     None
                 }
                 Request::Split { pane: Some(pane), .. } if self.model.pane(pane).is_none() => {

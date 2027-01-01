@@ -24,7 +24,6 @@ pub struct Scan {
 }
 
 /// Which window of an app `open_app` hosts.
-#[derive(Clone, Copy)]
 pub(crate) enum Which {
     /// Its main one: refused if several processes of that name have one.
     Main,
@@ -32,12 +31,6 @@ pub(crate) enum Which {
     Window(u32),
     /// The main one of this process: the app ottospace started.
     Process(i32),
-}
-
-impl Which {
-    pub(crate) fn of(window: Option<u32>) -> Self {
-        window.map_or(Self::Main, Self::Window)
-    }
 }
 
 /// Why a test run hosts no other app's window.
@@ -190,8 +183,7 @@ impl Workspace {
     pub(crate) fn app_apart(&self, pid: i32, task: Option<TaskId>) -> Result<(), String> {
         let Some(task) = task else { return Ok(()) };
         let mut held = self.hosted.iter().filter(|(_, h)| h.pid == pid);
-        held.try_for_each(|(pane, _)| self.model.apart(*pane, Caller::Task(task)))?;
-        Ok(())
+        held.try_for_each(|(pane, _)| self.model.apart(*pane, Caller::Task(task)))
     }
 
     /// The process `name` means (`one_running`), with its window if several share the name.
