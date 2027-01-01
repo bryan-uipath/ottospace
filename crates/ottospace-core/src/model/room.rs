@@ -341,15 +341,12 @@ impl Model {
         Some(format!("{}{here} · this would be {}", self.full_said(on, held), Self::nth_in_line(ahead + 1)))
     }
 
-    /// Whether one more of `repo` (a name or a path) would be too many on this Mac.
-    pub(super) fn no_room(&self, repo: Option<&str>) -> bool {
+    /// Whether one more of `repo` (a name or a path) would be too many on this Mac, by its priority (none: the default).
+    pub(super) fn no_room(&self, repo: Option<&str>, priority: Option<u8>) -> bool {
         let path = repo.and_then(|repo| self.repo_named(repo));
-        self.no_room_on(None, path.as_deref().and_then(|path| self.repo_holding(path)))
-    }
-
-    /// `full_for`, where one more would wait. Never where Later starts nothing (another instance keeps the arms).
-    pub(super) fn no_room_on(&self, on: Option<WorkerId>, repo: Option<&str>) -> bool {
-        self.later.read && self.full_for(on, repo, (crate::tasks::default_priority(), NEW))
+        let turn = (priority.unwrap_or(crate::tasks::default_priority()), NEW);
+        // Never where Later starts nothing (another instance keeps the arms).
+        self.later.read && self.full_for(None, path.as_deref().and_then(|path| self.repo_holding(path)), turn)
     }
 
     /// Whether one more, of `repo` (by its path), would be too many on a machine (none: this Mac). Those in line
@@ -741,6 +738,14 @@ pub(super) mod tests {
         assert_eq!(m.agents().working, 0);
         let (next, started) = enter(&mut m, "two");
         assert_eq!(started, [next]);
+        // On hold and snoozed from its row: gone on with, it stays hidden until its time.
+        m.update(Action::AgentExited { task: Subject::Task(idle) }.sent_by(Origin::System));
+        m.tasks.set_state(idle, State::Parked);
+        m.tasks.get_mut(idle).unwrap().later = Some(Later::back_at(u64::MAX));
+        m.starting.push((Subject::Task(idle), None));
+        m.update(Action::AgentStarted { task: Subject::Task(idle), session: None, at: 9 }.sent_by(Origin::System));
+        let task = m.tasks.get(idle).unwrap();
+        assert!(task.state == State::Parked && task.snoozed_until().is_some());
     }
 
     /// The user's ↵ to an idle task of a repository at its limit waits, with no limit on this Mac.

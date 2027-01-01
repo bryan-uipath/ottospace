@@ -14276,9 +14276,12 @@ impl Model {
                     }
                     // Its session gone on with: followed. Nothing sent, it waits for the user (`chat_state`): idle, it
                     // holds no place of `max_running_tasks`. In a terminal, what it does is not seen yet: it runs.
+                    // One hidden (snoozed from its row, dismissed) stays so: a state set brings it back.
                     if runner.is_none() && self.tasks.get(task).is_some_and(|task| task.session.is_some()) {
                         if self.talk_view(&subject) == crate::transcript::View::Native {
-                            self.chat_state(&subject);
+                            if self.tasks.get(task).is_some_and(|task| task.group().is_some()) {
+                                self.chat_state(&subject);
+                            }
                         } else {
                             self.tasks.set_state(task, State::Running);
                         }
