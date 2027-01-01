@@ -12897,7 +12897,7 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
         assert_eq!(task(&otto, id)["later"]["when"], "room", "{}", task(&otto, id));
     }
     let notice = otto.call(json!({"cmd": "state"}))["notice"].clone();
-    assert_eq!(notice, "Queued: at most 1 run at once. It starts by itself");
+    assert_eq!(notice, "Queued · 1 of 1 running");
     otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "needs_you"}));
     otto.wait_for("the next in line at work", |o| runs(o, 2));
     let card = otto.call(json!({"cmd": "state"}))["tasks_progress"]["cards"]["3"]["line"].clone();

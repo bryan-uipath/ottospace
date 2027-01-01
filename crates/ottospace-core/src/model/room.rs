@@ -297,12 +297,7 @@ impl Model {
         let lines = self.room_lines();
         let Some((line, _)) = Self::place_in(&lines, id) else { return };
         // No place in line: it would be wrong as soon as the line moves.
-        let at = match (&line.repo, line.on.and_then(|on| self.workers.iter().find(|w| w.id == on))) {
-            (Some(repo), _) => format!(" in {}", crate::repos::name_of(repo)),
-            (None, Some(worker)) => format!(" on {}", worker.name),
-            (None, None) => String::new(),
-        };
-        let text = format!("Queued: at most {} run at once{at}. It starts by itself", self.line_most(line));
+        let text = format!("Queued · {}", self.line_full(line));
         self.queued_told = Some((id, text.clone()));
         effects.push(Effect::Told { text });
     }
@@ -871,7 +866,7 @@ pub(super) mod tests {
         let mut m = limited(1, 1);
         enter(&mut m, "one");
         m.update(Action::OpenCompose { text: "two".into() }.sent_by(Origin::User));
-        let text = "Queued: at most 1 run at once. It starts by itself".to_string();
+        let text = "Queued · 1 of 1 running".to_string();
         let effects = m.update(Action::ComposeEnter.sent_by(Origin::User));
         assert!(effects.contains(&Effect::Told { text: text.clone() }), "{effects:?}");
         assert!(!effects.iter().any(|e| matches!(e, Effect::Notice { .. })));
