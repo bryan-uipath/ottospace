@@ -70,7 +70,7 @@ pub(crate) fn join(home: &Home) -> Result<(), String> {
         let name = free_name(&ask.name, mains)?;
         let pin = Pin { peer: ask.main, pairing: ask.pairing, state: PinState::Active, written: home::now() };
         // Until `carry` says where: nothing listens at port 0.
-        mains.push(Main { name, addr: "127.0.0.1:0".into(), pin });
+        mains.push(Main { name, addr: "127.0.0.1:0".into(), others: Vec::new(), pin });
         Ok(())
     })?;
     let said = serde_json::json!({
@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn a_second_main_of_one_name_is_told_apart() {
         let pin = Pin { peer: [1; 32], pairing: [2; 32], state: PinState::Active, written: 0 };
-        let mains = [Main { name: "mac".into(), addr: String::new(), pin }];
+        let mains = [Main { name: "mac".into(), addr: String::new(), others: Vec::new(), pin }];
         assert_eq!(free_name("mac", &mains).as_deref(), Ok("mac-2"));
         assert_eq!(free_name("mini", &mains).as_deref(), Ok("mini"));
         assert!(free_name("fp:00", &[]).is_err());

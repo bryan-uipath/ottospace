@@ -114,3 +114,6 @@ section("Skills", {
     });
   },
 });
+
+// Your to-dos, projects, areas and resources: a file of its own.
+await import("./projects.builtins.ts");

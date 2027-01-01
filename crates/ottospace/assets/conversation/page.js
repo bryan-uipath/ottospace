@@ -532,7 +532,7 @@
     const words = b.appendChild(el("div", "say"));
     words.dataset.say = r.id;
     blocks(words, p.blocks, { n: 0, bare: true });
-    const name = key + ":" + i;
+    const name = key + ":" + r.id + ":" + i;
     if (p.long && !whole.has(name)) {
       words.classList.add("clip");
       const more = b.appendChild(el("span", "act more", "Show all"));

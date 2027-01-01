@@ -8,6 +8,7 @@
 //! ottospace-worker status             mains and jobs
 //! ottospace-worker stop <job> | --all end a job's every process
 //! ottospace-worker forget <main>      remove a main (its name, or `fp:<fingerprint>` from `status`): its pin, jobs, approvals
+//! ottospace-worker address add|remove <main> <host:port>  where else a main is found: its address on another network
 //! ottospace-worker login <runner>     sign the runner in on its own (else jobs use the user's sign-in)
 //! ottospace-worker signed-in <runner> whether a job of it would start signed in: `signed-in:yes` or `signed-in:no`
 //! ottospace-worker policy [<file>]    show the policy, or replace it from a JSON file
@@ -83,6 +84,9 @@ fn main() {
         ["status"] => home::Home::find().and_then(|home| control::status(&home)),
         ["stop", "--all"] => home::Home::find().and_then(|home| control::stop(&home, None)),
         ["stop", job] => home::Home::find().and_then(|home| control::stop(&home, Some(job))),
+        ["address", verb @ ("add" | "remove"), main, addr] => {
+            home::Home::find().and_then(|home| control::address(&home, main, addr, *verb == "add"))
+        }
         ["login", name] => home::Home::find().and_then(|home| run::login(&home, name)),
         ["signed-in", name] => home::Home::find().and_then(|home| run::signed_in(&home, name)),
         ["forget", main] => home::Home::find().and_then(|home| control::forget(&home, main)),
@@ -91,7 +95,7 @@ fn main() {
         ["apps", args @ ..] => home::Home::find().and_then(|home| apps::command(&home, args)),
         ["start-at-login"] => home::Home::find().and_then(|home| autostart::command(&home, None)),
         ["start-at-login", on] => home::Home::find().and_then(|home| autostart::command(&home, Some(on))),
-        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | signed-in <runner> | policy [<file>] | access ask|auto|full [<runner>] | access tasks on|off | apps [read <window> [<query>] | look <window> <file> [<query>] | allow <app> | remove <app>] | variables [set | remove <name>...|--all] | start-at-login [on|off]".into()),
+        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | address add|remove <main> <host:port> | login <runner> | signed-in <runner> | policy [<file>] | access ask|auto|full [<runner>] | access tasks on|off | apps [read <window> [<query>] | look <window> <file> [<query>] | allow <app> | remove <app>] | variables [set | remove <name>...|--all] | start-at-login [on|off]".into()),
     };
     if let Err(why) = result {
         eprintln!("ottospace-worker: {why}");

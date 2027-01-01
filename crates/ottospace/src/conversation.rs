@@ -531,6 +531,9 @@ fn skill_pages(
     names.iter().map(page).collect()
 }
 
+/// Why a reviewer does not start.
+const NO_READER: &str = "this agent can't be held to reading only";
+
 impl Workspace {
     /// The pasted images' files, read as an agent takes them; one gone or no longer an image is
     /// left out.
@@ -645,14 +648,19 @@ impl Workspace {
             Start::New(launch) => self.images_of(&launch.images),
             Start::Resume { .. } => Vec::new(),
         };
+        // A factory's reviewer changes nothing, gone on with too.
+        let reads = subject.task().is_some_and(|id| self.model.task_reads(id));
         let (runner, begin, session, model, prompt, added) = match start {
             Start::New(launch) => {
                 let id = crate::talk::new_uuid().ok_or("no random bytes for a session id")?;
                 let model = launch.model.clone();
                 let prompt = agents::prompt(&launch.title, launch.body.as_deref(), brief, &launch.skills);
                 let told = launch.instructions.as_deref();
-                let mut added = agents::run_args(launch.runner, server.as_ref(), told);
-                added.extend(launch.mode_args());
+                let mut added = match reads {
+                    true => agents::reader_args(launch.runner, server.as_ref(), told).ok_or(NO_READER)?,
+                    false => agents::run_args(launch.runner, server.as_ref(), told),
+                };
+                added.extend(launch.mode_args().into_iter().filter(|_| !reads));
                 added.extend(start.effort_args());
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
@@ -663,10 +671,12 @@ impl Workspace {
                     self.resumes_in(subject.task(), dir)?;
                 }
                 let told = subject.task().and_then(|id| self.model.task_instructions(id));
-                let mut added =
-                    crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
+                let mut added = match reads {
+                    true => agents::reader_args(*runner, server.as_ref(), told.as_deref()).ok_or(NO_READER)?,
+                    false => crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref()),
+                };
                 added.extend(start.effort_args());
-                added.extend(start.mode_args());
+                added.extend(start.mode_args().into_iter().filter(|_| !reads));
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
@@ -692,6 +702,10 @@ impl Workspace {
             command.env(crate::pass::VAR, pass.file());
         }
         command.envs(self.run_vars(subject.task(), matches!(start, Start::New(_))));
+        if reads {
+            let dir = dir.ok_or("a review has no worktree")?;
+            crate::child::git_only_reads(&mut command, std::path::Path::new(dir))?;
+        }
         // An empty key is no key: passed on, the CLI could take it for one and fail.
         if std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|key| key.is_empty()) {
             command.env_remove("ANTHROPIC_API_KEY");
@@ -1507,12 +1521,20 @@ impl Workspace {
             let sent =
                 crate::ui::dialog::row("Sent", small("`Task: ` before your words, the tags read out of them".into()));
             let folder = added.folder.clone().map(|folder| crate::ui::dialog::row("Folder", small(folder)));
+            let context = (!added.context.is_empty()).then(|| {
+                let said = |(name, gave): &(String, bool)| {
+                    if *gave { name.clone() } else { format!("{name} (nothing given)") }
+                };
+                let all: Vec<String> = added.context.iter().map(said).collect();
+                crate::ui::dialog::row("Tags", small(format!("what config.ts gave of {}", all.join(", "))))
+            });
             let routine = added
                 .authoring
                 .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
             // Past its room it scrolls: it never covers the message box.
             let rows = div().id("chat-context-rows").max_h(px(room.clamp(0., 240.))).overflow_y_scroll();
-            let rows = rows.flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
+            let rows =
+                rows.flex().flex_col().gap_1().pl_3().child(sent).children(context).children(guidance).children(tools);
             let rows = rows.children(brief).children(skills).children(folder).children(routine);
             let id = format!("chat-context-list:{key}");
             // Marked only in a test run: a mark is a sneak target, and the list does nothing.
@@ -1538,7 +1560,7 @@ impl Workspace {
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
         crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
         // A call's board: no transcript's row.
-        if id == ottospace_core::model::lanes::BOARD {
+        if ottospace_core::model::lanes::is_board(id) {
             return self.toggle_row(subject, id, cx);
         }
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
@@ -2554,6 +2576,7 @@ impl Workspace {
                     "context": chat.added.as_ref().map(|added| serde_json::json!({
                         "items": added.count(), "via": added.via, "tools": added.tools.len(),
                         "briefed": added.briefed, "folder": added.folder.is_some(),
+                        "tags": added.context.iter().map(|(_, gave)| gave).collect::<Vec<_>>(),
                         "open": look.is_some_and(|look| look.context),
                     })),
                 }),
