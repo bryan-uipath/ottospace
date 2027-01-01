@@ -10,6 +10,7 @@ import type {
   Item,
   Model,
   Open,
+  Heat,
   Pin,
   Repo,
   Row,
@@ -19,11 +20,12 @@ import type {
   Skills,
   Spot,
   Store,
+  Tag,
   Windows,
   Workspaces,
 } from "./api";
 
-export type { AppWindow, Failure, Item, Model, Pin, Repo, Row, Runner, Skill, Spot };
+export type { AppWindow, Failure, Heat, Item, Model, Pin, Repo, Row, Runner, Skill, Spot, Tag };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -201,6 +203,15 @@ export const statuses: Status[] = [];
 
 const UNITS = { s: 1_000, m: 60_000, h: 3_600_000 };
 
+/** `5m` in ms, from 10 seconds to a day; null for any other. */
+function msOf(every: string): number | null {
+  const [, count, unit] = /^(\d+)([smh])$/.exec(every) ?? [];
+  const ms = Number(count) * UNITS[unit as keyof typeof UNITS];
+  return ms >= 10_000 && ms <= 86_400_000 ? ms : null;
+}
+
+const WRONG_EVERY = "its every is not from 10s to 24h, e.g. 30s, 5m or 2h";
+
 /**
  * Adds an item to the status bar, read by itself while the bar is on show; it only shows: no notice, no sound.
  * The first 4 have a place. The file is run again at each read, so keep nothing in a variable between two: use `store`.
@@ -211,11 +222,10 @@ export function status(title: string, { every, live, id, on: names = [], item, c
   const on: readonly string[] = names;
   title = titled("status", title);
   const wrong = (what: string) => new Error(`status "${title}": ${what}`);
-  const [, count, unit] = /^(\d+)([smh])$/.exec(every ?? "") ?? [];
-  const ms = live ? 0 : Number(count) * UNITS[unit as keyof typeof UNITS];
+  const ms = live ? 0 : msOf(every ?? "");
   if (live !== undefined && live !== true) throw wrong("its live is not true");
   if (live && every !== undefined) throw wrong("it is live, so it has no every");
-  if (!live && !(ms >= 10_000 && ms <= 86_400_000)) throw wrong("its every is not from 10s to 24h, e.g. 30s, 5m or 2h");
+  if (ms === null) throw wrong(WRONG_EVERY);
   if (typeof item !== "function") throw wrong("its item is not a function");
   if (!Array.isArray(on)) throw wrong("its on is not a list");
   if (live && String(on) !== "mac.load") throw wrong('it is live, so its on is ["mac.load"]');
@@ -256,10 +266,102 @@ export function checkedItem(given: any): Item | null {
   return { text: text.toWellFormed(), icon, tone, hover: hover?.toWellFormed(), open: opens };
 }
 
-export type CityLayerOptions = {
-  /** Its dots, for the checkout the city is of: run as you pick the layer there, on Refresh, and once this file is another. 60 seconds at most. */
-  pins: (repo: Repo) => Pin[] | Promise<Pin[]>;
+export type TagsOptions = {
+  /** `#`: what a task is part of, one a task. `^`: what it points at, e.g. a ticket, up to 20 a task. */
+  mark: "#" | "^";
+  /** The names, the likelier first; 500 at most, in 15 seconds at most. */
+  list: () => Tag[] | Promise<Tag[]>;
+  /**
+   * What the agent of a task with `tag` is told about it, read once as its session starts: 8,000 characters at most, in about
+   * 4 seconds, or it starts without. It is given as data, so it may quote anyone. null: nothing. `tag` is as `list` last
+   * gave it: none is asked about once it is listed no more.
+   */
+  context?: (tag: Tag) => string | null | undefined | Promise<string | null | undefined>;
+  /** How often it is read while the names show, counted from the end of the last read: `5m`; `10s` if left out. */
+  every?: string;
 };
+
+/** A list of tags as registered; `every` in ms. `context`: it has one, `about`. */
+export type Tags = { title: string; mark: "#" | "^"; every: number; context: boolean; list: TagsOptions["list"]; about: TagsOptions["context"] };
+
+/** The lists registered so far: `host.ts` reads them. */
+export const tagLists: Tags[] = [];
+
+/**
+ * Gives names to tag a task with, for `#` beside your notes' projects, for `^` beside what is open: 8 lists at most. Read by itself, as Taloplex starts and
+ * while the names show; the last answer is kept. Of two of one name the notes' (or what is open) is first, then the list added first.
+ */
+export function tags(title: string, { mark, list, context, every = "10s" }: TagsOptions): void {
+  title = titled("tags", title);
+  const wrong = (what: string) => new Error(`tags "${title}": ${what}`);
+  if (mark !== "#" && mark !== "^") throw wrong("its mark is neither # nor ^");
+  if (typeof list !== "function") throw wrong("its list is not a function");
+  if (context !== undefined && typeof context !== "function") throw wrong("its context is not a function");
+  const ms = msOf(every);
+  if (ms === null) throw wrong(WRONG_EVERY);
+  if (tagLists.some((known) => known.title === title)) throw wrong("is there twice");
+  if (tagLists.length === 8) throw wrong("there are 8 already");
+  tagLists.push({ title, mark, every: ms, context: context !== undefined, list, about: context });
+}
+
+/** What a list of tags gave, if it is right: `host.ts` asks. */
+export function checkedTags(all: unknown, mark: "#" | "^"): Tag[] {
+  if (!Array.isArray(all)) throw new Error("list: it gave no list");
+  if (all.length > 500) throw new Error("list: more than 500");
+  return all.map((tag) => {
+    if (typeof tag?.name !== "string" || !tag.name.trim() || /\p{Cc}/u.test(tag.name)) throw new Error("list: one has no name of one line");
+    const wrong = (what: string) => new Error(`tag "${tag.name.slice(0, 60)}": ${what}`);
+    if ([...tag.name].length > 100) throw wrong("its name is longer than 100 characters");
+    if (tag.title != null && typeof tag.title !== "string") throw wrong("its title is no text");
+    if (tag.kind != null && typeof tag.kind !== "string") throw wrong("its kind is no text");
+    if (mark === "#" && tag.kind != null && tag.kind !== "project" && tag.kind !== "area") throw wrong("its kind is neither project nor area");
+    for (const path of ["folder", "note"] as const) {
+      if (tag[path] != null && !(typeof tag[path] === "string" && tag[path].startsWith("/"))) throw wrong(`its ${path} is not a full path`);
+    }
+    if (tag.links != null && !(Array.isArray(tag.links) && tag.links.every((link: any) => typeof link?.text === "string" && typeof link.open === "string"))) {
+      throw wrong("its links are not a list of { text, open }");
+    }
+    const about = Object.entries(tag.about ?? {});
+    if (typeof (tag.about ?? {}) !== "object" || about.some(([, value]) => typeof value !== "string")) throw wrong("its about is not all texts");
+    const { name, title, kind, folder, note, links } = tag;
+    const whole = (text?: string | null) => text?.toWellFormed();
+    return {
+      name: name.trim().replace(/\s+/g, " ").toWellFormed(), title: whole(title), kind: whole(kind), folder: whole(folder), note: whole(note),
+      links: links?.map(({ text, open }: { text: string; open: string }) => ({ text: text.toWellFormed(), open: open.toWellFormed() })),
+      about: tag.about == null ? undefined : Object.fromEntries(about.map(([key, value]) => [key.toWellFormed(), String(value).toWellFormed()])),
+    };
+  });
+}
+
+/** What the list `title` tells an agent about `tag`, or why not: `host.ts` asks. The run ends 5 s after it began. */
+export async function contextOf(title: string, tag: Tag): Promise<{ text?: string; error?: string }> {
+  const late = new Promise<never>((_, no) => {
+    setTimeout(() => no(new Error("it took too long")), Math.max(0, 4_300 - performance.now()));
+  });
+  try {
+    const list = tagLists.find((list) => list.title === title);
+    if (!list) throw new Error("config.ts did not register it this time");
+    const text = await Promise.race([list.about?.(tag), late]);
+    if (text == null) return {};
+    if (typeof text !== "string") throw new Error("it gave no text");
+    // Taloplex cuts it to what is told.
+    return { text: text.slice(0, 20_000).toWellFormed() };
+  } catch (thrown: any) {
+    return { error: String(thrown?.message ?? thrown) };
+  }
+}
+
+/** What it gives, for the checkout the city is of: run as you pick the layer there, on Refresh, and once this file is another. 60 seconds at most. */
+export type CityLayerOptions = {
+  /**
+   * Buttons on its line in the city, by name, 2 at most: one runs as you press it, and may ask what `pins` may; then the layer
+   * is read again. Two minutes at most for both.
+   */
+  actions?: Record<string, (repo: Repo) => unknown>;
+} & (
+  | { /** Its dots. */ pins: (repo: Repo) => Pin[] | Promise<Pin[]>; heat?: never }
+  | { /** Its buildings' colours, from slate to coral, in place of Taloplex's own. */ heat: (repo: Repo) => Heat[] | Promise<Heat[]>; pins?: never }
+);
 
 export type CityLayer = { title: string } & CityLayerOptions;
 
@@ -267,23 +369,36 @@ export type CityLayer = { title: string } & CityLayerOptions;
 export const layers: CityLayer[] = [];
 
 /** Adds a layer to the code city: a row of its layers menu, off until you pick it. 8 at most. */
-export function cityLayer(title: string, { pins }: CityLayerOptions): void {
+export function cityLayer(title: string, options: CityLayerOptions): void {
   title = titled("cityLayer", title);
-  if (typeof pins !== "function") throw new Error(`cityLayer "${title}": its pins are not a function`);
+  const given = (["pins", "heat"] as const).filter((kind) => options?.[kind] !== undefined);
+  if (given.length !== 1) throw new Error(`cityLayer "${title}": it gives pins or heat, one of them`);
+  if (typeof options[given[0]] !== "function") throw new Error(`cityLayer "${title}": its ${given[0]} is not a function`);
   if (layers.some((known) => known.title === title)) throw new Error(`cityLayer "${title}" is there twice`);
   if (layers.length === 8) throw new Error(`cityLayer "${title}": there are 8 already`);
-  layers.push({ title, pins });
+  const actions = Object.entries(options.actions ?? {}).map(([name, run]) => {
+    if (typeof run !== "function") throw new Error(`cityLayer "${title}": its action "${name}" is not a function`);
+    return [titled("an action of cityLayer", name), run] as const;
+  });
+  const twice = actions.find(([name], n) => actions.findIndex(([known]) => known === name) !== n);
+  if (twice) throw new Error(`cityLayer "${title}": its action "${twice[0]}" is there twice`);
+  if (actions.length > 2) throw new Error(`cityLayer "${title}": ${actions.length} actions, over the 2 it may have`);
+  const [kind] = given;
+  layers.push({ title, [kind]: options[kind], actions: Object.fromEntries(actions) } as CityLayer);
   placed("layer", title);
 }
 
-/** What a layer's `pins` gave, if it is right: `host.ts` asks. */
-export function pinned(all: unknown): Pin[] {
-  if (!Array.isArray(all)) throw new Error("pins: they are not a list");
-  if (all.length > 500) throw new Error(`pins: ${all.length}, over the 500 a layer may have`);
+/** What a layer's `pins`, or its `heat`, gave, if it is right: `host.ts` asks. */
+export function pinned(all: unknown, heat = false): Pin[] {
+  const [kind, most] = heat ? ["heat", 20_000] : ["pins", 500];
+  if (!Array.isArray(all)) throw new Error(`${kind}: not a list`);
+  if (all.length > most) throw new Error(`${kind}: ${all.length}, over the ${most} a layer may have`);
   return all.map((pin) => {
-    if (typeof pin?.path !== "string" || !pin.path) throw new Error("pins: one has no path");
-    const { path, line, title, hover, tone, value, url } = pin;
-    const wrong = (what: string) => new Error(`pin "${path.slice(-60)}": ${what}`);
+    if (typeof pin?.path !== "string" || !pin.path) throw new Error(`${kind}: one has no path`);
+    const { path, line, title } = pin;
+    const { hover, tone, url } = heat ? ({} as Pin) : (pin as Pin);
+    const value = heat ? (pin.value ?? NaN) : pin.value;
+    const wrong = (what: string) => new Error(`${heat ? "heat" : "pin"} "${path.slice(-60)}": ${what}`);
     for (const [name, text] of Object.entries({ title, hover, url })) {
       if (text != null && typeof text !== "string") throw wrong(`its ${name} is no text`);
     }
@@ -292,7 +407,7 @@ export function pinned(all: unknown): Pin[] {
     if (value != null && !(Number.isFinite(value) && value >= 0)) throw wrong("its value is not a number from 0");
     if (url != null && !/^https:\/\//i.test(url)) throw wrong("its url is not https");
     // Cut as Taloplex cuts them: all that is said has a limit of its own.
-    const whole = (text?: string | null) => text?.slice(0, 1000).toWellFormed();
+    const whole = (text?: string | null) => text?.slice(0, heat ? 200 : 1000).toWellFormed();
     return { path: path.toWellFormed(), line, title: whole(title), hover: whole(hover), tone, value, url: url?.toWellFormed() };
   });
 }
@@ -407,7 +522,7 @@ function ask<T>(call: string, line: () => object): Promise<T> {
   const answered = async (): Promise<T> => {
     if (stays) fail("unavailable", STAYS);
     // The file is only read yet, which any client may ask for: `ottospace config check`.
-    if (!runs) fail("unavailable", "only in a command, a section's rows, a status item or a city layer's pins, as they run");
+    if (!runs) fail("unavailable", "only in a command, a section's rows, a status item, a list of tags, its context or a city layer's pins or heat, as they run");
     let said: string;
     try {
       said = JSON.stringify(line());

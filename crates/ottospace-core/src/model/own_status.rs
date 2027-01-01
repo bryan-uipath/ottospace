@@ -21,8 +21,8 @@ const TITLE: usize = 80;
 const TEXT: usize = 80;
 const FAILED: usize = 300;
 const HOVER: usize = 1000;
-const LEAST_EVERY: u64 = 10_000;
-const MOST_EVERY: u64 = 86_400_000;
+pub(super) const LEAST_EVERY: u64 = 10_000;
+pub(super) const MOST_EVERY: u64 = 86_400_000;
 /// On battery none is read more often.
 const BATTERY_EVERY: u64 = 300_000;
 /// After the Mac wakes, its network needs a moment.
@@ -272,9 +272,9 @@ impl Model {
         !self.config_ts.items.lets(&own.id)
     }
 
-    /// The least time from one read of `own` to the next, as the Mac is powered now.
-    fn item_every(&self, own: &OwnStatus) -> u64 {
-        if self.awake.power == Power::Battery { own.every.max(BATTERY_EVERY) } else { own.every }
+    /// The least time from one read to the next of what asks for `every`, as the Mac is powered now.
+    pub(super) fn own_every(&self, every: u64) -> u64 {
+        if self.awake.power == Power::Battery { every.max(BATTERY_EVERY) } else { every }
     }
 
     /// The items' places, in the file's order, as at `now`.
@@ -285,7 +285,7 @@ impl Model {
             let read = held.and_then(|held| held.read);
             let stale = held.is_some_and(|held| held.of.folder != self.item_of(own).folder);
             let failed = held.and_then(|held| held.failed.as_deref());
-            let old = !own.live && read.is_some_and(|read| now.saturating_sub(read) > 3 * self.item_every(own));
+            let old = !own.live && read.is_some_and(|read| now.saturating_sub(read) > 3 * self.own_every(own.every));
             let off = own.live && held.is_some_and(|held| held.off && held.of == self.item_of(own));
             let waits = self.item_waits(own);
             let item = held.and_then(|held| held.item.as_ref());
@@ -303,7 +303,7 @@ impl Model {
         }
         let at = |own: &OwnStatus| match self.own_statuses.held.get(&own.id) {
             // Ended later than now: the clock was put back.
-            Some(held) if held.of == self.item_of(own) && held.ended <= now => held.ended + self.item_every(own),
+            Some(held) if held.of == self.item_of(own) && held.ended <= now => held.ended + self.own_every(own.every),
             _ => 0,
         };
         let all = self.config_ts_statuses();
@@ -344,7 +344,8 @@ impl Model {
     /// The text just turned on said what it has: that, and nothing a later save adds, is what the yes was to.
     pub(super) fn items_settle_yes(&mut self, effects: &mut Vec<Effect>) {
         if self.config_ts.items == Allowed::All {
-            let ids: Vec<String> = self.config_ts_statuses().iter().map(|own| own.id.clone()).collect();
+            let ids = self.config_ts_statuses().iter().map(|own| own.id.clone());
+            let ids: Vec<String> = ids.chain(self.tag_ids()).collect();
             self.config_ts.items = Allowed::These(ids.clone());
             effects.push(Effect::ConfigTsItems { ids });
         }

@@ -102,6 +102,8 @@ What Runs, Customize and what an agent is told: [foundation.md](foundation.md).
 
 ## Trust, in Repos
 
+**To change (agreed 2027-01-01): [permissions.md](../permissions.md).**
+
 Bryan: "we'd want to have a settings / truste setting in our repos pane".
 
 A repository's menu in Repos gets **What It May Run…**: one place for all of a project's code that runs as you.
