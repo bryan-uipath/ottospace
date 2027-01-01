@@ -1523,7 +1523,7 @@ pub(super) fn not_found(title: &str) -> Option<String> {
 pub(super) mod tests {
     use super::*;
     use crate::features::{Feature, Features};
-    use crate::model::Origin;
+    use crate::model::{Mode, Origin, Section};
     use crate::row_menu::{Item, MenuOf};
     use crate::runner::RunnerId;
     use crate::tasks::MAX_TAG;
@@ -2552,7 +2552,7 @@ pub(super) mod tests {
         let step = |m: &mut Model, step| m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
         assert!(m.update(Action::MachinesPair.sent_by(Origin::Socket)).is_empty());
         assert_eq!(m.pairing, None, "only the user pairs");
-        m.set_sidebar(Some(crate::model::Section::Machines));
+        m.set_sidebar(Some(Section::Machines));
         m.update(Action::MachinesPair.sent_by(Origin::User));
         step(&mut m, PairStep::Mistyped { why: "a typo".into() });
         assert_eq!(m.pairing, Some(Pairing::Code { error: Some("a typo".into()) }));
@@ -2570,8 +2570,14 @@ pub(super) mod tests {
         assert_eq!((m.pair_key(seen - 1), m.pair_key(seen)), (false, true));
         m.update(Action::FocusList);
         assert!(!m.pair_key(seen), "the keyboard is in a pane");
-        m.update(Action::FocusList.sent_by(Origin::Socket));
-        assert!(m.list.is_some() && !m.pair_key(seen), "a client's list");
+        // The same list, opened by a client, then by the user.
+        for by in [Origin::Socket, Origin::User] {
+            m.set_sidebar(Some(Section::Machines));
+            m.update(Action::FocusList.sent_by(by));
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert_eq!(m.pair_key(seen), by == Origin::User, "{by:?}");
+            m.update(Action::LeaveList);
+        }
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::Socket)).is_empty());
         let effects = m.update(Action::MachinesPairConfirm.sent_by(Origin::User));
         assert_eq!(effects, [Effect::WorkerPairConfirm]);

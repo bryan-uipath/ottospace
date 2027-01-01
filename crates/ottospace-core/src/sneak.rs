@@ -408,10 +408,19 @@ mod tests {
     #[test]
     fn a_permission_cards_buttons_get_no_label() {
         let card = |of: &str| ["allow", "block", "later"].map(|button| format!("{of}-{button}:3"));
-        let keyed = ["talk:chat-allow", "talk:chat-deny", "talk:chat-deny-send", "language:on"].map(String::from);
+        let keyed = [
+            "talk:chat-allow",
+            "talk:chat-deny",
+            "talk:chat-deny-send",
+            "language:on",
+            "machines:pair",
+            "copy:3.1",
+            "copy-always:3.1",
+        ]
+        .map(String::from);
         let ids: Vec<String> = [&card("applet")[..], &card("local"), &keyed].concat();
         let drawn = |ids: &[String]| ids.iter().enumerate().map(|(n, id)| own(id, n as f64 * 30., 0.)).collect();
-        let others = ["applet-menu:3", "close:3", "talk:chat-deny-note", "language:not"];
+        let others = ["applet-menu:3", "close:3", "talk:chat-deny-note", "language:not", "copy-dismiss:3.1"];
         let all = [ids.clone(), others.map(String::from).to_vec()].concat();
         let mut sneak = Sneak::new(drawn(&all)).unwrap();
         let labelled = |sneak: &Sneak| -> Vec<String> {
