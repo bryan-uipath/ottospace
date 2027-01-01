@@ -10066,7 +10066,8 @@ fn sneak_keys(reply: &Value) -> Labels {
 /// Enters sneak mode as the user, whose letters end no label a client began: the reply, and each control's label by
 /// the control's id.
 fn sneak(o: &Otto) -> (Value, Labels) {
-    let reply = o.call(json!({"cmd": "sneak", "as": "user"}));
+    let on = o.call(json!({"cmd": "state"}))["mode"] == "sneak";
+    let reply = if on { o.call(json!({"cmd": "sneak"})) } else { o.user_key("cmd-;") };
     let labels = sneak_labels(&reply);
     (reply, labels)
 }
@@ -20857,7 +20858,7 @@ fn a_clients_focus_never_makes_the_users_next_letter_an_answer() {
     let mode = |o: &Otto| o.call(json!({"cmd": "state"}))["mode"].clone();
     otto.wait_for("the card", page_card_of);
     otto.card_drawn();
-    otto.call(json!({"cmd": "split", "kind": "terminal", "as": "user"}));
+    otto.user_key("cmd-d");
     assert_eq!(mode(&otto), "normal", "in the terminal");
     let _ = otto.raw(&json!({"cmd": "key", "keys": "cmd-l"}).to_string());
     assert_eq!(mode(&otto), "normal", "a client's ⌘L");
