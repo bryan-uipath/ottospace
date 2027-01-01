@@ -2925,7 +2925,7 @@ offline. It is a heading, as a repository's name in Repos: a click opens what is
 only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its cores, CPU, memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
 lost with jobs running, how long they go on before it stops them (its offline limit); then its sections. **Coding agents**: Claude and Codex, each signed in there or
 not (a provider's machine), and what it may do unasked (`Ask first`, `Auto`, `Full access`; a click changes it on a provider's machine). **Tasks**: those not done, in the Tasks section's rows and
-order (a click opens one, a right click its menu), and a + for another. **Repos** (**Folders** on one paired by hand): the
+order (a click opens one, a right click its menu), one on its way there `moving here`, and a + for another. **Repos** (**Folders** on one paired by hand): the
 repositories it shares, each opening to the worktrees tasks got there. **Resources**: GitHub, signed in there or not. A worktree's row says its branch, who has it (an agent `at
 work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…**, on hover, on one whose task is
 done asks, then removes it there; its branch stays while it has such commits. Open or closed, each is so again after a restart. The **+** on its row, on hover, also New task… in its menu, opens the new-task
