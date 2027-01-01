@@ -41602,7 +41602,7 @@ fn the_skills_section_lists_made_up_skills_by_who_loads_them_and_a_click_opens_o
 }
 
 /// Projects on `config.ts`, of a made-up notes folder, read by the app's own bun: a folder is read once it is open, its task
-/// goes to the task, a box shows, and no word of it is in the state. With the flag off it is not there.
+/// goes to the task, a box ticks its to-do, and no word of it is in the state. With the flag off it is not there.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
@@ -41646,6 +41646,15 @@ fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
     let closed = ["heading 0", "row 1", "heading 0", "heading 1"];
     let rows = otto.wait_for("the to-do and the project", |o| lines(o, &closed));
     assert_eq!((&rows[1]["check"], &rows[3]["facts"], &rows[3]["open"]), (&json!(false), &json!(2), &json!(false)));
+    // The box is ticked in the reply to the click; the note follows, and the row stays, to untick.
+    let note = || std::fs::read_to_string(home.join("notes/todo.md")).unwrap();
+    for (done, text) in [(true, "- [x] madeup words\n"), (false, "- [ ] madeup words\n")] {
+        otto.user_click(at(rect(&rows[1]["row"]), 0.3, 0.5));
+        assert_eq!(sections(&otto)[1]["rows"][1]["check"], done, "at once");
+        otto.wait_for("the note written", |_| (note() == text).then_some(()));
+        let rows = otto.wait_for("the rows read again", |o| lines(o, &closed));
+        assert_eq!(rows[1]["check"], done);
+    }
     let began = std::time::Instant::now();
     otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
     let open = [&closed[..], &["row 2", "row 2", "task 2"]].concat();

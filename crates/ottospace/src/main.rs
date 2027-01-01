@@ -2977,6 +2977,7 @@ impl Workspace {
         self.listen_quit();
         self.curtain_quit();
         remote::quit();
+        self.config_ts_pressed();
         self.config_ts.quit();
         // Its agents end with it: none is left on a session, to hold it from the next run.
         self.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
@@ -3448,6 +3449,7 @@ impl Workspace {
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsRows { .. }
+                | Effect::ConfigTsPress { .. }
                 | Effect::ConfigTsItem { .. }
                 | Effect::ConfigTsAgain { .. }
                 | Effect::ConfigTsItems { .. }

@@ -1,7 +1,7 @@
 # Projects on `config.ts`, beside today's (`projects.jsonl`): one made-up notes folder, read by the app's own bun. A
 # task that needs you, one that runs; a pin, a priority and dates near and past; a to-do note with a backlog.
 {"env":{"OTTOSPACE_BUN":"{BUN}"}}
-{"write": "home/notes/projects/offline-sync/index.md", "text": "---\npriority: 2\n---\n# Offline sync\n"}
+{"write": "home/notes/projects/offline-sync/index.md", "text": "---\npriority: 2\nlinks:\n  - https://example.com/spec\n  - ../../resources\n---\n# Offline sync\n"}
 {"write": "home/notes/projects/offline-sync/conflicts.md", "text": "# Conflicts\n"}
 {"write": "home/notes/projects/offline-sync/mocks/empty.md", "text": "# Empty\n"}
 {"write": "home/notes/projects/launch-docs-site.md", "text": "---\ndue: 2027-12-20\n---\n# Launch the docs site\n"}
@@ -24,13 +24,17 @@
 {"settle":800}
 {"shot":"today"}
 {"click":"projects-row:1"}
+{"click":"todo:2"}
 {"settle":800}
 {"shot":"today-open"}
+{"click":"todo:2"}
+{"settle":500}
 {"cmd":"section","section":{"own":1}}
 {"until":"config_ts.sections.1.rows.10"}
 {"settle":800}
 {"shot":"list"}
 {"click":"own-group:6"}
-{"until":"config_ts.sections.1.rows.16"}
+{"until":"config_ts.sections.1.rows.18"}
+{"click":"own:1"}
 {"settle":800}
 {"shot":"list-open"}
