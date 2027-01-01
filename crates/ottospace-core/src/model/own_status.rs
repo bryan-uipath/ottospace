@@ -2,7 +2,8 @@
 //! Taloplex draws it, in a place whose width never changes. Each is read by itself, on a timer, one short run of bun at a
 //! time (`Effect::ConfigTsItem`), and only while the shell says the bar is on show. As a yes to a file is not a yes to
 //! what runs by itself, each waits until the user lets it (`Allowed`). Titles, texts and addresses are the user's words:
-//! never in the state. Design: `docs/ai/config-ts/status.md`.
+//! never in the state. One that is `live` is no run of its own: the process that stays up calls it as the Mac's load changes
+//! (`live.rs`). Design: `docs/ai/config-ts/status.md`.
 
 use std::collections::BTreeMap;
 
@@ -34,12 +35,26 @@ pub const LOCKED_MS: u64 = 30_000;
 pub struct OwnStatus {
     pub title: String,
     pub id: String,
-    /// In ms, from the end of one read to the next.
+    /// In ms, from the end of one read to the next; of no use to a live one.
     pub every: u64,
+    /// Called as the Mac's load changes.
+    #[serde(default)]
+    pub live: bool,
     /// Its place's width, in digits.
     pub chars: u8,
     /// Read as the workspace changes too.
     pub workspace: bool,
+}
+
+impl OwnStatus {
+    /// What sets it off, e.g. "every 5m".
+    pub fn when(&self) -> String {
+        match (self.live, self.workspace) {
+            (true, _) => "as the Mac's load changes".into(),
+            (_, true) => format!("{} and as you switch workspace", every(self.every)),
+            _ => every(self.every),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -118,6 +133,8 @@ struct Held {
     ended: u64,
     read: Option<u64>,
     failed: Option<String>,
+    /// Live, and it froze too often: not called.
+    off: bool,
 }
 
 #[derive(Debug, Default)]
@@ -140,6 +157,8 @@ pub struct Place<'a> {
     /// Of the workspace before: a click opens nothing.
     pub stale: bool,
     pub failed: Option<&'a str>,
+    /// Live, and it froze too often: a click tries again.
+    pub off: bool,
     pub read: Option<u64>,
 }
 
@@ -165,17 +184,22 @@ impl Place<'_> {
     /// The hover, `at` saying a time of day.
     pub fn hover(&self, at: impl Fn(u64) -> String) -> String {
         if self.waits {
-            return format!("{}\nWaits to run by itself, {}\nClick to let it", self.own.title, every(self.own.every));
+            return format!("{}\nWaits to run by itself, {}\nClick to let it", self.own.title, self.own.when());
         }
         let failed = self.failed.map(|why| match self.read {
             Some(read) => format!("Not read since {}: {why}", at(read)),
             None => format!("Can't read: {why}"),
         });
-        let read = self.read.filter(|_| failed.is_none()).map(|read| format!("Read at {}", at(read)));
+        // A live one is as the load is now.
+        let read = self.read.filter(|_| failed.is_none() && !self.own.live);
+        let read = read.map(|read| format!("Read at {}", at(read)));
         // The whole text, where its place may cut it.
         let text = self.item.map(|item| &item.text).filter(|text| text.chars().count() > self.own.chars.into());
         let hover = self.item.and_then(|item| item.hover.clone());
-        let click = self.opens().then(|| "Click to open it".to_string());
+        let click = match self.off {
+            true => Some("Not called any more: click to try again".to_string()),
+            false => self.opens().then(|| "Click to open it".to_string()),
+        };
         let all = [failed, Some(self.own.title.clone()), text.cloned(), hover, read, click];
         all.into_iter().flatten().collect::<Vec<_>>().join("\n")
     }
@@ -267,10 +291,11 @@ impl Model {
             let read = held.and_then(|held| held.read);
             let stale = held.is_some_and(|held| held.of.folder != self.item_of(own).folder);
             let failed = held.and_then(|held| held.failed.as_deref());
-            let old = read.is_some_and(|read| now.saturating_sub(read) > 3 * self.item_every(own));
+            let old = !own.live && read.is_some_and(|read| now.saturating_sub(read) > 3 * self.item_every(own));
+            let off = own.live && held.is_some_and(|held| held.off && held.of == self.item_of(own));
             let waits = self.item_waits(own);
             let item = held.and_then(|held| held.item.as_ref());
-            Place { own, waits, item, dim: waits || stale || failed.is_some() || old, stale, failed, read }
+            Place { own, waits, item, dim: waits || stale || failed.is_some() || old, stale, failed, off, read }
         })
         .collect()
     }
@@ -288,8 +313,20 @@ impl Model {
             _ => 0,
         };
         let all = self.config_ts_statuses();
-        let own = all.iter().take(all.len().saturating_sub(hidden)).filter(|own| !self.item_waits(own));
+        let own = all.iter().take(all.len().saturating_sub(hidden)).filter(|own| !own.live && !self.item_waits(own));
         own.map(|own| (at(own), own.id.as_str())).min_by_key(|(at, _)| *at)
+    }
+
+    /// The live items to call now, by id, and the hash of their text, but for the last `hidden`. None while the bar is not on show.
+    pub fn items_live(&self, hidden: usize) -> Option<(&str, Vec<String>)> {
+        let hash = self.config_ts.on.as_deref()?;
+        if self.config_ts_pending() || self.zen.is_some() || self.curtain.is_some() {
+            return None;
+        }
+        let all = self.config_ts_statuses();
+        let own = all.iter().take(all.len().saturating_sub(hidden)).filter(|own| own.live && !self.item_waits(own));
+        let ids: Vec<String> = own.map(|own| own.id.clone()).collect();
+        (!ids.is_empty()).then_some((hash, ids))
     }
 
     /// The items that wait for the user, by title and how often each would run.
@@ -322,7 +359,8 @@ impl Model {
     pub(super) fn item_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
         match step {
             Step::ItemRead { id } => {
-                let found = self.config_ts_statuses().iter().find(|own| own.id == id && !self.item_waits(own));
+                let found =
+                    self.config_ts_statuses().iter().find(|own| own.id == id && !own.live && !self.item_waits(own));
                 let Some(of) = found.map(|own| self.item_of(own)).filter(|_| self.own_statuses.asked.is_none()) else {
                     return;
                 };
@@ -348,6 +386,23 @@ impl Model {
                     Err(why) => held.failed = Some(truncate(&one_line(&why), FAILED)),
                 }
             }
+            Step::ItemLive { hash, id, now, said } => {
+                let found = self.config_ts_statuses().iter().find(|own| own.id == id && own.live);
+                let of = found.filter(|own| !self.item_waits(own)).map(|own| self.item_of(own));
+                // Of another text by now: dropped.
+                let Some(of) = of.filter(|of| of.hash.as_ref() == Some(&hash)) else { return };
+                let held = self.own_statuses.held.entry(id).or_default();
+                (held.of, held.ended, held.off) = (of, now, false);
+                match said {
+                    Ok(item) => (held.item, held.read, held.failed) = (item.map(cleaned), Some(now), None),
+                    Err(why) => held.failed = Some(truncate(&one_line(&why), FAILED)),
+                }
+            }
+            Step::ItemOff { hash, id } => {
+                if let Some(held) = self.own_statuses.held.get_mut(&id).filter(|held| held.of.hash == Some(hash)) {
+                    held.off = true;
+                }
+            }
             Step::ItemClick { id, axis } => {
                 let places = self.status_items(0);
                 let Some(place) = places.iter().find(|place| place.own.id == id) else { return };
@@ -357,6 +412,12 @@ impl Model {
                     self.leave(effects);
                     self.confirm = Some(Confirm { config_ts_items: Some(ids), ..Confirm::default() });
                     return;
+                }
+                if place.off {
+                    if let Some(held) = self.own_statuses.held.get_mut(&id) {
+                        held.off = false;
+                    }
+                    return effects.push(Effect::ConfigTsAgain { id });
                 }
                 let open = place.item.filter(|_| place.opens()).and_then(|item| item.open.clone());
                 match open {
@@ -389,7 +450,7 @@ mod tests {
     const M: u64 = 60_000;
 
     pub(crate) fn own(id: &str, every: u64) -> OwnStatus {
-        OwnStatus { title: format!("{id}\u{301}!"), id: id.into(), every, chars: 12, workspace: false }
+        OwnStatus { title: format!("{id}\u{301}!"), id: id.into(), every, live: false, chars: 12, workspace: false }
     }
 
     fn step(m: &mut Model, step: Step, origin: Origin) -> Vec<Effect> {
@@ -578,6 +639,49 @@ mod tests {
             let effects = step(&mut m, Step::ItemClick { id: "a".into(), axis: Axis::Down }, Origin::User);
             assert_eq!(m.panes.len() > before || !effects.is_empty(), opens, "{open}: {effects:?}");
         }
+    }
+
+    #[test]
+    fn a_live_item_is_called_only_as_the_user_lets_it_and_the_bar_is_on_show_and_never_on_the_timer() {
+        let live = || OwnStatus { live: true, every: 0, ..own("load", 0) };
+        let (mut m, _) = on(vec![own("a", M), live()], all(&["a"]));
+        assert_eq!(m.items_live(0), None, "it waits");
+        assert!(m.status_items(0)[1].hover(|_| String::new()).contains("by itself, as the Mac's load changes"));
+        m.config_ts.items = all(&["a", "load"]);
+        assert_eq!((m.items_live(0), m.items_live(1)), (Some(("a", vec!["load".into()])), None));
+        assert_eq!(m.item_next(0, 0), Some((0, "a")));
+        assert_eq!(step(&mut m, Step::ItemRead { id: "load".into() }, Origin::System), []);
+        m.update(Action::Split { axis: Axis::Right, kind: crate::Kind::Terminal });
+        m.update(Action::Zen.sent_by(Origin::User));
+        assert_eq!(m.items_live(0), None);
+    }
+
+    #[test]
+    fn a_live_item_never_grows_old_and_one_turned_off_is_tried_again_by_the_users_click_alone() {
+        let (mut m, _) = on(vec![OwnStatus { live: true, ..own("load", 0) }], all(&["load"]));
+        let says = |hash: &str, now, said: Result<Option<Item>, &str>| {
+            let said = said.map_err(String::from);
+            Step::ItemLive { hash: hash.into(), id: "load".into(), now, said }
+        };
+        step(&mut m, says("other", 0, text("no")), Origin::System);
+        assert_eq!(m.status_items(0)[0].item, None, "of another text");
+        step(&mut m, says("a", 0, text("41%")), Origin::System);
+        let place = &m.status_items(9_000 * M)[0];
+        assert_eq!((place.text(), place.dim, place.hover(|_| "x".into()).as_str()), ("41%", false, "load\u{301}!"));
+        step(&mut m, says("a", 1, Err("it froze")), Origin::System);
+        assert!(m.status_items(1)[0].dim && !m.status_items(1)[0].off);
+        step(&mut m, Step::ItemOff { hash: "a".into(), id: "load".into() }, Origin::System);
+        assert!(m.status_items(1)[0].off && m.status_items(1)[0].hover(|_| "x".into()).ends_with("try again"));
+        let click = || Step::ItemClick { id: "load".into(), axis: Axis::Down };
+        assert_eq!(
+            step(&mut m, click(), Origin::Socket).iter().filter(|e| matches!(e, Effect::ConfigTsAgain { .. })).count(),
+            0
+        );
+        assert_eq!(step(&mut m, click(), Origin::User), [Effect::ConfigTsAgain { id: "load".into() }]);
+        assert!(!m.status_items(1)[0].off);
+        step(&mut m, Step::ItemOff { hash: "a".into(), id: "load".into() }, Origin::System);
+        save(&mut m, "b", vec![OwnStatus { live: true, ..own("load", 0) }]);
+        assert!(!m.status_items(1)[0].off, "a save is tried");
     }
 
     #[test]

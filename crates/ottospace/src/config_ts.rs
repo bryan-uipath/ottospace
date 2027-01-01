@@ -30,6 +30,7 @@ use ottospace_routines::skills::Globals;
 use serde::Deserialize;
 
 use crate::config::Stamp;
+use crate::live::{Live, Said as LiveSaid};
 use crate::{Workspace, applets, child, commands, config};
 
 const FILE: &str = "config.ts";
@@ -39,6 +40,10 @@ const UNDONE: &str = "undone.ts";
 /// And the ids of the status items that may run by themselves, as JSON; `{"all":"<hash>"}`: those of the text of that hash, just turned on.
 const ITEMS: &str = "items.json";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
+const LIVE: [(&str, &str); 2] = [
+    ("live.ts", include_str!("../assets/config-ts/live.ts")),
+    ("live-thread.ts", include_str!("../assets/config-ts/live-thread.ts")),
+];
 const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
 /// The commands that come with Taloplex: its own code, so nobody turns it on.
 pub(crate) const BUILT_INS: &str = include_str!("../assets/config-ts/config.builtins.ts");
@@ -81,6 +86,8 @@ pub(crate) struct ConfigTs {
     /// When status items may run, and when the next is due while the bar is on show.
     pub(crate) looks: Looks,
     pub(crate) items_at: Option<u64>,
+    /// What stays up for the live items, once there is one.
+    pub(crate) live: Option<Live>,
     /// What the save now heard of was: what is kept is what ran, not the file as it is by then.
     saved: String,
 }
@@ -116,6 +123,7 @@ impl Default for ConfigTs {
             before: None,
             looks: Default::default(),
             items_at: None,
+            live: None,
             saved: Default::default(),
         }
     }
@@ -131,6 +139,7 @@ impl ConfigTs {
     /// Ends each run with all it started, and its folder.
     pub(crate) fn quit(&mut self) {
         self.quits.store(true, Relaxed);
+        self.live = None;
         self.runs.drain(..).for_each(|run| drop(run.join()));
     }
 }
@@ -243,16 +252,35 @@ pub(crate) fn bun() -> Result<PathBuf, String> {
 }
 
 /// A folder of one run's, gone on drop.
-struct RunDir(PathBuf);
+pub(crate) struct RunDir(PathBuf);
 
 impl RunDir {
     fn new(text: &str) -> std::io::Result<Self> {
+        Self::of(&[(FILE, text), ("host.ts", HOST)])
+    }
+
+    /// The live process's: a file's text comes as its thread starts (`put`).
+    pub(crate) fn live() -> std::io::Result<Self> {
+        Self::of(&LIVE)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(crate) fn put(&self, folder: &str, text: &str) -> Result<(), String> {
+        let put = config::write_private(&self.0.join(folder), FILE, text.as_bytes());
+        put.map_err(|err| format!("it could not be written to run: {err}"))
+    }
+
+    fn of(files: &[(&str, &str)]) -> std::io::Result<Self> {
         static RUNS: AtomicU32 = AtomicU32::new(0);
         let name = format!("ottospace-config-{}-{}", std::process::id(), RUNS.fetch_add(1, Relaxed));
         // Its real path, as bun's errors say it.
         let dir = Self(std::env::temp_dir().canonicalize()?.join(name));
-        config::write_private(&dir.0, FILE, text.as_bytes())?;
-        config::write_private(&dir.0, "host.ts", HOST.as_bytes())?;
+        for (name, text) in files {
+            config::write_private(&dir.0, name, text.as_bytes())?;
+        }
         config::write_private(&dir.0.join("node_modules/taloplex"), "index.ts", TALOPLEX.as_bytes())?;
         Ok(dir)
     }
@@ -507,8 +535,8 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
     };
     let rows: String = all.commands.iter().map(row).collect();
     let sections: String = all.sections.iter().map(|own| format!("\n  {} (a section)", own.title)).collect();
-    let status = |(at, OwnStatus { title, every, .. }): (usize, &OwnStatus)| {
-        let what = format!("a status bar item, {}", own_status::every(*every));
+    let status = |(at, own): (usize, &OwnStatus)| {
+        let (title, what) = (&own.title, format!("a status bar item, {}", own.when()));
         let left = if at < own_status::MOST { "" } else { ": left out, 4 have a place" };
         format!("\n  {title} ({what}){left}")
     };
@@ -628,6 +656,9 @@ impl Workspace {
             Effect::ConfigTsItem { hash, id } => {
                 return self.run_config_ts(home, For::Item(hash.clone(), id.clone()));
             }
+            Effect::ConfigTsAgain { id } => {
+                return self.config_ts.live.iter().for_each(|live| live.again(crate::live::name(false).into(), id.clone()));
+            }
             Effect::ConfigTsItems { ids } => {
                 let kept = config::write_private(&on_dir(&home), ITEMS, serde_json::json!(ids).to_string().as_bytes());
                 kept.map_err(|err| format!("the status bar items you let run are not kept: {err}"))
@@ -641,6 +672,26 @@ impl Workspace {
         if let Err(why) = done {
             self.error = Some(why);
         }
+    }
+
+    /// The thread that keeps the live process, started with the first live item.
+    pub(crate) fn live_process(&mut self) -> Option<&mut Live> {
+        let home = config::settings_dir()?;
+        let tx = &self.config_ts.ran.0;
+        Some(self.config_ts.live.get_or_insert_with(|| {
+            let tx = tx.clone();
+            let texts = move |_: &str, asked: &str| text_of(&on_dir(&home), asked).ok_or("its text is gone".to_string());
+            Live::new(bun, Box::new(texts), ottospace_mac::window::screen_locked, move |said| {
+                let step = match said {
+                    LiveSaid::Item { file, id, said } => {
+                        Step::ItemLive { hash: file.hash, id, now: crate::now_ms(), said }
+                    }
+                    LiveSaid::Off { file, id } => Step::ItemOff { hash: file.hash, id },
+                };
+                let _ = tx.send((step, String::new()));
+                ottospace_mac::wake::post();
+            })
+        }))
     }
 
     /// Runs a text for `what`, off the main thread, if it still is that of its hash. A failure it said before is over.

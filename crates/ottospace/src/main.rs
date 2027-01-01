@@ -153,6 +153,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod live;
 mod local_access;
 mod look;
 mod machines;
@@ -2335,6 +2336,7 @@ impl Workspace {
                         this.tick_applets(window, cx);
                         this.tick_own_section(window, cx);
                         this.tick_status_items(window, cx);
+                        this.tick_live_items(window);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
@@ -3435,6 +3437,7 @@ impl Workspace {
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsRows { .. }
                 | Effect::ConfigTsItem { .. }
+                | Effect::ConfigTsAgain { .. }
                 | Effect::ConfigTsItems { .. }
                 | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),

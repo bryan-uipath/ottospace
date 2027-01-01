@@ -42011,6 +42011,42 @@ fn config_ts_puts_items_in_the_status_bar_once_the_user_lets_them_run() {
     });
 }
 
+/// A live item of `config.ts`, by the app's own bun: given the Mac's load (a test run's stand-in), in a process that stays
+/// up; one that loops is stopped, turned off, and called again by the user's click alone, while the other stays.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_puts_the_macs_load_in_the_status_bar_and_stops_what_loops() {
+    let home = user_folder("config-ts-live", r#"{"restore_layout": false}"#);
+    // Neither may stay after the test: the app's own bun is under its bundle, and this names the run.
+    let text = "import { status } from \"taloplex\";
+const load = { live: true, on: [\"mac.load\"] } as const;
+status(\"Secret load\", { ...load, id: \"load\", item: ({ load }) => ({ text: `Secret ${load.cpu}% of ${load.cores.length}`, open: \"/\" }) });
+status(\"Secret loop\", { ...load, id: \"loop\", item: () => { while (true); } });
+";
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), text).unwrap();
+    }
+    std::fs::write(home.join("config-on/items.json"), r#"["load","loop"]"#).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_SYSTEM_USAGE", r#"{"cpu":41,"cores":[10,72]}"#),
+    ];
+    let otto = Otto::launch_with("config-ts-live", &env);
+    let item = |at: usize| {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state["config_ts"]["items"][at].clone()
+    };
+    let own = otto.wait_for("the load", |_| Some(item(0)).filter(|own| own["read"] == true));
+    assert_eq!((&own["live"], &own["failed"], &own["opens"]), (&json!(true), &json!(false), &json!(true)));
+    let failed = otto.wait_for("the loop stopped", |_| Some(item(1)).filter(|own| own["failed"] == true));
+    assert_eq!((&failed["dim"], &failed["off"]), (&json!(true), &json!(false)), "once is not too often");
+    // Stopped again at each save: the third in ten minutes is the last... a stand-in's load does not change by itself.
+    assert_eq!(item(0)["failed"], false, "the other goes on");
+}
+
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
 /// what it sets over a close, and has no way out: no network, no link, no other origin's storage.
 #[test]

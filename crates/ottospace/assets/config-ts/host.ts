@@ -2,7 +2,7 @@
 // `rows`, with `item` the status item of that id. Says what the file registered, the rows, the item, or what failed, in
 // `said.json`.
 import { writeFileSync } from "node:fs";
-import { type Command, type Item, type Row, type Placed, type Section, type Status, begin, checked, checkedItem, idle, lines, registered, sections, statuses, workspace } from "taloplex";
+import { type Command, type Item, type Row, type Placed, type Section, type Status, begin, checked, checkedItem, failed, idle, lines, registered, sections, statuses, workspace } from "taloplex";
 
 type Said =
   | { commands: Command[]; sections: Section[]; statuses: Status[]; lines: Placed[] }
@@ -15,12 +15,8 @@ function end(said: Said): never {
   process.exit(0);
 }
 
-function fail(thrown: any): never {
-  // A file that does not parse throws its messages together, each with its place.
-  const first = thrown instanceof AggregateError ? thrown.errors[0] : thrown;
-  // Where it threw: the innermost frame in config.ts.
-  const frame = /config\.ts:(\d+)/.exec(String(first?.stack))?.[1];
-  end({ error: String(first?.message ?? first), line: first?.position?.line ?? (frame && Number(frame)) });
+function fail(thrown: unknown): never {
+  end(failed(thrown));
 }
 
 // What nothing awaits fails the command too.

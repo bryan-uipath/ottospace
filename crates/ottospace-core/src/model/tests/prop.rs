@@ -3911,9 +3911,15 @@ const MAKERS: &[Make] = &[
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
             let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
-            let status =
-                |id: &str| OwnStatus { title: "It".into(), id: id.into(), every: 10_000, chars: 12, workspace: true };
-            let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
+            let status = |id: &str| OwnStatus {
+                title: "It".into(),
+                id: id.into(),
+                every: 10_000,
+                live: id == "live",
+                chars: 12,
+                workspace: true,
+            };
+            let statuses = if g.rng.coin() { vec![status("one"), status("two"), status("live")] } else { vec![] };
             Registered {
                 commands: vec![own(g)],
                 sections: if g.rng.coin() { vec![section] } else { vec![] },
@@ -3922,7 +3928,13 @@ const MAKERS: &[Make] = &[
             }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(23) {
+        Action::ConfigTs(match g.rng.below(26) {
+            23 | 24 => {
+                let said =
+                    if g.rng.coin() { Ok(Some(Item { text: g.text(), ..Item::default() })) } else { Err(g.text()) };
+                Step::ItemLive { hash: hash(g), id: "live".into(), now: g.m.now, said }
+            }
+            25 => Step::ItemOff { hash: hash(g), id: "live".into() },
             22 => {
                 let of = [Of::Command, Of::Section, Of::Status][g.rng.below(3)];
                 let id = g.name(&["one", "Mine", "Skills"]).to_string();
@@ -3942,7 +3954,7 @@ const MAKERS: &[Make] = &[
                 };
                 Step::ItemSaid { now: g.m.now, said }
             }
-            21 => Step::ItemClick { id: g.name(&["one", "two"]).into(), axis: Axis::Down },
+            21 => Step::ItemClick { id: g.name(&["one", "two", "live"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
@@ -11294,6 +11306,9 @@ impl Run {
                         own.section.title == *title && own.built_in == hash.is_none() && (open || first)
                     });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
+                }
+                Effect::ConfigTsAgain { .. } => {
+                    ensure!(matches!(origin, Origin::User), "{origin:?}'s {action:?} calls again what froze")
                 }
                 // One the user lets run by itself, of the text turned on.
                 Effect::ConfigTsItem { hash, id, .. } => ensure!(

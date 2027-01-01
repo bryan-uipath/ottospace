@@ -163,6 +163,10 @@ impl Lined {
     pub fn alive(&self) -> bool {
         alive(&self.child)
     }
+
+    pub fn id(&self) -> i32 {
+        self.child.id() as i32
+    }
 }
 
 impl Drop for Lined {

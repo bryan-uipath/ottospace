@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::own_status::every;
 use super::{Effect, Model};
 use crate::ax::truncate;
 use crate::layout::Axis;
@@ -51,6 +50,8 @@ pub struct Last {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     On,
+    /// A status item called as what it shows changes.
+    Live,
     /// A status item the user has not let run yet.
     Waits,
     /// One of ours whose title the user's own has.
@@ -84,7 +85,7 @@ impl Row {
 
     /// Why its last run failed, for one that still runs.
     pub fn failed(&self) -> Option<&str> {
-        self.last.as_ref().filter(|_| self.state == State::On)?.failed.as_deref()
+        self.last.as_ref().filter(|_| matches!(self.state, State::On | State::Live))?.failed.as_deref()
     }
 
     /// At its end: how it stands, `at` saying a time of day, e.g. "12:04, 0.4 s".
@@ -92,6 +93,8 @@ impl Row {
         match (self.state, &self.last) {
             (State::Waits, _) => "waits for your click in the bar".into(),
             (State::Replaced, _) => "replaced by yours".into(),
+            (State::Live, Some(Last { failed: Some(_), .. })) => "live, failed".into(),
+            (State::Live, _) => "live".into(),
             (State::On, None) => "not run yet".into(),
             (State::On, Some(last)) => {
                 let failed = if last.failed.is_some() { "failed " } else { "" };
@@ -127,9 +130,20 @@ impl Model {
                 add(Of::Section, &own.title, &own.title, "while it is open".into(), state);
             }
             for own in &all.statuses {
-                let state = if self.item_waits(own) { State::Waits } else { State::On };
-                let on = if own.workspace { " and as you switch workspace" } else { "" };
-                add(Of::Status, &own.id, &own.title, format!("{}{on}", every(own.every)), state);
+                let state = match self.item_waits(own) {
+                    true => State::Waits,
+                    false if own.live => State::Live,
+                    false => State::On,
+                };
+                add(Of::Status, &own.id, &own.title, own.when(), state);
+            }
+        }
+        // A live one has no run of its own that ended.
+        for place in self.status_items(0).into_iter().filter(|place| place.own.live) {
+            let row = rows.iter_mut().find(|row| row.what.of == Of::Status && row.what.id == place.own.id);
+            let failed = place.failed.map(String::from);
+            if let Some(row) = row.filter(|_| failed.is_some()) {
+                row.last = Some(Last { at: 0, took: 0, failed });
             }
         }
         rows
@@ -195,7 +209,8 @@ mod tests {
         let hash = Some("a".to_string());
         let items = Allowed::default();
         step(&mut m, Step::Read { file: hash.clone(), on: hash, reloads: true, saved: false, items });
-        let ci = OwnStatus { title: "CI".into(), id: "ci".into(), every: 300_000, chars: 12, workspace: false };
+        let ci =
+            OwnStatus { title: "CI".into(), id: "ci".into(), every: 300_000, live: false, chars: 12, workspace: false };
         let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 3 }];
         let commands = vec![command("One", Some("cmd-ctrl-shift-y"))];
         let said = Ok(Registered { commands, statuses: vec![ci], lines, ..Registered::default() });

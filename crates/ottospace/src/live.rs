@@ -1,0 +1,490 @@
+//! The live process (`ottospace_core::live`), in the shell: one bun that stays up on a thread of its own, told what is to be live
+//! and the newest value, which it hands the files' live items; what they say goes to the loop as a run's end does. It runs only
+//! while something is live and the screen is not locked. The bun side: `assets/config-ts/live.ts`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use ottospace_core::live::{Do, File, Heard, Keeper};
+use ottospace_core::model::own_status::Item;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::child::Lined;
+use crate::config_ts::RunDir;
+
+/// How long until the next look at the process: while a call is out, and at rest.
+const BUSY: Duration = Duration::from_millis(20);
+const REST: Duration = Duration::from_secs(1);
+/// How often what it holds is looked at while a call is out.
+const WEIGH: Duration = Duration::from_millis(200);
+
+/// What a live item said, for the loop.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Said {
+    Item { file: File, id: String, said: Result<Option<Item>, String> },
+    /// It froze too often: it is not called any more.
+    Off { file: File, id: String },
+}
+
+enum Tell {
+    Want(Vec<File>),
+    Value(Value),
+    Again { file: String, id: String },
+}
+
+/// Where a file's text is, by its name and hash; `Err`: why it is not.
+pub(crate) type Texts = Box<dyn Fn(&str, &str) -> Result<String, String> + Send>;
+
+/// The thread that keeps the process. Dropped, both end.
+pub(crate) struct Live {
+    tell: Option<Sender<Tell>>,
+    run: Option<JoinHandle<()>>,
+    /// As last told: each is told once.
+    want: Vec<File>,
+    value: Value,
+}
+
+impl Live {
+    /// `locked`: whether the screen is, looked at now and then. `say`: hears what an item said, on that thread.
+    pub(crate) fn new(
+        bun: impl Fn() -> Result<std::path::PathBuf, String> + Send + 'static,
+        texts: Texts,
+        locked: fn() -> bool,
+        say: impl Fn(Said) + Send + 'static,
+    ) -> Self {
+        let (tell, told) = channel();
+        let run = std::thread::spawn(move || {
+            let mut kept = Kept {
+                keeper: Keeper::default(),
+                began: Instant::now(),
+                process: None,
+                want: Vec::new(),
+                locked: false,
+                value: Value::Null,
+                last: BTreeMap::new(),
+                bun: Box::new(bun),
+                texts,
+                say: Box::new(say),
+            };
+            kept.run(&told, locked);
+        });
+        Self { tell: Some(tell), run: Some(run), want: Vec::new(), value: Value::Null }
+    }
+
+    fn tell(&self, tell: Tell) {
+        let _ = self.tell.as_ref().map(|to| to.send(tell));
+    }
+
+    pub(crate) fn want(&mut self, want: Vec<File>) {
+        if self.want != want {
+            self.want = want.clone();
+            self.tell(Tell::Want(want));
+        }
+    }
+
+    /// What the items are given now.
+    pub(crate) fn value(&mut self, value: Value) {
+        if self.value != value {
+            self.value = value.clone();
+            self.tell(Tell::Value(value));
+        }
+    }
+
+    pub(crate) fn again(&self, file: String, id: String) {
+        self.tell(Tell::Again { file, id });
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.tell = None;
+        let _ = self.run.take().map(JoinHandle::join);
+    }
+}
+
+/// The process, and the folder it runs in: gone after it.
+struct Process {
+    lined: Lined,
+    dir: RunDir,
+    weighed: Option<Instant>,
+    bytes: u64,
+}
+
+struct Kept {
+    keeper: Keeper,
+    began: Instant,
+    process: Option<Process>,
+    want: Vec<File>,
+    locked: bool,
+    value: Value,
+    /// What each said last, by file and id: said again only once it differs.
+    last: BTreeMap<(String, String), Result<Option<Item>, String>>,
+    bun: Box<dyn Fn() -> Result<std::path::PathBuf, String> + Send>,
+    texts: Texts,
+    say: Box<dyn Fn(Said) + Send>,
+}
+
+/// A line of `live.ts`.
+#[derive(Deserialize)]
+struct Line {
+    file: String,
+    #[serde(default)]
+    up: bool,
+    #[serde(default)]
+    closed: bool,
+    broke: Option<String>,
+    n: Option<u64>,
+    froze: Option<String>,
+    error: Option<String>,
+    line: Option<u32>,
+    #[serde(default)]
+    item: Option<Item>,
+}
+
+impl Kept {
+    /// Until its other end is dropped.
+    fn run(&mut self, told: &Receiver<Tell>, locked: fn() -> bool) {
+        loop {
+            // At rest it waits for the next value, and looks at the process between; busy, for the process to answer.
+            let first = match (&self.process, self.keeper.busy()) {
+                (Some(_), true) => match told.try_recv() {
+                    Err(TryRecvError::Disconnected) => return,
+                    told => told.ok(),
+                },
+                (Some(_), false) => match told.recv_timeout(REST) {
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    told => told.ok(),
+                },
+                // Locked, it looks for the unlock.
+                (None, _) if self.locked => match told.recv_timeout(2 * REST) {
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    told => told.ok(),
+                },
+                (None, _) => match told.recv() {
+                    Err(_) => return,
+                    told => told.ok(),
+                },
+            };
+            for tell in first.into_iter().chain(told.try_iter()) {
+                self.told(tell);
+            }
+            let is = !self.want.is_empty() && locked();
+            if std::mem::replace(&mut self.locked, is) != is {
+                self.wanted();
+            }
+            self.hear();
+            self.look();
+        }
+    }
+
+    /// The time that stands still while the Mac sleeps: a sleep is no freeze.
+    fn now(&self) -> u64 {
+        self.began.elapsed().as_millis() as u64
+    }
+
+    fn wanted(&mut self) {
+        let want = if self.locked { Vec::new() } else { self.want.clone() };
+        // The loop may have let go of what they said: each is said again.
+        self.last.clear();
+        let all = self.keeper.want(want, self.now());
+        self.carry_out(all);
+    }
+
+    fn told(&mut self, tell: Tell) {
+        match tell {
+            Tell::Want(want) => {
+                self.want = want;
+                self.wanted();
+            }
+            Tell::Value(value) => {
+                self.value = value;
+                let all = self.keeper.changed(self.now());
+                self.carry_out(all);
+            }
+            Tell::Again { file, id } => {
+                let all = self.keeper.again(&file, &id, self.now());
+                self.carry_out(all);
+            }
+        }
+    }
+
+    /// Hears what the process says, for as long as a call is out: `BUSY` at most, then looks again.
+    fn hear(&mut self) {
+        let mut wait = if self.keeper.busy() { BUSY } else { Duration::ZERO };
+        while let Some(process) = &self.process {
+            let line = match process.lined.lines.recv_timeout(wait) {
+                Ok(line) => line,
+                Err(RecvTimeoutError::Timeout) => return,
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.process = None;
+                    let all = self.keeper.heard(Heard::Gone, self.now());
+                    return self.carry_out(all);
+                }
+            };
+            wait = Duration::ZERO;
+            // A file can write there too: what is no answer is none.
+            if let Ok(line) = serde_json::from_str(&line) {
+                self.line(line);
+            }
+        }
+    }
+
+    fn line(&mut self, line: Line) {
+        let Line { file, up, closed, broke, n, froze, error, line, item } = line;
+        let heard = match n {
+            _ if up => Heard::Up { file },
+            _ if closed => Heard::Closed { file },
+            Some(n) => {
+                // One late, or another file's: dropped.
+                let Some((of, id)) = self.keeper.asked(n).filter(|(of, _)| of.name == file) else { return };
+                let (of, id) = (of.clone(), id.to_string());
+                if froze.is_none() {
+                    let said = match (error, line) {
+                        (Some(error), Some(line)) => Err(format!("line {line}: {error}")),
+                        (Some(error), None) => Err(error),
+                        (None, _) => Ok(item),
+                    };
+                    self.said(of, id, said);
+                }
+                Heard::Answered { n, froze }
+            }
+            None => match broke {
+                Some(why) => Heard::Broke { file, why },
+                None => return,
+            },
+        };
+        let all = self.keeper.heard(heard, self.now());
+        self.carry_out(all);
+    }
+
+    fn said(&mut self, file: File, id: String, said: Result<Option<Item>, String>) {
+        let last = self.last.insert((file.name.clone(), id.clone()), said.clone());
+        if last.as_ref() != Some(&said) {
+            (self.say)(Said::Item { file, id, said });
+        }
+    }
+
+    /// What the process holds, with all it started; and what is late.
+    fn look(&mut self) {
+        if let Some(process) = &mut self.process
+            && process.weighed.is_none_or(|at| at.elapsed() >= WEIGH)
+        {
+            let tree = ottospace_mac::process::tree(process.lined.id());
+            (process.bytes, process.weighed) = (tree.iter().map(|one| one.bytes).sum(), Some(Instant::now()));
+        }
+        let bytes = self.process.as_ref().map_or(0, |process| process.bytes);
+        let all = self.keeper.tick(bytes, self.now());
+        self.carry_out(all);
+    }
+
+    fn file(&self, name: &str) -> Option<File> {
+        self.want.iter().find(|file| file.name == name).cloned()
+    }
+
+    fn ask(&self, line: Value) {
+        let _ = self.process.as_ref().map(|process| process.lined.asks.send(line.to_string()));
+    }
+
+    fn carry_out(&mut self, all: Vec<Do>) {
+        for one in all {
+            match one {
+                Do::Kill => self.process = None,
+                Do::Start => match self.start() {
+                    Ok(process) => self.process = Some(process),
+                    Err(why) => return self.cannot(&why),
+                },
+                Do::Load { file, hash } => {
+                    let text = (self.texts)(&file, &hash);
+                    let put = |text: String| match &self.process {
+                        Some(process) => process.dir.put(&format!("{file}/config.ts"), &text),
+                        None => Err("its process is gone".into()),
+                    };
+                    match text.and_then(put) {
+                        Ok(()) => self.ask(json!({ "file": file, "start": true })),
+                        Err(why) => {
+                            let now = self.now();
+                            self.keeper.heard(Heard::Broke { file: file.clone(), why }, now);
+                            let all = self.keeper.heard(Heard::Closed { file }, now);
+                            self.carry_out(all);
+                        }
+                    }
+                }
+                Do::End { file } => self.ask(json!({ "file": file, "end": true })),
+                Do::Ask { file, n, id } => {
+                    self.ask(json!({ "file": file, "n": n, "id": id, "now": { "load": self.value } }));
+                }
+                Do::Froze { file, id, why } => {
+                    if let Some(file) = self.file(&file) {
+                        self.said(file, id, Err(why));
+                    }
+                }
+                Do::Off { file, id } => {
+                    if let Some(file) = self.file(&file) {
+                        (self.say)(Said::Off { file, id });
+                    }
+                }
+            }
+        }
+    }
+
+    /// No process could be started: each says why, until what is wanted changes.
+    fn cannot(&mut self, why: &str) {
+        self.keeper = Keeper::default();
+        for file in self.want.clone() {
+            for id in file.ids.clone() {
+                self.said(file.clone(), id, Err(why.into()));
+            }
+        }
+    }
+
+    fn start(&self) -> Result<Process, String> {
+        let bun = (self.bun)()?;
+        let dir = RunDir::live().map_err(|err| format!("it could not be written to run: {err}"))?;
+        // It answers on 3: what a file prints is no answer.
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "exec 3>&1 >/dev/null && exec \"$@\"", "sh"]).arg(bun);
+        command.args(["--no-install", "live.ts"]).current_dir(dir.path()).env("NO_COLOR", "1");
+        let lined = Lined::start(command).map_err(|err| format!("bun did not start: {err}"))?;
+        Ok(Process { lined, dir, weighed: None, bytes: 0 })
+    }
+}
+
+/// The texts of the files that may be live: the user's as turned on, ours as shipped.
+pub(crate) fn name(built_in: bool) -> &'static str {
+    if built_in { "ours" } else { "yours" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config_ts::bun;
+
+    const HEAD: &str = "import { status } from \"taloplex\";\nconst live = (id, item) => status(id, { live: true, on: [\"mac.load\"], item });\n";
+
+    /// Calls the live items `ids` of `text` with `cpu: 1`, 2, … as each says something, until `done` of all that was said.
+    fn hears(text: &str, ids: &[&str], secs: u64, done: impl Fn(&[Said]) -> bool) -> Option<(Vec<Said>, Live)> {
+        let Ok(bun) = bun() else {
+            eprintln!("skipped: no bun");
+            return None;
+        };
+        let (tx, rx) = channel();
+        let text = format!("{HEAD}{text}");
+        let mut live = Live::new(move || Ok(bun.clone()), Box::new(move |_, _| Ok(text.clone())), || false, move |said| {
+            let _ = tx.send(said);
+        });
+        let ids = ids.iter().map(|id| id.to_string()).collect();
+        live.value(json!({ "cpu": 1 }));
+        live.want(vec![File { name: name(false).into(), hash: "a".into(), ids }]);
+        let (began, mut all, mut cpu) = (Instant::now(), Vec::new(), 1);
+        while !done(&all) {
+            assert!(began.elapsed() < Duration::from_secs(secs), "{all:?}");
+            all.extend(rx.recv_timeout(Duration::from_millis(100)));
+            cpu += 1;
+            live.value(json!({ "cpu": cpu }));
+        }
+        Some((all, live))
+    }
+
+    fn said<'a>(all: &'a [Said], of: &str) -> Vec<Result<&'a str, &'a str>> {
+        let one = |said: &'a Said| match said {
+            Said::Item { id, said, .. } if id == of => {
+                Some(said.as_ref().map(|item| item.as_ref().map_or("", |item| &item.text)).map_err(String::as_str))
+            }
+            _ => None,
+        };
+        all.iter().filter_map(one).collect()
+    }
+
+    #[test]
+    fn each_value_is_said_and_a_throw_and_a_call_of_taloplex_say_where() {
+        let text = "live(\"load\", ({ load }) => { console.log(\"{}\"); return { text: `CPU ${load.cpu}%` }; });
+import { shell, store } from \"taloplex\";
+live(\"cmd\", () => shell.cmd(\"date\"));
+live(\"store\", () => store.get(\"a\"));
+live(\"throws\", () => { throw new Error(\"no\"); });";
+        let ids = ["load", "cmd", "store", "throws"];
+        let all = |all: &[Said]| said(all, "load").len() > 2 && ids.iter().all(|id| !said(all, id).is_empty());
+        let Some((heard, _live)) = hears(text, &ids, 60, all) else { return };
+        assert!(said(&heard, "load").iter().all(|said| said.is_ok_and(|text| text.starts_with("CPU "))), "{heard:?}");
+        let refused = "not in a live item: read it by `every`";
+        assert_eq!(said(&heard, "cmd"), [Err(format!("line 5: shell.cmd: {refused}").as_str())]);
+        assert_eq!(said(&heard, "store"), [Err(format!("line 6: store.get: {refused}").as_str())]);
+        assert_eq!(said(&heard, "throws"), [Err("line 7: no")], "once, as it stays the same");
+    }
+
+    #[test]
+    fn a_loop_says_where_and_is_turned_off_while_the_other_goes_on() {
+        let text = "function smooth(x: number): number {
+  while (true) x = Math.sin(x) + 1;
+}
+live(\"loops\", ({ load }) => {
+  return { text: String(smooth(load.cpu)) };
+});
+live(\"load\", ({ load }) => ({ text: String(load.cpu) }));";
+        let off = |all: &[Said]| {
+            let at = all.iter().position(|said| matches!(said, Said::Off { id, .. } if id == "loops"));
+            at.is_some_and(|at| !said(&all[at..], "load").is_empty())
+        };
+        let Some((heard, _live)) = hears(text, &["loops", "load"], 90, off) else { return };
+        let why = said(&heard, "loops")[0].unwrap_err();
+        assert!(why.starts_with("it did not end in a second: smooth") && why.contains("config.ts:7"), "{why}");
+    }
+
+    /// A thread that cannot be ended takes the process with it, and the program it waits for; then all starts again.
+    #[test]
+    fn what_blocks_its_thread_ends_with_the_process_and_leaves_no_program() {
+        let mark = format!("{}", 90_000 + std::process::id() % 1_000);
+        let text = format!(
+            "import {{ execSync }} from \"node:child_process\";
+live(\"blocks\", ({{ load }}) => {{ if (load.cpu > 1) execSync(\"/bin/sleep {mark}\"); return {{ text: \"x\" }}; }});
+live(\"load\", ({{ load }}) => ({{ text: String(load.cpu) }}));"
+        );
+        let after = |all: &[Said]| {
+            let at = all.iter().position(|said| matches!(said, Said::Item { id, said: Err(_), .. } if id == "blocks"));
+            at.is_some_and(|at| !said(&all[at..], "load").is_empty())
+        };
+        let Some((heard, live)) = hears(&text, &["blocks", "load"], 60, after) else { return };
+        assert!(said(&heard, "blocks").contains(&Err("it gave no answer in 2 seconds")), "{heard:?}");
+        drop(live);
+        let left = Command::new("/usr/bin/pgrep").args(["-f", &format!("^/bin/sleep {mark}")]).output().unwrap();
+        assert!(left.stdout.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn a_file_that_ends_itself_is_started_again_and_one_with_no_bun_says_so() {
+        let text = "live(\"ends\", ({ load }) => { if (load.cpu > 3) process.exit(0); return { text: \"x\" }; });";
+        let off = |all: &[Said]| all.iter().any(|said| matches!(said, Said::Off { .. }));
+        if let Some((heard, _live)) = hears(text, &["ends"], 60, off) {
+            assert!(said(&heard, "ends").contains(&Err("it ended its thread")), "{heard:?}");
+        }
+        let (tx, rx) = channel();
+        let mut live = Live::new(|| Err("no bun".into()), Box::new(|_, _| Ok(String::new())), || false, move |said| {
+            let _ = tx.send(said);
+        });
+        live.want(vec![File { name: "yours".into(), hash: "a".into(), ids: vec!["a".into()] }]);
+        let heard = [rx.recv_timeout(Duration::from_secs(5)).unwrap()];
+        assert_eq!(said(&heard, "a"), [Err("no bun")]);
+    }
+
+    #[test]
+    fn a_locked_screen_ends_the_process() {
+        static LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        let relaxed = std::sync::atomic::Ordering::Relaxed;
+        let (tx, rx) = channel();
+        let starts = move || {
+            let _ = tx.send(());
+            Err("no bun".to_string())
+        };
+        let locked = || LOCKED.load(std::sync::atomic::Ordering::Relaxed);
+        let mut live = Live::new(starts, Box::new(|_, _| Ok(String::new())), locked, |_| ());
+        live.want(vec![File { name: "yours".into(), hash: "a".into(), ids: vec!["a".into()] }]);
+        assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "none starts");
+        LOCKED.store(false, relaxed);
+        assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok());
+    }
+}

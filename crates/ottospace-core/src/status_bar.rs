@@ -388,6 +388,18 @@ impl Model {
         self.use_lines(busy, |millionths| format!("{}%", percent(millionths)))
     }
 
+    /// The Mac's load as a live item of `config.ts` is given it: `Load` in `taloplex.ts`. What is not read is null.
+    pub fn load_json(&self, usage: &Usage, busy: &[Heavy]) -> serde_json::Value {
+        let pair = |of: Option<(u64, u64)>, a: &str, b: &str| of.map(|(x, y)| serde_json::json!({ a: x, b: y }));
+        let busiest = busy.iter().map(|h| (self.space_title(&h.space), percent(h.amount)));
+        let busiest: Vec<_> = busiest.map(|(name, cpu)| serde_json::json!({ "name": name, "cpu": cpu })).collect();
+        serde_json::json!({
+            "cpu": usage.cpu, "cores": usage.cores, "gpu": usage.gpu, "memory": usage.memory,
+            "ram": pair(usage.ram, "used", "size"), "disk": pair(usage.disk, "free", "size"),
+            "network": pair(usage.network, "down", "up"), "busiest": busiest,
+        })
+    }
+
     /// The hover's lines under Network, received and sent together: `Fix the form 1.5 MB/s · claude`.
     pub fn moving_lines(&self, moving: &[Heavy]) -> Vec<String> {
         self.use_lines(moving, rate_text)
