@@ -61,7 +61,7 @@ pub struct Look {
     pub base: String,
     /// `base` is the repository's default branch.
     pub base_default: bool,
-    /// Its last comment by the user or one who may write to the repository: nobody else's is told to an agent.
+    /// Its last comment by the user or the repository's owner: nobody else's is told to an agent.
     pub comment: Option<String>,
 }
 

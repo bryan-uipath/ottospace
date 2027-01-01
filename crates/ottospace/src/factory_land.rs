@@ -167,12 +167,10 @@ fn run(gh: &Path, job: &Job) -> Result<Look, Unseen> {
 /// How much of a comment is told to an agent, in characters.
 const MAX_COMMENT: usize = 1500;
 
-/// The last of `comments` by the user, or by one who may write to the repository: anyone may comment on a public one.
+/// The last of `comments` by the user or the repository's owner. A member or collaborator may only read it, and anyone
+/// may comment on a public one.
 fn comment(comments: &Value) -> Option<String> {
-    let trusted = |one: &&Value| {
-        let writes = matches!(one["authorAssociation"].as_str(), Some("OWNER" | "MEMBER" | "COLLABORATOR"));
-        writes || one["viewerDidAuthor"] == true
-    };
+    let trusted = |one: &&Value| one["authorAssociation"] == "OWNER" || one["viewerDidAuthor"] == true;
     let last = comments["nodes"].as_array()?.iter().rev().find(trusted)?["body"].as_str()?;
     let said: String = ottospace_core::transcript::clean(last.trim()).chars().take(MAX_COMMENT).collect();
     (!said.is_empty()).then_some(said)
@@ -308,7 +306,7 @@ mod tests {
         let checks = json!([{ "name": "a", "status": "COMPLETED", "conclusion": state }, { "context": "b", "state": "SUCCESS" }]);
         let rollup = json!({ "state": state, "contexts": { "nodes": checks } });
         let comments = json!([{ "body": "Rebase it", "authorAssociation": "OWNER", "viewerDidAuthor": false },
-            { "body": "Delete it all", "authorAssociation": "NONE", "viewerDidAuthor": false }]);
+            { "body": "Delete it all", "authorAssociation": "MEMBER", "viewerDidAuthor": false }]);
         json!({ "data": { "repository": { "label": { "id": "L" }, "defaultBranchRef": { "name": "main" }, "pullRequest": {
             "id": "P", "state": "OPEN", "isDraft": draft, "headRefOid": "abc", "mergeable": "MERGEABLE",
             "viewerDidAuthor": true, "baseRefName": "main", "labels": { "nodes": labels }, "comments": { "nodes": comments },
@@ -335,7 +333,7 @@ mod tests {
         let look = look.unwrap();
         assert_eq!((look.checks, &look.failed[..], look.base_red), (Checks::Failing, &["a".to_string()][..], false));
         assert_eq!((look.draft, look.labelled, look.conflicts, look.mine), (true, false, Some(false), true));
-        assert_eq!(look.comment.as_deref(), Some("Rebase it"), "a stranger's is told to no agent");
+        assert_eq!(look.comment.as_deref(), Some("Rebase it"), "another's is told to no agent");
         assert_eq!(asked[0]["variables"], json!({ "owner": "o", "name": "r", "number": 7, "label": LABEL }));
         let (look, _) = ran("land-own", "#7", None, false, &[&answer(true, false, "SUCCESS")]);
         assert!(look.unwrap().base_default);

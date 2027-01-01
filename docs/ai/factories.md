@@ -216,7 +216,7 @@ An `access: read` agent in another station's worktree reads finished work and ch
 - **The log first**: the label is in it as `asked` before GitHub is told, so a quit in between is set right at the next look. Off or changed since, the factory
   labels nothing new; what the user or it said yes to goes on. Its gate gone from the file: the label comes off.
 - Merged, by anyone, it rides into the code and is done. Closed, it is the user's.
-- A label taken away is told with the pull request's last comment, if the user or one who may write to the repository made it: a stranger's reaches no agent. Checks' names and that comment are told as data.
+- A label taken away is told with the pull request's last comment, if the user or the repository's owner made it: nobody else's reaches an agent. Checks' names and that comment are told as data.
 
 The reviewer here is the only one: a repository whose rules ask for more has them in its fixer's or reviewer's instructions.
 
