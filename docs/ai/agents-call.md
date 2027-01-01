@@ -177,7 +177,7 @@ the call began, so another's note does not reach it.
    cross-talk, judged blind. No difference: stop at 3.
 5. The board drawn as itself.
 6. Notes, Finish now, resume after a restart.
-7. A call in a running conversation: the task's agent recommends, the user chooses ([group-review.md](group-review.md)).
+7. A call in a running conversation ([group-review.md](group-review.md)): built, the task's agent sums up and changes nothing; then the user's choice as a card.
 8. The board beside a wide pane.
 
 Not verified: that both runners report tokens through a turn, and that agents call `board_read` when told to.

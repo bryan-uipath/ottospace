@@ -1,7 +1,7 @@
 # A group review in a running task
 
 Step 7 of [agents-call.md](agents-call.md). Decided with the owner on 2026-12-31 (task 1008), from a prototype
-(local branch `proto/call-in-running-task`, never merged). Not built.
+(local branch `proto/call-in-running-task`, never merged). Steps 1 and 2 of the order at the end are built.
 
 `@astra @fable @opus please each review this proposal`, sent in a running task, calls the three on it. Each reviews
 alone. The task's agent sums up, **recommends**, and the user **chooses**. Nothing changes before that.
@@ -38,12 +38,12 @@ fix. Here the document is the user's and they are in the conversation.
 
 ## What the reviewers get
 
-- The user's message and a handoff the task's agent saves first (`task_handoff`). If that fails, the message, the task
-  and the paths it changed.
+- The user's message and a handoff the task's agent saves first (`task_handoff`), in a turn of its own. If it saves
+  none, the message and the task, and they are told so.
 - The checkout as it is now. `AddWorktree { from }` leaves **untracked files** behind, so a proposal just written would
-  be missing: the untracked files the task's agent wrote go too, never ignored ones, and members are told which others stayed.
-- The task's **permission mode** as it is now. A runner that cannot take it: the round is refused and says which agent,
-  never a start in its own default.
+  be missing: the untracked files its handoff names (`files`) go too, never ignored ones, and members are told which others stayed.
+- The task's **permission mode** as it is now. A runner that has none (Codex) joins by its own rules, and the board says
+  so. Refusing it, as first planned, would refuse `@astra` in every task on Claude Code.
 - An alias (`@opus`) settled to its model when sent. The next round's `@opus` is the newest then.
 - A new session each round, given that round's message, the handoff and what was adopted. Not its old answer: it reviews
   the document as it is. (To test: whether showing it its old points finds more.)
