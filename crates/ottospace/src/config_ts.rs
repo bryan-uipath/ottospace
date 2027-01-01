@@ -33,6 +33,7 @@ use serde::Deserialize;
 use crate::config::Stamp;
 use crate::live::{Live, Said as LiveSaid};
 use crate::{Workspace, applets, child, commands, config};
+use ottospace_core::live::OURS;
 
 const FILE: &str = "config.ts";
 /// Beside the text turned on: each save is reloaded; and what the last Undo took back.
@@ -680,12 +681,9 @@ impl Workspace {
             Effect::ConfigTsItem { hash, id } => {
                 return self.run_config_ts(home, For::Item(hash.clone(), id.clone()));
             }
-            Effect::ConfigTsAgain { id } => {
-                return self
-                    .config_ts
-                    .live
-                    .iter()
-                    .for_each(|live| live.again(crate::live::name(false).into(), id.clone()));
+            Effect::ConfigTsAgain { id, built_in } => {
+                let name = crate::live::name(*built_in);
+                return self.config_ts.live.iter().for_each(|live| live.again(name.into(), id.clone()));
             }
             Effect::ConfigTsItems { ids } => {
                 let kept = config::write_private(&on_dir(&home), ITEMS, serde_json::json!(ids).to_string().as_bytes());
@@ -711,14 +709,18 @@ impl Workspace {
         let tx = &self.config_ts.ran.0;
         Some(self.config_ts.live.get_or_insert_with(|| {
             let tx = tx.clone();
-            let texts =
-                move |_: &str, asked: &str| text_of(&on_dir(&home), asked).ok_or("its text is gone".to_string());
+            let texts = move |name: &str, asked: &str| match name {
+                OURS => Ok(BUILT_INS.into()),
+                _ => text_of(&on_dir(&home), asked).ok_or("its text is gone".to_string()),
+            };
+            // None: ours.
+            let hash = |file: ottospace_core::live::File| (file.name != OURS).then_some(file.hash);
             Live::new(bun, Box::new(texts), ottospace_mac::window::screen_locked, move |said| {
                 let step = match said {
                     LiveSaid::Item { file, id, said } => {
-                        Step::ItemLive { hash: file.hash, id, now: crate::now_ms(), said }
+                        Step::ItemLive { hash: hash(file), id, now: crate::now_ms(), said }
                     }
-                    LiveSaid::Off { file, id } => Step::ItemOff { hash: file.hash, id },
+                    LiveSaid::Off { file, id } => Step::ItemOff { hash: hash(file), id },
                 };
                 let _ = tx.send((step, String::new()));
                 ottospace_mac::wake::post();

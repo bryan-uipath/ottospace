@@ -3955,9 +3955,9 @@ const MAKERS: &[Make] = &[
             28 | 29 => {
                 let said =
                     if g.rng.coin() { Ok(Some(Item { text: g.text(), ..Item::default() })) } else { Err(g.text()) };
-                Step::ItemLive { hash: hash(g), id: "live".into(), now: g.m.now, said }
+                Step::ItemLive { hash: g.rng.coin().then(|| hash(g)), id: "live".into(), now: g.m.now, said }
             }
-            30 => Step::ItemOff { hash: hash(g), id: "live".into() },
+            30 => Step::ItemOff { hash: g.rng.coin().then(|| hash(g)), id: "live".into() },
             17 | 18 => Step::Layer { folder, layer },
             19 => Step::LayerRefresh { folder, layer },
             20 => {

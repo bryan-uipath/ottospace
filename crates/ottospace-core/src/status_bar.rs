@@ -429,8 +429,8 @@ pub struct Widths {
     pub network: f32,
     /// The cores' dots beside the CPU's figure.
     pub cores: f32,
-    /// The places of `config.ts`'s items, each with its gap, in the file's order.
-    pub items: [f32; crate::model::own_status::MOST],
+    /// The places of `config.ts`'s items, each with its gap, in the file's order, then of the built-in one.
+    pub items: [f32; crate::model::own_status::PLACES],
     pub folder: f32,
     /// The folder's name alone, with its branch.
     pub folder_name: f32,
@@ -712,7 +712,7 @@ mod tests {
         usage: 0.,
         cores: 0.,
         network: 0.,
-        items: [0.; 4],
+        items: [0.; 5],
         folder: 200.,
         folder_name: 120.,
         meeting: 150.,
@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn items_go_after_the_load_whole_and_the_last_first() {
-        let w = Widths { usage: 100., items: [80., 90., 0., 0.], ..WIDE };
+        let w = Widths { usage: 100., items: [80., 90., 0., 0., 0.], ..WIDE };
         let at = |room: f32| fit(room, w);
         assert_eq!(at(800.), Fit::default());
         assert_eq!(at(799.), Fit { usage_hidden: true, ..Fit::default() });

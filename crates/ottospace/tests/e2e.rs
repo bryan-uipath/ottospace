@@ -41871,7 +41871,7 @@ fn the_apps_own_bun_reads_config_ts() {
     let said = check("\nnothing();");
     assert!(said.contains("line 2: "), "{said}");
     let said = check(include_str!("../assets/config-ts/config.builtins.ts"));
-    assert!(said.ends_with("1 command, 1 section\n  Toggle Dock: cmd-ctrl-shift-d\n  Skills (a section)\n"), "{said}");
+    assert!(said.ends_with("1 command, 1 section, 1 status bar item\n  Toggle Dock: cmd-ctrl-shift-d\n  Skills (a section)\n  Mac load (a status bar item, as the Mac's load changes)\n"), "{said}");
 }
 
 /// What an app's page is given is what its types say (`api.ts`), no more and no less: the app's own bun checks it.

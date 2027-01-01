@@ -6764,6 +6764,7 @@ pub enum Effect {
     /// Call its live item `id` again, which froze too often.
     ConfigTsAgain {
         id: String,
+        built_in: bool,
     },
     /// Keep the ids of the status items that may run by themselves.
     ConfigTsItems {
