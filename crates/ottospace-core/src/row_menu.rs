@@ -1031,7 +1031,10 @@ impl Model {
                 let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
-            Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
+            Item::Awake(pick) => {
+                let agents = self.agents();
+                self.awake.label(pick, self.now, (agents.working, agents.background), self.awake_due())
+            }
             Item::CallMode(pick) => self.call_mode.label(pick),
             // By name where it stands beside others.
             Item::FullSpeed(id) => self.pace_label(id, menu.row == MenuOf::CallMode),

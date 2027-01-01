@@ -5,9 +5,9 @@
 
 use crate::activity::Level;
 use crate::calendar::{Calendar, Stage};
+use crate::model::doing::Doing;
 use crate::model::{Kind, Model, Owner, Pane, PaneId};
 use crate::talk::Subject;
-use crate::tasks::Segments;
 
 /// Why a client's click on the folder copies nothing: the clipboard is the user's.
 pub const USERS_COPY: &str = "only the user's click copies the folder's path";
@@ -118,12 +118,14 @@ pub fn meeting(calendar: &Calendar, now: u64) -> Option<Meeting> {
     Some(Meeting { id: event.id, title: event.title.clone(), in_min, join })
 }
 
-/// Agents in every workspace: tasks that run, and that wait on the user. `working` counts the
+/// Agents in every workspace, as `doing::Doing` says, and the tasks in line. `working` counts the
 /// sessions at work in a terminal too (`in_terminal`), no task's: each agent is counted once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Agents {
     pub working: usize,
     pub in_terminal: usize,
+    pub background: usize,
+    pub queued: usize,
     pub needs_you: usize,
 }
 
@@ -133,6 +135,8 @@ pub enum Part {
     Working,
     /// Agents in a terminal: a click goes to the first one.
     Terminal,
+    /// At rest while a command of theirs runs, or in line: nothing for the user.
+    Quiet,
     NeedsYou,
     /// `No agents`.
     None,
@@ -153,14 +157,21 @@ impl Model {
     }
 
     pub fn agents(&self) -> Agents {
-        let Segments { needs_you, running, .. } = Segments::of(&self.tasks.inbox());
-        let needs_you = needs_you - self.snoozed_needing();
         // The terminal sessions listed with the tasks, as their cards say: an ended one, nowhere.
         let cards = self.session_cards();
         let count = |state| cards.iter().filter(|c| c.state == state).count();
         let (waiting, in_terminal) =
             (count(crate::sessions::CardState::NeedsYou), count(crate::sessions::CardState::Running));
-        Agents { working: running + in_terminal, in_terminal, needs_you: needs_you + waiting }
+        let mut agents = Agents { working: in_terminal, in_terminal, needs_you: waiting, ..Agents::default() };
+        for doing in self.tasks.list.iter().filter_map(|task| self.doing(task)) {
+            *match doing {
+                Doing::Working => &mut agents.working,
+                Doing::Background => &mut agents.background,
+                Doing::Queued => &mut agents.queued,
+                Doing::NeedsYou => &mut agents.needs_you,
+            } += 1;
+        }
+        agents
     }
 
     /// The agents in a terminal, as their hover lists them: `Fix the form · claude`, else the
@@ -188,8 +199,12 @@ impl Agents {
         };
         let terminal = (!short && tasks > 0 && self.in_terminal > 0)
             .then(|| (format!("{} in a terminal", self.in_terminal), Part::Terminal));
-        let parts: Vec<_> =
-            [working, terminal, part(self.needs_you, "needs you", Part::NeedsYou)].into_iter().flatten().collect();
+        // Short, only where nothing else is: `● 2 ● 1` are those at work and those that need the user.
+        let told = !short || self.working + self.needs_you == 0;
+        let quiet = |n: usize, word: &str| (told && n > 0).then(|| (format!("{n} {word}"), Part::Quiet));
+        let (background, queued) = (quiet(self.background, "in background"), quiet(self.queued, "queued"));
+        let needs_you = part(self.needs_you, "needs you", Part::NeedsYou);
+        let parts: Vec<_> = [working, terminal, background, queued, needs_you].into_iter().flatten().collect();
         match parts.is_empty() {
             true => vec![("No agents".into(), Part::None)],
             false => parts,
@@ -671,26 +686,31 @@ mod tests {
             let add = Action::TaskAdd { title: title.into(), priority: 1, state, tab: None, assign: Assign::default() };
             m.update(add.sent_by(crate::model::Origin::Socket));
         }
-        assert_eq!(m.agents(), Agents { working: 2, in_terminal: 0, needs_you: 1 });
+        assert_eq!(m.agents(), Agents { working: 2, in_terminal: 0, needs_you: 1, ..Agents::default() });
     }
 
     #[test]
     fn the_agents_say_how_many_run_and_wait_or_that_there_are_none() {
-        let both = Agents { working: 2, in_terminal: 0, needs_you: 1 };
+        let both = Agents { working: 2, in_terminal: 0, needs_you: 1, ..Agents::default() };
         assert_eq!(both.text(false), "● 2 working · ● 1 needs you");
         assert_eq!(both.text(true), "● 2 ● 1");
         assert_eq!(both.parts(true), [("● 2".into(), Part::Working), ("● 1".into(), Part::NeedsYou)]);
-        assert_eq!(Agents { working: 0, in_terminal: 0, needs_you: 3 }.text(false), "● 3 needs you");
+        assert_eq!(
+            Agents { working: 0, in_terminal: 0, needs_you: 3, ..Agents::default() }.text(false),
+            "● 3 needs you"
+        );
+        let builds = Agents { background: 1, ..Agents::default() };
+        assert_eq!(builds.text(true), "1 in background", "not No agents");
         assert_eq!(Agents::default().parts(false), [("No agents".into(), Part::None)]);
     }
 
     #[test]
     fn agents_in_a_terminal_are_named_apart_only_beside_a_tasks() {
-        let split = Agents { working: 3, in_terminal: 1, needs_you: 1 };
+        let split = Agents { working: 3, in_terminal: 1, needs_you: 1, ..Agents::default() };
         assert_eq!(split.text(false), "● 3 working · 1 in a terminal · ● 1 needs you");
         assert_eq!(split.parts(false)[1], ("1 in a terminal".into(), Part::Terminal));
         assert_eq!(split.text(true), "● 3 ● 1", "short: the total");
-        let alone = Agents { working: 1, in_terminal: 1, needs_you: 0 };
+        let alone = Agents { working: 1, in_terminal: 1, needs_you: 0, ..Agents::default() };
         assert_eq!(alone.parts(false), [("● 1 working in a terminal".into(), Part::Terminal)]);
         assert_eq!(alone.text(true), "● 1");
     }

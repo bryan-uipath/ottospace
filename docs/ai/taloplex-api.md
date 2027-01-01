@@ -29,9 +29,10 @@ The file's top level has `command`, `section`, `status`, `tags`, `cityLayer`, `f
 | `log` | names and numbers, never text | not yet | apps |
 | `view` | yes | no: it has no page | no |
 | `store` | yes, the app's own | yes, `config.ts`'s own | both |
-| `fetch` | a host you allowed, to read or to write | any host; `login: "gh"` for `api.github.com` alone, as in apps | no: apps' in #1888, #1889 |
+| `fetch` | a host you allowed, to read or to write | any host; `login: "gh"` for `api.github.com` alone, as in apps | apps |
 | `open` | a site you allowed, as you click | any `https:` site | no |
 | `windows.list` | the apps you allowed | any app | `config.ts` |
+| `tasks.list` | not yet: once allowed, as titles are yours | yes | `config.ts` |
 | `runners.list`, with their models | not yet: names alone, so no yes would be asked | yes | `config.ts` |
 | `projects.list` | not yet: your projects' names are yours; it needs a yes of its own | yes | `config.ts` |
 | `settings.get` (`notes_dir`, `todo_note`) | not yet: where your notes are is yours | yes | `config.ts` |

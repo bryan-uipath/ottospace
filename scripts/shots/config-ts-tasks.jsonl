@@ -1,0 +1,17 @@
+# A section of `config.ts` (`config_ts` flag) that lists the tasks by `tasks.list`, read by the app's own bun: each under its repository, and one added since there as it is opened again.
+{"env":{"OTTOSPACE_FEATURES":"config_ts"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the login loop"}
+{"cmd":"task_new","line":"Review the export page"}
+{"until":"config_ts.sections","len":1}
+{"cmd":"section","section":{"own":0},"as":"user"}
+{"until":"config_ts.sections.0.rows","len":3}
+{"settle":400}
+{"shot":"list"}
+{"cmd":"task_new","line":"Write the release notes"}
+{"cmd":"section","section":{"own":0},"as":"user"}
+{"settle":200}
+{"cmd":"section","section":{"own":0},"as":"user"}
+{"until":"config_ts.sections.0.rows","len":4}
+{"settle":400}
+{"shot":"again"}

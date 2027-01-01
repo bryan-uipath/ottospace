@@ -378,7 +378,8 @@ function sectionBar(title) {
 
 function counts() {
   const st = S.status;
-  return st ? [st.needs_you ? [h('b', null, `${st.needs_you} ${st.needs_you === 1 ? 'needs' : 'need'} you`), ' · '] : null, `${st.working} working`] : null;
+  return st ? [st.needs_you ? [h('b', null, `${st.needs_you} ${st.needs_you === 1 ? 'needs' : 'need'} you`), ' · '] : null, `${st.working} working`,
+    st.background ? ` · ${st.background} in background` : null, st.queued ? ` · ${st.queued} queued` : null] : null;
 }
 
 // The drawer: the sections, the live status, a new task.
