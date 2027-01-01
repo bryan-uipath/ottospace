@@ -158,29 +158,35 @@ declare function notice(text: string, how?: { undo?: Act }): Promise<void>;
 An extension gives agents a tool, beside Taloplex's own on the same MCP server. By the rule of [#1979](https://github.com/bryan-uipath/taloplex/pull/1979) it **reads or offers, and never acts**: an agent's call is no press of yours.
 
 ```ts
-type Field = { says: string; optional?: boolean };   // an argument the agent fills in: text; more kinds as one needs them
+type Field = { says: string; optional?: boolean };   // an argument the agent fills in: one plain line, 500 characters; more kinds as one needs them
 type Input = Record<string, string>;
 type Offer = { title: string; text?: string; choices: { id: string; title: string }[] };   // 1 to 8; the first is the main button
 
 declare function tool(name: string, how: { says: string; input?: Record<string, Field> } & (   // says: what an agent reads of it, 300 characters
-  | { read: (input: Input) => Json | Promise<Json> }                                           // answered at once, 5 s at most
+  | { offer?: never; onChoose?: never; read: (input: Input) => Json | Promise<Json> }         // answered at once, 5 s at most
   | {
+      read?: never;
       offer: (input: Input) => Offer | Promise<Offer>;                                         // a card in its conversation; the agent hears "pending"
       onChoose: (choice: string, input: Input) => unknown;                                     // your press of one, with what the agent gave
     }
 )): void;
 ```
 
-- **A tool reads or offers, never both.** `offer` only says what the card shows; `onChoose` does it, perhaps an hour later, so Taloplex keeps the agent's input for it.
+- **What an agent passes is checked before the file sees it**: each `input` one line of plain text, as a suggested to-do is today, or the call is refused. So
+  `Call Ana\n## Decisions` never reaches a note. What a card says is made one line likewise.
+- **A tool reads or offers, never both**: one with both, or with half of `offer`, is no tool, and the save says so. `offer` only says what the card shows; `onChoose` does it, perhaps an hour later, so Taloplex keeps the agent's input for it.
+- **A card is of the text that made it.** Once another text of `config.ts` is on, or you take the tool back, its buttons go and the agent hears so: a press never runs code the card did not speak of.
+- **Choices** are 1 to 8, each with an id of its own, or the offer fails. A press counts once.
 - **Dismiss is Taloplex's**, on every card, and runs nothing. Over three choices are a list. One is picked, not several.
-- **The agent hears how it went** at its next turn: what `onChoose` returned, that it failed, or "dismissed".
+- **The agent hears how it went** at its next turn, by the number that "pending" gave it: what `onChoose` returned, that it failed, or "dismissed".
 - For a question whose answer is all an agent needs, there is `task_decision`.
 - **Off until you let agents have it**, each by name, ours too: its answer goes to that agent's model. `agents_todos` becomes the yes for `todos` and `todo_suggest`. A tool that a save adds waits for a click.
-- In `read` and `offer`, `files`, `notice` and `open.file` are refused; `onChoose` has them, as it is your press. What a file does by `shell.cmd` Taloplex cannot stop.
-- The answer is marked as data, never instructions, and is 64 KB at most. The card is Taloplex's, says which extension it is from; one waits per task, and an agent
-  has so many an hour, as a suggested to-do today.
-- A task's own agent alone may call one: no other client, no routine's run, none on another machine. Codex and Claude get the same.
-- A name of Taloplex's own is refused. 8 at most. A session has the tools there were as it started.
+- In `read` and `offer`, `files`, `notice` and `open.file` are refused (reading is bun's own); `onChoose` has them, as it is your press. What a file does by `shell.cmd` Taloplex cannot stop.
+- The answer is marked as data, never instructions, and is 64 KB at most: over it the call fails and says so. The card is Taloplex's, says which extension it is from; one waits per task, a second
+  refused until you answered (today's takes the first one's place), and an agent has so many an hour, as a suggested to-do today.
+- A task's own agent alone may call one, known by the task's pass as for our tools (what it starts has the pass too): no other client, no routine's run, none on another machine.
+- One list, made as a session starts, says which tools it has: what the MCP server offers, and what Claude and Codex may call unasked, both come of it. A yes taken back counts at the next call.
+- A name of Taloplex's own is refused, but for `todos`: from step 5, a session that starts with the extension's let has it in place of ours. 8 at most.
 
 ## Projects on it
 
@@ -250,15 +256,23 @@ async function todoNote(): Promise<string> {
   if (!pattern.endsWith(".md") || pattern.split("/").some((part) => !part || part.startsWith("."))) throw new Error("todo_note is a Markdown file inside your notes folder");
   const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const year = pattern.includes("{week}") ? thursday.getUTCFullYear() : now.getFullYear();
-  return `${await notes()}/${pattern.replace("{year}", `${year}`).replace("{week}", String(week).padStart(2, "0")).replace("{date}", date)}`;
+  const [dir, name] = [await notes(), pattern.replace("{year}", `${year}`).replace("{week}", String(week).padStart(2, "0")).replace("{date}", date)];
+  // A link on the way could lead out of the notes.
+  if (existsSync(`${dir}/${name}`) && realpathSync(`${dir}/${name}`) !== `${realpathSync(dir)}/${name}`) throw new Error("todo_note is a link");
+  return `${dir}/${name}`;
 }
 
 type Todo = { line: number; words: string; done: boolean; under: string; key: string; alike: number };
 function todosIn(text: string): Todo[] {
-  let [under, code] = ["", false];
+  let [under, code] = ["", ""];   // code: the fence it is in
+  const front = /^---\n[\s\S]*?\n---[ \t]*(?=\n|$)/.exec(text)?.[0].split("\n").length ?? 0;
   const seen = new Map<string, number>();
   const all = text.split("\n").flatMap((line, at) => {
-    if (/^\s*(`{3}|~{3})/.test(line)) code = !code;
+    if (at < front) return [];
+    const [, fence = "", rest = ""] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (!code) code = fence;
+    else if (fence.startsWith(code) && !rest.trim()) code = "";
+    if (fence) return [];
     const head = !code && /^#{1,6} (.+)$/.exec(line);
     if (head) under = /^to-?\s?dos?$/i.test(head[1].trim()) ? "" : head[1].trim();
     const box = !code && /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\]\s+(.+)$/.exec(line);
@@ -391,7 +405,10 @@ section("Projects", {
 
 tool("todos", {
   says: "The user's open to-dos.",
-  read: async () => todosIn(read(await todoNote()) ?? "").filter(({ done }) => !done).map(({ words, under }) => ({ text: words, under })),
+  read: async () => {
+    const open = todosIn(read(await todoNote()) ?? "").filter(({ done }) => !done).map(({ words, under }) => ({ text: words.slice(0, 300), under: under.slice(0, 100) }));
+    return { open: open.slice(0, 100), more: Math.max(0, open.length - 100) };
+  },
 });
 
 tool("todo_suggest", {
@@ -452,7 +469,7 @@ Each is a pull request that ships alone. Until step 8 the new section is "Projec
 3. **Rows that show**: `check`, `facts`, icons, `later`, a task's row, `projects.list`. → pictures beside today's; an unfold timed.
 4. **Rows that act**: `press`, `run`, `actions`, `input`, `asks`, `files`, `notice` with Undo. To-dos whole, then new projects, Archive, Trash. → e2e with bun held back: a tick is drawn in the next frame;
    a file with unsaved text is not moved.
-5. **`tool`**, and `todos` on it. → e2e: a made-up agent calls it; refused until let; its offer adds a line on your press alone, and it hears which. Taloplex's own `todos` goes with step 8.
+5. **`tool`**, and `todos` on it. → e2e: a made-up agent calls it; refused until let; its offer adds a line on your press alone, and it hears which. Also: words of two lines are refused, and a card of an older text runs nothing. Taloplex's own `todos` stays for who has not let the extension's, and goes with step 8.
 6. **Dragging** by `place`. From here two sections write `projects.json`, so today's reads it again before it writes.
 7. **The rest of today's rows**: links, Icon…, Priority…, Due…, Promote; `hears` for Ask.
 8. **Rust's goes**, once each line of the reference holds, in pictures side by side, and Bryan says yes.
