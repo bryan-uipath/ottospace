@@ -199,6 +199,14 @@ impl Workspace {
             let title = if all == 1 { "Delete this note?".into() } else { format!("Delete all {all} notes?") };
             let body = muted().child(format!("{label} · {open} not handled yet"));
             (title, "Gone for good: no run is given those not handled yet.", Some(body))
+        } else if let Some(id) = confirm.audit {
+            // "Delete this task's record?": whose.
+            let says = "Its steps and their pictures go for good, those in the conversation too. Its words stay.";
+            (
+                confirm.title(),
+                says,
+                Some(muted().child(self.model.tasks.get(id).map_or(String::new(), |task| task.title.clone()))),
+            )
         } else if let Some(path) = &confirm.note {
             // "Delete <name>?": its place in the notes, and the open tasks that keep its name.
             let name = path.rsplit('/').next().unwrap_or(path);
@@ -229,8 +237,21 @@ impl Workspace {
                 .child(div().font_family(crate::terminal::font_family()).child("~/.ottospace/config.ts"))
                 .children(changed.then(|| div().child("It changed since you turned it on")))
                 .child("Reload on save: each save runs at once, so any agent or program that can edit the file can run code as you.")
-                .child("This version only: once the file changes, it is off until you turn it on again.");
+                .child("This version only: once the file changes, it is off until you turn it on again.")
+                .child("Status bar items also run by themselves, on a timer, while the bar is on show.");
             let says = "It runs as you, with your files and network, and can read your windows' titles.";
+            (confirm.title(), says, Some(body))
+        } else if confirm.config_ts_items.is_some() {
+            // "Let these run by themselves?": each item of the status bar that waits, and how often.
+            let item = |own: &ottospace_core::model::own_status::OwnStatus| {
+                div().child(format!("{}, {}", own.title, ottospace_core::model::own_status::every(own.every)))
+            };
+            let body = muted().children(self.model.items_waiting().into_iter().map(item));
+            let says = if confirm.config_ts_items.as_ref().is_some_and(|ids| ids.len() == 1) {
+                "A status bar item of your config.ts. It runs as you, on a timer, while the bar is on show."
+            } else {
+                "Status bar items of your config.ts. They run as you, on a timer, while the bar is on show."
+            };
             (confirm.title(), says, Some(body))
         } else if let Some((file, _)) = &confirm.factory {
             // "Turn on <factory>?": which of its agents ask nothing, and what changed since it was on.

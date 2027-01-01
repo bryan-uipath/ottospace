@@ -1122,7 +1122,7 @@ pub(super) mod tests {
         m.update(pick_of(684).sent_by(Origin::System));
         answer(&mut m, "origin/store", &["b.rs"]);
         assert!(m.typed_comment(id).is_some() && path(&m, id) == "/code/app/a.rs");
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         assert_eq!(path(&m, id), "/code/app/b.rs");
     }
 
@@ -1324,7 +1324,7 @@ pub(super) mod tests {
         // One it is not in: refused.
         m.update(Action::Thread { pane: id, thread: typed.id, act: ThreadAct::Pr(686) });
         assert_eq!(m.typed_comment(id).unwrap().pr, Some(683));
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let going = m.submissions().unwrap().remove(0);
         let fresh = &going.fresh[0];
         assert_eq!((going.of.number, going.of.head.as_str(), fresh.path.as_str()), (683, HEADS[0], "old.rs"));
@@ -1334,21 +1334,21 @@ pub(super) mod tests {
         assert_eq!(m.submissions().unwrap().remove(0).of.number, 684);
         m.update(Action::Thread { pane: id, thread: typed.id, act: ThreadAct::Reply });
         assert_eq!(m.typed_comment(id).unwrap().pr, Some(684));
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(m.submissions().unwrap().remove(0).of.number, 684);
         // Written again on other lines, not that one's: the one it would be shows before it is kept.
         let typed = write(&mut m, 3, &[683]);
         assert_eq!((typed.to, typed.pr), (Audience::Pr, Some(684)), "the same lines: it stays");
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         let ours = m.diff_comments[0].clone();
         m.diff_comments[0].rows = [2, 3];
         let typed = write(&mut m, 2, &[683]);
         assert_eq!((typed.to, typed.pr), (Audience::Pr, Some(683)));
         assert_eq!(m.seen_by(id, typed.id), [all[0], all[1], ThreadAct::Pr(683)]);
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         m.diff_comments[0].rows = [2, 3];
         assert_eq!(write(&mut m, 2, &[]).to, Audience::Me, "on no pull request's lines");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!((m.diff_comments[0].to, m.submissions()), (Audience::Me, Ok(vec![])));
         m.diff_comments[0] = ours;
         // Found again at the same commit: its lines stay as they were, whatever this view makes of them. At
@@ -1389,19 +1389,19 @@ pub(super) mod tests {
         let read = Action::SetPrThreads { of, threads: Vec::new(), mine, brief: String::new() };
         let said = m.update(read.sent_by(Origin::System));
         assert!(said.contains(&Effect::CommentQuote { pane: id, rows: [20, 20] }), "{said:?}");
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         let kept_one = m.diff_comments[0].clone();
         // The user's own: the agent's first. In none: no pull request's.
         assert_eq!(write(&mut m, 9, &[685, 684]).to, Audience::Agent);
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         let typed = write(&mut m, 12, &[]);
         assert_eq!((typed.to, m.seen_by(id, typed.id).len()), (Audience::Agent, 2));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         // Submitted together: one question, one review each, the bottom one first, the next once one ends.
         write(&mut m, 25, &[683]);
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         write(&mut m, 30, &[683]);
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let prs = |all: &[crate::model::pr_post::Submission]| -> Vec<_> {
             all.iter().map(|one| (one.of.number, one.count())).collect()
         };

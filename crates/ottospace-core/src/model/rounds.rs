@@ -37,6 +37,8 @@ impl Model {
     ) -> Result<(), &'static str> {
         let mut members: Vec<Member> = Vec::new();
         for (name, effort) in agents {
+            // As its task is filed: an arm set now names the same agent then.
+            let name = self.filed_tag(name);
             if !members.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
                 // Settled here, as the box said it: a saved agent moved to another runner since gains no mode.
                 let mode = mode.filter(|_| self.takes_mode(&name));

@@ -73,6 +73,8 @@ pub struct Routine {
     pub next_fire: Option<u64>,
     /// `model`, as written: one or a list, `runner/model@effort` or an alias. Not resolved yet.
     pub model: Option<String>,
+    /// `model_pick`, `model_low` and `model_cutoff`: which of `model`'s its run starts on.
+    pub pick: crate::model_pick::Rule,
     /// `agent`: a saved agent (`~/.ottospace/agents/<name>.md`) or any `@agent` tag its run starts,
     /// over `model`; `claude-opus-5-6@high` its effort too.
     pub agent: Option<String>,
@@ -188,6 +190,12 @@ pub struct Filed {
     pub own: String,
     /// Those, then perhaps where its findings go.
     pub body: String,
+    /// The agent and level it was filed with: a model picked by usage would not be picked again.
+    pub who: (Option<String>, Option<String>),
+    /// The saved agent whose model was picked (`Task::persona`).
+    pub persona: Option<String>,
+    /// Its routine's file then (`Routine::hash`).
+    pub hash: String,
 }
 
 /// The section's list.
@@ -487,7 +495,10 @@ pub(crate) fn authoring(dir: &str, name: Option<&str>, taken: &[String], room: u
          - trigger: with cron: \"m h dom mon dow\", five fields, local time (\"30 7 * * 1-5\": weekdays at \
          07:30). Taloplex fires only cron triggers.\n\
          - model: only if the user named one, as runner/model (claude/claude-opus-5-5, \
-         codex/gpt-6.2-astra@high); else leave it out for the default agent.\n\
+         codex/gpt-6.2-astra@high); else leave it out for the default agent. A list ([a, b]) where the user \
+         wants one picked at each run: by the usage left, or with model_pick: random or first.\n\
+         - model_low: only if the user named a model for when the others are nearly out of usage; \
+         model_cutoff: with it, the percent left they gave, e.g. 20.\n\
          - agent: only if the user named one: a saved agent (bob), or a runner and model as a tag \
          (claude-opus-5-6, codex-gpt-6-astra); else leave it out: its runs follow the worker, the default \
          agent, wherever it is set.\n\
@@ -759,9 +770,9 @@ impl Routines {
         self.listed.iter().filter_map(due).collect()
     }
 
-    /// The soonest time a routine comes due, of those the reads gave.
-    pub fn next_due(&self) -> Option<u64> {
-        self.listed.iter().filter_map(|routine| self.fresh(routine)).min()
+    /// Each routine with a scheduled time not used yet, of those the reads gave, and that time.
+    pub(crate) fn pending(&self) -> impl Iterator<Item = (&Routine, u64)> {
+        self.listed.iter().filter_map(|routine| Some((routine, self.fresh(routine)?)))
     }
 
     /// The soonest next fire, after `now`, of an armed, unchanged routine. None while paused. One
@@ -900,6 +911,11 @@ impl Routine {
             Some(repo) => format!("{}/{}", crate::repos::name_of(repo), self.label()),
             None => self.name.clone(),
         }
+    }
+
+    /// Its model is picked at each run: several, or one with a `model_low`, and no `agent` over them.
+    pub fn chooses(&self) -> bool {
+        self.agent.is_none() && self.pick.chooses(self.model.as_deref())
     }
 
     pub fn bypasses(&self) -> bool {
@@ -1050,6 +1066,7 @@ pub(crate) mod tests {
             last_due: None,
             next_fire,
             model,
+            pick: Default::default(),
             agent: None,
             effort: None,
             permission,
@@ -1082,6 +1099,10 @@ pub(crate) mod tests {
         for name in root.split("--").skip(2).filter_map(|var| var.split(':').next()).filter(|name| *name != "raised") {
             assert!(vars.contains(&format!("--{name}:")), "--{name}");
         }
+    }
+
+    fn soonest(routines: &Routines) -> Option<u64> {
+        routines.pending().map(|(_, at)| at).min()
     }
 
     fn event(name: &str) -> Routine {
@@ -1281,6 +1302,197 @@ pub(crate) mod tests {
         assert_eq!(m.routine_runner(&bob), "agent bob · effort medium");
     }
 
+    /// "which ever has the most usage remaining": a due run waits for the reading, then starts on the
+    /// model picked, keeps `bypassPermissions` as the usage moves on, and says why.
+    #[test]
+    fn a_routine_with_two_models_reads_the_usage_and_starts_the_one_with_most_left() {
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::runner::RunnerId::{Claude, Codex};
+        const T: u64 = 1_000_000;
+        let mut m = Model::default();
+        let ci = Routine {
+            model: Some("claude/claude-opus-5-6@high | codex/gpt-6-astra@low".into()),
+            permission: Some(BYPASS.into()),
+            last_due: Some(T),
+            ..cron("ci", Some(T * 9))
+        };
+        let plain = Routine { last_due: Some(T), ..cron("plain", Some(T * 9)) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci.clone(), plain], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        let tick = |m: &mut Model, now| m.update(Action::Tick { now }.sent_by(Origin::System));
+        tick(&mut m, T - 1);
+        for name in ["ci", "plain"] {
+            m.update(Action::RoutineArm { name: name.into(), on: true });
+        }
+        let asks = |effects: &[Effect]| {
+            effects.iter().find_map(|e| match e {
+                Effect::ReadUsage { asked, runners } => Some((*asked, runners.iter().map(|r| r.0).collect::<Vec<_>>())),
+                _ => None,
+            })
+        };
+        let (asked, runners) = asks(&tick(&mut m, T + 1)).expect("asked");
+        assert_eq!(runners, [Claude, Codex]);
+        assert!(m.routine_last("ci").is_none() && m.routine_last("plain").is_some(), "it alone waits");
+        assert!(asks(&tick(&mut m, T + 2)).is_none(), "asked once");
+        let read = |asked, claude, codex| Action::UsageRead {
+            asked,
+            left: vec![(Claude, claude, None), (Codex, codex, None)],
+        };
+        assert_eq!(m.refusal(&read(asked, 1, 1), Origin::Socket), Some(crate::model_pick::SHELLS));
+        m.update(read(asked, 12, 72).sent_by(Origin::System));
+        tick(&mut m, T + 3);
+        let run = m.routine_last("ci").cloned().expect("a run");
+        assert_eq!((run.agent.as_deref(), run.effort.as_deref()), (Some("codex-gpt-6-astra"), Some("low")));
+        let body = run.body.clone().unwrap_or_default();
+        let why = "picked this run's model, codex/gpt-6-astra · effort low: most usage left (claude 12% left, codex 72% left).";
+        assert!(body.ends_with(why), "{body}");
+        let ask = m.usage.asking(&[Claude, Codex], T + 4);
+        m.usage.answered(ask, vec![(Claude, 99, None), (Codex, 1, None)], T + 4);
+        assert!(m.routine_bypasses(&run), "picked once");
+        let other = crate::tasks::Task { agent: Some("claude-opus-5-6".into()), ..run };
+        assert!(!m.routine_bypasses(&other), "another agent than it was filed with asks");
+        assert_eq!(m.routine_runner(&ci), "agent picked at each run: most usage left");
+        // The file names another model since, and is armed again: a run of the old one asks.
+        let run = m.routine_last("ci").cloned().expect("a run");
+        let changed = Routine { model: Some("claude/claude-opus-5-6".into()), hash: "h2".into(), ..ci };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![changed], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        assert!(!m.routine_bypasses(&run), "filed of another version of the file");
+    }
+
+    /// `agent: investigate` picks from that agent's file: the run keeps its instructions and its row in Agents,
+    /// asks nothing as filed, and steps down under the cutoff.
+    #[test]
+    fn a_routine_picks_from_the_models_of_the_saved_agent_it_names() {
+        use crate::agents::{Saved, Start};
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::runner::RunnerId::{Claude, Codex};
+        let mut m = Model::default();
+        let agent = |runner, models: &str, low: Option<&str>| Saved {
+            pick: crate::model_pick::Rule { low: low.map(String::from), ..Default::default() },
+            ..Saved::new("investigate".into(), runner, Some(models), "Look closely.")
+        };
+        let ci = Routine { agent: Some("investigate".into()), permission: Some(BYPASS.into()), ..cron("ci", None) };
+        let run = |m: &mut Model, saved: Saved, claude: u8, codex: u8| {
+            *m = Model::default();
+            m.update(Action::SetSavedAgents { saved: vec![saved], dir: None }.sent_by(Origin::System));
+            let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci.clone()], broken: Vec::new() };
+            m.update(set.sent_by(Origin::System));
+            m.update(Action::RoutineArm { name: "ci".into(), on: true });
+            let ask = m.usage.asking(&[Claude, Codex], m.now);
+            m.usage.answered(ask, vec![(Claude, claude, None), (Codex, codex, None)], m.now);
+            let effects = m.update(Action::RoutineRun { name: "ci".into() });
+            let launch = effects.iter().find_map(|effect| match effect {
+                Effect::StartAgent { start: Start::New(launch), .. } => Some(launch.clone()),
+                _ => None,
+            });
+            let launch = launch.expect("a run started");
+            assert_eq!(launch.instructions.as_deref(), Some("Look closely."));
+            assert!(launch.bypass, "as filed, it asks nothing");
+            assert_eq!(m.routine_last("ci").and_then(|task| task.who()), Some("investigate"));
+            (launch.runner, launch.model.unwrap_or_default(), launch.effort.unwrap_or_default())
+        };
+        let two = "claude/opus@high | codex/gpt-6-astra@low";
+        assert_eq!(run(&mut m, agent(None, two, None), 12, 72), (Codex, "gpt-6-astra".into(), "low".into()));
+        let task = m.routine_last("ci").cloned().expect("a run");
+        let body = task.body.clone().unwrap_or_default();
+        assert!(
+            body.ends_with("codex/gpt-6-astra · effort low: most usage left (claude 12% left, codex 72% left)."),
+            "{body}"
+        );
+        let other = crate::tasks::Task { persona: Some("bob".into()), ..task };
+        assert!(!m.routine_bypasses(&other), "for another agent than it was filed for, it asks");
+        // Its first keeps its alias, as `@investigate` starts it.
+        assert_eq!(run(&mut m, agent(None, two, None), 72, 12), (Claude, "opus".into(), "high".into()));
+        // Each level the routine asks for, before the model's own: `ultra` it lacks, then its agent's tag's.
+        let tagged = Routine { agent: Some("investigate@medium".into()), effort: Some("ultra".into()), ..ci.clone() };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![tagged.clone()], broken: Vec::new() };
+        run(&mut m, agent(None, two, None), 12, 72);
+        m.update(set.sent_by(Origin::System));
+        let who = m.routine_picked(&tagged).who;
+        assert_eq!(who, (Some("codex-gpt-6-astra".into()), Some("medium".into())));
+        // One model, no choice: as filed, it still asks nothing.
+        assert_eq!(run(&mut m, agent(None, "claude/claude-opus-5-6", None), 9, 9).1, "claude-opus-5-6");
+        // A first that names no runner is passed over; one of another runner than the file's starts on its own.
+        assert_eq!(run(&mut m, agent(None, "investigate | codex/gpt-6-astra", None), 72, 9).0, Codex);
+        let odd = agent(Some("claude"), "codex/gpt-6-astra | claude/claude-opus-5-6", None);
+        assert_eq!(run(&mut m, odd, 20, 80).0, Codex);
+        // One model with a `model_low`; `runner:` names a bare id's.
+        let low = agent(Some("claude"), "claude-opus-5-6", Some("claude-haiku-5-5"));
+        assert_eq!(run(&mut m, low, 9, 72).1, "claude-haiku-5-5");
+        let bare = agent(Some("codex"), "gpt-6-astra", Some("gpt-6-luna"));
+        assert_eq!(run(&mut m, bare, 72, 9).1, "gpt-6-luna");
+        assert_eq!(
+            m.routine_runner(&ci),
+            "agent investigate, its model codex/gpt-6-astra; under 15% left, codex/gpt-6-luna"
+        );
+    }
+
+    /// A routine of `agent: opus`, or of a default that is a saved agent: filed as `assign` keeps it.
+    #[test]
+    fn an_armed_run_of_an_alias_or_a_saved_default_asks_nothing() {
+        use crate::model::{Action, Model, Origin};
+        for (agent, default) in [(Some("opus"), None), (None, Some("bob"))] {
+            let mut m = Model::default();
+            m.models.claude = vec!["claude-opus-5-6".into()];
+            let (default_to, shows) = (default.map(String::from), crate::transcript::View::Native);
+            m.update(Action::SetAgents { claude: None, codex: None, default: default_to, effort: None, shows });
+            let bob = agents::Saved::new("bob".into(), Some("claude"), None, "Be Bob.");
+            m.update(Action::SetSavedAgents { saved: vec![bob], dir: None }.sent_by(Origin::System));
+            let ci = Routine { agent: agent.map(String::from), permission: Some(BYPASS.into()), ..cron("ci", None) };
+            let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+            m.update(set.sent_by(Origin::System));
+            m.update(Action::RoutineArm { name: "ci".into(), on: true });
+            m.update(Action::RoutineRun { name: "ci".into() });
+            let run = m.routine_last("ci").expect("a run");
+            assert!(m.routine_bypasses(run), "{agent:?} {default:?}: {:?} {:?}", run.agent, run.persona);
+        }
+    }
+
+    /// A run at work passes the time over as it comes, though its reading is still to come.
+    #[test]
+    fn a_time_that_finds_its_run_at_work_is_not_kept_for_a_reading() {
+        use crate::model::{Action, Model, Origin};
+        const T: u64 = 1_000_000;
+        let mut m = Model::default();
+        let model = Some("claude/claude-opus-5-6 | codex/gpt-6-astra".to_string());
+        let ci = Routine { model, last_due: Some(T), ..cron("ci", Some(T * 9)) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::Tick { now: T - 1 }.sent_by(Origin::System));
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        // Starting: its agent is on its way.
+        m.update(Action::RoutineRun { name: "ci".into() });
+        m.update(Action::Tick { now: T + 1 }.sent_by(Origin::System));
+        assert_eq!(m.routines.arms[0].fired, Some(T));
+        assert_eq!(m.tasks.list.len(), 1);
+    }
+
+    #[test]
+    fn a_routine_no_reading_comes_for_starts_all_the_same_before_its_time_is_missed() {
+        use crate::model::{Action, Model, Origin};
+        const T: u64 = 1_000_000;
+        let mut m = Model::default();
+        let model = Some("claude/claude-opus-5-6 | codex/gpt-6-astra".to_string());
+        let ci = Routine { model, last_due: Some(T), ..cron("ci", Some(T * 9)) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::Tick { now: T - 1 }.sent_by(Origin::System));
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        for now in [T + 1, T + crate::model_pick::WAIT_MS] {
+            m.update(Action::Tick { now }.sent_by(Origin::System));
+            assert_eq!(
+                (m.due(now), m.next_due()),
+                (false, Some(T + 1 + crate::model_pick::WAIT_MS)),
+                "no tick a frame"
+            );
+            assert!(m.routine_last("ci").is_none());
+        }
+        m.update(Action::Tick { now: T + 1 + crate::model_pick::WAIT_MS }.sent_by(Origin::System));
+        assert_eq!(m.routine_last("ci").and_then(|t| t.agent.as_deref()), Some("claude-opus-5-6"), "the first");
+    }
+
     #[test]
     fn only_the_users_run_now_files_a_run_and_starts_it_in_the_routines_folder() {
         use crate::model::{Action, Effect, Model, Origin};
@@ -1370,7 +1582,7 @@ pub(crate) mod tests {
         let due = |name: &str, at, missed| vec![(name.to_string(), at, missed)];
         routines.set(vec![ci.clone(), event("e")], Vec::new());
         // Not armed: never due. An event trigger cannot be armed.
-        assert_eq!((routines.due(100_000), routines.next_due()), (vec![], None));
+        assert_eq!((routines.due(100_000), soonest(&routines)), (vec![], None));
         assert!(!routines.arm("e", true, 0) && routines.arms.is_empty());
         // Armed after its last fire: that one is not made up.
         assert!(routines.arm("ci", true, 2_000));
@@ -1380,11 +1592,11 @@ pub(crate) mod tests {
         assert_eq!(routines.due(100_000), []);
         // A read after it: due from then, missed past its grace.
         routines.set(vec![Routine { last_due: Some(100_000), ..cron("ci", Some(200_000)) }], Vec::new());
-        assert_eq!((routines.due(99_999), routines.next_due()), (vec![], Some(100_000)));
+        assert_eq!((routines.due(99_999), soonest(&routines)), (vec![], Some(100_000)));
         assert_eq!(routines.due(100_500), due("ci", 100_000, false));
         assert_eq!(routines.due(u64::MAX), due("ci", 100_000, true));
         routines.fired("ci", 100_000, false);
-        assert_eq!((routines.due(100_501), routines.next_due()), (vec![], None));
+        assert_eq!((routines.due(100_501), soonest(&routines)), (vec![], None));
         routines.set(vec![Routine { last_due: Some(200_000), ..cron("ci", Some(300_000)) }], Vec::new());
         assert_eq!(routines.due(200_500), due("ci", 200_000, false));
         // The file changed: nothing fires until armed again, which keeps its last fire.
@@ -1536,10 +1748,10 @@ pub(crate) mod tests {
         routines.arm("ci", true, 0);
         assert!(routines.pause(true, 5_000) && !routines.pause(true, 6_000));
         routines.set(vec![Routine { last_due: Some(10_000), ..cron("ci", Some(20_000)) }], Vec::new());
-        assert_eq!((routines.due(10_000), routines.next_due()), (vec![], None));
+        assert_eq!((routines.due(10_000), soonest(&routines)), (vec![], None));
         // Resumed after its time: that time is not made up; the next one fires.
         assert!(routines.pause(false, 15_000));
-        assert_eq!((routines.due(15_000), routines.next_due()), (vec![], None));
+        assert_eq!((routines.due(15_000), soonest(&routines)), (vec![], None));
         routines.set(vec![Routine { last_due: Some(20_000), ..cron("ci", Some(30_000)) }], Vec::new());
         assert_eq!(routines.due(20_000), vec![("ci".to_string(), 20_000, false)]);
         // The resume is kept: started again within the time's grace, it still makes up none.
@@ -2543,7 +2755,9 @@ pub(crate) mod tests {
         exited(&mut m);
         let own = m.routines.listed[0].instructions("the user") + "\nPush to main.";
         m.tasks.set_body(second, Some(own.clone()));
-        m.routines.filed.insert(second, Filed { body: own.clone(), own });
+        m.routines
+            .filed
+            .insert(second, Filed { body: own.clone(), own, who: (None, None), persona: None, hash: "h1".into() });
         m.update(Action::RoutineArm { name: "ci".into(), on: true });
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
     }

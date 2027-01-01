@@ -192,7 +192,7 @@ impl Workspace {
         // A worker's task runs there (`workers` flag), never here.
         let machine = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|t| t.machine);
         if let Some(worker) = machine.filter(|_| self.model.features.on(ottospace_core::features::Feature::Workers)) {
-            return self.start_remote(subject, worker, start);
+            return self.start_remote(subject, worker, start, brief);
         }
         // The notes' path is in no error: the state gives it.
         let notes = subject.task().and_then(|id| self.model.tasks.get(id)).filter(|task| task.dir().is_none());
@@ -537,7 +537,10 @@ impl Workspace {
             return true;
         }
         // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
-        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-activity" | "chat-file") {
+        if matches!(
+            kind,
+            "chat-row" | "chat-proof" | "chat-group" | "chat-activity" | "chat-file" | "chat-step" | "chat-acted"
+        ) {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
@@ -547,6 +550,7 @@ impl Workspace {
                     "chat-row" if self.call_go(subject, id, window, cx) => {}
                     "chat-row" | "chat-activity" => self.toggle_row(subject, id, cx),
                     "chat-file" => self.open_call_file(subject, id, window, cx),
+                    "chat-step" | "chat-acted" => self.steps_show(subject, id, window, cx),
                     // Its piece beside, as its click.
                     "chat-proof" => {
                         if let Some(row) = self.proof_row(subject, id) {
@@ -638,7 +642,7 @@ impl Workspace {
             ("talk", "talk-close", _) => Action::TalkToggle,
             ("talk", "dial" | "dial-marker", _) => Action::DialToggle,
             // The page header's pull request (`chat_page`): the native one's id names its checkout.
-            ("talk", "talk-pr", _) => match shown.as_ref().and_then(|subject| self.chat_checkout(subject)) {
+            ("talk", "talk-pr", _) => match shown.as_ref().and_then(|of| self.chat_checkout(&self.model.hosted(of))) {
                 Some(path) => Action::PrOpen { path, browser: false },
                 None => return true,
             },
@@ -709,6 +713,10 @@ impl Workspace {
             }
             ("talk", "editor-text", _) => {
                 self.editor_click(window, cx);
+                return true;
+            }
+            ("talk", "editor-zen", _) => {
+                self.editor_expand(window, cx);
                 return true;
             }
             ("talk", "editor-done", _) => {
@@ -1006,7 +1014,11 @@ impl Workspace {
     /// Resume session (or Start agent) for the conversation shown, while `TalkStart` would do
     /// something: the one way to start or go on with an agent once it is not running.
     pub(crate) fn start_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let (label, tip) = start_words(self.model.talk_resumes()?);
+        // In a terminal's view the conversation takes no key.
+        let native = |of: &Subject| self.model.talk_view(of) == ottospace_core::transcript::View::Native;
+        let id = self.model.talk_lane().filter(native).and_then(|of| of.task());
+        let keyed = id.is_some_and(|id| self.model.key_starts(id));
+        let (label, tip) = start_words(self.model.talk_resumes()?, keyed);
         let button = self.talk_button("talk-start", label, tip).text_color(rgb(theme::PRIMARY));
         Some(button.on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkStart, this.input, window, cx))),
@@ -1296,12 +1308,13 @@ impl Workspace {
         if let Some(face) = self.model.chat(subject).and_then(|chat| chat.drilled()).cloned() {
             return Some(self.drilled_header(subject, &title, &face, cx));
         }
+        // On every tab of a call the header is its task's, but the tab's own Stop and view.
         // Its name, as its row says it; the prompt under it when they differ, but not over a call's tabs.
         let place = &self.model.hosted(subject);
         let title = place.task().and_then(|id| self.model.tasks.get(id)).map_or(title, |task| task.title.clone());
         let (name, prompt) = self.head_name(place, &title);
         let prompt = prompt.filter(|_| self.model.lanes(place).is_empty());
-        let line = self.agent_line(subject);
+        let line = self.agent_line(place);
         let facts: gpui::SharedString =
             line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\n").into();
         // A session's: Adopt makes it a task, its conversation and all.
@@ -1363,8 +1376,8 @@ impl Workspace {
         // The lights' row has the picture; without it, the badge leads the title.
         // Not over the editor: it takes the conversation's place.
         let covered = self.model.editor_shown();
-        let lights = (!covered).then(|| self.talk_lights(subject, cx)).flatten();
-        let badge = match shown.and_then(|task| self.task_badge(task.id, 18.)) {
+        let lights = (!covered).then(|| self.talk_lights(place, cx)).flatten();
+        let badge = match place.task().and_then(|id| self.task_badge(id, 18.)) {
             Some(badge) => badge,
             None => home::dot(color),
         };
@@ -1374,9 +1387,9 @@ impl Workspace {
             .items_center()
             .gap_2()
             .when(lights.is_none(), |row| row.child(badge))
-            .children(self.dial_marker(subject, cx))
+            .children(self.dial_marker(place, cx))
             // Its number, as its ghost cursor says it.
-            .children(subject.task().map(|id| {
+            .children(place.task().map(|id| {
                 div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::tasks::number(id))
             }))
             .child(
@@ -1428,17 +1441,24 @@ impl Workspace {
             .relative()
             .child(title_row)
             .children(prompt)
-            .children(self.talk_where(subject, cx))
+            .children(self.talk_where(place, cx))
             .children(lights)
             .child(controls)
-            .children((!covered).then(|| self.context_bar(subject)).flatten());
+            .children((!covered).then(|| self.context_bar(place)).flatten());
         Some(header.id("drawer-head"))
     }
 
     /// A call's tabs under the native header, as the page's (`drawHead`): each agent, what it does.
     fn lane_tabs(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
         use ottospace_core::chat_page::HeadState;
-        let lanes = self.model.lanes(&self.model.hosted(subject));
+        let host = &self.model.hosted(subject);
+        let lanes = self.model.lanes(host);
+        if lanes.is_empty() {
+            return None;
+        }
+        // The tab's sub-agents, while the lights are open; a sub-agent's view has its own.
+        let own = !self.model.dial_collapsed(host) && self.model.chat(subject).is_some_and(|c| c.drilled().is_none());
+        let faces = own.then(|| self.faces_row(subject, None, cx)).flatten();
         let tab = |lane: ottospace_core::board::Lane| {
             let who = rgb(lane.colour);
             let need = lane.state == HeadState::Need;
@@ -1461,7 +1481,8 @@ impl Workspace {
                     drop(this.dispatch(Action::TalkLane { task }, this.input, window, cx))
                 }))
         };
-        (!lanes.is_empty()).then(|| div().flex().children(lanes.into_iter().map(tab)))
+        let tabs = div().flex().children(lanes.into_iter().map(tab));
+        Some(div().child(tabs).children(faces.map(|faces| faces.px_3().py_1())))
     }
 
     /// The header's title, one line: a task's name as its row says it (`Task::shown_name`), and
@@ -1864,11 +1885,12 @@ impl Workspace {
     }
 }
 
-/// The start button's label and tip: Resume a session (`resumes`), or Start the agent.
-pub(crate) fn start_words(resumes: bool) -> (&'static str, &'static str) {
-    match resumes {
-        true => ("Resume session", "Go on with this session here: nothing is sent again"),
-        false => ("Start agent", "Start this task's agent: its task is sent once"),
+/// The start button's label and tip: Resume a session (`resumes`), or Start the agent; `keyed`: ⌘↵ does.
+pub(crate) fn start_words(resumes: bool, keyed: bool) -> (&'static str, &'static str) {
+    match (resumes, keyed) {
+        (true, _) => ("Resume session", "Go on with this session here: nothing is sent again"),
+        (false, true) => ("Start agent", "Start this task's agent: its task is sent once · ⌘↵"),
+        (false, false) => ("Start agent", "Start this task's agent: its task is sent once"),
     }
 }
 

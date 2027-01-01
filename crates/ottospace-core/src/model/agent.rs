@@ -8,8 +8,8 @@ use crate::tasks::{Caller, TaskId};
 use crate::transcript::Notice;
 
 /// Whether a record of `kind` keeps the level the user picked: an app's window, a terminal.
-fn keeps_level(kind: &crate::marks::RecordKind) -> bool {
-    use crate::marks::RecordKind;
+fn keeps_level(kind: &crate::records::RecordKind) -> bool {
+    use crate::records::RecordKind;
     matches!(kind, RecordKind::App { .. } | RecordKind::Terminal)
 }
 
@@ -238,21 +238,21 @@ impl Model {
     fn same_app(&self, pane: PaneId, waiting: &agent_mode::Waiting) -> bool {
         match self.pane(pane).map(|pane| &pane.kind) {
             Some(Kind::App { bundle, name, .. }) => {
-                crate::marks::same_app((bundle.as_deref(), name), (waiting.bundle.as_deref(), &waiting.name))
+                crate::records::same_app((bundle.as_deref(), name), (waiting.bundle.as_deref(), &waiting.name))
             }
             _ => false,
         }
     }
 
     /// The level the user picked for each app pane and terminal of `record`, on its pane
-    /// (`agent_mode::KEY`); no other. Read back (a restart, a tab mark) an app's waits for its window
+    /// (`agent_mode::KEY`); no other. Read back (a restart) an app's waits for its window
     /// (`wait_for_kept`).
-    pub(crate) fn keep_levels(&self, record: &mut crate::marks::TabRecord) {
+    pub(crate) fn keep_levels(&self, record: &mut crate::records::TabRecord) {
         for pane in &mut record.panes {
             pane.extra.remove(agent_mode::KEY);
             let kept = self.agent.kept(pane.id).filter(|_| keeps_level(&pane.kind));
             // A terminal still waiting for its folder: the level its record keeps.
-            let waiting = self.marks.unfilled().iter().find(|empty| empty.pane == pane.id);
+            let waiting = self.unfilled.iter().find(|empty| empty.pane == pane.id);
             let waiting =
                 waiting.and_then(|empty| empty.record.extra.get(agent_mode::KEY)).filter(|_| keeps_level(&pane.kind));
             if let Some(kept) = kept.and_then(|kept| serde_json::to_value(kept).ok()).or_else(|| waiting.cloned()) {
@@ -261,26 +261,8 @@ impl Model {
         }
     }
 
-    /// A tab mark of `pane`'s tab keeps the level the user has picked for it now, on the record
-    /// `pane` is (`Mark::panes`, a swap since too), while it records the same app.
-    fn mark_level(&mut self, pane: PaneId) {
-        let Some(tab) = self.tab_of(pane) else { return };
-        let Some(live) = self.pane(pane).map(|open| open.kind.clone()) else { return };
-        let kept = self.agent.kept(pane).and_then(|kept| serde_json::to_value(kept).ok());
-        for (panes, record) in self.marks.tab_records(tab) {
-            let Some(id) = panes.iter().find(|(_, now)| *now == pane).map(|(id, _)| *id) else { continue };
-            let Some(kept_pane) = record.panes.iter_mut().find(|recorded| recorded.id == id) else { continue };
-            if keeps_level(&kept_pane.kind) && kept_pane.kind.is(&live) {
-                match &kept {
-                    Some(kept) => drop(kept_pane.extra.insert(agent_mode::KEY.into(), kept.clone())),
-                    None => drop(kept_pane.extra.remove(agent_mode::KEY)),
-                }
-            }
-        }
-    }
-
     /// `pane`, a terminal from `record`: at the level the user picked for it, if one is kept.
-    pub(crate) fn terminal_kept(&mut self, pane: PaneId, record: &crate::marks::PaneRecord) {
+    pub(crate) fn terminal_kept(&mut self, pane: PaneId, record: &crate::records::PaneRecord) {
         if let Some(level) = record.kept_level().filter(|_| self.is_terminal(pane)) {
             self.agent.chosen.insert(pane, level);
         }
@@ -290,7 +272,7 @@ impl Model {
     /// for its window, to take it (`settle_agent`). Any free window of an app may fill any empty
     /// pane waiting for it (a title is only a hint, `pick_window`), so those all take the strictest
     /// level among them, earlier waits too; a slot's own selector picks its window (#820).
-    pub(crate) fn wait_for_kept(&mut self, rebuilt: &[(PaneId, &crate::marks::PaneRecord)]) {
+    pub(crate) fn wait_for_kept(&mut self, rebuilt: &[(PaneId, &crate::records::PaneRecord)]) {
         // A terminal is there already: its level is its own again at once.
         for (pane, kept) in rebuilt {
             self.terminal_kept(*pane, kept);
@@ -300,7 +282,7 @@ impl Model {
         let mut waits: Vec<(PaneId, agent_mode::Waiting, bool)> = (rebuilt.iter())
             .filter(|(pane, _)| self.waits_for_window(*pane))
             .filter_map(|(pane, kept)| {
-                let crate::marks::RecordKind::App { bundle, name, .. } = &kept.kind else { return None };
+                let crate::records::RecordKind::App { bundle, name, .. } = &kept.kind else { return None };
                 let picked = kept.kept_level();
                 let level = picked.unwrap_or(self.agent.default);
                 Some((
@@ -321,7 +303,7 @@ impl Model {
             }
             let app = (waiting.bundle.as_deref(), waiting.name.as_str());
             let alike = |(other, w, _): &&(PaneId, agent_mode::Waiting, bool)| {
-                !slot(self, *other) && crate::marks::same_app(app, (w.bundle.as_deref(), &w.name))
+                !slot(self, *other) && crate::records::same_app(app, (w.bundle.as_deref(), &w.name))
             };
             let level = waits.iter().filter(alike).map(|(_, w, _)| w.level).min().unwrap_or(waiting.level);
             // An unpicked pane waits only if another's pick could land on it.
@@ -769,7 +751,6 @@ impl Model {
         // names no profile: it is in the state, and an `off` one's name is the user's alone.
         let cap = self.profile_of(pane).map_or(Level::Act, |name| self.profile_rule(&name).0);
         self.agent.chosen.insert(pane, level.min(cap));
-        self.mark_level(pane);
         if level > cap {
             let text = format!("This page's profile lets agents {} at most: Agent Permissions… in its ⋯", cap.label());
             effects.push(Effect::Notice { text });

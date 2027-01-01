@@ -20,7 +20,6 @@ pub enum Group {
     Panes,
     Tabs,
     Tasks,
-    Marks,
     View,
     Developer,
     App,
@@ -32,7 +31,6 @@ impl Group {
             Group::Panes => "Panes",
             Group::Tabs => "Tabs",
             Group::Tasks => "Tasks",
-            Group::Marks => "Marks",
             Group::View => "View",
             Group::Developer => "Developer",
             Group::App => "App",
@@ -140,16 +138,13 @@ commands! {
     StartFresh: "Start Fresh", App, "Forget the saved layout: the next launch opens empty";
     Features: "Features…", App, "Turn parts that are not finished yet on or off";
     ColorTheme: "Color Theme…", App, "Try the themes and keep one";
-    MarkPane: "Mark Pane", Marks, "Bookmark this pane, or take its mark off";
-    MarkTab: "Mark Tab", Marks, "Bookmark this tab, or take its mark off";
-    MarkJump: "Go to Mark…", Marks, "Press a mark's letter to go to it";
     SidebarToggle: "Open or Collapse the Sidebar", View, "Show or hide the sidebar at the left";
     SidebarPin: "Pin or Float the Sidebar", View, "Dock the sidebar beside the panes, or float it over them";
     ListMode: "Drive the Bar with the Keyboard", View, "Move through the sidebar with j, k and ↵";
     SneakMode: "Label the Controls", View, "A short label on each control: type it to click";
     VisualMode: "Select with the Keyboard", View, "Select and copy a terminal's text without the mouse";
     FillDisplay: "Fill the Whole Display", View, "Cover the menu bar and the Dock, or restore the window";
-    Zen: "Zen", View, "The focused pane alone on the whole display, or every pane back";
+    Zen: "Zen", View, "The focused pane, or ⌃G's editor, alone on the display; again: back";
     ShowKeys: "Keys", View, "Every shortcut, the ones you have not learned first";
     ResetKeyCounts: "Reset Key Counts", View, "Forget which shortcuts you have learned";
     CalendarBack: "Previous Day in Calendar", View, "The day before, in the sidebar's calendar";
@@ -172,7 +167,7 @@ commands! {
     TypingTime: "Time Typing in This Terminal", Developer, "Measure the delay from a key to its letter on screen";
     // Before the Developer one: a tie of "Open Settings" goes to the earlier.
     EditSettings: "Open Settings", App, "Edit settings.json in a tab here";
-    ConfigTs: "Turn config.ts On or Off", App, "Your own commands and sections, in TypeScript: ~/.ottospace/config.ts";
+    ConfigTs: "Turn config.ts On or Off", App, "Your commands, sections, status bar items, city layers";
     OpenSettings: "Open the Settings File", Developer, "Open settings.json in the Mac's text editor";
     OpenFolder: "Open the Taloplex Folder", Developer, "Show Taloplex's own folder in the Finder";
     BringBack: "Bring All Windows Back", Developer, "Move app windows stranded off screen to the main display";

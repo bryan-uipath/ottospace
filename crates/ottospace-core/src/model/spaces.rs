@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Confirm, Effect, Envelope, Kind, Model, Origin, PaneId, Running, Tab};
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 use crate::talk::{Subject, Talk};
 use crate::tasks::{Group, Task, TaskId};
 use crate::workbook::WorkbookId;
@@ -308,9 +308,7 @@ impl Model {
     /// Nothing of the user's: an empty pane no window is to fill, a city, a conversation of the space's own tasks.
     fn pane_bare(&self, id: PaneId, space: &Space) -> bool {
         match self.pane(id).map(|p| &p.kind) {
-            Some(Kind::Empty) => {
-                !self.offer_waits(id) && !self.marks.unfilled().iter().any(|waiting| waiting.pane == id)
-            }
+            Some(Kind::Empty) => !self.offer_waits(id) && !self.unfilled.iter().any(|waiting| waiting.pane == id),
             Some(Kind::City) => true,
             Some(Kind::Conversation { subject }) => {
                 subject.task().is_some_and(|id| space.of.task() == Some(id) || space.joined.contains(&id))
@@ -326,7 +324,7 @@ impl Model {
             let offered = self.finish.offer.as_ref().is_some_and(|offer| offer.task == *id);
             offered || self.run_at_work(*id) || self.resume_left.contains(id)
         };
-        let named = matches!(&self.mark_input, Some(MarkInput::Workbook { workbook, .. })
+        let named = matches!(&self.inline_input, Some(InlineInput::Workbook { workbook, .. })
             if self.space_book(of).is_some_and(|book| book.id == *workbook));
         // A new window on its way there, or a dismissed task's tabs, its Undo offered.
         let window = self.new_window.as_ref().is_some_and(|wait| match &wait.tab_of {
@@ -1001,7 +999,6 @@ impl Model {
             self.tabs.remove(at);
             self.active -= usize::from(at < self.active);
             self.unlinked.iter_mut().for_each(|(_, ids, _)| ids.retain(|tab| *tab != id));
-            self.marks.forget_tab(id);
         }
         // Home alone: tab ids start again, as with the last tab closed.
         if self.tabs.len() == 1 {

@@ -83,6 +83,24 @@ pub(crate) fn models_ask() -> crate::ModelsAsk {
     crate::ModelsAsk { argv, lines: vec![ask.to_string()], read: models_of }
 }
 
+/// The windows: as the models, then `get_usage`, which a turn's `ReadLimits` asks too.
+pub(crate) fn usage_ask() -> crate::UsageAsk {
+    let models = models_ask();
+    let usage = json!({"type": "control_request", "request_id": USAGE, "request": {"subtype": "get_usage", "skip_behaviors": true}});
+    let lines = models.lines.into_iter().chain([usage.to_string()]).collect();
+    crate::UsageAsk { argv: models.argv, lines, read: usage_of }
+}
+
+/// The `get_usage` request id.
+const USAGE: &str = "ottospace-usage";
+
+/// The windows a `get_usage` answer says. `None`: another line.
+fn usage_of(line: &str) -> Option<Vec<Window>> {
+    let record: Value = serde_json::from_str(line).ok()?;
+    let response = record.get("response").filter(|_| record["type"] == "control_response")?;
+    (response["request_id"] == USAGE).then(|| windows(&response["response"]["rate_limits"], 1.))
+}
+
 /// The models' `initialize` request id.
 const MODELS: &str = "ottospace-models";
 
@@ -167,8 +185,8 @@ pub struct Claude {
     wakes: Vec<(String, WakeCall)>,
     /// A thought's `thinking_tokens` was said, and nothing whole has come since.
     thinking: bool,
-    /// It has `attach`'s tool.
-    attaches: bool,
+    /// Those of `attach`'s it has.
+    tools: attach::Tools,
 }
 
 /// A call whose result says when the agent wakes. Seen in 2.1.356: `ScheduleWakeup`'s
@@ -289,8 +307,8 @@ impl Claude {
     }
 
     /// One started with `attach::allow`.
-    pub(crate) fn attaching() -> Self {
-        Self { attaches: true, ..Self::default() }
+    pub(crate) fn with_tools(tools: attach::Tools) -> Self {
+        Self { tools, ..Self::default() }
     }
 
     fn record(&mut self, record: &Value, out: &mut Output) {
@@ -588,10 +606,11 @@ impl Claude {
     fn control(&mut self, record: &Value, out: &mut Output) {
         let Some(id) = request_id(record) else { return };
         let request = &record["request"];
-        if self.attaches && request["subtype"] == "mcp_message" && request["server_name"] == attach::SERVER {
-            match attach::heard(&record["request_id"], &request["message"]) {
+        if self.tools.any() && request["subtype"] == "mcp_message" && request["server_name"] == attach::SERVER {
+            match attach::heard(&record["request_id"], &request["message"], self.tools) {
                 attach::Heard::Reply(line) => out.replies.push(line),
                 attach::Heard::Attach(call, file) => out.events.push(Event::Attach { call, file }),
+                attach::Heard::Query(call, query) => out.events.push(Event::Query { call, query }),
             }
             return;
         }
@@ -986,6 +1005,19 @@ mod tests {
     const UUID: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
 
     #[test]
+    fn the_usage_is_get_usages_windows_none_for_a_token() {
+        let answer = |usage: Value| {
+            json!({"type": "control_response", "response": {"subtype": "success", "request_id": USAGE, "response": usage}}).to_string()
+        };
+        let read = |line: &str| Some(usage_of(line)?.iter().map(|w| (w.mins, w.used)).collect::<Vec<_>>());
+        let windows = json!({"rate_limits": {"five_hour": {"utilization": 34.0}, "seven_day": {"utilization": 51.0}}});
+        assert_eq!(read(&answer(windows)), Some(vec![(300, 34), (10_080, 51)]));
+        assert_eq!(read(&answer(json!({"rate_limits_available": false}))), Some(Vec::new()));
+        assert_eq!(read(&json!({"type": "control_response", "response": {"request_id": MODELS}}).to_string()), None);
+        assert!(usage_ask().lines[1].contains("get_usage"));
+    }
+
+    #[test]
     fn the_models_are_initializes_listed_ones_not_the_older() {
         let ask = models_ask();
         assert!(ask.argv.args.windows(2).any(|w| w == ["--tools", ""]), "{:?}", ask.argv.args);
@@ -1101,7 +1133,7 @@ mod tests {
 
     #[test]
     fn a_message_goes_on_stdin_with_its_images() {
-        let image = crate::Image { path: "/i.png".into(), media: crate::Media::Png, bytes: b"\x89PNG".to_vec() };
+        let image = crate::Image { media: crate::Media::Png, bytes: b"\x89PNG".to_vec() };
         let lines = Claude::new().write(Input::Send { text: "hi".into(), images: vec![image] }).unwrap();
         let sent: Value = serde_json::from_str(&lines[0]).unwrap();
         assert_eq!(sent["message"]["content"][0], json!({"type": "text", "text": "hi"}));

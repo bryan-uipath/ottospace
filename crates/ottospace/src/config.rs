@@ -8,7 +8,7 @@ use std::{fs, io};
 
 use ottospace_core::repos::{RepoDir, RepoDirs};
 use ottospace_core::runner::RunnerId;
-use ottospace_core::settings::{Settings, expand_home, repos_of, with_repos};
+use ottospace_core::settings::{PinnedRepo, RepoEntry, Settings, expand_home, repos_of, with_repos};
 use ottospace_core::tasks::Task;
 use ottospace_sessions::ConfigDirs;
 
@@ -125,20 +125,20 @@ pub fn settings_file() -> Result<PathBuf, String> {
 /// else the settings' `repos` as the Repos section last changed them; none by default. Each as
 /// named and resolved (links, `..`) now: a link may point elsewhere since the start.
 pub fn repo_dirs() -> RepoDirs {
-    let resolved = |text: String, path: PathBuf, pinned: bool| {
+    let resolved = |text: &str, path: PathBuf| {
         let path = path.canonicalize().unwrap_or(path).to_string_lossy().into_owned();
-        RepoDir { text, path, pinned }
+        RepoDir::new(text, &path)
     };
     if let Some(list) = std::env::var_os("OTTOSPACE_REPOS") {
         let named = std::env::split_paths(&list).filter(|p| !p.as_os_str().is_empty());
-        let dirs = named.map(|p| resolved(p.to_string_lossy().into_owned(), p, false)).collect();
+        let dirs = named.map(|p| resolved(&p.to_string_lossy(), p.clone())).collect();
         return RepoDirs { dirs, fixed: true, worktrees: worktrees_dir(), clone: clone_dir() };
     }
     let changed = NAMED.lock().ok().and_then(|named| named.clone());
-    let settings = || get().settings.repos.iter().map(|entry| (entry.path().to_string(), entry.pinned())).collect();
-    let dirs = changed.unwrap_or_else(settings).into_iter().map(|(text, pinned)| {
-        let path = PathBuf::from(expand_home(&text, &user_home()));
-        resolved(text, path, pinned)
+    let dirs = changed.unwrap_or_else(|| get().settings.repos.clone()).into_iter().map(|entry| {
+        let path = PathBuf::from(expand_home(entry.path(), &user_home()));
+        let (pinned, max_running_tasks) = (entry.pinned(), entry.max_running_tasks());
+        RepoDir { pinned, max_running_tasks, ..resolved(entry.path(), path) }
     });
     let mut dirs = RepoDirs { dirs: dirs.collect(), fixed: false, worktrees: worktrees_dir(), clone: clone_dir() };
     dirs.settle();
@@ -298,15 +298,15 @@ pub fn skills_globals() -> Option<ottospace_routines::skills::Globals> {
     Some(ottospace_routines::skills::Globals { home: named("HOME"), claude: runners.claude, codex: runners.codex })
 }
 
-/// The settings' `repos` as the Repos section last changed them: each entry as named, and pinned.
-static NAMED: Mutex<Option<Vec<(String, bool)>>> = Mutex::new(None);
+/// The settings' `repos` as the Repos section last changed them.
+static NAMED: Mutex<Option<Vec<RepoEntry>>> = Mutex::new(None);
 
 /// The file's `repos` as it is now, for an act on the list to start from: an entry written by
 /// hand since the start stays. Not read (no file, not a list of entries): as before.
 pub fn reread_repos() {
     let Some(Ok(entries)) = settings_text().map(|text| repos_of(&text)) else { return };
     if let Ok(mut named) = NAMED.lock() {
-        *named = Some(entries.iter().map(|entry| (entry.path().to_string(), entry.pinned())).collect());
+        *named = Some(entries);
     }
 }
 
@@ -318,7 +318,11 @@ pub fn repo_roots() -> Vec<PathBuf> {
 /// The model's entries changed: later reads of the list look there.
 pub fn set_repo_roots(dirs: &RepoDirs) {
     if let Ok(mut named) = NAMED.lock() {
-        *named = Some(dirs.dirs.iter().map(|dir| (dir.text.clone(), dir.pinned)).collect());
+        let entry = |dir: &RepoDir| {
+            let (path, pinned, max_running_tasks) = (dir.text.clone(), dir.pinned, dir.max_running_tasks);
+            RepoEntry::Entry(PinnedRepo { path, pinned, max_running_tasks })
+        };
+        *named = Some(dirs.dirs.iter().map(entry).collect());
     }
 }
 
@@ -714,30 +718,6 @@ pub fn linked_file(file: PathBuf) -> Result<(PathBuf, PathBuf, String), String> 
         (Some(dir), Some(name)) => Ok((file, dir, name)),
         _ => Err("no place for the file".into()),
     }
-}
-
-/// True if marks are kept between runs: not in a test run that named no folder.
-pub fn keeps_marks() -> bool {
-    get().home.is_some()
-}
-
-/// The text of `marks.json` in the user's folder. `None`: no file, or nothing is kept. The
-/// error names a file that could not be read; it must then be left as it is.
-pub fn read_marks() -> Result<Option<String>, String> {
-    let Some(file) = get().home.as_ref().map(|home| home.join("marks.json")) else { return Ok(None) };
-    match fs::metadata(&file) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err.to_string()),
-        // A small regular file only: not a pipe, which would hang the read.
-        Ok(meta) if !meta.is_file() || meta.len() > 1_048_576 => Err("not a file of marks".into()),
-        Ok(_) => fs::read_to_string(&file).map(Some).map_err(|err| err.to_string()),
-    }
-}
-
-/// Writes `marks.json`, as `save_task` writes a task.
-pub fn save_marks(text: &str) -> io::Result<()> {
-    let Some(home) = get().home.as_ref() else { return Ok(()) };
-    write_whole(home, "marks.json", text)
 }
 
 /// `keys.json`: how much each key is used. `None`: no file, nothing is kept, or not a small

@@ -1,0 +1,585 @@
+//! Items of the status bar that the user's `config.ts` registers (`status` in `taloplex.ts`). The file gives a text;
+//! Taloplex draws it, in a place whose width never changes. Each is read by itself, on a timer, one short run of bun at a
+//! time (`Effect::ConfigTsItem`), and only while the shell says the bar is on show. As a yes to a file is not a yes to
+//! what runs by itself, each waits until the user lets it (`Allowed`). Titles, texts and addresses are the user's words:
+//! never in the state. Design: `docs/ai/config-ts/status.md`.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use super::config_ts::Step;
+use super::{Confirm, Effect, Kind, Model};
+use crate::awake::Power;
+use crate::ax::truncate;
+use crate::spoken::one_line;
+
+/// The most items with a place.
+pub const MOST: usize = 4;
+const TITLE: usize = 80;
+const TEXT: usize = 80;
+const FAILED: usize = 300;
+const HOVER: usize = 1000;
+const LEAST_EVERY: u64 = 10_000;
+const MOST_EVERY: u64 = 86_400_000;
+/// On battery none is read more often.
+const BATTERY_EVERY: u64 = 300_000;
+/// After the Mac wakes, its network needs a moment.
+const WOKEN_MS: u64 = 10_000;
+/// While the screen is locked, how long until the next look.
+pub const LOCKED_MS: u64 = 30_000;
+
+/// An item as registered.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct OwnStatus {
+    pub title: String,
+    pub id: String,
+    /// In ms, from the end of one read to the next.
+    pub every: u64,
+    /// Its place's width, in digits.
+    pub chars: u8,
+    /// Read as the workspace changes too.
+    pub workspace: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Icon {
+    Check,
+    X,
+    Warning,
+    Clock,
+    Robot,
+    Web,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Dim,
+    Warning,
+    Error,
+}
+
+/// What an item shows, as its `item` gave it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Item {
+    pub text: String,
+    pub icon: Option<Icon>,
+    pub tone: Option<Tone>,
+    pub hover: Option<String>,
+    /// An `https:` page, or a file's full path.
+    pub open: Option<String>,
+}
+
+/// The items the user lets run by themselves, by id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Allowed {
+    /// All the text they have just turned on registers: the question said so.
+    All,
+    These(Vec<String>),
+}
+
+impl Allowed {
+    pub(crate) fn lets(&self, id: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::These(ids) => ids.iter().any(|known| known == id),
+        }
+    }
+}
+
+impl Default for Allowed {
+    fn default() -> Self {
+        Self::These(Vec::new())
+    }
+}
+
+/// What a read is of: another is due at once when any of it changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Of {
+    hash: Option<String>,
+    /// The workspace's folder, for an item that asks for it.
+    folder: Option<String>,
+}
+
+#[derive(Debug)]
+struct Asked {
+    id: String,
+    of: Of,
+}
+
+#[derive(Debug, Default)]
+struct Held {
+    of: Of,
+    item: Option<Item>,
+    /// When the last read ended, and the last that did not fail (ms).
+    ended: u64,
+    read: Option<u64>,
+    failed: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct OwnStatuses {
+    held: BTreeMap<String, Held>,
+    /// The read that goes on: one at a time.
+    asked: Option<Asked>,
+}
+
+/// An item's place in the bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place<'a> {
+    pub own: &'a OwnStatus,
+    /// It runs only once the user lets it.
+    pub waits: bool,
+    /// The last it gave; none: not read yet, or nothing to show.
+    pub item: Option<&'a Item>,
+    /// Old, or not the workspace's on show.
+    pub dim: bool,
+    /// Of the workspace before: a click opens nothing.
+    pub stale: bool,
+    pub failed: Option<&'a str>,
+    pub read: Option<u64>,
+}
+
+impl Place<'_> {
+    /// What the place says: the title where there is no text to say it with.
+    pub fn text(&self) -> &str {
+        match self.item {
+            Some(item) => &item.text,
+            None if self.waits || self.failed.is_some() => &self.own.title,
+            None => "",
+        }
+    }
+
+    /// Its tone; an old one has none, as an old red may be wrong by now.
+    pub fn tone(&self) -> Option<Tone> {
+        self.item.filter(|_| !self.dim).and_then(|item| item.tone)
+    }
+
+    pub fn opens(&self) -> bool {
+        !self.stale && self.item.is_some_and(|item| item.open.is_some())
+    }
+
+    /// The hover, `at` saying a time of day.
+    pub fn hover(&self, at: impl Fn(u64) -> String) -> String {
+        if self.waits {
+            return format!("{}\nWaits to run by itself, {}\nClick to let it", self.own.title, every(self.own.every));
+        }
+        let failed = self.failed.map(|why| match self.read {
+            Some(read) => format!("Not read since {}: {why}", at(read)),
+            None => format!("Can't read: {why}"),
+        });
+        let read = self.read.filter(|_| failed.is_none()).map(|read| format!("Read at {}", at(read)));
+        // The whole text, where its place may cut it.
+        let text = self.item.map(|item| &item.text).filter(|text| text.chars().count() > self.own.chars.into());
+        let hover = self.item.and_then(|item| item.hover.clone());
+        let click = self.opens().then(|| "Click to open it".to_string());
+        let all = [failed, Some(self.own.title.clone()), text.cloned(), hover, read, click];
+        all.into_iter().flatten().collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// e.g. "every 5m".
+pub fn every(ms: u64) -> String {
+    let (count, unit) = match ms / 1000 {
+        s if s % 3600 == 0 => (s / 3600, "h"),
+        s if s % 60 == 0 => (s / 60, "m"),
+        s => (s, "s"),
+    };
+    format!("every {count}{unit}")
+}
+
+/// When items may run: never as the bar is off show, and not in the first moment after the Mac slept.
+#[derive(Debug, Default)]
+pub struct Looks {
+    /// How far the wall's clock was ahead of the one that stands still in sleep.
+    ahead: Option<u64>,
+    from: u64,
+}
+
+impl Looks {
+    /// `now`: the wall's clock, `up`: the one that stands still in sleep (ms). From when on items may run.
+    pub fn look(&mut self, now: u64, up: u64) -> u64 {
+        let ahead = now.saturating_sub(up);
+        if self.ahead.replace(ahead).is_some_and(|was| ahead > was + 5_000) {
+            self.from = now + WOKEN_MS;
+        }
+        // The clock put back does not hold them for as long.
+        self.from = self.from.min(now + LOCKED_MS);
+        self.from
+    }
+
+    /// Not before `at`: the screen is locked now.
+    pub fn wait(&mut self, at: u64) {
+        self.from = self.from.max(at);
+    }
+}
+
+/// `all` as kept: the first `MOST`, cut and on one line.
+pub(super) fn registered(all: Vec<OwnStatus>) -> Vec<OwnStatus> {
+    let kept = |own: OwnStatus| OwnStatus {
+        title: truncate(&one_line(&own.title), TITLE),
+        id: truncate(&one_line(&own.id), TITLE),
+        every: own.every.clamp(LEAST_EVERY, MOST_EVERY),
+        chars: own.chars.clamp(4, 24),
+        ..own
+    };
+    all.into_iter().take(MOST).map(kept).collect()
+}
+
+fn cleaned(item: Item) -> Item {
+    Item {
+        text: truncate(&one_line(&item.text), TEXT),
+        hover: item.hover.map(|text| truncate(&super::own_sections::lines_of(&text), HOVER)),
+        open: item.open.filter(|open| crate::viewer::sound(open) || crate::calendar::joinable(open)),
+        ..item
+    }
+}
+
+impl Model {
+    fn item_of(&self, own: &OwnStatus) -> Of {
+        let folder = self.workspace_folder().filter(|_| own.workspace).map(String::from);
+        Of { hash: self.config_ts.on.clone(), folder }
+    }
+
+    fn item_waits(&self, own: &OwnStatus) -> bool {
+        !self.config_ts.items.lets(&own.id)
+    }
+
+    /// The least time from one read of `own` to the next, as the Mac is powered now.
+    fn item_every(&self, own: &OwnStatus) -> u64 {
+        if self.awake.power == Power::Battery { own.every.max(BATTERY_EVERY) } else { own.every }
+    }
+
+    /// The items' places, in the file's order, as at `now`.
+    pub fn status_items(&self, now: u64) -> Vec<Place<'_>> {
+        let all = self.config_ts_statuses().iter();
+        all.map(|own| {
+            let held = self.own_statuses.held.get(&own.id);
+            let read = held.and_then(|held| held.read);
+            let stale = held.is_some_and(|held| held.of.folder != self.item_of(own).folder);
+            let failed = held.and_then(|held| held.failed.as_deref());
+            let old = read.is_some_and(|read| now.saturating_sub(read) > 3 * self.item_every(own));
+            let waits = self.item_waits(own);
+            let item = held.and_then(|held| held.item.as_ref());
+            Place { own, waits, item, dim: waits || stale || failed.is_some() || old, stale, failed, read }
+        })
+        .collect()
+    }
+
+    /// The item to read next and when, but for the last `hidden`, which have no room: the one due longest first; 0: at once.
+    /// None while one is read, or the bar is not on show.
+    pub fn item_next(&self, hidden: usize, now: u64) -> Option<(u64, &str)> {
+        if self.own_statuses.asked.is_some() || self.config_ts_pending() || self.zen.is_some() || self.curtain.is_some()
+        {
+            return None;
+        }
+        let at = |own: &OwnStatus| match self.own_statuses.held.get(&own.id) {
+            // Ended later than now: the clock was put back.
+            Some(held) if held.of == self.item_of(own) && held.ended <= now => held.ended + self.item_every(own),
+            _ => 0,
+        };
+        let all = self.config_ts_statuses();
+        let own = all.iter().take(all.len().saturating_sub(hidden)).filter(|own| !self.item_waits(own));
+        own.map(|own| (at(own), own.id.as_str())).min_by_key(|(at, _)| *at)
+    }
+
+    /// The items that wait for the user, by title and how often each would run.
+    pub fn items_waiting(&self) -> Vec<&OwnStatus> {
+        self.config_ts_statuses().iter().filter(|own| self.item_waits(own)).collect()
+    }
+
+    /// "Let these run by themselves?" stands: what waits is what it lists.
+    pub(super) fn items_ask(&self, ids: &[String]) -> bool {
+        self.items_waiting().iter().map(|own| &own.id).eq(ids)
+    }
+
+    /// The user lets `ids` run by themselves.
+    pub(super) fn items_allow(&mut self, ids: Vec<String>, effects: &mut Vec<Effect>) {
+        if let Allowed::These(all) = &mut self.config_ts.items {
+            all.extend(ids);
+            effects.push(Effect::ConfigTsItems { ids: all.clone() });
+        }
+    }
+
+    /// The text just turned on said what it has: that, and nothing a later save adds, is what the yes was to.
+    pub(super) fn items_settle_yes(&mut self, effects: &mut Vec<Effect>) {
+        if self.config_ts.items == Allowed::All {
+            let ids: Vec<String> = self.config_ts_statuses().iter().map(|own| own.id.clone()).collect();
+            self.config_ts.items = Allowed::These(ids.clone());
+            effects.push(Effect::ConfigTsItems { ids });
+        }
+    }
+
+    pub(super) fn item_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
+        match step {
+            Step::ItemRead { id } => {
+                let found = self.config_ts_statuses().iter().find(|own| own.id == id && !self.item_waits(own));
+                let Some(of) = found.map(|own| self.item_of(own)).filter(|_| self.own_statuses.asked.is_none()) else {
+                    return;
+                };
+                let Some(hash) = of.hash.clone() else { return };
+                self.own_statuses.asked = Some(Asked { id: id.clone(), of });
+                effects.push(Effect::ConfigTsItem { hash, id });
+            }
+            Step::ItemSaid { now, said } => {
+                let Some(Asked { id, of }) = self.own_statuses.asked.take() else { return };
+                // Of another text or workspace by now, or no longer there: dropped, and read again.
+                let now_of = self.config_ts_statuses().iter().find(|own| own.id == id).map(|own| self.item_of(own));
+                if now_of.as_ref() != Some(&of) {
+                    return;
+                }
+                let held = self.own_statuses.held.entry(id).or_default();
+                // The text of another workspace is not this one's old one.
+                if held.of.folder != of.folder {
+                    *held = Held::default();
+                }
+                (held.of, held.ended) = (of, now);
+                match said {
+                    Ok(item) => (held.item, held.read, held.failed) = (item.map(cleaned), Some(now), None),
+                    Err(why) => held.failed = Some(truncate(&one_line(&why), FAILED)),
+                }
+            }
+            Step::ItemClick { id, axis } => {
+                let places = self.status_items(0);
+                let Some(place) = places.iter().find(|place| place.own.id == id) else { return };
+                if place.waits {
+                    let ids = self.items_waiting().iter().map(|own| own.id.clone()).collect();
+                    // The question is Taloplex's own UI: a live window would cover it.
+                    self.leave(effects);
+                    self.confirm = Some(Confirm { config_ts_items: Some(ids), ..Confirm::default() });
+                    return;
+                }
+                let open = place.item.filter(|_| place.opens()).and_then(|item| item.open.clone());
+                match open {
+                    Some(path) if path.starts_with('/') => {
+                        self.open_file(path, axis, None, false, None, false, effects)
+                    }
+                    // Checked as it was read, by a rule of its own (`joinable`): not a chat's link.
+                    Some(url) => self.web_pane_open(Kind::Web { url, profile: None }, None, axis, effects),
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// After what is registered changed: what was held of one no longer there goes.
+    pub(super) fn items_settle(&mut self) {
+        let ids: Vec<String> = self.config_ts_statuses().iter().map(|own| own.id.clone()).collect();
+        self.own_statuses.held.retain(|id, _| ids.contains(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Axis;
+    use crate::model::config_ts::Registered;
+    use crate::model::{Action, Origin};
+
+    const M: u64 = 60_000;
+
+    pub(crate) fn own(id: &str, every: u64) -> OwnStatus {
+        OwnStatus { title: format!("{id}\u{301}!"), id: id.into(), every, chars: 12, workspace: false }
+    }
+
+    fn step(m: &mut Model, step: Step, origin: Origin) -> Vec<Effect> {
+        m.update(Action::ConfigTs(step).sent_by(origin))
+    }
+
+    /// A model whose `config.ts` is on with `items`, `allowed` as kept on disk.
+    fn on(items: Vec<OwnStatus>, allowed: Allowed) -> (Model, Vec<Effect>) {
+        let mut m = Model::default();
+        let hash = Some("a".to_string());
+        let read = Step::Read { file: hash.clone(), on: hash, reloads: true, saved: false, items: allowed };
+        step(&mut m, read, Origin::System);
+        let said = Ok(Registered { statuses: items, ..Registered::default() });
+        let effects = step(&mut m, Step::Ran { hash: "a".into(), said, taken: vec![] }, Origin::System);
+        (m, effects)
+    }
+
+    fn all(ids: &[&str]) -> Allowed {
+        Allowed::These(ids.iter().map(|id| id.to_string()).collect())
+    }
+
+    fn save(m: &mut Model, hash: &str, items: Vec<OwnStatus>) {
+        let (file, on) = (Some(hash.to_string()), m.config_ts.on.clone());
+        let items_were = m.config_ts.items.clone();
+        step(m, Step::Read { file, on, reloads: true, saved: true, items: items_were }, Origin::System);
+        let said = Ok(Registered { statuses: items, ..Registered::default() });
+        step(m, Step::Tried { hash: hash.into(), said, taken: vec![] }, Origin::System);
+    }
+
+    /// Reads `id`, which says `said` at `now`.
+    fn read(m: &mut Model, id: &str, now: u64, said: Result<Option<Item>, &str>) {
+        let asked = step(m, Step::ItemRead { id: id.into() }, Origin::System);
+        assert!(matches!(asked[..], [Effect::ConfigTsItem { .. }]), "{asked:?}");
+        step(m, Step::ItemSaid { now, said: said.map_err(String::from) }, Origin::System);
+    }
+
+    fn text(text: &str) -> Result<Option<Item>, &'static str> {
+        Ok(Some(Item { text: text.into(), tone: Some(Tone::Error), ..Item::default() }))
+    }
+
+    #[test]
+    fn the_one_due_longest_is_read_first_one_at_a_time_and_every_from_its_end() {
+        let (mut m, _) = on(vec![own("a", 5 * M), own("b", M)], all(&["a", "b"]));
+        assert_eq!(m.item_next(0, 0), Some((0, "a")));
+        let asked = step(&mut m, Step::ItemRead { id: "a".into() }, Origin::System);
+        assert_eq!(asked, [Effect::ConfigTsItem { hash: "a".into(), id: "a".into() }]);
+        assert_eq!(m.item_next(0, 0), None, "one at a time");
+        assert_eq!(step(&mut m, Step::ItemRead { id: "b".into() }, Origin::System), []);
+        step(&mut m, Step::ItemSaid { now: M, said: Ok(None) }, Origin::System);
+        assert_eq!(m.item_next(0, M), Some((0, "b")));
+        assert_eq!((m.item_next(1, M), m.item_next(2, M)), (Some((6 * M, "a")), None), "one not drawn is not read");
+        read(&mut m, "b", M, text("x"));
+        assert_eq!(m.item_next(0, M), Some((2 * M, "b")));
+        assert_eq!(m.item_next(0, 0), Some((0, "a")), "the clock was put back");
+    }
+
+    #[test]
+    fn on_battery_none_is_read_more_than_every_five_minutes() {
+        let (mut m, _) = on(vec![own("a", M)], all(&["a"]));
+        read(&mut m, "a", 0, text("x"));
+        assert_eq!(m.item_next(0, 0), Some((M, "a")));
+        m.update(Action::SetPower { power: Power::Battery, battery: None }.sent_by(Origin::System));
+        assert_eq!(m.item_next(0, 0), Some((5 * M, "a")));
+        assert!(!m.status_items(15 * M)[0].dim && m.status_items(15 * M + 1)[0].dim, "old at three times as much");
+    }
+
+    #[test]
+    fn none_is_read_while_zen_hides_the_bar_nor_in_the_first_moment_after_sleep() {
+        let (mut m, _) = on(vec![own("a", M)], all(&["a"]));
+        m.update(Action::Split { axis: Axis::Right, kind: crate::Kind::Terminal });
+        m.update(Action::Zen.sent_by(Origin::User));
+        assert!(m.zen.is_some() && m.item_next(0, 0).is_none());
+        let mut looks = Looks::default();
+        assert_eq!((looks.look(1_000, 500), looks.look(61_000, 60_500)), (0, 0));
+        // An hour asleep.
+        assert_eq!(looks.look(3_661_000, 60_600), 3_661_000 + WOKEN_MS);
+        assert_eq!(looks.look(3_662_000, 61_600), 3_661_000 + WOKEN_MS);
+        // Then the clock is put back by an hour.
+        assert_eq!(looks.look(62_000, 61_700), 62_000 + LOCKED_MS);
+    }
+
+    #[test]
+    fn a_yes_from_before_items_runs_none_until_the_user_lets_them() {
+        let (mut m, effects) = on(vec![own("a", M), own("b", M)], Allowed::default());
+        assert_eq!((effects, m.item_next(0, 0)), (vec![], None));
+        assert_eq!(step(&mut m, Step::ItemRead { id: "a".into() }, Origin::System), []);
+        let place = &m.status_items(0)[0];
+        assert!(
+            place.waits
+                && place.dim
+                && place.text() == place.own.title
+                && place.hover(|_| String::new()).contains("every 1m")
+        );
+        // A client's click asks nothing.
+        step(&mut m, Step::ItemClick { id: "a".into(), axis: Axis::Down }, Origin::Socket);
+        assert!(m.confirm.is_none());
+        step(&mut m, Step::ItemClick { id: "a".into(), axis: Axis::Down }, Origin::User);
+        assert!(m.confirm.as_ref().is_some_and(|c| c.deliberate() && !c.destroys() && !c.quits()));
+        m.update(Action::QuitConfirm.sent_by(Origin::Socket));
+        assert!(m.confirm.is_some(), "nor answers");
+        let yes = m.update(Action::QuitConfirm.sent_by(Origin::User));
+        assert!(yes.contains(&Effect::ConfigTsItems { ids: vec!["a".into(), "b".into()] }), "{yes:?}");
+        assert!(m.confirm.is_none() && m.item_next(0, 0) == Some((0, "a")));
+    }
+
+    #[test]
+    fn the_yes_to_a_text_is_to_its_items_and_one_a_save_adds_waits() {
+        let (mut m, effects) = on(vec![own("a", M)], Allowed::All);
+        assert_eq!(effects, [Effect::ConfigTsItems { ids: vec!["a".into()] }]);
+        read(&mut m, "a", 0, text("x"));
+        // Not kept on disk, so it is `All` as read again: still to that text alone.
+        let again = Some("a".to_string());
+        let read_again =
+            Step::Read { file: again.clone(), on: again, reloads: true, saved: false, items: Allowed::All };
+        step(&mut m, read_again, Origin::System);
+        save(&mut m, "b", vec![own("a", M), own("new", M)]);
+        assert_eq!(m.items_waiting().iter().map(|own| own.id.as_str()).collect::<Vec<_>>(), ["new"]);
+        assert_eq!(m.item_next(0, 1), Some((0, "a")), "another text: read again");
+        assert_eq!(m.status_items(1)[0].text(), "x", "what it said stays meanwhile");
+        assert!(m.config_ts_reloaded().is_some_and(|(card, _)| card.text.contains("waits for your click")));
+        // A question that lists one goes as a save adds another: its yes would be to less than it shows.
+        step(&mut m, Step::ItemClick { id: "new".into(), axis: Axis::Right }, Origin::User);
+        assert_eq!(m.confirm.as_ref().map(Confirm::title).as_deref(), Some("Let this run by itself?"));
+        save(&mut m, "c", vec![own("a", M), own("new", M), own("more", M)]);
+        assert!(m.confirm.is_none() && m.items_waiting().len() == 2);
+    }
+
+    #[test]
+    fn a_text_that_failed_as_it_was_turned_on_is_no_yes_to_what_mends_it() {
+        let mut m = Model::default();
+        let hash = Some("a".to_string());
+        let read = Step::Read { file: hash.clone(), on: hash, reloads: true, saved: false, items: Allowed::All };
+        step(&mut m, read, Origin::System);
+        let failed = Step::Ran { hash: "a".into(), said: Err("line 1: no".into()), taken: vec![] };
+        let effects = step(&mut m, failed, Origin::System);
+        assert!(effects.contains(&Effect::ConfigTsItems { ids: vec![] }), "{effects:?}");
+        save(&mut m, "b", vec![own("a", M)]);
+        assert_eq!(m.items_waiting().len(), 1);
+    }
+
+    #[test]
+    fn a_failure_keeps_the_text_dimmed_with_no_tone_and_says_why_and_since() {
+        let (mut m, _) = on(vec![own("a", M)], all(&["a"]));
+        let at = |ms: u64| format!("{}m", ms / M);
+        read(&mut m, "a", 0, Err("no\nnetwork"));
+        assert_eq!(m.status_items(0)[0].text(), "a\u{301}!", "no text yet: its title");
+        assert!(m.status_items(0)[0].hover(at).starts_with("Can't read: no network"));
+        read(&mut m, "a", 5 * M, text("main\nred"));
+        let place = &m.status_items(5 * M)[0];
+        assert_eq!((place.text(), place.tone(), place.dim), ("main red", Some(Tone::Error), false));
+        assert_eq!(place.hover(at), "a\u{301}!\nRead at 5m");
+        read(&mut m, "a", 6 * M, Err("line 3: no"));
+        let place = &m.status_items(6 * M)[0];
+        assert_eq!((place.text(), place.tone(), place.dim), ("main red", None, true));
+        assert_eq!(place.hover(at), "Not read since 5m: line 3: no\na\u{301}!");
+        read(&mut m, "a", 7 * M, Ok(None));
+        assert_eq!((m.status_items(7 * M)[0].text(), m.status_items(7 * M)[0].dim), ("", false));
+    }
+
+    #[test]
+    fn an_answer_of_a_text_let_go_is_dropped_and_off_forgets_it_all() {
+        let (mut m, _) = on(vec![own("a", M)], all(&["a"]));
+        step(&mut m, Step::ItemRead { id: "a".into() }, Origin::System);
+        save(&mut m, "b", vec![own("a", M)]);
+        step(&mut m, Step::ItemSaid { now: 5, said: text("x").map_err(String::from) }, Origin::System);
+        assert_eq!((m.status_items(5)[0].item, m.item_next(0, 5)), (None, Some((0, "a"))));
+        read(&mut m, "a", 5, text("x"));
+        step(&mut m, Step::Toggle, Origin::User);
+        assert!(m.status_items(5).is_empty() && m.item_next(0, 5).is_none() && m.own_statuses.held.is_empty());
+    }
+
+    #[test]
+    fn only_the_users_click_opens_and_only_a_page_or_a_file() {
+        let (mut m, _) = on(vec![own("a", M)], all(&["a"]));
+        for (open, opens) in [
+            ("https://example.com/a?q=is%3Aopen%20x", true),
+            ("/tmp/a.md", true),
+            ("file:///etc", false),
+            ("http://a.b/", false),
+        ] {
+            read(&mut m, "a", 0, Ok(Some(Item { text: "x".into(), open: Some(open.into()), ..Item::default() })));
+            assert_eq!(m.status_items(0)[0].opens(), opens, "{open}");
+            let before = m.panes.len();
+            step(&mut m, Step::ItemClick { id: "a".into(), axis: Axis::Down }, Origin::Socket);
+            assert_eq!(m.panes.len(), before, "a client's");
+            let effects = step(&mut m, Step::ItemClick { id: "a".into(), axis: Axis::Down }, Origin::User);
+            assert_eq!(m.panes.len() > before || !effects.is_empty(), opens, "{open}: {effects:?}");
+        }
+    }
+
+    #[test]
+    fn what_a_run_says_is_cut_and_a_fifth_has_no_place() {
+        let long = OwnStatus { every: 1, chars: 200, title: "x\n".repeat(99), ..own("a", 0) };
+        let kept = registered(vec![long; 6]);
+        assert_eq!((kept.len(), kept[0].every, kept[0].chars), (MOST, LEAST_EVERY, 24));
+        assert!(kept[0].title.chars().count() <= TITLE + 1 && !kept[0].title.contains('\n'));
+        assert_eq!([30_000, 5 * M, 120 * M].map(every), ["every 30s", "every 5m", "every 2h"]);
+    }
+}

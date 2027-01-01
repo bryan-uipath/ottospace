@@ -20,7 +20,9 @@ use ottospace_core::commands::ALL;
 use ottospace_core::features::Feature;
 use ottospace_core::model::config_ts::{Ask, Own, Registered, Status, Step, ask, counted};
 use ottospace_core::model::desktop::Listed;
+use ottospace_core::model::own_layers::Pin;
 use ottospace_core::model::own_sections::Row;
+use ottospace_core::model::own_status::{self, Allowed, Item, Looks, OwnStatus};
 use ottospace_core::projects::READ_EVERY_MS;
 use ottospace_core::{Action, Effect, Origin, skills};
 use ottospace_routines::hash;
@@ -34,6 +36,8 @@ const FILE: &str = "config.ts";
 /// Beside the text turned on: each save is reloaded; and what the last Undo took back.
 const RELOAD: &str = "reload";
 const UNDONE: &str = "undone.ts";
+/// And the ids of the status items that may run by themselves, as JSON; `{"all":"<hash>"}`: those of the text of that hash, just turned on.
+const ITEMS: &str = "items.json";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
 const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
 /// The commands that come with Taloplex: its own code, so nobody turns it on.
@@ -43,6 +47,8 @@ const MAX_SAID: u64 = 1 << 20;
 /// The most a run says: 2,000 rows of a section are well under it.
 const MAX_ANSWER: u64 = 4 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// The most a status item may take: it asks the network.
+const ITEM_TIMEOUT: Duration = Duration::from_secs(15);
 /// The most a command may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const NO_BUN: &str = "this build of Taloplex carries no bun, and none is installed (https://bun.sh)";
@@ -72,6 +78,9 @@ pub(crate) struct ConfigTs {
     pub(crate) failed: Vec<(Option<String>, String)>,
     /// The text an Undo puts back, and its hash.
     before: Option<(String, String)>,
+    /// When status items may run, and when the next is due while the bar is on show.
+    pub(crate) looks: Looks,
+    pub(crate) items_at: Option<u64>,
     /// What the save now heard of was: what is kept is what ran, not the file as it is by then.
     saved: String,
 }
@@ -86,6 +95,10 @@ enum For {
     Call(Option<String>, String),
     /// The rows of a section, by title, as asked by this number: of a text as `Call`'s.
     Rows(Option<String>, String, u64),
+    /// A status item, by id: of the text of this hash.
+    Item(String, String),
+    /// The pins of a city layer, by title, likewise, for the checkout at this folder.
+    Pins(Option<String>, String, u64, String),
 }
 
 impl Default for ConfigTs {
@@ -103,6 +116,8 @@ impl Default for ConfigTs {
             keys: Vec::new(),
             failed: Vec::new(),
             before: None,
+            looks: Default::default(),
+            items_at: None,
             saved: Default::default(),
         }
     }
@@ -150,15 +165,32 @@ fn turn_on(home: &Path, asked: &str, reloads: bool) -> Result<(), String> {
     let dir = on_dir(home);
     // The mark goes before the text comes, and comes after it: a crash between the two leaves the lesser yes.
     let kept = config::removed(std::fs::remove_file(dir.join(RELOAD)))
+        .and_then(|()| config::removed(std::fs::remove_file(dir.join(ITEMS))))
         .and_then(|()| config::write_private(&dir, FILE, text.as_bytes()))
+        // The question said that its status items run by themselves.
+        .and_then(|()| config::write_private(&dir, ITEMS, serde_json::json!({ "all": asked }).to_string().as_bytes()))
         .and_then(|()| if reloads { config::write_private(&dir, RELOAD, b"") } else { Ok(()) });
     kept.map_err(|err| format!("config.ts is not on: {err}"))
 }
 
 fn turn_off(home: &Path) -> Result<(), String> {
     let gone = |name: &str| config::removed(std::fs::remove_file(on_dir(home).join(name)));
-    // Both, whichever fails.
-    gone(RELOAD).and(gone(FILE)).map_err(|err| format!("config.ts could not be turned off: {err}"))
+    // All, whichever fails.
+    gone(RELOAD).and(gone(ITEMS)).and(gone(FILE)).map_err(|err| format!("config.ts could not be turned off: {err}"))
+}
+
+/// The status items that may run by themselves: none, where the yes is from before there were any.
+fn items_let(home: &Path) -> Allowed {
+    let kept = std::fs::read_to_string(on_dir(home).join(ITEMS)).unwrap_or_default();
+    let on = || text(&on_dir(home)).map(|text| hash(&text));
+    match serde_json::from_str(&kept) {
+        // To that text alone: one kept since by a reload is another.
+        Ok(serde_json::Value::Object(all)) if all.get("all").and_then(|of| of.as_str()) == on().as_deref() => {
+            Allowed::All
+        }
+        Ok(ids) => Allowed::These(serde_json::from_value(ids).unwrap_or_default()),
+        Err(_) => Allowed::default(),
+    }
 }
 
 /// Keeps `text`, a save that ran, as the text on.
@@ -239,8 +271,20 @@ impl Drop for RunDir {
 #[serde(untagged)]
 enum Said {
     Registered(Registered),
-    Rows { rows: Vec<Row> },
-    Error { error: String, line: Option<u32> },
+    Rows {
+        rows: Vec<Row>,
+    },
+    Pins {
+        pins: Vec<Pin>,
+    },
+    Error {
+        error: String,
+        line: Option<u32>,
+    },
+    /// Last: it has no field it must have.
+    Item {
+        item: Option<Item>,
+    },
 }
 
 /// A command run by its key: one of `config.ts`, or of `config.builtins.ts`.
@@ -284,7 +328,7 @@ pub(crate) struct Answers {
     pub(crate) skills: (Option<Globals>, Option<PathBuf>),
     /// That folder's repository, by name.
     pub(crate) workspace: Option<String>,
-    /// Opens a file in the viewer; none while a section is read, which nobody pressed.
+    /// Opens a file in the viewer; none while a section or a status item is read, which nobody pressed.
     pub(crate) open: Option<Box<dyn Fn(String) + Send>>,
 }
 
@@ -339,11 +383,13 @@ impl Answers {
     }
 }
 
-/// What is run of a text: a command, or a section's rows.
+/// What is run of a text: a command, a section's rows, a status item, or a city layer's pins for a repository (its folder and name).
 #[derive(Clone, Copy, PartialEq)]
-enum Of {
+enum Of<'a> {
     Command,
     Rows,
+    Item,
+    Pins(&'a str, &'a str),
 }
 
 /// Runs `text`, then its command `call` if one is named, with what it may ask, for the titles it registers. `Err`: why
@@ -369,6 +415,29 @@ fn rows(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicBoo
     }
 }
 
+/// Runs `text`, then `item` of its status item `id`.
+fn item(bun: &Path, text: &str, id: &str, answers: Answers, quits: &AtomicBool) -> Result<Option<Item>, String> {
+    match said(bun, text, Some((Of::Item, id, answers)), Some(quits))? {
+        Said::Item { item } => Ok(item),
+        _ => Err("it gave no item".into()),
+    }
+}
+
+/// Runs `text`, then `pins` of its city layer `title` for `repo` (its folder and name).
+fn pins(
+    bun: &Path,
+    text: &str,
+    title: &str,
+    repo: (&str, &str),
+    answers: Answers,
+    quits: &AtomicBool,
+) -> Result<Vec<Pin>, String> {
+    match said(bun, text, Some((Of::Pins(repo.0, repo.1), title, answers)), Some(quits))? {
+        Said::Pins { pins } => Ok(pins),
+        _ => Err("it gave no pins".into()),
+    }
+}
+
 fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option<&AtomicBool>) -> Result<Said, String> {
     let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
     // Its end of the pipe comes as stdin and is moved to 3: what reads stdin still finds none. Not by `pre_exec`, which
@@ -379,11 +448,16 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
-    let reads = (of == Some(Of::Rows)).then_some("rows");
+    let (reads, timeout) = match of {
+        Some(Of::Command) => (vec![], CALL_TIMEOUT),
+        Some(Of::Rows) => (vec!["rows"], TIMEOUT),
+        Some(Of::Item) => (vec!["item"], ITEM_TIMEOUT),
+        Some(Of::Pins(folder, name)) => (vec!["pins", folder, name], CALL_TIMEOUT),
+        None => (vec![], TIMEOUT),
+    };
     command.args(["--no-install", "host.ts"]).args(title).args(reads).current_dir(&dir.0).env("NO_COLOR", "1");
     // Its full path, whatever the app was given: the run is in another folder.
     command.envs(config::settings_dir().map(|home| ("OTTOSPACE_HOME", home)));
-    let timeout = if of == Some(Of::Command) { CALL_TIMEOUT } else { TIMEOUT };
     command.stdin(match call {
         Some((.., answers)) => {
             let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
@@ -455,7 +529,14 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
     };
     let rows: String = all.commands.iter().map(row).collect();
     let sections: String = all.sections.iter().map(|own| format!("\n  {} (a section)", own.title)).collect();
-    Ok(format!("{}: {}{rows}{sections}", file.display(), counted(&all)))
+    let status = |(at, OwnStatus { title, every, .. }): (usize, &OwnStatus)| {
+        let what = format!("a status bar item, {}", own_status::every(*every));
+        let left = if at < own_status::MOST { "" } else { ": left out, 4 have a place" };
+        format!("\n  {title} ({what}){left}")
+    };
+    let statuses: String = all.statuses.iter().enumerate().map(status).collect();
+    let layers: String = all.layers.iter().map(|own| format!("\n  {} (a city layer)", own.title)).collect();
+    Ok(format!("{}: {}{rows}{sections}{statuses}{layers}", file.display(), counted(&all)))
 }
 
 impl Workspace {
@@ -498,13 +579,14 @@ impl Workspace {
             let of = |dir: &Path| text(dir).map(|text| hash(&text));
             let (file, on) = (of(&home), of(&on_dir(&home)));
             let reloads = on_dir(&home).join(RELOAD).is_file();
+            let items = items_let(&home);
             // There, but no text to run (too large, not UTF-8): a save that fails, not a file that went.
             let file = file.or_else(|| (reloads && home.join(FILE).exists()).then(|| "unread".into()));
             // The file is back as the text on: a save that failed is over.
             if file == on && self.model.config_ts_status() == Status::On {
                 self.config_ts.failed.retain(|(of, _)| of.is_some());
             }
-            self.dispatch(Action::ConfigTs(Step::Read { file, on, reloads, saved }), Origin::System, window, cx);
+            self.dispatch(Action::ConfigTs(Step::Read { file, on, reloads, saved, items }), Origin::System, window, cx);
             cx.notify();
         }
     }
@@ -566,6 +648,16 @@ impl Workspace {
             Effect::ConfigTsRows { hash, title, ask } => {
                 return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask));
             }
+            Effect::ConfigTsItem { hash, id } => {
+                return self.run_config_ts(home, For::Item(hash.clone(), id.clone()));
+            }
+            Effect::ConfigTsItems { ids } => {
+                let kept = config::write_private(&on_dir(&home), ITEMS, serde_json::json!(ids).to_string().as_bytes());
+                kept.map_err(|err| format!("the status bar items you let run are not kept: {err}"))
+            }
+            Effect::ConfigTsPins { hash, title, folder, ask } => {
+                return self.run_config_ts(home, For::Pins(hash.clone(), title.clone(), *ask, folder.clone()));
+            }
             Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
             Effect::ConfigTsKeyTaken { text } => return self.key_notice = Some(text.clone()),
             _ => return,
@@ -580,17 +672,20 @@ impl Workspace {
     /// Runs a text for `what`, off the main thread, if it still is that of its hash. A failure it said before is over.
     fn run_config_ts(&mut self, home: PathBuf, what: For) {
         let title = if let For::Call(_, title) = &what { Some(title.clone()) } else { None };
-        // A section's failure is said in its list, not on a card; one of ours is no news of the user's file.
-        let other = matches!(what, For::Rows(..) | For::BuiltIns);
+        // A section's failure is said in its list, an item's in its hover, a layer's in its city, not on a card; one of ours is no
+        // news of the user's file.
+        let other = matches!(what, For::Rows(..) | For::Item(..) | For::Pins(..) | For::BuiltIns);
         self.config_ts.failed.retain(|(of, _)| other || *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts_hosted();
         // Ours keep apart from the user's.
-        let ours = matches!(what, For::BuiltIns | For::Call(None, _) | For::Rows(None, ..));
+        let ours = matches!(what, For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) | For::Pins(None, ..));
         let data = home.join(if ours { "config-builtins-data" } else { "config-data" });
         let folder = self.model.workspace_folder();
-        let workspace = folder
-            .map(|dir| self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir)));
+        let named =
+            |dir: &str| self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir));
+        let workspace = folder.map(named);
+        let repo = if let For::Pins(.., dir) = &what { named(dir) } else { String::new() };
         let open = title.clone().map(|title| {
             let tx = tx.clone();
             Box::new(move |path| {
@@ -615,11 +710,15 @@ impl Workspace {
                 return;
             }
             let kept = match &what {
-                For::On(asked) | For::Call(Some(asked), _) | For::Rows(Some(asked), ..) => {
-                    text_of(&on_dir(&home), asked)
-                }
+                For::On(asked)
+                | For::Call(Some(asked), _)
+                | For::Rows(Some(asked), ..)
+                | For::Item(asked, ..)
+                | For::Pins(Some(asked), ..) => text_of(&on_dir(&home), asked),
                 For::Saved(asked) => text_of(&home, asked),
-                For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) => Some(BUILT_INS.into()),
+                For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) | For::Pins(None, ..) => {
+                    Some(BUILT_INS.into())
+                }
             };
             let saves = matches!(what, For::Saved(_));
             let gone = if saves { "it is not a text file of 1 MB or less" } else { "its text is gone" };
@@ -630,6 +729,16 @@ impl Workspace {
                 let _ = tx.send((Step::SectionRows { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
+            if let For::Item(_, id) = what {
+                let said = kept.and_then(|text| item(&bun()?, &text, &id, answers, &quits));
+                let _ = tx.send((Step::ItemSaid { now: crate::now_ms(), said }, String::new()));
+                return ottospace_mac::wake::post();
+            }
+            if let For::Pins(_, title, ask, folder) = what {
+                let said = kept.and_then(|text| pins(&bun()?, &text, &title, (&folder, &repo), answers, &quits));
+                let _ = tx.send((Step::LayerPins { ask, now: crate::now_ms(), said }, String::new()));
+                return ottospace_mac::wake::post();
+            }
             let call = title.as_deref().map(|title| (title, answers));
             let said = kept.and_then(|text| run(&bun()?, &text, call, Some(&quits)));
             let taken = || said.as_ref().map(|all| taken(&all.commands)).unwrap_or_default();
@@ -638,7 +747,7 @@ impl Workspace {
                 For::On(hash) => Step::Ran { hash, taken: taken(), said },
                 For::Saved(hash) => Step::Tried { hash, taken: taken(), said },
                 For::BuiltIns => Step::BuiltIn { said },
-                For::Rows(..) => return,
+                For::Rows(..) | For::Item(..) | For::Pins(..) => return,
             };
             let _ = tx.send((step, text));
             ottospace_mac::wake::post();
@@ -654,7 +763,9 @@ impl Workspace {
         let current = current && self.config_ts.file_read == Some(stamp);
         let status = self.model.config_ts_status();
         serde_json::json!({ "status": status, "commands": commands, "reloads": reloads, "current": current,
-            "sections": self.own_sections_json() })
+            "sections": self.own_sections_json(),
+            "items": self.status_items_json(),
+            "layers": self.model.own_layers().iter().map(|own| serde_json::json!({ "layer": own.id, "built_in": own.built_in })).collect::<Vec<_>>() })
     }
 }
 
@@ -679,6 +790,25 @@ mod tests {
         assert_eq!(text(&on_dir(&home)).as_deref(), Some("one"), "not the file as it is now");
         assert_eq!((turn_off(&home), turn_off(&home)), (Ok(()), Ok(())));
         assert_eq!((text(&on_dir(&home)), reloads()), (None, false));
+    }
+
+    #[test]
+    fn a_yes_lets_the_texts_items_run_and_one_from_before_items_none() {
+        let home = Scratch::dir(&format!("ottospace-config-ts-items-{}", std::process::id()));
+        std::fs::write(home.join(FILE), "one").unwrap();
+        config::write_private(&on_dir(&home), FILE, b"one").unwrap();
+        assert_eq!(items_let(&home), Allowed::default(), "a yes that did not say so");
+        turn_on(&home, &hash("one"), true).unwrap();
+        assert_eq!(items_let(&home), Allowed::All);
+        // A reload kept another text before the ids were: no yes to its items.
+        keep(&home, "two").unwrap();
+        assert_eq!(items_let(&home), Allowed::default());
+        config::write_private(&on_dir(&home), ITEMS, br#"["ci"]"#).unwrap();
+        assert_eq!(items_let(&home), Allowed::These(vec!["ci".into()]));
+        config::write_private(&on_dir(&home), ITEMS, b"{").unwrap();
+        assert_eq!(items_let(&home), Allowed::default());
+        turn_off(&home).unwrap();
+        assert!(!on_dir(&home).join(ITEMS).exists());
     }
 
     #[test]
@@ -751,6 +881,35 @@ mod tests {
     }
 
     /// With the bun of this machine; nothing where there is none.
+    #[test]
+    fn bun_reads_an_item_of_the_workspace_and_says_what_is_wrong_with_one() {
+        // As the tests beside it: a Mac with no bun has nothing to run.
+        let Ok(bun) = bun() else { return };
+        let dir = Scratch::dir(&format!("ottospace-config-item-{}", std::process::id()));
+        let read = |item: &str| {
+            let text = format!(
+                "import {{ status }} from \"taloplex\";\nstatus(\"CI\", {{ every: \"5m\", id: \"ci\", on: [\"workspace\"], item: {item} }});"
+            );
+            let all = run(&bun, &text, None, None).unwrap();
+            assert_eq!((all.statuses[0].every, all.statuses[0].chars, all.statuses[0].workspace), (300_000, 12, true));
+            let mut answers = Answers::kept_in(dir.join("data"));
+            (answers.workspace, answers.skills.1) = (Some("app".into()), Some("/code/app".into()));
+            super::item(&bun, &text, "ci", answers, &AtomicBool::new(false))
+        };
+        let said = read("async ({ workspace }) => ({ text: workspace.name, tone: \"warning\", open: \"/a\" })")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (said.text.as_str(), said.tone, said.open.as_deref()),
+            ("app", Some(own_status::Tone::Warning), Some("/a"))
+        );
+        assert_eq!(read("() => null"), Ok(None));
+        assert_eq!(read("() => ({ text: 1 })"), Err("item: it has no text".into()));
+        assert_eq!(read("() => { throw new Error(\"no\"); }"), Err("line 2: no".into()));
+        let every = "import { status } from \"taloplex\";\nstatus(\"A\", { every: \"2s\", item: () => null });";
+        assert!(run(&bun, every, None, None).is_err_and(|why| why.starts_with("line 2: status \"A\": its every")));
+    }
+
     #[test]
     fn bun_says_what_a_file_registers_or_the_line_it_fails_at() {
         let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
@@ -860,22 +1019,39 @@ command(\"Codes\", async () => {{
         assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
     }
 
-    /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own, one that does not read and a link.
+    /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own: links, copies alike and not, one unread.
     #[test]
-    fn the_built_in_skills_are_by_scope_then_folder_and_say_what_each_is() {
+    fn the_built_in_skills_are_by_scope_then_by_who_loads_them_one_row_a_name() {
         let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
         let dir = Scratch::dir(&format!("ottospace-config-ts-skills-{}", std::process::id()));
         let (user, app) = (dir.join("user"), dir.join("app"));
         let skill = |folder: PathBuf, text: &str| {
             std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join("SKILL.md"), text).unwrap();
+            let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+            std::fs::write(folder.join("SKILL.md"), format!("---\nname: {name}\ndescription: {text}\n---\n")).unwrap();
         };
-        skill(user.join(".agents/skills/tidy"), "---\nname: tidy\ndescription: Tidies.\n---\n");
-        skill(app.join(".claude/skills/ship"), "---\nname: ship\ndescription: Ships.\n---\n");
-        std::fs::create_dir_all(user.join(".codex/skills")).unwrap();
-        std::os::unix::fs::symlink(user.join(".agents/skills/tidy"), user.join(".codex/skills/tidy")).unwrap();
-        std::fs::create_dir_all(user.join(".codex/skills/broken")).unwrap();
-        std::fs::write(user.join(".codex/skills/broken/SKILL.md"), [0xff]).unwrap();
+        skill(app.join(".claude/skills/ship"), "Ships.");
+        // One folder, linked; two copies alike; two that are not; Codex's alone, though in both its folders.
+        skill(user.join(".agents/skills/tidy"), "Tidies.");
+        std::fs::create_dir_all(user.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink(user.join(".agents/skills/tidy"), user.join(".claude/skills/tidy")).unwrap();
+        for (at, text) in [(".agents", "Same."), (".claude", "Same.")] {
+            skill(user.join(at).join("skills/alike"), text);
+        }
+        for (at, text) in [(".codex", "Old."), (".claude", "New.")] {
+            skill(user.join(at).join("skills/voice"), text);
+        }
+        for at in [".agents", ".codex"] {
+            skill(user.join(at).join("skills/tour"), "Tours.");
+        }
+        // One that does not read, and a copy of `half` that does not.
+        skill(user.join(".claude/skills/half"), "Reads.");
+        for name in ["broken", "half"] {
+            let folder = user.join(".codex/skills").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("SKILL.md"), [0xff]).unwrap();
+        }
+        skill(user.join(".codex/skills/Zed"), "Last.");
         let read = |here: Option<PathBuf>| {
             let mut answers = Answers::kept_in(dir.join("data"));
             answers.workspace = here.as_ref().map(|_| "app".into());
@@ -886,22 +1062,37 @@ command(\"Codes\", async () => {{
         let all = read(Some(app.clone()));
         assert_eq!((titles(&all), titles(&read(None))), (vec!["app".into(), "Global".into()], vec!["Global".into()]));
         let under = |row: &Row| row.rows.clone().unwrap_or_default();
-        assert_eq!(titles(&under(&under(&all[0])[0])), ["ship"]);
+        assert_eq!(
+            (titles(&under(&all[0])), titles(&under(&under(&all[0])[0]))),
+            (vec!["Claude Code only".into()], vec!["ship".into()])
+        );
         let global = under(&all[1]);
-        assert_eq!(titles(&global), ["Agents", "Codex"], "none for a folder with no skill");
-        let tidy = &under(&global[0])[0];
+        assert_eq!(titles(&global), ["Common", "Codex only"], "none for a runner with none of its own");
+        let common = under(&global[0]);
+        assert_eq!(titles(&common), ["alike", "half", "tidy", "voice"]);
+        let hover = |row: &Row| row.hover.clone().unwrap_or_default();
+        assert!(common.iter().all(|row| row.runners.len() == 2), "{common:?}");
+        let (alike, half, tidy, voice) = (&common[0], &common[1], &common[2], &common[3]);
+        assert_eq!((half.tone, half.detail.as_deref()), (Some(Tone::Error), Some("can't read")), "said while folded");
+        assert!(half.rows.is_some() && hover(half).contains("Can't read: "), "{half:?}");
+        assert!(tidy.tone.is_none(), "a link is not dim");
+        assert!(alike.rows.is_none() && hover(alike).matches("SKILL.md").count() == 2, "{alike:?}");
+        assert!(tidy.open.as_ref().is_some_and(|file| file.ends_with(".agents/skills/tidy/SKILL.md")), "{tidy:?}");
         assert!(
-            tidy.tone.is_none() && tidy.open.as_ref().is_some_and(|file| file.ends_with("tidy/SKILL.md")),
+            hover(tidy).starts_with("Tidies.\n")
+                && hover(tidy).contains("\nLinked into ")
+                && hover(tidy).ends_with("/user/.claude/skills"),
             "{tidy:?}"
         );
-        assert!(tidy.hover.as_ref().is_some_and(|hover| hover.starts_with("Tidies.\n")), "{tidy:?}");
+        assert_eq!((voice.detail.as_deref(), voice.folded, voice.open.is_none()), (Some("differs"), true, true));
+        let copies = under(voice);
+        let of: Vec<_> = copies.iter().map(|copy| (copy.runners.join(" "), hover(copy).starts_with("New."))).collect();
+        assert_eq!(of, [("claude".to_string(), true), ("codex".into(), false)]);
+        assert!(copies.iter().all(|copy| copy.open.is_some()));
         let codex = under(&global[1]);
-        assert_eq!(titles(&codex), ["broken", "tidy"]);
-        let hover = |row: &Row| row.hover.clone().unwrap_or_default();
-        let (broken, linked) = (&codex[0], &codex[1]);
-        assert_eq!((broken.tone, broken.detail.as_deref()), (Some(Tone::Error), Some("can't read")));
-        assert!(hover(broken).contains("Can't read: "), "{broken:?}");
-        assert!(linked.tone == Some(Tone::Dim) && linked.icon.is_some() && hover(linked).contains("Linked from "));
+        assert_eq!(titles(&codex), ["broken", "tour", "Zed"], "case ignored");
+        assert_eq!((codex[0].tone, codex[0].detail.as_deref()), (Some(Tone::Error), Some("can't read")));
+        assert!(hover(&codex[0]).contains("Can't read: "), "{:?}", codex[0]);
     }
 
     /// With the bun of this machine; nothing where there is none.
@@ -969,7 +1160,7 @@ is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().tex
         let top = "import { windows } from \"taloplex\";\nawait windows.list();";
         assert_eq!(
             run(&bun, top, None, None),
-            Err("line 2: windows.list: only in a command or a section's rows, as they run".into())
+            Err("line 2: windows.list: only in a command, a section's rows, a status item or a city layer's pins, as they run".into())
         );
     }
 }
