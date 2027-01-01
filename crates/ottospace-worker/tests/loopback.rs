@@ -1730,6 +1730,7 @@ fn each_task_works_in_a_worktree_of_its_own() {
     let (branches, jobs): (Vec<_>, Vec<_>) = landed.into_iter().unzip();
     assert_eq!(branches, ["ottospace/fix-the-thing", "ottospace/fix-the-thing-2"]);
     let [first, second] = &jobs[..] else { panic!("{jobs:?}") };
+    assert!(first != second && jobs.iter().all(|job| ["own-0001", "own-0002"].contains(&job.as_str())), "{jobs:?}");
     let on = |branch: &str| format!("It works in a worktree of its own there, on the branch ottospace/{branch}.");
     assert_eq!(said, [on("fix-the-thing-2"), on("fix-the-thing")]);
     for name in ["fix-the-thing", "fix-the-thing-2"] {
