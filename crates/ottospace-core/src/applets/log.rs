@@ -361,6 +361,14 @@ mod tests {
         Who { app: "1a2b3c4d".into(), draft: false, repo: false }
     }
 
+    /// `value` as text, its keys in order: a build of the whole workspace keeps them as written (`preserve_order`).
+    fn sorted(value: &Value) -> String {
+        let Value::Object(map) = value else { return value.to_string() };
+        let keys: std::collections::BTreeMap<_, _> = map.iter().map(|(key, value)| (key, sorted(value))).collect();
+        let said: Vec<String> = keys.iter().map(|(key, value)| format!("{key:?}:{value}")).collect();
+        format!("{{{}}}", said.join(","))
+    }
+
     /// What a page's line comes to in the log, as text.
     fn logged(line: Value) -> Result<String, Refused> {
         let mut line = line;
@@ -370,7 +378,12 @@ mod tests {
             Call::Log(of) => Said::Entry(of),
             call => panic!("{call:?}"),
         };
-        Ok(Log::default().hear(&who(), &said, 0).0.iter().map(|(event, fields)| format!("{event} {fields}")).collect())
+        Ok(Log::default()
+            .hear(&who(), &said, 0)
+            .0
+            .iter()
+            .map(|(event, fields)| format!("{event} {}", sorted(fields)))
+            .collect())
     }
 
     fn log(name: &str, fields: &str) -> Result<String, Refused> {
