@@ -3073,7 +3073,7 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     otto.call(json!({"cmd": "key", "keys": "right escape"}));
     assert_eq!(otto.drawn()["repos_bar"][0]["folded"], false);
 
-    // The + shows on the name under the pointer. A client's click or label opens no field.
+    // The + shows on the name under the pointer. A client's click or label opens no new-task box.
     let plus = format!("repo-add:{app}");
     otto.mouse("move", at(rect(&otto.drawn()["repos_bar"][0]["header"]), 0.5, 0.5));
     let frame = otto.control(&plus);
@@ -3081,14 +3081,23 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     let middle = |r: [f64; 4]| r[1] + r[3] / 2.;
     assert!((middle(frame) - middle(head)).abs() <= 1., "+ {frame:?} off the middle of its name {head:?}");
     let reply = otto.click(at(frame, 0.5, 0.5), 1);
-    assert!(reply["state"]["mark_input"].is_null(), "a client's click opened {}", reply["state"]["mark_input"]);
+    assert!(reply["state"]["compose"].is_null(), "a client's click opened {}", reply["state"]["compose"]);
     otto.mouse("move", at(frame, 0.5, 0.5));
-    assert!(sneak_to(&otto, &plus)["state"]["mark_input"].is_null());
+    assert!(sneak_to(&otto, &plus)["state"]["compose"].is_null());
+    // The user's: the box for it, the workspace on show as it was.
+    otto.mouse("move", at(frame, 0.5, 0.5));
+    let before = otto.call(json!({"cmd": "state"}))["spaces"].clone();
+    let reply = otto.user_click(at(frame, 0.5, 0.5));
+    assert_eq!((&reply["mode"], &reply["spaces"]), (&json!("compose"), &before));
+    assert_eq!(reply["compose_worktree"]["repo"], "app", "{}", reply["compose_worktree"]);
+    otto.user_key("escape");
 
-    // The user's: a field in the repository's rows. A client's keys do not type in it.
+    // New worktree…, its ⋯'s first: a field in the repository's rows. A client's keys do not type in it.
     let open_field = || {
-        otto.mouse("move", at(frame, 0.5, 0.5));
-        let reply = otto.user_click(at(frame, 0.5, 0.5));
+        otto.mouse("move", at(rect(&otto.drawn()["repos_bar"][0]["header"]), 0.5, 0.5));
+        otto.user_click(at(otto.control(&format!("repo-menu:{app}")), 0.5, 0.5));
+        assert_eq!(otto.drawn()["row_menu"]["items"][0]["label"], "New worktree…");
+        let reply = otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
         assert_eq!(reply["state"]["mark_input"]["type"], "worktree", "{}", reply["state"]["mark_input"]);
         reply
     };
@@ -12931,8 +12940,8 @@ fn a_repositorys_limit_makes_its_next_task_wait_for_room() {
     for action in ["down", "up"] {
         otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
     }
-    assert_eq!(otto.drawn()["row_menu"]["items"][1]["label"], "1 task at once");
-    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["row_menu"]["items"][2]["label"], "1 task at once");
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let limit = |o: &Otto| {
         let bar = o.drawn()["repos_bar"].clone();
         bar.as_array().unwrap().iter().find(|repo| repo["name"] == "app").unwrap()["running"].clone()

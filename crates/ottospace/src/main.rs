@@ -9125,9 +9125,9 @@ impl Workspace {
         self.dispatch(Action::OpenCompose { text: String::new() }, self.input, window, cx);
     }
 
-    /// A repository's →: its workspace, the new-task box there (`Action::RepoNewTask`), as ⌘N
-    /// reads the repositories first. The user's alone: the core refuses a client's.
-    fn repo_new_task(&mut self, path: String, axis: Axis, window: &Window, cx: &mut Context<Self>) {
+    /// A repository's →: its workspace, the new-task box there; its + (no `axis`): the box here
+    /// (`Action::RepoNewTask`), as ⌘N reads the repositories first. The user's alone: the core refuses a client's.
+    fn repo_new_task(&mut self, path: String, axis: Option<Axis>, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         self.tell_compose_context(cx);
         self.dispatch(Action::RepoNewTask { path, axis }, self.input, window, cx);
@@ -9929,7 +9929,7 @@ impl Workspace {
         .detach();
     }
 
-    /// The user's + on a repository's name: the field for a new worktree's branch, with the
+    /// `a` on a repository in list mode: the field for a new worktree's branch, with the
     /// worktrees folder as the settings say now.
     pub(crate) fn add_worktree(&mut self, repo: &str, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepoDirs { dirs: config::repo_dirs() }.sent_by(Origin::System));
@@ -11071,8 +11071,8 @@ impl Workspace {
 
     /// A repository's name: a chevron that folds its rows (a click anywhere on the line does),
     /// the name and the number of its checkouts, `2 of 3 running` when its tasks have a limit; → (its own
-    /// folder); under the pointer, + (a worktree), the trash (stop listing it) and ⋯, also a right click: its
-    /// menu (the limit). `at`: its place among the list's rows.
+    /// folder); under the pointer, + (a task), the trash (stop listing it) and ⋯, also a right click: its
+    /// menu (a worktree, the limit). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
         (n, at): (usize, usize),
@@ -11085,9 +11085,10 @@ impl Workspace {
         let path = repo.path.clone();
         let add = {
             let path = path.clone();
-            let click =
-                move |this: &mut Self, window: &Window, cx: &mut Context<Self>| this.add_worktree(&path, window, cx);
-            self.icon_word(format!("repo-add:{path}", path = repo.path), ("icons/plus.svg", "New worktree…"), click, cx)
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                this.repo_new_task(path.clone(), None, window, cx);
+            };
+            self.icon_word(format!("repo-add:{}", repo.path), ("icons/plus.svg", "New task"), click, cx)
         };
         // Not while `OTTOSPACE_REPOS` names the directories: there is no setting to take it from.
         let remove = (!self.model.repo_dirs.fixed).then(|| {
@@ -11102,7 +11103,7 @@ impl Workspace {
             let path = path.clone();
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
                 let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
-                this.repo_new_task(path.clone(), axis, window, cx);
+                this.repo_new_task(path.clone(), Some(axis), window, cx);
             };
             let tip = ("icons/go.svg", "New task in its own folder's workspace");
             self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
@@ -11113,7 +11114,7 @@ impl Workspace {
         let own = self.model.repo_dirs.dirs.iter().any(|dir| dir.path == repo.path) && !self.model.repo_dirs.fixed;
         let dragged = own.then(|| reorder::DraggedItem { item: ReorderItem::Repo { path: path.clone() }, place: 0 });
         let menu = MenuOf::Row(ottospace_core::list::ListRow::RepoHead(path.clone()));
-        let dots = own.then(|| self.row_dots(("repo-menu", n), format!("repo-menu:{path}"), menu.clone(), cx));
+        let dots = self.row_dots(("repo-menu", n), format!("repo-menu:{path}"), menu.clone(), cx);
         // Its menu open, its ⋯ stays drawn: the menu hangs from it.
         let shown = selected || self.model.row_menu_of() == Some(&menu);
         let tip = path.clone();
@@ -11144,7 +11145,7 @@ impl Workspace {
                     .items_center()
                     .child(add)
                     .children(remove)
-                    .children(dots)
+                    .child(dots)
                     // A press on one of them is theirs: an unsteady one must not carry the name.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             )

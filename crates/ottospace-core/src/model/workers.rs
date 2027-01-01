@@ -1162,11 +1162,19 @@ impl Model {
         self.workers.iter().any(|w| w.id == worker) && !self.leaving(worker)
     }
 
-    /// A machine's New task…: the box as ⌘N opens it, or the open one brought here, that machine picked,
-    /// whichever its line had.
+    /// A machine's New task…: the box, that machine picked (`box_picking`).
     fn machine_new_task(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
         let name = self.workers.iter().find(|w| w.id == worker).map(|w| w.name.clone());
-        let Some(name) = name.filter(|_| self.takes_new_task(worker) && self.capture.is_none()) else { return };
+        let Some(name) = name.filter(|_| self.takes_new_task(worker)) else { return };
+        self.box_picking('%', name, effects);
+    }
+
+    /// The box as ⌘N opens it, or the open one brought here, `name` picked in its `mark` picker,
+    /// whichever its line had. A capture's draft keeps the box.
+    pub(crate) fn box_picking(&mut self, mark: char, name: String, effects: &mut Vec<Effect>) {
+        if self.capture.is_some() {
+            return;
+        }
         if self.compose.is_none() {
             let open = Action::OpenCompose { text: String::new() };
             if self.waits(&open).is_some() {
@@ -1176,12 +1184,12 @@ impl Model {
         } else if self.compose_elsewhere() {
             self.compose_here();
         }
-        // A routine's, an agent's or a quick note's draft runs on no machine: kept, for a box of its own.
-        if !self.compose_pickers().contains(&'%') {
+        // A draft without that picker (a routine's runs on no machine): kept, for a box of its own.
+        if !self.compose_pickers().contains(&mark) {
             self.put_compose_aside();
             self.open_box(String::new(), false, effects);
         }
-        self.compose_pick('%', Some(name));
+        self.compose_pick(mark, Some(name));
     }
 
     /// `worker`'s tasks not done, as the Tasks section draws and orders them: what its row shows open.
