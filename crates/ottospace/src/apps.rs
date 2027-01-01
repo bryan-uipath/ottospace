@@ -11,7 +11,7 @@ use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Axis, Origin};
 use ottospace_mac::{ax, capture, icon};
 
-use crate::{Workspace, marks, window_managed};
+use crate::{Workspace, host_window, window_managed};
 
 /// A scan older than this is done again when the picker opens.
 const FRESH: Duration = Duration::from_secs(60);
@@ -173,7 +173,7 @@ impl Workspace {
         let Some(id) = window else { return capture::find_pid(pid, window_managed) };
         capture::target(
             ax::Window::find(pid, id)
-                .filter(marks::hostable)
+                .filter(host_window::hostable)
                 .ok_or_else(|| format!("window {id} may not be put in a pane"))?,
         )
     }
@@ -205,7 +205,7 @@ impl Workspace {
         if pids.iter().any(|pid| self.app_apart(*pid, task).is_ok()) {
             pids.retain(|pid| self.app_apart(*pid, task).is_ok());
         }
-        let window = |pid| ax::Window::main_where(pid, marks::hostable).and_then(|w| w.id());
+        let window = |pid| ax::Window::main_where(pid, host_window::hostable).and_then(|w| w.id());
         let running: Vec<Running> = pids.iter().map(|pid| Running { pid: *pid, window: window(*pid) }).collect();
         one_running(name, &running)
     }
