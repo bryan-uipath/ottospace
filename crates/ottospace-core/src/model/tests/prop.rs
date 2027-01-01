@@ -3957,7 +3957,7 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(35) {
+        Action::ConfigTs(match g.rng.below(36) {
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -3994,7 +3994,7 @@ const MAKERS: &[Make] = &[
                 };
                 Step::ItemSaid { now: g.m.now, said }
             }
-            27 => {
+            35 => {
                 let keys: Vec<_> = (0..2).flat_map(|id| g.m.own_lines(id)).map(|line| line.key.clone()).collect();
                 let key = if keys.is_empty() { g.text() } else { keys[g.rng.below(keys.len())].clone() };
                 Step::RowOpen { key, axis: Axis::Right }
