@@ -1386,7 +1386,7 @@
     },
     {
       "name": "agent_memory",
-      "description": "Your memory across tasks. Save as you go what a later task needs: the user's preferences and corrections, repo facts. Same key replaces; a key, no note, forgets.",
+      "description": "Your memory across tasks. Save as you go what a later task needs: the user's preferences and corrections, repo facts, this machine's quirks (every agent reads them: no secrets). Same key replaces; a key, no note, forgets.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1400,7 +1400,7 @@
           },
           "scope": {
             "type": "string",
-            "description": "general|repo"
+            "description": "general|repo|machine"
           }
         },
         "required": [

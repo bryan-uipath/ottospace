@@ -12,13 +12,13 @@ use ottospace_core::atlas::Atlas;
 use ottospace_core::model::Origin;
 use ottospace_core::model::city::At;
 use ottospace_core::model::config_ts::Step;
-use ottospace_core::model::own_layers::{On, Pin};
+use ottospace_core::model::own_layers::{Heat, On, Pin};
 use ottospace_core::model::own_sections::Tone;
 use ottospace_core::{Action, ax, calendar, city_labels, lod, theme};
 
 use super::{Made, Place, box_at, file_at, paint_beam, place_id, roof, shown_for};
 use crate::look::rgb;
-use crate::{Tooltip, Workspace, rect};
+use crate::{Workspace, rect, ui};
 
 /// Under this apart (points), pins of one layer are one dot.
 const APART: f32 = 10.;
@@ -31,24 +31,34 @@ const LISTED: usize = 5;
 /// The longest line of a hover, in characters.
 const WIDE: usize = 72;
 
-/// A layer on in a city: its number, the read its pins are of, and them.
+/// A layer on in a city: its number, the read its pins are of, and them; or its heat, which has no dots (`Key::heat`).
 struct Layer {
     id: u16,
     read: u64,
     pins: Arc<Vec<Pin>>,
+    heat: Option<Arc<Heat>>,
+}
+
+/// A layer's pins in a plan: each one's place, and how many have none (of heat: its files alone).
+#[derive(Default)]
+struct Found {
+    places: Vec<Option<usize>>,
+    missing: usize,
+    hottest: Option<String>,
 }
 
 /// A checkout's layers to draw, and each pin's place in the plan they were found in.
 #[derive(Default)]
 pub(crate) struct Pins {
     layers: Vec<Layer>,
-    places: RefCell<(Weak<Atlas>, Rc<Vec<Vec<Option<usize>>>>)>,
+    places: RefCell<(Weak<Atlas>, Rc<Vec<Found>>)>,
 }
 
 impl Pins {
     /// The core's layers, the copy kept if it is of the same reads: their files are found once a plan.
     pub(super) fn of<'a>(on: impl Iterator<Item = (u16, &'a On)>, kept: Option<&Rc<Pins>>) -> Rc<Pins> {
-        let layers: Vec<Layer> = on.map(|(id, on)| Layer { id, read: on.read, pins: on.pins.clone() }).collect();
+        let layers: Vec<Layer> =
+            on.map(|(id, on)| Layer { id, read: on.read, pins: on.pins.clone(), heat: on.heat.clone() }).collect();
         let same = |kept: &&Rc<Pins>| {
             let both = kept.layers.iter().zip(&layers);
             kept.layers.len() == layers.len() && both.into_iter().all(|(a, b)| a.id == b.id && a.read == b.read)
@@ -60,21 +70,38 @@ impl Pins {
         self.layers.is_empty()
     }
 
-    /// The place of each pin's file; none: it is not in the city.
-    fn places(&self, plan: &Arc<Atlas>) -> Rc<Vec<Vec<Option<usize>>>> {
+    /// Where each layer's files are in the city.
+    fn places(&self, plan: &Arc<Atlas>) -> Rc<Vec<Found>> {
         let mut kept = self.places.borrow_mut();
         let now = Arc::downgrade(plan);
         if !kept.0.ptr_eq(&now) {
-            let of = |layer: &Layer| layer.pins.iter().map(|pin| file_at(plan, &pin.path)).collect();
+            let of = |layer: &Layer| match &layer.heat {
+                // By the plan's files, not a search for each of up to 20,000.
+                Some(heat) => {
+                    let files = plan.places.iter().filter(|place| !place.group);
+                    let there = files.filter(|place| heat.of(&place.id).is_some()).count();
+                    let hottest = heat.hottest(plan).map(|(path, _)| path.to_string());
+                    Found { missing: heat.files.len().saturating_sub(there), hottest, ..Found::default() }
+                }
+                None => {
+                    let places: Vec<_> = layer.pins.iter().map(|pin| file_at(plan, &pin.path)).collect();
+                    Found { missing: places.iter().filter(|place| place.is_none()).count(), places, hottest: None }
+                }
+            };
             *kept = (now, Rc::new(self.layers.iter().map(of).collect()));
         }
         kept.1.clone()
     }
 
-    /// How many of the layer `id`'s pins are not in the city.
+    fn hottest(&self, id: u16, plan: &Arc<Atlas>) -> Option<String> {
+        let at = self.layers.iter().position(|layer| layer.id == id)?;
+        self.places(plan)[at].hottest.clone()
+    }
+
+    /// How many of the layer `id`'s pins, or files with heat, are not in the city.
     fn missing(&self, id: u16, plan: &Arc<Atlas>) -> usize {
         let at = self.layers.iter().position(|layer| layer.id == id);
-        at.map_or(0, |at| self.places(plan)[at].iter().filter(|place| place.is_none()).count())
+        at.map_or(0, |at| self.places(plan)[at].missing)
     }
 }
 
@@ -143,7 +170,7 @@ pub(super) fn paint(
     let mut dots: Vec<PinDot> = Vec::new();
     // How many of the layers before have a pin on a file: the next one's stands beside theirs.
     let mut before: HashMap<usize, u8> = HashMap::new();
-    for (n, layer) in pins.layers.iter().enumerate() {
+    for (n, layer) in pins.layers.iter().enumerate().filter(|(_, layer)| layer.heat.is_none()) {
         let on_roof = |pin: &Pin, at: Option<usize>| -> Option<[f32; 2]> {
             let i = box_at(made, at?)?;
             // On an open roof, at its line.
@@ -156,7 +183,7 @@ pub(super) fn paint(
             camera.project(middle).map(|(x, y)| [x * w, y * h])
         };
         let inside = |p: &[f32; 2]| (0. ..=w).contains(&p[0]) && (0. ..=h).contains(&p[1]);
-        let mut shown: Vec<(usize, [f32; 2])> = (layer.pins.iter().zip(&places[n]).enumerate())
+        let mut shown: Vec<(usize, [f32; 2])> = (layer.pins.iter().zip(&places[n].places).enumerate())
             .filter_map(|(k, (pin, at))| Some((k, on_roof(pin, *at).filter(inside)?)))
             .collect();
         // As shares of the largest: a sum of any stays finite.
@@ -169,7 +196,7 @@ pub(super) fn paint(
         let most = groups.iter().map(|group| sum(group)).fold(0., f64::max);
         for group in groups {
             let share = if most > 0. { sum(&group) / most } else { 0. };
-            let place = places[n][shown[group[0]].0];
+            let place = places[n].places[shown[group[0]].0];
             let beside = place.and_then(|place| before.get(&place)).copied().unwrap_or_default();
             let (x, off) = (points[group[0]][0], f32::from(beside) * APART);
             let x = if x + off <= w { x + off } else { x - off };
@@ -193,7 +220,7 @@ pub(super) fn paint(
                 hovered: false,
             });
         }
-        let own: HashSet<usize> = places[n].iter().flatten().copied().collect();
+        let own: HashSet<usize> = places[n].places.iter().flatten().copied().collect();
         own.into_iter().for_each(|place| *before.entry(place).or_default() += 1);
     }
     let over = pointer.and_then(|at| under(&dots, at));
@@ -307,6 +334,15 @@ pub(super) fn name(
     }
 }
 
+/// A line's tooltip, clear of the line above and below: its buttons are beside the pointer, and GPUI puts one right at it.
+struct LineTip(gpui::SharedString);
+
+impl Render for LineTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().py(px(24.)).child(ui::tooltip(self.0.clone(), ui::Tip::Hint))
+    }
+}
+
 impl Workspace {
     /// The layers on in the city of `dir`, to draw.
     pub(super) fn city_pins(&self, dir: &str) -> Rc<Pins> {
@@ -320,7 +356,7 @@ impl Workspace {
         pins
     }
 
-    /// Each layer's line in the city's corner: its name and count; pointed at, Refresh and × too.
+    /// Each layer's line in the city's corner: its name and count; pointed at, its own buttons, Refresh and × too.
     pub(super) fn city_pin_lines(
         &self,
         at: At,
@@ -333,7 +369,8 @@ impl Workspace {
         let place = place_id(at);
         let line = |(own, on): &(ottospace_core::model::own_layers::Shown, &On)| {
             let id = own.id;
-            let (count, missing) = (on.pins.len(), pins.missing(id, plan));
+            let heat = on.heat.as_ref();
+            let (count, missing) = (heat.map_or(on.pins.len(), |heat| heat.files.len()), pins.missing(id, plan));
             let (said, colour) = match (&on.failed, on.read_at) {
                 (_, Some(_)) if on.reading => (format!("{count} …"), theme::MUTED),
                 (_, None) if on.reading => ("…".into(), theme::MUTED),
@@ -344,7 +381,9 @@ impl Workspace {
             if let Some(read) = on.read_at {
                 let out = if missing > 0 { format!(" · {missing} not in this city") } else { String::new() };
                 let clock = calendar::clock(read, self.model.zone.at(read));
-                tip.push(format!("{count} pin{}{out} · read at {clock}", if count == 1 { "" } else { "s" }));
+                let what = if heat.is_some() { "file" } else { "pin" };
+                tip.push(format!("{count} {what}{}{out} · read at {clock}", if count == 1 { "" } else { "s" }));
+                tip.extend(pins.hottest(id, plan).map(|path| format!("Hottest: {path}")));
             }
             if on.reading {
                 tip.push("Reading…".into());
@@ -360,6 +399,18 @@ impl Workspace {
                 };
                 self.icon_button(control, tip, icon, click, cx)
             };
+            // Its own, by name: what one does is the file's to say.
+            let named = |(n, name): (usize, &String), cx: &mut Context<Self>| {
+                let act = format!("own-act-{n}-{id}");
+                let control = format!("city:{act}:{place}");
+                let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                    this.city_button(at, &act, window, cx);
+                };
+                let button = self.row_button(control, "Run it, then read the layer again", click, cx);
+                button.px_1().py(px(2.)).child(crate::cut_text(name.clone()).max_w(px(160.)))
+            };
+            let own_buttons: Vec<_> =
+                own.layer.actions.iter().enumerate().map(|named_at| named(named_at, cx)).collect();
             let refresh = button("own-refresh", "Refresh", "icons/refresh.svg", cx);
             let off = button("own-off", "Turn off", "icons/dismiss.svg", cx);
             // Its buttons before its name, which so stays put at the corner. The name alone has the tooltip.
@@ -371,7 +422,7 @@ impl Workspace {
                 .py(px(2.))
                 .child(crate::cut_text(own.layer.title.clone()).max_w(px(160.)))
                 .child(div().flex_none().text_color(rgb(colour)).child(said))
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| LineTip(tip.clone().into()))));
             let mark = self.controls.mark(format!("city-own:{place}:{id}"));
             let buttons = pill().p(px(2.)).invisible().group_hover(group.clone(), |s| s.visible());
             div()
@@ -380,7 +431,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(buttons.child(refresh).child(off))
+                .child(buttons.children(own_buttons).child(refresh).child(off))
                 .child(div().relative().child(mark).child(name))
         };
         let lines: Vec<_> = on.iter().map(line).collect();
@@ -397,13 +448,16 @@ impl Workspace {
         (!lines.is_empty()).then(|| column.children(lines).into_any_element())
     }
 
-    /// A press on a button of a layer's line: `own-refresh-0`, `own-off-0`.
+    /// A press on a button of a layer's line: `own-refresh-0`, `own-off-0`, `own-act-1-0` (its second).
     pub(super) fn city_own_button(&mut self, at: At, button: &str, window: &Window, cx: &mut Context<Self>) {
         let of = |what: &str| button.strip_prefix(what).and_then(|id| id.parse().ok());
         let Some(folder) = self.city_for(at).map(|city| city.dir.to_string()) else { return };
-        let step = match (of("own-refresh-"), of("own-off-")) {
-            (Some(layer), _) => Step::LayerRefresh { folder, layer },
-            (_, Some(layer)) => Step::Layer { folder, layer },
+        let act = button.strip_prefix("own-act-").and_then(|at| at.split_once('-'));
+        let act = act.and_then(|(action, layer)| Some((action.parse().ok()?, layer.parse().ok()?)));
+        let step = match (of("own-refresh-"), of("own-off-"), act) {
+            (Some(layer), ..) => Step::LayerRefresh { folder, layer },
+            (_, Some(layer), _) => Step::Layer { folder, layer },
+            (.., Some((action, layer))) => Step::LayerAct { folder, layer, action },
             _ => return,
         };
         // The user's alone: a client's label does nothing here.
@@ -429,7 +483,7 @@ impl Workspace {
         let line = |id: u16| self.controls.bounds(&format!("city-own:{}:{id}", place_id(at))).map(rect);
         let on = self.model.city_layers_on(city.dir).into_iter().map(|(own, on)| {
             serde_json::json!({ "layer": own.id, "built_in": own.built_in, "reading": on.reading, "failed": on.failed.is_some(),
-                "read": on.read_at.is_some(), "pins": on.pins.len(), "missing": plan.map(|plan| pins.missing(own.id, plan)),
+                "read": on.read_at.is_some(), "pins": on.pins.len(), "heat": on.heat.as_ref().map(|heat| heat.files.len()), "missing": plan.map(|plan| pins.missing(own.id, plan)),
                 "line": line(own.id) })
         });
         on.collect()

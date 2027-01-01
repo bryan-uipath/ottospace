@@ -105,8 +105,10 @@ deferred. Chosen: Noise over TCP, any carrier.
   `Match User <fwd>` sets `AllowTcpForwarding local`, `PermitListen none`,
   `AllowStreamLocalForwarding no`, `ForceCommand /usr/bin/false`, `PermitTTY no`. The listener
   binds loopback only.
-- **Finding the main:** addresses learned at pairing (tailnet name, `<host>.local`, last ones, one
-  typed), retried with back-off.
+- **Finding the main:** the address typed at pairing and those added since, one a network (home, work;
+  the window's *Add address…*, `ottospace-worker address add`), the last that worked first, retried with back-off.
+  Pairing again keeps them. Only the main's key passes, so another machine at one of them is no main. Not built:
+  found by name (`<host>.local`), or one the main moved to.
 - **Keys:** macOS Keychain, Windows DPAPI (user scope; the machine's where SSH signed in with a key, as Windows then refuses the user's: the home's DACL keeps it), Linux `systemd-creds --user` (systemd 256 or later; a
   server has no Secret Service).
   No secure store: offline, and it says why.
@@ -316,6 +318,9 @@ Measured on a cloud Linux VM (NixOS, 2026-12-22; an echo server for the listener
 - **Skills:** the runner there loads none (`--disable-slash-commands`), the repository's own neither. A `$skill` that is
   its `SKILL.md` alone goes as words in `told` (24 KB in all: one argument, and a Windows command line is short); its
   `allowed-tools` do not. One with more files, or that runs a command as it loads, stays, and the chat says which.
+- **The machine's notes** (`~/.ottospace/machines/<name>.md`, on the main): its quirks, fenced as data in the first
+  message, so kept in `Start.prompt` there. An agent's own notes stay on this Mac. Left: a job's agent saving one, a
+  query as `task_new` is (§14), its words untrusted.
 
 Proposed, not built:
 
