@@ -6,11 +6,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use gpui::{AnyElement, Context, Corner, Div, MouseDownEvent, Window, anchored, div, point, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Corner, Div, FontWeight, HighlightStyle, MouseDownEvent, StyledText, Window, anchored, div,
+    point, prelude::*, px,
+};
 use ottospace_core::changes::short_path;
 use ottospace_core::complete::MAX_ROWS;
 use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
+use ottospace_core::model::hint::Call;
 use ottospace_core::model::language::{
     Doing, Edit, Hover, LONGEST, Place, Revision, Shows, Spot, Step, Use, Want, Wanted,
 };
@@ -22,8 +26,8 @@ use ottospace_core::snippet;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
 use ottospace_lsp::client::{
-    Completion, Diagnostic, Event, additions, address, completion_item, completions, definition, diagnostics,
-    highlights, hover_text, references, renamed, renames,
+    Completion, Diagnostic, Event, Signature, additions, address, completion_item, completions, definition,
+    diagnostics, highlights, hover_text, references, renamed, renames, signature,
 };
 use ottospace_lsp::known::TYPESCRIPT;
 use ottospace_lsp::position::{Encoding, Position, position};
@@ -39,6 +43,8 @@ use crate::markdown::{self, Block};
 /// The hover's widest and tallest, in points.
 const WIDEST: f32 = 560.;
 const TALLEST: f32 = 320.;
+/// A call's parameters' shortest: one line.
+const HINT: f32 = 36.;
 /// The completion list's width, and its rows' height.
 const LIST: f32 = 340.;
 const ROW: f32 = 22.;
@@ -78,7 +84,7 @@ enum About {
 /// Question `was` stays beside a new one of `want`: one asked by itself takes only its own's place, a file's problems
 /// the same file's, never the user's. An offer taken, and a rename, is always answered.
 fn apart(was: &Question, want: Want, file: &str) -> bool {
-    let own = |want: Want| matches!(want, Want::Uses | Want::Problems).then_some(want);
+    let own = |want: Want| matches!(want, Want::Uses | Want::Problems | Want::Call).then_some(want);
     match was.about {
         About::Word(of) => own(of) != own(want) || want == Want::Problems && was.file != file,
         About::Item(_) | About::Rename(_) => true,
@@ -284,6 +290,7 @@ impl Running {
                 ("textDocument/rename", params)
             }
             About::Word(Want::Completion) => ("textDocument/completion", params),
+            About::Word(Want::Call) => ("textDocument/signatureHelp", params),
             About::Word(Want::Uses) => ("textDocument/documentHighlight", params),
             About::Word(Want::Problems) => {
                 ("textDocument/diagnostic", json!({ "textDocument": params["textDocument"] }))
@@ -418,6 +425,13 @@ impl Workspace {
                         steps.push(match want {
                             Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
                             Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
+                            Want::Call => {
+                                let call = |of: Signature| {
+                                    let [before, part, after] = of.words.map(|words| clean(&words));
+                                    Call { before, part, after, about: clean(&of.about), others: of.others }
+                                };
+                                Step::Called { ask, said: result.map(|said| signature(&said).map(call)) }
+                            }
                             Want::Rename => {
                                 let said = result.and_then(|said| {
                                     renames(&said).map(str::to_string).ok_or("no name is here".into())
@@ -578,6 +592,55 @@ impl Workspace {
     }
 
     /// The hover of viewer `id`, or its completion list, beside its caret: under it, or over it in the view's lower half.
+    /// The parameters of the call typed in viewer `id`, across its line from the hover and the list.
+    pub(crate) fn language_hint(&self, id: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (call, from) = self.model.language_call(id)?;
+        let view = self.viewers.get(&id)?;
+        let (caret, area) = (view.caret_at.get()?, view.handle().bounds());
+        let [above, below] = [caret.top() - area.top(), area.bottom() - caret.bottom()].map(|room| room - px(4.));
+        let listed = self.model.language_shown().is_some();
+        let over = caret.center().y <= area.center().y;
+        // No room over the first line: under it, unless the list is there.
+        let over = match over && above < px(HINT) {
+            true if listed => return None,
+            short => over && !short,
+        };
+        // It stays where it came while the arguments are typed.
+        let head = self.model.viewer(id)?.caret.as_ref()?.head;
+        let typed = self.model.viewer_buffer(id)?.text().get(from..head).filter(|typed| !typed.contains('\n'));
+        let left = (caret.left() - px(typed.map_or(0., |typed| view.width_of(typed, cx)) + 9.)).max(area.left());
+        let (corner, at) = match over {
+            true => (Corner::BottomLeft, point(left, caret.top() - px(4.))),
+            false => (Corner::TopLeft, point(left, caret.bottom() + px(4.))),
+        };
+        let text = format!("{}{}{}", call.before, call.part, call.after);
+        let part = call.before.len()..call.before.len() + call.part.len();
+        let lit = HighlightStyle {
+            color: Some(rgb(theme::PRIMARY).into()),
+            font_weight: Some(FontWeight::BOLD),
+            ..Default::default()
+        };
+        let label = StyledText::new(text).with_highlights((!part.is_empty()).then_some((part, lit)));
+        let others = (call.others > 0)
+            .then(|| format!("{} more way{} to call it", call.others, if call.others == 1 { "" } else { "s" }));
+        let about = Some(call.about.clone()).filter(|about| !about.is_empty());
+        let muted = |text: String| div().text_color(rgb(theme::MUTED)).child(text);
+        let card = crate::dialog::panel(theme::BORDER_STRONG)
+            .id("language-hint")
+            .relative()
+            .max_w(px(WIDEST).min(area.size.width - px(16.)))
+            .max_h(if over { above } else { below }.min(px(TALLEST)).max(px(HINT)))
+            .overflow_hidden()
+            .p_2()
+            .text_sm()
+            .child(div().font_family(crate::terminal::font_family()).child(label))
+            .children(about.map(muted))
+            .children(others.map(muted))
+            .child(crate::mark(&self.marks, crate::Mark::LanguageHint));
+        let card = anchored().anchor(corner).position(at).snap_to_window_with_margin(px(8.)).child(card);
+        Some(gpui::deferred(card).with_priority(1).into_any_element())
+    }
+
     pub(crate) fn language_card(&self, id: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hover = self.model.language_hover().filter(|hover| hover.pane == id)?;
         let list = self.model.completions();
@@ -598,6 +661,7 @@ impl Workspace {
             Shows::NoRepo => words("This file is in no repository: a server starts only in one you turned on.".into()),
             Shows::Placing | Shows::Waiting => words("Asking TypeScript…".into()),
             Shows::Nothing if hover.want == Want::Definition => words("No definition found.".into()),
+            Shows::Nothing if hover.want == Want::Call => words("The caret is in no call.".into()),
             Shows::Nothing if hover.want == Want::References => words("Nothing uses this.".into()),
             Shows::Nothing if hover.want == Want::Completion => words("Nothing finishes this.".into()),
             Shows::Nothing => words("Nothing is known here.".into()),
@@ -722,13 +786,17 @@ impl Workspace {
                 self.model.language_uses(id, row, line).iter().map(move |at| [row, at.start, at.end])
             })
             .collect();
+        let call = shown.and_then(|id| self.model.language_call(id)).map(|(call, _)| {
+            let rect = self.marks.borrow().get(&crate::Mark::LanguageHint).copied();
+            json!({ "words": [call.before, call.part, call.after], "about": call.about, "rect": rect })
+        });
         let list = self.model.palette.as_ref().and_then(|palette| {
             let (rows, _) = palette.references.as_ref()?.matches(palette.query.text());
             let rows: Vec<_> = rows.iter().map(|row| json!([row.place, row.text, row.lit])).collect();
             Some(json!({ "rows": rows }))
         });
         Some(
-            json!({ "references": list, "uses": uses, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
+            json!({ "call": call, "references": list, "uses": uses, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
         )
     }
 }
