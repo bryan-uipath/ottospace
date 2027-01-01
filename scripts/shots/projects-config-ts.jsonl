@@ -30,3 +30,7 @@
 {"until":"config_ts.sections.1.rows.10"}
 {"settle":800}
 {"shot":"list"}
+{"click":"own-group:6"}
+{"until":"config_ts.sections.1.rows.16"}
+{"settle":800}
+{"shot":"list-open"}

@@ -41485,6 +41485,8 @@ fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
         let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
         panes.as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": file})).then_some(())
     });
+    // The sidebar closed with it (it is not pinned); what was unfolded still is.
+    otto.user_click(at(otto.control("rail:own-1"), 0.5, 0.5));
     let rows = otto.wait_for("the rows still", |o| lines(o, &open));
     otto.user_click(at(rect(&rows[6]["row"]), 0.5, 0.5));
     otto.wait_for("the task's tab", |o| {
@@ -41960,7 +41962,8 @@ fn the_apps_own_bun_reads_config_ts() {
     let said = check("\nnothing();");
     assert!(said.contains("line 2: "), "{said}");
     let said = check(include_str!("../assets/config-ts/config.builtins.ts"));
-    assert!(said.ends_with("1 command, 1 section\n  Toggle Dock: cmd-ctrl-shift-d\n  Skills (a section)\n"), "{said}");
+    let listed = "Toggle Dock: cmd-ctrl-shift-d\n  Skills (a section)\n  Projects (config.ts) (a section)\n";
+    assert!(said.ends_with(&format!("1 command, 2 sections\n  {listed}")), "{said}");
 }
 
 /// What an app's page is given is what its types say (`api.ts`), no more and no less: the app's own bun checks it.
