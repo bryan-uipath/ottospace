@@ -29963,7 +29963,7 @@ fn stray_taken_over(exec: bool) {
     let record =
         "fork and exit; POSIX::setsid(); open(A, '>>', shift); print A \"$$ \" . time() * 1000 . \"\\n\"; close A;";
     let (orphan, run) = match exec {
-        false => (format!("{record} exec '/bin/sh', '-c', json!(["api.github.com", false])RGV"), format!("sleep 600 & echo $! > '{pid_path}'; wait")),
+        false => (format!("{record} exec '/bin/sh', '-c', @ARGV"), format!("sleep 600 & echo $! > '{pid_path}'; wait")),
         true => {
             (format!("{record} open(F, '>', shift); print F $$; close F; exec 'sleep', '600'"), pid_path.to_string())
         }
