@@ -155,7 +155,7 @@ pub struct About {
     pub repo: Option<String>,
     /// What it lists in `uses`, asked of the user as it opens (`grants`).
     pub uses: Vec<grants::Line>,
-    /// One that lists any, or its draft: its files now, which an answer is for (`grants::Answers.stamp`).
+    /// What an answer is for now (`grants::Answers.stamp`). None for a repository's that lists nothing, nor its draft.
     pub stamp: Option<String>,
     /// Its page erred: there is a file of it (`log::FILE`).
     pub errors: bool,

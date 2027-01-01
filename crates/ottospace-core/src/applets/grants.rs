@@ -482,8 +482,8 @@ impl Model {
 
     /// The folder was read: a line an app no longer lists ends its answer. Not while its draft waits, which may.
     pub(crate) fn applet_uses_read(&mut self, effects: &mut Vec<Effect>) {
-        for app in self.applets.listed.clone().into_iter().filter(|app| app.why.is_none()) {
-            if !app.about.draft {
+        for app in self.applets.listed.clone() {
+            if app.why.is_none() && !app.about.draft {
                 let listed = |answer: &Answer| app.about.uses.contains(&answer.line);
                 self.applet_lines_end(&app.id, |answers| answers.lines.retain(listed), effects);
             }
@@ -491,10 +491,11 @@ impl Model {
         }
     }
 
-    /// `app`'s dialogs, as its files are now. One for other files ends. A line it lists no more goes, and a draft's
+    /// `app`'s dialogs, as its files are now. One for other files, or for files that do not read, ends. A line it lists no more goes, and a draft's
     /// names the hosts it lists now: each is then another dialog.
     fn applet_cards_read(&mut self, app: &super::App, effects: &mut Vec<Effect>) {
-        let other = |card: &Card| card.app == app.id && app.about.stamp.as_ref() != Some(&card.stamp);
+        let stamp = app.about.stamp.as_ref().filter(|_| app.why.is_none());
+        let other = |card: &Card| card.app == app.id && stamp != Some(&card.stamp);
         self.applet_cards_end(other, effects);
         let uses = &app.about.uses;
         let mut cards = std::mem::take(&mut self.applets.cards);
@@ -951,6 +952,12 @@ mod tests {
         assert!(m.applets.cards[0].goes().ends_with("; the app itself also lists c.example.com."));
         assert_ne!(m.applets.cards[0].n, was);
         m.update(Action::AppletGone { pane }.sent_by(Origin::System));
+
+        ask(&mut m, asks(pane, 7, both.clone()));
+        let about = About { stamp: Some("one".into()), ..Default::default() };
+        let broken = App { id: "wheel".into(), name: "Wheel".into(), why: Some("app.json: no".into()), about };
+        let broken = Action::SetApplets { on: true, listed: vec![broken] };
+        assert_eq!(may(&m.update(broken.sent_by(Origin::System))), [(7, NOT_HERE)], "its files do not read");
 
         // A call from before the files were others is not let go by a yes to these.
         listed(&mut m, both.clone());
