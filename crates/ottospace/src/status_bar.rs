@@ -652,7 +652,7 @@ impl Workspace {
             let color = match part {
                 Part::NeedsYou => theme::task(Group::NeedsYou),
                 Part::Working | Part::Terminal => theme::task(Group::Running),
-                Part::None => theme::MUTED,
+                Part::Quiet | Part::None => theme::MUTED,
             };
             let div = div().flex_none().text_color(rgb(color)).child(text);
             match part {
@@ -917,6 +917,8 @@ impl Workspace {
                 "rect": drawn(Mark::StatusAgents),
                 "working": agents.working,
                 "in_terminal": agents.in_terminal,
+                "background": agents.background,
+                "queued": agents.queued,
                 "needs_you": agents.needs_you,
                 "terminal": self.controls.bounds("status:terminal").map(crate::rect),
             },

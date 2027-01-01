@@ -187,11 +187,15 @@ impl Model {
 
     /// The tasks that wait for room on a machine (none: this Mac), the next to start first: by priority, then oldest.
     pub(crate) fn room_line(&self, on: Option<WorkerId>) -> Vec<TaskId> {
-        let replies = self.replies();
-        let waits = |task: &&Task| (waits_for_room(task) || replies.contains(&task.id)) && task.machine == on;
+        let waits = |task: &&Task| task.machine == on && self.waits_for_place(task);
         let mut line: Vec<&Task> = self.tasks.list.iter().filter(waits).collect();
         line.sort_by_key(|task| (task.priority, task.id));
         line.into_iter().map(|task| task.id).collect()
+    }
+
+    /// It waits for room: to start, or to get the user's reply.
+    pub(super) fn waits_for_place(&self, task: &Task) -> bool {
+        waits_for_room(task) || (!task.queued.is_empty() && self.reply_in_line(task.id))
     }
 
     /// The tasks whose agent rests and gets the user's reply once there is room.
@@ -722,6 +726,51 @@ pub(super) mod tests {
         assert_eq!(m.room_line(None), [low]);
     }
 
+    /// One of each kind: the bar, the Curtain and the limit count it alike.
+    #[test]
+    fn the_bar_the_curtain_and_the_limit_count_each_task_alike() {
+        use crate::curtain::Count;
+        let mut m = limited(1, 1);
+        let agree = |m: &Model, working, background, queued, needs_you| {
+            let bar = m.agents();
+            assert_eq!(
+                (bar.working, bar.background, bar.queued, bar.needs_you),
+                (working, background, queued, needs_you)
+            );
+            assert_eq!(m.curtain_tally().elsewhere, Count { working, background, queued, needs_you });
+            assert_eq!((m.running_here(), m.room_line(None).len()), (working, queued));
+        };
+        let (builds, _) = enter(&mut m, "builds");
+        agree(&m, 1, 0, 0, 0);
+        let (tool, label) = ("Bash".into(), "Bash".into());
+        let station = crate::activity::Station::Shell;
+        let build = Event::ToolStart {
+            id: "b".into(),
+            parent: None,
+            tool,
+            station,
+            label,
+            detail: Default::default(),
+            diff: None,
+            gist: None,
+        };
+        let runs = Event::Subtask { id: Some("b".into()), description: Default::default() };
+        let over = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+        let events = vec![Event::TurnStarted, build, runs, over];
+        m.update(Action::AgentEvents { task: Subject::Task(builds), events, at: 1_001 }.sent_by(Origin::System));
+        agree(&m, 0, 1, 0, 0);
+        let (asks, _) = enter(&mut m, "asks");
+        ends(&mut m, asks);
+        agree(&m, 0, 1, 0, 1);
+        enter(&mut m, "works");
+        enter(&mut m, "waits");
+        agree(&m, 1, 1, 1, 1);
+        says(&mut m, asks, "go on", false);
+        agree(&m, 1, 1, 2, 0);
+        assert_eq!(m.agents().text(false), "● 1 working · 1 in background · 2 queued");
+        assert_eq!(m.agents().text(true), "● 1");
+    }
+
     /// A session gone on with and nothing sent waits for the user: it holds no place, so the line moves.
     #[test]
     fn a_resumed_idle_agent_holds_no_place() {
@@ -977,7 +1026,7 @@ pub(super) mod tests {
         let events = vec![Event::TurnStarted];
         m.update(Action::AgentEvents { task: of, events, at: 1_002 }.sent_by(Origin::System));
         m.update(Action::TaskHold { id }.sent_by(Origin::User));
-        assert_eq!(m.running_here(), 1, "on hold, its turn goes on");
+        assert_eq!((m.running_here(), m.agents().working), (1, 1), "on hold, its turn goes on");
         m.resume_left.push(77);
         assert_eq!(m.running_here(), 2);
     }
