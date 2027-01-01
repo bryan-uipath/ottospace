@@ -1707,10 +1707,11 @@ pub enum Action {
         read: bool,
     },
     /// Task `id`'s agent saved to its memory (`agent_memory`, checked by `Model::memory_op`):
-    /// `text`, its file as written. Only a client's, with the task's pass.
+    /// `text`, its file as written; with `machine`, its machine's. Only a client's, with the task's pass.
     AgentMemory {
         id: TaskId,
         text: String,
+        machine: bool,
     },
     /// The shell writes `layout.json`, or does not (nothing is kept, or the last write failed).
     LayoutSaved {
@@ -3889,6 +3890,8 @@ pub enum Action {
     /// name and its file's text. The shell's alone; never in the state.
     SetAgentMemories {
         memories: Vec<(String, String)>,
+        /// Each machine's notes, the same way (`machines/<name>.md`).
+        machines: Vec<(String, String)>,
     },
     /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
     /// (`Model::routine_run`). One already running is shown instead. Only the user's.
@@ -4015,7 +4018,8 @@ pub enum Action {
     /// pane, to comment on (⌘↵ files the comments as its draft) or edit. A built-in with no file
     /// gets one first, written as it runs now (`Effect::AgentSeed`); the worker with no saved
     /// default, the box for a draft (`AgentDraft`). Only the user's. `memory`: its memory's file
-    /// instead (`<name>.memory.md`), written first as a new one's (`memory::seed`) if none.
+    /// instead (`<name>.memory.md`), written first as a new one's (`memory::seed`) if none; of `%atlas`,
+    /// that machine's notes.
     AgentOpen {
         name: String,
         memory: bool,
@@ -6785,13 +6789,14 @@ pub enum Effect {
     ConfigTsItems {
         ids: Vec<String>,
     },
-    /// Run `pins` of its city layer `title` for the checkout at `folder` (`config_ts::Step::LayerPins`). No `hash`: one of
-    /// `config.builtins.ts`.
+    /// Run `pins` of its city layer `title`, its button `action` before if one is named, for the checkout at `folder`
+    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`.
     ConfigTsPins {
         hash: Option<String>,
         title: String,
         folder: String,
         ask: u64,
+        action: Option<String>,
     },
     /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
     ConfigTsKeyTaken {
@@ -8677,6 +8682,9 @@ pub struct Model {
     /// state: its words are the agent's and the user's.
     #[serde(skip)]
     pub(crate) agent_memories: Vec<(String, String)>,
+    /// Each machine's notes, by its name: never in the state either.
+    #[serde(skip)]
+    pub(crate) machine_memories: Vec<(String, String)>,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -9296,6 +9304,7 @@ impl Default for Model {
             models_told: None,
             saved_agents: Vec::new(),
             agent_memories: Vec::new(),
+            machine_memories: Vec::new(),
             agents_dir: None,
             agent_commands: Default::default(),
             account_switch: Default::default(),
@@ -12074,7 +12083,7 @@ impl Model {
                 }
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
-            Action::AgentMemory { id, text } => self.agent_memory(id, text),
+            Action::AgentMemory { id, text, machine } => self.agent_memory(id, text, machine),
             Action::TaskPrs { id, links, read } => self.link_prs(id, links, read),
             Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
@@ -14617,7 +14626,9 @@ impl Model {
                 }
             }
             Action::SetSavedAgents { saved, dir } => (self.saved_agents, self.agents_dir) = (saved, dir),
-            Action::SetAgentMemories { memories } => self.agent_memories = memories,
+            Action::SetAgentMemories { memories, machines } => {
+                (self.agent_memories, self.machine_memories) = (memories, machines)
+            }
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::IdeasSave => self.ideas_now(),
@@ -21748,7 +21759,7 @@ mod tests {
                 at: 1,
             },
             Action::TaskPrs { id: 1, links: Vec::new(), read: false },
-            Action::AgentMemory { id: 1, text: String::new() },
+            Action::AgentMemory { id: 1, text: String::new(), machine: false },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
             Action::TourOffered { task: 1, checkout: String::new(), stops: Vec::new() },
             Action::LayoutSaved { on: true },
@@ -22118,7 +22129,7 @@ mod tests {
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
             Action::HistoryUsage { runner: "claude".into(), id: "h".into(), usage: Default::default() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
-            Action::SetAgentMemories { memories: Vec::new() },
+            Action::SetAgentMemories { memories: Vec::new(), machines: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
             Action::RoutineDiscuss { task: 1, notes: None, reports: Vec::new() },

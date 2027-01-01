@@ -90,7 +90,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 |---|---|
 | ⌘D | Split right, new terminal. The edge between panes slides there (0.18 s), and back when one closes: the panes are at their size at once, so keys never wait. At once under Reduce Motion and beside an app's own window |
 | ⌘⇧D | Split down, new terminal |
-| ⌘E / ⌘⇧E | Pick what goes in a new pane, right of / below the focused one: a terminal, the [code city](#code-city) of the checkout on show (Code city), a file (File…: the open panel, then a [file viewer](#file-viewer)) or a running app. A running app lists "New window" next (only an app named below, or one with a menu item titled "New Window"), then its windows, a pop-up it floated too: each by title (windows of one title also by size, display or kind, as offers say: [App panes](#app-panes)), "in pane N" if a pane holds it (choosing that one shows its pane). A window of the list is shared: given back when its pane closes. New window opens one of the app's own (Chrome, Edge, Brave and other Chromium browsers by `--new-window`, VS Code and its forks by `-n`, Safari, Finder, Terminal and iTerm2 by an Apple Event, any other app by its "New Window" menu item); it goes to the tab it was asked from, even if you moved on; it is owned: closing its pane closes it, asking first when the app says it has unsaved changes. No window within about 3 seconds, or an ask that failed: a toast says so. Type to filter: then every installed app that matches is offered too, under "Not running"; choosing one starts it in the background. ↑/↓ or ⌃N/⌃P move, ↵ opens, Esc closes |
+| ⌘E / ⌘⇧E | Pick what goes in a new pane, right of / below the focused one: a terminal, the [code city](#code-city) of the checkout on show (Code city), a file (File…: the open panel, then a [file viewer](#file-viewer)) or a running app. A running app lists "New window" next (only an app named below, or one with a menu item titled "New Window"), then its windows (every copy's, when the app runs twice), a pop-up it floated too: each by title (windows of one title also by size, display or kind, as offers say: [App panes](#app-panes)), "in pane N" if a pane holds it (choosing that one shows its pane). A window of the list is shared: given back when its pane closes. New window opens one of the app's own (Chrome, Edge, Brave and other Chromium browsers by `--new-window`, VS Code and its forks by `-n`, Safari, Finder, Terminal and iTerm2 by an Apple Event, any other app by its "New Window" menu item); it goes to the tab it was asked from, even if you moved on; it is owned: closing its pane closes it, asking first when the app says it has unsaved changes. No window within about 3 seconds, or an ask that failed: a toast says so. Type to filter: then every installed app that matches is offered too, under "Not running"; choosing one starts it in the background. ↑/↓ or ⌃N/⌃P move, ↵ opens, Esc closes |
 | ⌘W | Close the focused pane |
 | ⌘⌥←/→/↑/↓ or ⌘⌥H/L/K/J | Focus the pane in that direction. Past the leftmost pane, ← goes to the open section's list (on the row it was left on), then to the left rail; with no section open, straight to the rail. Past the rightmost pane, → goes into the drawer's conversation (as ⌘L), or the accessibility inspector's rows while it has the drawer's place. On the rail ↑/↓ move (its cell gets a pink ring), → and ↵ open it; ←, or Esc, goes back to the pane you came from. Only your own keys cross: a client's move stops at the panes |
 | ⌘] / ⌘[ | Focus the next / previous pane |
@@ -939,12 +939,19 @@ review the export PR >canvas-app @codex $code-review /src/export
   that note (as the newest), or a key alone that forgets it; never by writing the file. A new session (not a resumed
   one) is given the general notes and its repository's, the newest 8 KB of each, fenced in
   `<memory>` in its first message: data, labelled the agent's own notes, never its instructions (a
-  note a page it read planted must not command later tasks). A routine's run, a remote worker's job and a
-  dispatcher's job are given none. Edit or delete any line yourself; the file is read every 2
+  note a page it read planted must not command later tasks). A routine's run and a dispatcher's job are
+  given none; a remote worker's job, its machine's notes alone (next). Edit or delete any line yourself; the file is read every 2
   seconds and a save past 32 KB is refused. A memory file is never read as an agent. Each save is a
   quiet row of the conversation, `Remembered · General` or `Remembered · app` (`Forgot · …`; `Not
   remembered · …` when refused), its note shown when opened; **Memory** on an agent's row in Agents (hover) opens its file (the Worker
   row's: its untagged tasks', the saved `default_agent`'s if one is set).
+- **A machine's memory.** Its quirks (`no screen: record with xvfb-run`) are kept in
+  `~/.ottospace/machines/<name>.md` on this Mac, one file per machine, shared by every agent (this Mac's:
+  `this Mac.md`). **Memory** in a machine's menu (⋯ in Machines) opens it: write a line each, under any heading or
+  none. A new session there is given the newest 8 KB, fenced in `<memory>` as above; an agent's own notes never
+  leave this Mac. An agent on this Mac saves one for this Mac (`agent_memory` with `scope` `machine`); one on another
+  machine cannot save yet. No secrets: every task there reads it, and it is kept there with the job (a token goes in
+  **Variables…**). A machine removed keeps its file, and one paired again under that name has it.
 - **What they do today.** `#project` and `>repo` are used: the home screen groups by project, and
   a task's agent runs in its repository, or in the folder taken from a path's dropdown.
   `@agent` says which agent starts in the drawer ([Flow of a task](#flow-of-a-task)). A
@@ -2849,7 +2856,8 @@ while the `projects` request gives them all. The state's `config_ts.tags` never 
 
 ### A layer of your own in the code city
 
-With `config_ts` on, `~/.ottospace/config.ts` can add a layer to the code city: dots over the files it names. For example, your team's Sentry errors
+With `config_ts` on, `~/.ottospace/config.ts` can add a layer to the code city: dots over the files it names (`pins`), or a colour for each building
+(`heat`). For example, as dots, your team's Sentry errors
 of the last two weeks, by Sentry's own `sentry` command, signed in as you (`sentry auth login`); put your organization in place of `acme`:
 
 ```ts
@@ -2886,8 +2894,67 @@ It is a row of the city's layers menu, under `config.ts`, off until you pick it;
 a `value` (the largest is the largest dot, and the five largest are named), a `tone` (`dim` or `error`) and an `https` `url` (with a space in it, `%20` too, the read fails). A click opens the `url` in a web pane
 (⌘: in your browser), else the file at its line. Pins close together are one dot, their values added; a click on it lists them.
 
-The layer's line, over the layers button, says how many pins it has; its tooltip, how many are of files not in this city, and when they were read. Pointed at, it has Refresh and ×.
-`pins` runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. The pins before stay up meanwhile, and if it fails: the line says so, its tooltip why.
+A layer may give `heat` in place of `pins`: each a `path`, a `value` from 0, and if you like a `line` and a `title`, at most 20,000. Those of one file add up, and its
+building goes from slate through violet to coral as it nears the hottest file's in the city; pointed at, it names its own hottest. Heat takes the place of Commit colours, Hot spots
+and Fixes in that city, until you pick one of them there. For example, where the time went in a CPU profile (`node --cpu-prof`, or a trace saved in Chrome), each
+sample charged to your own function nearest the top of its stack, so a library's time is its caller's. Pick Trace, then press Choose trace… on its line:
+
+```ts
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { cityLayer, shell, store } from "taloplex";
+
+cityLayer("Trace", {
+  actions: {
+    "Choose trace…": async ({ folder }) => {
+      // Cancelled, it says nothing: the trace before stays.
+      const { out } = await shell.cmd(`osascript -e 'POSIX path of (choose file with prompt "A .cpuprofile, or a Chrome trace")' || true`, { timeout: 60 });
+      if (out.trim()) await store.set("traces", { ...(await store.get("traces") as object | null), [folder]: out.trim() });
+    },
+  },
+  heat: async ({ folder }) => {
+    const file = (await store.get("traces") as Record<string, string> | null)?.[folder];
+    if (!file) throw new Error("no trace yet: press Choose trace…");
+    const read = JSON.parse(readFileSync(file, "utf8"));
+    // A page and its workers are a profile each, their nodes numbered from 1 in each.
+    const profiles = new Map<string, any[]>(read.nodes ? [["", [{ cpuProfile: read, timeDeltas: read.timeDeltas }]]] : []);
+    for (const { name, pid, id, args } of read.traceEvents ?? []) {
+      if (name === "ProfileChunk") profiles.set(`${pid} ${id}`, [...(profiles.get(`${pid} ${id}`) ?? []), args.data]);
+    }
+    const files = new Set((await shell.cmd("git ls-files -co --exclude-standard -z", { cwd: folder })).out.split("\0"));
+    const own = (url: string) => {
+      try {
+        const path = url.startsWith("file:") ? fileURLToPath(url) : url.startsWith("/") ? url : decodeURIComponent(new URL(url).pathname);
+        return [path.replace(`${folder}/`, ""), path.slice(1)].find((path) => files.has(path));
+      } catch {} // e.g. "", `node:fs`
+    };
+    const heat = new Map<string, { path: string; line: number; title: string; value: number }>();
+    for (const chunks of profiles.values()) {
+      const nodes = chunks.flatMap((chunk) => chunk.cpuProfile?.nodes ?? []);
+      const byId = new Map<number, any>(nodes.map((node) => [node.id, node]));
+      for (const node of nodes) for (const child of node.children ?? []) byId.get(child).parent = node.id;
+      const deltas = chunks.flatMap((chunk) => chunk.timeDeltas ?? []);
+      chunks.flatMap((chunk) => chunk.cpuProfile?.samples ?? []).forEach((id, n) => {
+        let node = byId.get(id);
+        while (node && !own(node.callFrame.url)) node = byId.get(node.parent);
+        if (!node) return;
+        const { url, lineNumber, columnNumber, functionName } = node.callFrame;
+        const [path, line] = [own(url)!, lineNumber + 1];
+        const key = `${path}:${line}:${columnNumber}`;
+        const spot = heat.get(key) ?? { path, line, title: functionName || "(anonymous)", value: 0 };
+        // A clock may step back.
+        spot.value += Math.max(0, deltas[n]) / 1000;
+        heat.set(key, spot);
+      });
+    }
+    return [...heat.values()].map((spot) => ({ ...spot, title: `${spot.title} ${Math.round(spot.value)} ms` }));
+  },
+});
+```
+
+The layer's line, over the layers button, says how many pins, or files with heat, it has; its tooltip, how many are not in this city, the hottest file, and when it was read. Pointed at, it has the layer's own buttons, Refresh and ×.
+Its own are its `actions`, by name, 2 at most: one runs as you press it, with the city's checkout, then the layer is read again (two minutes at most for both). If it fails, so does the read.
+`pins`, or `heat`, runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. What was there stays up meanwhile, and if it fails: the line says so, its tooltip why.
 At most 8 layers. The state has counts alone, never a pin's words.
 
 ### Skills
@@ -2948,7 +3015,7 @@ offline. It is a heading, as a repository's name in Repos: a click opens what is
 only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its cores, CPU, memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
 lost with jobs running, how long they go on before it stops them (its offline limit); then its sections. **Coding agents**: Claude and Codex, each signed in there or
 not (a provider's machine), and what it may do unasked (`Ask first`, `Auto`, `Full access`; a click changes it on a provider's machine). **Tasks**: those not done, in the Tasks section's rows and
-order (a click opens one, a right click its menu), and a + for another. **Repos** (**Folders** on one paired by hand): the
+order (a click opens one, a right click its menu), one on its way there `moving here`, and a + for another. **Repos** (**Folders** on one paired by hand): the
 repositories it shares, each opening to the worktrees tasks got there. **Resources**: GitHub, signed in there or not. A worktree's row says its branch, who has it (an agent `at
 work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…**, on hover, on one whose task is
 done asks, then removes it there; its branch stays while it has such commits. Open or closed, each is so again after a restart. The **+** on its row, on hover, also New task… in its menu, opens the new-task
@@ -3484,6 +3551,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `workspace_frames` | Every five minutes and on quit, one summary per sidebar section or `closed` with frames drawn. All workspace renders count, including scrolling and animation. `frames`, `mean_ms`, `max_ms`, `layout_mean_ms`, `layout_max_ms` and counts strictly over 10, 16, 33 and 100 ms measure CPU work. `slowest_us` breaks down the slowest total render in microseconds using the stages below. No titles, paths or input. |
 | `typing_frames` | Five-minute batches and on quit, separately for `terminal` and New Task (`compose`). Each sample starts with user input and skips further input until it completes or times out after 1 s. `paint_ms` measures time to the next workspace paint, `render_ms` that frame’s work, and `observed_ms` time from input to the first observed GPU show timestamp at or after paint, to millisecond precision. An unrelated frame can qualify. `stages_ms` splits that frame into `build`, `layout` (tree built to first child prepaint), `prepaint` and `paint` (CPU only). `panes_build`, `sidebar_build` and `drawer_build` are parts of `build`, as are `trace_start` (including the optional trace write), `web_sync`, `chat_sync` and `compose_sync` (New Task). Virtual rows build during prepaint. Each distribution includes n, p50, p95, p99 and max. `under_10` and `over_100` count observed samples. `missing` counts samples without a qualifying GPU timestamp. No text or key names. |
 | `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |
+| `memory` | Each five minutes: the app's physical footprint (`footprint_mb`) and what Metal holds for it, textures and buffers (`gpu_mb`) |
 | `tasks_stored` | Each hour: what keeping the tasks after every action cost the main thread. `calls`, `tasks` compared, `ms` in all, the longest (`max_ms`), how many took 100 ms or more (`over_100`). And their files, written on a thread of their own: `saves`, `save_ms`, `save_max_ms` |
 | `tasks_store_slow` | One such call took 100 ms or more: `ms`, `tasks`. No file is written in it |
 | `keychain_asked` | Your Keychain is about to be called: `op`, `item`, `why` and `n`, as `keychain`'s. With no `keychain` after it, the app ended while macOS asked |
@@ -3656,6 +3724,7 @@ first brainstorm:
 - [quick-capture.md](ai/1-initial-brainstorm/quick-capture.md): quick capture and task lifecycle.
 - [screen-share-privacy.md](ai/1-initial-brainstorm/screen-share-privacy.md): hiding panes from screen sharing.
 - [scripting.md](ai/1-initial-brainstorm/scripting.md): scripting in TypeScript.
+- [permissions.md](ai/permissions.md): one permission model for apps and `config.ts`: a box, and a yes to each line that stays as the code changes. Agreed, not built.
 - [taloplex-api.md](ai/taloplex-api.md): one API, `taloplex`, for apps and `config.ts`: who may call what. A plan.
 - [config-ts/plan.md](ai/config-ts/plan.md): `config.ts`, commands and rules of your own beside `settings.json`. Commands run; rules are a plan.
 - [zoom-meeting.md](ai/1-initial-brainstorm/zoom-meeting.md): Zoom meeting layout and participants.

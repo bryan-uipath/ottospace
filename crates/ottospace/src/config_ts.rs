@@ -49,7 +49,7 @@ pub(crate) const BUILT_INS: &str = include_str!("../assets/config-ts/config.buil
 /// The most read of what a run prints.
 const MAX_SAID: u64 = 1 << 20;
 /// The most a run says: 2,000 rows of a section are well under it.
-const MAX_ANSWER: u64 = 4 << 20;
+const MAX_ANSWER: u64 = 16 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// The most a status item or a list of tags may take: it asks the network.
 const ITEM_TIMEOUT: Duration = Duration::from_secs(15);
@@ -115,8 +115,9 @@ enum For {
     Tags(String, String),
     /// What lists say of tags, for the start of this number: of the text of this hash.
     Context(String, u64, Vec<(String, Tag)>),
-    /// The pins of a city layer, by title, likewise, for the checkout at this folder.
-    Pins(Option<String>, String, u64, String),
+    /// The pins, or heat, of a city layer, by title, likewise, for the checkout at this folder, its button
+    /// of this name run before.
+    Pins(Option<String>, String, u64, String, Option<String>),
 }
 
 impl Default for ConfigTs {
@@ -434,7 +435,7 @@ enum Of<'a> {
     Tags,
     /// As JSON, `ASKED`.
     Context(&'a str),
-    Pins(&'a str, &'a str),
+    Pins(&'a str, &'a str, Option<&'a str>),
 }
 
 /// Runs `text`, then its command `call` if one is named, with what it may ask, for the titles it registers. `Err`: why
@@ -491,16 +492,17 @@ fn contexts(
     }
 }
 
-/// Runs `text`, then `pins` of its city layer `title` for `repo` (its folder and name).
+/// Runs `text`, then `pins`, or `heat`, of its city layer `title` for `repo` (its folder and name), and before it the
+/// layer's button `action`, if one is named.
 fn pins(
     bun: &Path,
     text: &str,
     title: &str,
-    repo: (&str, &str),
+    (repo, action): ((&str, &str), Option<&str>),
     answers: Answers,
     quits: &AtomicBool,
 ) -> Result<Vec<Pin>, String> {
-    match said(bun, text, Some((Of::Pins(repo.0, repo.1), title, answers)), Some(quits))? {
+    match said(bun, text, Some((Of::Pins(repo.0, repo.1, action), title, answers)), Some(quits))? {
         Said::Pins { pins } => Ok(pins),
         _ => Err("it gave no pins".into()),
     }
@@ -526,7 +528,9 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
                 .map_err(|err| format!("it could not be asked: {err}"))?;
             (vec!["context"], CONTEXT_TIMEOUT)
         }
-        Some(Of::Pins(folder, name)) => (vec!["pins", folder, name], CALL_TIMEOUT),
+        Some(Of::Pins(folder, name, None)) => (vec!["pins", folder, name], CALL_TIMEOUT),
+        // The button's, then the read's.
+        Some(Of::Pins(folder, name, Some(button))) => (vec!["pins", folder, name, button], 2 * CALL_TIMEOUT),
         None => (vec![], TIMEOUT),
     };
     command.args(["--no-install", "host.ts"]).args(title).args(reads).current_dir(&dir.0).env("NO_COLOR", "1");
@@ -548,7 +552,7 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     let said = said.map_err(|why| if title.is_some() { why.replacen("sh ", "bun ", 1) } else { why })?;
     let answer = dir.0.join("said.json");
     if std::fs::metadata(&answer).is_ok_and(|answer| answer.len() > MAX_ANSWER) {
-        return Err("what it gave is over 4 MB".into());
+        return Err("what it gave is over 16 MB".into());
     }
     let answer = std::fs::read_to_string(answer).unwrap_or_default();
     let Some(answer) = serde_json::from_str(&answer).ok().filter(|_| said.ok) else {
@@ -783,8 +787,9 @@ impl Workspace {
                 let kept = config::write_private(&on_dir(&home), ITEMS, serde_json::json!(ids).to_string().as_bytes());
                 kept.map_err(|err| format!("what you let config.ts run by itself is not kept: {err}"))
             }
-            Effect::ConfigTsPins { hash, title, folder, ask } => {
-                return self.run_config_ts(home, For::Pins(hash.clone(), title.clone(), *ask, folder.clone()));
+            Effect::ConfigTsPins { hash, title, folder, ask, action } => {
+                let what = For::Pins(hash.clone(), title.clone(), *ask, folder.clone(), action.clone());
+                return self.run_config_ts(home, what);
             }
             Effect::ConfigTsFailed { title, text } => {
                 // A list may fail at each start: its last card alone.
@@ -820,7 +825,7 @@ impl Workspace {
         let named =
             |dir: &str| self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir));
         let workspace = folder.map(named);
-        let repo = if let For::Pins(.., dir) = &what { named(dir) } else { String::new() };
+        let repo = if let For::Pins(.., dir, _) = &what { named(dir) } else { String::new() };
         let open = title.clone().map(|title| {
             let tx = tx.clone();
             Box::new(move |path| {
@@ -881,8 +886,9 @@ impl Workspace {
                 let _ = tx.send((Step::ContextSaid { ask, said }, String::new()));
                 return ottospace_mac::wake::post();
             }
-            if let For::Pins(_, title, ask, folder) = what {
-                let said = kept.and_then(|text| pins(&bun()?, &text, &title, (&folder, &repo), answers, &quits));
+            if let For::Pins(_, title, ask, folder, action) = what {
+                let of = ((folder.as_str(), repo.as_str()), action.as_deref());
+                let said = kept.and_then(|text| pins(&bun()?, &text, &title, of, answers, &quits));
                 let _ = tx.send((Step::LayerPins { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
@@ -1241,6 +1247,28 @@ command(\"Codes\", async () => {{
         assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
     }
 
+    /// A layer's button runs by its name, whatever the order this run, before the read. With the bun of this machine.
+    #[test]
+    fn a_layers_button_runs_by_name_and_then_it_is_read() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-act-{}", std::process::id()));
+        let read = |actions: &str| {
+            let text = format!(
+                "import {{ cityLayer }} from \"taloplex\";\nlet said = \"\";\ncityLayer(\"Mine\", {{ actions: {{ {actions} }}, pins: (repo) => [{{ path: repo.name + said }}] }});"
+            );
+            let answers = Answers::kept_in(dir.join("data"));
+            pins(&bun, &text, "Mine", (("/code/flow", "flow"), Some("One")), answers, &AtomicBool::new(false))
+                .map(|pins| pins[0].path.clone())
+        };
+        let (one, two) = ("One: (repo) => { said = \"1\"; repo.name = \"other\" }", "Two: () => { said = \"2\" }");
+        assert_eq!(read(&format!("{one}, {two}")).as_deref(), Ok("flow1"));
+        assert_eq!(read(&format!("{two}, {one}")).as_deref(), Ok("flow1"));
+        assert!(read(two).unwrap_err().ends_with("config.ts did not register its action \"One\" this time"));
+        assert!(
+            read("\"One\": () => 1, \"One \": () => 2").unwrap_err().ends_with("its action \"One\" is there twice")
+        );
+    }
+
     /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own: links, copies alike and not, one unread.
     #[test]
     fn the_built_in_skills_are_by_scope_then_by_who_loads_them_one_row_a_name() {
@@ -1382,7 +1410,7 @@ is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().tex
         let top = "import { windows } from \"taloplex\";\nawait windows.list();";
         assert_eq!(
             run(&bun, top, None, None),
-            Err("line 2: windows.list: only in a command, a section's rows, a status item, a list of tags, its context or a city layer's pins, as they run".into())
+            Err("line 2: windows.list: only in a command, a section's rows, a status item, a list of tags, its context or a city layer's pins or heat, as they run".into())
         );
     }
 }
