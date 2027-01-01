@@ -1194,6 +1194,11 @@ mod tests {
             ("|0b101\n", "ctrl-a", "0b11|0\n"),
             ("0b10|2\n", "ctrl-a", "0b1|12\n"),
             ("|0X9\n", "ctrl-a", "0X|A\n"),
+            ("10x1|f\n", "ctrl-x", "10x1|e\n"),
+            ("10|x9\n", "ctrl-a", "10x|a\n"),
+            ("1|0x9\n", "ctrl-a", "1|1x9\n"),
+            ("10x zz |5\n", "ctrl-a", "10x zz |6\n"),
+            ("10x|g 5\n", "ctrl-a", "10xg |6\n"),
             ("|0Xa9\n", "ctrl-a", "0Xa|a\n"),
             ("|0xG1\n", "ctrl-a", "|1xG1\n"),
             // Again, and back.
@@ -1206,6 +1211,7 @@ mod tests {
             ("|-5\n", "l v ctrl-a", "-|6\n"),
             ("|123\n", "v l ctrl-a", "|133\n"),
             ("|1\n1\n1\n", "V j ctrl-a j j .", "2\n2\n|2\n"),
+            ("|1\n1\n1\n1\n", "V j 3 ctrl-a 3 G 2 .", "4\n4\n|4\n4\n"),
             // None of them: an operator's or `g`'s.
             ("|1\n", "d ctrl-a", "|1\n"),
             ("|1\n", "g ctrl-a", "|1\n"),

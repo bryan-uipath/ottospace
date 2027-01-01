@@ -156,7 +156,9 @@ fn number(text: &str, from: usize) -> Option<(Range<usize>, u32)> {
         if end > from {
             return Some((number, radix));
         }
-        at = end;
+        // `10x1f`: past its `10`, `0x1f` is the number, as in vim.
+        let prefix = bytes[end - 1] == b'0' && matches!(bytes.get(end), Some(b'x' | b'X' | b'b' | b'B'));
+        at = if prefix && end - 1 > at { end - 1 } else { end };
     }
     None
 }
