@@ -13,6 +13,29 @@
 #[cfg(any(target_os = "macos", windows))]
 mod window;
 
+/// The app's city renderer, copied by `build.rs`, and what it asks of the app (`renderer.rs`).
+#[cfg(any(target_os = "macos", windows))]
+#[allow(unused, clippy::all)]
+mod boxes_gpu {
+    include!(concat!(env!("OUT_DIR"), "/boxes_gpu.rs"));
+}
+#[cfg(any(target_os = "macos", windows))]
+#[allow(unused, clippy::all)]
+mod city_gpu {
+    include!(concat!(env!("OUT_DIR"), "/city_gpu.rs"));
+}
+#[cfg(any(target_os = "macos", windows))]
+#[allow(unused, clippy::all)]
+mod city_text {
+    include!(concat!(env!("OUT_DIR"), "/city_text.rs"));
+}
+#[cfg(any(target_os = "macos", windows))]
+#[path = "renderer.rs"]
+#[allow(unused)]
+mod renderer;
+#[cfg(any(target_os = "macos", windows))]
+use renderer::{city, look};
+
 #[cfg(any(target_os = "macos", windows))]
 fn main() {
     window::main();

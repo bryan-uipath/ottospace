@@ -55,7 +55,7 @@ use crate::signin;
 #[cfg(unix)]
 use crate::tree::{self, Procs};
 use crate::variables;
-use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
+use ottospace_worker_core::control::{JobRow, MainRow, State as Shown, first_line};
 
 /// Events a job keeps for a main that has not acked them.
 const RING: usize = 4096;
@@ -2299,7 +2299,10 @@ impl Worker<'_> {
                     .live
                     .iter()
                     .map(|((main, job), live)| JobRow {
+                        runner: self.jobs.get(main, job).map(|j| j.spec.runner.clone()).unwrap_or_default(),
+                        task: self.jobs.get(main, job).map(|j| first_line(&j.spec.prompt, 120)).unwrap_or_default(),
                         cwd: self.jobs.get(main, job).map(|j| j.cwd()).unwrap_or_default(),
+                        said: first_line(&live.last_text, 160),
                         waiting: live.tickets.len(),
                         turn: live.turn,
                         id: job.0.clone(),

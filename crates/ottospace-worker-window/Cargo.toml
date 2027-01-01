@@ -12,7 +12,8 @@ workspace = true
 # serde_json is used by the worker's `client.rs`, compiled in by `#[path]`: outside this crate's
 # folder, where machete does not look.
 [package.metadata.cargo-machete]
-ignored = ["serde_json"]
+# The rest is used by the renderer's copy (`build.rs`).
+ignored = ["serde_json", "bytemuck", "pollster", "rustybuzz", "wgpu"]
 
 # The remote worker's local window (`docs/ai/remote-workers/plan.md` slice 4a): pairing, the policy,
 # jobs, Remove, the lock. It speaks to `ottospace-worker` over its control socket and runs its
@@ -25,3 +26,13 @@ serde_json = "1"
 # runtime_shaders: compile Metal shaders at launch, so builds don't need the Metal toolchain.
 # Exactly 0.2.2: the workspace's [patch.crates-io] (its fork) applies to it alone.
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+# The dashboard's code city, drawn by the app's renderer (`build.rs`): the app's own versions.
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "metal", "dx12"] }
+rustybuzz = "=0.20.1"
+bytemuck = "1"
+pollster = "1.0"
+image = { version = "0.25", default-features = false }
+
+# The dashboard's *Keep screen on* (`awake.rs`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Power"] }

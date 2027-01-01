@@ -4845,11 +4845,17 @@ dependencies = [
 name = "ottospace-worker-window"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "gpui",
+ "image",
  "ottospace-core",
  "ottospace-link",
  "ottospace-worker-core",
+ "pollster 1.0.3",
+ "rustybuzz 0.20.1",
  "serde_json",
+ "wgpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
