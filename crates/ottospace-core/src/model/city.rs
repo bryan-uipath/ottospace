@@ -3115,7 +3115,8 @@ src/main.rs:9:loop
             let (title, assign) = ("made-up".into(), Assign::default());
             m.update(Action::TaskAdd { title, priority: 3, state, tab: None, assign }.sent_by(Origin::Socket));
         };
-        [State::NeedsYou, State::Running, State::Done].into_iter().for_each(|state| add(&mut m, state));
+        // In review with no agent: nothing of it works, nor runs.
+        [State::NeedsYou, State::Running, State::Done, State::Review].into_iter().for_each(|state| add(&mut m, state));
         m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         let check = |m: &Model, app: Count| {
             let rows: Vec<_> = m.curtain_board("/code/app").into_iter().map(|row| (row.dir, row.count)).collect();
@@ -3162,11 +3163,11 @@ src/main.rs:9:loop
             busy: false,
         }];
         check(&m, Count { working: 1, background: 1, queued: 0, needs_you: 1 });
-        // Snoozed in its turn: counted nowhere, though its city draws it at work.
+        // Snoozed in its turn: at work still, as its city draws it and the limit counts it.
         events(&mut m, vec![Event::TurnStarted]);
         check(&m, Count { working: 2, background: 0, queued: 0, needs_you: 1 });
         m.tasks.list[0].later = Some(crate::later::Later::back_at(u64::MAX));
-        check(&m, Count { working: 1, background: 0, queued: 0, needs_you: 1 });
+        check(&m, Count { working: 2, background: 0, queued: 0, needs_you: 1 });
     }
 
     /// The Curtain's city names nothing: no line of what an agent does or asks, no change, no pull request,

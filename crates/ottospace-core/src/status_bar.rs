@@ -157,20 +157,21 @@ impl Model {
     }
 
     pub fn agents(&self) -> Agents {
-        let doing: Vec<Doing> = self.tasks.list.iter().filter_map(|task| self.doing(task)).collect();
-        let tasks = |of: Doing| doing.iter().filter(|doing| **doing == of).count();
         // The terminal sessions listed with the tasks, as their cards say: an ended one, nowhere.
         let cards = self.session_cards();
         let count = |state| cards.iter().filter(|c| c.state == state).count();
         let (waiting, in_terminal) =
             (count(crate::sessions::CardState::NeedsYou), count(crate::sessions::CardState::Running));
-        Agents {
-            working: tasks(Doing::Working) + in_terminal,
-            in_terminal,
-            background: tasks(Doing::Background),
-            queued: tasks(Doing::Queued),
-            needs_you: tasks(Doing::NeedsYou) + waiting,
+        let mut agents = Agents { working: in_terminal, in_terminal, needs_you: waiting, ..Agents::default() };
+        for doing in self.tasks.list.iter().filter_map(|task| self.doing(task)) {
+            *match doing {
+                Doing::Working => &mut agents.working,
+                Doing::Background => &mut agents.background,
+                Doing::Queued => &mut agents.queued,
+                Doing::NeedsYou => &mut agents.needs_you,
+            } += 1;
         }
+        agents
     }
 
     /// The agents in a terminal, as their hover lists them: `Fix the form · claude`, else the
@@ -182,11 +183,6 @@ impl Model {
 }
 
 impl Agents {
-    /// Those that go on by themselves: the Mac is kept awake for them.
-    pub fn at_work(&self) -> usize {
-        self.working + self.background
-    }
-
     /// Its parts: `● 2 working`, `● 1 needs you` (short: `● 2`, `● 1`); none counted: `No
     /// agents`. Agents in a terminal are named only beside a task's: `● 3 working`, `1 in a
     /// terminal`; or alone: `● 1 working in a terminal`. Short, the total alone.

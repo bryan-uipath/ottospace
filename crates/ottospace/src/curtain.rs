@@ -574,7 +574,7 @@ impl Workspace {
                 let city = self.model.curtain_shown().map(|city| {
                     let name = self.curtain_repo(&city);
                     let turn = c.turn.look(now_ms(), name.chars().count(), crate::dial::calm());
-                    serde_json::json!({ "name": name, "working": city.count.working, "background": city.count.background, "queued": city.count.queued, "elsewhere": self.model.curtain_elsewhere(&city), "needs_you": city.count.needs_you,
+                    serde_json::json!({ "name": name, "working": city.count.working, "background": city.count.background, "queued": city.count.queued, "elsewhere": city.others, "needs_you": city.count.needs_you,
                         "typed": turn.typed, "dark": turn.dark })
                 });
                 let machines = &self.curtain.board.machines;
@@ -690,7 +690,8 @@ impl Workspace {
         let (working, needs) = city.parts();
         let dot = (working.is_some() && needs.is_some()).then_some(" · ");
         // The name's counts are its repository's alone.
-        let (others, alone) = (self.model.curtain_elsewhere(&city), working.is_none() && needs.is_none());
+        let (others, alone) =
+            ((city.others > 0).then(|| format!("{} elsewhere", city.others)), working.is_none() && needs.is_none());
         let small = |color: theme::Token| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color));
         let cursor = div().ml(px(3.)).w(px(NAME * 0.55)).h(px(NAME * 1.1)).bg(rgb(theme::PRIMARY));
         let title = div()

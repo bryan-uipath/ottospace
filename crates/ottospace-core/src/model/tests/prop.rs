@@ -5480,16 +5480,18 @@ fn drawn(material: &crate::capture::Material) -> Vec<crate::capture::Shape> {
     marks.shapes.iter().cloned().chain(typed).collect()
 }
 
-/// Each running task is at work, in background or in line, once; agents in a terminal are part of the working count.
-/// The Curtain's rows add up to the same.
+/// Each running task is at work, in background or in line, once (one in review with no agent, in none), and one put
+/// off is at work while its agent is; agents in a terminal are part of the working count. The Curtain's rows add up to
+/// the same.
 fn check_waits(m: &Model) -> Result<(), String> {
     let bar = m.agents();
-    let running = m
-        .tasks
-        .list
-        .iter()
-        .filter(|t| t.group() == Some(crate::tasks::Group::Running) && !m.waits_for_place(t))
-        .count();
+    let goes = |t: &&crate::tasks::Task| match t.group() {
+        _ if m.waits_for_place(t) => false,
+        Some(crate::tasks::Group::Running) => t.shown() != State::Review || m.agent_works(t.id) || background(m, t.id),
+        Some(crate::tasks::Group::NeedsYou) if !m.snoozed(t.id) => false,
+        _ => t.undone() && m.agent_works(t.id) && in_turn(m, t.id),
+    };
+    let running = m.tasks.list.iter().filter(goes).count();
     ensure!(
         bar.working + bar.background == running + bar.in_terminal,
         "working {} and {} in background are not {running} + {}",
@@ -5503,6 +5505,14 @@ fn check_waits(m: &Model) -> Result<(), String> {
     let rows = (sum(|n| n.background), sum(|n| n.queued), sum(|n| n.needs_you));
     ensure!(rows == (bar.background, bar.queued, bar.needs_you), "the Curtain's {rows:?} are not the bar's {bar:?}");
     Ok(())
+}
+
+fn background(m: &Model, id: TaskId) -> bool {
+    m.chat(&Subject::Task(id)).is_some_and(|chat| chat.transcript.waits_on_commands())
+}
+
+fn in_turn(m: &Model, id: TaskId) -> bool {
+    m.chat(&Subject::Task(id)).is_some_and(|chat| chat.transcript.turn.is_some())
 }
 
 /// Terminal sessions' cards: each once, never a task's or a hidden one, never also an Elsewhere

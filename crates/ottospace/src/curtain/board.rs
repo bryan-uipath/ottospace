@@ -24,6 +24,8 @@ pub(super) struct Board {
     pub(super) rows: Vec<Row>,
     /// Empty with the `workers` flag off.
     pub(super) machines: Vec<Machine>,
+    /// Counted with the rows, so a task that starts is never in both.
+    queued: usize,
     clock: String,
     at: Option<(Instant, String)>,
     /// Its next frame is on a timer.
@@ -54,10 +56,11 @@ impl Workspace {
         let (city, now) = (city.to_string(), now_ms());
         let rows = self.model.curtain_board(&city);
         let machines = self.model.curtain_machines(&rows, now, &self.status_usage);
+        let queued = self.model.agents().queued;
         let clock = ottospace_core::calendar::clock(now, crate::calendar::zone_offset(now));
         let board = &mut self.curtain.board;
-        let changed = (&board.rows, &board.machines, &board.clock) != (&rows, &machines, &clock);
-        (board.rows, board.machines, board.clock) = (rows, machines, clock);
+        let changed = (&board.rows, &board.machines, board.queued, &board.clock) != (&rows, &machines, queued, &clock);
+        (board.rows, board.machines, board.queued, board.clock) = (rows, machines, queued, clock);
         board.at = Some((Instant::now(), city));
         changed
     }
@@ -180,7 +183,7 @@ impl Workspace {
         let shown = board::page(rows, rows_fit).into_iter().take(look.rows).enumerate().map(|(at, row)| line(at, row));
         let sum = |of: fn(&Count) -> usize| rows.iter().map(|row| of(&row.count)).sum::<usize>();
         let (working, needs) = (sum(|n| n.working), sum(|n| n.needs_you));
-        let (background, queued) = (sum(|n| n.background), self.model.agents().queued);
+        let (background, queued) = (sum(|n| n.background), self.curtain.board.queued);
         let repos = rows.iter().filter(|row| row.dir.is_some()).count();
         let many = if repos == 1 { "repository" } else { "repositories" };
         let on = match machines.len() {

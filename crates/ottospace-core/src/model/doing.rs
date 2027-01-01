@@ -3,9 +3,9 @@
 
 use super::Model;
 use crate::talk::Subject;
-use crate::tasks::{Group, State, Task};
+use crate::tasks::{Group, State, Task, TaskId};
 
-/// A task counted nowhere (captured, on hold, snoozed, asleep, done) has none.
+/// A task counted nowhere (captured, on hold, snoozed, asleep, in review, done) has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Doing {
     /// Its agent works: on this Mac it holds a place of `max_running_tasks`.
@@ -22,17 +22,30 @@ impl Model {
         if self.waits_for_place(task) {
             return Some(Doing::Queued);
         }
-        match task.group()? {
-            Group::Running if self.at_rest(task) => Some(Doing::Background),
-            Group::Running => Some(Doing::Working),
-            Group::NeedsYou if !self.snoozed(task.id) => Some(Doing::NeedsYou),
+        match task.group() {
+            Some(Group::Running) if self.runs_commands(task.id) => Some(Doing::Background),
+            // Its pull request in review: no agent of it works.
+            Some(Group::Running) if task.shown() == State::Review && !self.agent_works(task.id) => None,
+            Some(Group::Running) => Some(Doing::Working),
+            Some(Group::NeedsYou) if !self.snoozed(task.id) => Some(Doing::NeedsYou),
+            // Put off in a turn: it works on, and holds its place till the turn ends.
+            _ if task.undone() && self.in_turn(task.id) && self.agent_works(task.id) => Some(Doing::Working),
             _ => None,
         }
     }
 
-    /// Its pull request in review, or only a command of its agent's runs.
-    fn at_rest(&self, task: &Task) -> bool {
-        let chat = self.chat(&Subject::Task(task.id));
-        task.shown() == State::Review || chat.is_some_and(|chat| chat.transcript.waits_on_commands())
+    fn runs_commands(&self, id: TaskId) -> bool {
+        self.chat(&Subject::Task(id)).is_some_and(|chat| chat.transcript.waits_on_commands())
+    }
+
+    fn in_turn(&self, id: TaskId) -> bool {
+        self.chat(&Subject::Task(id)).is_some_and(|chat| chat.transcript.turn.is_some())
+    }
+
+    /// Something goes on by itself: the Mac is kept awake for it. A reply in line needs no word here: what holds its
+    /// place works.
+    pub(crate) fn at_work(&self) -> bool {
+        let agents = self.agents();
+        agents.working + agents.background > 0
     }
 }

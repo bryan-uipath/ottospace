@@ -195,7 +195,7 @@ impl Model {
 
     /// It waits for room: to start, or to get the user's reply.
     pub(super) fn waits_for_place(&self, task: &Task) -> bool {
-        waits_for_room(task) || self.reply_in_line(task.id)
+        waits_for_room(task) || (!task.queued.is_empty() && self.reply_in_line(task.id))
     }
 
     /// The tasks whose agent rests and gets the user's reply once there is room.
@@ -1026,7 +1026,7 @@ pub(super) mod tests {
         let events = vec![Event::TurnStarted];
         m.update(Action::AgentEvents { task: of, events, at: 1_002 }.sent_by(Origin::System));
         m.update(Action::TaskHold { id }.sent_by(Origin::User));
-        assert_eq!(m.running_here(), 1, "on hold, its turn goes on");
+        assert_eq!((m.running_here(), m.agents().working), (1, 1), "on hold, its turn goes on");
         m.resume_left.push(77);
         assert_eq!(m.running_here(), 2);
     }

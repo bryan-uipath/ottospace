@@ -87,6 +87,8 @@ pub struct Shown<'a> {
     /// Its repository's folder.
     pub dir: &'a str,
     pub count: Count,
+    /// Agents the status bar counts that are not of this city.
+    pub others: usize,
 }
 
 /// Agents counted, and the tasks in line: each task the status bar counts is in one of these (`doing::Doing`).
@@ -296,15 +298,10 @@ impl Model {
     /// The city of the repository at `dir`, counted: a lifted Curtain's too, while it fades.
     pub fn curtain_counted<'a>(&'a self, dir: &'a str) -> Shown<'a> {
         let at = self.repos.iter().position(|repo| repo.path == dir);
-        Shown { dir, count: at.map(|at| self.curtain_tally().repos[at]).unwrap_or_default() }
-    }
-
-    /// `6 elsewhere`: agents the status bar counts that are not of the city shown, whose counts are its own alone.
-    pub fn curtain_elsewhere(&self, shown: &Shown) -> Option<String> {
         let tally = self.curtain_tally();
+        let count = at.map(|at| tally.repos[at]).unwrap_or_default();
         let all: usize = tally.repos.iter().chain([&tally.elsewhere]).map(Count::agents).sum();
-        let others = all.saturating_sub(shown.count.agents());
-        (others > 0).then(|| format!("{others} elsewhere"))
+        Shown { dir, count, others: all - count.agents() }
     }
 
     /// When a `Tick` is due: to close the prompt, or to look again whose city it shows.
