@@ -2118,6 +2118,7 @@ impl Workspace {
                     }
                     this.serve_control(window, cx);
                     this.serve_remote(window, cx);
+                    this.answer_config_ts();
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
                     this.sync_language(window, cx);
@@ -3743,6 +3744,7 @@ impl Workspace {
                 Effect::SaveTranslate { yes } => self.dictate_save_translate(*yes),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
+                Effect::Untold { text } => self.told = self.told.take().filter(|(told, _)| told != text),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
                 // its bottom, so it waits until the picture of what is on show is taken.
                 Effect::Visual { pane, on: false } if self.snapshot_pending(*pane) => self.visual_after.push(*pane),

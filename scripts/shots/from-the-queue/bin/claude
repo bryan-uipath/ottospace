@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in agent that works until it is stopped.
+echo 'working'
+exec cat

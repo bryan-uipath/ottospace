@@ -12897,9 +12897,11 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
         assert_eq!(task(&otto, id)["later"]["when"], "room", "{}", task(&otto, id));
     }
     let notice = otto.call(json!({"cmd": "state"}))["notice"].clone();
-    assert_eq!(notice, "Later · starts when there's room · 1 running");
+    assert_eq!(notice, "Queued · 1 of 1 running");
     otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "needs_you"}));
     otto.wait_for("the next in line at work", |o| runs(o, 2));
+    let card = otto.call(json!({"cmd": "state"}))["tasks_progress"]["cards"]["3"]["line"].clone();
+    assert_eq!((&card["running"], &card["waiting"]), (&json!(["two"]), &json!(["three"])), "{card}");
     assert_eq!(task(&otto, 3)["later"]["when"], "room");
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let p = at(otto.control("task:3"), 0.3, 0.5);
@@ -15324,7 +15326,7 @@ fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
     otto.call(json!({"cmd": "type", "text": "/bin/bash -c 'exec -a claude sleep 120'\r"}));
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
     // Picked at its draw, or at the next look once the agent is seen.
-    let city = json!({"name": "Made-Up/App", "working": 1, "waiting": 0, "needs_you": 0, "typed": 11, "dark": 0.0});
+    let city = json!({"name": "Made-Up/App", "working": 1, "background": 0, "queued": 0, "elsewhere": 0, "needs_you": 0, "typed": 11, "dark": 0.0});
     otto.wait_for("its repository's city, out of the dark, its name typed", |o| (shown(o) == city).then_some(()));
     let drawn = |o: &Otto| Some(state(o)["city"].clone()).filter(|c| c["on"] == "curtain" && !c["picture"].is_null());
     let picture = otto.wait_for("its picture", drawn);
@@ -15390,8 +15392,8 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
     }
     otto.call(json!({"cmd": "task_add", "title": "made-up", "state": "needs_you"}));
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
-    let row = |name: &str, here: bool| json!({"name": name, "working": 1, "waiting": 0, "needs_you": 0, "here": here});
-    let none = json!({"name": null, "working": 0, "waiting": 0, "needs_you": 1, "here": false});
+    let row = |name: &str, here: bool| json!({"name": name, "working": 1, "background": 0, "queued": 0, "needs_you": 0, "here": here});
+    let none = json!({"name": null, "working": 0, "background": 0, "queued": 0, "needs_you": 1, "here": false});
     let rows = json!([row("Made-Up/app", true), row("Made-Up/web", false), none]);
     otto.wait_for("both listed, none for the one with no agent", |o| {
         let board = board(o);
@@ -15457,7 +15459,8 @@ fn the_curtain_shows_what_this_macs_worker_runs() {
         o.call(json!({"cmd": "state"}))["repos_bar"][0].is_object().then_some(())
     });
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
-    let rows = json!([{"name": "Made-Up/app", "working": 1, "waiting": 0, "needs_you": 0, "here": true}]);
+    let rows =
+        json!([{"name": "Made-Up/app", "working": 1, "background": 0, "queued": 0, "needs_you": 0, "here": true}]);
     otto.wait_for("its repository's row, its city showing", |o| {
         (o.call(json!({"cmd": "state"}))["curtain_drawn"]["board"]["rows"] == rows).then_some(())
     });
@@ -24330,7 +24333,8 @@ fn a_reply_over_the_most_that_run_waits_for_room_and_command_enter_does_not() {
     assert!(!stdin().contains("alpha"));
     let sections = state["tasks_bar"]["sections"].as_array().unwrap();
     let later = sections.iter().find(|section| section["heading"] == "later").expect("under Later");
-    assert_eq!(later["rows"][0]["fact"], "next in line");
+    assert_eq!(later["rows"][0]["live"], "next in line · 1 of 1 running");
+    assert!(state["notice"].is_null(), "its queue says it: {}", state["notice"]);
     otto.wait_for("sent once there is room", |o| {
         (stdin().contains("alpha") && chat(o, 1)["lined"] == false && !idle(o, 1)).then_some(())
     });
@@ -42487,6 +42491,50 @@ fn config_ts_gives_a_section_whose_rows_open_files() {
         let panes = o.drawn()["state"]["panes"].clone();
         panes.as_array()?.iter().any(|pane| pane["kind"] == json!({"type": "file", "path": note})).then_some(())
     });
+}
+
+/// A section of `config.ts` reads the Tasks list (`tasks.list`), by the app's own bun: as it is at each read, and no title of it
+/// is in the state's `config_ts`.
+#[test]
+#[cfg(target_arch = "aarch64")]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_lists_the_tasks_as_they_are() {
+    let home = user_folder("config-ts-tasks", r#"{"restore_layout": false}"#);
+    let seen = home.join("seen.json");
+    let text = format!(
+        "import {{ renameSync, writeFileSync }} from \"node:fs\";\nimport {{ section, tasks }} from \"taloplex\";\n\
+         section(\"Waiting\", {{ icon: \"list\", rows: async () => {{\n  const all = await tasks.list();\n  \
+         writeFileSync(\"{seen}.new\", JSON.stringify(all));\n  renameSync(\"{seen}.new\", \"{seen}\");\n  \
+         return all.map(({{ title }}) => ({{ title }}));\n}} }});\n",
+        seen = seen.display()
+    );
+    // On already, as the user's yes left it.
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), &text).unwrap();
+    }
+    let otto = Otto::launch_with(
+        "config-ts-tasks",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "config_ts")],
+    );
+    let own = || otto.drawn()["config_ts"]["sections"][0].clone();
+    otto.wait_for("the section", |_| own()["own"].is_u64().then_some(()));
+    otto.call(json!({"cmd": "task_new", "line": "Made-up secret one"}));
+    let titles = || -> Option<Vec<String>> {
+        let all: Value = serde_json::from_str(&std::fs::read_to_string(&seen).ok()?).ok()?;
+        Some(all.as_array()?.iter().map(|task| task["title"].as_str().unwrap().to_string()).collect())
+    };
+    let rows = || own()["rows"].as_array().map_or(0, Vec::len);
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    otto.wait_for("its task", |_| (rows() == 1).then_some(()));
+    assert_eq!(titles(), Some(vec!["Made-up secret one".to_string()]));
+    // Another since: there as it is opened again.
+    otto.call(json!({"cmd": "task_new", "line": "Made-up secret two"}));
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("rail:own-0"), 0.5, 0.5));
+    otto.wait_for("both", |_| (rows() == 2).then_some(()));
+    assert_eq!(titles().map(|all| all.len()), Some(2));
+    assert!(!otto.drawn()["config_ts"].to_string().contains("secret"), "the user's words");
 }
 
 /// Items of the status bar from `config.ts`: with a yes from before there were any, none runs until the user says so by a
