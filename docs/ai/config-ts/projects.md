@@ -58,13 +58,16 @@ declare function tags(title: string, how: {
 - Two providers may share a mark. Of two of one name the first has it, as today; what is open (a tab, a pane) comes before any.
 - **A `^` is kept with who gave it.** A tab's `^MST-1234` whose tab has closed since never becomes Jira's: only the provider it was taken from gives its context.
 - **Tickets become useful**: today a `^` is stored and nothing reads it. `context` is what it lacked.
+- **Only a name its list gives now** has its `context` run: a task's file may be shared, and `context` may put the name in a
+  command line. Any other `^` is told by name alone.
+- **Late or failed**, a card says so, as well as the context dot.
 
 **Context.** Run once, as the task starts, 5 s at most.
 
 - Its text (8,000 characters at most) goes into the first message, fenced and named as data from that provider, never as the person's words: a ticket may quote anyone.
 - The dot that lists what Taloplex added to a message lists it. Late or failed, the task starts without it, and the dot says so.
 - None for a routine's run, a draft or a task on another machine, as today.
-- With no `context`, an agent gets today's one line: where the note is.
+- An agent gets today's one line, where the note is, with a `context` or without.
 
 **When `list` runs.** At the start, then every 10 s while names show (the box, Tasks, the focus editor, a section that asks), and after a run of its section.
 The last answer is kept in Taloplex's folder: at the next start names are there at once, and if bun fails they stay. It is dropped as the
