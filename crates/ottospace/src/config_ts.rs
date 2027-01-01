@@ -413,14 +413,14 @@ impl Answers {
     }
 }
 
-/// What is run of a text: a command, a section's rows, a status item, a list of tags, or a city layer's pins for a repository (its folder and name).
+/// What is run of a text: a command, a section's rows, a status item, a list of tags, or a city layer's pins for a repository (its folder, its name, and the one the layer is for, or none).
 #[derive(Clone, Copy, PartialEq)]
 enum Of<'a> {
     Command,
     Rows,
     Item,
     Tags,
-    Pins(&'a str, &'a str, Option<&'a str>),
+    Pins([&'a str; 3], Option<&'a str>),
 }
 
 /// Runs `text`, then its command `call` if one is named, with what it may ask, for the titles it registers. `Err`: why
@@ -462,17 +462,17 @@ fn tagged(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicB
     }
 }
 
-/// Runs `text`, then `pins`, or `heat`, of its city layer `title` for `repo` (its folder and name), and before it the
+/// Runs `text`, then `pins`, or `heat`, of its city layer `title` for `repo` (as `Of::Pins`), and before it the
 /// layer's button `action`, if one is named.
 fn pins(
     bun: &Path,
     text: &str,
     title: &str,
-    (repo, action): ((&str, &str), Option<&str>),
+    (repo, action): ([&str; 3], Option<&str>),
     answers: Answers,
     quits: &AtomicBool,
 ) -> Result<Vec<Pin>, String> {
-    match said(bun, text, Some((Of::Pins(repo.0, repo.1, action), title, answers)), Some(quits))? {
+    match said(bun, text, Some((Of::Pins(repo, action), title, answers)), Some(quits))? {
         Said::Pins { pins } => Ok(pins),
         _ => Err("it gave no pins".into()),
     }
@@ -493,9 +493,11 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
         Some(Of::Rows) => (vec!["rows"], TIMEOUT),
         Some(Of::Item) => (vec!["item"], ITEM_TIMEOUT),
         Some(Of::Tags) => (vec!["tags"], ITEM_TIMEOUT),
-        Some(Of::Pins(folder, name, None)) => (vec!["pins", folder, name], CALL_TIMEOUT),
+        Some(Of::Pins([folder, name, only], None)) => (vec!["pins", folder, name, only], CALL_TIMEOUT),
         // The button's, then the read's.
-        Some(Of::Pins(folder, name, Some(button))) => (vec!["pins", folder, name, button], 2 * CALL_TIMEOUT),
+        Some(Of::Pins([folder, name, only], Some(button))) => {
+            (vec!["pins", folder, name, only, button], 2 * CALL_TIMEOUT)
+        }
         None => (vec![], TIMEOUT),
     };
     command.args(["--no-install", "host.ts"]).args(title).args(reads).current_dir(&dir.0).env("NO_COLOR", "1");
@@ -764,7 +766,12 @@ impl Workspace {
         let named =
             |dir: &str| self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir));
         let workspace = folder.map(named);
-        let repo = if let For::Pins(.., dir, _) = &what { named(dir) } else { String::new() };
+        let (repo, only) = if let For::Pins(_, title, _, dir, _) = &what {
+            let own = self.model.own_layers_at(dir).into_iter().find(|own| own.layer.title == *title);
+            (named(dir), own.and_then(|own| own.layer.repo.clone()).unwrap_or_default())
+        } else {
+            Default::default()
+        };
         let open = title.clone().map(|title| {
             let tx = tx.clone();
             Box::new(move |path| {
@@ -820,7 +827,7 @@ impl Workspace {
                 return ottospace_mac::wake::post();
             }
             if let For::Pins(_, title, ask, folder, action) = what {
-                let of = ((folder.as_str(), repo.as_str()), action.as_deref());
+                let of = ([folder.as_str(), &repo, &only], action.as_deref());
                 let said = kept.and_then(|text| pins(&bun()?, &text, &title, of, answers, &quits));
                 let _ = tx.send((Step::LayerPins { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
@@ -1171,6 +1178,16 @@ command(\"Codes\", async () => {{
         let web = dir.join("web").canonicalize().unwrap().to_str().unwrap().to_string();
         assert_eq!(only(dir.join("link").to_str().unwrap()), web);
         assert_eq!(only("~/not/there/"), format!("{}/not/there", std::env::var("HOME").unwrap()));
+        // Read for the repository it was picked in, never for the one its link leads to now.
+        let text = format!(
+            "import {{ cityLayer, forRepo }} from \"taloplex\";\nforRepo(\"{web}\", () => cityLayer(\"A\", {{ pins: () => [] }}));"
+        );
+        let read = |only: &str| {
+            let answers = Answers::kept_in(dir.join("data"));
+            pins(&bun, &text, "A", ([&web, "web", only], None), answers, &AtomicBool::new(false)).map(|pins| pins.len())
+        };
+        assert_eq!(read(&web), Ok(0));
+        assert!(read("/code/other").unwrap_err().ends_with("config.ts did not register it this time"));
         let why = |text: &str| said(text).map(|_| ()).unwrap_err();
         assert!(why("forRepo(\"web\", () => {});").ends_with("its folder is not a full path, or one from ~/"));
         assert!(why("forRepo(\"/a\", async () => {});").ends_with("what it adds is async"));
@@ -1191,7 +1208,7 @@ command(\"Codes\", async () => {{
                 "import {{ cityLayer }} from \"taloplex\";\nlet said = \"\";\ncityLayer(\"Mine\", {{ actions: {{ {actions} }}, pins: (repo) => [{{ path: repo.name + said }}] }});"
             );
             let answers = Answers::kept_in(dir.join("data"));
-            pins(&bun, &text, "Mine", (("/code/flow", "flow"), Some("One")), answers, &AtomicBool::new(false))
+            pins(&bun, &text, "Mine", (["/code/flow", "flow", ""], Some("One")), answers, &AtomicBool::new(false))
                 .map(|pins| pins[0].path.clone())
         };
         let (one, two) = ("One: (repo) => { said = \"1\"; repo.name = \"other\" }", "Two: () => { said = \"2\" }");

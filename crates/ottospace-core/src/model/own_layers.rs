@@ -218,7 +218,8 @@ impl Model {
     }
 
     pub(crate) fn city_layer_on(&self, folder: &str, id: u16) -> Option<&On> {
-        self.own_layers.on.get(&(folder.to_string(), id))
+        let here = self.own_layers_at(folder).iter().any(|own| own.id == id);
+        self.own_layers.on.get(&(folder.to_string(), id)).filter(|_| here)
     }
 
     /// The heat that colours the city of `folder`, once read, in place of the ground picked for every city.
@@ -321,11 +322,10 @@ impl Model {
         let live: BTreeMap<u16, bool> = self.own_layers().iter().map(|own| (own.id, own.built_in)).collect();
         // One that gives another kind now is off too: heat takes a ground's place, by the user's pick alone.
         let heat: BTreeMap<u16, bool> = self.own_layers().iter().map(|own| (own.id, own.layer.heat)).collect();
-        self.own_layers.on.retain(|(_, id), on| heat.get(id) == Some(&on.ground));
-        // For one repository now, and this is not it.
-        let apart = |(folder, id): &&(String, u16)| !self.own_layers_at(folder).iter().any(|own| own.id == *id);
-        let apart: Vec<_> = self.own_layers.on.keys().filter(apart).cloned().collect();
-        apart.iter().for_each(|at| drop(self.own_layers.on.remove(at)));
+        // And one for another repository now.
+        let here = |(folder, id): &&(String, u16)| self.city_layer_on(folder, *id).is_some();
+        let here: Vec<_> = self.own_layers.on.keys().filter(here).cloned().collect();
+        self.own_layers.on.retain(|at, on| here.contains(at) && heat.get(&at.1) == Some(&on.ground));
         let now = self.config_ts.on.clone();
         let other = |(at, on): (&(String, u16), &On)| {
             let built_in = live.get(&at.1) == Some(&true);
@@ -623,6 +623,13 @@ mod tests {
         let pick = |m: &mut Model, dir: &str| user(m, Step::Layer { folder: dir.into(), layer: 1 });
         assert!(pick(&mut m, "/else/app").is_empty(), "nothing runs for another");
         assert_eq!(pick(&mut m, "/code/app-fix").len(), 1);
+        // Another repository's checkout is there now: nothing of it is on.
+        let mut moved = of("/else/app");
+        moved.worktrees[0].path = "/code/app-fix".into();
+        m.update(Action::SetRepos { repos: vec![moved] }.sent_by(Origin::System));
+        assert!(m.city_layer_on("/code/app-fix", 1).is_none());
+        m.update(Action::SetRepos { repos: vec![of(DIR), of("/else/app")] }.sent_by(Origin::System));
+        assert!(m.city_layer_on("/code/app-fix", 1).is_some());
         // The file now says another repository: off where it was.
         assert!(run(&mut m, "b", "/else/app").is_empty());
         assert!(m.city_layer_on("/code/app-fix", 1).is_none());

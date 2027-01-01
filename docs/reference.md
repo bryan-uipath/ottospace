@@ -2937,7 +2937,7 @@ import { cityLayer, forRepo, shell } from "taloplex";
 forRepo("~/code/web", () => {
   cityLayer("To do", {
     pins: async ({ folder }) => {
-      const { out } = await shell.cmd("git grep -n TODO -- src", { cwd: folder, ok: [0, 1] }); // 1: none
+      const { out } = await shell.cmd("git grep -In TODO -- src", { cwd: folder, ok: [0, 1] }); // 1: none
       return out.split("\n").filter(Boolean).slice(0, 500).map((line) => {
         const [path, at] = line.split(":");
         return { path, line: Number(at), title: "TODO" };

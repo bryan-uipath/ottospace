@@ -300,7 +300,7 @@ export function forRepo(folder: string, add: () => void): void {
   }
   try {
     // What came after an `await` would be for every repository.
-    if ((add() as unknown) instanceof Promise) throw wrong("what it adds is async");
+    if (typeof (add() as any)?.then === "function") throw wrong("what it adds is async");
   } finally {
     only = undefined;
   }
