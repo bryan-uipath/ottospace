@@ -89,13 +89,12 @@ pub struct InLine {
 }
 
 /// The most names of each list `InLine::text` says.
-pub const IN_LINE_NAMES: usize = 8;
+const IN_LINE_NAMES: usize = 12;
 
 impl InLine {
     /// The first of `names`, and how many more: this one is never left out.
     pub fn names(names: &[String], at: Option<usize>) -> (Vec<(usize, &String)>, usize) {
-        let most = IN_LINE_NAMES;
-        let shown: Vec<_> = names.iter().enumerate().filter(|(n, _)| *n < most || Some(*n) == at).collect();
+        let shown: Vec<_> = names.iter().enumerate().filter(|(n, _)| *n < IN_LINE_NAMES || Some(*n) == at).collect();
         let more = names.len() - shown.len();
         (shown, more)
     }
@@ -295,7 +294,15 @@ impl Model {
 
     /// Said for a few seconds as information, until it leaves the line (`untell_queued`).
     fn tell_queued(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
-        let Some(text) = self.queued_said(&self.room_lines(), id) else { return };
+        let lines = self.room_lines();
+        let Some((line, _)) = Self::place_in(&lines, id) else { return };
+        // No place in line: it would be wrong as soon as the line moves.
+        let at = match (&line.repo, line.on.and_then(|on| self.workers.iter().find(|w| w.id == on))) {
+            (Some(repo), _) => format!(" in {}", crate::repos::name_of(repo)),
+            (None, Some(worker)) => format!(" on {}", worker.name),
+            (None, None) => String::new(),
+        };
+        let text = format!("Queued: at most {} run at once{at}. It starts by itself", self.line_most(line));
         self.queued_told = Some((id, text.clone()));
         effects.push(Effect::Told { text });
     }
@@ -380,10 +387,14 @@ impl Model {
             return lines;
         }
         // The machine's own limit apart: it holds all alike.
-        let mut places = Places { left: None, ..self.places_on(on) };
+        let all = self.places_on(on);
+        // While it is full, those a repository still has room for wait in its line, each of them behind the last.
+        let full = all.left == Some(0);
+        let mut places = Places { left: None, ..all };
         for id in waiting {
             let repo = self.tasks.get(id).and_then(|task| self.room_repo(task));
-            let held = repo.filter(|repo| !places.take(Some(repo))).map(String::from);
+            let held = repo.filter(|repo| if full { !places.has(Some(repo)) } else { !places.take(Some(repo)) });
+            let held = held.map(String::from);
             match lines.iter_mut().find(|line| line.repo == held) {
                 Some(line) => line.tasks.push(id),
                 None => lines.push(Line { on, repo: held, tasks: vec![id] }),
@@ -517,16 +528,21 @@ impl Model {
     /// `5 of 5 running`, what holds `line`. With no limit, or one just lifted: `5 running`.
     fn line_full(&self, line: &Line) -> String {
         let said = self.full_said(line.on, line.repo.as_deref());
-        let most = match (&line.repo, line.on.and_then(|on| self.workers.iter().find(|w| w.id == on))) {
-            (Some(repo), _) => self.repo_most(repo),
-            (None, Some(worker)) => self.machine_limit(worker),
-            (None, None) => self.most_here(),
-        };
+        let most = self.line_most(line);
         if most == 0 { said } else { said.replacen(" running", &format!(" of {most} running"), 1) }
     }
 
+    /// The limit that holds `line`. 0: none.
+    fn line_most(&self, line: &Line) -> usize {
+        match (&line.repo, line.on.and_then(|on| self.workers.iter().find(|w| w.id == on))) {
+            (Some(repo), _) => self.repo_most(repo),
+            (None, Some(worker)) => self.machine_limit(worker),
+            (None, None) => self.most_here(),
+        }
+    }
+
     /// Who runs, and who waits with task `id`, by name. None: it is not in line.
-    pub fn in_line_with(&self, id: TaskId) -> Option<InLine> {
+    pub(crate) fn in_line_with(&self, id: TaskId) -> Option<InLine> {
         // Most are in none: every task's card is asked for.
         self.tasks.get(id).filter(|task| self.waits_for_place(task))?;
         let lines = self.room_lines();
@@ -791,6 +807,23 @@ pub(super) mod tests {
         assert_eq!(m.room_line(None), [app]);
     }
 
+    /// This Mac full, its repository not: it waits behind those of its repository too, in this Mac's line.
+    #[test]
+    fn two_of_a_repository_with_one_place_wait_in_this_macs_line() {
+        let mut m = of_repos(1, 1);
+        enter(&mut m, "one >web");
+        let waits = ["two >app", "three >app"].map(|line| enter(&mut m, line).0);
+        let fact = |m: &Model, id| m.queued_said(&m.room_lines(), id).unwrap();
+        let said = |place: &str| format!("Queued · {place} · 1 of 1 running");
+        assert_eq!(waits.map(|id| fact(&m, id)), [said("next in line"), said("2nd in line")]);
+        let with = m.in_line_with(waits[1]).unwrap();
+        assert_eq!((with.running.len(), with.waiting.len(), with.at), (1, 2, 1));
+        // By project and by machine too.
+        let rows = m.project_groups(m.now).into_iter().flat_map(|group| group.rows);
+        let live: Vec<_> = rows.filter(|row| waits.contains(&row.id)).map(|row| row.live).collect();
+        assert_eq!(live, [Some(said("next in line")), Some(said("2nd in line"))]);
+    }
+
     /// A `#project`'s task, in no folder said, works in the notes: a repository with a limit counts and holds it.
     #[test]
     fn a_projects_task_counts_in_the_repository_of_its_notes() {
@@ -838,7 +871,7 @@ pub(super) mod tests {
         let mut m = limited(1, 1);
         enter(&mut m, "one");
         m.update(Action::OpenCompose { text: "two".into() }.sent_by(Origin::User));
-        let text = "Queued · next in line · 1 of 1 running".to_string();
+        let text = "Queued: at most 1 run at once. It starts by itself".to_string();
         let effects = m.update(Action::ComposeEnter.sent_by(Origin::User));
         assert!(effects.contains(&Effect::Told { text: text.clone() }), "{effects:?}");
         assert!(!effects.iter().any(|e| matches!(e, Effect::Notice { .. })));
@@ -863,13 +896,13 @@ pub(super) mod tests {
         let (running, waiting) = (names(&["works"]), names(&["urgent", "asks"]));
         assert_eq!(card, InLine { place, full, running, waiting, at: 1 });
         let queue = crate::chat_page::queue(&m, m.chat(&Subject::Task(asks)).unwrap()).unwrap();
-        assert_eq!(queue.when.as_deref(), Some("2nd in line · 1 of 1 running: ⌘↵ sends now"));
+        assert_eq!(queue.when.as_deref(), Some("2nd in line · 1 of 1 running"));
         let tip = "1 of 1 running:\n  works\nIn line:\n  1. urgent\n  2. asks (this one)";
         assert_eq!(queue.tip.as_deref(), Some(tip));
         // A long line: the first, and this one.
-        let many: Vec<String> = (1..=12).map(|n| n.to_string()).collect();
-        let (shown, more) = InLine::names(&many, Some(10));
-        assert_eq!((shown.len(), shown.last().unwrap().0, more), (9, 10, 3));
+        let many: Vec<String> = (1..=16).map(|n| n.to_string()).collect();
+        let (shown, more) = InLine::names(&many, Some(14));
+        assert_eq!((shown.len(), shown.last().unwrap().0, more), (13, 14, 3));
         let works = m.tasks.list.iter().find(|task| task.title == "works").unwrap().id;
         assert_eq!(m.card(works, 1_000).unwrap().line, None);
     }

@@ -18,7 +18,7 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
 
 - **Seen**: under Later, first, `Queued · 2nd in line · 5 of 5 running`: that it waits, its place, and why. Its hover card, and the
   tip of a conversation's queue, name who runs and who waits. Filed from the box it is said for a few seconds as information
-  (`Effect::Told`), gone at once when it starts (`Untold`); a reply's queue says it, no toast.
+  (`Queued: at most 5 run at once. It starts by itself`, no place: it goes stale; `Effect::Told`), gone at once when it starts (`Untold`); a reply's queue says it, no toast.
 - **Held by its repository** (`Queued · next in line · 3 of 3 running in app`): a line of its own; other repositories' tasks pass it, and it takes no place
   of the Mac's. Its repository is its new worktree's, else that of the checkout it works in.
 - **Set**: the menu of the repository's name in Repos (`Action::RepoLimit`), the user's alone; not in a group or under

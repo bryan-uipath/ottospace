@@ -18440,11 +18440,15 @@ impl Model {
             // Captured and on hold keep their age: the heading says they wait.
             row.fact = Some(tasks::when(self.back_at(task), now));
         }
-        // In line: why it waits, on a line of its own, in place of an age.
-        if let Some(queued) = self.queued_said(lines, task.id) {
+        self.say_queued(&mut row, lines);
+        row
+    }
+
+    /// In line: why it waits, on a line of its own, in place of an age. In every view.
+    fn say_queued(&self, row: &mut TaskRow, lines: &[room::Line]) {
+        if let Some(queued) = self.queued_said(lines, row.id) {
             (row.live, row.fact) = (Some(queued), None);
         }
-        row
     }
 
     /// The Tasks section's State view as drawn: Needs you, Running, Sleeping, Later (captured and
@@ -18538,9 +18542,10 @@ impl Model {
     fn drawn_groups(&self, view: TasksView, now: u64) -> Vec<ProjectGroup> {
         let groups = self.named_groups(view);
         let (folded_groups, open_done) = self.named_folds(view);
-        let folds = self.project_folds(&groups);
+        let (folds, lines) = (self.project_folds(&groups), self.room_lines());
         let row = |(group, task): &(tasks::Group, &Task)| {
             let mut row = self.task_row(task, *group, now);
+            self.say_queued(&mut row, &lines);
             row.fold = folds.fold(task.id);
             // Its heading names the machine: its rows need not.
             row.machine = row.machine.filter(|_| view != TasksView::Machine);

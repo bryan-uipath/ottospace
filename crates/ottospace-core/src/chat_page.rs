@@ -2237,12 +2237,17 @@ fn queue_when(
     m: &crate::model::Model,
     chat: &crate::model::chat::Chat,
     line: Option<&crate::model::room::InLine>,
+    sends: bool,
 ) -> Option<String> {
     let said = match () {
         _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
         // Another program's session: ↵ cannot send here until Take over.
         _ if m.held_away(chat) => Some("waiting for you: take over here first"),
-        _ if let Some(line) = line => return Some(format!("{} · {}: ⌘↵ sends now", line.place, line.full)),
+        _ if let Some(line) = line => {
+            // Its Send now says the key.
+            let now = if sends { "" } else { ": ⌘↵ sends now" };
+            return Some(format!("{} · {}{now}", line.place, line.full));
+        }
         _ if chat.held && m.reply_waits(&chat.subject) => Some("waiting for you: ↵ waits for room"),
         _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
         _ if !chat.transcript.live => Some("once the agent runs again"),
@@ -2268,8 +2273,9 @@ pub fn queue(m: &crate::model::Model, chat: &crate::model::chat::Chat) -> Option
     let now = send_now_tip(m.send_now_stops(&chat.subject));
     let rows = queue.iter().map(|q| Queued { id: q.id, text: m.queued_line(q), edit: q.draft.is_none() });
     let line = chat.lined.then(|| chat.subject.task().and_then(|id| m.in_line_with(id))).flatten();
-    let (when, tip) = (queue_when(m, chat, line.as_ref()), line.map(|line| line.text()));
-    Some(Queue { when, tip, now: m.queue_sends(&chat.subject).then_some(now), rows: rows.collect() })
+    let sends = m.queue_sends(&chat.subject);
+    let (when, tip) = (queue_when(m, chat, line.as_ref(), sends), line.map(|line| line.text()));
+    Some(Queue { when, tip, now: sends.then_some(now), rows: rows.collect() })
 }
 
 /// Task `id`'s brief readout, while it has a row (`Model::brief_row`); `open` only by the user's click.
