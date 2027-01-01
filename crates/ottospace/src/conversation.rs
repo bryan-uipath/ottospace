@@ -37,6 +37,7 @@ use crate::look::rgb;
 use crate::markdown::{self, Align, Block, Callout, Span};
 use crate::scrollbar::Fade;
 use crate::text_runs::Runs;
+use crate::workers::briefs::Given;
 use crate::{Tooltip, Workspace};
 
 /// Whose markdown is drawn, for its links and pictures: a conversation's (inside its task's
@@ -729,10 +730,18 @@ impl Workspace {
         subject: &Subject,
         worker: ottospace_core::workers::WorkerId,
         start: &Start,
+        brief: Option<&str>,
     ) -> Result<Option<String>, String> {
         let Start::New(launch) = start else { return Err("a worker's session goes on only while it runs".into()) };
-        let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task_id = subject.task().ok_or("a worker runs tasks only")?;
+        // A moved task's agent has them told already: its kept job says so after a quit. Still being written: they
+        // join its job then (`captures_kept`).
+        let kept = self.model.tasks.get(task_id).and_then(|task| task.job.as_ref());
+        let resumed = kept.is_some_and(|j| j.resumes() && j.worker == worker && j.work.is_some());
+        let moved = resumed || self.model.work_of(task_id).is_some();
+        let brief = brief.filter(|_| !moved && !self.workers.jobs.waits(task_id));
+        let mut given = brief.map(|_| self.given_of(task_id, launch.images.len())).unwrap_or_default();
+        let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
         let moved = self.model.work_of(task_id);
@@ -740,6 +749,20 @@ impl Workspace {
         let fresh = kept.is_none();
         let mut left = Vec::new();
         let record = match kept {
+            // Kept with no brief (a quit while its captures were written, or an older build): told now if its worker
+            // cannot have it, else its pictures would go unnamed.
+            Some(mut record) if !record.prompt.contains(agents::BRIEF_BELOW) => {
+                match record.stage {
+                    ottospace_core::workers::JobState::Unsent => record.prompt += &given.text,
+                    // Its prompt is sent again as it was, so without them.
+                    _ => {
+                        if !std::mem::take(&mut given.images).is_empty() {
+                            left.push("its captures (an older Taloplex sent it)".into());
+                        }
+                    }
+                }
+                record
+            }
             Some(record) => record,
             None => {
                 // The worker grants a folder by its repository's name: the alias its routing checked.
@@ -760,7 +783,7 @@ impl Workspace {
                     own: (moved.is_none() && alias != ottospace_core::workers::HOME_ALIAS)
                         .then(|| launch.title.clone()),
                     alias,
-                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]),
+                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]) + &given.text,
                     policy_rev: w.policy_rev,
                     effort: launch.effort.clone(),
                     told: told.text,
@@ -774,8 +797,10 @@ impl Workspace {
         };
         let job = ottospace_link::msg::JobId(record.id.clone());
         let unsent = record.stage == ottospace_core::workers::JobState::Unsent;
+        left.extend(given.left.into_iter().filter(|_| unsent));
         let (name, up) = (w.name.clone(), w.link == ottospace_core::workers::Link::Up);
-        let images = self.images_of(&launch.images);
+        // As the brief names them: its own first.
+        let images = [given.images, self.images_of(&launch.images)].concat();
         let remote = self.workers.jobs.start(worker, task_id, record);
         self.workers.jobs.picture(&job, &images);
         // What a worker's `Start` cannot carry is said, never dropped unseen.
@@ -811,6 +836,22 @@ impl Workspace {
         };
         self.drawer.native.insert(subject.clone(), native);
         Ok(None)
+    }
+
+    /// Task `id`'s captures for a machine, beside `pasted` images.
+    fn given_of(&mut self, id: TaskId, pasted: usize) -> Given {
+        self.brief_of(id).map_or_else(Given::gone, |shown| Given::of(shown, pasted))
+    }
+
+    /// Task `id`'s captures are written: a job of its that waited for them has them, and may start.
+    pub(crate) fn captures_kept(&mut self, id: TaskId) {
+        let pasted = self.model.tasks.get(id).map(|task| task.images.clone()).unwrap_or_default();
+        if self.workers.jobs.unsent(id) {
+            let given = self.given_of(id, pasted.len());
+            let images = [given.images, self.images_of(&pasted)].concat();
+            self.workers.jobs.captured(id, &given.text, &images, &given.left);
+        }
+        self.workers.jobs.wait(id, false);
     }
 
     /// True if the conversation is drawn natively: its agent runs so; or no terminal of it does
@@ -1466,12 +1507,20 @@ impl Workspace {
             let sent =
                 crate::ui::dialog::row("Sent", small("`Task: ` before your words, the tags read out of them".into()));
             let folder = added.folder.clone().map(|folder| crate::ui::dialog::row("Folder", small(folder)));
+            let context = (!added.context.is_empty()).then(|| {
+                let said = |(name, gave): &(String, bool)| {
+                    if *gave { name.clone() } else { format!("{name} (nothing given)") }
+                };
+                let all: Vec<String> = added.context.iter().map(said).collect();
+                crate::ui::dialog::row("Tags", small(format!("what config.ts gave of {}", all.join(", "))))
+            });
             let routine = added
                 .authoring
                 .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
             // Past its room it scrolls: it never covers the message box.
             let rows = div().id("chat-context-rows").max_h(px(room.clamp(0., 240.))).overflow_y_scroll();
-            let rows = rows.flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
+            let rows =
+                rows.flex().flex_col().gap_1().pl_3().child(sent).children(context).children(guidance).children(tools);
             let rows = rows.children(brief).children(skills).children(folder).children(routine);
             let id = format!("chat-context-list:{key}");
             // Marked only in a test run: a mark is a sneak target, and the list does nothing.
@@ -2513,6 +2562,7 @@ impl Workspace {
                     "context": chat.added.as_ref().map(|added| serde_json::json!({
                         "items": added.count(), "via": added.via, "tools": added.tools.len(),
                         "briefed": added.briefed, "folder": added.folder.is_some(),
+                        "tags": added.context.iter().map(|(_, gave)| gave).collect::<Vec<_>>(),
                         "open": look.is_some_and(|look| look.context),
                     })),
                 }),
@@ -2697,7 +2747,7 @@ pub(crate) fn image_file(dir: &Path, image: &ottospace_core::tasks::Pasted) -> O
 }
 
 /// `name` in `dir`: a regular file in a folder, neither a symlink.
-fn plain_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn plain_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
     // The folder itself a folder, not a symlink to one elsewhere.
     if !std::fs::symlink_metadata(dir).ok()?.file_type().is_dir() {
         return None;

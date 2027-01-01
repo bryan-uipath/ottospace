@@ -465,7 +465,10 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
-            0 if self.rng.coin() => MenuOf::TaskProject(self.task()),
+            0 if self.rng.coin() => {
+                let id = self.task();
+                self.rng.pick(&[MenuOf::TaskProject(id), MenuOf::TaskRepo(id), MenuOf::HeadRepo(id)])
+            }
             2 if self.rng.one_in(3) => MenuOf::ProjectPriority(self.project_path()),
             1 if self.rng.one_in(3) => MenuOf::Task(self.task()),
             1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
@@ -1161,7 +1164,10 @@ impl Gen<'_> {
     fn repo_dirs(&mut self) -> RepoDirs {
         // `/code`: a folder of repositories, from the old settings: a group.
         let dir = |g: &mut Self| if g.rng.one_in(4) { "/code".to_string() } else { g.name(DIRS) };
-        let entry = |g: &mut Self| RepoDir { pinned: g.rng.one_in(3), ..RepoDir::new(&dir(g), "") };
+        let entry = |g: &mut Self| {
+            let (pinned, max_running_tasks) = (g.rng.one_in(3), g.rng.below(3));
+            RepoDir { pinned, max_running_tasks, ..RepoDir::new(&dir(g), "") }
+        };
         let dirs = (0..self.rng.below(4)).map(|_| entry(self)).map(|d| RepoDir { path: d.text.clone(), ..d }).collect();
         let (fixed, worktrees) = (self.rng.below(4) == 0, self.rng.coin().then(|| "/w".into()));
         RepoDirs { dirs, fixed, worktrees, clone: self.rng.coin().then(|| "/code".into()) }
@@ -2193,6 +2199,7 @@ const MAKERS: &[Make] = &[
         id: g.task(),
         // A file as written: made up, now and then empty.
         text: g.rng.pick(&["", "## General\n- [k] x\n", "## /code/app\n- [e] y\n"]).into(),
+        machine: g.rng.coin(),
     },
     |g| Action::TaskSetState { id: g.task(), state: g.state() },
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
@@ -3709,6 +3716,7 @@ const MAKERS: &[Make] = &[
     |g| Action::WorktreeDelete { path: g.checkout() },
     |_| Action::WorktreesDelete,
     |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
+    |g| Action::RepoLimit { path: g.name(DIRS), most: g.rng.below(3) },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
@@ -3919,6 +3927,9 @@ const MAKERS: &[Make] = &[
         use crate::model::config_ts::{Own, Registered, Step};
         use crate::model::own_layers::{OwnLayer, Pin};
         use crate::model::own_sections::{Icon, OwnSection, Row};
+        use crate::model::own_status::{Allowed, Item, OwnStatus};
+        use crate::model::own_tags::{Mark, OwnTags, Tag};
+        use crate::model::tag_context::Context;
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
@@ -3926,12 +3937,39 @@ const MAKERS: &[Make] = &[
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
             let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
-            let layers = if g.rng.coin() { vec![OwnLayer { title: "Sentry".into() }] } else { vec![] };
-            Registered { commands: vec![own(g)], sections: if g.rng.coin() { vec![section] } else { vec![] }, layers }
+            let status =
+                |id: &str| OwnStatus { title: "It".into(), id: id.into(), every: 10_000, chars: 12, workspace: true };
+            let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
+            let layers = if g.rng.coin() {
+                vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()] }]
+            } else {
+                vec![]
+            };
+            let sections = if g.rng.coin() { vec![section] } else { vec![] };
+            let list = |title: &str, mark| OwnTags { title: title.into(), mark, context: true, every: 10_000 };
+            let tags =
+                if g.rng.coin() { vec![list("Mine", Mark::PartOf), list("Tickets", Mark::PointsAt)] } else { vec![] };
+            Registered { commands: vec![own(g)], sections, statuses, tags, layers }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
         let (folder, layer) = (g.repo_path(), g.rng.below(2) as u16);
-        Action::ConfigTs(match g.rng.below(22) {
+        let tags = |g: &mut Gen| {
+            let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
+            vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
+        };
+        Action::ConfigTs(match g.rng.below(35) {
+            32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
+            27 => {
+                let points = ("Tickets".into(), Mark::PointsAt, tags(g));
+                Step::TagsKept { hash: hash(g), lists: vec![("Mine".into(), Mark::PartOf, tags(g)), points] }
+            }
+            28 | 29 => Step::TagsRead { title: g.name(&["Mine", "Tickets"]).into() },
+            33 | 34 => {
+                let one = Context { text: g.rng.coin().then(|| g.text()), error: g.rng.one_in(3).then(|| g.text()) };
+                let said = if g.rng.coin() { Ok(vec![one.clone(), one]) } else { Err(g.text()) };
+                Step::ContextSaid { ask: g.rng.below(40) as u64, said }
+            }
+            30 | 31 => Step::TagsSaid { now: g.m.now, said: if g.rng.coin() { Ok(tags(g)) } else { Err(g.text()) } },
             17 | 18 => Step::Layer { folder, layer },
             19 => Step::LayerRefresh { folder, layer },
             20 => {
@@ -3946,6 +3984,17 @@ const MAKERS: &[Make] = &[
                 let beside = g.rng.coin().then(|| g.pane());
                 Step::PinOpen { folder, layer, read, pin, browser: g.rng.coin(), beside }
             }
+            22 | 23 => Step::ItemRead { id: g.name(&["one", "two"]).into() },
+            24 | 25 => {
+                let open = Some(g.name(&["https://example.com/", "/s/a.md", "file:///s"]).to_string());
+                let said = if g.rng.coin() {
+                    Ok(Some(Item { text: g.text(), open, ..Item::default() }))
+                } else {
+                    Err(g.text())
+                };
+                Step::ItemSaid { now: g.m.now, said }
+            }
+            26 => Step::ItemClick { id: g.name(&["one", "two"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
@@ -3977,7 +4026,9 @@ const MAKERS: &[Make] = &[
             4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => {
                 let (file, on) = (g.rng.coin().then(|| hash(g)), g.rng.coin().then(|| hash(g)));
-                Step::Read { file, on, reloads: g.rng.coin(), saved: g.rng.coin() }
+                let one = || Allowed::These(vec!["one".into()]);
+                let items = if g.rng.coin() { one() } else { Allowed::All };
+                Step::Read { file, on, reloads: g.rng.coin(), saved: g.rng.coin(), items }
             }
         })
     },
@@ -4321,7 +4372,8 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
-        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo")];
+        let two = "claude/claude-opus-5-6@high | codex/gpt-6-astra";
+        let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo"), Some(two)];
         let saved = (0..g.rng.below(3))
             .map(|_| {
                 let (name, runner, model) =
@@ -4335,7 +4387,8 @@ const MAKERS: &[Make] = &[
     |g| {
         // Memories read back: an agent's name of the pool's, its text made up.
         let memories = (0..g.rng.below(3)).map(|_| (g.name(AGENTS), g.text())).collect();
-        Action::SetAgentMemories { memories }
+        let machines = (0..g.rng.below(3)).map(|_| (g.rng.pick(&["this Mac", "atlas"]).into(), g.text())).collect();
+        Action::SetAgentMemories { memories, machines }
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::DispatcherJob {
@@ -6538,8 +6591,10 @@ fn check(m: &Model) -> Result<(), String> {
         let line = m.compose_line().map(String::as_str).unwrap_or_default();
         ensure!(line.is_char_boundary(menu.start) && menu.start <= line.len(), "the dropdown hangs off the line");
     }
-    let (aliases, targets): (Vec<&String>, Vec<(RefKind, Option<u32>, &Option<String>)>) =
-        m.compose_refs.iter().map(|r| (&r.name, (r.kind, r.id, &r.bundle))).unzip();
+    // A tag's target is its name: what tells two apart is their names.
+    let aliases: Vec<&String> = m.compose_refs.iter().map(|r| &r.name).collect();
+    let others = m.compose_refs.iter().filter(|r| r.kind != RefKind::Tag);
+    let targets: Vec<(RefKind, Option<u32>, &Option<String>)> = others.map(|r| (r.kind, r.id, &r.bundle)).collect();
     ensure!(
         unique(&aliases) && unique(&targets),
         "the line points at one thing twice, or two by one name: {aliases:?}"
@@ -6697,6 +6752,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if let Some(id) = confirm.audit => m.audited(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
+            None if let Some(ids) = &confirm.config_ts_items => !ids.is_empty() && m.items_ask(ids),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
@@ -6900,10 +6956,12 @@ fn check(m: &Model) -> Result<(), String> {
     // A row's menu is of a row the open section lists, on one of its items.
     if let Some((menu, items)) = m.row_menu() {
         let listed = match &menu.row {
-            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.task_listed(*id),
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) | MenuOf::TaskRepo(id) => {
+                m.task_listed(*id)
+            }
             MenuOf::Row(row) => m.list_rows().contains(row),
             // The header's ⋯ and `P3 ▾`: of the conversation on show.
-            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadPriority(id) => {
+            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadRepo(id) | MenuOf::HeadPriority(id) => {
                 m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
             }
             MenuOf::ProjectPriority(path) => m.list_rows().contains(&ListRow::ProjectEntry(path.clone())),
@@ -10753,7 +10811,7 @@ impl Run {
                     // What the user asked the dispatcher to start, over the limit: filed for room.
                     let asked = origin == Origin::System
                         && matches!(action, Action::AskRouted { .. })
-                        && !m.room_lines().concat().is_empty();
+                        && m.room_lines().iter().any(|line| !line.tasks.is_empty());
                     ensure!(
                         fired || spent || asked || origin == Origin::User,
                         "{origin:?}'s {action:?} wrote the arms"
@@ -10765,7 +10823,7 @@ impl Run {
                             action,
                             Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere
                         ) || (matches!(action, Action::RowMenuChoose { .. })
-                            && m.room_lines().iter().skip(1).any(|line| !line.is_empty())));
+                            && m.workers.iter().any(|w| !m.room_line(Some(w.id)).is_empty())));
                     ensure!(
                         arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"
@@ -11017,6 +11075,8 @@ impl Run {
                         action,
                         Action::RepoAdd { .. }
                             | Action::RepoRemove { .. }
+                            | Action::RepoLimit { .. }
+                            | Action::RowMenuChoose { .. }
                             | Action::QuitConfirm
                             | Action::ReorderDrop
                             | Action::CloneDone { .. }
@@ -11334,12 +11394,44 @@ impl Run {
                     });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
                 }
+                // One the user lets run by itself, of the text turned on.
+                Effect::ConfigTsItem { hash, id, .. } => ensure!(
+                    m.features.on(Feature::ConfigTs)
+                        && m.config_ts.on.as_ref() == Some(hash)
+                        && m.config_ts.items.lets(id),
+                    "{action:?} reads an item the user did not let run"
+                ),
+                Effect::ConfigTsTagsRead { hash, title } => ensure!(
+                    m.features.on(Feature::ConfigTs)
+                        && m.config_ts.on.as_ref() == Some(hash)
+                        && m.config_ts.items.lets(&crate::model::own_tags::tags_title(title)),
+                    "{action:?} reads tags the user did not let run"
+                ),
+                // As a task's agent starts alone, and only of lists the user let run.
+                Effect::ConfigTsContext { hash, asked, .. } => ensure!(
+                    m.features.on(Feature::ConfigTs)
+                        && m.config_ts.on.as_ref() == Some(hash)
+                        && !m.starting.is_empty()
+                        && asked.iter().all(|(of, _)| m.config_ts.items.lets(&crate::model::own_tags::tags_title(of))),
+                    "{action:?} asks a list the user did not let run"
+                ),
+                Effect::ConfigTsTagsKeep { hash, .. } => {
+                    ensure!(m.config_ts.on.as_ref() == Some(hash), "{action:?} keeps the tags of another text")
+                }
+                Effect::ConfigTsItems { .. } => ensure!(
+                    user || matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Ran { .. })),
+                    "{origin:?}'s {action:?} lets items run"
+                ),
                 // Of a layer that is on alone, of the text turned on or Taloplex's own; picked by the user alone.
-                Effect::ConfigTsPins { hash, title, folder, ask: _ } => {
+                Effect::ConfigTsPins { hash, title, folder, action: button, ask: _ } => {
                     let all = m.city_layers_on(folder);
                     let on = all.iter().any(|(own, _)| own.layer.title == *title && own.built_in == hash.is_none());
                     ensure!(on && origin != Origin::Socket, "{origin:?}'s {action:?} reads {title:?}");
                     ensure!(hash.is_none() || m.config_ts.on == *hash, "{action:?} reads a text not on");
+                    // A button runs by the user's press alone.
+                    let pressed =
+                        user && matches!(action, Action::ConfigTs(crate::model::config_ts::Step::LayerAct { .. }));
+                    ensure!(button.is_none() || pressed, "{origin:?}'s {action:?} pressed one");
                 }
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
@@ -12505,12 +12597,15 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
-    if let Action::SetAgentMemories { memories } = &sent.action {
-        let memories: Vec<String> =
-            memories.iter().map(|(name, text)| format!("({name:?}.into(), {text:?}.into())")).collect();
+    if let Action::SetAgentMemories { memories, machines } = &sent.action {
+        let said = |of: &[(String, String)]| {
+            let each = of.iter().map(|(name, text)| format!("({name:?}.into(), {text:?}.into())"));
+            each.collect::<Vec<_>>().join(", ")
+        };
         return format!(
-            "Action::SetAgentMemories {{ memories: vec![{}] }}.sent_by(Origin::{:?})",
-            memories.join(", "),
+            "Action::SetAgentMemories {{ memories: vec![{}], machines: vec![{}] }}.sent_by(Origin::{:?})",
+            said(memories),
+            said(machines),
             sent.origin
         );
     }
@@ -12737,6 +12832,18 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Own" | "Registered") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::model::config_ts::{token}")
             }
+            _ if matches!(token.as_str(), "OwnStatus" | "Item") && text.get(end + 1) == Some(&'{') => {
+                out += &format!("crate::model::own_status::{token}")
+            }
+            _ if matches!(token.as_str(), "OwnTags" | "Tag") && text.get(end + 1) == Some(&'{') => {
+                out += &format!("crate::model::own_tags::{token}")
+            }
+            _ if matches!(token.as_str(), "PartOf" | "PointsAt") => {
+                out += &format!("crate::model::own_tags::Mark::{token}")
+            }
+            _ if token == "Context" && out.starts_with("Action::ConfigTs") => {
+                out += "crate::model::tag_context::Context"
+            }
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",
             _ if token == "Pin" => out += "crate::model::own_layers::Pin",
@@ -12763,6 +12870,10 @@ fn code(sent: &Envelope) -> String {
             _ => out += &token,
         }
         at = end;
+    }
+    if let Action::ConfigTs(_) = &sent.action {
+        // A map: `MAKERS` sends none in it.
+        out = out.replace("about: {}", "about: Default::default()");
     }
     if let Action::SetAppletGrants { .. } = &sent.action {
         // A map, whose `Debug` is no code: `MAKERS` sends none in it.
@@ -13883,7 +13994,7 @@ fn a_members_memory_is_not_in_its_tasks_file() {
     replay(&[
         Action::SetSavedAgents { saved: vec![], dir: Some("/home/agents".into()) }.sent_by(Origin::User),
         restore_tasks(tasks, 54).sent_by(Origin::System),
-        Action::AgentMemory { id: 54, text: "## General\n- [k] x\n".into() }.sent_by(Origin::Socket),
+        Action::AgentMemory { id: 54, text: "## General\n- [k] x\n".into(), machine: false }.sent_by(Origin::Socket),
         Action::RemoteMessage { task: 53, text: "rebase it".into() }.sent_by(Origin::Remote(grants)),
     ])
     .unwrap();

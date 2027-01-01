@@ -93,7 +93,7 @@ impl Confirm {
             && self.audit.is_none()
             && self.note.is_none()
             && self.applet.is_none()
-            && self.config_ts.is_none()
+            && !self.runs_config_ts()
             && self.factory.is_none()
             && self.review.is_empty()
     }

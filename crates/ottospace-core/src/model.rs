@@ -276,6 +276,9 @@ pub struct Confirm {
     /// Not the quit question: "Turn on config.ts?" for the text of this SHA-256 (`config_ts`). In the state as `true`.
     #[serde(serialize_with = "named")]
     pub config_ts: Option<String>,
+    /// Not the quit question: "Let these run by themselves?" for the status bar items of these ids. In the state as `true`.
+    #[serde(serialize_with = "named")]
+    pub config_ts_items: Option<Vec<String>>,
     /// Not the quit question: "Turn on this factory?" for this file and its agents as they are (`factory_run`). In the
     /// state as `true`.
     #[serde(serialize_with = "named")]
@@ -355,6 +358,14 @@ impl Confirm {
             _ if self.audit.is_some() => ("Keep it", "Delete record"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
+            _ if self.config_ts_items.is_some() => (
+                "Cancel",
+                if self.config_ts_items.as_ref().is_some_and(|ids| ids.len() == 1) {
+                    "Let it run"
+                } else {
+                    "Let them run"
+                },
+            ),
             _ if self.factory.is_some() => ("Cancel", "Turn on"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
@@ -422,6 +433,9 @@ impl Confirm {
         if self.config_ts.is_some() {
             return "Turn on config.ts?".into();
         }
+        if let Some(ids) = &self.config_ts_items {
+            return if ids.len() == 1 { "Let this run by itself?" } else { "Let these run by themselves?" }.into();
+        }
         if self.factory.is_some() {
             return "Turn on this factory?".into();
         }
@@ -450,7 +464,12 @@ impl Confirm {
 
     /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || !self.review.is_empty() || self.config_ts.is_some() || self.factory.is_some()
+        self.destroys() || !self.review.is_empty() || self.runs_config_ts() || self.factory.is_some()
+    }
+
+    /// Its yes lets `config.ts`, or a status bar item of it, run: the user's alone.
+    pub fn runs_config_ts(&self) -> bool {
+        self.config_ts.is_some() || self.config_ts_items.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -602,9 +621,17 @@ fn short(home: Option<&str>, path: &str) -> String {
     }
 }
 
-/// True if two references are to one thing: the same tab, pane, mark or app.
+/// The reference to `tag` of the list `of`. Not its title: that is the list's to say.
+fn given_ref(of: &str, tag: &own_tags::Tag) -> Ref {
+    let (name, of) = (tag.name.clone(), Some(of.to_string()));
+    Ref { kind: RefKind::Tag, name, of, id: None, title: None, app: None, cwd: None, program: None, bundle: None }
+}
+
+/// True if two references are to one thing: the same tab, pane, mark, app or tag.
 fn same_target(a: &Ref, b: &Ref) -> bool {
-    (a.kind, a.id, &a.bundle) == (b.kind, b.id, &b.bundle)
+    // A tag has no id: its name in its list.
+    let named = |r: &Ref| (r.kind == RefKind::Tag).then(|| (r.of.clone(), r.name.clone()));
+    (a.kind, a.id, &a.bundle, named(a)) == (b.kind, b.id, &b.bundle, named(b))
 }
 
 /// A terminal pane as the shell last saw it, for a `^reference` to tell panes apart.
@@ -1680,10 +1707,11 @@ pub enum Action {
         read: bool,
     },
     /// Task `id`'s agent saved to its memory (`agent_memory`, checked by `Model::memory_op`):
-    /// `text`, its file as written. Only a client's, with the task's pass.
+    /// `text`, its file as written; with `machine`, its machine's. Only a client's, with the task's pass.
     AgentMemory {
         id: TaskId,
         text: String,
+        machine: bool,
     },
     /// The shell writes `layout.json`, or does not (nothing is kept, or the last write failed).
     LayoutSaved {
@@ -3538,6 +3566,12 @@ pub enum Action {
     /// Delete Done Worktrees… (the palette, the Repos header): "Delete N done worktrees?" first,
     /// for every one `worktree_done` marks. The user's alone.
     WorktreesDelete,
+    /// A repository's menu: the most of its tasks that run at once on this Mac, kept in the settings (0: no limit).
+    /// The user's alone.
+    RepoLimit {
+        path: String,
+        most: usize,
+    },
     /// Lock worktree or Unlock worktree on a linked worktree's row (`git worktree lock`). The user's alone.
     WorktreeLock {
         path: String,
@@ -3856,6 +3890,8 @@ pub enum Action {
     /// name and its file's text. The shell's alone; never in the state.
     SetAgentMemories {
         memories: Vec<(String, String)>,
+        /// Each machine's notes, the same way (`machines/<name>.md`).
+        machines: Vec<(String, String)>,
     },
     /// Run the listed routine `name` now: a task, its run, filed and started in its conversation
     /// (`Model::routine_run`). One already running is shown instead. Only the user's.
@@ -3982,7 +4018,8 @@ pub enum Action {
     /// pane, to comment on (⌘↵ files the comments as its draft) or edit. A built-in with no file
     /// gets one first, written as it runs now (`Effect::AgentSeed`); the worker with no saved
     /// default, the box for a draft (`AgentDraft`). Only the user's. `memory`: its memory's file
-    /// instead (`<name>.memory.md`), written first as a new one's (`memory::seed`) if none.
+    /// instead (`<name>.memory.md`), written first as a new one's (`memory::seed`) if none; of `%atlas`,
+    /// that machine's notes.
     AgentOpen {
         name: String,
         memory: bool,
@@ -4954,6 +4991,7 @@ impl Action {
             | Action::WorktreeDelete { .. }
             | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
+            | Action::RepoLimit { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
@@ -5602,7 +5640,10 @@ impl Action {
                 config_ts::Step::Called { .. }
                 | config_ts::Step::BuiltIn { .. }
                 | config_ts::Step::SectionRead
-                | config_ts::Step::SectionRows { .. },
+                | config_ts::Step::SectionRows { .. }
+                | config_ts::Step::ItemSaid { .. }
+                | config_ts::Step::TagsSaid { .. }
+                | config_ts::Step::ContextSaid { .. },
             ) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
@@ -6049,6 +6090,7 @@ impl Action {
             | Action::WorktreeDelete { .. }
             | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
+            | Action::RepoLimit { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
@@ -6721,13 +6763,40 @@ pub enum Effect {
         title: String,
         ask: u64,
     },
-    /// Run `pins` of its city layer `title` for the checkout at `folder` (`config_ts::Step::LayerPins`). No `hash`: one of
-    /// `config.builtins.ts`.
+    /// Read its status item `id` (`config_ts::Step::ItemSaid`), of the text kept of `hash`.
+    ConfigTsItem {
+        hash: String,
+        id: String,
+    },
+    /// Read its list of tags `title` (`config_ts::Step::TagsSaid`), of the text kept of `hash`.
+    ConfigTsTagsRead {
+        hash: String,
+        title: String,
+    },
+    /// Keep what its lists of tags gave, by title, for the next start.
+    ConfigTsTagsKeep {
+        hash: String,
+        lists: Vec<own_tags::Kept>,
+    },
+    /// Run `context` of the lists named, each for its tag, of the text kept of `hash`; the start `ask` waits for
+    /// `config_ts::Step::ContextSaid`, 5 s at most.
+    ConfigTsContext {
+        hash: String,
+        ask: u64,
+        asked: Vec<(String, own_tags::Tag)>,
+    },
+    /// Keep the ids of the status items and lists of tags that may run by themselves.
+    ConfigTsItems {
+        ids: Vec<String>,
+    },
+    /// Run `pins` of its city layer `title`, its button `action` before if one is named, for the checkout at `folder`
+    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`.
     ConfigTsPins {
         hash: Option<String>,
         title: String,
         folder: String,
         ask: u64,
+        action: Option<String>,
     },
     /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
     ConfigTsKeyTaken {
@@ -7757,6 +7826,8 @@ pub mod language;
 mod machine_room;
 pub mod own_layers;
 pub mod own_sections;
+pub mod own_status;
+pub mod own_tags;
 pub mod pane_record;
 pub mod problems;
 pub mod rail;
@@ -7861,6 +7932,7 @@ mod sending;
 pub mod slots;
 mod speech_compare;
 pub mod stage;
+pub mod tag_context;
 pub mod themes;
 pub mod threads;
 pub mod tour;
@@ -7932,6 +8004,13 @@ pub struct Model {
     /// The sections of both, as read.
     #[serde(skip)]
     own: own_sections::OwnSections,
+    /// What the status bar's items said.
+    #[serde(skip)]
+    own_statuses: own_status::OwnStatuses,
+    #[serde(skip)]
+    own_tags: own_tags::OwnTagLists,
+    #[serde(skip)]
+    tag_contexts: tag_context::Starts,
     /// The city layers of both, those picked and their pins.
     #[serde(skip)]
     own_layers: own_layers::OwnLayers,
@@ -8603,6 +8682,9 @@ pub struct Model {
     /// state: its words are the agent's and the user's.
     #[serde(skip)]
     pub(crate) agent_memories: Vec<(String, String)>,
+    /// Each machine's notes, by its name: never in the state either.
+    #[serde(skip)]
+    pub(crate) machine_memories: Vec<(String, String)>,
     /// What the user's shell runs in place of each runner's program (`agent_commands`): never in
     /// the state, it may hold a secret.
     #[serde(skip)]
@@ -9003,6 +9085,9 @@ impl Default for Model {
             config_ts_calls: Vec::new(),
             config_ts_built_in: Default::default(),
             own: Default::default(),
+            own_statuses: Default::default(),
+            own_tags: Default::default(),
+            tag_contexts: Default::default(),
             own_layers: Default::default(),
             ask_bar: None,
             ask_away: false,
@@ -9219,6 +9304,7 @@ impl Default for Model {
             models_told: None,
             saved_agents: Vec::new(),
             agent_memories: Vec::new(),
+            machine_memories: Vec::new(),
             agents_dir: None,
             agent_commands: Default::default(),
             account_switch: Default::default(),
@@ -9788,7 +9874,9 @@ impl Model {
                 Some(crate::sneak_apps::USERS_ALONE)
             }
             // A directory added to the Repos list and one taken off it.
-            Action::RepoAdd { .. } | Action::RepoRemove { .. } => Some(crate::settings::USERS_ALONE),
+            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } => {
+                Some(crate::settings::USERS_ALONE)
+            }
             // A clone writes a folder and the settings: no client or timer opens the dialog, types
             // in it, clones or closes it. Only the shell says how a clone went.
             Action::RepoPickFolder
@@ -9945,19 +10033,20 @@ impl Model {
                 Some(crate::slot::USERS_ALONE)
             }
             // The model menu changes what the agent runs on, as `TalkModel`: the user's alone.
-            // So is what a task's start uses (`MenuOf::Start`).
+            // So is what a task's start uses (`MenuOf::start_pick`).
             Action::RowMenu {
                 row:
                     crate::row_menu::MenuOf::Model(_)
                     | crate::row_menu::MenuOf::Effort(_)
-                    | crate::row_menu::MenuOf::Permission(_)
-                    | crate::row_menu::MenuOf::Start(..),
+                    | crate::row_menu::MenuOf::Permission(_),
                 ..
             } => Some(chat::USERS_ALONE),
+            Action::RowMenu { row, .. } if row.start_pick().is_some() => Some(chat::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
                 if self.row_menu.as_ref().is_some_and(|menu| {
                     use crate::row_menu::MenuOf;
-                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Permission(_) | MenuOf::Start(..))
+                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Permission(_))
+                        || menu.row.start_pick().is_some()
                 }) =>
             {
                 Some(chat::USERS_ALONE)
@@ -10055,6 +10144,18 @@ impl Model {
                 }) =>
             {
                 Some(crate::projects::USERS_ALONE)
+            }
+            // A repository's name: its menu writes the settings.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::RepoHead(_)), .. } => {
+                Some(crate::settings::USERS_ALONE)
+            }
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Row(ListRow::RepoHead(_)))) =>
+            {
+                Some(crate::settings::USERS_ALONE)
             }
             // A worktree row's menu holds only Delete worktree…: its own words, not a workspace's.
             Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::Repo(_)), .. } => Some(repos::DELETE_USERS),
@@ -10349,7 +10450,7 @@ impl Model {
                 Some(agents::USERS_ALONE)
             }
             Action::QuitConfirm | Action::QuitCancel
-                if self.confirm.as_ref().is_some_and(|c| c.config_ts.is_some()) =>
+                if self.confirm.as_ref().is_some_and(Confirm::runs_config_ts) =>
             {
                 Some(config_ts::USERS_ALONE)
             }
@@ -11595,6 +11696,8 @@ impl Model {
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
         let config_stands = config.is_some_and(|hash| self.config_ts_asks(hash));
+        let items = self.confirm.as_ref().and_then(|c| c.config_ts_items.as_deref());
+        let items_stand = items.is_some_and(|ids| self.items_ask(ids));
         let audited = self.confirm.as_ref().and_then(|c| c.audit).is_some_and(|id| self.audited(id));
         let factory = self.confirm.as_ref().and_then(|c| c.factory.as_ref());
         let factory_stands = factory.is_some_and(|of| self.factory_asks(of));
@@ -11628,6 +11731,8 @@ impl Model {
                 None if let Some(id) = &confirm.applet => self.applets.owns(id),
                 // "Turn on config.ts?" goes once the file is another.
                 None if confirm.config_ts.is_some() => config_stands,
+                // "Let these run by themselves?" once one no longer waits, or is not there.
+                None if confirm.config_ts_items.is_some() => items_stand,
                 // "Turn on this factory?" once it or an agent of it is.
                 None if confirm.factory.is_some() => factory_stands,
                 None if !confirm.review.is_empty() => review_stands,
@@ -11680,7 +11785,7 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         let target = crate::links::target(&url, None).or_else(|| crate::links::page(&url, None));
-        let mut kind = match target {
+        let kind = match target {
             Some(crate::links::Target::Web(url)) if browser => return effects.push(Effect::OpenWeb { url }),
             Some(crate::links::Target::Web(url)) => Kind::Web { url, profile: None },
             // As if the user typed its path in a web pane's address; a machine's page, sealed.
@@ -11690,6 +11795,17 @@ impl Model {
             },
             _ => return,
         };
+        self.web_pane_open(kind, pane, axis, effects);
+    }
+
+    /// A page the caller has judged, in the pane open on it, else a new one beside `pane`.
+    pub(crate) fn web_pane_open(
+        &mut self,
+        mut kind: Kind,
+        pane: Option<PaneId>,
+        axis: Axis,
+        effects: &mut Vec<Effect>,
+    ) {
         // A pane takes the keyboard: the list and the rail give it up.
         (self.list, self.rail_focus) = (None, None);
         // A pane already open on it is focused, not opened again: one on show first.
@@ -11782,6 +11898,7 @@ impl Model {
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreesDelete => self.worktrees_delete_ask(effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
+            Action::RepoLimit { path, most } => self.repo_limit(&path, most, effects),
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
@@ -11966,7 +12083,7 @@ impl Model {
                 }
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
-            Action::AgentMemory { id, text } => self.agent_memory(id, text),
+            Action::AgentMemory { id, text, machine } => self.agent_memory(id, text, machine),
             Action::TaskPrs { id, links, read } => self.link_prs(id, links, read),
             Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
@@ -13691,6 +13808,11 @@ impl Model {
                 self.confirm = None;
                 self.config_ts_turn_on(hash, true, effects);
             }
+            // Yes to "Let these run by themselves?".
+            Action::QuitConfirm if let Some(ids) = self.confirm.as_ref().and_then(|c| c.config_ts_items.clone()) => {
+                self.confirm = None;
+                self.items_allow(ids, effects);
+            }
             // Yes to "Turn on this factory?".
             Action::QuitConfirm if let Some(of) = self.confirm.as_ref().and_then(|c| c.factory.clone()) => {
                 self.confirm = None;
@@ -14504,7 +14626,9 @@ impl Model {
                 }
             }
             Action::SetSavedAgents { saved, dir } => (self.saved_agents, self.agents_dir) = (saved, dir),
-            Action::SetAgentMemories { memories } => self.agent_memories = memories,
+            Action::SetAgentMemories { memories, machines } => {
+                (self.agent_memories, self.machine_memories) = (memories, machines)
+            }
             Action::RestoreProjects { placed, used } => self.projects.restore(placed, used),
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::IdeasSave => self.ideas_now(),
@@ -14814,6 +14938,7 @@ impl Model {
             self.config_ts = Default::default();
         }
         self.own_settle();
+        self.items_settle();
         self.own_layers_settle(effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
@@ -15102,6 +15227,12 @@ impl Model {
         start.or_else(|| self.session_unread(subject).then_some(true))
     }
 
+    /// `talk_note` says what its agent's start waits for, not what is wrong.
+    pub fn talk_comes(&self) -> bool {
+        let Some(subject) = self.talk.as_ref().map(|talk| self.lane(&talk.task)) else { return false };
+        self.contexts_awaited(&subject).is_some() || subject.task().is_some_and(|id| self.worktree_making(id))
+    }
+
     /// Why the drawer has no agent for the conversation it is on, if that is so: for the shell to say.
     pub fn talk_note(&self) -> Option<String> {
         let subject = &self.lane(&self.talk.as_ref()?.task);
@@ -15109,6 +15240,9 @@ impl Model {
         let over = |id| self.tasks.host(id) != id && self.member_settled(self.tasks.host(id), id);
         if subject.task().is_some_and(|id| self.call_waits(id) || over(id)) {
             return None;
+        }
+        if let Some(names) = self.contexts_awaited(subject) {
+            return Some(format!("reading {names} for its agent…"));
         }
         if self.agent_runs(subject) || self.agent_would(subject).is_some() || self.session_unread(subject) {
             return None;
@@ -15134,7 +15268,7 @@ impl Model {
                         None => format!("default_agent {name:?}"),
                     };
                     return Some(format!(
-                        "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
+                        "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`, and no key wrong (`model_pick: best`)"
                     ));
                 }
                 if let Some(mode) = self.lost_mode(task) {
@@ -15664,7 +15798,7 @@ impl Model {
         self.adding.retain(|(of, _)| *of != subject);
         self.adding.extend(added.map(|added| (subject.clone(), added)));
         self.starting.push((subject.clone(), runner));
-        effects.push(self.start_effect(subject, start, cwd, brief));
+        self.start_told(subject, start, cwd, brief, effects);
     }
 
     /// `StartAgent`, with what the user's shell runs for its runner: `account_switch` before its
@@ -15907,6 +16041,7 @@ impl Model {
         if let Some(talk) = &mut self.talk {
             talk.keys = talk.keys && talk.open && runs && !elsewhere;
         }
+        self.contexts_settle();
     }
 
     /// What `line` would file. A tag counts only if its name is known: `>name` a listed
@@ -16118,7 +16253,19 @@ impl Model {
     /// every pane that shows something, and the installed apps that are not
     /// running. What the line already points at keeps the name it has there.
     pub fn ref_candidates(&self) -> Vec<(Ref, String)> {
-        self.named_refs(&self.compose_refs)
+        let mut all = self.named_refs(&self.compose_refs);
+        // Then the names `config.ts` gives: none that is taken, and none for a line a client wrote.
+        let taken = all.iter().map(|(r, _)| r).chain(self.compose_refs.iter().filter(|r| r.kind != RefKind::Tag));
+        let mut taken: std::collections::HashSet<String> = taken.map(|r| r.name.clone()).collect();
+        for (of, tag) in self.tags_of(own_tags::Mark::PointsAt).filter(|_| self.names_notes()) {
+            // The one the line points at is the one offered, where two lists have the name.
+            let reference = given_ref(of, tag);
+            let other = self.compose_refs.iter().any(|kept| kept.name == tag.name && !same_target(kept, &reference));
+            if !other && compose::writable(&tag.name) && taken.insert(tag.name.clone()) {
+                all.push((reference, tag.title.as_deref().or(tag.kind.as_deref()).unwrap_or(of).to_string()));
+            }
+        }
+        all
     }
 
     /// As `ref_candidates`, with `kept` the references whose names are taken. Two things of one
@@ -16134,6 +16281,7 @@ impl Model {
             cwd: None,
             program: None,
             bundle: None,
+            of: None,
         };
         let mut found: Vec<(Ref, String)> = Vec::new();
         let panes = self.tab_panes();
@@ -16490,13 +16638,13 @@ impl Model {
             }
         }
         projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
-        // Then the notes' own with no task yet, in the section's order: not for a line a client wrote,
+        // Then the notes' own with no task yet, in the section's order, and those `config.ts` gives: not for a line a client wrote,
         // which would find their names by typing.
         let notes = self.names_notes();
         // An idea or a resource is no project.
         let headings = self.project_headings().into_iter().filter(|(group, _)| notes && group.holds_tasks());
-        for project in headings.flat_map(|(_, rows)| rows) {
-            let name = crate::focus::project_name(&project.path);
+        let noted = headings.flat_map(|(_, rows)| rows).map(|project| crate::focus::project_name(&project.path));
+        for name in noted.chain(self.tags_given().filter(|_| notes).map(|tag| tag.name.as_str())) {
             if !projects.iter().any(|(_, seen)| seen.to_lowercase() == name.to_lowercase()) {
                 projects.push((0, name));
             }
@@ -16516,7 +16664,8 @@ impl Model {
 
     /// `project_names` has a row, without listing them: the box asks several times a frame.
     pub(crate) fn any_project(&self) -> bool {
-        let noted = !self.projects.listed.is_empty() || !self.projects.areas.is_empty();
+        let given = self.tags_given().next().is_some();
+        let noted = given || !self.projects.listed.is_empty() || !self.projects.areas.is_empty();
         self.tasks.list.iter().any(|task| task.project.is_some()) || noted && self.names_notes()
     }
 
@@ -16547,6 +16696,7 @@ impl Model {
                     RefKind::Pane => "pane",
                     RefKind::Mark => "mark",
                     RefKind::App => "app",
+                    RefKind::Tag => crate::projects::TAG,
                 };
                 let refs = self.ref_candidates();
                 return refs.into_iter().map(|(r, detail)| of(kind(r.kind), &r.name, detail)).collect();
@@ -17064,7 +17214,16 @@ impl Model {
         self.tasks.set_folder(id, Some(dir));
         let (agent, effort) = self.routine_tell(id, routine, by);
         self.assign(id, Assign { agent, effort, ..Assign::default() });
+        self.routine_filed_as(id);
         id
+    }
+
+    /// What run `id` was filed with, as `assign` kept it: an alias as its model, a saved agent (the default,
+    /// too) as its persona.
+    fn routine_filed_as(&mut self, id: TaskId) {
+        if let Some((task, filed)) = self.tasks.get(id).zip(self.routines.filed.get_mut(&id)) {
+            (filed.who, filed.persona) = ((task.agent.clone(), task.effort.clone()), task.persona.clone());
+        }
     }
 
     /// Run `id` is asked what `routine`'s file says, where its findings go as its factory is now, and
@@ -17076,14 +17235,14 @@ impl Model {
         by: &str,
     ) -> (Option<String>, Option<String>) {
         let (told, feeds) = self.routine_told(routine, by);
-        let (who, why) = self.routine_picked(routine);
+        let usage::Picked { who, persona, why } = self.routine_picked(routine);
         let body = told + why.as_deref().unwrap_or_default();
         self.tasks.set_body(id, Some(body.clone()));
         if let Some(task) = self.tasks.get_mut(id) {
-            task.feeds = feeds;
+            (task.feeds, task.persona) = (feeds, persona.clone());
         }
         let (own, hash) = (routine.instructions(by), routine.hash.clone());
-        let filed = crate::routines::Filed { own, body, who: who.clone(), hash };
+        let filed = crate::routines::Filed { own, body, who: who.clone(), persona, hash };
         self.routines.filed.insert(id, filed);
         who
     }
@@ -17102,12 +17261,16 @@ impl Model {
             // Its words are kept, the user's or from before a restart: the pick and what says it are new.
             None => {
                 let body = task.body.as_deref().unwrap_or_default();
-                let (who, why) = self.routine_picked(routine);
+                let usage::Picked { who, persona, why } = self.routine_picked(routine);
                 self.tasks.set_body(id, Some(usage::repicked(body, why.as_deref())));
+                self.tasks.set_persona(id, persona);
                 who
             }
         };
         self.assign(id, Assign { agent, effort, paths, resolved, skills });
+        if by.is_some() {
+            self.routine_filed_as(id);
+        }
     }
 
     /// The armed routines due now fire (`Routines::due`), each once per scheduled time: the one
@@ -17171,6 +17334,7 @@ impl Model {
         let as_filed = task.title == routine.title()
             && (own && task.body.as_ref() == Some(&filed.body))
             && (task.agent.clone(), task.effort.clone()) == filed.who
+            && task.persona == filed.persona
             && task.folder.is_some()
             && task.folder == self.routines.run_dir(routine)
             && task.skills.is_empty()
@@ -17213,10 +17377,12 @@ impl Model {
     /// Who runs `routine` and at what effort, as its hover says: `agent bob · effort high`, `agent the
     /// worker (claude-opus-5-6)`. None named: the worker as set now.
     pub fn routine_runner(&self, routine: &crate::routines::Routine) -> String {
-        if routine.chooses() {
-            let said = routine.pick.said(routine.model.as_deref().unwrap_or_default(), self.model_cutoff);
+        if let Some((routed, persona)) = self.routing(routine) {
+            let said = routed.pick.said(routed.model.as_deref().unwrap_or_default(), self.model_cutoff);
+            let said = persona
+                .map_or(said.clone(), |name| format!("agent {name}, its {}", said.replacen("agent", "model", 1)));
             // The file's own level, over each model's.
-            return routine.effort.as_ref().map_or(said.clone(), |level| format!("{said} · effort {level}"));
+            return routed.effort.as_ref().map_or(said.clone(), |level| format!("{said} · effort {level}"));
         }
         let (default, (tag, picked)) = (self.default_agent(), self.routine_who(routine));
         let name = tag.as_deref().unwrap_or(default);
@@ -17232,11 +17398,15 @@ impl Model {
     fn routine_who(&self, routine: &crate::routines::Routine) -> (Option<String>, Option<String>) {
         let whole = routine.agent.clone().filter(|name| self.is_saved(name));
         let agent = whole.clone().or_else(|| routine.agent());
+        self.routine_at(agent, routine.efforts(whole.is_some()))
+    }
+
+    /// `agent` at the first of `levels` its model takes.
+    fn routine_at(&self, agent: Option<String>, levels: Vec<String>) -> (Option<String>, Option<String>) {
         let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
         let launch = agents::launch(agent.as_deref(), default, models, saved, String::new());
         let takes = launch.map(|launch| models.levels(launch.runner, launch.model.as_deref())).unwrap_or_default();
-        let effort = routine.efforts(whole.is_some()).into_iter().find(|level| takes.contains(level));
-        (agent, effort)
+        (agent, levels.into_iter().find(|level| takes.contains(level)))
     }
 
     /// The routine `name`'s latest run: its newest task.
@@ -18020,7 +18190,7 @@ impl Model {
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
         // One waiting for room first, in its line.
-        let line = self.room_lines().concat();
+        let line: Vec<TaskId> = self.room_lines().into_iter().flat_map(|line| line.tasks).collect();
         let when = |place: &TaskPlace| match self.back_at(place.task) {
             _ if place.heading != Heading::Later => (0, 0),
             None if let Some(at) = line.iter().position(|id| *id == place.task.id) => (0, at as u64),
@@ -18176,7 +18346,7 @@ impl Model {
     }
 
     /// A placed task's row: when it comes back, or its place in line (`lines`), as its one fact.
-    fn place_row(&self, place: &TaskPlace, lines: &[Vec<TaskId>], now: u64) -> TaskRow {
+    fn place_row(&self, place: &TaskPlace, lines: &[room::Line], now: u64) -> TaskRow {
         let TaskPlace { heading, group, task } = *place;
         let mut row = self.task_row(task, group, now);
         if heading == Heading::Later && (task.snoozed_until().is_some() || self.snoozed(task.id)) {
@@ -21008,6 +21178,7 @@ mod tests {
         Action::WorktreeDelete { .. },
         Action::WorktreesDelete,
         Action::WorktreeLock { .. },
+        Action::RepoLimit { .. },
         Action::LocalDay { .. },
         Action::DiskLow { .. },
         Action::CallWorktree { .. },
@@ -21588,7 +21759,7 @@ mod tests {
                 at: 1,
             },
             Action::TaskPrs { id: 1, links: Vec::new(), read: false },
-            Action::AgentMemory { id: 1, text: String::new() },
+            Action::AgentMemory { id: 1, text: String::new(), machine: false },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
             Action::TourOffered { task: 1, checkout: String::new(), stops: Vec::new() },
             Action::LayoutSaved { on: true },
@@ -21873,6 +22044,7 @@ mod tests {
             Action::WorktreeDelete { path: String::new() },
             Action::WorktreesDelete,
             Action::WorktreeLock { path: String::new(), lock: true },
+            Action::RepoLimit { path: String::new(), most: 3 },
             Action::LocalDay { day: 0 },
             Action::DiskLow { low: true },
             Action::CallWorktree { asked: text(), left: Vec::new(), why: None },
@@ -21957,7 +22129,7 @@ mod tests {
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
             Action::HistoryUsage { runner: "claude".into(), id: "h".into(), usage: Default::default() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
-            Action::SetAgentMemories { memories: Vec::new() },
+            Action::SetAgentMemories { memories: Vec::new(), machines: Vec::new() },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
             Action::RoutineDiscuss { task: 1, notes: None, reports: Vec::new() },
@@ -22462,7 +22634,7 @@ mod tests {
 
     /// A directory added to or taken off the Repos list: refused from all but the user on its own ground.
     fn writes_settings(action: &Action) -> bool {
-        matches!(action, Action::RepoAdd { .. } | Action::RepoRemove { .. })
+        matches!(action, Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. })
     }
 
     /// A workbook made, opened, renamed or put back: the user's alone, as those are.

@@ -1,14 +1,14 @@
 // Taloplex's API, as an app's page (`taloplex.store.get("seen")`) and `config.ts` (by import) share it. A new call goes
 // here first; who has which: docs/ai/taloplex-api.md. `App` is an app's
-// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open` and `Row` are `config.ts`'s alone yet.
+// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Open`, `Row`, `Item` and `Tag` are `config.ts`'s alone yet.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 /** What a call that fails throws. Go by `code`: the words change. */
 export type Failure = Error & {
   code:
-    | "bad_input" // Not as the call takes it: a key that is empty or over 200 bytes of UTF-8, a value that holds itself, an event there is none of.
-    | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all; what `fetch` sends over 1 MB, or is answered over 5 MB.
+    | "bad_input" // Not as the call takes it: a key that is empty or over 200 bytes of UTF-8, a value that holds itself, an event there is none of; `log`: text.
+    | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all; what `fetch` sends over 1 MB, or is answered over 5 MB; a `log` line over 1 KB.
     | "unavailable" // It could not be read or written now; the host did not answer, or the user put the question off (ask again after their next click, not in a loop); in `config.ts`, or asked at its top level, not in a command.
     | "not_approved" // `fetch`: `app.json` does not list the host, or lists it only to read, or the user blocked it.
     | "busy" // `fetch`: too many at once.
@@ -128,6 +128,37 @@ export type Row = {
   folded?: boolean;
 };
 
+/** What an item of the status bar shows. */
+export type Item = {
+  /** One line, cut to its place's width. */
+  text: string;
+  icon?: "check" | "x" | "warning" | "clock" | "robot" | "web";
+  /** None: the bar's own grey. */
+  tone?: "dim" | "warning" | "error";
+  /** Shown as the pointer rests on it; lines are kept. */
+  hover?: string;
+  /** What a click opens: an `https:` page, or a file by its full path. */
+  open?: string;
+};
+
+/** A name a task can be tagged with. */
+export type Tag = {
+  /** What follows the mark, e.g. `offline-sync` or `MST-1234`. For `#`, one with a space, say, is in the pickers' lists alone. */
+  name: string;
+  /** How the week's focus names it; its name if left out. */
+  title?: string;
+  /** For `#`, `project` (if left out) or `area`; for `^` a word for it, e.g. `ticket`. */
+  kind?: string;
+  /** Its own, a full path: a task with no repository works there; with a `note` alone, in the note's. */
+  folder?: string;
+  /** The file about it that an agent is pointed to, a full path. */
+  note?: string;
+  /** `text` is told to its tasks' agents; `open` is where it leads. */
+  links?: { text: string; open: string }[];
+  /** More for an agent that asks for the projects, e.g. `{ due: "2027-01-15" }`. */
+  about?: Record<string, string>;
+};
+
 /** The checkout a city is the map of. */
 export type Repo = { /** Its repository's name, else its folder's. */ name: string; /** A full path. */ folder: string };
 
@@ -152,6 +183,12 @@ export type Pin = Spot & {
   url?: string;
 };
 
+/** How hot a file, or a function of it, is: its building's colour. Those of one file add up; it is named by its hottest. */
+export type Heat = Omit<Spot, "hover"> & {
+  /** From 0, beside the hottest file's. */
+  value: number;
+};
+
 /** The page's global `taloplex`, in an app. */
 export type App = {
   /** Call it once the page has drawn. */
@@ -159,6 +196,8 @@ export type App = {
   store: Store;
   /** Asks a host that `uses` of `app.json` lists and the user allowed, over `https:`. No redirect is followed. */
   fetch(url: string, how?: Request): Promise<{ status: number; body: string }>;
+  /** A line in the user's log, for work that is slow or fails: a fixed snake_case name, at most 8 fields, never text. */
+  log(name: string, fields?: Record<string, number | boolean>): Promise<void>;
   theme: { readonly kind: "light" | "dark" };
   /** Hears another theme (the CSS variables have changed by then), until the function it gives is called. */
   on(name: "theme", heard: () => void): () => void;

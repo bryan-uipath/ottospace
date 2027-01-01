@@ -382,6 +382,9 @@ pub struct Saved {
     pub file: String,
     pub runner: Option<RunnerId>,
     pub model: Option<String>,
+    /// Its `model:` as written, a list as `a | b`: a routine's run picks one of them by `pick`; any other start is `model`'s.
+    pub models: Option<String>,
+    pub pick: crate::model_pick::Rule,
     /// Its `effort:`, else its `model:`'s `@effort` (`claude/opus@high`).
     pub effort: Option<String>,
     /// Its `icon:`, one character (`🦊`): on its ghost cursor, in place of its runner's.
@@ -409,7 +412,8 @@ impl Saved {
         let file = format!("{name}.md");
         let effort = model_text.and_then(model_effort);
         let instructions = instructions.trim().to_string();
-        Saved { name, file, runner, model, effort, icon: None, instructions, hash: String::new() }
+        let (models, pick, hash) = (model_text.map(String::from), Default::default(), String::new());
+        Saved { name, file, runner, model, models, pick, effort, icon: None, instructions, hash }
     }
 }
 
@@ -1059,6 +1063,8 @@ pub struct Added {
     /// The skills its `$skill` tags asked for, in the first message.
     pub skills: Vec<String>,
     pub folder: Option<String>,
+    /// What its tags gave, in the first message: each name, and whether it gave some (`tag_context`).
+    pub context: Vec<(String, bool)>,
     /// It writes a new routine: told how in its instructions (`routines::authoring`).
     pub authoring: bool,
     /// It asks nothing (`Launch::bypass`). Not a row of the dot's list.
@@ -1066,8 +1072,8 @@ pub struct Added {
 }
 
 impl Added {
-    /// How many rows the dot's list has: the guidance, the server, the brief, the folder, how to
-    /// write a routine.
+    /// How many rows the dot's list has: the guidance, the server, the brief, the folder, what its
+    /// tags gave, how to write a routine.
     pub fn count(&self) -> usize {
         [
             self.guidance.is_some(),
@@ -1075,6 +1081,7 @@ impl Added {
             self.briefed,
             !self.skills.is_empty(),
             self.folder.is_some(),
+            !self.context.is_empty(),
             self.authoring,
         ]
         .into_iter()
@@ -1101,7 +1108,17 @@ pub fn added(launch: &Launch, served: bool, briefed: bool, folder: Option<String
         Via::Nowhere => None,
     };
     let (tools, skills): (&'static [&'static str], _) = (if tools { &MCP_TOOLS } else { &[] }, launch.skills.clone());
-    Added { guidance, via, tools, briefed, skills, folder, authoring: false, bypass: launch.bypass }
+    Added {
+        guidance,
+        via,
+        tools,
+        briefed,
+        skills,
+        folder,
+        context: Vec::new(),
+        authoring: false,
+        bypass: launch.bypass,
+    }
 }
 
 /// What ottospace adds to a task's agent's run (`Launch::command`, a native start): its guidance
@@ -1249,6 +1266,24 @@ pub(crate) fn plain(text: &str) -> String {
 /// `text` with its lines and tabs, and no other control character.
 pub(crate) fn lines(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
+}
+
+/// How `brief_told` starts: a prompt with it has its brief.
+pub const BRIEF_BELOW: &str = "The brief for this task is below.";
+
+/// A brief in the words of a first message, after `prompt`: for an agent on a machine, which reads no file of this
+/// Mac's. `text`: `capture::markdown`'s; `pictures`: the message's first ones, by the names the text has for them.
+pub fn brief_told(text: &str, pictures: &[String]) -> String {
+    let named: Vec<String> = pictures.iter().map(|name| format!("`{name}`")).collect();
+    let seen = match named.is_empty() {
+        true => String::new(),
+        // An older worker takes none.
+        false => format!(
+            " This message's first pictures are, in order: {}. If it has none, they could not be sent.",
+            named.join(", ")
+        ),
+    };
+    format!("\n\n{BRIEF_BELOW}{seen} Any other file it names is not here.\n{READ_BRIEF}\n\n{text}")
 }
 
 /// The agent's first prompt: `Task: `, the task's title and, if it has a brief, the path of the

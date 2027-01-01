@@ -318,6 +318,9 @@ Measured on a cloud Linux VM (NixOS, 2026-12-22; an echo server for the listener
 - **Skills:** the runner there loads none (`--disable-slash-commands`), the repository's own neither. A `$skill` that is
   its `SKILL.md` alone goes as words in `told` (24 KB in all: one argument, and a Windows command line is short); its
   `allowed-tools` do not. One with more files, or that runs a command as it loads, stays, and the chat says which.
+- **The machine's notes** (`~/.ottospace/machines/<name>.md`, on the main): its quirks, fenced as data in the first
+  message, so kept in `Start.prompt` there. An agent's own notes stay on this Mac. Left: a job's agent saving one, a
+  query as `task_new` is (§14), its words untrusted.
 
 Proposed, not built:
 
