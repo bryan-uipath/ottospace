@@ -30438,7 +30438,7 @@ mod tests {
         };
         m.update(plus(Some("APP")));
         assert_eq!(of(&m), (String::new(), None, Some("app".into())), "a repository's name: it");
-        m.update(Action::ComposeEscape);
+        m.put_compose_aside(); // as Esc does at an empty place
         m.update(plus(Some("web")));
         assert_eq!(of(&m), (String::new(), Some("web".into()), None), "app's +, left, is no choice");
         // A line kept in the box, or open in it, keeps its words alone.
