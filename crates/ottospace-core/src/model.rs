@@ -7834,6 +7834,7 @@ mod cursors;
 pub mod desktop;
 mod diff_caret;
 pub mod displays;
+pub mod doing;
 pub mod drafts;
 mod evidence;
 pub mod focus;
