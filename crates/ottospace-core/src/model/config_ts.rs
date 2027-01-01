@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::own_layers::{self, OwnLayer, Pin};
 use super::own_sections::{self, OwnSection, Row};
 use super::own_status::{self, Allowed, Item, OwnStatus};
+use super::own_tags::{self, OwnTags, Tag};
 use super::{Action, Confirm, Effect, Model, Origin};
 use crate::PaneId;
 use crate::applets::{Call, Refused, stored};
@@ -38,6 +39,8 @@ pub struct Registered {
     pub sections: Vec<OwnSection>,
     #[serde(default)]
     pub statuses: Vec<OwnStatus>,
+    #[serde(default)]
+    pub tags: Vec<OwnTags>,
     #[serde(default)]
     pub layers: Vec<OwnLayer>,
 }
@@ -89,6 +92,12 @@ pub enum Step {
     ItemSaid { now: u64, said: Result<Option<Item>, String> },
     /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
     ItemClick { id: String, axis: Axis },
+    /// What the lists of tags of the text of `hash` last gave, by title, as Taloplex starts.
+    TagsKept { hash: String, lists: Vec<(String, Vec<Tag>)> },
+    /// The list of tags `title` is due (`Model::tags_next`): it is read.
+    TagsRead { title: String },
+    /// What that read said, `now` (ms).
+    TagsSaid { now: u64, said: Result<Vec<Tag>, String> },
     /// The user turns the layer `layer` of `config.ts` on or off in the city of the checkout at `folder`.
     Layer { folder: String, layer: u16 },
     /// The user has it read again.
@@ -161,7 +170,7 @@ pub(crate) struct ConfigTs {
     told: bool,
     /// They chose reload on save.
     pub(super) reloads: bool,
-    /// The status items they let run by themselves.
+    /// The status items and lists of tags they let run by themselves.
     pub(crate) items: Allowed,
     /// The text saved since that was given to run: once.
     tried: Option<String>,
@@ -196,6 +205,9 @@ impl Model {
             | Step::SectionRows { .. }
             | Step::ItemRead { .. }
             | Step::ItemSaid { .. }
+            | Step::TagsKept { .. }
+            | Step::TagsRead { .. }
+            | Step::TagsSaid { .. }
             | Step::LayerPins { .. }
             | Step::Open { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
         }
@@ -226,7 +238,13 @@ impl Model {
             1 => "; 1 status bar item waits for your click there".into(),
             n => format!("; {n} status bar items wait for your click there"),
         };
-        let text = format!("config.ts reloaded: {}{waits}", changes(&before.registered, self.config_ts_registered()?));
+        // They have no place to click: said first, as a card cuts its end.
+        let tags = match self.tag_lists_waiting() {
+            0 => "",
+            _ => "turn it off and on for its new tags; ",
+        };
+        let text =
+            format!("config.ts reloaded: {tags}{}{waits}", changes(&before.registered, self.config_ts_registered()?));
         Some((Notice { kind: Kind::ConfigTsReloaded, text }, self.config_ts.reloaded))
     }
 
@@ -254,6 +272,13 @@ impl Model {
             return &self.config_ts.ran_before.statuses;
         }
         self.config_ts_registered().map_or(&[], |all| &all.statuses)
+    }
+
+    pub(super) fn config_ts_tags(&self) -> &[OwnTags] {
+        if self.config_ts_pending() {
+            return &self.config_ts.ran_before.tags;
+        }
+        self.config_ts_registered().map_or(&[], |all| &all.tags)
     }
 
     pub(super) fn config_ts_layers(&self) -> &[OwnLayer] {
@@ -303,6 +328,7 @@ impl Model {
         self.config_ts_stepped(step, effects);
         self.own_settle();
         self.items_settle();
+        self.tags_settle();
         self.own_layers_settle(effects);
     }
 
@@ -416,7 +442,7 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
-            // Ours have no status item yet.
+            // Ours have no status item and no tags yet.
             Step::BuiltIn { said: Ok(Registered { commands, sections, layers, .. }) } => {
                 let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
                 self.config_ts_built_in = Registered { commands, sections, layers, ..Registered::default() }
@@ -426,6 +452,7 @@ impl Model {
             Step::Layer { .. } | Step::LayerRefresh { .. } | Step::LayerPins { .. } | Step::PinOpen { .. } => {
                 self.own_layer_step(step, effects)
             }
+            Step::TagsKept { .. } | Step::TagsRead { .. } | Step::TagsSaid { .. } => self.tags_step(step, effects),
             // One that ended opens nothing over what the user does by then.
             Step::Open { title, path } if self.config_ts_calls.contains(&title) => {
                 let axis = crate::layout::Axis::Right;
@@ -531,6 +558,7 @@ fn registered(
         commands: all.commands.into_iter().take(MOST).map(own).collect(),
         sections: own_sections::registered(all.sections),
         statuses: own_status::registered(all.statuses),
+        tags: own_tags::registered(all.tags),
         layers: own_layers::registered(all.layers),
     })
     .map_err(|why| truncate(&one_line(&why), ERROR))
@@ -545,7 +573,8 @@ fn changes(before: &Registered, now: &Registered) -> String {
         let sections = of.sections.iter().map(|own| titled(1, &own.title));
         let layers = of.layers.iter().map(|own| titled(2, &own.title));
         let items = of.statuses.iter().map(|own| titled(3, &own.title));
-        of.commands.iter().map(|own| (0, own.clone())).chain(sections).chain(layers).chain(items).collect()
+        let tags = of.tags.iter().map(|own| titled(4, &own.title));
+        of.commands.iter().map(|own| (0, own.clone())).chain(sections).chain(layers).chain(items).chain(tags).collect()
     };
     let (before, now) = (&all(before)[..], &all(now)[..]);
     let same = |a: &(u8, Own), b: &(u8, Own)| a.0 == b.0 && a.1.title == b.1.title;
@@ -567,10 +596,14 @@ fn changes(before: &Registered, now: &Registered) -> String {
 
 /// e.g. "1 command", or "2 commands, 1 section, 1 status bar item".
 pub fn counted(all: &Registered) -> String {
-    let some = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    let some = |n: usize, what: &str| match what {
+        "list of tags" if n != 1 => format!("{n} lists of tags"),
+        _ => format!("{n} {what}{}", if n == 1 { "" } else { "s" }),
+    };
     let commands = some(all.commands.len(), "command");
-    let (items, layers) = (all.statuses.len(), all.layers.len());
-    let more = [(all.sections.len(), "section"), (items, "status bar item"), (layers, "city layer")];
+    let (items, tags, layers) = (all.statuses.len(), all.tags.len(), all.layers.len());
+    let more =
+        [(all.sections.len(), "section"), (items, "status bar item"), (tags, "list of tags"), (layers, "city layer")];
     let more = more.into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!(", {}", some(n, what)));
     commands + &more.collect::<String>()
 }

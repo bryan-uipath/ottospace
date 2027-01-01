@@ -3927,6 +3927,7 @@ const MAKERS: &[Make] = &[
         use crate::model::own_layers::{OwnLayer, Pin};
         use crate::model::own_sections::{Icon, OwnSection, Row};
         use crate::model::own_status::{Allowed, Item, OwnStatus};
+        use crate::model::own_tags::{OwnTags, Tag};
         let own = |g: &mut Gen| {
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
@@ -3939,11 +3940,19 @@ const MAKERS: &[Make] = &[
             let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
             let layers = if g.rng.coin() { vec![OwnLayer { title: "Sentry".into() }] } else { vec![] };
             let sections = if g.rng.coin() { vec![section] } else { vec![] };
-            Registered { commands: vec![own(g)], sections, statuses, layers }
+            let tags = if g.rng.coin() { vec![OwnTags { title: "Mine".into(), every: 10_000 }] } else { vec![] };
+            Registered { commands: vec![own(g)], sections, statuses, tags, layers }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
         let (folder, layer) = (g.repo_path(), g.rng.below(2) as u16);
-        Action::ConfigTs(match g.rng.below(27) {
+        let tags = |g: &mut Gen| {
+            let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
+            vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
+        };
+        Action::ConfigTs(match g.rng.below(32) {
+            27 => Step::TagsKept { hash: hash(g), lists: vec![("Mine".into(), tags(g))] },
+            28 | 29 => Step::TagsRead { title: "Mine".into() },
+            30 | 31 => Step::TagsSaid { now: g.m.now, said: if g.rng.coin() { Ok(tags(g)) } else { Err(g.text()) } },
             17 | 18 => Step::Layer { folder, layer },
             19 => Step::LayerRefresh { folder, layer },
             20 => {
@@ -11372,6 +11381,15 @@ impl Run {
                         && m.config_ts.items.lets(id),
                     "{action:?} reads an item the user did not let run"
                 ),
+                Effect::ConfigTsTagsRead { hash, title } => ensure!(
+                    m.features.on(Feature::ConfigTs)
+                        && m.config_ts.on.as_ref() == Some(hash)
+                        && m.config_ts.items.lets(&crate::model::own_tags::tags_title(title)),
+                    "{action:?} reads tags the user did not let run"
+                ),
+                Effect::ConfigTsTagsKeep { hash, .. } => {
+                    ensure!(m.config_ts.on.as_ref() == Some(hash), "{action:?} keeps the tags of another text")
+                }
                 Effect::ConfigTsItems { .. } => ensure!(
                     user || matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Ran { .. })),
                     "{origin:?}'s {action:?} lets items run"
@@ -12782,6 +12800,12 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "OwnStatus" | "Item") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::model::own_status::{token}")
             }
+            _ if matches!(token.as_str(), "OwnTags" | "Tag") && text.get(end + 1) == Some(&'{') => {
+                out += &format!("crate::model::own_tags::{token}")
+            }
+            _ if token == "Project" && out.starts_with("Action::ConfigTs") => {
+                out += "crate::model::own_tags::TagKind::Project"
+            }
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",
             _ if token == "Pin" => out += "crate::model::own_layers::Pin",
@@ -12808,6 +12832,10 @@ fn code(sent: &Envelope) -> String {
             _ => out += &token,
         }
         at = end;
+    }
+    if let Action::ConfigTs(_) = &sent.action {
+        // A map: `MAKERS` sends none in it.
+        out = out.replace("about: {}", "about: Default::default()");
     }
     if let Action::SetAppletGrants { .. } = &sent.action {
         // A map, whose `Debug` is no code: `MAKERS` sends none in it.

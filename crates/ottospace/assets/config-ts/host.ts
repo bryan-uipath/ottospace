@@ -1,6 +1,6 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
-// `rows`, with `item` the status item of that id, or with `pins`, a folder and its repository's name the city layer's `pins`.
-// Says what the file registered, the rows, the item, the pins, or what failed, in `said.json`.
+// `rows`, with `item` the status item of that id, with `tags` that list of tags, or with `pins`, a folder and its repository's name the city layer's `pins`.
+// Says what the file registered, the rows, the item, the tags, the pins, or what failed, in `said.json`.
 import { writeFileSync } from "node:fs";
 import {
   type CityLayer,
@@ -10,22 +10,27 @@ import {
   type Row,
   type Section,
   type Status,
+  type Tag,
+  type Tags,
   begin,
   checked,
   checkedItem,
+  checkedTags,
   idle,
   layers,
   pinned,
   registered,
   sections,
   statuses,
+  tagLists,
   workspace,
 } from "taloplex";
 
 type Said =
-  | { commands: Command[]; sections: Section[]; statuses: Status[]; layers: CityLayer[] }
+  | { commands: Command[]; sections: Section[]; statuses: Status[]; layers: CityLayer[]; tags: Tags[] }
   | { rows: Row[] }
   | { item: Item | null }
+  | { tagged: Tag[] }
   | { pins: Pin[] }
   | { error: string; line?: number };
 
@@ -63,6 +68,13 @@ try {
     const said = checked(await chosen.rows());
     await idle();
     end({ rows: said });
+  } else if (reads === "tags") {
+    const chosen = tagLists.find((list) => list.title === title);
+    if (!chosen) throw new Error("config.ts did not register it this time");
+    begin();
+    const said = checkedTags(await chosen.list());
+    await idle();
+    end({ tagged: said });
   } else if (reads === "pins") {
     const chosen = layers.find((layer) => layer.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
@@ -81,4 +93,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections, statuses, layers });
+end({ commands: registered, sections, statuses, layers, tags: tagLists });

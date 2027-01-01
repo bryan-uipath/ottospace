@@ -23,6 +23,7 @@ use ottospace_core::model::desktop::Listed;
 use ottospace_core::model::own_layers::Pin;
 use ottospace_core::model::own_sections::Row;
 use ottospace_core::model::own_status::{self, Allowed, Item, Looks, OwnStatus};
+use ottospace_core::model::own_tags::{Tag, tags_title};
 use ottospace_core::projects::READ_EVERY_MS;
 use ottospace_core::{Action, Effect, Origin, skills};
 use ottospace_routines::hash;
@@ -36,8 +37,10 @@ const FILE: &str = "config.ts";
 /// Beside the text turned on: each save is reloaded; and what the last Undo took back.
 const RELOAD: &str = "reload";
 const UNDONE: &str = "undone.ts";
-/// And the ids of the status items that may run by themselves, as JSON; `{"all":"<hash>"}`: those of the text of that hash, just turned on.
+/// And the ids of the status items and lists of tags that may run by themselves, as JSON; `{"all":"<hash>"}`: those of the text of that hash, just turned on.
 const ITEMS: &str = "items.json";
+/// And what its lists of tags last gave, as JSON: `{"hash":"<text>","lists":[["<title>",[…]]]}`.
+const TAGS: &str = "tags.json";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
 const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
 /// The commands that come with Taloplex: its own code, so nobody turns it on.
@@ -47,7 +50,7 @@ const MAX_SAID: u64 = 1 << 20;
 /// The most a run says: 2,000 rows of a section are well under it.
 const MAX_ANSWER: u64 = 4 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
-/// The most a status item may take: it asks the network.
+/// The most a status item or a list of tags may take: it asks the network.
 const ITEM_TIMEOUT: Duration = Duration::from_secs(15);
 /// The most a command may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -81,6 +84,10 @@ pub(crate) struct ConfigTs {
     /// When status items may run, and when the next is due while the bar is on show.
     pub(crate) looks: Looks,
     pub(crate) items_at: Option<u64>,
+    /// When the next list of tags is due while names show.
+    pub(crate) tags_at: Option<u64>,
+    /// The list that is read now.
+    tags_read: Option<String>,
     /// What the save now heard of was: what is kept is what ran, not the file as it is by then.
     saved: String,
 }
@@ -97,6 +104,8 @@ enum For {
     Rows(Option<String>, String, u64),
     /// A status item, by id: of the text of this hash.
     Item(String, String),
+    /// A list of tags, by title: of the text of this hash.
+    Tags(String, String),
     /// The pins of a city layer, by title, likewise, for the checkout at this folder.
     Pins(Option<String>, String, u64, String),
 }
@@ -118,6 +127,8 @@ impl Default for ConfigTs {
             before: None,
             looks: Default::default(),
             items_at: None,
+            tags_at: None,
+            tags_read: None,
             saved: Default::default(),
         }
     }
@@ -176,10 +187,14 @@ fn turn_on(home: &Path, asked: &str, reloads: bool) -> Result<(), String> {
 fn turn_off(home: &Path) -> Result<(), String> {
     let gone = |name: &str| config::removed(std::fs::remove_file(on_dir(home).join(name)));
     // All, whichever fails.
-    gone(RELOAD).and(gone(ITEMS)).and(gone(FILE)).map_err(|err| format!("config.ts could not be turned off: {err}"))
+    gone(RELOAD)
+        .and(gone(ITEMS))
+        .and(gone(TAGS))
+        .and(gone(FILE))
+        .map_err(|err| format!("config.ts could not be turned off: {err}"))
 }
 
-/// The status items that may run by themselves: none, where the yes is from before there were any.
+/// The status items and lists of tags that may run by themselves: none, where the yes is from before there were any.
 fn items_let(home: &Path) -> Allowed {
     let kept = std::fs::read_to_string(on_dir(home).join(ITEMS)).unwrap_or_default();
     let on = || text(&on_dir(home)).map(|text| hash(&text));
@@ -191,6 +206,17 @@ fn items_let(home: &Path) -> Allowed {
         Ok(ids) => Allowed::These(serde_json::from_value(ids).unwrap_or_default()),
         Err(_) => Allowed::default(),
     }
+}
+
+/// What the lists of tags of the text on last gave, as kept, with that text's hash.
+#[derive(Deserialize)]
+struct KeptTags {
+    hash: String,
+    lists: Vec<(String, Vec<Tag>)>,
+}
+
+fn kept_tags(home: &Path) -> Option<KeptTags> {
+    serde_json::from_str(&std::fs::read_to_string(on_dir(home).join(TAGS)).ok()?).ok()
 }
 
 /// Keeps `text`, a save that ran, as the text on.
@@ -274,6 +300,9 @@ enum Said {
     Rows {
         rows: Vec<Row>,
     },
+    Tags {
+        tagged: Vec<Tag>,
+    },
     Pins {
         pins: Vec<Pin>,
     },
@@ -328,7 +357,7 @@ pub(crate) struct Answers {
     pub(crate) skills: (Option<Globals>, Option<PathBuf>),
     /// That folder's repository, by name.
     pub(crate) workspace: Option<String>,
-    /// Opens a file in the viewer; none while a section or a status item is read, which nobody pressed.
+    /// Opens a file in the viewer; none while a section, a status item or a list of tags is read, which nobody pressed.
     pub(crate) open: Option<Box<dyn Fn(String) + Send>>,
 }
 
@@ -383,12 +412,13 @@ impl Answers {
     }
 }
 
-/// What is run of a text: a command, a section's rows, a status item, or a city layer's pins for a repository (its folder and name).
+/// What is run of a text: a command, a section's rows, a status item, a list of tags, or a city layer's pins for a repository (its folder and name).
 #[derive(Clone, Copy, PartialEq)]
 enum Of<'a> {
     Command,
     Rows,
     Item,
+    Tags,
     Pins(&'a str, &'a str),
 }
 
@@ -423,6 +453,14 @@ fn item(bun: &Path, text: &str, id: &str, answers: Answers, quits: &AtomicBool) 
     }
 }
 
+/// Runs `text`, then `list` of its tags `title`.
+fn tagged(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicBool) -> Result<Vec<Tag>, String> {
+    match said(bun, text, Some((Of::Tags, title, answers)), Some(quits))? {
+        Said::Tags { tagged } => Ok(tagged),
+        _ => Err("it gave no tags".into()),
+    }
+}
+
 /// Runs `text`, then `pins` of its city layer `title` for `repo` (its folder and name).
 fn pins(
     bun: &Path,
@@ -452,6 +490,7 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
         Some(Of::Command) => (vec![], CALL_TIMEOUT),
         Some(Of::Rows) => (vec!["rows"], TIMEOUT),
         Some(Of::Item) => (vec!["item"], ITEM_TIMEOUT),
+        Some(Of::Tags) => (vec!["tags"], ITEM_TIMEOUT),
         Some(Of::Pins(folder, name)) => (vec!["pins", folder, name], CALL_TIMEOUT),
         None => (vec![], TIMEOUT),
     };
@@ -535,8 +574,10 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
         format!("\n  {title} ({what}){left}")
     };
     let statuses: String = all.statuses.iter().enumerate().map(status).collect();
+    let tags = all.tags.iter().map(|own| format!("\n  {} (tags, {})", own.title, own_status::every(own.every)));
+    let tags: String = tags.collect();
     let layers: String = all.layers.iter().map(|own| format!("\n  {} (a city layer)", own.title)).collect();
-    Ok(format!("{}: {}{rows}{sections}{statuses}{layers}", file.display(), counted(&all)))
+    Ok(format!("{}: {}{rows}{sections}{statuses}{tags}{layers}", file.display(), counted(&all)))
 }
 
 impl Workspace {
@@ -552,6 +593,13 @@ impl Workspace {
                     continue;
                 }
                 self.config_ts.failed.retain(|(of, _)| of.as_deref() != Some("config.builtins.ts"));
+            }
+            // A list that failed and is right again: its card goes.
+            if let Step::TagsSaid { said: Ok(_), .. } = &step
+                && let Some(title) = self.config_ts.tags_read.take()
+            {
+                let title = tags_title(&title);
+                self.config_ts.failed.retain(|(of, _)| of.as_ref() != Some(&title));
             }
             self.dispatch(Action::ConfigTs(step), Origin::System, window, cx);
             cx.notify();
@@ -586,7 +634,14 @@ impl Workspace {
             if file == on && self.model.config_ts_status() == Status::On {
                 self.config_ts.failed.retain(|(of, _)| of.is_some());
             }
-            self.dispatch(Action::ConfigTs(Step::Read { file, on, reloads, saved, items }), Origin::System, window, cx);
+            let read = Step::Read { file, on, reloads, saved, items };
+            self.dispatch(Action::ConfigTs(read), Origin::System, window, cx);
+            // Only as Taloplex starts: from then on the core has them.
+            if last.is_none()
+                && let Some(KeptTags { hash, lists }) = kept_tags(&home)
+            {
+                self.dispatch(Action::ConfigTs(Step::TagsKept { hash, lists }), Origin::System, window, cx);
+            }
             cx.notify();
         }
     }
@@ -651,9 +706,21 @@ impl Workspace {
             Effect::ConfigTsItem { hash, id } => {
                 return self.run_config_ts(home, For::Item(hash.clone(), id.clone()));
             }
+            Effect::ConfigTsTagsRead { hash, title } => {
+                self.config_ts.tags_read = Some(title.clone());
+                return self.run_config_ts(home, For::Tags(hash.clone(), title.clone()));
+            }
+            Effect::ConfigTsTagsKeep { hash, lists } => {
+                let all = serde_json::json!({ "hash": hash, "lists": lists }).to_string();
+                // Not kept, the next start reads them by bun.
+                if let Err(err) = config::write_private(&on_dir(&home), TAGS, all.as_bytes()) {
+                    self.error = Some(format!("the tags of config.ts are not kept: {err}"));
+                }
+                return;
+            }
             Effect::ConfigTsItems { ids } => {
                 let kept = config::write_private(&on_dir(&home), ITEMS, serde_json::json!(ids).to_string().as_bytes());
-                kept.map_err(|err| format!("the status bar items you let run are not kept: {err}"))
+                kept.map_err(|err| format!("what you let config.ts run by itself is not kept: {err}"))
             }
             Effect::ConfigTsPins { hash, title, folder, ask } => {
                 return self.run_config_ts(home, For::Pins(hash.clone(), title.clone(), *ask, folder.clone()));
@@ -672,9 +739,9 @@ impl Workspace {
     /// Runs a text for `what`, off the main thread, if it still is that of its hash. A failure it said before is over.
     fn run_config_ts(&mut self, home: PathBuf, what: For) {
         let title = if let For::Call(_, title) = &what { Some(title.clone()) } else { None };
-        // A section's failure is said in its list, an item's in its hover, a layer's in its city, not on a card; one of ours is no
+        // A section's failure is said in its list, an item's in its hover, a layer's in its city, not on a card; a list of tags' card goes once it is right; one of ours is no
         // news of the user's file.
-        let other = matches!(what, For::Rows(..) | For::Item(..) | For::Pins(..) | For::BuiltIns);
+        let other = matches!(what, For::Rows(..) | For::Item(..) | For::Tags(..) | For::Pins(..) | For::BuiltIns);
         self.config_ts.failed.retain(|(of, _)| other || *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts_hosted();
@@ -714,6 +781,7 @@ impl Workspace {
                 | For::Call(Some(asked), _)
                 | For::Rows(Some(asked), ..)
                 | For::Item(asked, ..)
+                | For::Tags(asked, ..)
                 | For::Pins(Some(asked), ..) => text_of(&on_dir(&home), asked),
                 For::Saved(asked) => text_of(&home, asked),
                 For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) | For::Pins(None, ..) => {
@@ -734,6 +802,11 @@ impl Workspace {
                 let _ = tx.send((Step::ItemSaid { now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
+            if let For::Tags(_, title) = what {
+                let said = kept.and_then(|text| tagged(&bun()?, &text, &title, answers, &quits));
+                let _ = tx.send((Step::TagsSaid { now: crate::now_ms(), said }, String::new()));
+                return ottospace_mac::wake::post();
+            }
             if let For::Pins(_, title, ask, folder) = what {
                 let said = kept.and_then(|text| pins(&bun()?, &text, &title, (&folder, &repo), answers, &quits));
                 let _ = tx.send((Step::LayerPins { ask, now: crate::now_ms(), said }, String::new()));
@@ -747,7 +820,7 @@ impl Workspace {
                 For::On(hash) => Step::Ran { hash, taken: taken(), said },
                 For::Saved(hash) => Step::Tried { hash, taken: taken(), said },
                 For::BuiltIns => Step::BuiltIn { said },
-                For::Rows(..) | For::Item(..) | For::Pins(..) => return,
+                For::Rows(..) | For::Item(..) | For::Tags(..) | For::Pins(..) => return,
             };
             let _ = tx.send((step, text));
             ottospace_mac::wake::post();
@@ -765,6 +838,7 @@ impl Workspace {
         serde_json::json!({ "status": status, "commands": commands, "reloads": reloads, "current": current,
             "sections": self.own_sections_json(),
             "items": self.status_items_json(),
+            "tags": self.tag_lists_json(),
             "layers": self.model.own_layers().iter().map(|own| serde_json::json!({ "layer": own.id, "built_in": own.built_in })).collect::<Vec<_>>() })
     }
 }
@@ -772,6 +846,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use ottospace_core::model::own_sections::Tone;
+    use ottospace_core::model::own_tags::{Link, TagKind};
 
     use super::*;
     use crate::scratch::Scratch;
@@ -908,6 +983,48 @@ mod tests {
         assert_eq!(read("() => { throw new Error(\"no\"); }"), Err("line 2: no".into()));
         let every = "import { status } from \"taloplex\";\nstatus(\"A\", { every: \"2s\", item: () => null });";
         assert!(run(&bun, every, None, None).is_err_and(|why| why.starts_with("line 2: status \"A\": its every")));
+    }
+
+    /// With the bun of this machine; nothing where there is none.
+    #[test]
+    fn bun_reads_a_list_of_tags_and_says_what_is_wrong_with_one() {
+        let Ok(bun) = bun() else { return };
+        let dir = Scratch::dir(&format!("ottospace-config-tags-{}", std::process::id()));
+        let read = |list: &str| {
+            let text = format!(
+                "import {{ tags, workspace }} from \"taloplex\";\ntags(\"Mine\", {{ mark: \"#\", list: {list} }});"
+            );
+            let all = run(&bun, &text, None, None).unwrap();
+            assert_eq!((all.tags[0].title.as_str(), all.tags[0].every), ("Mine", 10_000));
+            let mut answers = Answers::kept_in(dir.join("data"));
+            (answers.workspace, answers.skills.1) = (Some("app".into()), Some("/code/app".into()));
+            tagged(&bun, &text, "Mine", answers, &AtomicBool::new(false))
+        };
+        let said = read(
+            "async () => [{ name: \" atlas \", kind: \"area\", folder: (await workspace.current()).folder, about: { due: \"2027-01-15\" }, links: [{ text: \"app\", open: \"/w\" }] }]",
+        );
+        let about = [("due".to_string(), "2027-01-15".to_string())].into();
+        let links = vec![Link { text: "app".into() }];
+        let folder = Some("/code/app".into());
+        assert_eq!(
+            said,
+            Ok(vec![Tag { name: "atlas".into(), kind: TagKind::Area, folder, about, links, ..Tag::default() }])
+        );
+        assert_eq!(read("() => []"), Ok(vec![]));
+        assert_eq!(read("() => [{ name: \"a\", note: \"b\" }]"), Err("tag \"a\": its note is not a full path".into()));
+        let points = "import { tags } from \"taloplex\";\ntags(\"A\", { mark: \"^\", list: () => [] });";
+        assert_eq!(run(&bun, points, None, None), Err("line 2: tags \"A\": its mark is not #".into()));
+    }
+
+    #[test]
+    fn what_the_lists_gave_is_read_back_and_goes_with_off() {
+        let home = Scratch::dir(&format!("ottospace-config-tags-kept-{}", std::process::id()));
+        let lists = vec![("Mine".to_string(), vec![Tag { name: "atlas".into(), ..Tag::default() }])];
+        let all = serde_json::json!({ "hash": "a", "lists": lists }).to_string();
+        config::write_private(&on_dir(&home), TAGS, all.as_bytes()).unwrap();
+        assert_eq!(kept_tags(&home).map(|kept| (kept.hash, kept.lists)), Some(("a".into(), lists)));
+        turn_off(&home).unwrap();
+        assert!(kept_tags(&home).is_none());
     }
 
     #[test]
@@ -1160,7 +1277,7 @@ is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().tex
         let top = "import { windows } from \"taloplex\";\nawait windows.list();";
         assert_eq!(
             run(&bun, top, None, None),
-            Err("line 2: windows.list: only in a command, a section's rows, a status item or a city layer's pins, as they run".into())
+            Err("line 2: windows.list: only in a command, a section's rows, a status item, a list of tags or a city layer's pins, as they run".into())
         );
     }
 }

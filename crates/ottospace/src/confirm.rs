@@ -238,7 +238,7 @@ impl Workspace {
                 .children(changed.then(|| div().child("It changed since you turned it on")))
                 .child("Reload on save: each save runs at once, so any agent or program that can edit the file can run code as you.")
                 .child("This version only: once the file changes, it is off until you turn it on again.")
-                .child("Status bar items also run by themselves, on a timer, while the bar is on show.");
+                .child("Status bar items and lists of tags also run by themselves: on a timer while they are on show, and lists as Taloplex starts.");
             let says = "It runs as you, with your files and network, and can read your windows' titles.";
             (confirm.title(), says, Some(body))
         } else if confirm.config_ts_items.is_some() {

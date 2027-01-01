@@ -2340,6 +2340,7 @@ impl Workspace {
                         this.tick_applets(window, cx);
                         this.tick_own_section(window, cx);
                         this.tick_status_items(window, cx);
+                        this.tick_tags(window, cx);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
@@ -3444,6 +3445,8 @@ impl Workspace {
                 | Effect::ConfigTsRows { .. }
                 | Effect::ConfigTsItem { .. }
                 | Effect::ConfigTsItems { .. }
+                | Effect::ConfigTsTagsRead { .. }
+                | Effect::ConfigTsTagsKeep { .. }
                 | Effect::ConfigTsPins { .. }
                 | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
@@ -4231,8 +4234,12 @@ impl Workspace {
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
-        let walls =
-            [self.config_ts.items_at, model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
+        let walls = [
+            self.config_ts.items_at,
+            self.config_ts.tags_at,
+            model.next_due(),
+            self.sessions.as_ref().and_then(sessions::Poller::next_ask),
+        ];
         let due = instants.into_iter().chain([self.viewers_due(), self.rail_links_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
         cadence::Load { busy, slow, due }
