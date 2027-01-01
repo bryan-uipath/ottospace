@@ -34,13 +34,14 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
 5. **Policy is a ceiling only the worker's local user changes.** What nothing enforces is refused
    or asked on the main, and the worker says which.
 6. **A worker's events are `Origin::Worker(id)`:** status, and its own jobs' events, nothing
-   else. Pairing, removal and assignment are the user's acts.
+   else; its jobs' agents may also file an unstarted task, as a local agent does (§14). Pairing, removal and assignment are the user's acts.
 7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker, or sends
    the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
    task is never re-routed.
 8. **Frames stay on the worker; evidence is sent.** Screenshots and image blocks are stripped before sending.
    Apart from a task's work brought back (§11) and a routine's `Artifacts` (§7: text), a file goes only when the
-   job's agent attaches it by name, from its own worktree (§12).
+   job's agent attaches it by name, from its own worktree (§12). The other way, the user's images go with their
+   message (`Image`, version 13), to the agent as bytes: no file is written there.
 9. **Only a runner the worker can confine** (`RunnerSpec::confined`): Claude Code by its flags, Codex by its thread's
    own fields (refused until probed, 2026-12-29: §5).
 
@@ -61,7 +62,7 @@ deferred. Chosen: Noise over TCP, any carrier.
 | Main → worker | Worker → main |
 |---|---|
 | `Start{job, runner, model, alias, mode, prompt, policy_rev, effort, told}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
-| `Resume{job}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
+| `Resume{job}`, `Image{job, op, data, last}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
 | `Answer{job, ticket, digest, policy_rev, answer}` | `Ev{job, seq, event}`, `Pending{job, tickets}` |
 | `Interrupt{job}`, `Stop{job}` | `Gap{job, from, to}`, `Snapshot{job, …}` |
 | `Ack{job, seq}`, `Renew{jobs}` | `Exited{job, code, signal}`, `Vitals{…}` |
@@ -106,7 +107,7 @@ deferred. Chosen: Noise over TCP, any carrier.
   binds loopback only.
 - **Finding the main:** addresses learned at pairing (tailnet name, `<host>.local`, last ones, one
   typed), retried with back-off.
-- **Keys:** macOS Keychain, Windows DPAPI (user scope), Linux `systemd-creds --user` (systemd 256 or later; a
+- **Keys:** macOS Keychain, Windows DPAPI (user scope; the machine's where SSH signed in with a key, as Windows then refuses the user's: the home's DACL keeps it), Linux `systemd-creds --user` (systemd 256 or later; a
   server has no Secret Service).
   No secure store: offline, and it says why.
 - **Starts at login,** per user, no admin: a LaunchAgent, an `HKCU\…\Run` value, a systemd user
@@ -410,12 +411,12 @@ name is taken out and the conversation says so. Not built: removing one once its
 
 ## 12. Evidence from a machine
 
-Built for Claude, for pictures, video, test logs and `html` pages (there `attach.rs`, version 10; here
+Built for pictures, video, test logs and `html` pages (there `attach.rs`, version 10; here
 `workers/proof.rs`). A job's agent attaches a file there; it is a piece on the task's shelf here, as
 `task_evidence`'s are.
 
 - **The agent's act, a file at a time:** a `task_evidence` tool of the worker's own, over the pipes it holds to
-  the CLI (as `lookups.rs`; Codex: a dynamic tool): `path`, `kind`, `summary`, `subject`, `role`. It attaches
+  the CLI (as `lookups.rs`; Codex: a dynamic tool, which a thread begun without it never has): `path`, `kind`, `summary`, `subject`, `role`. It attaches
   files alone: no snippet (its reply says those lines), no list.
 - **There:** only a job with a worktree of its own (`Job.dir`): not one in the shared folder or the home folder,
   where the user's own files and other jobs' worktrees are. A regular file inside it, by no link out of it,
@@ -441,9 +442,13 @@ Built for Claude, for pictures, video, test logs and `html` pages (there `attach
   So it must be self-contained, as `Kind::Html` asks already. By whatever way it is opened: the shelf, an agent's
   `open_file`, a path in a chat; typed as an address, or linked to or framed by a page here, it is refused. No
   Chromium: its source.
+- **A picture in a reply** is found by the path its agent attached, sent with it (`Evidence.there`) and matched exactly
+  (`evidence::there`), and drawn from its kept copy; never a file of this Mac's. Each reply keeps
+  where it was made and the newest piece there was then (`Item::there`): a path attached again is a later reply's, and
+  a conversation moved is read right on both sides.
 
 Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs;
-`html`, sealed~~; Codex's tool; then a picture named in a reply drawn in the conversation, once attached.
+`html`, sealed; a picture named in a reply drawn in the conversation, once attached; Codex's tool~~.
 
 ## 13. A machine's change in the code view
 
@@ -462,7 +467,28 @@ version 11).
   here it says so; offline, the last one stays and says it is old.
 - **An older worker** (`Hello.version` under 11): the view says to set the machine up again.
 
-## 14. Apps on a worker
+## 14. A machine's agent files a task
+
+A job's agent sees the workers and files a task, suggesting one, as an agent on this Mac does. Built (a worker of
+version 12; there `query.rs`, here `workers/query.rs`).
+
+- **The agent's act:** `machines` and `task_new` (`line`, `body`, `machine`), tools of the worker's own beside
+  `task_evidence` (§12). Any job has them, in a worktree of its own or not.
+- **The task is the user's to start** (rule 7): captured, unstarted, the machine a chip on it. Its agent is told
+  whose words they are (`agents::filed_by`).
+- **What goes there:** each worker's name, OS, state, folders, runners and load. Never a task's title, nor
+  anything of this Mac. The reply to `task_new` is the task's id alone: its other fields would say which paths and
+  names are here.
+- **Here:** untrusted, so checked again: only for a task whose job that is, the socket's limits on the texts, and at
+  most 20 of one task's not started (`files_there`).
+- **A refusal says nothing of this Mac:** it is decided by the agent's words and the workers alone (`line_there`)
+  before a name is looked up here: `>repo` one of the machine's folders, `@agent` one of its runners. What fails
+  after that (`suggest_check`) is told in fixed words.
+- **The call answers once the task is filed,** or why not, within a minute. No main connected, or the link lost: it
+  fails and nothing is asked again by itself; the agent is told the task may be filed all the same.
+- **Versions:** as evidence: the main says `TakesQueries` on each connection to a worker that knows it.
+
+## 15. Apps on a worker
 
 An agent testing a Windows app reads it where it runs. First slice (2026-12-31), Windows and Claude Code alone:
 
@@ -516,6 +542,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
 6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
 6c. **Machine providers** (§9): listed and connected as the settings say (`workers/hosts.rs`), then created and deleted, signed in and cloned to.
+    Windows ones too (`workers/there.rs`): PowerShell over the same SSH, a boot task (S4U) in place of the unit; the app
+    carries that worker, built on the Mac (`scripts/worker-windows`).
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;

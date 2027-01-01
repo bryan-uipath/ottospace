@@ -21,9 +21,14 @@
   };
   // Each line sent is answered: one the app could not read (half an emoji in a key, a value past
   // 1 MB) is refused here.
+  // Those refusals are for Taloplex's log too, which never sees the call.
+  const unsent = (op, code) => {
+    if (["get", "set", "fetch"].includes(op)) ask("unsent", op, code).catch(() => {});
+    return failed(code);
+  };
   const ask = (op, key, value) => new Promise((yes, no) => {
-    if (!["ready", "broke", "parts", "fetch"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
-    if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(failed("too_big"));
+    if (!["ready", "broke", "error", "parts", "fetch"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(unsent(op, "bad_input"));
+    if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(unsent(op, "too_big"));
     const id = ++last;
     waiting.push({ id, line: JSON.stringify({ token, doc, id, op, key, value }), done: { yes, no } });
     next();
@@ -43,6 +48,46 @@
     style.textContent = css;
     heard.forEach(fn => fn());
   });
+  // Every error, for Taloplex's log (its kind and place) and the app's own file of them (its words). One is on its way at
+  // a time: a page in a loop holds the rest back, the same ones counted, past 20 others their number alone.
+  const above = window.__ottoAbove;
+  const held = new Map();
+  let telling = false, lost = 0;
+  const send = () => {
+    const [first] = held;
+    telling = !!first;
+    if (!first) return;
+    held.delete(first[0]);
+    const value = JSON.stringify({ ...first[1], lost });
+    lost = 0;
+    ask("error", undefined, value).catch(() => {}).finally(send);
+  };
+  const tell = (kind, of, at = 0, col = 0) => {
+    // What a page throws may be anything, one that throws as it is read too.
+    try {
+      // Lines as the app's file has them, less what is put before it.
+      let line = Math.max(0, at - above);
+      const stack = String(of?.stack ?? "").slice(0, 4000).replace(/\(?ottospace:[^\s)]*?:(\d+):(\d+)\)?/g, (_, l, c) => {
+        if (l <= above) return "taloplex";
+        if (!line) [line, col] = [l - above, +c];
+        return `line ${l - above}:${c}`;
+      });
+      const word = of => typeof of === "string" ? of.slice(0, 40).toWellFormed() : undefined;
+      let text = stack;
+      // `Object.create(null)` has no words, and is an error all the same.
+      try { text ||= String(of?.message ?? of); } catch { text = "no words"; }
+      text = text.slice(0, 4000).toWellFormed();
+      const said = { kind, name: word(of?.name), code: word(of?.code), line, col: line && col, text };
+      const key = JSON.stringify(said), had = held.get(key);
+      if (had) had.times++;
+      else if (held.size < 20) held.set(key, { ...said, times: 1 });
+      else lost++;
+      if (!telling) send();
+    } catch {}
+  };
+  addEventListener("error", e => e instanceof ErrorEvent ? tell("error", e.error ?? e.message, e.lineno, e.colno) : tell("load", `${e.target?.localName} ${e.target?.src ?? e.target?.href ?? ""}`), true);
+  addEventListener("unhandledrejection", e => tell("rejection", e.reason));
+  addEventListener("securitypolicyviolation", e => tell("refused", `${e.effectiveDirective} ${e.blockedURI}`, e.lineNumber, e.columnNumber));
   // In Design an error or a refused load means the draft does not work.
   if (load) {
     const broke = why => ask("broke", undefined, String(why).slice(0, 500).toWellFormed()).catch(() => {});
@@ -157,16 +202,18 @@
       set: async (key, value) => {
         let json;
         // One that holds itself has none.
-        try { json = JSON.stringify(value) ?? "null"; } catch { throw failed("bad_input"); }
+        try { json = JSON.stringify(value) ?? "null"; } catch { throw unsent("set", "bad_input"); }
         return ask("set", key, json);
       },
     })),
     // The network, by Taloplex: only a host in `uses` of `app.json` the user allowed.
     fetch: async (url, { method = "GET", headers = {}, body } = {}) => {
       const asks = { url: String(url), method: String(method).toUpperCase(), headers: Object.entries(headers).map(([k, v]) => [k, String(v)]), body };
-      if (body !== undefined && typeof body !== "string") throw failed("bad_input");
+      if (body !== undefined && typeof body !== "string") throw unsent("fetch", "bad_input");
       return turn(() => ask("fetch", undefined, JSON.stringify(asks)));
     },
+    // A line in Taloplex's log: a word, and numbers, yes or no by word. Past its few an hour it is counted, not refused.
+    log: async (name, fields = {}) => ask("log", name, JSON.stringify(fields)),
     theme: Object.freeze({
       // As the colours given last say.
       get kind() { return document.getElementById("otto-theme").textContent.startsWith(":root{color-scheme:light") ? "light" : "dark"; },

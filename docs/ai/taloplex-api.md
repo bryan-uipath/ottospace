@@ -17,8 +17,8 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 
 ## Who has what
 
-`config.ts` here is a command you ran, an offered action you pressed, or the `rows` of a section that is open: those have what a command has but `open.file`, as nobody pressed anything. A rule (`when`) has `windows.list` alone.
-The file's top level has `command`, `section` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
+`config.ts` here is a command you ran, an offered action you pressed, the `rows` of a section that is open, the `item` of a status item, the `list` of `tags`, or the `pins` of a city layer that is on: those have what a command has but `open.file`, as nobody pressed anything. A rule (`when`) has `windows.list` alone.
+The file's top level has `command`, `section`, `status`, `tags`, `cityLayer` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
 
 | Call | An app | `config.ts` | Built |
 |---|---|---|---|
@@ -26,6 +26,7 @@ The file's top level has `command`, `section` and `shell.cmd` alone: it also run
 | `shell.cmd` | never: a page runs no command | yes | `config.ts` |
 | `source`, `on("source")` | a command you approved | no: it has `shell.cmd` | no |
 | `ready`, `theme`, `on("theme")` | yes | no: it has no page | apps |
+| `log` | names and numbers, never text | not yet | apps |
 | `view` | yes | no: it has no page | no |
 | `store` | yes, the app's own | yes, `config.ts`'s own | both |
 | `fetch` | a host you allowed, to read or to write | any host; `login: "gh"` for `api.github.com` alone, as in apps | no: apps' in #1888, #1889 |
@@ -38,6 +39,10 @@ The file's top level has `command`, `section` and `shell.cmd` alone: it also run
 | `ai.ask` | once allowed | yes | no |
 | `editor.open`, `files.read`, `on("ran")` | the app's own files | no: it has your files, and `shell.cmd` | no |
 | `section` | no: its place is its pane, and its page would have to run while it is closed | yes | `config.ts` |
+| `status`, on a timer ([status.md](config-ts/status.md)); live: a plan | no: it shows only in its pane | yes | `config.ts` |
+| `tags`, for `#` | no: it is closed as you type, and its names would be an agent's to read | yes | `config.ts` |
+| `cityLayer` ([design](code-city/layers/plan.md)) | no: as `section` | yes | `pins` |
+| `review.tour(folder)` (proposed there) | not yet: once allowed, as its paths and words are yours | yes | no |
 | `open.file` | not yet: `editor.open` has its own files | yes, in a command alone | `config.ts` |
 | `workspace.current` | not yet: once allowed, as a path is yours | yes | `config.ts` |
 | `open.html` | no: it is a page | yes | no |
@@ -57,6 +62,49 @@ The file's top level has `command`, `section` and `shell.cmd` alone: it also run
 - **Trust stays apart.** An app is in a box and asks line by line. `config.ts` runs as you once turned on, so asking again would guard
   nothing. That yes also gives it window titles, which the control socket withholds. Neither does what only the user may: send a task,
   answer a card, turn itself on.
+
+## Sketched
+
+Not agreed and not built: shapes to start from when something needs one, in `config.ts` first. They come from asking what Marks would need
+([config-ts/marks.md](config-ts/marks.md)). `Row` is `section`'s.
+
+| Call | What for | Who else may want it |
+|---|---|---|
+| `place` | A lasting name for a pane or tab, and going back to it | nothing yet |
+| `go` on a row | A click goes there, with no run of bun | Past conversations |
+| `actions` on a row | Buttons and list-mode keys, e.g. rename, remove | Items in a task's menu |
+| `input` on an action | A line typed in the row first | nothing yet |
+| `notice` with `undo` | "Removed · Undo", six seconds | A command that deletes |
+| A key bound to a place | A jump with no run of bun; no shape yet | nothing yet |
+
+```ts
+type Place = {
+  id: string;                // Taloplex's, for good; the same after a restart
+  kind: "terminal" | "app" | "file" | "explorer" | "tab";
+  name: string;              // what a mark is named by default
+  open: boolean;
+  gone: string | null;       // why it cannot open: "its directory is gone: …"
+};
+
+place.keep(of: "pane" | "tab"): Promise<Place>;   // the focused one; kept already: the same Place
+place.list(): Promise<Place[]>;
+place.go(id: string): Promise<void>;              // in a command alone
+place.forget(id: string): Promise<void>;
+
+notice(text: string, how?: { undo?: () => unknown }): Promise<void>;   // undo runs in a run of its own: how it is found again is open
+
+// On section's Row:
+go?: string;                                      // a place's id: data, as `open` is
+actions?: { title: string; key?: string; input?: string; run: (typed?: string) => unknown }[];
+```
+
+- **Taloplex keeps the record, the file keeps an id.** Handing the record out would mean checking it again on the way back, and it can hold a web
+  page's address, which Taloplex never gives out.
+- `rows` answers in JSON, so an action's `run` cannot be sent: a press runs the file again and finds the row by its titles, then the action by its own.
+- `place.keep` must take the pane focused **as the command was chosen**: bun answers later, and focus may have moved.
+- **An open section is read again when a command or an action ends**, not 10 s later.
+- `place.keep`, `place.forget` and `notice` are for a command or action the user ran; `place.go`, `go` and a bound key for their own press alone, never in
+  `rows`; `place.list` also in `rows`, never in the state, as it has folder names.
 
 ## Order
 

@@ -25,7 +25,7 @@ pub mod translate;
 
 use std::fmt;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::Receiver;
 
 use ottospace_core::activity::Station;
@@ -234,10 +234,9 @@ impl Media {
     }
 }
 
-/// An image the user attached. Codex is sent its path, Claude its bytes.
+/// An image the user attached: its agent is sent its bytes.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Image {
-    pub path: PathBuf,
     pub media: Media,
     pub bytes: Vec<u8>,
 }
@@ -268,7 +267,7 @@ impl Image {
         let mut bytes = Vec::new();
         file.take(MAX_IMAGE + 1).read_to_end(&mut bytes)?;
         let media = Media::sniff(&bytes).ok_or_else(|| invalid("not a PNG, JPEG, GIF or WebP image"))?;
-        Ok(Self { path: path.to_path_buf(), media, bytes })
+        Ok(Self { media, bytes })
     }
 }
 
@@ -296,7 +295,7 @@ pub enum Input {
     SetPermission {
         mode: ottospace_core::agents::Permission,
     },
-    /// The answer to `Event::Attach`: kept, or why not.
+    /// The answer to `Event::Attach` or `Event::Query`, or why not.
     Attached {
         call: attach::Call,
         said: Result<String, String>,
@@ -423,7 +422,7 @@ pub enum Event {
         reason: &'static str,
         detail: Untrusted,
     },
-    /// A worker's job attaches a file (`confined`'s `attaches`): answered by `Input::Attached`.
+    /// A worker's job attaches a file (`confined`'s `tools`): answered by `Input::Attached`.
     Attach {
         call: attach::Call,
         file: attach::Attach,
@@ -432,6 +431,11 @@ pub enum Event {
     Apps {
         call: apps::Call,
         ask: apps::Ask,
+    },
+    /// A worker's job asks something of its main (`confined`'s `tools`): answered by `Input::Attached`.
+    Query {
+        call: attach::Call,
+        query: attach::Query,
     },
     /// The CLI no longer waits for that answer.
     PermissionClosed {
@@ -644,15 +648,14 @@ pub fn structured(
 /// The tools of ours a worker's job has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tools {
-    /// `task_evidence` (`attach`).
-    pub attaches: bool,
-    /// `windows` and `window_read` (`apps`).
+    /// Those of `attach`'s.
+    pub attach: attach::Tools,
+    /// `windows` and `window_read` (`apps`; Claude alone as yet).
     pub apps: bool,
 }
 
 /// `structured`, held to `access` on the worker's settings alone (`RunnerSpec::confined`): Claude by its
-/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `tools`: ours it has (Claude
-/// alone as yet).
+/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder. `tools`: ours it has.
 pub fn confined(
     runner: RunnerId,
     cwd: &Path,
@@ -666,21 +669,38 @@ pub fn confined(
     match runner {
         RunnerId::Claude if tools == Tools::default() => Some((argv, wire)),
         RunnerId::Claude => {
+            let attach = tools.attach.names();
             let mut servers: Vec<(&str, &[&str])> = Vec::new();
-            servers.extend(tools.attaches.then_some((attach::SERVER, &[attach::TOOL][..])));
+            servers.extend(tools.attach.any().then_some((attach::SERVER, &attach[..])));
             servers.extend(tools.apps.then_some((apps::SERVER, &apps::TOOLS[..])));
             Some((mcp::allow_all(argv, &servers), Box::new(claude::Claude::with(tools))))
         }
-        RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write)?))),
+        RunnerId::Codex => {
+            Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write, tools.attach)?)))
+        }
     }
 }
 
-/// How a runner's CLI is asked which models it offers: what to run, the lines written to it, and
+/// How a runner's CLI is asked one thing, with no turn: what to run, the lines written to it, and
 /// the reading of each line it writes back (`None` until the one that answers; `Some` empty: none).
-pub struct ModelsAsk {
+pub struct CliAsk<T> {
     pub argv: Argv,
     pub lines: Vec<String>,
-    pub read: fn(&str) -> Option<Vec<ottospace_core::agents::Found>>,
+    pub read: fn(&str) -> Option<Vec<T>>,
+}
+
+/// Which models it offers.
+pub type ModelsAsk = CliAsk<ottospace_core::agents::Found>;
+
+/// How full its account's windows are; none where they are not its to say (a token's account).
+pub type UsageAsk = CliAsk<ottospace_core::limits::Window>;
+
+/// `UsageAsk` for `runner`.
+pub fn usage_ask(runner: RunnerId) -> UsageAsk {
+    match runner {
+        RunnerId::Claude => claude::usage_ask(),
+        RunnerId::Codex => codex::usage_ask(),
+    }
 }
 
 /// `ModelsAsk` for `runner`.

@@ -446,7 +446,7 @@ impl Model {
 
     /// Submit review: asked first, with what it would post.
     pub(super) fn review_submit(&mut self, effects: &mut Vec<Effect>) {
-        if self.confirm.is_some() || !self.posting.is_empty() || self.mark_input.is_some() {
+        if self.confirm.is_some() || !self.posting.is_empty() || self.inline_input.is_some() {
             return;
         }
         match self.submissions() {
@@ -584,7 +584,7 @@ mod tests {
         keys(m, "escape ] n r");
         m.update(Action::FieldEdit { edit: Edit::SelectAll });
         m.update(Action::FieldEdit { edit: Edit::Insert(words.into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
     }
 
     fn posted(m: &mut Model, outcome: Outcome) -> Vec<Effect> {
@@ -610,7 +610,7 @@ mod tests {
             let id = m.typed_comment(pane).unwrap().id;
             assert_eq!(m.audiences(pane, id), [Audience::Agent, Audience::Me, Audience::Pr]);
             m.update(Action::Thread { pane, thread: id, act: ThreadAct::To(Audience::Pr) });
-            m.update(Action::MarkSubmit);
+            m.update(Action::InlineSubmit);
             // Never the agent's to be sent; the tray offers the review.
             assert!(m.space_comments().is_empty() && m.comment_foot_shows(pane) == m.focused_thread(pane).is_some());
             assert_eq!(m.review_drafts().first().map(|d| (d.of.number, d.count())), Some((7, 1)));
@@ -627,7 +627,7 @@ mod tests {
         write(&mut m, pane, 9, "hm");
         let id = m.typed_comment(pane).unwrap().id;
         m.update(Action::Thread { pane, thread: id, act: ThreadAct::To(Audience::Pr) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let c = m.diff_comments.iter_mut().find(|c| c.id == id).unwrap();
         (c.path, c.shown, c.base) = ("/r/src/b.rs".into(), "src/b.rs".into(), Some("origin/main".into()));
         m.viewers.get_mut(&pane).unwrap().base = None;
@@ -645,7 +645,7 @@ mod tests {
             write(&mut m, pane, 9, "why");
             let id = m.typed_comment(pane).unwrap().id;
             m.update(Action::Thread { pane, thread: id, act: ThreadAct::To(to) });
-            m.update(Action::MarkSubmit);
+            m.update(Action::InlineSubmit);
             if to == Audience::Agent {
                 keys(&mut m, "g");
                 assert!(!m.viewer_takes("p"), "not answered: nothing to write up");
@@ -657,14 +657,14 @@ mod tests {
             m.update(Action::ViewerKey { key: "g".into() });
             assert!(m.viewer_takes("p"));
             m.update(Action::ViewerKey { key: "p".into() }.sent_by(Origin::Socket));
-            assert!(m.mark_input.is_none(), "the user's alone");
+            assert!(m.inline_input.is_none(), "the user's alone");
             let asked = m.update(Action::ViewerKey { key: "p".into() });
             assert!(asked.contains(&Effect::CommentQuote { pane, rows: [9, 9] }), "{asked:?}");
             let quote = vec!["+row 9".to_string()];
             let quote = Action::DiffCommentQuote { pane, rows: [9, 9], quote, lines: Some([9, 9]), on: on(9) };
             m.update(quote.sent_by(Origin::System));
             assert_eq!(m.typed_comment(pane).map(|typed| (typed.to, typed.adds)), Some((Audience::Pr, true)));
-            m.update(Action::MarkSubmit);
+            m.update(Action::InlineSubmit);
             let said = if to == Audience::Agent { "it leaks" } else { "why" };
             let drafts = m.review_drafts().remove(0);
             assert_eq!(drafts.fresh.iter().map(|c| c.said.clone()).collect::<Vec<_>>(), [[said]]);
@@ -682,7 +682,7 @@ mod tests {
         write(&mut m, pane, 9, "why");
         let id = m.typed_comment(pane).unwrap().id;
         m.update(Action::Thread { pane, thread: id, act: ThreadAct::To(Audience::Me) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         keys(&mut m, "g p");
         let none = Action::DiffCommentQuote { pane, rows: [9, 9], quote: vec![], lines: None, on: on(9) };
         m.update(none.sent_by(Origin::System));
@@ -694,7 +694,7 @@ mod tests {
         keys(&mut m, "g");
         let said = m.update(Action::ViewerKey { key: "p".into() });
         assert_eq!(said, [Effect::Notice { text: crate::model::threads::TOO_LONG.into() }]);
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
     }
 
     /// Another's pull request read page by page: its comments are for it, as in a diff opened alone.
@@ -754,7 +754,7 @@ mod tests {
         let (mut m, pane) = posts(false);
         reply(&mut m, "because");
         write(&mut m, pane, 9, "rename it");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert!(m.update(Action::ReviewSubmit.sent_by(Origin::Socket)).is_empty() && m.confirm.is_none());
         m.update(Action::ReviewSubmit);
         let confirm = m.confirm.clone().unwrap();
@@ -786,13 +786,13 @@ mod tests {
     fn a_failed_review_keeps_all_and_one_that_went_through_is_not_posted_twice() {
         let (mut m, pane) = posts(false);
         write(&mut m, pane, 9, "one");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let (first, _) = submit(&mut m);
         let failed = || Outcome::Failed { why: "GitHub did not answer".into(), left: Some("R1".into()) };
         assert!(matches!(&posted(&mut m, failed())[..], [Effect::Failed { text }] if text.contains("kept")));
         // Another written since: the next try carries what was left, still the first's.
         write(&mut m, pane, 12, "two");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         for _ in 0..2 {
             let (_, left) = submit(&mut m);
             assert_eq!(left, Some(Left { review: "R1".into(), submission: first.clone() }));
@@ -809,7 +809,7 @@ mod tests {
     fn a_comment_not_on_the_pull_requests_commit_is_not_posted() {
         let (mut m, pane) = posts(false);
         write(&mut m, pane, 9, "one");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         // Pushed to since.
         let head = HEAD.replace('0', "f");
         m.update(prs(&head).sent_by(Origin::System));
@@ -835,12 +835,12 @@ mod tests {
     fn a_draft_written_again_keeps_its_lines() {
         let (mut m, pane) = posts(false);
         write(&mut m, pane, 9, "one");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let was = draft(&m);
         // `r`, with no new quote.
         m.update(Action::Thread { pane, thread: was.id, act: ThreadAct::Reply });
         m.update(Action::FieldEdit { edit: Edit::Insert(" two".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(draft(&m), DiffComment { said: vec!["one two".into()], ..was });
     }
 
@@ -848,7 +848,7 @@ mod tests {
     fn a_draft_is_never_another_pull_requests() {
         let (mut m, pane) = posts(false);
         write(&mut m, pane, 9, "one");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let was = draft(&m);
         // The same diff, another's now.
         let mut spot = was.spot.clone().unwrap();
@@ -871,7 +871,7 @@ mod tests {
             } else {
                 placed(&mut m, pane, &[]);
             }
-            m.update(Action::MarkSubmit);
+            m.update(Action::InlineSubmit);
             let kept: Vec<_> = m.pr_replies.iter().map(|on| (on.thread.as_str(), on.words.as_str())).collect();
             assert_eq!(kept, [("A", "because")], "{push}");
             assert!(m.diff_comments.iter().all(|c| c.github.is_some()), "no comment of its own");
@@ -883,7 +883,7 @@ mod tests {
         let (mut m, pane) = posts(false);
         reply(&mut m, "because");
         write(&mut m, pane, 9, "one");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         // Its thread deleted on GitHub.
         read(&mut m, pane, vec![thread("B", false, &["hm"])]);
         let (going, _) = submit(&mut m);
@@ -898,7 +898,7 @@ mod tests {
         let (mut m, pane) = posts(false);
         reply(&mut m, "because");
         write(&mut m, pane, 9, "one");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let (going, _) = submit(&mut m);
         posted(&mut m, Outcome::Posted(Submission { replies: Vec::new(), ..going }));
         assert_eq!(m.review_drafts().first().map(|d| (d.fresh.len(), d.replies.len())), Some((0, 1)));
@@ -909,7 +909,7 @@ mod tests {
         let (mut m, pane) = posts(false);
         reply(&mut m, "because");
         write(&mut m, pane, 9, "one");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         submit(&mut m);
         let (from, to) = (m.space().clone(), Owner::Task { id: 9 });
         m.comments_stash(from.clone(), Vec::new(), m.pr_replies.clone());
@@ -987,7 +987,7 @@ mod tests {
     fn a_question_that_no_longer_says_what_it_posts_goes() {
         let (mut m, pane) = posts(false);
         write(&mut m, pane, 9, "one");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         m.update(Action::ReviewSubmit);
         m.update(prs(&HEAD.replace('0', "f")).sent_by(Origin::System));
         assert!(m.confirm.is_none());

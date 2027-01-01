@@ -18,7 +18,8 @@ workspace of that checkout, else makes one with it as its default worktree: `doc
   repository: …", nothing written. It goes at the end; one listed already is selected.
 - **Writing**: the whole list, in order (`Effect::SaveRepos { dirs }`, `settings::with_repos`),
   into the file as it is now; a `repos` that is not a list of entries is left alone and the
-  status bar says so. Only `RepoAdd`, `RepoRemove` (and the confirm that follows it) write it.
+  status bar says so. Only `RepoAdd`, `RepoRemove` (and the confirm that follows it), a move and
+  `RepoLimit` (`max-running.md`) write it.
 - **Migration** (nothing is rewritten): an old entry that is a repository is an entry. One that
   is a folder of repositories (the old "root") is kept as a **group**: one row, `~/clients/ · 12`,
   folded until the user unfolds it (`repos_open`, not kept), its repositories by name under it,
@@ -128,10 +129,10 @@ The dot at a checkout row's left says what happens in that checkout (`Model::che
 - The state's rows carry `activity` and `pulsing`, a repository its name's `dot` (`working`,
   `needs_you`, null); never a commit's message.
 
-## A new worktree (`WorktreeEdit`, `MarkSubmit`, `Effect::AddWorktree`, `WorktreeAdded`)
+## A new worktree (`WorktreeEdit`, `InlineSubmit`, `Effect::AddWorktree`, `WorktreeAdded`)
 
 1. The user's + on a name (or `a` in list mode) opens a one-line field under it, as a workbook's
-   name is typed (`MarkInput::Worktree`). Only the user: the core refuses `WorktreeEdit`, and
+   name is typed (`InlineInput::Worktree`). Only the user: the core refuses `WorktreeEdit`, and
    any edit, ↵ or Esc of the field, from any other origin. There is no socket request.
 2. ↵ checks the branch as `git check-ref-format --branch` would, and stricter (`check_branch`):
    not empty, at most 200 bytes, no leading `-`, no space, control character, `~ ^ : ? * [ \`,

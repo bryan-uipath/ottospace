@@ -524,6 +524,7 @@ mod tests {
             repo: None,
             place: None,
             elsewhere: false,
+            audited: false,
             win: None,
             away: None,
             now: 2_000,
@@ -553,6 +554,24 @@ mod tests {
         assert_eq!(m.talk_lane(), Some(HOST));
         m.update(Action::TaskTalk { id: 3 });
         assert_eq!((m.talk_lane(), m.talk.as_ref().map(|talk| talk.task.clone())), (Some(ALICE), Some(HOST)));
+    }
+
+    #[test]
+    fn a_calls_tabs_share_their_tasks_dial_and_no_member_that_ended_is_called_read_only() {
+        let (mut m, _) = working();
+        show(&mut m, 2);
+        let was = m.dial_collapsed(&HOST);
+        assert!(!was, "open while they work: Stop is in it");
+        m.update(Action::DialToggle);
+        assert_eq!(m.dial_collapsed(&HOST), !was, "on bob's tab");
+        show(&mut m, 3);
+        m.update(Action::DialToggle);
+        assert_eq!(m.dial_collapsed(&HOST), was, "on alice's");
+        show(&mut m, 2);
+        says(&mut m, BOB, "38 queries");
+        gone(&mut m, BOB);
+        assert!(!m.agent_runs(&BOB));
+        assert_eq!(m.talk_note(), None);
     }
 
     #[test]

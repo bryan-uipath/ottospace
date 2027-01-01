@@ -3,7 +3,8 @@
 // runs is its own.
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { type Row, type Skill, command, section, shell, skills, workspace } from "taloplex";
+import { dirname } from "node:path";
+import { type Row, type Skill, command, runners, section, shell, skills, workspace } from "taloplex";
 
 // Your Dock settings while it is hidden: the file the `hide_dock` setting keeps them in (`dock.rs`), so the next start
 // of Taloplex puts them back. `started: 0`: put there by this command.
@@ -55,40 +56,61 @@ command("Toggle Dock", async () => {
 // `~/…` for a path in your home.
 const short = (path: string) => (path.startsWith(`${homedir()}/`) ? `~${path.slice(homedir().length)}` : path);
 
-const FOLDERS = { agents: "Agents", claude: "Claude", codex: "Codex", plugins: "Claude plugins" };
+// What tells two copies apart. One that did not read (too large, no text) is like no other, and is not read again.
+const text = ({ file, error }: Skill) => {
+  try { return error ? file : readFileSync(file, "utf8"); } catch { return file; }
+};
 
-function row({ name, description, file, source, error }: Skill): Row {
-  const hover = [description, source && `Linked from ${short(source)}`, error && `Can't read: ${error}`, short(file)];
-  return {
-    title: name,
-    // Two folders may name one skill: the row chosen stays its own as another is added.
-    key: file,
-    hover: hover.filter(Boolean).join("\n"),
-    icon: source ? "link" : undefined,
-    tone: error ? "error" : source ? "dim" : undefined,
-    detail: error ? "can't read" : undefined,
-    open: file,
+/** One row for the skills of one name; not all alike: a heading over its copies. `within`: the folder their titles leave out. */
+function row(name: string, all: Skill[], within: string): Row {
+  // A folder linked into another is one file.
+  const copies = [...Map.groupBy(all, ({ file }) => file).values()];
+  const one = (title: string, of: Skill[]): Row => {
+    const error = of.find(({ error }) => error)?.error;
+    const hover = [
+      of.find(({ description }) => description)?.description,
+      error && `Can't read: ${error}`,
+      ...new Set(of.map(({ file }) => short(file))),
+      ...of.flatMap(({ source, at }) => (source ? [`Linked into ${short(dirname(at))}`] : [])),
+    ];
+    return {
+      title,
+      key: title === name ? undefined : of[0].file,
+      hover: hover.filter(Boolean).join("\n"),
+      runners: [...new Set(of.flatMap(({ runners }) => runners))],
+      open: of[0].file,
+      ...(error ? { detail: "can't read", tone: "error" } : {}),
+    };
   };
+  if (copies.length < 2 || new Set(copies.map(([skill]) => text(skill))).size < 2) return one(name, all);
+  const folder = (path: string) => short(path.startsWith(within) ? path.slice(within.length) : path);
+  const rows = copies.map((of) => one(folder(dirname(of[0].file)), of));
+  return { detail: "differs", ...one(name, all), open: undefined, folded: true, rows };
 }
 
-// The skills your agents can load: the workspace's under its repository's name, then your own; in each, by whose folder.
+// The skills your agents can load: the workspace's under its repository's name, then your own; in each, those two or more
+// runners load, then each runner's own.
 section("Skills", {
   icon: "book",
   empty: "No skills yet: each folder with a SKILL.md in ~/.claude/skills, ~/.codex/skills or ~/.agents/skills is one.",
   rows: async () => {
-    const [all, here] = [await skills.list(), await workspace.current()];
+    const [all, here, known] = [await skills.list(), await workspace.current(), await runners.list()];
     // By folder: two repositories of one name fold apart.
     const scopes = [
-      { scope: "workspace", key: here?.folder, title: here?.name ?? "Workspace", hover: `${short(here?.folder ?? "")}: .claude/skills, .codex/skills, .agents/skills` },
-      { scope: "global", key: "global", title: "Global", hover: "Your home's skills folders and installed plugins" },
+      { scope: "workspace", key: here?.folder, title: here?.name ?? "Workspace", within: `${here?.folder}/`, hover: `${short(here?.folder ?? "")}: .claude/skills, .codex/skills, .agents/skills` },
+      { scope: "global", key: "global", title: "Global", within: "~/", hover: "Your home's skills folders and installed plugins" },
     ];
-    return scopes.flatMap(({ scope, key, title, hover }) => {
-      const those = all.filter((skill) => skill.scope === scope);
-      const folders = Object.entries(FOLDERS).map(([folder, title]) => ({
-        title,
-        rows: those.filter((skill) => skill.folder === folder).map(row),
-      }));
-      return those.length ? [{ title, key, hover, rows: folders.filter(({ rows }) => rows.length) }] : [];
+    return scopes.flatMap(({ scope, key, title, within, hover }) => {
+      const named = Map.groupBy(all.filter((skill) => skill.scope === scope), ({ name }) => name);
+      const those = [...named].sort(([a], [b]) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1)).map(([name, of]) => row(name, of, within));
+      const groups = [
+        { title: "Common", hover: "Two or more runners load these", rows: those.filter(({ runners }) => (runners?.length ?? 0) > 1) },
+        ...known.map(({ name, title }) => ({
+          title: `${title} only`,
+          rows: those.filter(({ runners }) => runners?.length === 1 && runners[0] === name),
+        })),
+      ];
+      return those.length ? [{ title, key, hover, rows: groups.filter(({ rows }) => rows.length) }] : [];
     });
   },
 });

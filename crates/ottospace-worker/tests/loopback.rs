@@ -976,7 +976,112 @@ fn codex_runs_held_to_its_level_and_goes_on_with_its_own_session() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let resumed = sent().lines().rfind(|l| l.contains("thread/resume")).unwrap().to_string();
+    assert!(resumed.contains("\"excludeTurns\":true"), "{resumed}");
     assert!(resumed.contains(SESSION) && resumed.contains("\"approvalPolicy\":\"untrusted\""), "{resumed}");
+}
+
+/// Codex's agent attaches as Claude's does (`a_jobs_agent_attaches_files_of_its_worktree_as_evidence`): its call is
+/// answered once the file is kept.
+#[cfg(unix)]
+#[test]
+fn a_codex_jobs_agent_attaches_a_file() {
+    let (w, mut conn) = World::started("codex-evidence", 3_600_000, false);
+    git(&w.work, &["init", "-q", "-b", "main"]);
+    std::fs::write(w.work.join("b.txt"), "ok\n").unwrap();
+    git(&w.work, &["add", "b.txt"]);
+    git(&w.work, &["commit", "-q", "-m", "base"]);
+    let own = w.home().join("worker/runners/codex");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("auth.json"), "{}").unwrap();
+    let fx = w.dir.0.join("fixtures/codex");
+    std::fs::create_dir_all(&fx).unwrap();
+    let call = serde_json::json!({"id": 70, "method": "item/tool/call", "params": {"threadId": SESSION, "turnId": "t",
+        "callId": "c", "tool": "task_evidence", "arguments": {"path": "b.txt", "kind": "tests", "summary": "It works"}}});
+    let turn = serde_json::json!({"id": 2, "result": {"turn": {"id": "t"}}});
+    std::fs::write(fx.join("turn1.jsonl"), format!("{turn}\n{call}\n")).unwrap();
+    // Opened in the job's worktree, wherever that is: `CWD`, by the fake.
+    let opened = serde_json::json!({"id": 1, "result": {"thread": {"id": SESSION}, "model": "m",
+        "approvalPolicy": "untrusted", "cwd": "CWD", "runtimeWorkspaceRoots": ["CWD"], "approvalsReviewer": "user",
+        "sandbox": {"type": "workspaceWrite", "writableRoots": [], "networkAccess": false,
+            "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}}});
+    std::fs::write(fx.join("thread.jsonl"), format!("{opened}\n")).unwrap();
+    conn.send(&ToWorker::TakesEvidence);
+    let job = JobId("ev-codex1".into());
+    conn.send(&ToWorker::Start {
+        job: job.clone(),
+        runner: "codex".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: Some("ev-codex1".into()),
+    });
+    let seen = conn.until(|m| matches!(m, ToMain::EvidencePart { .. }), 20);
+    let [.., ToMain::Evidence { n, what, .. }, ToMain::EvidencePart { data, last: true, .. }] = &seen[..] else {
+        panic!("{seen:?}")
+    };
+    assert_eq!((what.name.as_str(), STANDARD.decode(data).unwrap()), ("b.txt", b"ok\n".to_vec()));
+    let said = || std::fs::read_to_string(w.dir.0.join("fake/stdin")).unwrap();
+    assert!(said().contains("dynamicTools") && !said().contains("contentItems"), "{}", said());
+    conn.send(&ToWorker::EvidenceKept { job, n: *n, why: None });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !said().lines().any(|line| line.contains(r#""id":70"#) && line.contains(r#""success":true"#)) {
+        assert!(Instant::now() < deadline, "{}", said());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The user's images reach the job's agent with the prompt and the message they came before, each message once.
+#[test]
+fn a_jobs_agent_sees_the_users_images() {
+    let (w, mut conn) = World::started("images", 3_600_000, false);
+    let job = JobId("im-00001".into());
+    let image = |op, bytes: &[u8], last| ToWorker::Image { job: job.clone(), op, data: STANDARD.encode(bytes), last };
+    conn.send(&image(0, b"\x89PNG first", true));
+    conn.send(&ToWorker::Start {
+        job: job.clone(),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    });
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    for _ in 0..2 {
+        conn.send(&image(5, b"\x89PNG la", false));
+        conn.send(&image(5, b"ter", true));
+        conn.send(&ToWorker::Send { job: job.clone(), op: 5, text: "look".into() });
+        conn.until(|m| matches!(m, ToMain::Seen { op: 5, .. }), 20);
+    }
+    conn.send(&ToWorker::Send { job: job.clone(), op: 6, text: "last".into() });
+    let sent = || std::fs::read_to_string(w.dir.0.join("fake/stdin")).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !sent().contains("last") {
+        assert!(Instant::now() < deadline, "{}", sent());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let images = |text: &str| -> Vec<Vec<String>> {
+        let sent = sent();
+        let lines = sent.lines().filter(|l| l.contains(&format!(r#""text":"{text}""#)));
+        let data = |line: &str| {
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            let content = line["message"]["content"].as_array().unwrap().clone();
+            content.iter().filter_map(|c| c["source"]["data"].as_str().map(str::to_string)).collect()
+        };
+        lines.map(data).collect()
+    };
+    assert_eq!(images("hi"), [[STANDARD.encode(b"\x89PNG first")]]);
+    assert_eq!(images("look"), [[STANDARD.encode(b"\x89PNG later")]], "once, though sent twice");
+    assert_eq!(images("last"), [Vec::<String>::new()]);
 }
 
 /// The user's variables reach a task begun after them, by its environment alone: never a listing or the log.
@@ -1180,10 +1285,15 @@ fn lease_expiry_ends_every_descendant_it_can_find() {
 fn a_renewed_lease_keeps_the_job() {
     let (w, mut conn) = World::started("renew", 1_000, false);
     w.start(&mut conn, "j1");
-    let until = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < until {
-        conn.send(&ToWorker::Renew { jobs: vec![JobId("j1".into())] });
-        let _ = conn.recv(Duration::from_millis(300));
+    let job = JobId("j1".into());
+    // An image's parts too: a `Renew` waits behind them.
+    let part = ToWorker::Image { job: job.clone(), op: 5, data: "AAAA".into(), last: false };
+    for msg in [ToWorker::Renew { jobs: vec![job] }, part] {
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until {
+            conn.send(&msg);
+            let _ = conn.recv(Duration::from_millis(300));
+        }
     }
     conn.send(&ToWorker::Renew { jobs: vec![JobId("j1".into())] });
     let status = w.command(&["status"]).output().unwrap();
@@ -1832,8 +1942,11 @@ fn a_jobs_agent_attaches_files_of_its_worktree_as_evidence() {
         subject: Some("menu".into()),
         role: None,
         size: shot.len() as u64,
+        there: said.there.clone(),
     };
     assert_eq!(said, want);
+    let at = said.there.unwrap();
+    assert!(at.said == "a.png" && at.path == "a.png" && at.root.contains("ev-00002"), "in its worktree: {at:?}");
     let first = part(&mut conn);
     assert_eq!((first.0, first.1, first.2.len(), first.3), (n, 0, msg::PART, false));
     assert!(answered("e3").contains("not a file in your worktree"), "refused while another goes");
@@ -1957,4 +2070,99 @@ fn a_jobs_agent_reads_only_the_apps_allowed_here() {
         assert_eq!(pending[0].label, "ow-not-open.exe");
         assert!(pending[0].detail.contains("Run debug"), "{pending:#?}");
     }
+}
+
+/// A job's agent asks its main for the machines and files a task (plan §14): each call answered once, by the main it
+/// was asked of; none to a main that never said it answers, and a lost connection fails those waiting.
+#[test]
+fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
+    let mut w = World::new("queries");
+    w.pair();
+    w.grant(60_000);
+    let call = |id: &str, name: &str, arguments: &str| {
+        format!(
+            r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_task","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}}}}}"#
+        )
+    };
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    let filed = r#"{"line":"shoot it >app","body":"made up","machine":"atlas"}"#;
+    let calls = [
+        call("q1", "machines", "{}"),
+        call("q2", "task_new", filed),
+        call("q3", "task_new", filed),
+        call("q4", "task_evidence", r#"{"path":"a.png","kind":"screenshot","summary":"s"}"#),
+    ];
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    // In the shared folder itself: it needs no worktree of its own to ask.
+    let start = |job: &str| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    };
+    let fake = w.dir.0.join("fake");
+    let answered = |id: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let said = std::fs::read_to_string(fake.join("stdin")).unwrap_or_default();
+            if let Some(line) = said.lines().find(|line| line.contains(&format!(r#""request_id":"{id}""#))) {
+                return line.to_string();
+            }
+            assert!(Instant::now() < deadline, "{id} was never answered: {said}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // A main that never said it answers: no tool, and nothing is asked of it.
+    conn.send(&start("qu-00001"));
+    assert!(answered("q1").contains(r#""subtype":"error""#));
+    conn.send(&ToWorker::Stop { job: JobId("qu-00001".into()) });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Query { .. })), "{seen:#?}");
+
+    std::fs::remove_file(fake.join("stdin")).unwrap();
+    conn.send(&ToWorker::TakesQueries);
+    let job = JobId("qu-00002".into());
+    conn.send(&start("qu-00002"));
+    let asked = |conn: &mut Conn| match conn.until(|m| matches!(m, ToMain::Query { .. }), 20).pop() {
+        Some(ToMain::Query { n, query, .. }) => (n, query),
+        other => panic!("{other:?}"),
+    };
+    let (machines, task, last) = (asked(&mut conn), asked(&mut conn), asked(&mut conn));
+    assert_eq!(machines.1, msg::Query::Machines);
+    let want = msg::Query::TaskNew {
+        line: "shoot it >app".into(),
+        body: Some("made up".into()),
+        machine: Some("atlas".into()),
+    };
+    assert_eq!((&task.1, &last.1), (&want, &want));
+    let argv = std::fs::read_to_string(fake.join("argv")).unwrap();
+    assert!(argv.contains("mcp__ottospace_task__machines,mcp__ottospace_task__task_new"), "{argv}");
+    assert!(answered("q4").contains("refused: only machines, task_new"), "this main takes no evidence");
+    // Out of order, each its own call's.
+    let queried =
+        |n: u64, said: &str, failed: bool| ToWorker::Queried { job: job.clone(), n, said: said.into(), failed };
+    conn.send(&queried(task.0, "atlas is offline", true));
+    conn.send(&queried(machines.0, "made-up machines", false));
+    let (one, two) = (answered("q1"), answered("q2"));
+    assert!(one.contains("made-up machines") && one.contains(r#""isError":false"#), "{one}");
+    assert!(two.contains("atlas is offline") && two.contains(r#""isError":true"#), "{two}");
+    // The last still waits as the connection goes: it fails, and is not asked again.
+    drop(conn);
+    let mut conn = w.accept();
+    let lost = answered("q3");
+    assert!(lost.contains("went away") && lost.contains("may be filed"), "{lost}");
+    conn.send(&ToWorker::Stop { job });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Query { .. })), "{seen:#?}");
 }

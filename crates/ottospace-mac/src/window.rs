@@ -13,8 +13,8 @@ use objc2_app_kit::{
     NSEventType, NSFloatingWindowLevel, NSImage, NSNormalWindowLevel, NSScreen, NSScreenSaverWindowLevel, NSView,
     NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState,
 };
-use objc2_core_foundation::CGPoint;
-use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGScrollEventUnit};
+use objc2_core_foundation::{CFBoolean, CFString, CFType, CGPoint};
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGScrollEventUnit, CGSessionCopyCurrentDictionary};
 use objc2_foundation::{NSPoint, NSRect, NSRectFromString, NSString, NSUserDefaults, ns_string};
 use ottospace_core::ax::Frame;
 
@@ -102,6 +102,20 @@ pub unsafe fn number(ns_view: *mut c_void) -> isize {
 pub unsafe fn visible(ns_view: *mut c_void) -> bool {
     let view = unsafe { &*(ns_view as *const NSView) };
     view.window().is_some_and(|window| window.occlusionState().contains(NSWindowOcclusionState::Visible))
+}
+
+/// Whether the screen is locked, or another user's is on show, as the login session says. The rule is the worker's
+/// (`ottospace-worker`'s `screen.rs`): in doubt, locked.
+pub fn screen_locked() -> bool {
+    let Some(session) = CGSessionCopyCurrentDictionary() else { return true };
+    let says = |key: &'static str| {
+        let key = CFString::from_static_str(key);
+        // SAFETY: a dictionary of CF objects by CFString; what it gives lives as long as it does.
+        let value = unsafe { (session.value(std::ptr::from_ref::<CFString>(&key).cast()) as *const CFType).as_ref() };
+        value.map(|value| value.downcast_ref::<CFBoolean>().map(CFBoolean::value))
+    };
+    says("kCGSSessionOnConsoleKey") != Some(Some(true))
+        || !matches!(says("CGSSessionScreenIsLocked"), None | Some(Some(false)))
 }
 
 /// True while the view has the keyboard: its window's first responder.

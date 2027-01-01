@@ -115,7 +115,7 @@ pub(crate) fn url() -> &'static str {
     use base64::Engine;
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     URL.get_or_init(|| {
-        let nonce = crate::marks::new_uid();
+        let nonce = crate::host_window::new_uid();
         format!("data:text/html;base64,{}", base64::engine::general_purpose::STANDARD.encode(document(&nonce)))
     })
 }
@@ -490,7 +490,7 @@ fn row_id(row: &Row) -> u64 {
     match row {
         Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } | Row::Activity { id, .. } => *id,
         Row::Note { id, .. } | Row::Notice { id, .. } | Row::Uses { id, .. } => *id,
-        Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
+        Row::Acted { id, .. } | Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
         Row::Message(message) => message.id,
         Row::Board { id, .. } | Row::Rule { id, .. } => *id,
@@ -1087,8 +1087,10 @@ impl Workspace {
             return None;
         }
         let (t, chat) = self.page_transcript(subject)?;
-        // A call's tabs keep their task's title and buttons, without its line: the board is under it.
+        // On every tab of a call the header is its task's; the tab's own: Stop, view, faces and context.
         let place = &self.model.hosted(subject);
+        let unread = Transcript::default();
+        let task_t = self.model.kept_transcript(place).unwrap_or(&unread);
         let lanes = self.model.lanes(place);
         let title = match place {
             Subject::Task(id) => self.model.tasks.get(*id)?.title.clone(),
@@ -1096,7 +1098,7 @@ impl Workspace {
         };
         let (title, prompt) = self.head_name(place, &title);
         let prompt = prompt.filter(|_| lanes.is_empty());
-        let line = self.agent_line(subject);
+        let line = self.agent_line(place);
         // Not its running time: the line shows it, and a tip that changes each second is a push each second.
         let facts = line.facts.iter().filter(|(name, _)| *name != "Running");
         let facts: Vec<String> = facts.map(|(name, value)| format!("{name}: {value}")).collect();
@@ -1133,17 +1135,18 @@ impl Workspace {
             controls.push(control("talk-cancel", "Cancel", None, tip, ControlLook::Plain));
         }
         if let (Some(id), true) = (place.task(), buttons.is_some_and(|b| b.done)) {
-            controls.push(control("talk-done", "✓ Done", Some("⌘↵"), self.model.done_tip(id), ControlLook::Done));
+            let key = self.model.key_finishes(id).then_some("⌘↵");
+            controls.push(control("talk-done", "✓ Done", key, self.model.done_tip(id), ControlLook::Done));
         }
         if place.task().is_some() && subject.task().is_some() {
             controls.push(control("talk-more", "⋯", None, crate::finish::MORE_TIP.into(), ControlLook::Plain));
         }
         // To the second: its times and shares move once a second, so the head does too.
         let now = crate::now_ms() / 1000 * 1000;
-        let collapsed = self.model.dial_collapsed(subject);
-        let mut readout = chat_page::readout(t, now, self.model.watched_ended(subject));
+        let collapsed = self.model.dial_collapsed(place);
+        let mut readout = chat_page::readout(task_t, now, self.model.watched_ended(place));
         // The mediator waits: what a member does, or asks. `bob: cargo test -p auth`.
-        if let Some((of, name)) = self.model.call_at_work(subject)
+        if let Some((of, name)) = self.model.call_at_work(place)
             && let Some((t, _)) = self.page_transcript(&of)
         {
             let theirs = chat_page::readout(t, now, None);
@@ -1154,19 +1157,19 @@ impl Workspace {
             };
             (readout.state, readout.dots, readout.status) = (theirs.state, theirs.dots, status);
         }
-        let worker = self.model.worker_of(subject);
-        if let Some(worker) = self.model.away_worker(subject) {
+        let worker = self.model.worker_of(place);
+        if let Some(worker) = self.model.away_worker(place) {
             chat_page::readout_away(&mut readout, &worker.name);
         }
         Some(chat_page::Head {
             readout,
             lanes,
             badge,
-            number: subject.task().map(ottospace_core::tasks::number),
+            number: place.task().map(ottospace_core::tasks::number),
             title,
             prompt,
             tip,
-            place: self.head_place(subject),
+            place: self.head_place(place),
             machine: worker.map(|worker| chat_page::machine(worker, now)),
             controls,
             // None on a page read from its file: it says Chat, the view it is not in.
@@ -1246,10 +1249,11 @@ impl Workspace {
         let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
         let (resume, resuming) = (self.model.resume_offered(subject), self.model.resuming(subject));
         let offer = (restart || unset).then_some(chat_page::Offer { restart, unset, resume, resuming });
+        let start_key = task.is_some_and(|id| self.model.key_starts(id));
         // As `start_button`: Stop is the header's.
         let start = match (self.model.composer_button(), self.model.talk_resumes()) {
             (Some(chat::Primary::Resume | chat::Primary::Start), Some(resumes)) if talk => {
-                Some(crate::talk::start_words(resumes).0)
+                Some(crate::talk::start_words(resumes, start_key))
             }
             _ => None,
         };
@@ -1281,7 +1285,9 @@ impl Workspace {
                 .filter(|image| image.is_comment())
                 .map(|image| image.id().to_string())
                 .collect(),
-            start: start.map(str::to_string),
+            start: start.map(|(label, _)| label.to_string()),
+            start_tip: start.map(|(_, tip)| tip.to_string()),
+            start_key,
             offer: offer.filter(|_| chat.drilled().is_none()),
             task: None,
             mention: chat_page::mentions(&self.model).filter(|_| keyed),
@@ -1372,6 +1378,8 @@ impl Workspace {
         look.is_some_and(|look| look.opened(BOARD)).hash(&mut hasher);
         // The blocks of what sent it its words.
         self.model.dispatch_rev(subject).hash(&mut hasher);
+        // Its uses' rows open its audit while one is kept.
+        subject.task().is_some_and(|task| self.model.audited(task)).hash(&mut hasher);
         let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
         let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
@@ -1467,6 +1475,7 @@ impl Workspace {
             calm: crate::dial::calm(),
             still,
             activity: runner_activity(),
+            audited: subject.task().is_some_and(|task| self.model.audited(task)),
             win: self.win_of(subject),
             away: away.as_ref().map(|(said, since)| (said.as_str(), *since)),
         };
@@ -2358,6 +2367,7 @@ impl Workspace {
                 }
             }
             Ask::CallFile(id) => self.open_call_file(subject, id, window, cx),
+            Ask::Step(id) => self.steps_show(subject, id, window, cx),
             Ask::Pressed(on) => {
                 if let Some(mut sent) = self.sent_at(host) {
                     sent.pressed = on;
@@ -2551,7 +2561,7 @@ impl Workspace {
             | Ask::Now
             | Ask::Chip(_) => {}
             Ask::Pr { browser } => {
-                if let Some(path) = self.chat_checkout(subject) {
+                if let Some(path) = self.chat_checkout(&self.model.hosted(subject)) {
                     self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
                 }
             }
@@ -2692,6 +2702,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "faces": head.faces.as_ref().map_or(0, |f| f.shown.len()),
             "faces_more": head.faces.as_ref().map_or(0, |f| f.more),
             "switcher": head.faces.as_ref().is_some_and(|f| f.list.is_some()),
+            "number": if test { head.number.as_deref() } else { None },
             "rects": rects,
         })
     });

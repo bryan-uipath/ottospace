@@ -17,7 +17,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ottospace_agents::attach::{Attach, Call};
+use ottospace_agents::attach::{Attach, Call, Tools};
 use ottospace_agents::driver::{Driver, lock};
 use ottospace_agents::{self as agents, Input, Process};
 use ottospace_core::activity::Station;
@@ -49,6 +49,8 @@ use crate::keys::Store;
 use crate::load::{self, Load};
 use crate::moves::{Making, Move, Stage};
 use crate::paths;
+use crate::pictures::Pictures;
+use crate::query::Queries;
 use crate::signin;
 #[cfg(unix)]
 use crate::tree::{self, Procs};
@@ -197,6 +199,10 @@ struct Conn {
     limits: bool,
     /// It said it takes evidence.
     evidence: bool,
+    /// It said it answers `Query`.
+    queries: bool,
+    /// The user's images, until their message.
+    pictures: Pictures,
 }
 
 /// A job the worker knows this run: running (`driver`), or ended and not yet acked.
@@ -257,6 +263,10 @@ struct Worker<'h> {
     attaches: u64,
     /// Reads of other apps' windows under way.
     seeing: usize,
+    /// What jobs' agents asked of their mains, not answered yet.
+    queries: Queries,
+    /// Images of prompts not given to their agents yet.
+    first: BTreeMap<(Key, JobId), Vec<agents::Image>>,
     /// New tasks' own worktrees being made.
     making: BTreeMap<(Key, JobId), Making>,
     /// Mains whose worktrees are read on a thread, one at a time each, and the folder one removes first.
@@ -370,6 +380,8 @@ impl<'h> Worker<'h> {
             attached: BTreeMap::new(),
             attaches: 0,
             seeing: 0,
+            queries: Queries::default(),
+            first: BTreeMap::new(),
             making: BTreeMap::new(),
             reading: BTreeMap::new(),
             moved: 0,
@@ -602,6 +614,7 @@ impl Worker<'_> {
                 last_lease = now;
                 self.leases(now);
                 self.attached_due(now);
+                self.queries_due(now);
             }
             if now >= last_lock + 1_000 {
                 last_lock = now;
@@ -628,9 +641,18 @@ impl Worker<'_> {
                     let _ = stream.shutdown(Shutdown::Both);
                     return;
                 }
-                if let Some(old) =
-                    self.conns.insert(main, Conn { link, session, stream, limits: false, evidence: false })
-                {
+                if let Some(old) = self.conns.insert(
+                    main,
+                    Conn {
+                        link,
+                        session,
+                        stream,
+                        limits: false,
+                        evidence: false,
+                        queries: false,
+                        pictures: Pictures::default(),
+                    },
+                ) {
                     let _ = old.stream.shutdown(Shutdown::Both);
                 }
                 self.connected(main);
@@ -785,6 +807,10 @@ impl Worker<'_> {
             ToWorker::Welcome { .. } => {}
             ToWorker::Start { job, runner, model, alias, mode, prompt, policy_rev, effort, told, work, own } => {
                 let spec = Spec { runner, model, alias, mode, prompt, policy_rev, effort, told, work, own };
+                let images = self.pictures(main, &job, 0);
+                if !images.is_empty() {
+                    self.first.insert((main, job.clone()), images);
+                }
                 self.start(main, job, spec);
             }
             ToWorker::Offer { job, alias, policy_rev, commits } => self.offered(main, job, &alias, policy_rev, commits),
@@ -806,12 +832,26 @@ impl Worker<'_> {
             }
             ToWorker::Got { job, n } => self.got(main, job, n),
             ToWorker::Resume { job } => self.resume(main, job),
+            ToWorker::Image { job, op, data, last } => {
+                if let Some(conn) = self.conns.get_mut(&main) {
+                    conn.pictures.part((job, op), &data, last);
+                }
+                // A `Renew` waits behind the parts: over a slow link, past a short offline limit.
+                self.live.iter_mut().filter(|((of, _), _)| *of == main).for_each(|(_, live)| live.lease.renew(now));
+            }
             ToWorker::Send { job, op, text } => {
-                if let Some(record) = self.jobs.op(main, job.clone(), op)
-                    && self.journal.append(&record).is_ok()
-                {
+                let images = self.pictures(main, &job, op);
+                let record = self.jobs.op(main, job.clone(), op);
+                // Not on disk: it is sent again, its images too.
+                if record.as_ref().is_some_and(|record| self.journal.append(record).is_err()) {
+                    return;
+                }
+                if !images.is_empty() {
+                    self.send(main, &ToMain::Seen { job: job.clone(), op });
+                }
+                if let Some(record) = record {
                     self.jobs.apply(&record);
-                    self.input(main, &job, Input::Send { text, images: Vec::new() });
+                    self.input(main, &job, Input::Send { text, images });
                 }
             }
             ToWorker::Answer(answer) => self.answer(main, answer),
@@ -829,6 +869,18 @@ impl Worker<'_> {
             ToWorker::TakesEvidence => {
                 if let Some(conn) = self.conns.get_mut(&main) {
                     conn.evidence = true;
+                }
+            }
+            ToWorker::TakesQueries => {
+                if let Some(conn) = self.conns.get_mut(&main) {
+                    conn.queries = true;
+                }
+            }
+            ToWorker::Queried { job, n, said, failed } => {
+                let link = self.conns.get(&main).map(|conn| conn.link);
+                if let Some(call) = link.and_then(|link| self.queries.answered(&(main, job.clone()), n, link)) {
+                    let said = if failed { Err(said) } else { Ok(said) };
+                    self.input(main, &job, Input::Attached { call, said });
                 }
             }
             ToWorker::EvidenceGot { job, n, part } => self.attached_got(main, job, n, part),
@@ -879,7 +931,13 @@ impl Worker<'_> {
         }
     }
 
+    /// The images that came for `job`'s message `op` (0: its prompt).
+    fn pictures(&mut self, main: Key, job: &JobId, op: u64) -> Vec<agents::Image> {
+        self.conns.get_mut(&main).map(|conn| conn.pictures.take(&(job.clone(), op))).unwrap_or_default()
+    }
+
     fn reject(&mut self, main: Key, job: JobId, reason: Rejection) {
+        self.first.remove(&(main, job.clone()));
         self.send(main, &ToMain::Rejected { job, reason });
     }
 
@@ -1418,6 +1476,24 @@ impl Worker<'_> {
         }
     }
 
+    /// A job's agent asks something of its main: refused at once with none to answer.
+    fn query(&mut self, main: Key, job: JobId, call: Call, query: msg::Query) {
+        let link = self.conns.get(&main).filter(|conn| conn.queries).map(|conn| conn.link);
+        match self.queries.asked((main, job.clone()), &query, call.clone(), link, home::now()) {
+            Ok(n) => self.send(main, &ToMain::Query { job, n, query }),
+            Err(why) => self.input(main, &job, Input::Attached { call, said: Err(why) }),
+        }
+    }
+
+    /// Those whose main went away, or takes too long, fail: none is asked again by itself.
+    fn queries_due(&mut self, now: u64) {
+        let conns = &self.conns;
+        let due = self.queries.due(now, |main| conns.get(main).map(|conn| conn.link));
+        for ((main, job), call, why) in due {
+            self.input(main, &job, Input::Attached { call, said: Err(why) });
+        }
+    }
+
     fn start(&mut self, main: Key, job: JobId, spec: Spec) {
         // Its worktree is on its way: it starts once it is there. Another under its id is refused, as below.
         let pending = match self.moves.get(&main) {
@@ -1540,6 +1616,7 @@ impl Worker<'_> {
     }
 
     fn again(&mut self, main: Key, job: JobId, state: State) {
+        self.first.remove(&(main, job.clone()));
         self.send(main, &ToMain::Accepted { job: job.clone() });
         if let State::Exited { code, signal } = state {
             self.send(main, &ToMain::Exited { job, code, signal });
@@ -1609,10 +1686,14 @@ impl Worker<'_> {
                 args.extend(ottospace_core::agents::effort_args(r, j.spec.effort.as_deref()));
                 args.extend(j.spec.told.iter().flat_map(|text| ottospace_core::agents::told_args(r, text)));
                 let write = whole || self.policy.folder(&j.spec.alias).is_some_and(|f| f.write);
-                // Only where a file may go and there is a main to take it (§12).
-                let attaches = j.dir.is_some() && self.conns.get(&main).is_some_and(|conn| conn.evidence);
+                let conn = self.conns.get(&main);
+                let attach = Tools {
+                    // Only where a file may go and there is a main to take it (§12).
+                    evidence: j.dir.is_some() && conn.is_some_and(|conn| conn.evidence),
+                    queries: conn.is_some_and(|conn| conn.queries),
+                };
                 let apps = crate::apps::CAN && !self.policy.apps.is_empty();
-                let tools = agents::Tools { attaches, apps };
+                let tools = agents::Tools { attach, apps };
                 agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args, tools)
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
@@ -1649,7 +1730,8 @@ impl Worker<'_> {
                 eprintln!("job {} started in {}", job.0, j.spec.alias);
                 self.send(main, &ToMain::Accepted { job: job.clone() });
                 if !resume {
-                    let _ = driver.send(Input::Send { text: j.spec.prompt.clone(), images: Vec::new() });
+                    let images = self.first.remove(&(main, job.clone())).unwrap_or_default();
+                    let _ = driver.send(Input::Send { text: j.spec.prompt.clone(), images });
                 }
                 // A resumed job's events go on from its old numbers. Gone (acked, or a restart):
                 // from above any this job had, its start time ×1000, so the main never takes a
@@ -1675,6 +1757,7 @@ impl Worker<'_> {
     /// A job that ends before it began, and why in its conversation: signed out, say. Numbered above a
     /// resumed job's old events.
     fn not_started(&mut self, main: Key, job: JobId, resume: bool, why: &str) {
+        self.first.remove(&(main, job.clone()));
         self.send(main, &ToMain::Accepted { job: job.clone() });
         let now = home::now();
         let live = self.live.entry((main, job.clone())).or_insert_with(|| Live::new(None, now));
@@ -1788,6 +1871,7 @@ impl Worker<'_> {
             }
             Carried::Apps(call, ask) => self.see(main, job, call, ask),
             Carried::Attach(call, file) => self.attach(main, job, call, file),
+            Carried::Query(call, query) => self.query(main, job, call, query),
             Carried::Closed(ticket) => {
                 let Some(live) = self.live.get_mut(&(main, job.clone())) else { return };
                 let closed: Vec<Ticket> =
@@ -2000,6 +2084,7 @@ impl Worker<'_> {
         self.approvals.end_job(&main, &job);
         // Its files go no further, and no agent waits for their answers.
         self.attached.remove(&(main, job.clone()));
+        self.queries.keep(|of| *of != (main, job.clone()));
         let live = self.live.entry((main, job.clone())).or_insert_with(|| Live::new(None, 0));
         live.driver = None;
         live.tickets.clear();
@@ -2132,6 +2217,8 @@ impl Worker<'_> {
         self.making.retain(|(m, _), _| *m != main);
         self.live.retain(|(m, _), _| *m != main);
         self.attached.retain(|(m, _), _| *m != main);
+        self.queries.keep(|(m, _)| *m != main);
+        self.first.retain(|(m, _), _| *m != main);
         let journalled = self.journal.append(&record).map_err(|e| format!("journal: {e}"));
         self.jobs.apply(&record);
         if let Some(conn) = self.conns.remove(&main) {

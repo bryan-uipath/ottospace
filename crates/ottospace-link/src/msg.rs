@@ -69,7 +69,7 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 13;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
@@ -90,6 +90,10 @@ pub const TASKS: u32 = 9;
 pub const ATTACHES: u32 = 10;
 /// The first version that gives a job's work to look at while its agent runs (`Fetch.look`).
 pub const LOOKS: u32 = 11;
+/// The first version whose jobs' agents list machines and file tasks (`TakesQueries`).
+pub const QUERIES: u32 = 12;
+/// The first version that takes the user's images (`Image`).
+pub const SEES: u32 = 13;
 /// The most worktrees a `Trees` lists.
 pub const MAX_TREES: usize = 200;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
@@ -137,6 +141,28 @@ pub struct Evidence {
     pub role: Option<String>,
     /// In bytes: its parts are that many.
     pub size: u64,
+    /// What a reply may call it by. Absent: an older worker.
+    #[serde(default)]
+    pub there: Option<There>,
+}
+
+/// Where a job's file is: its path as the agent gave it (`said`), a whole one with its links resolved (`path`), and
+/// the worktree a relative one is in. With `/`s.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct There {
+    pub said: String,
+    pub path: String,
+    pub root: String,
+}
+
+/// What a job's agent asks of its main (`docs/ai/remote-workers/plan.md` §14). Its texts are untrusted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "q", rename_all = "snake_case")]
+pub enum Query {
+    /// The workers a task may be suggested for.
+    Machines,
+    /// Files an unstarted task; `machine` is only a suggestion.
+    TaskNew { line: String, body: Option<String>, machine: Option<String> },
 }
 
 /// The worker's first message after `IK`. `pairing` and `pin`: its pin, for reconciliation.
@@ -273,7 +299,15 @@ pub enum ToWorker {
     Resume {
         job: JobId,
     },
-    /// Text only: images stay where they are. `op`: journalled, so a retry is applied once.
+    /// A part, base64, of an image the user attached to what comes next on this connection (`SEES` or later): the
+    /// `Send` of that `op`, or the job's `Start` (0). In order, an image after another; `last`: of its image.
+    Image {
+        job: JobId,
+        op: u64,
+        data: String,
+        last: bool,
+    },
+    /// `op`: journalled, so a retry is applied once. Its images come before it.
     Send {
         job: JobId,
         op: u64,
@@ -314,6 +348,16 @@ pub enum ToWorker {
         job: JobId,
         n: u64,
         why: Option<String>,
+    },
+    /// This main answers `Query` (`QUERIES` or later): said on each connection, before its `Start`s. A job started
+    /// without it has no tool to ask one.
+    TakesQueries,
+    /// The answer to query `n`, or why not (`failed`).
+    Queried {
+        job: JobId,
+        n: u64,
+        said: String,
+        failed: bool,
     },
     /// Events up to `seq` are in.
     Ack {
@@ -482,6 +526,11 @@ pub enum ToMain {
         trees: Vec<Tree>,
         why: Option<String>,
     },
+    /// The `Send` of that `op` came with its images: they need not be sent again.
+    Seen {
+        job: JobId,
+        op: u64,
+    },
     /// A file `job`'s agent attached, its parts to follow: only to a main that said `TakesEvidence` on this
     /// connection. `n` numbers it: a new one of the job means the one before was given up.
     Evidence {
@@ -496,6 +545,12 @@ pub enum ToMain {
         part: u32,
         data: String,
         last: bool,
+    },
+    /// `job`'s agent asks something of the main: only to one that said `TakesQueries` on this connection.
+    Query {
+        job: JobId,
+        n: u64,
+        query: Query,
     },
     /// A routine's run, bounded: the main checks them before it writes them.
     Artifacts {

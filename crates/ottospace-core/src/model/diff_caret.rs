@@ -302,9 +302,12 @@ mod tests {
             keys(m, at);
             assert!(m.viewer_takes("m") && m.viewer_pending().as_deref() == Some("g"), "{at}");
             keys(m, "m");
-            assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Comment { .. })), "{at}: its field");
+            assert!(
+                matches!(m.inline_input, Some(crate::inline_input::InlineInput::Comment { .. })),
+                "{at}: its field"
+            );
             m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(words.into()) }.sent_by(Origin::User));
-            m.update(Action::MarkSubmit.sent_by(Origin::User));
+            m.update(Action::InlineSubmit.sent_by(Origin::User));
         };
         // Under the user's name: no client's.
         for typed in ["g", "3 g", "y g"] {
@@ -312,7 +315,7 @@ mod tests {
             let by_client = Action::ViewerKey { key: "m".into() };
             assert!(typed == "y g" || m.refusal(&by_client, Origin::Socket).is_some(), "{typed}");
             m.update(by_client.sent_by(Origin::Socket));
-            assert!(m.mark_input.is_none(), "{typed}");
+            assert!(m.inline_input.is_none(), "{typed}");
             keys(&mut m, "escape");
         }
         // Its line alone, also at the change `]c` went to: `c` takes that whole.
@@ -326,12 +329,12 @@ mod tests {
         // Picked upward, the caret stays at the end it went to.
         keys(&mut m, "7 G V k k g m");
         assert_eq!((at(&m, id).0, m.viewer(id).unwrap().selected()), (4, Some([4, 6])));
-        m.update(Action::MarkCancel.sent_by(Origin::User));
+        m.update(Action::InlineCancel.sent_by(Origin::User));
         assert_eq!(at(&m, id).0, 4);
         keys(&mut m, "escape");
         // On one: gone to, then written again.
         keys(&mut m, "g g escape g g g m");
-        assert!(m.mark_input.is_none() && m.thread_takes(id, "r"));
+        assert!(m.inline_input.is_none() && m.thread_takes(id, "r"));
         comment(&mut m, "g", "!");
         assert_eq!(said(&m), [([0, 1], "two!".into()), ([3, 3], one), ([8, 9], three)]);
     }
@@ -372,7 +375,7 @@ mod tests {
         assert_eq!(at(&m, id), (3, 4));
         // `f` waits for its character: no key of the diff's.
         keys(&mut m, "j 0 f c");
-        assert_eq!((at(&m, id), m.mark_input.is_some()), ((4, 0), false));
+        assert_eq!((at(&m, id), m.inline_input.is_some()), ((4, 0), false));
     }
 
     #[test]
@@ -399,8 +402,8 @@ mod tests {
         keys(&mut m, "o");
         assert_eq!(m.viewer(id).unwrap().select, Some([2, 0]));
         keys(&mut m, "c");
-        assert!(m.mark_input.is_some(), "a field for the comment");
-        m.mark_input = None;
+        assert!(m.inline_input.is_some(), "a field for the comment");
+        m.inline_input = None;
         m.viewers.get_mut(&id).unwrap().select = None;
         keys(&mut m, "escape");
         assert_eq!(m.viewer_mode(id), Some(Mode::Normal));

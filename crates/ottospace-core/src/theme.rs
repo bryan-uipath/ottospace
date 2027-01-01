@@ -208,7 +208,7 @@ pub const COMPOSE: Token = Token::Compose;
 pub const LIST: Token = Token::List;
 /// The quit question is up.
 pub const CONFIRM: Token = Token::Confirm;
-/// A mark has the keyboard.
+/// A name or a comment being typed in place has the keyboard.
 pub const MARK: Token = Token::Mark;
 /// The command palette is open.
 pub const COMMAND: Token = Token::Command;
@@ -368,7 +368,7 @@ pub fn accent(mode: Mode) -> Token {
         Mode::Compose => COMPOSE,
         Mode::Sneak => SNEAK,
         Mode::Confirm => CONFIRM,
-        Mode::Mark => MARK,
+        Mode::Inline => MARK,
         // The amber of what is drawn. Sneak mode, the other amber, is never on with it.
         Mode::Annotate => SNEAK,
         // Keys go to another program, as in an app pane.

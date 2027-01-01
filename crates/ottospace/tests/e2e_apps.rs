@@ -168,19 +168,37 @@ fn click_at(x: f64, y: f64, double: bool) {
     released(x, y);
 }
 
+/// What takes a click at `x, y`: the windows there, front to back, each with its process, layer and
+/// frame, e.g. `UserNotificationCenter (412) layer 8 [382, 130, 260, 240]`; and where the pointer is.
+fn under(x: f64, y: f64) -> String {
+    let out = |command: &mut Command| {
+        command.output().map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string()).unwrap_or_default()
+    };
+    let there = ottospace_mac::on_screen::windows().into_iter().filter(|w| w.frame.contains(x, y)).map(|w| {
+        let path = out(Command::new("ps").args(["-o", "comm=", "-p", &w.pid.to_string()]));
+        let (name, f) = (path.rsplit('/').next().unwrap_or_default(), w.frame);
+        format!("{name} ({}) layer {} [{:.0}, {:.0}, {:.0}, {:.0}]", w.pid, w.layer, f.x, f.y, f.w, f.h)
+    });
+    let there: Vec<String> = there.collect();
+    let at = ottospace_mac::wheel::pointer();
+    format!("at {x:.0},{y:.0}: {}; the pointer is at {:.0},{:.0}", there.join(", "), at.x, at.y)
+}
+
 /// `click_at` until `done`, the click's first effect: again every 3 s, as a hosted runner now and
 /// then takes no press. Only while `front` is the front app, so no other app gets one.
 fn click_until(what: &str, front: u32, (x, y, double): (f64, f64, bool), done: impl Fn() -> bool) {
     click_at(x, y, double);
     let clicked = std::cell::Cell::new(Instant::now());
     wait_or(what, in_front, || {
-        // `done` last: asking for the front app is slow, and the click may land meanwhile.
-        let again = clicked.get().elapsed() > Duration::from_secs(3) && front_app().0 == front;
+        // `done` last: `under` and asking for the front app are slow, and the click may land meanwhile.
+        let late = clicked.get().elapsed() > Duration::from_secs(3);
+        let seen = late.then(|| under(x, y)).unwrap_or_default();
+        let again = late && front_app().0 == front;
         if done() {
             return Some(());
         }
         if again {
-            report(&format!("{what}: nothing came of the click, clicking again"));
+            report(&format!("{what}: nothing came of the click, clicking again; {seen}"));
             click_at(x, y, double);
             clicked.set(Instant::now());
         }
@@ -1176,87 +1194,6 @@ fn a_refused_size_is_named_in_the_pane_header_and_fit_gives_the_window_room() {
     otto.call(json!({"cmd": "select_space", "index": 0}));
     assert!(ratio(&["split", "b", "split", "ratio"]).as_f64() < inner.as_f64(), "the split moved: was {inner}");
     wait("pane 3 to have its window's width again", &|| pane(3).filter(|b| close(b[2], min_width)));
-}
-
-#[test]
-#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
-fn a_mark_hosts_its_canary_window_again_and_of_two_windows_the_one_with_its_title() {
-    let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-marks", "CANARY_SOCKET", &[]);
-    wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
-    let otto = Proc::launch(
-        &support::app().to_string_lossy(),
-        "otto-marks",
-        "OTTOSPACE_SOCKET",
-        &[
-            ("OTTOSPACE_E2E", "1"),
-            ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
-            ("OTTOSPACE_RETURN_KEY", "f19"),
-        ],
-    );
-    let state = || otto.call(json!({"cmd": "state"}));
-    // Each app pane's id and window title, in pane order.
-    let titled = |state: &Value| -> Vec<(u64, String)> {
-        let panes = state["state"]["panes"].as_array().cloned().unwrap_or_default();
-        let app = |p: &Value| Some((p["id"].as_u64()?, p["kind"]["title"].as_str()?.to_string()));
-        panes.iter().filter_map(app).collect()
-    };
-    let mark = |state: &Value, name: &str| -> Value {
-        let marks = state["marks"].as_array().cloned().unwrap_or_default();
-        marks.into_iter().find(|m| m["name"] == name).unwrap_or_else(|| panic!("no mark {name}: {}", state["marks"]))
-    };
-
-    // One window in a pane, marked; the app opens a second, which gets its own pane and mark.
-    let hosted = otto.call(json!({"cmd": "open_app", "name": CANARY}));
-    assert_eq!(titled(&hosted), [(1, "Canary 1".to_string())]);
-    assert_eq!(hosted["state"]["panes"][0]["kind"]["name"], CANARY, "the pane says whose window it is");
-    let one = otto.call(json!({"cmd": "mark_add", "pane": 1, "name": "one", "key": "a"}));
-    assert_eq!(
-        (&one["mark"]["kind"], &one["mark"]["open"], &one["mark"]["pane"]),
-        (&json!("app"), &json!(true), &json!(1))
-    );
-    canary.call(json!({"cmd": "open_window"}));
-    take_offer(&otto, wait_offers(&otto, 1)[0]);
-    wait_for("the second window's pane", || (titled(&state()).len() == 2).then_some(()));
-    assert_eq!(titled(&state())[1], (2, "Canary 2".to_string()));
-    otto.call(json!({"cmd": "mark_add", "pane": 2, "name": "two", "key": "b"}));
-
-    // Both panes close: the windows go back to the app, and the marks stay, not open.
-    otto.call(json!({"cmd": "close", "pane": 1}));
-    let closed = otto.call(json!({"cmd": "close", "pane": 2}));
-    assert_eq!((titled(&closed), closed["hosted"].as_object().map(|h| h.len())), (vec![], Some(0)));
-    for name in ["one", "two"] {
-        let row = mark(&closed, name);
-        assert_eq!((&row["open"], &row["available"]), (&json!(false), &json!(true)), "{row}");
-    }
-
-    // Going to a mark hosts its window again, in a new pane: of the two free windows, the one
-    // with its title, whichever the app calls its main window.
-    let second = otto.call(json!({"cmd": "mark_go", "name": "two"}));
-    assert_eq!(titled(&second), [(3, "Canary 2".to_string())], "{}", second["state"]["panes"]);
-    assert_eq!(
-        (&mark(&second, "two")["pane"], &second["state"]["focused"], &second["mode"]),
-        (&json!(3), &json!(3), &json!("normal"))
-    );
-    let first = otto.call(json!({"cmd": "key", "keys": "cmd-' a"}));
-    assert_eq!(titled(&first), [(3, "Canary 2".to_string()), (4, "Canary 1".to_string())]);
-    assert_eq!((&mark(&first, "one")["pane"], &first["state"]["focused"]), (&json!(4), &json!(4)));
-    assert_eq!(first["hosted"].as_object().map(|h| h.len()), Some(2), "each window is in its own pane");
-    // Open now: going again only focuses, and hosts nothing twice.
-    let again = otto.call(json!({"cmd": "mark_go", "key": "b"}));
-    assert_eq!((titled(&again).len(), &again["state"]["focused"]), (2, &json!(3)));
-
-    // A mark of the tab: closed, it is built again with each window in its own pane, by title.
-    otto.call(json!({"cmd": "mark_add", "tab": 1, "name": "both"}));
-    let emptied = otto.call(json!({"cmd": "close_tab", "index": 0}));
-    assert_eq!((titled(&emptied), mark(&emptied, "both")["open"].clone()), (vec![], json!(false)));
-    otto.call(json!({"cmd": "mark_go", "name": "both"}));
-    let built = wait_for("both windows in the tab's panes", || Some(state()).filter(|s| titled(s).len() == 2));
-    assert_eq!(titled(&built), [(5, "Canary 2".to_string()), (6, "Canary 1".to_string())]);
-    // Home keeps no tab: the built one is a workspace's.
-    assert_eq!(built["tab_panes"], json!([[5, 6]]), "{}", built["state"]["tabs"]);
-    assert_eq!(built["hosted"].as_object().map(|h| h.len()), Some(2));
-    // The pane marks are of the same windows, under their new ids.
-    assert_eq!((&mark(&built, "two")["pane"], &mark(&built, "one")["pane"]), (&json!(5), &json!(6)));
 }
 
 #[test]
@@ -3096,6 +3033,42 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     wait_for("the pictures gone", || (!folder.exists()).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Two canaries run: `open_app` by name alone is refused and lists both, by `window` it hosts that one, and
+/// the other stays where it was.
+#[test]
+#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
+fn open_app_hosts_the_window_named_when_an_app_runs_twice() {
+    let canary = |name: &str| {
+        let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), name, "CANARY_SOCKET", &[]);
+        wait_for("the canary window", || global_frame(&canary, 0));
+        let pid = canary.child.id() as i32;
+        let id = wait_for("its window's id", || ottospace_mac::ax::Window::main_id(pid));
+        (canary, id)
+    };
+    // The older one is what a name alone took.
+    let ((older, older_id), (newer, newer_id)) = (canary("canary-older"), canary("canary-newer"));
+    let beside = older.child.id().to_string();
+    let otto = otto_for(&newer, "otto-twice", &[("OTTOSPACE_HOST_BESIDE", &beside)]);
+    let was = global_frame(&older, 0);
+
+    let refused = otto.raw(&json!({"cmd": "open_app", "name": CANARY}));
+    let why = refused["error"].as_str().unwrap_or_else(|| panic!("{refused}"));
+    for (id, of) in [(older_id, &older), (newer_id, &newer)] {
+        assert!(why.contains(&format!("{id} (pid {})", of.child.id())), "{why}");
+    }
+    let other = otto.raw(&json!({"cmd": "open_app", "name": "Finder", "window": newer_id}));
+    assert!(other["error"].as_str().is_some_and(|e| e.contains("not one of Finder's")), "{other}");
+
+    // Asked twice: hosted, then found in its pane.
+    for _ in 0..2 {
+        let reply = otto.call(json!({"cmd": "open_app", "name": CANARY, "window": newer_id}));
+        let panes = reply["state"]["panes"].as_array().cloned().unwrap_or_default();
+        let held: Vec<_> = panes.iter().filter_map(|p| p["kind"]["window"].as_u64()).collect();
+        assert_eq!(held, [newer_id as u64], "{panes:?}");
+    }
+    assert_eq!(global_frame(&older, 0), was, "the other is not moved");
 }
 
 /// While a call's agents work apart, one hosts an app by `open_app`; another is refused that app, and finds

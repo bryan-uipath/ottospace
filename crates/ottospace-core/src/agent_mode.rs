@@ -201,7 +201,7 @@ pub const NO_NAME: &str = "an app";
 /// The key of an app pane's record in `layout.json` that keeps a level the user picked.
 pub const KEY: &str = "agent_mode";
 
-/// A level the user picked, as `layout.json` and a tab mark keep it. An older record's `task` is ignored.
+/// A level the user picked, as `layout.json` keeps it. An older record's `task` is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
     pub level: Level,

@@ -1,6 +1,6 @@
 //! One empty state: what a place with nothing in it shows. The same hints, in the same order and
 //! words, wherever their actions work there; one backdrop; one fallback for a small pane. Home
-//! is a different thing by design (its tasks, its heading); a pane a mark could not fill says
+//! is a different thing by design (its tasks, its heading); a pane that could not be filled says
 //! why above the same hints; a slot that waits keeps its own text (not reconciled here).
 //! Design: `docs/reference.md`, "Empty places".
 

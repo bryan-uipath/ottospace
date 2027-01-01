@@ -22,6 +22,8 @@ designs. Built: the member, kept apart, the apart round's rules (`call`, `model/
   the posts. Over, it folds to one row above the answer.
 - A tab per agent under the header (the mediator, then each member) with what it does now; the tabs stay
   after the call. No Board tab. A pane at full width has the board at its right.
+- The header is the task's on every tab: its number, state, place, Done and Snooze. Stop, Chat | Terminal
+  and, under the tabs, the sub-agents' faces are the tab's.
 - Each agent's name is in its own colour: tags, the box, posts. The header drops its prompt line while a call shows.
 - Posts are numbered (`#3`); an agreement names the post it agrees with.
 - A member's post shows to the user at once, though it is sealed from the other members until all are through:
@@ -55,8 +57,7 @@ the reply says why (`Model::apart`, `model/apart.rs`):
 
 Nor does a member act on what is on show (`key`, `sneak`, the picker, `new_tab`, `cycle_tab`, `equalize`, a request that
 names no pane) or on the last act of someone else (`layout_undo`; `task_undo` of another's task): they land wherever
-the user or another member is. A mark is its pane's: one of another member's pane, or of a pane not open now, is
-neither listed nor used. It names, holds, snoozes, opens or dismisses no other agent of its call, the mediator
+the user or another member is. It names, holds, snoozes, opens or dismisses no other agent of its call, the mediator
 included. Every request is in one of the groups of `control::apart`, which has no catch-all: a new one does not
 compile until it is put in one. The mediator's access is any task's, and once it starts the members' panes are open to
 all, as their posts are.
@@ -176,7 +177,7 @@ the call began, so another's note does not reach it.
    cross-talk, judged blind. No difference: stop at 3.
 5. The board drawn as itself.
 6. Notes, Finish now, resume after a restart.
-7. A call in a running conversation.
+7. A call in a running conversation: the task's agent recommends, the user chooses ([group-review.md](group-review.md)).
 8. The board beside a wide pane.
 
 Not verified: that both runners report tokens through a turn, and that agents call `board_read` when told to.

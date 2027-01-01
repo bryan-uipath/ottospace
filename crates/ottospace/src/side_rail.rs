@@ -1075,7 +1075,7 @@ impl Workspace {
         let at = div().absolute().left(room.origin.x).top(room.origin.y).w(room.size.width).h(room.size.height);
         // The files are between a city and a rail on its left.
         let beside = if side == Side::Left { review::COLUMN } else { 0. };
-        let layers = self.rail_layers_view(beside + self.rail_tools_off(), cx);
+        let layers = self.rail_layers_view(beside + self.rail_tools_off(), room.size.height.into(), cx);
         Some(panel.child(at.child(page).children(layers)).into_any_element())
     }
 
@@ -1422,7 +1422,7 @@ impl Workspace {
         }
         let field = self.rail_field_keys();
         if field == Some(true) {
-            return self.mark_key(event, window, cx);
+            return self.inline_key(event, window, cx);
         }
         let ends = field.is_none() || !self.model.rail_writing() && !self.model.viewer_takes("escape");
         if event.keystroke.key == "escape" && ends {

@@ -29,8 +29,8 @@ use crate::{Mark, Tooltip, Workspace, cut_text, mark, now_ms};
 /// How long `git status` may take.
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Between segments (`gap_3`), and an icon with its gap.
-const GAP: f32 = 12.;
-const ICON: f32 = 12. + 6.;
+pub(crate) const GAP: f32 = 12.;
+pub(crate) const ICON: f32 = 12. + 6.;
 
 /// A folder's checkout: the branch, and whether it has changes not committed.
 #[derive(Clone, Debug, PartialEq)]
@@ -274,6 +274,8 @@ pub(crate) fn width_at(window: &Window, text: &str, size: Rems) -> f32 {
 
 /// The segments to draw, shortened to fit.
 pub struct Segments {
+    /// Those of `config.ts`, left of the load.
+    pub items: Vec<Stateful<Div>>,
     pub limits: Option<Stateful<Div>>,
     pub usage: Option<Stateful<Div>>,
     pub place: Option<Stateful<Div>>,
@@ -438,6 +440,7 @@ impl Workspace {
             usage: usage_width,
             cores: cores_width,
             network: network_width,
+            items: self.item_widths(window),
             folder: place_width(false),
             folder_name: place_width(true),
             meeting: meeting_width(false),
@@ -461,6 +464,7 @@ impl Workspace {
         let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 48.;
         let fit = status_bar::fit(room, widths);
         Segments {
+            items: self.item_segments(fit.items_hidden, window, cx),
             limits: limits.map(|shown| self.limits_segment(&shown, fit.limits)),
             usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment(&fit)),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
@@ -864,6 +868,9 @@ impl Workspace {
             "call" => self.open_row_menu(MenuOf::CallMode, false, window, cx),
             "notices" => self.show_notices(false, window, cx),
             "apps" => self.open_row_menu(MenuOf::DesktopApps, false, window, cx),
+            _ if let Some(at) = name.strip_prefix("item-").and_then(|at| at.parse().ok()) => {
+                self.click_status_item(at, window, cx)
+            }
             _ => {}
         }
         cx.notify();
