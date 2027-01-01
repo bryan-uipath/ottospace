@@ -157,7 +157,8 @@ Design note: `docs/ai/comment-anywhere.md`.
   shown side by side, once it is as good.
 - **What can be tried in the ottospace that runs needs no restart.** Of two ways to build a thing, take the one that can be
   called, changed and looked at live: a call of `taloplex`, a `config.ts` command, a `ctl` request. A new capability is given
-  as a call (`docs/ai/taloplex-api.md` has its row), its own UI a caller of it; one that cannot be says why in the pull request.
+  as a call (`docs/ai/taloplex-api.md` has its row) to those who may make it, every refusal by origin kept: what only the user
+  may do stays theirs, and a test of it uses a test run's request. One that cannot be a call says why in the pull request.
 - A call is a read, an offer or an act. A read tells no more than its caller may know; an offer waits for the person; an act
   runs only in what the person pressed. Code that runs by itself shows or offers.
 - What everyone should have lands in the repository: the missing piece, or a command in `config.builtins.ts`
@@ -400,9 +401,10 @@ Design note: `docs/ai/attention/plan.md`.
   sees or does (look, word, key, click, order) says `Compared with: none, <why>`. When the diff changes any of these,
   whatever the line says, its xreview runs one more reviewer, `.claude/skills/ux-review` (`docs/ai/ui.md`, "Reviewing UX").
 - **Never ask the user to restart or replace their ottospace to check a change**, nor to sleep or lock their Mac. In this order:
-  a private instance (below); the piece alone, outside the app, made to meet the same thing (a process stopped and let go on, for
-  a sleep); or land it behind its flag and read its event log later (`~/.ottospace/log`), which it must write by then. The
-  body says which, and what is left to see in the log.
+  a private test instance (`OTTOSPACE_E2E`, its own home and socket); the piece alone, outside the app, made to meet the same
+  thing (a process stopped and let go on, for the stall of a sleep; macOS's notice of one needs a stand-in); or, once all a merge
+  asks for holds, land it and read the event log later (`~/.ottospace/log`), which it must write by then, when the user has such
+  a build by their own update. The body says which, and what is still unseen.
 - **To let the user try a pull request, build it here** and give the command that runs it beside their own app, with a
   home and socket of its own: `OTTOSPACE_HOME=<dir> OTTOSPACE_SOCKET=<dir>/sock
   <app>/Contents/MacOS/ottospace`, `<app>` as `scripts/web-bundle` prints it. Not `osi install pr <n>`: it takes a
