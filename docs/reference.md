@@ -813,7 +813,7 @@ read out of the line; the rest is the title.
 | `%machine` | The paired worker it runs on (`workers` flag); no tag, this Mac. With no `>repo` it takes the repository the box would use here if that worker shares it, else the only folder it shares. A line it cannot take (no such folder there, no such runner, words a client wrote) is kept and says why: it never runs here instead. Only you pick one, by the tag or its picker; `task_new`'s `machine` only suggests one, a chip in the task's drawer your click picks. Ask's dispatcher may name one you asked for, always as a proposal: it runs there once you send it | Each paired worker, its state and how many folders it shares; `>` then offers its folders |
 | `/path` | A path the task is about: a word that starts with `/`, `~/` (or is `~`), `./` or `../`. It stays in the title. A folder taken from the dropdown is where the agent runs | The directories, then the files, of the folder typed |
 | `$skill` | A skill to load for the task | The skills the line's runner loads (its `@agent`, else the default's), from the Skills section's folders: Claude Code's `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), its plugins' skills and the `>repo`'s `.claude/skills`; Codex's `~/.codex/skills` (or `$CODEX_HOME/skills`), `~/.agents/skills` and the `>repo`'s `.codex/skills` and `.agents/skills`. A skill its runner does not load stays in the title. A saved agent: its file's runner's; one that names none, any |
-| `^reference` | Something open that the task points at. A space in the name has a backslash before it: `^Tab\ 1` | What is open now: each tab (its title), each pane (a terminal by its directory's name, an app pane by the app's), and the installed apps that are not running. Two of one name: the later one is `name-2` |
+| `^reference` | Something the task points at. A space in the name has a backslash before it: `^Tab\ 1` | What is open now: each tab (its title), each pane (a terminal by its directory's name, an app pane by the app's), and the installed apps that are not running; then the names your `config.ts` [gives](#tags-of-your-own). Two open of one name: the later one is `name-2` |
 | `p1` to `p9` | The priority. 1 is most urgent; 3 when none is given | |
 
 ```
@@ -826,7 +826,7 @@ review the export PR >canvas-app @codex $code-review /src/export
   line means one thing as long as the line is there: a second pane of that name is `name-2`.
   A name is read as typed first (`^notes\ v1.`), then without the punctuation a clause ends in.
   - **In the task's file** (`tasks/<id>.json`, which may be in a folder you share): what it
-    is (`tab`, `pane`, `app`), its name, its id then, and the app's name. A terminal
+    is (`tab`, `pane`, `app`, `tag`), its name, its id then, and the app's name or the tag's list. A terminal
     is named by its directory's name only.
   - **In memory, and in the state, until Taloplex quits**: also a tab's title, an app
     pane's window title, a terminal's full directory and its program, where an app is
@@ -2800,7 +2800,7 @@ asks or opens. The state's `config_ts.items` never has a word of them.
 
 ### Tags of your own
 
-With `config_ts` on, `~/.ottospace/config.ts` can give names for `#`, beside your [notes' projects](#projects):
+With `config_ts` on, `~/.ottospace/config.ts` can give names for `#`, what a task is part of, beside your [notes' projects](#projects), and for `^`, what it points at:
 
 ```ts
 import { shell, tags } from "taloplex";
@@ -2819,14 +2819,37 @@ tags("Work", {
 });
 ```
 
-Each has a `name`, and if you like a `title` (how the week's focus names it), a `kind` (`project` or `area`), a `folder` and a `note` (full paths), `links`
-(`{ text, open }`) and `about` (facts, as `{ due: "2027-01-15" }`). A name does what a project of the notes does: the new-task box and a task's Project menu offer it, the
+Each has a `name`, and if you like a `title` (how the week's focus and the `^` list name it), a `kind` (`project` or `area`; for `^` any word, e.g. `ticket`), a `folder` and a `note` (full paths), `links`
+(`{ text, open }`) and `about` (facts, as `{ due: "2027-01-15" }`). A name for `#` does what a project of the notes does: the new-task box and a task's Project menu offer it, the
 week's focus lists the projects, a task with no repository works in its `folder` (with a `note` alone, in the note's), and the task's agent is told where its note or folder is, and
 gets the title and links if it asks. An agent that asks for the projects gets the names, notes and `about`. The Projects section does not list them. Of two of one name, the notes' is used, then the list first in the file. At most 8 lists of 500 names.
 
-A list is read once as Taloplex starts or the file changes, then while the box, Tasks or the focus editor is open: every 10 s, or `every` (`10s` to `24h`), counted from the end of the last read; 15 s at most each, on
+Tickets, by a `my-jira` command of your own, for agents that start having read them:
+
+```ts
+import { shell, tags } from "taloplex";
+
+type Issue = { key: string; summary: string; text: string };
+const jira = async (jql: string): Promise<Issue[]> => JSON.parse((await shell.cmd(`my-jira search --json ${JSON.stringify(jql)}`)).out);
+
+tags("Tickets", {
+  mark: "^",
+  every: "5m",
+  list: async () => (await jira("assignee = currentUser()")).map(({ key, summary }) => ({ name: key, title: summary, kind: "ticket" })),
+  context: async ({ name }) => (await jira(`key = ${name}`))[0]?.text ?? null,
+});
+```
+
+`^` lists them after what is open, whose names come first. `fix the export ^MST-1234` keeps the ticket on the task with its list's title, in the task's file too: a tab of that name that
+closed since never becomes the ticket, nor one list's ticket another's. The task's agent is told its name and title. One its list gives no more (a ticket closed since) is told by name alone, its `context` not run: the task's file, where the name is, may be shared.
+
+`context`, for either mark, tells it more: it runs once, as the task's new session starts, and its text goes in the first message, marked as data, as a ticket may quote anyone: 8,000
+characters a tag and 40,000 in all at most. The start waits 5 s at most, its conversation saying `reading ^MST-1234 for its agent…`; late or failed, the agent starts without it and a card says so. The conversation's context dot lists the tags. None
+runs for a routine's or a factory's run, a draft, or a task on another machine.
+
+A list is read once as Taloplex starts or the file changes, then while the box (for `#` Tasks or the focus editor too) is open: every 10 s, or `every` (`10s` to `24h`), counted from the end of the last read; 15 s at most each, on
 battery at most every five minutes, and not while the screen is locked. The last answer is kept in `~/.ottospace/config-on/tags.json`, so the names are there at a start before it is read. A list that
-fails keeps its names, and a card says why, once. It may ask what a section's `rows` may.
+fails keeps its names, and a card says why, once. It and its `context` may ask what a section's `rows` may.
 
 Turning `config.ts` on lets its lists run by themselves. One that a later save adds waits: the card says to turn `config.ts` off and on, which lets it. As with the notes' projects, a client's new-task box offers no name that no task has yet and the state's lists leave it out,
 while the `projects` request gives them all. The state's `config_ts.tags` never has a name.
@@ -2934,6 +2957,12 @@ Its own are its `actions`, by name, 2 at most: one runs as you press it, with th
 `pins`, or `heat`, runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. What was there stays up meanwhile, and if it fails: the line says so, its tooltip why.
 At most 8 layers. The state has counts alone, never a pin's words.
 
+### What Runs
+
+With `config_ts` on, ⌘⇧P, What Runs… lists each command, section, status bar item and city layer of `config.ts` and of `config.builtins.ts`, the file that
+comes with Taloplex: what sets it off and its line, and at the row's end its last run since Taloplex started (when it ended and how long it took), or
+that it waits for your click, or that yours replaced it. One that failed says why. ↵ opens its source at its line; nothing runs from here. Its rows are never in the state.
+
 ### Skills
 
 Skills, at the rail's foot under the divider, lists the skills your agents can load: each
@@ -2985,7 +3014,8 @@ field, or `ottospace-worker pair <address>`), which shows a code; type it in the
 groups of seven, masked; a paste takes the whole code), Continue ↵. Both show six digits, and the
 dialog what the worker lets this Mac do (its grants to write or run; the rest behind Everything else
 it allows): when they match, Allow on the worker, then Pair here; esc is Doesn't match. The code is good for one pairing within
-two minutes. The listener takes `workers.port` on loopback and the checked interfaces only while a
+two minutes. On another network too (home, work), add this Mac's address there on the worker (Add address… in its window, or
+`ottospace-worker address add <mac> <address>`): it tries each, with no new pairing. The listener takes `workers.port` on loopback and the checked interfaces only while a
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says
@@ -3082,7 +3112,7 @@ in its task's folder alone, with no network; more than that, a commit too, comes
 Full access reaches the other's sign-in: they share the account.
 
 A question an agent has is still asked. With full access a task needs no repository: `%atlas check the disk` starts in the
-machine's home folder, `%atlas fix it >app` in `app`. Only you change it, here or there (`ottospace-worker access
+machine's home folder, `%atlas fix it >app` in `app`. Only you change it, here or there (its window's Grants, or `ottospace-worker access
 ask|auto|full`), never an agent; less than it had stops the tasks running there. With Auto or Full access an agent can read all that machine
 holds, the worker's own key too, so keep nothing on it that agents may not have. A worker an older Taloplex installed
 has no Auto: Set up again… first.

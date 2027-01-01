@@ -1739,7 +1739,8 @@ impl Workspace {
                 self.model
                     .talk_note()
                     .filter(|_| !watched)
-                    .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
+                    .map(|note| (note, if self.model.talk_comes() { theme::MUTED } else { theme::ERROR }))
+                    .map(|(note, colour)| div().px_3().py_1().text_xs().text_color(rgb(colour)).child(note)),
             )
             .child(body)
             // The page's composer has the model and mode as chips (`chat_page`).

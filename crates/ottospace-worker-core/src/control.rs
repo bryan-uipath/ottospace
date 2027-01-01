@@ -47,6 +47,9 @@ pub struct State {
     pub policy: Policy,
     /// The screen is locked: app control paused.
     pub locked: bool,
+    /// The runners found here, by name: those the user gives a level.
+    #[serde(default)]
+    pub runners: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -56,6 +59,9 @@ pub struct MainRow {
     /// Its whole key in hex: what an action names it by.
     pub key: String,
     pub addr: String,
+    /// Where else it is dialed.
+    #[serde(default)]
+    pub others: Vec<String>,
     pub connected: bool,
     /// The main ends every dial: it no longer knows this worker's key. Pair again.
     #[serde(default)]

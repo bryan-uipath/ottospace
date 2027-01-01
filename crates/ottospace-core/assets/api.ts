@@ -173,12 +173,12 @@ export type Item = {
 
 /** A name a task can be tagged with. */
 export type Tag = {
-  /** What follows the mark, e.g. `offline-sync`. One with a space, say, is in the pickers' lists alone. */
+  /** What follows the mark, e.g. `offline-sync` or `MST-1234`. For `#`, one with a space, say, is in the pickers' lists alone. */
   name: string;
   /** How the week's focus names it; its name if left out. */
   title?: string;
-  /** `project` if left out. */
-  kind?: "project" | "area";
+  /** For `#`, `project` (if left out) or `area`; for `^` a word for it, e.g. `ticket`. */
+  kind?: string;
   /** Its own, a full path: a task with no repository works there; with a `note` alone, in the note's. */
   folder?: string;
   /** The file about it that an agent is pointed to, a full path. */
