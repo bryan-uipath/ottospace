@@ -505,6 +505,9 @@ pub fn parse_history(out: &str) -> (Vec<Commit>, bool) {
     parse_log(out, true)
 }
 
+/// Git's own name for a tree with nothing in it, in every SHA-1 repository: a first commit's parent here.
+pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 /// The most kept of a message.
 const MAX_BODY: usize = 16_384;
 
@@ -516,7 +519,11 @@ fn parse_log(out: &str, history: bool) -> (Vec<Commit>, bool) {
         let Some(id) = id.strip_prefix('\x01').filter(|id| commit_id(id)) else { return (commits, true) };
         let words = |n: usize| parts.get(at + n).copied().filter(|_| history).unwrap_or_default();
         let (by, body) = (crate::spoken::one_line(words(4)), words(5).chars().take(MAX_BODY).collect());
-        let parent = if history { parent.split(' ').next().unwrap_or_default() } else { parent };
+        let parent = match parent.split(' ').next() {
+            Some("") if history => EMPTY_TREE,
+            Some(first) if history => first,
+            _ => parent,
+        };
         let from = at + if history { 6 } else { 4 };
         at = from;
         // Each file's record and its paths, then each one's counts: a rename's has two paths.
@@ -1378,7 +1385,7 @@ index 1111111..2222222 100644
         );
         let out = merge + &change + &head("b", &id("d"), "fix!: a (b) (#9)", "") + &head("d", "", "First", "");
         let (commits, short) = parse_history(&out);
-        assert!(!short && commits.len() == 2, "one with no parent is left out");
+        assert!(!short && commits.len() == 3 && commits[2].parent == EMPTY_TREE);
         assert_eq!((commits[0].parent.as_str(), commits[0].files.len()), (id("b").as_str(), 1));
         assert_eq!(commits[0].told(), Told { title: "Rows", area: Some("ui"), pr: Some(12) });
         assert_eq!(commits[1].told(), Told { title: "a (b)", area: None, pr: Some(9) });

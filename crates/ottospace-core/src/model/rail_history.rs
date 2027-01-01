@@ -11,8 +11,7 @@ use crate::review::{Base, Commit, LAST_COMMIT, Listing};
 
 /// How many are read at once.
 pub const PAGE: usize = 50;
-/// The most kept of a checkout, and of how many checkouts.
-const MOST: usize = 2_000;
+/// Of how many checkouts it is kept.
 const KEPT: usize = 4;
 
 /// What the shell is to read: the commits up to `head`, past the first `skip`; or (`count`) only how many `base` has
@@ -32,6 +31,8 @@ pub struct Found {
     pub commits: Vec<Commit>,
     pub more: bool,
     pub behind: Option<u32>,
+    /// The branch `origin/HEAD` names, when that is the base: `origin/main`.
+    pub named: Option<String>,
 }
 
 /// A checkout's, as read.
@@ -92,10 +93,12 @@ impl Model {
             && !self.rail_held_commits().is_empty()
     }
 
-    /// The commit of it being read: none of the change's.
+    /// The commit of it being read: picked from it.
     pub fn rail_past(&self) -> Option<&Commit> {
-        let commit = self.rail_commit()?;
-        (!self.rail_change_commits().iter().any(|of| of.id == commit.id)).then_some(commit)
+        let reading = &self.side_rail.reading;
+        let (root, id) = reading.commit.as_ref().filter(|_| self.code_away().is_none())?;
+        self.empty_folder(At::Rail).filter(|at| at == root)?;
+        reading.past.as_ref().filter(|past| past.id == *id)
     }
 
     /// What the shell is to read for it; none: it has all that is wanted.
@@ -131,10 +134,10 @@ impl Model {
             let same = |held: &&mut History| (&held.head, &held.base) == (&of.head, &of.base);
             let Some(held) = held.and_then(|at| kept.get_mut(at)).filter(same) else { return };
             match found {
-                Some(found) if of.count => held.found.behind = found.behind,
+                Some(found) if of.count => (held.found.behind, held.found.named) = (found.behind, found.named),
                 Some(found) if asked => {
                     held.found.commits.extend(found.commits);
-                    held.found.more = found.more && held.found.commits.len() < MOST;
+                    held.found.more = found.more;
                     held.wants = false;
                 }
                 // Not asked again and again.
@@ -182,10 +185,10 @@ impl Model {
     pub fn rail_stands(&self) -> Option<Stands> {
         let held = self.rail_held()?;
         let branch = self.checkout_branch_name(&held.root);
-        let base = held.base.as_deref().map(crate::review::base_name);
-        // Its own name here: the remote's is said whole.
-        let short = base
-            .map(|base| base.strip_prefix("origin/").filter(|name| Some(*name) != branch.as_deref()).unwrap_or(base));
+        let base = held.found.named.as_deref().or(held.base.as_deref()).map(crate::review::base_name);
+        // Its own name here, or one git could not resolve: said whole.
+        let own = |name: &str| name == "HEAD" || Some(name) == branch.as_deref();
+        let short = base.map(|base| base.strip_prefix("origin/").filter(|name| !own(name)).unwrap_or(base));
         let says = match (held.found.behind, short) {
             (Some(0), Some(base)) => format!("No changes · up to date with {base}"),
             (Some(n), Some(base)) => format!("No changes · {n} behind {base}"),
@@ -204,7 +207,7 @@ impl Model {
     pub fn brief_words(&self, base: &Base) -> Option<std::sync::Arc<str>> {
         let Some(id) = &base.head else { return self.review_brief(&base.root).map(|read| read.brief.clone()) };
         let of = self.side_rail.reading.history.iter().filter(|held| held.root == base.root);
-        let commit = of.flat_map(|held| &held.found.commits).find(|commit| commit.id == *id)?;
+        let commit = of.flat_map(|held| &held.found.commits).chain(self.rail_past()).find(|commit| commit.id == *id)?;
         Some(commit.page().into())
     }
 
@@ -255,7 +258,7 @@ mod tests {
     }
 
     fn found(commits: Vec<Commit>) -> Option<Found> {
-        Some(Found { commits, more: false, behind: Some(6) })
+        Some(Found { commits, behind: Some(6), ..Default::default() })
     }
 
     fn id(n: usize) -> Option<String> {
@@ -331,9 +334,61 @@ mod tests {
     }
 
     #[test]
+    fn opened_by_the_keyboard_its_message_has_it_and_space_ticks_nothing() {
+        let mut m = clean();
+        answer(&mut m, found(vec![commit(4, &["a.rs"]), commit(3, &[]), commit(2, &["b.rs"])]));
+        let keys = |m: &mut Model| {
+            m.update(Action::SideRail(Act::Review(Step::Keys { on: true })).sent_by(Origin::System));
+        };
+        keys(&mut m);
+        step(&mut m, Step::Rows { on: true });
+        step(&mut m, Step::RowOpen);
+        assert!(m.rail_past().is_some() && m.rail_keys() && !m.rail_rows_keys());
+        // One that changed no file is stepped to as well.
+        assert_eq!(m.rail_commit_next(false), id(3).as_deref());
+        step(&mut m, Step::Rows { on: true });
+        step(&mut m, Step::Row { down: true });
+        let before = m.done.clone();
+        step(&mut m, Step::RowDone);
+        step(&mut m, Step::Done { path: "a.rs".into(), folder: false, local: false });
+        assert_eq!(m.done, before);
+    }
+
+    #[test]
+    fn one_being_read_stays_when_the_change_has_it_too_and_when_the_list_no_longer_does() {
+        let mut m = clean();
+        // A commit and its revert: no change, yet both are the change's commits.
+        let (asking, both) = (m.rail_commits_asked().unwrap().1, vec![commit(3, &["a.rs"]), commit(2, &["a.rs"])]);
+        m.rail_commits_read(APP, asking, Some(both.clone()), false, false);
+        answer(&mut m, found(both));
+        step(&mut m, Step::Commit { id: id(2) });
+        assert!(m.rail_past().is_some() && m.rail_brief_shown());
+        // Moved forward: the page read again ends before it.
+        local(&mut m, "2", vec![]);
+        listed(&mut m, vec![]);
+        answer(&mut m, found(vec![commit(4, &["c.rs"])]));
+        assert_eq!(m.rail_past().map(|of| of.id.clone()), id(2));
+        let base = m.viewer(super::super::rail_review::RAIL).unwrap().base.clone().unwrap();
+        assert!(m.brief_words(&base).is_some() && m.rail_commit_next(true).is_none());
+        step(&mut m, Step::Commit { id: None });
+        assert!(m.rail_history_listed());
+    }
+
+    #[test]
+    fn the_remotes_default_branch_is_said_by_its_name() {
+        let mut m = clean();
+        answer(&mut m, found(vec![commit(2, &["b.rs"])]));
+        let held = &mut m.side_rail.reading.history[0];
+        held.base = Some("origin/HEAD".into());
+        assert_eq!(m.rail_stands().unwrap().says, "No changes · 6 behind origin/HEAD");
+        m.side_rail.reading.history[0].found.named = Some("origin/main".into());
+        assert_eq!(m.rail_stands().unwrap().says, "No changes · 6 behind main");
+    }
+
+    #[test]
     fn older_ones_are_read_as_its_end_comes_in_sight() {
         let mut m = clean();
-        answer(&mut m, Some(Found { commits: vec![commit(3, &["a.rs"])], more: true, behind: None }));
+        answer(&mut m, Some(Found { commits: vec![commit(3, &["a.rs"])], more: true, ..Default::default() }));
         assert_eq!(m.rail_stands().unwrap().says, "No changes");
         let more = |m: &mut Model| drop(m.update(Action::SideRail(Act::HistoryMore).sent_by(Origin::System)));
         more(&mut m);

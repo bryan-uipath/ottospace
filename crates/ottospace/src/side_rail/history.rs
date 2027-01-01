@@ -51,11 +51,27 @@ fn read(of: &Asked, roots: &[String]) -> Option<Found> {
         count.args(["rev-list", "--count", &format!("{}..{base}", of.head), "--"]);
         child::run(count, TIME, 64).ok().filter(|said| said.ok)?.out.trim().parse().ok()
     });
+    // By the branch it is: `HEAD` alone would be the checkout's own.
+    let named = of.base.as_ref().filter(|base| *base == "origin/HEAD").and_then(|base| {
+        let mut name = git();
+        name.args(["rev-parse", "--abbrev-ref", base]);
+        let said = child::run(name, TIME, 1024).ok().filter(|said| said.ok)?;
+        Some(said.out.trim().to_string()).filter(|name| !name.is_empty())
+    });
     if of.count {
-        return Some(Found { behind, ..Found::default() });
+        return Some(Found { behind, named, ..Found::default() });
     }
     let mut log = git();
-    log.args(["log", "--first-parent", "--diff-merges=first-parent", "--no-show-signature", "--no-color"]);
+    // The first commit's files too, whatever the user's config says.
+    log.args([
+        "-c",
+        "log.showRoot=true",
+        "log",
+        "--first-parent",
+        "--diff-merges=first-parent",
+        "--no-show-signature",
+        "--no-color",
+    ]);
     log.args(["--no-ext-diff", "--no-textconv", "-M", "--raw", "--no-abbrev", "--numstat", "-z", HISTORY_FORMAT]);
     log.arg(format!("--max-count={PAGE}")).arg(format!("--skip={}", of.skip)).args([&of.head, "--"]);
     let said = child::run(log, TIME, MOST).ok()?;
@@ -69,7 +85,7 @@ fn read(of: &Asked, roots: &[String]) -> Option<Found> {
         commits.pop();
     }
     let more = !short && commits.len() == PAGE || long && !commits.is_empty();
-    Some(Found { commits, more, behind })
+    Some(Found { commits, more, behind, named })
 }
 
 fn lines(commit: &Commit) -> gpui::Div {
@@ -262,10 +278,18 @@ mod tests {
         };
         let merge = ("The side".into(), Some(4), vec!["b.rs".into(), "c.rs".into()], "Ann".into());
         let rows = ("rows".into(), Some(3), vec!["a.rs".into()], "Ann".into());
-        assert_eq!(found.commits.iter().map(says).collect::<Vec<_>>(), [merge, rows]);
+        let first = ("First".into(), None, vec!["a.rs".into()], "Ann".into());
+        assert_eq!(found.commits.iter().map(says).collect::<Vec<_>>(), [merge, rows, first]);
+        assert_eq!(found.commits[2].parent, review::EMPTY_TREE);
         assert_eq!((found.behind, found.more, found.commits[1].body.trim()), (Some(1), false, "Why."));
-        assert_eq!(read(&Asked { skip: 1, ..of.clone() }, roots).expect("read").commits.len(), 1);
-        let counted = read(&Asked { count: true, ..of }, roots).expect("read");
+        assert_eq!(read(&Asked { skip: 1, ..of.clone() }, roots).expect("read").commits.len(), 2);
+        let counting = Asked { count: true, ..of };
+        let counted = read(&counting, roots).expect("read");
         assert_eq!((counted.commits.len(), counted.behind), (0, Some(1)));
+        // The remote's default branch by its name.
+        git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        let counted = read(&Asked { base: Some("origin/HEAD".into()), ..counting }, roots).expect("read");
+        assert_eq!((counted.behind, counted.named.as_deref()), (Some(1), Some("origin/main")));
     }
 }

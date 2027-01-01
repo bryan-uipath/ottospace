@@ -155,6 +155,8 @@ pub(super) struct Reading {
     pub(super) commits_shut: bool,
     /// The checkouts' histories read, the last first.
     pub(super) history: Vec<super::rail_history::History>,
+    /// The commit picked, when it was picked from the history.
+    pub(super) past: Option<crate::review::Commit>,
     pub(super) rows: super::rail_rows::Rows,
     /// What was on show of each diff opened, by what its tick would be.
     seen: HashMap<Done, Seen>,
@@ -182,6 +184,7 @@ impl Default for Reading {
             commit: None,
             commits_shut: false,
             history: Vec::new(),
+            past: None,
             rows: Default::default(),
             seen: HashMap::new(),
             tours: HashMap::new(),
@@ -538,7 +541,8 @@ impl Model {
 
     /// `file` is still to be read: not one a tool wrote, unless those are open.
     fn rail_unread(&self, root: &str, area: Area, file: &File) -> bool {
-        !self.done.contains(&Self::rail_tick(root, area, file)) && !self.rail_tucked(root, area, file)
+        (self.rail_past().is_some() || !self.done.contains(&Self::rail_tick(root, area, file)))
+            && !self.rail_tucked(root, area, file)
     }
 
     /// A generated file, those folded away.
@@ -742,7 +746,8 @@ impl Model {
     /// The change's files as drawn, top first: with some not committed, each group under its heading.
     pub fn rail_lines(&self) -> Vec<Line> {
         let Some((root, files)) = self.rail_change() else { return Vec::new() };
-        let ticked = |(area, file): &(Area, &File)| self.done.contains(&Self::rail_tick(root, *area, file));
+        let past = self.rail_past().is_some();
+        let ticked = |(area, file): &(Area, &File)| !past && self.done.contains(&Self::rail_tick(root, *area, file));
         let done: Vec<bool> = files.iter().map(ticked).collect();
         let reading = &self.side_rail.reading;
         let groups = files.first().is_some_and(|(area, _)| *area == Area::Uncommitted);
@@ -763,8 +768,7 @@ impl Model {
                 (*all, *count) = (*all & done, *count + 1);
             }
         }
-        let past = self.rail_past().map(|_| false);
-        let brief = past.or_else(|| self.rail_brief().map(|_| self.brief_done(root)));
+        let brief = past.then_some(false).or_else(|| self.rail_brief().map(|_| self.brief_done(root)));
         let mut lines: Vec<Line> = brief.map(|done| Line::Brief { done }).into_iter().collect();
         for (area, shape) in self.rail_groups(&files) {
             let local = area == Area::Uncommitted;
@@ -1029,6 +1033,8 @@ impl Model {
                     }
                 }
             }
+            // The history is not reviewed.
+            Step::Done { .. } if self.rail_past().is_some() => {}
             Step::Done { path, folder, local } => {
                 let Some((_, files)) = self.rail_change() else { return };
                 let of = files.iter().filter(|(of, _)| *of == area(local)).map(|(_, file)| file);

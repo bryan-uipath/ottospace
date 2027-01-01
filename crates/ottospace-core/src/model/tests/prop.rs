@@ -3775,7 +3775,8 @@ const MAKERS: &[Make] = &[
                     body: "words".into(),
                 };
                 let commits = (0..g.rng.below(4)).map(|n| commit(n + 4)).collect();
-                let found = Found { commits, more: g.rng.coin(), behind: g.rng.coin().then_some(2) };
+                let named = g.rng.coin().then(|| "origin/main".to_string());
+                let found = Found { commits, more: g.rng.coin(), behind: g.rng.coin().then_some(2), named };
                 Act::History { of, found: (!g.rng.one_in(4)).then_some(found) }
             }
             32 => {

@@ -42,7 +42,7 @@ impl Model {
     pub fn rail_commit(&self) -> Option<&Commit> {
         let (root, id) = self.side_rail.reading.commit.as_ref()?;
         self.empty_folder(At::Rail).filter(|at| at == root)?;
-        self.rail_change_commits().iter().chain(self.rail_held_commits()).find(|commit| commit.id == *id)
+        self.rail_past().or_else(|| self.rail_change_commits().iter().find(|commit| commit.id == *id))
     }
 
     /// Their list is open.
@@ -142,24 +142,33 @@ impl Model {
             (reading.open, reading.pane, reading.rows.on) = (None, None, false);
             reading.rows.at = Some(super::rail_review::Step::Commit { id: Some(past) });
         }
+        // Kept apart from the list: a change may have it too, and a page read again may not.
+        let past = self.rail_past().is_some() || self.rail_history_listed();
+        let of = self.rail_held_commits().iter().find(|commit| past && Some(&commit.id) == id.as_ref()).cloned();
+        self.side_rail.reading.past = of;
         self.side_rail.reading.commit = self.empty_folder(At::Rail).map(String::from).zip(id);
         // Gone to under a folded heading: it opens.
         if let Some(of) = self.empty_folder(At::Rail).map(String::from).zip(self.rail_commit().map(|now| now.pr)) {
             self.side_rail.reading.prs_shut.remove(&of);
         }
-        // One of the history starts at its message.
+        // One of the history starts at its message, which has the keyboard.
         if self.rail_past().is_some() {
+            self.side_rail.reading.rows.on = false;
             self.rail_brief_open();
         }
     }
 
-    /// The commit to go to: the next, newer one (`forward`), or the one before; past those that changed no file.
+    /// The commit to go to: the next, newer one (`forward`), or the one before; past those that changed no file, but in the history.
     pub fn rail_commit_next(&self, forward: bool) -> Option<&str> {
         let commits = self.rail_commits();
         let at = self.rail_commit().and_then(|now| commits.iter().position(|commit| commit.id == now.id));
+        let past = self.rail_past().is_some();
+        if past && at.is_none() {
+            return None;
+        }
         // From the whole change: its first commit, or its last.
         let (newer, older) = at.map_or((commits, commits), |at| (&commits[..at], &commits[at + 1..]));
-        let has = |commit: &&Commit| !commit.files.is_empty();
+        let has = |commit: &&Commit| past || !commit.files.is_empty();
         let to = if forward { newer.iter().rev().find(has) } else { older.iter().find(has) };
         to.map(|commit| commit.id.as_str())
     }

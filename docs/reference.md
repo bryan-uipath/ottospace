@@ -1733,7 +1733,7 @@ says so.
   author where there is more than one, files, age. A merge is one row, with what it brought. 50 are read at a time, more as you
   scroll. A click, or `j` `k` and ↵, opens one on its message, its files listed and lit in the city; each shows what that commit
   alone changed. Nothing there is ticked. Esc, or **History** over the files, is back to the list. A file changed meanwhile leaves the commit
-  you read open. Not for a task on a machine, nor a repository's first commit. Read only.
+  you read open. Not for a task on a machine. Read only.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base. With the code view on
   (`side_rail`), it opens there (⌃⌘C), its files with the keyboard: on the second display, else in place of the

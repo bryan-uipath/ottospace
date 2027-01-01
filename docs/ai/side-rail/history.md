@@ -23,6 +23,8 @@ through history, see what was merged".
 - `rail_history`: what is asked, kept and listed while the change has no file (`Listing::Read` with none, or `NoBase`).
 - New read: `git log --first-parent --diff-merges=first-parent`. Today's `--no-merges` would hide a merged pull request.
 - 50 at a time, more on scroll: with their files 50 take 0.4 s here, 200 take 1.5 s.
+- The commit being read is kept apart from the list: a page read again, or a change that has it too, does not close it.
+- A first commit is read against the empty tree.
 - Pull request numbers come from the subject (`(#123)`, `Merge pull request #123`): no network.
 - "Behind" is as of the last fetch: its tooltip says so. The fetch's age is not known: each worktree has its own `FETCH_HEAD`.
 
