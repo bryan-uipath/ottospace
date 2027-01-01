@@ -2025,32 +2025,16 @@ fn a_jobs_agent_attaches_files_of_its_worktree_as_evidence() {
     nothing(&mut conn);
 }
 
-/// A job's agent asks its main for the machines and files a task (plan §14): each call answered once, by the main it
-/// was asked of; none to a main that never said it answers, and a lost connection fails those waiting.
-#[test]
-fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
-    let mut w = World::new("queries");
-    w.pair();
-    w.grant(60_000);
-    let call = |id: &str, name: &str, arguments: &str| {
-        format!(
-            r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_task","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}}}}}"#
-        )
-    };
-    let fx = w.dir.0.join("fixtures/turn1.jsonl");
-    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
-    let filed = r#"{"line":"shoot it >app","body":"made up","machine":"atlas"}"#;
-    let calls = [
-        call("q1", "machines", "{}"),
-        call("q2", "task_new", filed),
-        call("q3", "task_new", filed),
-        call("q4", "task_evidence", r#"{"path":"a.png","kind":"screenshot","summary":"s"}"#),
-    ];
-    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
-    w.run();
-    let mut conn = w.accept();
-    // In the shared folder itself: it needs no worktree of its own to ask.
-    let start = |job: &str| ToWorker::Start {
+/// The CLI's request `id`: its agent calls `name` of the worker's tools.
+fn tool_call(id: &str, name: &str, arguments: &str) -> String {
+    format!(
+        r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_task","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}}}}}"#
+    )
+}
+
+/// A job in the shared folder itself: it needs no worktree of its own to ask its main.
+fn start_in_app(job: &str) -> ToWorker {
+    ToWorker::Start {
         job: JobId(job.into()),
         runner: "claude".into(),
         model: None,
@@ -2062,22 +2046,94 @@ fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
         told: None,
         work: None,
         own: None,
-    };
-    let fake = w.dir.0.join("fake");
-    let answered = |id: &str| {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let said = std::fs::read_to_string(fake.join("stdin")).unwrap_or_default();
-            if let Some(line) = said.lines().find(|line| line.contains(&format!(r#""request_id":"{id}""#))) {
-                return line.to_string();
-            }
-            assert!(Instant::now() < deadline, "{id} was never answered: {said}");
-            std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The line that answered request `id`, as the fake CLI read it.
+fn answered(fake: &Path, id: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let said = std::fs::read_to_string(fake.join("stdin")).unwrap_or_default();
+        if let Some(line) = said.lines().find(|line| line.contains(&format!(r#""request_id":"{id}""#))) {
+            return line.to_string();
         }
+        assert!(Instant::now() < deadline, "{id} was never answered: {said}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A job's agent saves a note on its machine, kept by its main (plan §14): the tool only with a main that takes
+/// notes, a bad key refused there and never sent, the main's answer the call's.
+#[test]
+fn a_jobs_agent_saves_a_note_on_its_machine() {
+    let mut w = World::new("notes");
+    w.pair();
+    w.grant(60_000);
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    // One letter and 5 MB of spaces: past the link's limit, though short once trimmed.
+    let huge = format!(r#"{{"scope":"machine","key":"k","note":"x{}"}}"#, " ".repeat(5 << 20));
+    let calls = [
+        tool_call("n1", "agent_memory", r#"{"scope":"machine","key":"no spaces","note":"made up"}"#),
+        tool_call("n3", "agent_memory", &huge),
+        tool_call("n2", "agent_memory", r#"{"scope":"machine","key":"screen","note":"No screen: xvfb-run"}"#),
+    ];
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    let fake = w.dir.0.join("fake");
+    let answered = |id: &str| answered(&fake, id);
+
+    // An older main answers queries, but keeps no notes: no such tool.
+    conn.send(&ToWorker::TakesQueries);
+    conn.send(&start_in_app("no-00001"));
+    assert!(answered("n2").contains("refused: only machines, task_new"));
+    conn.send(&ToWorker::Stop { job: JobId("no-00001".into()) });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Query { .. })), "{seen:#?}");
+
+    std::fs::remove_file(fake.join("stdin")).unwrap();
+    conn.send(&ToWorker::TakesNotes);
+    let job = JobId("no-00002".into());
+    conn.send(&start_in_app("no-00002"));
+    let Some(ToMain::Query { n, query, .. }) = conn.until(|m| matches!(m, ToMain::Query { .. }), 20).pop() else {
+        panic!("nothing asked")
     };
+    let want = msg::Query::Note { key: "screen".into(), note: Some("No screen: xvfb-run".into()) };
+    assert_eq!(query, want, "neither the bad key nor the huge note went");
+    assert!(answered("n3").contains("longer than"));
+    assert!(answered("n1").contains("a note needs a key"));
+    conn.send(&ToWorker::Queried { job: job.clone(), n, said: "made-up saved".into(), failed: false });
+    let said = answered("n2");
+    assert!(said.contains("made-up saved") && said.contains(r#""isError":false"#), "{said}");
+    conn.send(&ToWorker::Stop { job });
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+}
+
+/// A job's agent asks its main for the machines and files a task (plan §14): each call answered once, by the main it
+/// was asked of; none to a main that never said it answers, and a lost connection fails those waiting.
+#[test]
+fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
+    let mut w = World::new("queries");
+    w.pair();
+    w.grant(60_000);
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    let filed = r#"{"line":"shoot it >app","body":"made up","machine":"atlas"}"#;
+    let calls = [
+        tool_call("q1", "machines", "{}"),
+        tool_call("q2", "task_new", filed),
+        tool_call("q3", "task_new", filed),
+        tool_call("q4", "task_evidence", r#"{"path":"a.png","kind":"screenshot","summary":"s"}"#),
+    ];
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    let fake = w.dir.0.join("fake");
+    let answered = |id: &str| answered(&fake, id);
 
     // A main that never said it answers: no tool, and nothing is asked of it.
-    conn.send(&start("qu-00001"));
+    conn.send(&start_in_app("qu-00001"));
     assert!(answered("q1").contains(r#""subtype":"error""#));
     conn.send(&ToWorker::Stop { job: JobId("qu-00001".into()) });
     let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
@@ -2086,7 +2142,7 @@ fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
     std::fs::remove_file(fake.join("stdin")).unwrap();
     conn.send(&ToWorker::TakesQueries);
     let job = JobId("qu-00002".into());
-    conn.send(&start("qu-00002"));
+    conn.send(&start_in_app("qu-00002"));
     let asked = |conn: &mut Conn| match conn.until(|m| matches!(m, ToMain::Query { .. }), 20).pop() {
         Some(ToMain::Query { n, query, .. }) => (n, query),
         other => panic!("{other:?}"),

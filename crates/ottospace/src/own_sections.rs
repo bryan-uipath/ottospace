@@ -4,10 +4,10 @@
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use ottospace_core::list::ListGroup;
 use ottospace_core::model::config_ts::Step;
-use ottospace_core::model::own_sections::{Icon, Line, RowIcon, Tone};
+use ottospace_core::model::own_sections::{Fact, FactIcon, FactTone, Icon, Line, RowIcon, Tone};
 use ottospace_core::{Action, Axis, Origin, Section, theme};
 
-use crate::explorer_pane::icon_svg;
+use crate::explorer_pane::{self, icon_svg};
 use crate::look::rgb;
 use crate::{Mark, SECTIONS, Tooltip, Workspace, cut_text, now_ms, rect, row_meta, ui, well};
 
@@ -20,6 +20,35 @@ fn icon_of(icon: Icon) -> &'static str {
         Icon::Robot => "icons/robot.svg",
         Icon::Web => "icons/tool-web.svg",
     }
+}
+
+/// What is before a row's title; a link's mark is after it. `open`: it is a heading unfolded.
+fn row_icon(icon: &RowIcon, open: Option<bool>) -> Option<gpui::AnyElement> {
+    let svg = match icon {
+        RowIcon::Link => return None,
+        RowIcon::Emoji(emoji) => {
+            let cell = div().flex_none().w(px(14.)).overflow_hidden().text_xs().child(emoji.clone());
+            return Some(cell.into_any_element());
+        }
+        RowIcon::Web => "icons/tool-web.svg",
+        RowIcon::Robot => "icons/robot.svg",
+        RowIcon::Folder => explorer_pane::icon("", true, open == Some(true), false),
+        RowIcon::File(name) => explorer_pane::icon(name.rsplit('/').next().unwrap_or_default(), false, false, false),
+    };
+    Some(icon_svg(svg).into_any_element())
+}
+
+/// A pin, some text or both.
+fn fact(Fact { text, icon, tone }: &Fact) -> gpui::Div {
+    let colour = match tone {
+        Some(FactTone::Warning) => theme::WARNING,
+        Some(FactTone::NeedsYou) => theme::NEEDS_YOU,
+        Some(FactTone::Error) => theme::ERROR,
+        None => theme::MUTED,
+    };
+    let pin = |FactIcon::Pin| gpui::svg().path("icons/pin.svg").size(px(10.)).flex_none().text_color(rgb(colour));
+    let text = (!text.is_empty()).then(|| row_meta(text.clone()).text_color(rgb(colour)));
+    div().flex().flex_none().items_center().gap_1().children(icon.map(pin)).children(text)
 }
 
 /// The control of an own section's cell, by its number: its title is the user's words, and controls are in the state.
@@ -87,15 +116,21 @@ impl Workspace {
             let Some(line) = lines.get(at).map(|line| (*line).clone()) else {
                 return ui::list_row(("own", at), ui::Row::Inert, state);
             };
+            let indent = line.depth.saturating_sub(1);
+            if let Some(task) = line.task {
+                // Its dot is where the rows it is among have their chevron.
+                let row = this.task_under("own-task", task, at, ui::indent(indent), cx);
+                return row.child(this.controls.mark(format!("project-task:{task}")));
+            }
             // One that does not fold lines up with those of its top heading that do.
             let (before, after) = lines.split_at(at);
             let near =
                 before.iter().rev().take_while(|of| of.depth > 0).chain(after.iter().take_while(|of| of.depth > 0));
-            let gap = line.count.is_none() && near.into_iter().any(|of| of.count.is_some());
+            let gap = line.count.is_none() && line.check.is_none() && near.into_iter().any(|of| of.count.is_some());
             // One that opens nothing does not look as if it did.
             let opens = this.model.own_opens(id, &line);
             let kind = if opens || line.count.is_some() { ui::Row::Normal } else { ui::Row::Inert };
-            let row = ui::nested(ui::list_row(("own", at), kind, state), line.depth.saturating_sub(1));
+            let row = ui::nested(ui::list_row(("own", at), kind, state), indent);
             let open = line.count.map(|_| !this.model.own_folded(id, &line));
             // The whole title first: the row may cut it. Then what its icons stand for.
             let agents: Vec<_> = line.runners.iter().map(|runner| runner.spec().display).collect();
@@ -104,12 +139,19 @@ impl Workspace {
             let tip = tip.join("\n");
             let title = cut_text(line.title).flex_1();
             let title = title.when(line.tone == Some(Tone::Error), |d| d.text_color(rgb(theme::ERROR)));
+            let title = title.when(line.check == Some(true), |d| d.line_through().text_color(rgb(theme::MUTED)));
+            let counted = line.count.filter(|_| line.counted).map(|count| count.to_string());
             row.when(line.tone == Some(Tone::Dim), |row| row.opacity(0.55))
                 .children(open.map(ui::fold_cell))
                 .children(gap.then(ui::fold_gap))
+                .children(line.check.map(|done| crate::conversation::task_box(done).mt_0()))
+                .children(line.icon.as_ref().and_then(|icon| row_icon(icon, open)))
                 .child(title)
-                .children(line.icon.map(|RowIcon::Link| icon_svg("icons/codicons/file-symlink-file.svg")))
-                .children(line.detail.or(line.count.map(|count| count.to_string())).map(row_meta))
+                .when(line.icon == Some(RowIcon::Link), |row| {
+                    row.child(icon_svg("icons/codicons/file-symlink-file.svg"))
+                })
+                .children(line.facts.iter().map(fact))
+                .children(line.detail.or(counted).map(row_meta))
                 .children(line.runners.iter().map(|runner| icon_svg(runner.spec().icon)))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
                 .when(open.is_some(), |row| {
@@ -140,9 +182,19 @@ impl Workspace {
             let open = self.model.sidebar() == Some(Section::Own(own.id));
             let (failed, answered) = self.model.own_read(own.id);
             let line = |(at, line): (usize, &&Line)| {
-                let (kind, count) = (if line.count.is_some() { "heading" } else { "row" }, line.count);
+                let kind = if line.task.is_some() {
+                    "task"
+                } else if line.count.is_some() {
+                    "heading"
+                } else {
+                    "row"
+                };
+                let (count, facts) = (line.count, line.facts.len());
+                // Its rows are there, or it does not fold.
+                let open = line.count.map(|_| !self.model.own_folded(own.id, line));
                 let row = marks.get(&Mark::Own(at)).copied().map(rect);
-                serde_json::json!({ "kind": kind, "depth": line.depth, "count": count, "opens": self.model.own_opens(own.id, line), "row": row })
+                serde_json::json!({ "kind": kind, "depth": line.depth, "count": count, "opens": self.model.own_opens(own.id, line),
+                    "open": open, "check": line.check, "facts": facts, "row": row })
             };
             let rows: Vec<serde_json::Value> =
                 self.model.own_lines(own.id).iter().enumerate().filter(|_| open).map(line).collect();

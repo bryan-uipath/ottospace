@@ -6,16 +6,21 @@ import { homedir } from "node:os";
 import { promisify } from "node:util";
 import type {
   AppWindow,
+  Entry,
+  Fact,
   Failure,
   Item,
   Model,
   Open,
   Heat,
   Pin,
+  Project,
+  Projects,
   Repo,
   Row,
   Runner,
   Runners,
+  Settings,
   Skill,
   Skills,
   Spot,
@@ -25,7 +30,7 @@ import type {
   Workspaces,
 } from "./api";
 
-export type { AppWindow, Failure, Heat, Item, Model, Pin, Repo, Row, Runner, Skill, Spot, Tag };
+export type { AppWindow, Entry, Fact, Failure, Heat, Item, Model, Pin, Project, Repo, Row, Runner, Skill, Spot, Tag };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -96,8 +101,11 @@ const ICONS = ["book", "clock", "folder", "list", "robot", "web"] as const;
 export type SectionOptions = {
   /** Its button's, in the left rail. */
   icon: (typeof ICONS)[number];
-  /** Its rows: run as the section opens, as the workspace changes, and every 10 seconds while it is open. 5 seconds at most. */
-  rows: () => Row[] | Promise<Row[]>;
+  /**
+   * Its rows: run as the section opens, as the workspace changes, as you open a heading whose rows are `"later"`, and every
+   * 10 seconds while it is open. 5 seconds at most. `unfolded`: the headings that are open, by key, else title.
+   */
+  rows: (now: { unfolded: string[] }) => Entry[] | Promise<Entry[]>;
   /** What it says while there is no row. */
   empty?: string;
 };
@@ -119,22 +127,44 @@ export function section(title: string, { icon, rows, empty }: SectionOptions): v
   placed("section", title);
 }
 
+const ROW_ICONS = ["link", "web", "folder", "robot"];
+const FACT_TONES = ["warning", "needs_you", "error"];
+
+/** An entry as Taloplex reads it: rows to come are none, and `later`. */
+type Given = Omit<Row, "rows"> & { rows?: (Given | { task: number })[]; later?: true };
+
 /** What a section's `rows` gave, if it is right: `host.ts` asks. */
-export function checked(all: unknown): Row[] {
+export function checked(all: unknown): (Given | { task: number })[] {
   let count = 0;
   const texts = ["key", "detail", "hover", "open"] as const;
-  const look = (rows: unknown, depth: number): Row[] => {
+  const look = (rows: unknown, depth: number): (Given | { task: number })[] => {
     if (!Array.isArray(rows)) throw new Error("rows: they are not a list");
-    if (depth > 3) throw new Error("rows: a heading is more than three deep");
+    if (depth > 8) throw new Error("rows: a heading is more than eight deep");
     return rows.map((row) => {
-      if (++count > 2000) throw new Error("rows: more than 2,000");
+      if (++count > 3000) throw new Error("rows: more than 3,000");
+      if (row?.task !== undefined) {
+        if (!Number.isInteger(row.task) || row.task < 0 || row.task >= 2 ** 32) throw new Error("rows: one's task is no task's id");
+        return { task: row.task };
+      }
       if (typeof row?.title !== "string") throw new Error("rows: one has no title");
       const wrong = (what: string) => new Error(`row "${row.title.slice(0, 60)}": ${what}`);
       for (const text of texts) {
         if (row[text] != null && typeof row[text] !== "string") throw wrong(`its ${text} is no text`);
       }
       if (row.open != null && !row.open.startsWith("/")) throw wrong("its open is not a full path");
-      if (row.icon != null && row.icon !== "link") throw wrong("its icon is not link");
+      const { emoji, file } = row.icon ?? {};
+      if (row.icon != null && !ROW_ICONS.includes(row.icon) && typeof (emoji ?? file) !== "string") {
+        throw wrong(`its icon is none of ${ROW_ICONS.join(", ")}, { emoji } and { file }`);
+      }
+      if (row.check != null && typeof row.check !== "boolean") throw wrong("its check is neither true nor false");
+      if (row.check != null && row.rows != null) throw wrong("a heading has no check");
+      if (row.count != null && !(Number.isSafeInteger(row.count) && row.count >= 0)) throw wrong("its count is not a whole number");
+      if (row.facts != null && !(Array.isArray(row.facts) && row.facts.length <= 3)) throw wrong("its facts are not a list of 3 at most");
+      for (const fact of row.facts ?? []) {
+        if (fact?.icon != null && fact.icon !== "pin") throw wrong("a fact's icon is not pin");
+        if (fact?.tone != null && !FACT_TONES.includes(fact.tone)) throw wrong(`a fact's tone is none of ${FACT_TONES.join(", ")}`);
+        if (typeof fact?.text !== "string" && (fact?.text != null || !fact?.icon)) throw wrong("a fact has no text");
+      }
       if (row.tone != null && row.tone !== "dim" && row.tone !== "error") throw wrong("its tone is neither dim nor error");
       if (row.folded != null && typeof row.folded !== "boolean") throw wrong("its folded is neither true nor false");
       if (row.runners != null && !(Array.isArray(row.runners) && row.runners.every((name: unknown) => typeof name === "string"))) {
@@ -143,7 +173,15 @@ export function checked(all: unknown): Row[] {
       const { title, key, detail, hover, icon, tone, open } = row;
       // Half an emoji, cut by the file, would fail the whole list.
       const whole = (text?: string | null) => text?.toWellFormed();
-      return { title: title.toWellFormed(), key: whole(key), detail: whole(detail), hover: whole(hover), icon, tone, open: whole(open), runners: row.runners?.map((name: string) => name.toWellFormed()), folded: row.folded ?? undefined, rows: row.rows == null ? undefined : look(row.rows, depth + 1) };
+      const later = row.rows === "later";
+      return {
+        title: title.toWellFormed(), key: whole(key), detail: whole(detail), hover: whole(hover), tone, open: whole(open),
+        icon: typeof emoji === "string" ? { emoji: emoji.toWellFormed() } : typeof file === "string" ? { file: file.toWellFormed() } : icon,
+        check: row.check ?? undefined, count: row.count ?? undefined,
+        facts: row.facts?.map(({ text, icon, tone }: Fact) => ({ text: whole(text) ?? "", icon, tone })),
+        runners: row.runners?.map((name: string) => name.toWellFormed()), folded: row.folded ?? undefined,
+        rows: row.rows == null ? undefined : look(later ? [] : row.rows, depth + 1), later: later || undefined,
+      };
     });
   };
   return look(all, 0);
@@ -549,6 +587,10 @@ export const windows: Windows = { list: () => ask("windows.list", () => ({ op: "
 export const runners: Runners = { list: () => ask("runners.list", () => ({ op: "runners" })) };
 
 export const skills: Skills = { list: () => ask("skills.list", () => ({ op: "skills" })) };
+
+export const projects: Projects = { list: () => ask("projects.list", () => ({ op: "projects" })) };
+
+export const settings: Settings = { get: (key) => ask("settings.get", () => ({ op: "setting", key })) };
 
 export const workspace: Workspaces = { current: () => ask("workspace.current", () => ({ op: "workspace" })) };
 

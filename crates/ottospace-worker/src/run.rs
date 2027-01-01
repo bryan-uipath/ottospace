@@ -189,6 +189,8 @@ struct Conn {
     evidence: bool,
     /// It said it answers `Query`.
     queries: bool,
+    /// It said it keeps notes on this machine.
+    notes: bool,
     /// The user's images, until their message.
     pictures: Pictures,
 }
@@ -203,6 +205,8 @@ struct Live {
     /// The link's tickets: the runner's own, and what the main was sent.
     tickets: BTreeMap<Ticket, (agents::Ticket, msg::Pending)>,
     last_text: String,
+    /// Its agent is in a turn, as its events say.
+    turn: bool,
     exit: Option<(Option<i32>, Option<i32>)>,
     /// Its usage windows as last said, for a main that asks later.
     limits: Vec<msg::Window>,
@@ -218,6 +222,7 @@ impl Live {
             acked: 0,
             tickets: BTreeMap::new(),
             last_text: String::new(),
+            turn: false,
             exit: None,
             limits: Vec::new(),
         }
@@ -670,6 +675,7 @@ impl Worker<'_> {
                         limits: false,
                         evidence: false,
                         queries: false,
+                        notes: false,
                         pictures: Pictures::default(),
                     },
                 ) {
@@ -881,6 +887,11 @@ impl Worker<'_> {
             ToWorker::TakesQueries => {
                 if let Some(conn) = self.conns.get_mut(&main) {
                     conn.queries = true;
+                }
+            }
+            ToWorker::TakesNotes => {
+                if let Some(conn) = self.conns.get_mut(&main) {
+                    conn.notes = true;
                 }
             }
             ToWorker::Queried { job, n, said, failed } => {
@@ -1435,7 +1446,11 @@ impl Worker<'_> {
 
     /// A job's agent asks something of its main: refused at once with none to answer.
     fn query(&mut self, main: Key, job: JobId, call: Call, query: msg::Query) {
-        let link = self.conns.get(&main).filter(|conn| conn.queries).map(|conn| conn.link);
+        let takes = |conn: &&Conn| match query {
+            msg::Query::Note { .. } => conn.notes,
+            msg::Query::Machines | msg::Query::TaskNew { .. } => conn.queries,
+        };
+        let link = self.conns.get(&main).filter(takes).map(|conn| conn.link);
         match self.queries.asked((main, job.clone()), &query, call.clone(), link, home::now()) {
             Ok(n) => self.send(main, &ToMain::Query { job, n, query }),
             Err(why) => self.input(main, &job, Input::Attached { call, said: Err(why) }),
@@ -1648,6 +1663,7 @@ impl Worker<'_> {
                     // Only where a file may go and there is a main to take it (§12).
                     evidence: j.dir.is_some() && conn.is_some_and(|conn| conn.evidence),
                     queries: conn.is_some_and(|conn| conn.queries),
+                    notes: conn.is_some_and(|conn| conn.notes),
                 };
                 agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args, tools)
             })
@@ -1845,6 +1861,11 @@ impl Worker<'_> {
         live.seq += 1;
         if let msg::Event::Text { text } = &event {
             live.last_text = text.clone();
+        }
+        match event {
+            msg::Event::TurnStarted | msg::Event::TextDelta { .. } | msg::Event::ToolStart { .. } => live.turn = true,
+            msg::Event::TurnFinished { .. } => live.turn = false,
+            _ => {}
         }
         live.ring.push_back((live.seq, event.clone()));
         if live.ring.len() > RING {
@@ -2278,6 +2299,9 @@ impl Worker<'_> {
                     .live
                     .iter()
                     .map(|((main, job), live)| JobRow {
+                        cwd: self.jobs.get(main, job).map(|j| j.cwd()).unwrap_or_default(),
+                        waiting: live.tickets.len(),
+                        turn: live.turn,
                         id: job.0.clone(),
                         main: s.mains.get(main).map_or_else(|| "?".into(), |m| m.name.clone()),
                         main_key: hex(main),

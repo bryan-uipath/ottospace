@@ -196,10 +196,14 @@ pub fn notes_dir() -> Option<(PathBuf, bool)> {
     Some((std::path::absolute(dir).ok()?, named.is_none()))
 }
 
+/// `todo_note` as the settings have it.
+pub fn todo_pattern() -> Option<String> {
+    live().todo_note.clone().filter(|note| !note.trim().is_empty())
+}
+
 /// The to-do note on `day` (days since 1970), from the notes folder: `todo_note`, else `todo.md`.
 pub fn todo_note(day: i64) -> Result<String, &'static str> {
-    let named = live().todo_note.clone().filter(|note| !note.trim().is_empty());
-    ottospace_core::todo::note_on(named.as_deref().unwrap_or(ottospace_core::todo::DEFAULT), day)
+    ottospace_core::todo::note_on(todo_pattern().as_deref().unwrap_or(ottospace_core::todo::DEFAULT), day)
 }
 
 /// Agents may read the user's to-dos and suggest one (`agents_todos`).

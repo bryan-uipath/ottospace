@@ -1,5 +1,6 @@
 //! What the Curtain counts, by listed repository and in none: the tasks and terminal sessions the status bar
-//! counts (`Model::agents`), each once, so the rows add up to it. Never by what a city draws.
+//! counts (`Model::agents`), each once, so the rows add up to it, and then what this Mac's worker runs for
+//! other Macs, which is in no list here. Never by what a city draws.
 
 use super::repo_dots::Activity;
 use super::worktrees::paths;
@@ -49,7 +50,18 @@ impl Model {
                 add(Some(at), |n| &mut n.working);
             }
         }
+        for job in &self.hosted {
+            add(self.checkout_at(&job.dir), if job.asks { |n| &mut n.needs_you } else { |n| &mut n.working });
+        }
         tally
+    }
+
+    /// The status bar's agents and what this Mac's worker runs: the line under the face.
+    pub fn curtain_agents(&self) -> crate::status_bar::Agents {
+        let mut agents = self.agents();
+        agents.needs_you += self.hosted.iter().filter(|job| job.asks).count();
+        agents.working += self.hosted.iter().filter(|job| !job.asks).count();
+        agents
     }
 
     /// `curtain_tally` counts this task.
