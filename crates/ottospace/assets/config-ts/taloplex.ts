@@ -154,6 +154,8 @@ export function cityLayer(title: string, options: CityLayerOptions): void {
     if (typeof run !== "function") throw new Error(`cityLayer "${title}": its action "${name}" is not a function`);
     return [titled("an action of cityLayer", name), run] as const;
   });
+  const twice = actions.find(([name], n) => actions.findIndex(([known]) => known === name) !== n);
+  if (twice) throw new Error(`cityLayer "${title}": its action "${twice[0]}" is there twice`);
   if (actions.length > 2) throw new Error(`cityLayer "${title}": ${actions.length} actions, over the 2 it may have`);
   const [kind] = given;
   layers.push({ title, [kind]: options[kind], actions: Object.fromEntries(actions) } as CityLayer);

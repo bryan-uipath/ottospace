@@ -1,6 +1,6 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
 // `rows`, or with `pins`, a folder and its repository's name the city layer's `pins` or `heat`,
-// a button of it at the place after them run first. Says what the file registered, the
+// its button named after them run first. Says what the file registered, the
 // rows, the pins, or what failed, in `said.json`.
 import { writeFileSync } from "node:fs";
 import {
@@ -54,9 +54,13 @@ try {
     const chosen = layers.find((layer) => layer.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
     begin();
+    // An object for each: what an action does to its own is not the read's.
     const repo = { name, folder };
     if (button !== undefined) {
-      await Object.values(chosen.actions ?? {})[Number(button)](repo);
+      // By name: this run may register others, or in another order.
+      const run = Object.entries(chosen.actions ?? {}).find(([known]) => known === button)?.[1];
+      if (!run) throw new Error(`config.ts did not register its action "${button}" this time`);
+      await run({ ...repo });
       await idle();
     }
     const said = chosen.heat ? pinned(await chosen.heat(repo), true) : pinned(await chosen.pins(repo));

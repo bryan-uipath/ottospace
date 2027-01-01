@@ -6723,7 +6723,7 @@ pub enum Effect {
         title: String,
         folder: String,
         ask: u64,
-        action: Option<u8>,
+        action: Option<String>,
     },
     /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
     ConfigTsKeyTaken {

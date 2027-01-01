@@ -33,7 +33,7 @@ pub struct OwnLayer {
     /// It gives heat, not pins: a ground, one at most in a city.
     #[serde(default)]
     pub heat: bool,
-    /// The names of its buttons (`actions`): what one runs is asked by its place.
+    /// The names of its buttons (`actions`): the user presses one by its place, and it runs by its name.
     #[serde(default)]
     pub actions: Vec<String>,
 }
@@ -240,9 +240,9 @@ impl Model {
                 self.layer_read(folder, layer, None, effects)
             }
             Step::LayerAct { folder, layer, action } if self.city_layer_on(&folder, layer).is_some() => {
-                let there = self.own_layer(layer).is_some_and(|own| usize::from(action) < own.layer.actions.len());
-                if there {
-                    self.layer_read(folder, layer, Some(action), effects);
+                let named = self.own_layer(layer).and_then(|own| own.layer.actions.get(usize::from(action)).cloned());
+                if named.is_some() {
+                    self.layer_read(folder, layer, named, effects);
                 }
             }
             Step::LayerPins { ask, now, said } => {
@@ -287,7 +287,7 @@ impl Model {
 
     /// Asks for the pins of `layer`, its button `action` run first, in the city of `folder`: those it has stay
     /// until it answers.
-    fn layer_read(&mut self, folder: String, layer: u16, action: Option<u8>, effects: &mut Vec<Effect>) {
+    fn layer_read(&mut self, folder: String, layer: u16, action: Option<String>, effects: &mut Vec<Effect>) {
         let Some(own) = self.own_layer(layer) else { return };
         // A text that has not said yet what it registers is not asked: `own_layers_settle` is, once it has.
         if self.config_ts_pending() && !own.built_in {
@@ -532,7 +532,7 @@ mod tests {
             title: "Sentry".into(),
             folder: DIR.into(),
             ask: 2,
-            action: Some(1),
+            action: Some("Clear".into()),
         };
         assert_eq!((act(&mut m, 1), act(&mut m, 2)), (vec![ran], vec![]));
         // The read it was picked with is late: the one after the button counts.

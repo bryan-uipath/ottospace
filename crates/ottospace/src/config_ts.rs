@@ -88,8 +88,8 @@ enum For {
     /// The rows of a section, by title, as asked by this number: of a text as `Call`'s.
     Rows(Option<String>, String, u64),
     /// The pins, or heat, of a city layer, by title, likewise, for the checkout at this folder, its button
-    /// at this place run before.
-    Pins(Option<String>, String, u64, String, Option<u8>),
+    /// of this name run before.
+    Pins(Option<String>, String, u64, String, Option<String>),
 }
 
 impl Default for ConfigTs {
@@ -349,7 +349,7 @@ impl Answers {
 enum Of<'a> {
     Command,
     Rows,
-    Pins(&'a str, &'a str, Option<u8>),
+    Pins(&'a str, &'a str, Option<&'a str>),
 }
 
 /// Runs `text`, then its command `call` if one is named, with what it may ask, for the titles it registers. `Err`: why
@@ -381,7 +381,7 @@ fn pins(
     bun: &Path,
     text: &str,
     title: &str,
-    (repo, action): ((&str, &str), Option<u8>),
+    (repo, action): ((&str, &str), Option<&str>),
     answers: Answers,
     quits: &AtomicBool,
 ) -> Result<Vec<Pin>, String> {
@@ -401,10 +401,9 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
-    let button = if let Some(Of::Pins(.., button)) = of { button } else { None }.map(|at| at.to_string());
     let reads = match of {
         Some(Of::Rows) => vec!["rows"],
-        Some(Of::Pins(folder, name, _)) => ["pins", folder, name].into_iter().chain(button.as_deref()).collect(),
+        Some(Of::Pins(folder, name, button)) => ["pins", folder, name].into_iter().chain(button).collect(),
         Some(Of::Command) | None => Vec::new(),
     };
     command.args(["--no-install", "host.ts"]).args(title).args(reads).current_dir(&dir.0).env("NO_COLOR", "1");
@@ -600,7 +599,7 @@ impl Workspace {
                 return self.run_config_ts(home, For::Rows(hash.clone(), title.clone(), *ask));
             }
             Effect::ConfigTsPins { hash, title, folder, ask, action } => {
-                let what = For::Pins(hash.clone(), title.clone(), *ask, folder.clone(), *action);
+                let what = For::Pins(hash.clone(), title.clone(), *ask, folder.clone(), action.clone());
                 return self.run_config_ts(home, what);
             }
             Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
@@ -674,7 +673,7 @@ impl Workspace {
                 return ottospace_mac::wake::post();
             }
             if let For::Pins(_, title, ask, folder, action) = what {
-                let of = ((folder.as_str(), repo.as_str()), action);
+                let of = ((folder.as_str(), repo.as_str()), action.as_deref());
                 let said = kept.and_then(|text| pins(&bun()?, &text, &title, of, answers, &quits));
                 let _ = tx.send((Step::LayerPins { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
@@ -908,6 +907,28 @@ command(\"Codes\", async () => {{
         assert!(why("{ await open.file(\"/a.md\"); }").ends_with("open.file: unavailable"), "nobody pressed it");
         let wrong = run(&bun, &file("[]").replace("book", "nope"), None, None).unwrap_err();
         assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
+    }
+
+    /// A layer's button runs by its name, whatever the order this run, before the read. With the bun of this machine.
+    #[test]
+    fn a_layers_button_runs_by_name_and_then_it_is_read() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-act-{}", std::process::id()));
+        let read = |actions: &str| {
+            let text = format!(
+                "import {{ cityLayer }} from \"taloplex\";\nlet said = \"\";\ncityLayer(\"Mine\", {{ actions: {{ {actions} }}, pins: (repo) => [{{ path: repo.name + said }}] }});"
+            );
+            let answers = Answers::kept_in(dir.join("data"));
+            pins(&bun, &text, "Mine", (("/code/flow", "flow"), Some("One")), answers, &AtomicBool::new(false))
+                .map(|pins| pins[0].path.clone())
+        };
+        let (one, two) = ("One: (repo) => { said = \"1\"; repo.name = \"other\" }", "Two: () => { said = \"2\" }");
+        assert_eq!(read(&format!("{one}, {two}")).as_deref(), Ok("flow1"));
+        assert_eq!(read(&format!("{two}, {one}")).as_deref(), Ok("flow1"));
+        assert!(read(two).unwrap_err().ends_with("config.ts did not register its action \"One\" this time"));
+        assert!(
+            read("\"One\": () => 1, \"One \": () => 2").unwrap_err().ends_with("its action \"One\" is there twice")
+        );
     }
 
     /// Taloplex's own Skills, of a made-up home and a workspace with a skill of its own: links, copies alike and not, one unread.

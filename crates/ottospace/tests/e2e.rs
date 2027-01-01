@@ -42051,7 +42051,7 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         {"path": "gone.rs", "title": "Secret miss"},
     ]});
     std::fs::write(home.join("pins.json"), pins.to_string()).unwrap();
-    // `$3`: the title asked for; `$4`: `pins`; `$5`: the checkout; `$7`: its button's place, if one was pressed.
+    // `$3`: the title asked for; `$4`: `pins`; `$5`: the checkout; `$7`: its button's name, if one was pressed.
     let script = format!(
         "#!/bin/sh\nhome='{home}'\n[ -n \"$7\" ] && echo \"$7\" >> \"$home/acts\" && cp \"$home/after.json\" \"$home/pins.json\"\n\
          [ \"$4\" = pins ] && echo \"$5\" >> \"$home/reads\" && cp \"$home/pins.json\" said.json && exit\n\
@@ -42122,7 +42122,7 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
     let city = otto.wait_for("a read after it", |_| {
         Some(state()["city"].clone()).filter(|city| city["layers"][0]["failed"] == false && home.join("acts").exists())
     });
-    assert_eq!(std::fs::read_to_string(home.join("acts")).unwrap(), "1\n");
+    assert_eq!(std::fs::read_to_string(home.join("acts")).unwrap(), "Secret two\n");
     // The one without a link, clear of the key hints, opens its file.
     let dot = city["own_pins"].as_array().unwrap().iter().find(|dot| dot["tone"].is_null()).unwrap().clone();
     otto.user_click(at(rect(&dot["rect"]), 0.5, 0.5));
