@@ -1440,7 +1440,8 @@ else the first pane there showing a file or page. An agent's several summaries s
   clipboard too, as ⌘C does; `d`, `c` and `x` leave it alone. `u` undoes, ⌃R redoes. Unlike vim, Visual never takes a line's break by
   `$` or `l`. After `d c y`, or in Visual, `i` (inside) or `a` (around) and a name take a text object: `w W` (a word), `( [ { <` or `b B`
   (a bracket's text; outside any, the next), `"`, `'`, `` ` `` (a string on the line), `p` (a paragraph): `ciw`, `di(`, `yap`; in Visual again, more (`vipip`).
-  `>` and `<` move lines by the file's indent (`>>`, `>ip`, `3>` in Visual); `r` and a character replaces, `~` turns the case, `J` joins lines. `gu`, `gU` and `g~` with a motion, an object or doubled (`gUiw`, `guu`) make text lower case, upper, or turn it (Visual: `u`, `U`); `gv` selects again what Visual last did.
+  `>` and `<` move lines by the file's indent (`>>`, `>ip`, `3>` in Visual); `r` and a character replaces, `~` turns the case, `J` joins lines.
+  ⌃A adds one to the number at the caret or the line's next, ⌃X takes one (`5⌃A`: five; `-1`, `007`, `0x1F`, `0b101`); in Visual, each line's first. `gu`, `gU` and `g~` with a motion, an object or doubled (`gUiw`, `guu`) make text lower case, upper, or turn it (Visual: `u`, `U`); `gv` selects again what Visual last did.
   ⌃O goes back to where the caret jumped from (`G`, `%`, a search, a comment, the breadcrumbs), ⌃I on again; `''` and ``` `` ``` to and fro. `m` and a letter marks
   the place; `'a` goes to its line, `` `a `` to the very character, after an operator too (`d'a`). `gi` types where Insert last ended.
   `.` does the last change again, with what was typed in it (`ciw`, a word, Esc, then `.` on the next); a count takes the place of its own, and after an insert types it that many times.
@@ -1451,7 +1452,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   follows it. Each copies and puts back its own text; as many lines pasted as there are cursors are a line each. A line two of them are on is
   deleted once, and cursors that meet are one. The foot counts them; Esc (in vim's Normal) or a plain click leaves one.
   ⌃N selects the word at each (not while vim's Insert types; one on no word goes); again, its next place too, past the end from the start: underlined, where it can go. ⌃X
-  skips one: the next in its place. On a selection, ⌃N goes by its text, within words too. A tick at the right edge says where each is, off the view too.
+  skips one: the next in its place (in vim's keys it takes one from a number again once ⌃N's selection ends). On a selection, ⌃N goes by its text, within words too. A tick at the right edge says where each is, off the view too.
   Vim's ⌃V selects a block, a cursor on each of its lines, its corner moved by any motion (`$`: to each line's end; `o`: from the other corner): `I` types before it,
   `A` after it, `d c y r ~ p` take it, `D` and `C` to the lines' ends, `J X Y > <` its whole lines; Esc leaves a cursor on each, `gv` brings it back. `V` then `I`
   types at each line's first letter, `A` at its end, not on an empty line; after `v`, at the selection's start or end. A block or a column makes 5,000 cursors at most.

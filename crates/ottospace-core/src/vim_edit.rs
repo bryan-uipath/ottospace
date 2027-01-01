@@ -196,7 +196,7 @@ pub enum Command {
         before: bool,
         count: Option<u32>,
     },
-    /// `r` and its character, `~`, `J`.
+    /// `r` and its character, `~`, `J`, ⌃A, ⌃X.
     Small {
         small: Small,
         count: Option<u32>,
@@ -442,6 +442,10 @@ impl Vim {
         }
         let count = self.count;
         let small = |small| Command::Small { small, count };
+        if matches!(key, "ctrl-a" | "ctrl-x") {
+            self.count = None;
+            return Some(small(Small::Add { less: key == "ctrl-x" }));
+        }
         let motion = |op, motion| Command::Operate { op, over: Over::Motion(motion), count };
         let command = if self.mode.visual() {
             let selection = |op, lines| Command::Operate { op, over: Over::Selection { lines }, count };

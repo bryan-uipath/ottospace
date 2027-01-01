@@ -44,7 +44,7 @@ impl Model {
             Mode::Normal if key == "escape" => typed,
             // ⌘ shortcuts and pages stay the viewer's, mid-count or mid-search too.
             Mode::Normal if key == "ctrl-r" => true,
-            _ if matches!(key, "ctrl-o" | "ctrl-i" | "ctrl-v") => true,
+            _ if matches!(key, "ctrl-o" | "ctrl-i" | "ctrl-v" | "ctrl-a" | "ctrl-x") => true,
             _ => !modified && !matches!(key, "pageup" | "pagedown"),
         }
     }
@@ -390,7 +390,7 @@ impl Model {
         }
     }
 
-    /// `r`, `~` or `J` in viewer `id`.
+    /// `r`, `~`, `J`, ⌃A or ⌃X in viewer `id`.
     fn vim_small(&mut self, id: PaneId, small: Small, count: Option<u32>, effects: &mut Vec<Effect>) {
         let mut selected = self.vim_selected(id, false).map(|region| region.range);
         let taken = self.viewers.get_mut(&id).and_then(|view| view.cursors.taken.take());
@@ -400,6 +400,7 @@ impl Model {
         match taken {
             Some(None) => return,
             Some(Some((span, _))) if selected.is_some() => selected = Some(span.selection()),
+            Some(Some((span, _))) if matches!(small, Small::Add { .. }) => at = span.anchor,
             Some(Some((span, lines))) => {
                 let [first, last] = span.lines(&doc.buffer);
                 let text = doc.buffer.text().get(span.selection()).unwrap_or_default();
@@ -426,7 +427,7 @@ impl Model {
         })
     }
 
-    /// What `command` takes at viewer `id`'s caret, nothing changed: an operator, `~` or `J`; with
+    /// What `command` takes at viewer `id`'s caret, nothing changed: an operator, `~`, `J`, ⌃A or ⌃X; with
     /// `extent`, over as much text as Visual's was.
     pub(super) fn vim_takes_at(&mut self, id: PaneId, command: &Command, extent: Option<Extent>) -> Option<Region> {
         if let Some(extent) = extent {
@@ -1130,6 +1131,58 @@ mod tests {
         ] {
             assert_eq!(after(from, pressed).0, to, "{from:?} {pressed}");
         }
+    }
+
+    /// As `/usr/bin/vim` 9.1 leaves each (`nrformats=bin,hex`).
+    #[test]
+    fn ctrl_a_and_ctrl_x_count_as_vims_do() {
+        for (from, pressed, to) in [
+            ("|a 5 b\n", "ctrl-a", "a |6 b\n"),
+            ("a 5 |b 7\n", "ctrl-x", "a 5 b |6\n"),
+            ("a|b 1\n", "3 ctrl-a", "ab |4\n"),
+            ("12|34 5\n", "ctrl-a", "123|5 5\n"),
+            ("1.|5\n", "ctrl-a", "1.|6\n"),
+            ("|é 9\n", "ctrl-a", "é 1|0\n"),
+            ("5 |a\n", "ctrl-a", "5 |a\n"),
+            // Signs, and leading zeros.
+            ("|0\n", "ctrl-x", "-|1\n"),
+            ("|-1\n", "ctrl-a ctrl-a", "|1\n"),
+            ("x-|1\n", "ctrl-a", "x|0\n"),
+            ("|007\n", "ctrl-a", "00|8\n"),
+            ("|007\n", "8 ctrl-x", "-00|1\n"),
+            ("|100\n", "ctrl-x", "9|9\n"),
+            // Hex and binary.
+            ("0x|0f\n", "ctrl-a", "0x1|0\n"),
+            ("|0x00ff\n", "ctrl-a", "0x010|0\n"),
+            ("|0xaF\n", "ctrl-x", "0xA|E\n"),
+            ("|0xFa\n", "ctrl-x", "0xf|9\n"),
+            ("|0x0\n", "ctrl-x", "0xfffffffffffffff|f\n"),
+            ("|-0x1\n", "ctrl-a", "-0x|2\n"),
+            ("|0b101\n", "ctrl-a", "0b11|0\n"),
+            ("|0xG1\n", "ctrl-a", "|1xG1\n"),
+            // Again, and back.
+            ("|1 2 3\n", "ctrl-a w .", "2 |3 3\n"),
+            ("|1\n", "5 ctrl-a . 2 .", "1|3\n"),
+            ("|1\n", "ctrl-a u", "|1\n"),
+            // Visual: each line's first, what is selected of it.
+            ("|a 1 2\nb\nc 9 1\n", "V j j ctrl-a", "|a 2 2\nb\nc 10 1\n"),
+            ("a| 1 2\nb 3\nc 9 1\n", "v j j ctrl-x", "a| 0 2\nb 2\nc 9 1\n"),
+            ("|-5\n", "l v ctrl-a", "-|6\n"),
+            ("|123\n", "v l ctrl-a", "|133\n"),
+            ("|1\n1\n1\n", "V j ctrl-a j j .", "2\n2\n|2\n"),
+            // None of them: an operator's or `g`'s.
+            ("|1\n", "d ctrl-a", "|1\n"),
+            ("|1\n", "g ctrl-a", "|1\n"),
+        ] {
+            assert_eq!(after(from, pressed).0, to, "{from:?} {pressed}");
+        }
+        // More digits than it counts in: left alone.
+        let long = format!("|{}\n", "9".repeat(60));
+        assert_eq!(after(&long, "ctrl-a").0, long);
+        // Typing, they are not vim's.
+        let (mut m, _) = opened("1\n", true);
+        keys(&mut m, &["i"]);
+        assert!(!m.viewer_takes("ctrl-a") && !m.viewer_takes("ctrl-x"));
     }
 
     #[test]

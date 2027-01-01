@@ -1,4 +1,4 @@
-//! Vim's small changes (`r`, `~`, `J`, `>`, `<`) as pure edits of a `Buffer`: the model applies them.
+//! Vim's small changes (`r`, `~`, `J`, ⌃A, ⌃X, `>`, `<`) as pure edits of a `Buffer`: the model applies them.
 
 use std::ops::Range;
 
@@ -9,12 +9,13 @@ use crate::caret;
 use crate::vim_edit::{blanks, last_line};
 use crate::vim_op::{Op, line_end};
 
-/// `r` and its character, `~`, `J`.
+/// `r` and its character, `~`, `J`; ⌃A, ⌃X (`less`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Small {
     Replace(char),
     Toggle,
     Join,
+    Add { less: bool },
 }
 
 /// Edits of one step, in the text's order, and where the caret is after them.
@@ -58,6 +59,26 @@ pub fn small(buffer: &Buffer, at: usize, small: Small, count: u32, selected: Opt
             let (over, text) = ahead(buffer, at, count, false)?;
             let text: String = text.chars().map(toggled).collect();
             Some(Changes { caret: at + text.len(), edits: vec![(over, text)] })
+        }
+        // The number there, or the line's next; the caret on its last digit.
+        (Small::Add { less }, None) => {
+            let line = buffer.line_of(at);
+            let start = buffer.line_start(line);
+            let (over, text) = added(buffer.line(line), at - start, count, less)?;
+            let over = start + over.start..start + over.end;
+            Some(Changes { caret: over.start + text.len() - 1, edits: vec![(over, text)] })
+        }
+        // Each line's first within the selection.
+        (Small::Add { less }, Some(over)) => {
+            let mut edits = Vec::new();
+            for line in buffer.line_of(over.start)..=buffer.line_of(over.end) {
+                let part = over.start.max(buffer.line_start(line))..over.end.min(line_end(buffer, line));
+                let was = buffer.text().get(part.clone()).unwrap_or_default();
+                if let Some((number, text)) = added(was, 0, count, less) {
+                    edits.push((part.start + number.start..part.start + number.end, text));
+                }
+            }
+            (!edits.is_empty()).then_some(Changes { edits, caret: over.start })
         }
         // Line by line, the breaks kept.
         (Small::Replace(to), Some(over)) => {
@@ -108,6 +129,57 @@ fn ahead(buffer: &Buffer, at: usize, count: usize, all: bool) -> Option<(Range<u
         (taken, end) = (taken + 1, i + g.len());
     }
     (taken > 0 && (taken == count || !all)).then(|| (at..at + end, &rest[..end]))
+}
+
+/// The first number of `text` that ends past `from`, and its radix: `-12`, `0x1F`, `0b101`.
+fn number(text: &str, from: usize) -> Option<(Range<usize>, u32)> {
+    let bytes = text.as_bytes();
+    let run = |at: usize, radix| at + bytes[at..].iter().take_while(|c| char::from(**c).is_digit(radix)).count();
+    let mut at = 0;
+    while at < bytes.len() {
+        if !bytes[at].is_ascii_digit() {
+            at += 1;
+            continue;
+        }
+        let radix = match bytes.get(at..at + 2) {
+            Some(b"0x" | b"0X") => 16,
+            Some(b"0b" | b"0B") => 2,
+            _ => 10,
+        };
+        let (number, radix) = match radix {
+            16 | 2 if run(at + 2, radix) > at + 2 => (at..run(at + 2, radix), radix),
+            // As in vim, any `-` before it is its sign (`x-1`).
+            _ => (at - usize::from(at > 0 && bytes[at - 1] == b'-')..run(at, 10), 10),
+        };
+        if number.end > from {
+            return Some((number, radix));
+        }
+        at = number.end;
+    }
+    None
+}
+
+/// That number with `by` added, or taken (`less`), its leading zeros kept (`007`: `008`). `None`: none, or too large.
+fn added(text: &str, from: usize, by: usize, less: bool) -> Option<(Range<usize>, String)> {
+    let (over, radix) = number(text, from)?;
+    let was = &text[over.clone()];
+    let by = if less { -(by as i64) } else { by as i64 };
+    if radix == 10 {
+        let now = was.parse::<i128>().ok()?.checked_add(by.into())?;
+        let digits = was.trim_start_matches('-');
+        let width = if digits.starts_with('0') { digits.len() } else { 0 };
+        return Some((over, format!("{}{:0>width$}", if now < 0 { "-" } else { "" }, now.unsigned_abs())));
+    }
+    // 64 bits, round past either end, as vim's.
+    let (prefix, digits) = was.split_at(2);
+    let now = u64::from_str_radix(digits, radix).ok()?.wrapping_add_signed(by);
+    let upper = digits.chars().rfind(char::is_ascii_alphabetic).is_some_and(|c| c.is_ascii_uppercase());
+    let now = match radix {
+        2 => format!("{now:b}"),
+        _ if upper => format!("{now:X}"),
+        _ => format!("{now:x}"),
+    };
+    Some((over, format!("{prefix}{now:0>width$}", width = digits.len())))
 }
 
 /// `c` in its other case, where that is one character too.
