@@ -41547,7 +41547,7 @@ fn the_skills_section_lists_made_up_skills_by_who_loads_them_and_a_click_opens_o
     let rows = otto.wait_for("Global unfolded", |o| drawn(o, &all));
 
     // A click on Codex's skill opens its SKILL.md in a viewer.
-    otto.click(at(rect(&rows[10]["row"]), 0.3, 0.5), 1);
+    otto.user_click(at(rect(&rows[10]["row"]), 0.3, 0.5));
     let file = home.join(".codex/skills/made-up-review/SKILL.md").to_string_lossy().into_owned();
     otto.wait_for("the skill's file open", |o| {
         let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
@@ -41555,6 +41555,76 @@ fn the_skills_section_lists_made_up_skills_by_who_loads_them_and_a_click_opens_o
     });
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Projects on `config.ts`, of a made-up notes folder, read by the app's own bun: a folder is read once it is open, its task
+/// goes to the task, a box shows, and no word of it is in the state. With the flag off it is not there.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
+    let home = user_folder("config-ts-projects", r#"{"restore_layout": false}"#);
+    let write = |path: &str, text: &str| {
+        let file = home.join("notes").join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    write("todo.md", "- [ ] madeup words\n");
+    write("projects/madeup-atlas/README.md", "---\npriority: 1\n---\n# Madeup title\n");
+    write("projects/madeup-atlas/plan.md", "made up\n");
+    let bun = app_bun();
+    let env = |features| {
+        [
+            ("OTTOSPACE_HOME", home.to_str().unwrap()),
+            ("OTTOSPACE_FEATURES", features),
+            ("OTTOSPACE_BUN", bun.to_str().unwrap()),
+        ]
+    };
+    let sections = |o: &Otto| o.drawn()["config_ts"]["sections"].as_array().cloned().unwrap_or_default();
+    let otto = Otto::launch_with("config-ts-projects-off", &env(""));
+    otto.wait_for("Skills alone", |o| (sections(o).len() == 1).then_some(()));
+    drop(otto);
+
+    let otto = Otto::launch_with("config-ts-projects", &env("config_ts"));
+    otto.call(json!({"cmd": "task_new", "line": "madeup task #madeup-atlas"}));
+    otto.wait_for("both", |o| (sections(o).len() == 2).then_some(()));
+    otto.user_click(at(otto.control("rail:own-1"), 0.5, 0.5));
+    // Kind and depth of each line, once all are drawn and the sidebar is at rest: a click on one sliding in misses it.
+    let lines = |o: &Otto, want: &[&str]| {
+        let drawn = o.drawn();
+        let rest =
+            drawn["overlays"]["sidebar"].is_array() && (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+        let own = drawn["config_ts"]["sections"].get(1).filter(|_| rest)?.clone();
+        let rows = own["rows"].as_array()?.clone();
+        let line = |row: &Value| format!("{} {}", row["kind"].as_str().unwrap_or_default(), row["depth"]);
+        let drawn = rows.iter().all(|row| row["depth"] == 0 || row["row"].is_array());
+        (drawn && rows.iter().map(line).eq(want.iter().map(|line| line.to_string()))).then_some(rows)
+    };
+    let closed = ["heading 0", "row 1", "heading 0", "heading 1"];
+    let rows = otto.wait_for("the to-do and the project", |o| lines(o, &closed));
+    assert_eq!((&rows[1]["check"], &rows[3]["facts"], &rows[3]["open"]), (&json!(false), &json!(2), &json!(false)));
+    let began = std::time::Instant::now();
+    otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
+    let open = [&closed[..], &["row 2", "row 2", "task 2"]].concat();
+    let rows = otto.wait_for("its files and its task", |o| lines(o, &open));
+    eprintln!("unfolded and drawn in {:?}", began.elapsed());
+    let state = otto.drawn().to_string();
+    assert!(!state.contains("madeup words") && !state.contains("Madeup title"), "the user's words");
+    // A file opens in the viewer, the task's row goes to it.
+    otto.user_click(at(rect(&rows[5]["row"]), 0.3, 0.5));
+    let file = home.join("notes/projects/madeup-atlas/plan.md").to_string_lossy().into_owned();
+    otto.wait_for("the file open", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
+        panes.as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": file})).then_some(())
+    });
+    // The sidebar closed with it (it is not pinned); what was unfolded still is.
+    otto.user_click(at(otto.control("rail:own-1"), 0.5, 0.5));
+    let rows = otto.wait_for("the rows still", |o| lines(o, &open));
+    otto.user_click(at(rect(&rows[6]["row"]), 0.5, 0.5));
+    otto.wait_for("the task's tab", |o| {
+        let state = o.drawn()["state"].clone();
+        let active = state["active"].as_u64()? as usize;
+        (state["tabs"][active]["space"]["kind"] == "task").then_some(())
+    });
 }
 
 /// The Factories section (`factories` flag): a made-up factory with nothing wrong, and one with a problem that
@@ -42130,7 +42200,8 @@ fn the_apps_own_bun_reads_config_ts() {
     let said = check("\nnothing();");
     assert!(said.contains("line 2: "), "{said}");
     let said = check(include_str!("../assets/config-ts/config.builtins.ts"));
-    assert!(said.ends_with("1 command, 1 section\n  Toggle Dock: cmd-ctrl-shift-d\n  Skills (a section)\n"), "{said}");
+    let listed = "Toggle Dock: cmd-ctrl-shift-d\n  Skills (a section)\n  Projects (config.ts) (a section)\n";
+    assert!(said.ends_with(&format!("1 command, 2 sections\n  {listed}")), "{said}");
 }
 
 /// What an app's page is given is what its types say (`api.ts`), no more and no less: the app's own bun checks it.

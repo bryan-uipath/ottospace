@@ -4,7 +4,7 @@
 {"write": "user/.claude/skills/voice/SKILL.md", "text": "---\nname: voice\ndescription: How we write.\n---\n\nShort.\n"}
 {"write": "user/.agents/skills/voice/SKILL.md", "text": "---\nname: voice\ndescription: How we write.\n---\n\nLong.\n"}
 {"cmd":"split","kind":"empty"}
-{"until":"config_ts.sections","len":1}
+{"until":"config_ts.sections.0"}
 {"cmd":"section","section":{"own":0}}
 {"until":"config_ts.sections.0.rows","len":12}
 {"settle":300}

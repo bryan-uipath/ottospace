@@ -2408,6 +2408,12 @@ are skipped, at most 500 projects, 500 areas and 500 ideas, 200 entries a folder
 `projects_bar` gives each row's heading, kind and times, never a title or path; an opened note's viewer
 pane has its path, as any viewer's.
 
+#### Projects on config.ts
+
+With the `config_ts` flag on, the rail has a second cell, Projects (config.ts): the same list, as [a section yours can be](#a-section-of-your-own), to try
+before it takes this one's place. It shows your to-dos, projects, areas and resources, unfolds a folder, opens a file and goes to a task. It adds, ticks, pins, drags
+and archives nothing yet, and leaves out ideas and a note's links. Its code: `~/.ottospace/node_modules/taloplex/projects.builtins.ts`.
+
 #### To-dos
 
 The list is the checkboxes of one Markdown note, `todo.md` in your notes folder or the one `todo_note` names:
@@ -2762,13 +2768,21 @@ section("Notes", {
 ```
 
 `icon` is `book`, `clock`, `folder`, `list`, `robot` or `web`. The file gives rows and Taloplex draws them: a row has a `title`, and if you like a
-`detail` at its end, a `hover`, `icon: "link"`, a `tone` (`dim` or `error`) and `open`, the full path of a file that a click or ↵ opens in the viewer (⇧: below).
-`key` tells apart two rows of one title from one read to the next, as two repositories' headings. `runners` (names of `runners.list()`) draws those agents' icons at its end. One with `rows` is a heading over them, which folds; headings go three deep, `folded: true` starts one closed. In another heading its `detail` stands in place of its count; a top one shows its name and count alone. At most 8 sections, 2,000 rows.
+`detail` at its end, a `hover`, an `icon`, a `tone` (`dim` or `error`) and `open`, the full path of a file that a click or ↵ opens in the viewer (⇧: below).
+`key` tells apart two rows of one title from one read to the next, as two repositories' headings. `runners` (names of `runners.list()`) draws those agents' icons at its end. One with `rows` is a heading over them, which folds; headings go eight deep, `folded: true` starts one closed. In another heading its `detail` stands in place of its count; a top one shows its name and count alone. At most 8 sections, 3,000 rows.
+
+- `icon`: `link` (a mark after the title), or before it `web`, `folder`, `robot`, `{ emoji: "🛰️" }` or `{ file: "plan.md" }`, the icon of that kind of file.
+- `check`: a box, ticked or not. It only shows yet.
+- `facts`: up to three at the row's end, each a `text`, `icon: "pin"` or both, in a `tone` if you like (`warning`, `needs_you`, `error`): `[{ icon: "pin" }, { text: "3d late", tone: "error" }]`.
+- `rows: "later"`: the rows are read only once the heading is open. `rows` is given `{ unfolded }`, the `key` (or title) of each heading that is, and runs again as you open one.
+- `{ task: 12 }` in place of a row: that open task, drawn as Projects draws it; a click goes to it.
+- `count`: how many a heading says it holds, in place of those there. One with an icon or a fact, as a folder, says none without it.
 
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
 most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why; another workspace's open
 nothing, and go if it fails. It may ask what a command may
-(`skills.list()`, `workspace.current()`: the workspace's `{ name, folder }`, or null), but not open a file: `await open.file(path)` is a
+(`skills.list()`, `workspace.current()`: the workspace's `{ name, folder }`, or null; `projects.list()`: each `#` name, with its open tasks;
+`settings.get("notes_dir")` and `settings.get("todo_note")`), but not open a file: `await open.file(path)` is a
 command's, and opens nothing while a box, the palette or the key reference is up. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
 
 ### A status bar item of your own

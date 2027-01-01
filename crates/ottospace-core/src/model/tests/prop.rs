@@ -3971,7 +3971,7 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(36) {
+        Action::ConfigTs(match g.rng.below(37) {
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -4017,6 +4017,11 @@ const MAKERS: &[Make] = &[
                 };
                 Step::ItemSaid { now: g.m.now, said }
             }
+            36 => {
+                let keys: Vec<_> = (0..2).flat_map(|id| g.m.own_lines(id)).map(|line| line.key.clone()).collect();
+                let key = if keys.is_empty() { g.text() } else { keys[g.rng.below(keys.len())].clone() };
+                Step::RowOpen { key, axis: Axis::Right }
+            }
             26 => Step::ItemClick { id: g.name(&["one", "two"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
@@ -4024,10 +4029,11 @@ const MAKERS: &[Make] = &[
                     |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
                 let deep = vec![row(g, None)];
                 let mut within = row(g, Some(deep));
-                within.folded = g.rng.coin();
-                let under = vec![within, row(g, None)];
+                (within.folded, within.later) = (g.rng.coin(), g.rng.coin());
+                let task = Row { task: Some(g.rng.below(6) as u32), ..Row::default() };
+                let under = vec![within, row(g, None), task];
                 let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };
-                Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, said }
+                Step::SectionRows { ask: g.rng.below(4) as u64, now: g.m.now, named: g.rng.coin(), said }
             }
             16 => Step::Open { title: g.text(), path: "/s/a.md".into() },
             9 => Step::ThisVersion,

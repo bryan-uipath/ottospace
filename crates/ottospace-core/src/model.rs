@@ -5652,6 +5652,7 @@ impl Action {
                 | config_ts::Step::BuiltIn { .. }
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
+                | config_ts::Step::RowOpen { .. }
                 | config_ts::Step::ItemSaid { .. }
                 | config_ts::Step::TagsSaid { .. }
                 | config_ts::Step::Ended { .. }
@@ -6775,6 +6776,8 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
         ask: u64,
+        /// The rows open in it, by key, else title.
+        unfolded: Vec<String>,
     },
     /// Read its status item `id` (`config_ts::Step::ItemSaid`), of the text kept of `hash`.
     ConfigTsItem {
