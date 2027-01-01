@@ -3580,6 +3580,11 @@ pub enum Action {
         path: String,
         most: usize,
     },
+    /// The status bar's task limits: the most tasks at once on this Mac while the user is at it, kept in the settings
+    /// (0: no limit). The user's alone.
+    HereLimit {
+        most: usize,
+    },
     /// Lock worktree or Unlock worktree on a linked worktree's row (`git worktree lock`). The user's alone.
     WorktreeLock {
         path: String,
@@ -5001,6 +5006,7 @@ impl Action {
             | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
             | Action::RepoLimit { .. }
+            | Action::HereLimit { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
@@ -6105,6 +6111,7 @@ impl Action {
             | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
             | Action::RepoLimit { .. }
+            | Action::HereLimit { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
@@ -6871,6 +6878,12 @@ pub enum Effect {
     /// The user's pick of the call menu: write `call_mode` in the settings file.
     SaveCallMode {
         mode: crate::call_mode::Mode,
+    },
+    /// The user's pick of this Mac's task limit: write `max_running_tasks.working` in the settings file, the rest as
+    /// it is there. Not written: `was` holds again.
+    SaveHereLimit {
+        most: usize,
+        was: usize,
     },
     /// The user's check of a network in Machines: `workers.interfaces` written as these, the rest
     /// of the file as it is now (a port set by hand stays).
@@ -9919,7 +9932,7 @@ impl Model {
                 Some(crate::sneak_apps::USERS_ALONE)
             }
             // A directory added to the Repos list and one taken off it.
-            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } => {
+            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } | Action::HereLimit { .. } => {
                 Some(crate::settings::USERS_ALONE)
             }
             // A clone writes a folder and the settings: no client or timer opens the dialog, types
@@ -10142,6 +10155,17 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Awake) =>
             {
                 Some(crate::awake::USERS_ALONE)
+            }
+            // The task limits hold clients' own tasks: the user's alone.
+            Action::RowMenu {
+                row: crate::row_menu::MenuOf::Limits | crate::row_menu::MenuOf::RepoLimits(_), ..
+            } => Some(room::LIMITS_SETTINGS),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| {
+                    matches!(menu.row, crate::row_menu::MenuOf::Limits | crate::row_menu::MenuOf::RepoLimits(_))
+                }) =>
+            {
+                Some(room::LIMITS_SETTINGS)
             }
             // The call menu slows agents' own work, as `CallMode`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::CallMode, .. } => Some(crate::call_mode::USERS_ALONE),
@@ -11950,6 +11974,7 @@ impl Model {
             Action::WorktreesDelete => self.worktrees_delete_ask(effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoLimit { path, most } => self.repo_limit(&path, most, effects),
+            Action::HereLimit { most } => self.here_limit(most, effects),
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
@@ -21292,6 +21317,7 @@ mod tests {
         Action::WorktreesDelete,
         Action::WorktreeLock { .. },
         Action::RepoLimit { .. },
+        Action::HereLimit { .. },
         Action::LocalDay { .. },
         Action::DiskLow { .. },
         Action::CallWorktree { .. },
@@ -22160,6 +22186,7 @@ mod tests {
             Action::WorktreesDelete,
             Action::WorktreeLock { path: String::new(), lock: true },
             Action::RepoLimit { path: String::new(), most: 3 },
+            Action::HereLimit { most: 3 },
             Action::LocalDay { day: 0 },
             Action::DiskLow { low: true },
             Action::CallWorktree { asked: text(), left: Vec::new(), why: None },
@@ -22750,7 +22777,10 @@ mod tests {
 
     /// A directory added to or taken off the Repos list: refused from all but the user on its own ground.
     fn writes_settings(action: &Action) -> bool {
-        matches!(action, Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. })
+        matches!(
+            action,
+            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } | Action::HereLimit { .. }
+        )
     }
 
     /// A workbook made, opened, renamed or put back: the user's alone, as those are.
