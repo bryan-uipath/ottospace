@@ -12,12 +12,6 @@
 {"until":"language.hover.trust","exists":true}
 {"settle":300}
 {"shot":"turn-on"}
-# Sneak labels over the question: Turn on has none.
-{"cmd":"key","keys":"cmd-;","as":"user"}
-{"settle":500}
-{"shot":"turn-on-sneak"}
-{"cmd":"key","keys":"escape","as":"user"}
-{"settle":300}
 {"cmd":"key","keys":"enter","as":"user"}
 {"until":"language.hover.text","exists":true}
 {"settle":300}
