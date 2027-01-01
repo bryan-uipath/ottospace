@@ -1717,8 +1717,8 @@ fn each_task_works_in_a_worktree_of_its_own() {
     while said.len() < 2 {
         said.extend(conn.until(|m| noted(m, "on the branch"), 20).into_iter().filter_map(|m| match m {
             ToMain::Ev { event: Event::Note { text }, .. } => Some(text),
-            ToMain::Landed { branch, .. } => {
-                landed.push(branch);
+            ToMain::Landed { job, branch, .. } => {
+                landed.push((branch, job.0));
                 None
             }
             _ => None,
@@ -1726,7 +1726,10 @@ fn each_task_works_in_a_worktree_of_its_own() {
     }
     said.sort();
     landed.sort();
-    assert_eq!(landed, ["ottospace/fix-the-thing", "ottospace/fix-the-thing-2"]);
+    // Started at once, either may take the first name.
+    let (branches, jobs): (Vec<_>, Vec<_>) = landed.into_iter().unzip();
+    assert_eq!(branches, ["ottospace/fix-the-thing", "ottospace/fix-the-thing-2"]);
+    let [first, second] = &jobs[..] else { panic!("{jobs:?}") };
     let on = |branch: &str| format!("It works in a worktree of its own there, on the branch ottospace/{branch}.");
     assert_eq!(said, [on("fix-the-thing-2"), on("fix-the-thing")]);
     for name in ["fix-the-thing", "fix-the-thing-2"] {
@@ -1745,12 +1748,12 @@ fn each_task_works_in_a_worktree_of_its_own() {
         (trees, why)
     };
     let drop = |name: &str, changes| ToWorker::DropTree { alias: "app".into(), name: name.into(), changes };
-    stop(&mut conn, "own-0001");
+    stop(&mut conn, first);
     std::fs::write(w.work.join(".ottospace/worktrees/fix-the-thing/new.txt"), "new\n").unwrap();
     let (trees, why) = ask(&mut conn, ToWorker::ReadTrees);
     let short: Vec<_> = trees.iter().map(|t| (t.name.as_str(), t.busy, t.changes, t.commits)).collect();
     assert_eq!(short, [("fix-the-thing", false, Some(1), 0), ("fix-the-thing-2", true, Some(0), 0)]);
-    assert_eq!((trees[0].alias.as_str(), trees[0].job.clone()), ("app", Some(JobId("own-0001".into()))));
+    assert_eq!((trees[0].alias.as_str(), trees[0].job.clone()), ("app", Some(JobId(first.clone()))));
     assert_eq!((trees[0].branch.as_deref(), why), (Some("ottospace/fix-the-thing"), None));
     for (name, changes, said) in
         [("fix-the-thing-2", 0, "an agent works there"), ("fix-the-thing", 0, "changed"), ("../..", 0, "not there")]
@@ -1763,9 +1766,9 @@ fn each_task_works_in_a_worktree_of_its_own() {
     assert_eq!((trees.len(), why), (1, None));
     assert!(!w.work.join(".ottospace/worktrees/fix-the-thing").exists());
     // Its agent cannot go on there: it says why.
-    conn.send(&ToWorker::Resume { job: JobId("own-0001".into()) });
+    conn.send(&ToWorker::Resume { job: JobId(first.clone()) });
     conn.until(|m| noted(m, "moved or deleted"), 20);
-    stop(&mut conn, "own-0002");
+    stop(&mut conn, second);
 }
 
 /// A moved task's work: the commits in common, the pack in parts, then its agent in a worktree of its own
