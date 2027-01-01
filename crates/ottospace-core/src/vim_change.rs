@@ -63,20 +63,15 @@ pub fn small(buffer: &Buffer, at: usize, small: Small, count: u32, selected: Opt
         // The number there, or the line's next; the caret on its last digit.
         (Small::Add { less }, None) => {
             let line = buffer.line_of(at);
-            let start = buffer.line_start(line);
-            let (over, text) = added(buffer.line(line), at - start, count, less)?;
-            let over = start + over.start..start + over.end;
-            Some(Changes { caret: over.start + text.len() - 1, edits: vec![(over, text)] })
+            add(buffer, buffer.line_start(line)..line_end(buffer, line), at, count, less)
         }
         // Each line's first within the selection.
         (Small::Add { less }, Some(over)) => {
             let mut edits = Vec::new();
             for line in buffer.line_of(over.start)..=buffer.line_of(over.end) {
                 let part = over.start.max(buffer.line_start(line))..over.end.min(line_end(buffer, line));
-                let was = buffer.text().get(part.clone()).unwrap_or_default();
-                if let Some((number, text)) = added(was, 0, count, less) {
-                    edits.push((part.start + number.start..part.start + number.end, text));
-                }
+                let from = part.start;
+                edits.extend(add(buffer, part, from, count, less).into_iter().flat_map(|changes| changes.edits));
             }
             (!edits.is_empty()).then_some(Changes { edits, caret: over.start })
         }
@@ -129,6 +124,17 @@ fn ahead(buffer: &Buffer, at: usize, count: usize, all: bool) -> Option<(Range<u
         (taken, end) = (taken + 1, i + g.len());
     }
     (taken > 0 && (taken == count || !all)).then(|| (at..at + end, &rest[..end]))
+}
+
+/// `by` added to the first number of `within` that ends past `from`, or taken (`less`); the caret on its last digit.
+pub fn add(buffer: &Buffer, within: Range<usize>, from: usize, by: usize, less: bool) -> Option<Changes> {
+    let (over, text) = added(buffer.text().get(within.clone())?, from.saturating_sub(within.start), by, less)?;
+    let over = within.start + over.start..within.start + over.end;
+    // Whole characters, as the buffer edits them, what else is in them kept (`5️⃣`: `6️⃣`).
+    let wide = buffer.snap(over.start)..buffer.snap_up(over.end);
+    let [before, after] = [wide.start..over.start, over.end..wide.end].map(|part| &buffer.text()[part]);
+    let caret = over.start + text.len() - 1;
+    Some(Changes { edits: vec![(wide, format!("{before}{text}{after}"))], caret })
 }
 
 /// The first number of `text` that ends past `from`, and its radix: `-12`, `0x1F`, `0b101`.

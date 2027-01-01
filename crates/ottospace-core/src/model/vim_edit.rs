@@ -424,11 +424,9 @@ impl Model {
             Some(None) => return,
             Some(Some((span, _))) if selected.is_some() => selected = Some(span.selection()),
             // That number alone: another's change beside it may have joined them (`1-1`).
-            Some(Some((span, _))) if matches!(small, Small::Add { .. }) => {
-                let mut changes = vim_change::small(&doc.buffer, at, small, count, Some(span.selection()));
-                if let Some(changes) = &mut changes {
-                    changes.caret += changes.edits.iter().map(|(_, text)| text.len() - 1).sum::<usize>();
-                }
+            Some(Some((span, _))) if let Small::Add { less } = small => {
+                let within = span.selection();
+                let changes = vim_change::add(&doc.buffer, within.clone(), within.start, count.max(1) as usize, less);
                 return self.viewer_changes(id, changes.unwrap_or_default(), effects);
             }
             Some(Some((span, lines))) => {
@@ -1201,6 +1199,9 @@ mod tests {
             ("10x|g 5\n", "ctrl-a", "10xg |6\n"),
             ("|0Xa9\n", "ctrl-a", "0Xa|a\n"),
             ("|0xG1\n", "ctrl-a", "|1xG1\n"),
+            // What a digit is one character with stays.
+            ("a |5\u{fe0f}\u{20e3} b\n", "ctrl-a", "a |6\u{fe0f}\u{20e3} b\n"),
+            ("|\u{600}5\n", "ctrl-a", "|\u{600}6\n"),
             // Again, and back.
             ("|1 2 3\n", "ctrl-a w .", "2 |3 3\n"),
             ("|1\n", "5 ctrl-a . 2 .", "1|3\n"),

@@ -1369,6 +1369,9 @@ mod tests {
         let (mut m, id) = at("ab 5 7\n", &[[0, 0], [0, 1]]);
         keys(&mut m, "3 ctrl-x");
         assert_eq!(shown(&m, id).replace(['|', '¦'], ""), "ab 2 7\n");
+        let (mut m, id) = at("1 5\u{301}\n", &[[0, 0], [0, 2]]);
+        keys(&mut m, "ctrl-a");
+        assert_eq!(shown(&m, id), "¦2 |6\u{301}\n");
         // Beside one another, whichever is the main one.
         for cursors in [[[0, 0], [0, 2]], [[0, 2], [0, 0]]] {
             let (mut m, id) = at("1-1\n", &cursors);
