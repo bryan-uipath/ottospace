@@ -74,7 +74,8 @@ usage: osi <command>
   --version                  osi's version, and the build it installed
 
   A build is ottospace.app in ~/Applications, and the command taloplex that runs it (ottospace
-  too). `taloplex install`, `update`, `rollback` and `uninstall` are osi's.
+  too). `taloplex install`, `update`, `rollback`, `uninstall` and `worker`
+  are osi's.
   --force        replace an `ottospace` command or app that osi did not install
   --allow-fork   allow a pull request from a fork (asks you to type its commit)
   --no-wait      do not wait for a pull request build (a missing one is still requested)
@@ -743,7 +744,7 @@ place_new_cmd() {
   fi
   staged="$bin_dir/.taloplex.new.$$"
   # shellcheck disable=SC2016 # the written script expands these, not osi
-  body='case "${1:-}" in install | update | rollback | uninstall) exec '"'%s'"' "$@" ;; esac\nexec '"'%s'"' "$@"\n'
+  body='case "${1:-}" in install | update | rollback | uninstall | worker) exec '"'%s'"' "$@" ;; esac\nexec '"'%s'"' "$@"\n'
   # shellcheck disable=SC2059 # the format is the line above
   if ! { printf "#!/bin/sh\n$new_marker\n$body" "$(quote "$bin_dir/osi")" "$(quote "$cmd")" >"$staged" &&
     chmod 755 "$staged" && mv -f "$staged" "$new_cmd"; }; then

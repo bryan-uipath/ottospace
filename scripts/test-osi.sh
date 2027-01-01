@@ -220,6 +220,7 @@ check "taloplex names osi in this bin" grep -qF "exec '$bin/osi'" "$bin/taloplex
 printf '#!/bin/sh\necho "osi got $*"\n' >"$work/osi-stand-in"
 chmod 755 "$work/osi-stand-in"
 sed "s|exec '$bin/osi'|exec '$work/osi-stand-in'|" "$bin/taloplex" >"$work/taloplex"
+check "taloplex worker is osi's" [ "$(sh "$work/taloplex" worker status)" = "osi got worker status" ]
 check "taloplex update is osi's" [ "$(sh "$work/taloplex" update --check)" = "osi got update --check" ]
 check "recorded as web" state_has "kind=web"
 # From here on, the installed copy.
