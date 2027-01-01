@@ -1769,7 +1769,7 @@ impl Model {
             | Action::HostVars { .. }
             | Action::MachineNewTask { .. }) => self.worker_act(action, effects),
             // A machine's notes: the user's alone, as the click on an agent's Memory.
-            Action::AgentOpen { name, memory } if self.by_user => self.agent_open(&name, memory, effects),
+            action @ Action::AgentOpen { .. } if self.by_user => self.act(action, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
             Action::SideRail(act) => self.side_rail_act(act, effects),
             // A past notice's words, whole.

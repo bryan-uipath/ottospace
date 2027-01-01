@@ -66,7 +66,7 @@ impl Model {
     /// The file of machine `name`'s notes: in `machines`, beside the agents folder.
     pub(super) fn machine_path(&self, name: &str) -> Option<String> {
         let (home, _) = self.agents_dir.as_ref()?.rsplit_once('/')?;
-        Some(format!("{home}/machines/{}", memory::machine_file(name)))
+        Some(format!("{home}/machines/{name}.md"))
     }
 
     /// The section of task `id`'s repository: a worktree's is its repository's, so a note made in
@@ -296,7 +296,7 @@ mod tests {
     }
 
     /// The briefer and a dispatcher's job keep none; a runner's tag is the worker's, not the saved
-    /// default's; a routine's run and a worker's job are given none; a read replaces what was kept.
+    /// default's; a routine's run is given none; a read replaces what was kept.
     #[test]
     fn who_keeps_a_memory_and_who_is_given_it() {
         let (mut m, id) = model();

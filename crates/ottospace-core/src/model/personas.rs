@@ -314,7 +314,7 @@ impl Model {
     /// `AgentOpen`: the file of the agent whose row is `key` in a viewer, as its source (one of it
     /// in the tab already, focused); a built-in with no file has one written first. `memory`: its
     /// memory's file, a new one's heading written first if none; `%atlas`, that machine's notes.
-    pub(crate) fn agent_open(&mut self, key: &str, memory: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn agent_open(&mut self, key: &str, memory: bool, effects: &mut Vec<Effect>) {
         let Some(dir) = self.agents_dir.clone() else { return };
         let machine = key.strip_prefix('%').filter(|_| memory);
         let found = match (machine, memory) {

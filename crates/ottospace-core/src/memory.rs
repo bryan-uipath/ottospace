@@ -38,11 +38,6 @@ pub const TOOL: &str = "ottospace_task/agent_memory";
 /// This Mac's name in its notes, as `machines` lists it: no worker's, whose name is a tag (`tag_name`).
 pub const THIS_MAC: &str = "this Mac";
 
-/// The file of machine `name`'s notes: `atlas.md`.
-pub fn machine_file(name: &str) -> String {
-    format!("{name}.md")
-}
-
 /// The file of agent `name`'s memory: `bob.memory.md`.
 pub fn file_of(name: &str) -> String {
     format!("{name}.memory.md")
@@ -124,7 +119,8 @@ pub fn row(detail: &str, state: crate::transcript::Call, repo: Option<&str>) -> 
     let place = match scope {
         Scope::General => GENERAL,
         Scope::Repo => repo.unwrap_or("this repository"),
-        Scope::Machine => "this machine",
+        // Only an agent here saves one yet.
+        Scope::Machine => THIS_MAC,
     };
     let key = crate::spoken::one_line(input["key"].as_str().unwrap_or_default());
     let act = match (note.is_some(), state) {
