@@ -8,6 +8,7 @@ use super::own_layers::{self, OwnLayer, Pin};
 use super::own_sections::{self, OwnSection, Row};
 use super::own_status::{self, Allowed, Item, OwnStatus};
 use super::own_tags::{self, OwnTags, Tag};
+use super::tag_context::Context;
 use super::{Action, Confirm, Effect, Model, Origin};
 use crate::PaneId;
 use crate::applets::{Call, Refused, stored};
@@ -93,11 +94,13 @@ pub enum Step {
     /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
     ItemClick { id: String, axis: Axis },
     /// What the lists of tags of the text of `hash` last gave, by title, as Taloplex starts.
-    TagsKept { hash: String, lists: Vec<(String, Vec<Tag>)> },
+    TagsKept { hash: String, lists: Vec<own_tags::Kept> },
     /// The list of tags `title` is due (`Model::tags_next`): it is read.
     TagsRead { title: String },
     /// What that read said, `now` (ms).
     TagsSaid { now: u64, said: Result<Vec<Tag>, String> },
+    /// What the contexts asked as the start `ask` waits said, one a tag (`Effect::ConfigTsContext`).
+    ContextSaid { ask: u64, said: Result<Vec<Context>, String> },
     /// The user turns the layer `layer` of `config.ts` on or off in the city of the checkout at `folder`.
     Layer { folder: String, layer: u16 },
     /// The user has it read again.
@@ -208,6 +211,7 @@ impl Model {
             | Step::TagsKept { .. }
             | Step::TagsRead { .. }
             | Step::TagsSaid { .. }
+            | Step::ContextSaid { .. }
             | Step::LayerPins { .. }
             | Step::Open { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
         }
@@ -453,6 +457,7 @@ impl Model {
                 self.own_layer_step(step, effects)
             }
             Step::TagsKept { .. } | Step::TagsRead { .. } | Step::TagsSaid { .. } => self.tags_step(step, effects),
+            Step::ContextSaid { ask, said } => self.context_said(ask, said, effects),
             // One that ended opens nothing over what the user does by then.
             Step::Open { title, path } if self.config_ts_calls.contains(&title) => {
                 let axis = crate::layout::Axis::Right;

@@ -621,9 +621,17 @@ fn short(home: Option<&str>, path: &str) -> String {
     }
 }
 
-/// True if two references are to one thing: the same tab, pane, mark or app.
+/// The reference to `tag` of the list `of`. Not its title: that is the list's to say.
+fn given_ref(of: &str, tag: &own_tags::Tag) -> Ref {
+    let (name, of) = (tag.name.clone(), Some(of.to_string()));
+    Ref { kind: RefKind::Tag, name, of, id: None, title: None, app: None, cwd: None, program: None, bundle: None }
+}
+
+/// True if two references are to one thing: the same tab, pane, mark, app or tag.
 fn same_target(a: &Ref, b: &Ref) -> bool {
-    (a.kind, a.id, &a.bundle) == (b.kind, b.id, &b.bundle)
+    // A tag has no id: its name in its list.
+    let named = |r: &Ref| (r.kind == RefKind::Tag).then(|| (r.of.clone(), r.name.clone()));
+    (a.kind, a.id, &a.bundle, named(a)) == (b.kind, b.id, &b.bundle, named(b))
 }
 
 /// A terminal pane as the shell last saw it, for a `^reference` to tell panes apart.
@@ -5630,7 +5638,8 @@ impl Action {
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
                 | config_ts::Step::ItemSaid { .. }
-                | config_ts::Step::TagsSaid { .. },
+                | config_ts::Step::TagsSaid { .. }
+                | config_ts::Step::ContextSaid { .. },
             ) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
@@ -6763,7 +6772,14 @@ pub enum Effect {
     /// Keep what its lists of tags gave, by title, for the next start.
     ConfigTsTagsKeep {
         hash: String,
-        lists: Vec<(String, Vec<own_tags::Tag>)>,
+        lists: Vec<own_tags::Kept>,
+    },
+    /// Run `context` of the lists named, each for its tag, of the text kept of `hash`; the start `ask` waits for
+    /// `config_ts::Step::ContextSaid`, 5 s at most.
+    ConfigTsContext {
+        hash: String,
+        ask: u64,
+        asked: Vec<(String, own_tags::Tag)>,
     },
     /// Keep the ids of the status items and lists of tags that may run by themselves.
     ConfigTsItems {
@@ -7911,6 +7927,7 @@ mod sending;
 pub mod slots;
 mod speech_compare;
 pub mod stage;
+pub mod tag_context;
 pub mod themes;
 pub mod threads;
 pub mod tour;
@@ -7987,6 +8004,8 @@ pub struct Model {
     own_statuses: own_status::OwnStatuses,
     #[serde(skip)]
     own_tags: own_tags::OwnTagLists,
+    #[serde(skip)]
+    tag_contexts: tag_context::Starts,
     /// The city layers of both, those picked and their pins.
     #[serde(skip)]
     own_layers: own_layers::OwnLayers,
@@ -9060,6 +9079,7 @@ impl Default for Model {
             own: Default::default(),
             own_statuses: Default::default(),
             own_tags: Default::default(),
+            tag_contexts: Default::default(),
             own_layers: Default::default(),
             ask_bar: None,
             ask_away: false,
@@ -15196,6 +15216,12 @@ impl Model {
         start.or_else(|| self.session_unread(subject).then_some(true))
     }
 
+    /// `talk_note` says what its agent's start waits for, not what is wrong.
+    pub fn talk_comes(&self) -> bool {
+        let Some(subject) = self.talk.as_ref().map(|talk| self.lane(&talk.task)) else { return false };
+        self.contexts_awaited(&subject).is_some() || subject.task().is_some_and(|id| self.worktree_making(id))
+    }
+
     /// Why the drawer has no agent for the conversation it is on, if that is so: for the shell to say.
     pub fn talk_note(&self) -> Option<String> {
         let subject = &self.lane(&self.talk.as_ref()?.task);
@@ -15203,6 +15229,9 @@ impl Model {
         let over = |id| self.tasks.host(id) != id && self.member_settled(self.tasks.host(id), id);
         if subject.task().is_some_and(|id| self.call_waits(id) || over(id)) {
             return None;
+        }
+        if let Some(names) = self.contexts_awaited(subject) {
+            return Some(format!("reading {names} for its agent…"));
         }
         if self.agent_runs(subject) || self.agent_would(subject).is_some() || self.session_unread(subject) {
             return None;
@@ -15758,7 +15787,7 @@ impl Model {
         self.adding.retain(|(of, _)| *of != subject);
         self.adding.extend(added.map(|added| (subject.clone(), added)));
         self.starting.push((subject.clone(), runner));
-        effects.push(self.start_effect(subject, start, cwd, brief));
+        self.start_told(subject, start, cwd, brief, effects);
     }
 
     /// `StartAgent`, with what the user's shell runs for its runner: `account_switch` before its
@@ -16001,6 +16030,7 @@ impl Model {
         if let Some(talk) = &mut self.talk {
             talk.keys = talk.keys && talk.open && runs && !elsewhere;
         }
+        self.contexts_settle();
     }
 
     /// What `line` would file. A tag counts only if its name is known: `>name` a listed
@@ -16197,7 +16227,15 @@ impl Model {
             let all = if captures { self.ref_candidates() } else { self.named_refs(&[]) };
             all.into_iter().map(|(r, _)| r).find(|r| r.name == name)
         };
-        kept.or_else(open)
+        // A tag for `^`, after all that is open.
+        let given = || {
+            let (of, tag) = self
+                .tags_of(own_tags::Mark::PointsAt)
+                .filter(|_| captures && self.names_notes())
+                .find(|(_, tag)| tag.name == name)?;
+            Some(given_ref(of, tag))
+        };
+        kept.or_else(open).or_else(given)
     }
 
     /// Keeps what a reference points at, as it is now. One thing is kept once, under the name
@@ -16212,7 +16250,19 @@ impl Model {
     /// every pane that shows something, and the installed apps that are not
     /// running. What the line already points at keeps the name it has there.
     pub fn ref_candidates(&self) -> Vec<(Ref, String)> {
-        self.named_refs(&self.compose_refs)
+        let mut all = self.named_refs(&self.compose_refs);
+        // Then the names `config.ts` gives: none that is taken, and none for a line a client wrote.
+        let taken = all.iter().map(|(r, _)| r).chain(self.compose_refs.iter().filter(|r| r.kind != RefKind::Tag));
+        let mut taken: std::collections::HashSet<String> = taken.map(|r| r.name.clone()).collect();
+        for (of, tag) in self.tags_of(own_tags::Mark::PointsAt).filter(|_| self.names_notes()) {
+            // The one the line points at is the one offered, where two lists have the name.
+            let reference = given_ref(of, tag);
+            let other = self.compose_refs.iter().any(|kept| kept.name == tag.name && !same_target(kept, &reference));
+            if !other && compose::writable(&tag.name) && taken.insert(tag.name.clone()) {
+                all.push((reference, tag.title.as_deref().or(tag.kind.as_deref()).unwrap_or(of).to_string()));
+            }
+        }
+        all
     }
 
     /// As `ref_candidates`, with `kept` the references whose names are taken. Two things of one
@@ -16228,6 +16278,7 @@ impl Model {
             cwd: None,
             program: None,
             bundle: None,
+            of: None,
         };
         let mut found: Vec<(Ref, String)> = Vec::new();
         let panes = self.tab_panes();
@@ -16642,6 +16693,7 @@ impl Model {
                     RefKind::Pane => "pane",
                     RefKind::Mark => "mark",
                     RefKind::App => "app",
+                    RefKind::Tag => crate::projects::TAG,
                 };
                 let refs = self.ref_candidates();
                 return refs.into_iter().map(|(r, detail)| of(kind(r.kind), &r.name, detail)).collect();
