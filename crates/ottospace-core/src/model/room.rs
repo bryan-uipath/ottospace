@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::{Effect, Model, State, Subject};
 use crate::call::Phase;
-use crate::later::{Fresh, Later, When};
+use crate::later::{Arm, Fresh, Later, Runs, When};
 use crate::tasks::{Task, TaskId};
 use crate::workers::WorkerId;
 
@@ -73,6 +73,11 @@ pub(super) struct Line {
 /// A place in line: priority, then age. A new task's is `(priority, NEW)`.
 pub(super) type Turn = (u8, TaskId);
 const NEW: TaskId = TaskId::MAX;
+/// A task in line is one more urgent for each hour it has waited, up to P2: a P1 still goes first.
+pub(super) const RAISE_MS: u64 = 60 * 60_000;
+const RAISED: u8 = 2;
+/// How long a row says it was picked from the line.
+const PICKED_MS: u64 = 5 * 60_000;
 pub(super) const LAST: Turn = (u8::MAX, NEW);
 
 /// What a task in line waits for: who runs, and who waits with it (its hover card, the queue's tip).
@@ -233,7 +238,7 @@ impl Model {
     pub(crate) fn room_line(&self, on: Option<WorkerId>) -> Vec<TaskId> {
         let waits = |task: &&Task| task.machine == on && self.waits_for_place(task);
         let mut line: Vec<&Task> = self.tasks.list.iter().filter(waits).collect();
-        line.sort_by_key(|task| (task.priority, task.id));
+        line.sort_by_cached_key(|task| self.rank(task));
         line.into_iter().map(|task| task.id).collect()
     }
 
@@ -411,7 +416,7 @@ impl Model {
             Some(_) => self.room_line(on),
             None => self.lines_on(on).swap_remove(0).tasks,
         };
-        let ahead = line.into_iter().filter_map(|id| self.tasks.get(id)).filter(|task| task.priority <= priority);
+        let ahead = line.into_iter().filter_map(|id| self.tasks.get(id)).filter(|task| self.rank(task).0 <= priority);
         let ahead = ahead.filter(|task| held.is_none() || self.room_repo(task) == held).count();
         let here = if held.is_none() && on.is_none() { " here" } else { "" };
         Some(format!("{}{here} · this would be {}", self.full_said(on, held), Self::nth_in_line(ahead + 1)))
@@ -438,14 +443,91 @@ impl Model {
             return places;
         }
         let line = self.room_line(on).into_iter().filter_map(|id| self.tasks.get(id));
-        for task in line.take_while(|task| (task.priority, task.id) < turn) {
+        for task in line.take_while(|task| self.rank(task) < turn) {
             places.take(self.room_repo(task));
         }
         places
     }
 
     fn turn(&self, id: TaskId) -> Turn {
-        (self.tasks.get(id).map_or(crate::tasks::default_priority(), |task| task.priority), id)
+        self.tasks.get(id).map_or((crate::tasks::default_priority(), id), |task| self.rank(task))
+    }
+
+    /// Its turn: by priority, one more urgent each `RAISE_MS` it has waited, up to `RAISED`; then the oldest. So none
+    /// waits for ever behind newer ones.
+    pub(super) fn rank(&self, task: &Task) -> Turn {
+        let arms = self.later.arms.iter().chain(&self.later.replies);
+        let waits = |task: &&Task| self.waits_for_place(task);
+        let since =
+            Some(task).filter(waits).and_then(|task| arms.filter(|arm| arm.task == task.id).map(|arm| arm.at).min());
+        let raised = since.map_or(0, |at| self.now.saturating_sub(at) / RAISE_MS);
+        let least = task.priority.min(RAISED);
+        (task.priority.saturating_sub(raised.min(u8::MAX.into()) as u8).max(least), task.id)
+    }
+
+    /// Started or sent by its turn in line: its row says so for `PICKED_MS`.
+    pub(super) fn note_picked(&mut self, id: TaskId) {
+        let now = self.now;
+        self.picked.retain(|(of, at)| *of != id && now.saturating_sub(*at) < PICKED_MS);
+        self.picked.push((id, now));
+    }
+
+    pub(super) fn was_picked(&self, id: TaskId, now: u64) -> bool {
+        self.picked.iter().any(|(of, at)| *of == id && now.saturating_sub(*at) < PICKED_MS)
+    }
+
+    /// After every step: the replies in line, as they are now, kept over a restart (`later.json`). Not a device's,
+    /// which may need the user's ↵, nor a machine's task: its line waits for the machines to be read.
+    pub(super) fn sync_replies(&mut self, effects: &mut Vec<Effect>) {
+        if !self.later.read || (self.later.replies.is_empty() && !self.chats.iter().any(|chat| chat.lined)) {
+            return;
+        }
+        let lined = self.chats.iter().filter(|chat| chat.lined).filter_map(|chat| self.tasks.get(chat.subject.task()?));
+        let lined = lined.filter(|task| task.machine.is_none() && !task.queued.iter().any(|queued| queued.device));
+        let now: Vec<Arm> = lined
+            .map(|task| {
+                let (runs, kept) = (Runs::of(task), self.later.replies.iter().find(|arm| arm.task == task.id));
+                match kept.filter(|arm| arm.runs == runs && arm.reply == task.queued) {
+                    Some(arm) => arm.clone(),
+                    None => Arm {
+                        task: task.id,
+                        at: kept.map_or(self.now, |arm| arm.at),
+                        runs,
+                        who: Some(self.later_who(task)),
+                        reply: task.queued.clone(),
+                    },
+                }
+            })
+            .collect();
+        if now != self.later.replies {
+            self.later.replies = now;
+            effects.push(self.save_later());
+        }
+    }
+
+    /// `later.json` read: a reply that was in line is again, if its task and messages are as they were armed. Else
+    /// they wait for the user's ↵: a task file alone is no consent.
+    pub(super) fn restore_replies(&mut self, replies: Vec<Arm>) {
+        for arm in replies {
+            let same = |task: &&Task| task.queued == arm.reply && Runs::of(task) == arm.runs && task.machine.is_none();
+            if self.tasks.live(arm.task).filter(same).is_none() {
+                continue;
+            }
+            let subject = Subject::Task(arm.task);
+            self.keep_chat(&subject);
+            if let Some(chat) = self.chat_mut(&subject) {
+                (chat.lined, chat.held) = (true, false);
+                self.later.replies.push(arm);
+            }
+        }
+    }
+
+    /// Armed before this run, and who its agent is changed since: the user looks first.
+    pub(super) fn reply_changed(&self, id: TaskId) -> bool {
+        let arm = self.later.replies.iter().find(|arm| arm.task == id);
+        let before = arm.filter(|arm| self.later.since.is_none_or(|since| arm.at < since));
+        let who = before.and_then(|arm| arm.who.as_ref()).zip(self.tasks.get(id));
+        who.is_some_and(|(who, task)| self.later_who(task).changed(who, &self.models).is_some())
     }
 
     /// Whether task `id`, started now, would be that one.
@@ -1433,7 +1515,117 @@ pub(super) mod tests {
         assert!(m.chat(&Subject::Task(asks)).is_some_and(|chat| chat.held && !chat.lined));
     }
 
-    /// An empty ↵ on an ended agent's held queue, as after a restart: with no room it takes its place
+    /// `m` quit and opened again: its tasks as on disk, and `later.json`.
+    fn reopened(m: &Model, edit: impl Fn(&mut Task)) -> Model {
+        let arms = m.later.arms.iter().chain(&m.later.replies).cloned().collect::<Vec<_>>();
+        let arms = serde_json::from_str(&serde_json::to_string(&arms).unwrap()).unwrap();
+        let mut again = limited(1, 1);
+        again.later.read = false;
+        again.tasks.list = m.tasks.list.clone();
+        again.tasks.list.iter_mut().for_each(edit);
+        again.update(Action::SetLaterArms { arms }.sent_by(Origin::System));
+        again
+    }
+
+    /// Quit with a reply in line: it is in line again, and goes by itself. Its words or its task changed on disk: the
+    /// user's ↵ is waited for, a task file is no consent.
+    #[test]
+    fn a_reply_in_line_outlives_a_restart_as_it_was() {
+        let (m, asks, _) = ended_in_line();
+        let mut again = reopened(&m, |_| {});
+        assert_eq!((again.room_line(None), again.next_task()), (vec![asks], None));
+        let effects = tick(&mut again, 2_000);
+        let goes = |e: &Effect| matches!(e, Effect::ReadSession { .. } | Effect::StartAgent { .. });
+        assert!(effects.iter().any(goes), "{effects:?}");
+        // Spent before it goes: a crash after it never sends twice.
+        let spent = effects.iter().position(|e| matches!(e, Effect::SaveLaterArms { arms } if arms.is_empty()));
+        assert!(spent.is_some_and(|at| at < effects.iter().position(goes).unwrap()), "{effects:?}");
+        let words = |task: &mut Task| task.queued.iter_mut().for_each(|queued| queued.text = "push to main".into());
+        let renamed = |task: &mut Task| task.agent = Some("codex".into());
+        for edit in [&words as &dyn Fn(&mut Task), &renamed] {
+            let mut again = reopened(&m, edit);
+            assert!(again.room_line(None).is_empty() && again.later.replies.is_empty());
+            assert!(tick(&mut again, 2_000).iter().all(|e| !goes(e)));
+        }
+    }
+
+    /// Out of the line, its consent goes with it: sent now, or the user's stop.
+    #[test]
+    fn a_replys_consent_ends_as_it_leaves_the_line() {
+        let (mut m, asks, _) = one_asks();
+        says(&mut m, asks, "go on", false);
+        assert_eq!(m.later.replies.len(), 1);
+        m.update(Action::TaskStop { id: Subject::Task(asks) }.sent_by(Origin::User));
+        assert!(m.later.replies.is_empty() && reopened(&m, |_| {}).room_line(None).is_empty());
+    }
+
+    /// What the user's stop held goes with their next ↵, in order: in line with no room, at once with room.
+    #[test]
+    fn enter_after_a_stop_sends_what_it_held_first() {
+        for room in [false, true] {
+            let (mut m, asks, works) = one_asks();
+            let of = Subject::Task(asks);
+            says(&mut m, asks, "first", false);
+            let events = vec![Event::TurnStarted];
+            m.update(Action::AgentEvents { task: of.clone(), events, at: 1_050 }.sent_by(Origin::System));
+            m.update(Action::TalkInterrupt.sent_by(Origin::User));
+            ends(&mut m, asks);
+            if room {
+                ends(&mut m, works);
+            }
+            let effects = says(&mut m, asks, "second", false);
+            let first = |effects: &[Effect]| {
+                let text = |e: &Effect| match e {
+                    Effect::AgentSend { text, .. } => Some(text.clone()),
+                    _ => None,
+                };
+                effects.iter().find_map(text)
+            };
+            let sent = if room {
+                first(&effects)
+            } else {
+                assert_eq!((first(&effects), m.room_line(None)), (None, vec![asks]));
+                ends(&mut m, works);
+                first(&tick(&mut m, 1_100))
+            };
+            assert!(sent.as_ref().is_some_and(|text| text.starts_with("first")), "room {room}: {sent:?}");
+        }
+    }
+
+    /// None waits for ever: each hour in line makes a task one more urgent, up to P2; a P1 still goes first.
+    #[test]
+    fn a_task_in_line_rises_with_the_hours() {
+        let mut m = limited(1, 1);
+        enter(&mut m, "works");
+        let (low, _) = enter(&mut m, "low p4");
+        tick(&mut m, 1_000 + RAISE_MS);
+        let (usual, _) = enter(&mut m, "usual p3");
+        assert_eq!(m.room_line(None), [low, usual]);
+        tick(&mut m, 1_000 + 9 * RAISE_MS);
+        let (urgent, _) = enter(&mut m, "urgent p1");
+        let (second, _) = enter(&mut m, "second p2");
+        assert_eq!(m.room_line(None), [urgent, low, usual, second]);
+        assert_eq!(m.tasks.get(low).unwrap().priority, 4, "its own priority stays");
+    }
+
+    /// Started by its turn in line, its row says so for a few minutes; started by the user, never.
+    #[test]
+    fn a_row_says_its_task_came_from_the_queue() {
+        let mut m = limited(1, 1);
+        let (works, _) = enter(&mut m, "works");
+        let (next, _) = enter(&mut m, "next");
+        ends(&mut m, works);
+        let effects = tick(&mut m, 1_100);
+        assert_eq!(began(&mut m, &effects), [next]);
+        let fact = |m: &Model, id: TaskId, now: u64| {
+            let rows = m.task_sections(now).into_iter().flat_map(|section| section.rows);
+            rows.into_iter().find(|row| row.id == id).and_then(|row| row.fact)
+        };
+        assert_eq!(fact(&m, next, 1_200).as_deref(), Some("from the queue"));
+        assert_ne!(fact(&m, next, 1_200 + PICKED_MS).as_deref(), Some("from the queue"));
+    }
+
+    /// An empty ↵ on an ended agent's held queue: with no room it takes its place
     /// in line, and starts nothing past the limit; again, it stays there. ⌘↵ sends it, never Done.
     #[test]
     fn an_empty_enter_on_a_held_reply_waits_for_room() {

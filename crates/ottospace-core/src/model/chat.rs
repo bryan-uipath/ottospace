@@ -1516,7 +1516,7 @@ impl Model {
         self.send_queued(subject, effects);
     }
 
-    /// Messages wait that the user's stop held: only their empty ↵ lets them go.
+    /// Messages wait that the user's stop held: their next ↵ lets them go, with words or none.
     pub(super) fn stopped(&self, subject: &Subject) -> bool {
         self.chat(subject).is_some_and(|chat| chat.held) && !self.queue_of(subject).is_empty()
     }
@@ -2405,7 +2405,7 @@ impl Model {
                     return self.send_queued(&subject, effects);
                 }
                 // A turn runs, a card waits, or messages wait already: this one waits behind them
-                // (a hold stays: only the empty ↵ lets them go). No task to keep it: sent now.
+                // No task to keep it: sent now.
                 let (busy, steers) =
                     (chat.transcript.busy(), chat.transcript.turn.is_some() && chat.transcript.cards.is_empty());
                 if steers && subject.task().is_none() && !self.send_now_stops(&subject) {
@@ -2416,9 +2416,18 @@ impl Model {
                     return self.line_up_draft(&subject, text, effects);
                 }
                 if busy || handing || !self.queue_of(&subject).is_empty() {
+                    let stopped = self.stopped(&subject);
                     if self.enqueue(&subject, text, self.draft_images(&subject), effects) {
                         self.handover_arm(&subject);
                         self.clear_draft(&subject);
+                        // What the user's stop held goes before it, in order: with no room, in line.
+                        if stopped && let Some(chat) = self.chat_mut(&subject) {
+                            chat.held = false;
+                            self.end_snooze(&subject);
+                            if !busy && !handing && self.reply_waits(&subject) {
+                                return self.in_line(&subject, effects);
+                            }
+                        }
                     }
                     return self.send_queued(&subject, effects);
                 }

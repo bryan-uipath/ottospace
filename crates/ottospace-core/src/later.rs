@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::Models;
 use crate::runner::RunnerId;
-use crate::tasks::{Pasted, Task, TaskId};
+use crate::tasks::{Pasted, Queued, Task, TaskId};
 
 /// When it comes back, what then, and where.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -316,6 +316,10 @@ pub struct Arm {
     /// Who it starts. None: armed before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who: Option<Who>,
+    /// The user's messages in line for room (`Chat::lined`), as queued: consent to send these, to this task. Empty: a
+    /// start's arm.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reply: Vec<Queued>,
 }
 
 /// A start its time fired, its agent not started yet: who was armed, looked at again as it starts.
@@ -333,6 +337,8 @@ pub struct Fired {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Arms {
     pub arms: Vec<Arm>,
+    /// The replies in line, kept over a restart (`Model::sync_replies`): in `later.json` beside the arms.
+    pub replies: Vec<Arm>,
     /// Tasks started by their When since ottospace started, each with its runner: `AT_ONCE` of a
     /// runner at work at most. None: it waited for room, which that is not for.
     pub started: Vec<(TaskId, Option<RunnerId>)>,
@@ -365,7 +371,7 @@ impl Arms {
     /// Records the person's consent to `task` as it is now, `who` starting, in place of one before.
     pub fn arm(&mut self, task: &Task, who: Option<Who>, now: u64) {
         self.disarm(task.id);
-        self.arms.push(Arm { task: task.id, at: now, runs: Runs::of(task), who });
+        self.arms.push(Arm { task: task.id, at: now, runs: Runs::of(task), who, reply: Vec::new() });
     }
 
     /// True if there was an arm to drop.

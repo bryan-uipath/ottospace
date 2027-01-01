@@ -4597,7 +4597,13 @@ const MAKERS: &[Make] = &[
             };
             let who =
                 g.rng.coin().then(|| crate::later::Who { agents: (0..g.rng.below(3)).map(|_| starts(g)).collect() });
-            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task), who }
+            crate::later::Arm {
+                task: task.id,
+                at: g.time(),
+                runs: crate::later::Runs::of(&task),
+                who,
+                reply: Vec::new(),
+            }
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
     },
