@@ -2321,6 +2321,7 @@ impl Workspace {
                         this.take_worktrees(window, cx);
                         this.take_clones(window, cx);
                         this.take_curtain_answers(window, cx);
+                        this.read_hosted(window, cx);
                         this.sync_curtain_covers(cx);
                         this.sync_curtain_guard(window);
                         this.sync_behind(window);
