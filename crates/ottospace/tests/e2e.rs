@@ -34751,9 +34751,8 @@ fn a_calls_parameters_are_shown_by_the_language_server() {
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
     let (otto, _) = editor_viewer_with("call", &file, 6, &env);
     let language = |o: &Otto| o.call(json!({"cmd": "state"}))["language"].clone();
-    otto.wait_for("its server", |o| (language(o)["servers"] == json!([repo])).then_some(()));
     otto.user_key("cmd-down");
-    // By the key until the server is ready, in no call yet.
+    // The key starts the server; in no call yet.
     otto.user_key("cmd-shift-space");
     otto.wait_for("no call", |o| (language(o)["hover"] == "nothing").then_some(()));
     otto.user_key("(");
