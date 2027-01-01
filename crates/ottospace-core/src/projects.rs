@@ -955,15 +955,8 @@ impl crate::model::Model {
         }
     }
 
-    /// `project_repo` of the project or area a task's `#name` stands for.
-    pub(crate) fn named_project_repo(&self, name: &str) -> Option<String> {
-        let mut all = self.projects.listed.iter().chain(&self.projects.areas);
-        let of = all.find(|p| crate::focus::project_name(&p.path).eq_ignore_ascii_case(name))?;
-        self.project_repo(&of.path)
-    }
-
     /// The first repository or worktree in Repos that the project at `path` links, as the box picks it.
-    fn project_repo(&self, path: &str) -> Option<String> {
+    pub(crate) fn project_repo(&self, path: &str) -> Option<String> {
         self.projects.entry(path)?.front.links.iter().find_map(|link| match &link.place {
             To::Folder(path) if self.repo_listed(path) => Some(self.place_key(path)),
             _ => None,

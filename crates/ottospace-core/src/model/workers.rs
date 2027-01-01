@@ -1195,8 +1195,7 @@ impl Model {
 
     /// The paired machine the Machine view's group `name` stands for, if it takes a new task.
     fn group_worker(&self, name: &str) -> Option<WorkerId> {
-        let named = self.workers.iter().filter(|w| w.name.eq_ignore_ascii_case(name)).map(|w| w.id);
-        named.into_iter().find(|id| self.takes_new_task(*id))
+        self.workers.iter().find(|w| w.name.eq_ignore_ascii_case(name) && !self.leaving(w.id)).map(|w| w.id)
     }
 
     /// Whether a group's name in Tasks has a +: not a removed machine's, nor one being deleted.
@@ -1231,19 +1230,25 @@ impl Model {
         }
         let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.eq_ignore_ascii_case(&name));
         self.group_pick('#', listed);
-        if let Some(repo) = self.named_project_repo(&name).filter(|_| !self.compose_place_said()) {
+        if let Some(repo) =
+            self.project_named(&name).and_then(|of| self.project_repo(&of.path)).filter(|_| !self.compose_place_said())
+        {
             self.group_pick('>', Some(repo));
         }
     }
 
-    /// `compose_pick`, but a word that only looks like a tag (`>results`, no repository) stays in the line.
+    /// `compose_pick`, but only the line's read tags go: one that just looks it (`>results`, no repository) stays.
     fn group_pick(&mut self, mark: char, name: Option<String>) {
-        let line = self.compose.clone();
-        let tagged = self.compose_spans().iter().any(|span| span.mark == mark);
-        self.compose_pick(mark, name);
-        if !tagged {
-            self.compose = line;
+        let mut text = self.compose_line().cloned().unwrap_or_default();
+        for span in self.compose_spans().into_iter().rev().filter(|span| span.mark == mark) {
+            let space = text[span.range.end..].starts_with(' ');
+            text.replace_range(span.range.start..span.range.end + usize::from(space), "");
         }
+        let was = self.compose.clone();
+        self.compose_pick(mark, name);
+        self.compose = was;
+        let Some(field) = self.compose.as_mut().filter(|field| *field.text() != text) else { return };
+        field.splice(0..field.text().len(), &text);
     }
 
     /// `worker`'s tasks not done, as the Tasks section draws and orders them: what its row shows open.
@@ -4441,6 +4446,7 @@ pub(super) mod tests {
     #[test]
     fn a_groups_plus_leaves_a_kept_apps_draft_for_later() {
         let mut m = paired();
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
         m.update(Action::AppletNew);
         assert!(m.compose_applet);
         m.compose = Some(crate::model::Field::lines_of("a timer", 100));

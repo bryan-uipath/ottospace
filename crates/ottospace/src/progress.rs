@@ -308,7 +308,6 @@ impl Workspace {
                 .id(gpui::ElementId::Name(format!("{control}-bar:{key}").into()))
                 .child(bar(group.bar))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
-            // The +, or its room: the bars stay in line.
             let view = if by_machine { TasksView::Machine } else { TasksView::Project };
             let add = self.model.group_takes_task(view, project.as_deref()).then(|| {
                 let of = project.clone();
@@ -317,14 +316,13 @@ impl Workspace {
                 };
                 let (look, row) =
                     (("icons/plus.svg", "New task here"), ("task-group", self.model.list == Some(*listed)));
-                self.quiet_icon_word(format!("group-new:{key}"), look, row, click, cx)
+                self.quiet_icon_word(format!("group-new:{key}"), look, row, click, cx).flex_none()
             });
             let fold = toggle(project, false);
             let head = (!group.folded, *listed);
             let heading =
                 self.group_heading(format!("{control}:{key}"), head, (name.clone(), open), Some(name), fold, cx);
-            let add = div().flex_none().w(px(18.)).children(add);
-            rows.push(heading.group("task-group").child(states).child(add).into_any_element());
+            rows.push(heading.group("task-group").child(states).children(add).into_any_element());
             *listed += 1;
             if group.folded {
                 continue;

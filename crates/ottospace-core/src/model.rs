@@ -30452,10 +30452,10 @@ mod tests {
         assert!(m.compose_picked.no_repo, "nor the repository in front");
         // A word that is no tag is the user's; a folder taken before is not where this group's work is.
         m.update(Action::ComposeEscape);
-        m.update(Action::OpenCompose { text: "sort ~/x/ >results".into() });
+        m.update(Action::OpenCompose { text: "sort ~/x/ >results >zed".into() });
         m.compose_folder = Some(Taken { typed: "~/x/".into(), place: "/code/zed".into(), repo: None });
         m.update(plus(Some("app")));
-        assert_eq!(m.compose_line().map(String::as_str), Some("sort ~/x/ >results"));
+        assert_eq!(m.compose_line().map(String::as_str), Some("sort ~/x/ >results "));
         assert_eq!((m.compose_folder(), m.compose_picked.repo.as_deref()), (None, Some("app")));
     }
 
