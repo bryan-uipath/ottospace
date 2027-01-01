@@ -3561,6 +3561,12 @@ pub enum Action {
     /// Delete Done Worktrees… (the palette, the Repos header): "Delete N done worktrees?" first,
     /// for every one `worktree_done` marks. The user's alone.
     WorktreesDelete,
+    /// A repository's menu: the most of its tasks that run at once on this Mac, kept in the settings (0: no limit).
+    /// The user's alone.
+    RepoLimit {
+        path: String,
+        most: usize,
+    },
     /// Lock worktree or Unlock worktree on a linked worktree's row (`git worktree lock`). The user's alone.
     WorktreeLock {
         path: String,
@@ -4978,6 +4984,7 @@ impl Action {
             | Action::WorktreeDelete { .. }
             | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
+            | Action::RepoLimit { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
@@ -6076,6 +6083,7 @@ impl Action {
             | Action::WorktreeDelete { .. }
             | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
+            | Action::RepoLimit { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
@@ -9838,7 +9846,9 @@ impl Model {
                 Some(crate::sneak_apps::USERS_ALONE)
             }
             // A directory added to the Repos list and one taken off it.
-            Action::RepoAdd { .. } | Action::RepoRemove { .. } => Some(crate::settings::USERS_ALONE),
+            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } => {
+                Some(crate::settings::USERS_ALONE)
+            }
             // A clone writes a folder and the settings: no client or timer opens the dialog, types
             // in it, clones or closes it. Only the shell says how a clone went.
             Action::RepoPickFolder
@@ -9995,19 +10005,20 @@ impl Model {
                 Some(crate::slot::USERS_ALONE)
             }
             // The model menu changes what the agent runs on, as `TalkModel`: the user's alone.
-            // So is what a task's start uses (`MenuOf::Start`).
+            // So is what a task's start uses (`MenuOf::start_pick`).
             Action::RowMenu {
                 row:
                     crate::row_menu::MenuOf::Model(_)
                     | crate::row_menu::MenuOf::Effort(_)
-                    | crate::row_menu::MenuOf::Permission(_)
-                    | crate::row_menu::MenuOf::Start(..),
+                    | crate::row_menu::MenuOf::Permission(_),
                 ..
             } => Some(chat::USERS_ALONE),
+            Action::RowMenu { row, .. } if row.start_pick().is_some() => Some(chat::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
                 if self.row_menu.as_ref().is_some_and(|menu| {
                     use crate::row_menu::MenuOf;
-                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Permission(_) | MenuOf::Start(..))
+                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Permission(_))
+                        || menu.row.start_pick().is_some()
                 }) =>
             {
                 Some(chat::USERS_ALONE)
@@ -10105,6 +10116,18 @@ impl Model {
                 }) =>
             {
                 Some(crate::projects::USERS_ALONE)
+            }
+            // A repository's name: its menu writes the settings.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::RepoHead(_)), .. } => {
+                Some(crate::settings::USERS_ALONE)
+            }
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Row(ListRow::RepoHead(_)))) =>
+            {
+                Some(crate::settings::USERS_ALONE)
             }
             // A worktree row's menu holds only Delete worktree…: its own words, not a workspace's.
             Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::Repo(_)), .. } => Some(repos::DELETE_USERS),
@@ -11850,6 +11873,7 @@ impl Model {
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreesDelete => self.worktrees_delete_ask(effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
+            Action::RepoLimit { path, most } => self.repo_limit(&path, most, effects),
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
@@ -15232,7 +15256,7 @@ impl Model {
                         None => format!("default_agent {name:?}"),
                     };
                     return Some(format!(
-                        "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`"
+                        "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`, and no key wrong (`model_pick: best`)"
                     ));
                 }
                 if let Some(mode) = self.lost_mode(task) {
@@ -17162,7 +17186,16 @@ impl Model {
         self.tasks.set_folder(id, Some(dir));
         let (agent, effort) = self.routine_tell(id, routine, by);
         self.assign(id, Assign { agent, effort, ..Assign::default() });
+        self.routine_filed_as(id);
         id
+    }
+
+    /// What run `id` was filed with, as `assign` kept it: an alias as its model, a saved agent (the default,
+    /// too) as its persona.
+    fn routine_filed_as(&mut self, id: TaskId) {
+        if let Some((task, filed)) = self.tasks.get(id).zip(self.routines.filed.get_mut(&id)) {
+            (filed.who, filed.persona) = ((task.agent.clone(), task.effort.clone()), task.persona.clone());
+        }
     }
 
     /// Run `id` is asked what `routine`'s file says, where its findings go as its factory is now, and
@@ -17174,14 +17207,14 @@ impl Model {
         by: &str,
     ) -> (Option<String>, Option<String>) {
         let (told, feeds) = self.routine_told(routine, by);
-        let (who, why) = self.routine_picked(routine);
+        let usage::Picked { who, persona, why } = self.routine_picked(routine);
         let body = told + why.as_deref().unwrap_or_default();
         self.tasks.set_body(id, Some(body.clone()));
         if let Some(task) = self.tasks.get_mut(id) {
-            task.feeds = feeds;
+            (task.feeds, task.persona) = (feeds, persona.clone());
         }
         let (own, hash) = (routine.instructions(by), routine.hash.clone());
-        let filed = crate::routines::Filed { own, body, who: who.clone(), hash };
+        let filed = crate::routines::Filed { own, body, who: who.clone(), persona, hash };
         self.routines.filed.insert(id, filed);
         who
     }
@@ -17200,12 +17233,16 @@ impl Model {
             // Its words are kept, the user's or from before a restart: the pick and what says it are new.
             None => {
                 let body = task.body.as_deref().unwrap_or_default();
-                let (who, why) = self.routine_picked(routine);
+                let usage::Picked { who, persona, why } = self.routine_picked(routine);
                 self.tasks.set_body(id, Some(usage::repicked(body, why.as_deref())));
+                self.tasks.set_persona(id, persona);
                 who
             }
         };
         self.assign(id, Assign { agent, effort, paths, resolved, skills });
+        if by.is_some() {
+            self.routine_filed_as(id);
+        }
     }
 
     /// The armed routines due now fire (`Routines::due`), each once per scheduled time: the one
@@ -17269,6 +17306,7 @@ impl Model {
         let as_filed = task.title == routine.title()
             && (own && task.body.as_ref() == Some(&filed.body))
             && (task.agent.clone(), task.effort.clone()) == filed.who
+            && task.persona == filed.persona
             && task.folder.is_some()
             && task.folder == self.routines.run_dir(routine)
             && task.skills.is_empty()
@@ -17311,10 +17349,12 @@ impl Model {
     /// Who runs `routine` and at what effort, as its hover says: `agent bob · effort high`, `agent the
     /// worker (claude-opus-5-6)`. None named: the worker as set now.
     pub fn routine_runner(&self, routine: &crate::routines::Routine) -> String {
-        if routine.chooses() {
-            let said = routine.pick.said(routine.model.as_deref().unwrap_or_default(), self.model_cutoff);
+        if let Some((routed, persona)) = self.routing(routine) {
+            let said = routed.pick.said(routed.model.as_deref().unwrap_or_default(), self.model_cutoff);
+            let said = persona
+                .map_or(said.clone(), |name| format!("agent {name}, its {}", said.replacen("agent", "model", 1)));
             // The file's own level, over each model's.
-            return routine.effort.as_ref().map_or(said.clone(), |level| format!("{said} · effort {level}"));
+            return routed.effort.as_ref().map_or(said.clone(), |level| format!("{said} · effort {level}"));
         }
         let (default, (tag, picked)) = (self.default_agent(), self.routine_who(routine));
         let name = tag.as_deref().unwrap_or(default);
@@ -17330,11 +17370,15 @@ impl Model {
     fn routine_who(&self, routine: &crate::routines::Routine) -> (Option<String>, Option<String>) {
         let whole = routine.agent.clone().filter(|name| self.is_saved(name));
         let agent = whole.clone().or_else(|| routine.agent());
+        self.routine_at(agent, routine.efforts(whole.is_some()))
+    }
+
+    /// `agent` at the first of `levels` its model takes.
+    fn routine_at(&self, agent: Option<String>, levels: Vec<String>) -> (Option<String>, Option<String>) {
         let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
         let launch = agents::launch(agent.as_deref(), default, models, saved, String::new());
         let takes = launch.map(|launch| models.levels(launch.runner, launch.model.as_deref())).unwrap_or_default();
-        let effort = routine.efforts(whole.is_some()).into_iter().find(|level| takes.contains(level));
-        (agent, effort)
+        (agent, levels.into_iter().find(|level| takes.contains(level)))
     }
 
     /// The routine `name`'s latest run: its newest task.
@@ -18118,7 +18162,7 @@ impl Model {
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
         // One waiting for room first, in its line.
-        let line = self.room_lines().concat();
+        let line: Vec<TaskId> = self.room_lines().into_iter().flat_map(|line| line.tasks).collect();
         let when = |place: &TaskPlace| match self.back_at(place.task) {
             _ if place.heading != Heading::Later => (0, 0),
             None if let Some(at) = line.iter().position(|id| *id == place.task.id) => (0, at as u64),
@@ -18274,7 +18318,7 @@ impl Model {
     }
 
     /// A placed task's row: when it comes back, or its place in line (`lines`), as its one fact.
-    fn place_row(&self, place: &TaskPlace, lines: &[Vec<TaskId>], now: u64) -> TaskRow {
+    fn place_row(&self, place: &TaskPlace, lines: &[room::Line], now: u64) -> TaskRow {
         let TaskPlace { heading, group, task } = *place;
         let mut row = self.task_row(task, group, now);
         if heading == Heading::Later && (task.snoozed_until().is_some() || self.snoozed(task.id)) {
@@ -21107,6 +21151,7 @@ mod tests {
         Action::WorktreeDelete { .. },
         Action::WorktreesDelete,
         Action::WorktreeLock { .. },
+        Action::RepoLimit { .. },
         Action::LocalDay { .. },
         Action::DiskLow { .. },
         Action::CallWorktree { .. },
@@ -21973,6 +22018,7 @@ mod tests {
             Action::WorktreeDelete { path: String::new() },
             Action::WorktreesDelete,
             Action::WorktreeLock { path: String::new(), lock: true },
+            Action::RepoLimit { path: String::new(), most: 3 },
             Action::LocalDay { day: 0 },
             Action::DiskLow { low: true },
             Action::CallWorktree { asked: text(), left: Vec::new(), why: None },
@@ -22562,7 +22608,7 @@ mod tests {
 
     /// A directory added to or taken off the Repos list: refused from all but the user on its own ground.
     fn writes_settings(action: &Action) -> bool {
-        matches!(action, Action::RepoAdd { .. } | Action::RepoRemove { .. })
+        matches!(action, Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. })
     }
 
     /// A workbook made, opened, renamed or put back: the user's alone, as those are.
