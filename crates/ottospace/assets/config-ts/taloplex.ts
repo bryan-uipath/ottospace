@@ -1,7 +1,7 @@
 // What `~/.ottospace/config.ts` imports as "taloplex". Taloplex keeps a copy in
 // `~/.ottospace/node_modules/taloplex` for your editor alone; what runs is its own.
 import { type ChildProcess, execFile } from "node:child_process";
-import { read, writeFileSync } from "node:fs";
+import { read, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
 import type {
@@ -42,6 +42,7 @@ export const registered: Command[] = [];
 
 /** A title on one line, if it is one of `what`. */
 function titled(what: string, given: unknown): string {
+  if (only !== undefined && !what.includes("cityLayer")) throw new Error(`${what}: forRepo takes city layers alone for now`);
   if (typeof given !== "string" || !given.replace(/[\s\p{Cc}]/gu, "")) throw new Error(`${what}: its title is empty`);
   // Half an emoji, cut by the file, is no JSON to Taloplex.
   const title = given.replace(/[\s\p{Cc}]+/gu, " ").trim().toWellFormed();
@@ -273,10 +274,37 @@ export type CityLayerOptions = {
   | { /** Its buildings' colours, from slate to coral, in place of Taloplex's own. */ heat: (repo: Repo) => Heat[] | Promise<Heat[]>; pins?: never }
 );
 
-export type CityLayer = { title: string } & CityLayerOptions;
+export type CityLayer = { title: string; /** The folder of the one repository it is for (`forRepo`). */ repo?: string } & CityLayerOptions;
 
 /** The city layers registered so far: `host.ts` reads them. */
 export const layers: CityLayer[] = [];
+
+/** The folder of the repository `forRepo` registers for now. */
+let only: string | undefined;
+
+/**
+ * Registers what `add` does for one repository alone, by its folder on this Mac (`~/code/web`): in its cities and its worktrees',
+ * and in no other's. City layers alone for now. The repository is one of those listed in Repos.
+ */
+export function forRepo(folder: string, add: () => void): void {
+  const wrong = (what: string) => new Error(`forRepo "${folder}": ${what}`);
+  if (typeof folder !== "string" || !/^(~\/|\/)/.test(folder)) throw wrong("its folder is not a full path, or one from ~/");
+  if (typeof add !== "function") throw wrong("what it adds is not a function");
+  if (only !== undefined) throw wrong("it is in another forRepo");
+  const path = folder.replace(/^~(?=\/)/, homedir()).replace(/(?<=.)\/+$/, "");
+  try {
+    // As Repos lists it: links followed.
+    only = realpathSync(path);
+  } catch {
+    only = path; // Not there now, e.g. a disk that is out: no city of it either.
+  }
+  try {
+    // What came after an `await` would be for every repository.
+    if ((add() as unknown) instanceof Promise) throw wrong("what it adds is async");
+  } finally {
+    only = undefined;
+  }
+}
 
 /** Adds a layer to the code city: a row of its layers menu, off until you pick it. 8 at most. */
 export function cityLayer(title: string, options: CityLayerOptions): void {
@@ -294,7 +322,7 @@ export function cityLayer(title: string, options: CityLayerOptions): void {
   if (twice) throw new Error(`cityLayer "${title}": its action "${twice[0]}" is there twice`);
   if (actions.length > 2) throw new Error(`cityLayer "${title}": ${actions.length} actions, over the 2 it may have`);
   const [kind] = given;
-  layers.push({ title, [kind]: options[kind], actions: Object.fromEntries(actions) } as CityLayer);
+  layers.push({ title, [kind]: options[kind], actions: Object.fromEntries(actions), repo: only } as CityLayer);
 }
 
 /** What a layer's `pins`, or its `heat`, gave, if it is right: `host.ts` asks. */

@@ -27,7 +27,7 @@ import {
 } from "taloplex";
 
 type Said =
-  | { commands: Command[]; sections: Section[]; statuses: Status[]; layers: { title: string; heat: boolean; actions: string[] }[]; tags: Tags[] }
+  | { commands: Command[]; sections: Section[]; statuses: Status[]; layers: { title: string; heat: boolean; actions: string[]; repo?: string }[]; tags: Tags[] }
   | { rows: Row[] }
   | { item: Item | null }
   | { tagged: Tag[] }
@@ -102,4 +102,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections, statuses, layers: layers.map(({ title, heat, actions }) => ({ title, heat: !!heat, actions: Object.keys(actions ?? {}) })), tags: tagLists });
+end({ commands: registered, sections, statuses, layers: layers.map(({ title, heat, actions, repo }) => ({ title, repo, heat: !!heat, actions: Object.keys(actions ?? {}) })), tags: tagLists });

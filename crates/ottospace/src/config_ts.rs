@@ -580,7 +580,14 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
     let statuses: String = all.statuses.iter().enumerate().map(status).collect();
     let tags = all.tags.iter().map(|own| format!("\n  {} (tags, {})", own.title, own_status::every(own.every)));
     let tags: String = tags.collect();
-    let layers: String = all.layers.iter().map(|own| format!("\n  {} (a city layer)", own.title)).collect();
+    let layers: String = all
+        .layers
+        .iter()
+        .map(|own| {
+            let only = own.repo.as_ref().map(|repo| format!(" of {repo} alone")).unwrap_or_default();
+            format!("\n  {} (a city layer{only})", own.title)
+        })
+        .collect();
     Ok(format!("{}: {}{rows}{sections}{statuses}{tags}{layers}", file.display(), counted(&all)))
 }
 
@@ -1140,6 +1147,38 @@ command(\"Codes\", async () => {{
         assert!(why("{ await open.file(\"/a.md\"); }").ends_with("open.file: unavailable"), "nobody pressed it");
         let wrong = run(&bun, &file("[]").replace("book", "nope"), None, None).unwrap_err();
         assert!(wrong.starts_with("line 2: section \"Mine\": its icon is none of "), "{wrong}");
+    }
+
+    /// `forRepo`: its layers say their repository, and nothing after it does. With the bun of this machine.
+    #[test]
+    fn what_is_for_one_repository_says_so() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-repo-{}", std::process::id()));
+        std::fs::create_dir(dir.join("web")).unwrap();
+        std::os::unix::fs::symlink(dir.join("web"), dir.join("link")).unwrap();
+        let said = |text: &str| {
+            let text =
+                format!("import {{ cityLayer, command, forRepo }} from \"taloplex\";\nconst pins = () => [];\n{text}");
+            run(&bun, &text, None, None)
+        };
+        let only = |folder: &str| {
+            let text =
+                format!("forRepo(\"{folder}\", () => cityLayer(\"A\", {{ pins }}));\ncityLayer(\"B\", {{ pins }});");
+            let all = said(&text).unwrap().layers;
+            assert_eq!((all.len(), &all[1].repo), (2, &None));
+            all[0].repo.clone().unwrap()
+        };
+        let web = dir.join("web").canonicalize().unwrap().to_str().unwrap().to_string();
+        assert_eq!(only(dir.join("link").to_str().unwrap()), web);
+        assert_eq!(only("~/not/there/"), format!("{}/not/there", std::env::var("HOME").unwrap()));
+        let why = |text: &str| said(text).map(|_| ()).unwrap_err();
+        assert!(why("forRepo(\"web\", () => {});").ends_with("its folder is not a full path, or one from ~/"));
+        assert!(why("forRepo(\"/a\", async () => {});").ends_with("what it adds is async"));
+        assert!(why("forRepo(\"/a\", () => forRepo(\"/b\", () => {}));").ends_with("it is in another forRepo"));
+        assert!(
+            why("forRepo(\"/a\", () => command(\"A\", () => {}));")
+                .ends_with("forRepo takes city layers alone for now")
+        );
     }
 
     /// A layer's button runs by its name, whatever the order this run, before the read. With the bun of this machine.

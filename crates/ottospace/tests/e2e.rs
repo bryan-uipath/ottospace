@@ -42298,7 +42298,7 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
     let script = format!(
         "#!/bin/sh\nhome='{home}'\n[ -n \"$7\" ] && echo \"$7\" >> \"$home/acts\" && cp \"$home/after.json\" \"$home/pins.json\"\n\
          [ \"$4\" = pins ] && echo \"$5\" >> \"$home/reads\" && cp \"$home/pins.json\" said.json && exit\n\
-         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\",\"actions\":[\"Secret one\",\"Secret two\"]}}]}}' > said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\",\"actions\":[\"Secret one\",\"Secret two\"]}},{{\"title\":\"Secret apart\",\"repo\":\"/nowhere\"}}]}}' > said.json && exit\n\
          echo '{{\"commands\":[]}}' > said.json\n",
         home = home.display()
     );
@@ -42320,7 +42320,9 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         assert!(!state.to_string().contains("Secret") && !state.to_string().contains("secret"), "the user's words");
         state
     };
-    otto.wait_for("the layer", |_| (state()["config_ts"]["layers"].as_array()?.len() == 1).then_some(()));
+    otto.wait_for("the layers, one for a repository that is not here", |_| {
+        (state()["config_ts"]["layers"].as_array()?.len() == 2).then_some(())
+    });
     otto.call(json!({"cmd": "open_repo", "path": app}));
     otto.call(json!({"cmd": "close"}));
     otto.wait_for("the city", |_| state()["city"]["picture"].is_array().then_some(()));
@@ -42329,7 +42331,9 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         otto.user_click(at(otto.control("city:layers:tab"), 0.5, 0.5));
         let row = otto.wait_for("its row", |_| {
             let items = state()["row_menu"]["items"].as_array()?.clone();
-            items.iter().position(|item| item["label"] == "Layer of config.ts")
+            let own = |item: &&Value| item["label"] == "Layer of config.ts";
+            assert_eq!(items.iter().filter(own).count(), 1, "not the one for another repository");
+            items.iter().position(|item| own(&item))
         });
         otto.control(&format!("row-menu:{row}"))
     };

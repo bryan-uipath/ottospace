@@ -36,6 +36,9 @@ pub struct OwnLayer {
     /// The names of its buttons (`actions`): the user presses one by its place, and it runs by its name.
     #[serde(default)]
     pub actions: Vec<String>,
+    /// The folder of the one repository it is for (`forRepo`): in no other's cities.
+    #[serde(default)]
+    pub repo: Option<String>,
 }
 
 /// A pin as `pins` gives it, or a heat (`value` its own, no `tone` or `url`), then cleaned: its `path` from the checkout's top.
@@ -197,6 +200,13 @@ impl Model {
             .collect()
     }
 
+    /// Those of the cities of the checkout at `folder`: not one for another repository.
+    pub fn own_layers_at(&self, folder: &str) -> Vec<Shown<'_>> {
+        let of = self.repos.iter().find(|repo| super::worktrees::paths(repo).any(|path| path == folder));
+        let here = |own: &Shown<'_>| own.layer.repo.as_deref().is_none_or(|only| of.is_some_and(|of| of.path == only));
+        self.own_layers().into_iter().filter(here).collect()
+    }
+
     pub fn own_layer(&self, id: u16) -> Option<Shown<'_>> {
         self.own_layers().into_iter().find(|own| own.id == id)
     }
@@ -204,7 +214,7 @@ impl Model {
     /// Those picked for the checkout at `folder`, in the menu's order.
     pub fn city_layers_on(&self, folder: &str) -> Vec<(Shown<'_>, &On)> {
         let on = |own: Shown<'_>| self.own_layers.on.get(&(folder.to_string(), own.id));
-        self.own_layers().into_iter().filter_map(|own| Some((own, on(own)?))).collect()
+        self.own_layers_at(folder).into_iter().filter_map(|own| Some((own, on(own)?))).collect()
     }
 
     pub(crate) fn city_layer_on(&self, folder: &str, id: u16) -> Option<&On> {
@@ -229,7 +239,8 @@ impl Model {
     pub(super) fn own_layer_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
         match step {
             Step::Layer { folder, layer } => {
-                if self.own_layers.on.remove(&(folder.clone(), layer)).is_none() {
+                let on = self.own_layers.on.remove(&(folder.clone(), layer)).is_some();
+                if !on && self.own_layers_at(&folder).iter().any(|own| own.id == layer) {
                     if self.own_layer(layer).is_some_and(|own| own.layer.heat) {
                         self.city_heat_off(&folder);
                     }
@@ -311,6 +322,10 @@ impl Model {
         // One that gives another kind now is off too: heat takes a ground's place, by the user's pick alone.
         let heat: BTreeMap<u16, bool> = self.own_layers().iter().map(|own| (own.id, own.layer.heat)).collect();
         self.own_layers.on.retain(|(_, id), on| heat.get(id) == Some(&on.ground));
+        // For one repository now, and this is not it.
+        let apart = |(folder, id): &&(String, u16)| !self.own_layers_at(folder).iter().any(|own| own.id == *id);
+        let apart: Vec<_> = self.own_layers.on.keys().filter(apart).cloned().collect();
+        apart.iter().for_each(|at| drop(self.own_layers.on.remove(at)));
         let now = self.config_ts.on.clone();
         let other = |(at, on): (&(String, u16), &On)| {
             let built_in = live.get(&at.1) == Some(&true);
@@ -411,7 +426,7 @@ mod tests {
         );
         let layers = titles
             .iter()
-            .map(|title| OwnLayer { title: title.to_string(), heat: title.starts_with("Trace"), actions: vec![] })
+            .map(|title| OwnLayer { title: title.to_string(), heat: title.starts_with("Trace"), ..OwnLayer::default() })
             .collect();
         let said = Ok(Registered { layers, ..Registered::default() });
         step(m, Step::Ran { hash: hash.into(), said, taken: vec![] })
@@ -556,7 +571,7 @@ mod tests {
             },
         );
         let actions = ["Choose\ntrace…", "Clear", "One too many"].map(String::from).to_vec();
-        let layers = vec![OwnLayer { title: "Sentry".into(), heat: false, actions }];
+        let layers = vec![OwnLayer { title: "Sentry".into(), actions, ..OwnLayer::default() }];
         let said = Ok(Registered { layers, ..Registered::default() });
         step(&mut m, Step::Ran { hash: "a".into(), said, taken: vec![] });
         assert_eq!(m.own_layer(0).unwrap().layer.actions, ["Choose trace…", "Clear"]);
@@ -576,6 +591,41 @@ mod tests {
         assert!(held(&m).reading);
         answer(&mut m, 2, Ok(r#"[{"path": "a.rs"}]"#));
         assert_eq!((held(&m).reading, held(&m).pins.len()), (false, 1));
+    }
+
+    #[test]
+    fn a_layer_for_one_repository_is_in_its_checkouts_alone() {
+        let mut m = Model::default();
+        let of = |path: &str| crate::repos::Repo {
+            name: "app".into(),
+            path: path.into(),
+            branch: None,
+            worktrees: vec![crate::repos::Worktree {
+                name: "fix".into(),
+                path: format!("{path}-fix"),
+                branch: None,
+                locked: false,
+            }],
+        };
+        m.update(Action::SetRepos { repos: vec![of(DIR), of("/else/app")] }.sent_by(Origin::System));
+        let run = |m: &mut Model, hash: &str, repo: &str| {
+            let (file, on) = (Some(hash.into()), Some(hash.into()));
+            step(m, Step::Read { file, on, reloads: false, saved: true, items: Default::default() });
+            let only = OwnLayer { title: "Mine".into(), repo: Some(repo.into()), ..OwnLayer::default() };
+            let layers = vec![OwnLayer { title: "Sentry".into(), ..OwnLayer::default() }, only];
+            let said = Ok(Registered { layers, ..Registered::default() });
+            step(m, Step::Ran { hash: hash.into(), said, taken: vec![] })
+        };
+        run(&mut m, "a", DIR);
+        let there = |m: &Model, dir: &str| m.own_layers_at(dir).iter().map(|own| own.id).collect::<Vec<_>>();
+        assert_eq!((there(&m, DIR), there(&m, "/code/app-fix")), (vec![0, 1], vec![0, 1]), "its worktree too");
+        assert_eq!((there(&m, "/else/app"), there(&m, "/code")), (vec![0], vec![0]));
+        let pick = |m: &mut Model, dir: &str| user(m, Step::Layer { folder: dir.into(), layer: 1 });
+        assert!(pick(&mut m, "/else/app").is_empty(), "nothing runs for another");
+        assert_eq!(pick(&mut m, "/code/app-fix").len(), 1);
+        // The file now says another repository: off where it was.
+        assert!(run(&mut m, "b", "/else/app").is_empty());
+        assert!(m.city_layer_on("/code/app-fix", 1).is_none());
     }
 
     #[test]

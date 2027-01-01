@@ -539,7 +539,7 @@ impl Workspace {
         let layers = self.model.city_layers;
         let dir = self.model.empty_folder(At::Rail).unwrap_or_default();
         let on = self.model.city_layers_on(dir);
-        let own = self.model.own_layers();
+        let own = self.model.own_layers_at(dir);
         let first = own.first().map(|own| own.id);
         let ours = layers.picks().map(|pick| {
             // How the rest looks: its four under one heading.
