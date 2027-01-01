@@ -42,7 +42,7 @@ said who changed what), and packages with no question asked.
 
 ## Understood and repaired
 
-- **What Runs** comes before the live process: what there is, by file; its source line; what sets it off; last run, time and cost; why it failed; on, off or replaced, and by which.
+- **What Runs** (built, to look at only: a page of the palette) comes before the live process: what there is, by file; its source line; what sets it off; last run, time and cost; why it failed; on, off or replaced, and by which.
 - **Fix with an agent**: your click hands an agent the error, quoted as untrusted, and the source. By itself an agent sees ids, counts and times.
 - `ottospace config check --run <id> --input <json>`: outside the app `mac.load` and `tasks` have no source, so without an input it says so, and does not fail as if the code were wrong.
 - **Customize** wraps when it can. When it must copy, it copies one that runs by itself, with its helpers, and keeps the version and text it came from. When ours changes, What

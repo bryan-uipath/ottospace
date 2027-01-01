@@ -19,6 +19,8 @@ pub const USERS_ALONE: &str = "only you draw the Curtain or open its prompt";
 pub const SYSTEMS_ALONE: &str = "only the system's answer lifts the Curtain";
 /// What anyone's made-up "another app came forward" answers.
 pub const FRONT_SHELLS: &str = "only Taloplex sees another app come to the front";
+/// What anyone's made-up jobs answer.
+pub const HOSTED_SHELLS: &str = "only Taloplex reads what this Mac's worker runs";
 /// How long the prompt shows after a key or click (each one more keeps it).
 pub const PROMPT_MS: u64 = 5_000;
 /// The covers' window level while nothing asks: over every app, the Dock (20) and the menu bar
@@ -122,6 +124,15 @@ impl Curtain {
     }
 }
 
+/// A job this Mac's worker runs for another Mac, its agent in a turn or asking.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hosted {
+    /// The folder it works in.
+    pub dir: String,
+    /// It waits for an answer, on the other Mac.
+    pub asks: bool,
+}
+
 impl Model {
     /// Drawn now, its prompt closed; already up, it stays as it is. The first one ever carries
     /// the note that it is not a lock, remembered in the settings.
@@ -131,6 +142,8 @@ impl Model {
             let since = now.max(self.now);
             let peeks_from = since.saturating_add(face::FIRST_PEEK_MS);
             self.side_rail_covered();
+            // The last one's, kept while it faded: read again.
+            self.hosted.clear();
             self.curtain = Some(Curtain {
                 since,
                 prompt_until: None,
@@ -370,6 +383,46 @@ mod tests {
         let asked = m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::Socket));
         assert!(!asked.contains(&Effect::CurtainAsk { since: 1_000 }), "a client's key opens no prompt");
         assert_eq!(m.curtain.and_then(|c| c.prompt_until), None);
+    }
+
+    /// What this Mac's worker runs for another Mac: counted and its city shown, its worktree's too, while it
+    /// is up; no one but the shell says it.
+    #[test]
+    fn it_shows_what_this_macs_worker_runs() {
+        let mut m = Model::default();
+        let repo = |path: &str| crate::repos::Repo {
+            name: "app".into(),
+            path: path.into(),
+            branch: None,
+            worktrees: Vec::new(),
+        };
+        m.update(Action::SetRepos { repos: vec![repo("/code/app"), repo("/code/web")] }.sent_by(Origin::System));
+        up(&mut m);
+        assert!(m.curtain_shown().is_none(), "no agent: its face");
+        let job = |dir: &str, asks: bool| Hosted { dir: dir.into(), asks };
+        let jobs = vec![job("/code/web/.ottospace/worktrees/fix", false), job("/code/web", true), job("/else", false)];
+        let set = Action::SetHosted { jobs };
+        assert_eq!(m.refusal(&set, Origin::Socket), Some(HOSTED_SHELLS));
+        m.update(set.clone().sent_by(Origin::User));
+        assert!(m.hosted.is_empty(), "not the user's to say");
+        m.update(set.sent_by(Origin::System));
+        assert_eq!(
+            m.curtain_agents().text(false),
+            "● 2 working · ● 1 needs you",
+            "under its face, in no repository too"
+        );
+        assert_eq!(m.agents().text(false), "No agents", "not the status bar's");
+        m.update(Action::Tick { now: 1_000 + PICK_MS }.sent_by(Origin::System));
+        let count = Count { working: 1, waiting: 0, needs_you: 1 };
+        assert_eq!(m.curtain_shown(), Some(Shown { dir: "/code/web", count }));
+        let rows: Vec<_> = m.curtain_board("/code/web").into_iter().map(|row| (row.dir, row.count)).collect();
+        let none = Count { working: 1, ..Count::default() };
+        assert_eq!(rows, [(Some("/code/web".to_string()), count), (None, none)]);
+        m.update(Action::CurtainStir { now: 3_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
+        assert_eq!(m.curtain_counted("/code/web").count, count, "as it fades");
+        up(&mut m);
+        assert!(m.hosted.is_empty(), "read again at the next");
     }
 
     #[test]

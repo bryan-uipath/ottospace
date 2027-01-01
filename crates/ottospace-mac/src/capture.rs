@@ -17,11 +17,13 @@ pub fn init() {
 pub struct App {
     pub name: String,
     pub pid: i32,
+    /// Every process of that name with such a window, `pid` among them: several when it runs twice.
+    pub pids: Vec<i32>,
     pub windows: usize,
 }
 
 /// Running apps that have a sizeable normal-layer on-screen window, sorted by name. Excludes this
-/// process. Processes that share a name are one entry, with the first pid.
+/// process. Processes that share a name are one entry, `pid` the first.
 pub fn apps() -> Vec<App> {
     let Some(snapshot) = SCShareableContent::get().ok().and_then(|c| c.snapshot()) else {
         return Vec::new();
@@ -36,8 +38,16 @@ pub fn apps() -> Vec<App> {
         .filter(|a| a.process_id != me && !a.application_name.is_empty());
     for owner in owners {
         match apps.iter_mut().find(|app| app.name == owner.application_name) {
-            Some(app) => app.windows += 1,
-            None => apps.push(App { name: owner.application_name.clone(), pid: owner.process_id, windows: 1 }),
+            Some(app) => {
+                app.windows += 1;
+                if !app.pids.contains(&owner.process_id) {
+                    app.pids.push(owner.process_id);
+                }
+            }
+            None => {
+                let (name, pid) = (owner.application_name.clone(), owner.process_id);
+                apps.push(App { name, pid, pids: vec![pid], windows: 1 });
+            }
         }
     }
     apps.sort_by(|a, b| a.name.cmp(&b.name));

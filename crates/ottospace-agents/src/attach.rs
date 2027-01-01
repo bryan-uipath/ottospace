@@ -1,5 +1,6 @@
 //! The tools of a worker's job: `task_evidence` (`docs/ai/remote-workers/plan.md` §12), its agent attaches a file by
-//! name; `machines` and `task_new` (§14), it files a task on its main and may suggest a machine. All go over the
+//! name; `machines` and `task_new` (§14), it files a task on its main and may suggest a machine; `agent_memory`, it
+//! saves a note on its machine there. All go over the
 //! pipes the worker holds to the CLI. Claude Code: a server of its own (`mcp`); probed with 2.1.358 under the worker's
 //! flags: the tools added, never asked about, calls side by side. Codex: dynamic tools; probed with 0.179: never asked
 //! about, and a thread resumed keeps its own. What a call names is the worker's to check.
@@ -14,6 +15,8 @@ pub(crate) const SERVER: &str = "ottospace_task";
 pub(crate) const TOOL: &str = "task_evidence";
 const MACHINES: &str = "machines";
 const TASK_NEW: &str = "task_new";
+/// Named as this Mac's own is: a transcript draws its row as a note's (`memory::TOOL`).
+const MEMORY: &str = "agent_memory";
 
 /// Which of them a job has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,16 +25,19 @@ pub struct Tools {
     pub evidence: bool,
     /// `machines` and `task_new`.
     pub queries: bool,
+    /// `agent_memory`.
+    pub notes: bool,
 }
 
 impl Tools {
     pub(crate) fn any(self) -> bool {
-        self.evidence || self.queries
+        self.evidence || self.queries || self.notes
     }
 
     fn names(self) -> Vec<&'static str> {
         let evidence = self.evidence.then_some(TOOL);
-        evidence.into_iter().chain([MACHINES, TASK_NEW].into_iter().filter(|_| self.queries)).collect()
+        let queries = [MACHINES, TASK_NEW].into_iter().filter(|_| self.queries);
+        evidence.into_iter().chain(queries).chain(self.notes.then_some(MEMORY)).collect()
     }
 }
 
@@ -39,7 +45,16 @@ impl Tools {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
     Machines,
-    TaskNew { line: String, body: Option<String>, machine: Option<String> },
+    TaskNew {
+        line: String,
+        body: Option<String>,
+        machine: Option<String>,
+    },
+    /// A note on its machine; no `note` forgets `key`'s.
+    Note {
+        key: String,
+        note: Option<String>,
+    },
 }
 
 /// A file its agent attaches, in its words.
@@ -98,6 +113,10 @@ fn called(call: Call, name: &Value, given: &Value, tools: Tools) -> Heard {
             Some(query) => Heard::Query(call, query),
             None => refused(&call, "no task filed: it takes line, body and machine, each a text".into()),
         },
+        Some(MEMORY) => match noted(given) {
+            Some(query) => Heard::Query(call, query),
+            None => refused(&call, "not saved: it takes scope (machine), key and note, each a text".into()),
+        },
         _ => refused(&call, format!("refused: only {}", names.join(", "))),
     }
 }
@@ -108,6 +127,14 @@ fn filed(given: &Value) -> Option<Query> {
     given.as_object().filter(|given| given.iter().all(|(key, v)| known.contains(&key.as_str()) && v.is_string()))?;
     let text = |key: &str| given[key].as_str().map(String::from);
     Some(Query::TaskNew { line: text("line")?, body: text("body"), machine: text("machine") })
+}
+
+/// `agent_memory`'s arguments, exactly its own. `scope` is said, as on this Mac: the call's row reads it.
+fn noted(given: &Value) -> Option<Query> {
+    let known = ["scope", "key", "note"];
+    given.as_object().filter(|given| given.iter().all(|(key, v)| known.contains(&key.as_str()) && v.is_string()))?;
+    (given["scope"] == "machine").then_some(())?;
+    Some(Query::Note { key: given["key"].as_str()?.into(), note: given["note"].as_str().map(String::from) })
 }
 
 /// The tool's arguments, exactly its own.
@@ -129,7 +156,7 @@ pub(crate) fn told(call: &Call, said: &Result<String, String>) -> String {
 
 /// Whether Codex's `dynamicToolCall` `item` is of a tool of these: a thread begun elsewhere may have others.
 pub(crate) fn ours(item: &Value) -> bool {
-    let named = item["tool"].as_str().is_some_and(|tool| [TOOL, MACHINES, TASK_NEW].contains(&tool));
+    let named = item["tool"].as_str().is_some_and(|tool| [TOOL, MACHINES, TASK_NEW, MEMORY].contains(&tool));
     named && item["namespace"].is_null()
 }
 
@@ -167,6 +194,22 @@ fn tool(name: &str) -> Value {
                 "additionalProperties": false,
             },
         }),
+        MEMORY => json!({
+            "name": MEMORY,
+            "description": "Notes on the machine you run on, kept by the user for later tasks here. Save as you go what \
+                they need: its quirks and how you got past them. Every agent here reads them: no secrets. Same key \
+                replaces; a key, no note, forgets.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scope": { "type": "string", "enum": ["machine"] },
+                    "key": { "type": "string", "description": "Short id: a-z, 0-9, - and _" },
+                    "note": { "type": "string", "description": "One line, max 500 chars" },
+                },
+                "required": ["scope", "key"],
+                "additionalProperties": false,
+            },
+        }),
         _ => evidence(),
     }
 }
@@ -197,7 +240,8 @@ fn evidence() -> Value {
 mod tests {
     use super::*;
 
-    const ALL: Tools = Tools { evidence: true, queries: true };
+    const ALL: Tools = Tools { evidence: true, queries: true, notes: true };
+    const EVIDENCE: Tools = Tools { evidence: true, queries: false, notes: false };
 
     fn call(name: &str, arguments: Value) -> Heard {
         call_with(ALL, name, arguments)
@@ -213,16 +257,16 @@ mod tests {
     fn a_job_has_the_tools_its_main_takes() {
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         for (tools, want) in [
-            (ALL, vec![TOOL, MACHINES, TASK_NEW]),
-            (Tools { evidence: true, queries: false }, vec![TOOL]),
-            (Tools { evidence: false, queries: true }, vec![MACHINES, TASK_NEW]),
+            (ALL, vec![TOOL, MACHINES, TASK_NEW, MEMORY]),
+            (EVIDENCE, vec![TOOL]),
+            (Tools { evidence: false, queries: true, notes: false }, vec![MACHINES, TASK_NEW]),
         ] {
             let Heard::Reply(line) = heard(&json!("r1"), &list, tools) else { panic!() };
             let line: Value = serde_json::from_str(&line).unwrap();
             let listed = line["response"]["response"]["mcp_response"]["result"]["tools"].as_array().unwrap().clone();
             assert_eq!(listed.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(), want);
         }
-        let none = call_with(Tools { evidence: true, queries: false }, TASK_NEW, json!({ "line": "x" }));
+        let none = call_with(EVIDENCE, TASK_NEW, json!({ "line": "x" }));
         assert!(matches!(none, Heard::Reply(line) if line.contains("refused: only task_evidence")));
     }
 
@@ -234,6 +278,17 @@ mod tests {
         };
         let want = Query::TaskNew { line: "shoot it >app".into(), body: None, machine: Some("atlas".into()) };
         assert_eq!(query, want);
+    }
+
+    #[test]
+    fn it_saves_and_forgets_a_note_on_its_machine() {
+        for note in [Some("No screen: xvfb-run"), None] {
+            let mut given = json!({ "scope": "machine", "key": "screen" });
+            note.inspect(|note| given["note"] = json!(note));
+            let Heard::Query(_, query) = call(MEMORY, given) else { panic!() };
+            assert_eq!(query, Query::Note { key: "screen".into(), note: note.map(String::from) });
+        }
+        assert_eq!(format!("{SERVER}/{MEMORY}"), ottospace_core::memory::TOOL);
     }
 
     #[test]
@@ -265,6 +320,9 @@ mod tests {
             (TASK_NEW, json!({ "line": "x", "machine": 1 })),
             (TASK_NEW, json!({ "line": "x", "open": "true" })),
             ("session_send", json!({})),
+            (MEMORY, json!({ "key": "k", "note": "n" })),
+            (MEMORY, json!({ "scope": "general", "key": "k", "note": "n" })),
+            (MEMORY, json!({ "scope": "machine", "note": "n" })),
             (TOOL, json!({})),
             (TOOL, json!({ "path": "a.png", "kind": "secret", "summary": "s" })),
             (TOOL, json!({ "path": "a.png", "kind": "demo", "summary": "s", "text": "t" })),

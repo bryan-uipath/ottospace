@@ -104,7 +104,7 @@ move to it.
 - **Scope** has one pair of names: `Global` (the user's, everywhere) or the repository's. Not "yours", "just you".
 - **Heading**: `section_heading`: the chevron left, `· n`, a click or ↵ folds, drawn also over a lone group
   (`Workspace::group_heading`). `sub_heading` is a caption inside one, never folds; where it holds rows enough to fold, a machine's repository is the pattern: a full row, its chevron, name, and count at the right (`own_line`). The repository's first, then `Global`.
-- **Nested**: what a heading opens is in one `well`; a heading inside it is `nested`, at most three levels. No box, no lines
+- **Nested**: what a heading opens is in one `well`; a heading inside it is `nested`, at most three levels (a folder in a folder, as a file tree: eight). No box, no lines
   between rows, no `gap` on the list: it shows between a well's rows as lines.
 - **Row**: `sidebar_row` in `virtual_row`, no gap between rows. At its left what state it is in, at its right one fact, then the icons of the agents it is of, if any.
 - **A click is ↵.** Both do the same on every row; a row that does nothing has no hover and no pointer. What
