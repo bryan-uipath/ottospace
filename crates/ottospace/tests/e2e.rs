@@ -42312,6 +42312,19 @@ fn config_ts_puts_items_in_the_status_bar_once_the_user_lets_them_run() {
     let own = otto.wait_for("a read that fails", |_| Some(item()).filter(|own| own["failed"] == true));
     assert_eq!((&own["dim"], &own["read"], &own["rect"]), (&json!(true), &json!(true), &place), "its place moved");
     assert!(state()["toast"].is_null(), "an item says no notice");
+    // What Runs… lists it, failed (a test run's state alone has the rows), and its ↵ opens the source, running nothing.
+    otto.user_key("cmd-shift-p w h a t r u n s enter");
+    let rows = otto.wait_for("what runs", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["palette_rows"].clone();
+        (rows[0]["command"] == "what_runs" && rows[0]["name"] == "Secret CI").then_some(rows)
+    });
+    assert_eq!(rows.as_array().map(Vec::len), Some(1), "{rows}");
+    otto.user_key("enter");
+    otto.wait_for("its source", |_| {
+        let panes = state()["state"]["panes"].clone();
+        let source = json!(home.join("config.ts"));
+        panes.as_array()?.iter().any(|pane| pane["kind"]["path"] == source).then_some(())
+    });
 }
 
 /// Names for `#` from `config.ts`: read by itself as Taloplex starts, offered in the new-task box, none in the state until a

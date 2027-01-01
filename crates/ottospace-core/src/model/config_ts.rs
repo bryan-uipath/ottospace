@@ -9,6 +9,7 @@ use super::own_sections::{self, OwnSection, Row};
 use super::own_status::{self, Allowed, Item, OwnStatus};
 use super::own_tags::{self, OwnTags, Tag};
 use super::tag_context::Context;
+use super::what_runs::{Last, Placed, What};
 use super::{Action, Confirm, Effect, Model, Origin};
 use crate::PaneId;
 use crate::applets::{Call, Refused, stored};
@@ -44,6 +45,9 @@ pub struct Registered {
     pub tags: Vec<OwnTags>,
     #[serde(default)]
     pub layers: Vec<OwnLayer>,
+    /// Where each is registered.
+    #[serde(default)]
+    pub lines: Vec<Placed>,
 }
 
 #[cfg(test)]
@@ -97,6 +101,8 @@ pub enum Step {
     /// The user's click, or ↵, on the open section's row `key`: its file, as Projects opens one. Its path is theirs: no
     /// client opens it to read the path from the state.
     RowOpen { key: String, axis: Axis },
+    /// A run of one ended, whatever came of it.
+    Ended { what: What, last: Last },
     /// What the lists of tags of the text of `hash` last gave, by title, as Taloplex starts.
     TagsKept { hash: String, lists: Vec<own_tags::Kept> },
     /// The list of tags `title` is due (`Model::tags_next`): it is read.
@@ -234,6 +240,7 @@ impl Model {
             | Step::SectionRows { .. }
             | Step::ItemRead { .. }
             | Step::ItemSaid { .. }
+            | Step::Ended { .. }
             | Step::TagsKept { .. }
             | Step::TagsRead { .. }
             | Step::TagsSaid { .. }
@@ -279,7 +286,7 @@ impl Model {
     }
 
     /// What it registered; none unless it is on.
-    fn config_ts_registered(&self) -> Option<&Registered> {
+    pub(super) fn config_ts_registered(&self) -> Option<&Registered> {
         match &self.config_ts.ran {
             Some(Ok(all)) if self.config_ts_status() == Status::On => Some(all),
             _ => None,
@@ -359,6 +366,7 @@ impl Model {
         self.own_settle();
         self.items_settle();
         self.tags_settle();
+        self.what_settle();
         self.own_layers_settle(effects);
     }
 
@@ -473,12 +481,13 @@ impl Model {
                 }
             }
             // Ours have no status item and no tags yet.
-            Step::BuiltIn { said: Ok(Registered { commands, sections, layers, .. }) } => {
+            Step::BuiltIn { said: Ok(Registered { commands, sections, layers, lines, .. }) } => {
                 let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
-                self.config_ts_built_in = Registered { commands, sections, layers, ..Registered::default() }
+                self.config_ts_built_in = Registered { commands, sections, layers, lines, ..Registered::default() }
             }
             Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } => self.own_step(step, effects),
             Step::ItemRead { .. } | Step::ItemSaid { .. } | Step::ItemClick { .. } => self.item_step(step, effects),
+            Step::Ended { what, last } => self.what_ended(what, last),
             Step::Layer { .. }
             | Step::LayerRefresh { .. }
             | Step::LayerAct { .. }
@@ -591,6 +600,7 @@ fn registered(
         commands: all.commands.into_iter().take(MOST).map(own).collect(),
         sections: own_sections::registered(all.sections),
         statuses: own_status::registered(all.statuses),
+        lines: all.lines.into_iter().take(4 * MOST).collect(),
         tags: own_tags::registered(all.tags),
         layers: own_layers::registered(all.layers),
     })
