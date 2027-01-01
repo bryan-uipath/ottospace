@@ -17,7 +17,7 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 
 ## Who has what
 
-`config.ts` here is a command you ran, an offered action you pressed, the `rows` of a section that is open, the `item` of a status item, the `list` of `tags`, or the `pins` or `heat` of a city layer that is on: those have what a command has but `open.file`, as nobody pressed anything. A rule (`when`) has `windows.list` alone.
+`config.ts` here is a command you ran, an offered action you pressed, the `rows` of a section that is open, the `item` of a status item, the `list` of `tags`, or the `pins`, `heat` or a pressed button (`actions`) of a city layer that is on: all but the first two have what a command has but `open.file`. A rule (`when`) has `windows.list` alone.
 The file's top level has `command`, `section`, `status`, `tags`, `cityLayer` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
 
 | Call | An app | `config.ts` | Built |
@@ -41,7 +41,7 @@ The file's top level has `command`, `section`, `status`, `tags`, `cityLayer` and
 | `section` | no: its place is its pane, and its page would have to run while it is closed | yes | `config.ts` |
 | `status`, on a timer ([status.md](config-ts/status.md)); live: a plan | no: it shows only in its pane | yes | `config.ts` |
 | `tags`, for `#` | no: it is closed as you type, and its names would be an agent's to read | yes | `config.ts` |
-| `cityLayer` ([design](code-city/layers/plan.md)) | no: as `section` | yes | `pins`, `heat` |
+| `cityLayer` ([design](code-city/layers/plan.md)) | no: as `section` | yes | `pins`, `heat`, `actions` |
 | `review.tour(folder)` (proposed there) | not yet: once allowed, as its paths and words are yours | yes | no |
 | `open.file` | not yet: `editor.open` has its own files | yes, in a command alone | `config.ts` |
 | `workspace.current` | not yet: once allowed, as a path is yours | yes | `config.ts` |

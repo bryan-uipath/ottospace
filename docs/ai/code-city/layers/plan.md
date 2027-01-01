@@ -1,6 +1,6 @@
 # Code city layers from `config.ts`
 
-2026-12-30. `pins` and `heat` are built (slices 1 and 2); the rest is proposed. [Mockup](mockup.html), [the three examples](examples.ts).
+2026-12-30. `pins`, `heat` and `actions` are built (slices 1 to 3); the rest is proposed. [Mockup](mockup.html), [the three examples](examples.ts).
 
 Bryan: "it'd be useful for there to be a contribution model for the code city to add layers … ideally, these wouldn't need to be baked in,
 but could be contributed via config.ts (which could later evolve into a more robust extension model)".
@@ -18,7 +18,7 @@ cityLayer(title: string, how: (                        // exactly one of the thr
   | { heat: (repo: Repo) => Promise<Heat[]> }
   | { road: (repo: Repo) => Promise<Spot[]> }          // in order
 ) & {
-  actions?: Record<string, (repo: Repo) => unknown>;   // buttons of its own, by title: 4 at most
+  actions?: Record<string, (repo: Repo) => unknown>;   // buttons of its own, by title: 2 at most
 });
 
 type Spot = {
@@ -82,10 +82,10 @@ All can be written with these alone. [examples.ts](examples.ts) ran in the bundl
 ## Its line in the city
 
 Short at rest: a name and a count, `Sentry 8`. Its hover says the rest: "8 pins · 2 not in this city · read at 10:42". Pointed at, its buttons
-show: its own `actions`, two at most then ⋯ (as a sidebar row's), then Refresh and ×, which are Taloplex's and on every layer. A failed read turns the count to
+show: its own `actions`, two at most, then Refresh and ×, which are Taloplex's and on every layer. A failed read turns the count to
 `failed`, why on hover.
 
-An action runs as a command does (your press alone, 60 s, the same calls), then its layer is read again. So Trace's Choose trace… is on its own line, not in the
+An action runs as a command does (your press alone, 60 s, the same calls but `open.file`), then its layer is read again in the same run. So Trace's Choose trace… is on its own line, not in the
 palette. A client is refused it, as it is a pick.
 
 ## A project's own layers

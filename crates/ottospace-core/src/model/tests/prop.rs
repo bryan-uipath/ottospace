@@ -3939,8 +3939,11 @@ const MAKERS: &[Make] = &[
             let status =
                 |id: &str| OwnStatus { title: "It".into(), id: id.into(), every: 10_000, chars: 12, workspace: true };
             let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
-            let layers =
-                if g.rng.coin() { vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin() }] } else { vec![] };
+            let layers = if g.rng.coin() {
+                vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()] }]
+            } else {
+                vec![]
+            };
             let sections = if g.rng.coin() { vec![section] } else { vec![] };
             let tags = if g.rng.coin() { vec![OwnTags { title: "Mine".into(), every: 10_000 }] } else { vec![] };
             Registered { commands: vec![own(g)], sections, statuses, tags, layers }
@@ -3951,7 +3954,8 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(32) {
+        Action::ConfigTs(match g.rng.below(33) {
+            32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => Step::TagsKept { hash: hash(g), lists: vec![("Mine".into(), tags(g))] },
             28 | 29 => Step::TagsRead { title: "Mine".into() },
             30 | 31 => Step::TagsSaid { now: g.m.now, said: if g.rng.coin() { Ok(tags(g)) } else { Err(g.text()) } },
@@ -11398,11 +11402,15 @@ impl Run {
                     "{origin:?}'s {action:?} lets items run"
                 ),
                 // Of a layer that is on alone, of the text turned on or Taloplex's own; picked by the user alone.
-                Effect::ConfigTsPins { hash, title, folder, ask: _ } => {
+                Effect::ConfigTsPins { hash, title, folder, action: button, ask: _ } => {
                     let all = m.city_layers_on(folder);
                     let on = all.iter().any(|(own, _)| own.layer.title == *title && own.built_in == hash.is_none());
                     ensure!(on && origin != Origin::Socket, "{origin:?}'s {action:?} reads {title:?}");
                     ensure!(hash.is_none() || m.config_ts.on == *hash, "{action:?} reads a text not on");
+                    // A button runs by the user's press alone.
+                    let pressed =
+                        user && matches!(action, Action::ConfigTs(crate::model::config_ts::Step::LayerAct { .. }));
+                    ensure!(button.is_none() || pressed, "{origin:?}'s {action:?} pressed one");
                 }
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")

@@ -2,6 +2,7 @@ import { cityLayer } from "taloplex";
 
 // A made-up trace: every third file ran, a few of them for most of the time.
 cityLayer("Trace", {
+  actions: { "Choose trace…": () => {} },
   heat: ({ folder }) => {
     const wide = (path: string) => Number(/f(13|140)\.rs$/.test(path)); // The hottest, wide enough to see.
     const all = [...new Bun.Glob("**/*.rs").scanSync(folder)].sort();

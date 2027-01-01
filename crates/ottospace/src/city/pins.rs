@@ -18,7 +18,7 @@ use ottospace_core::{Action, ax, calendar, city_labels, lod, theme};
 
 use super::{Made, Place, box_at, file_at, paint_beam, place_id, roof, shown_for};
 use crate::look::rgb;
-use crate::{Tooltip, Workspace, rect};
+use crate::{Workspace, rect, ui};
 
 /// Under this apart (points), pins of one layer are one dot.
 const APART: f32 = 10.;
@@ -334,6 +334,15 @@ pub(super) fn name(
     }
 }
 
+/// A line's tooltip, clear of the line above and below: its buttons are beside the pointer, and GPUI puts one right at it.
+struct LineTip(gpui::SharedString);
+
+impl Render for LineTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().py(px(24.)).child(ui::tooltip(self.0.clone(), ui::Tip::Hint))
+    }
+}
+
 impl Workspace {
     /// The layers on in the city of `dir`, to draw.
     pub(super) fn city_pins(&self, dir: &str) -> Rc<Pins> {
@@ -347,7 +356,7 @@ impl Workspace {
         pins
     }
 
-    /// Each layer's line in the city's corner: its name and count; pointed at, Refresh and × too.
+    /// Each layer's line in the city's corner: its name and count; pointed at, its own buttons, Refresh and × too.
     pub(super) fn city_pin_lines(
         &self,
         at: At,
@@ -390,6 +399,18 @@ impl Workspace {
                 };
                 self.icon_button(control, tip, icon, click, cx)
             };
+            // Its own, by name: what one does is the file's to say.
+            let named = |(n, name): (usize, &String), cx: &mut Context<Self>| {
+                let act = format!("own-act-{n}-{id}");
+                let control = format!("city:{act}:{place}");
+                let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                    this.city_button(at, &act, window, cx);
+                };
+                let button = self.row_button(control, "Run it, then read the layer again", click, cx);
+                button.px_1().py(px(2.)).child(crate::cut_text(name.clone()).max_w(px(160.)))
+            };
+            let own_buttons: Vec<_> =
+                own.layer.actions.iter().enumerate().map(|named_at| named(named_at, cx)).collect();
             let refresh = button("own-refresh", "Refresh", "icons/refresh.svg", cx);
             let off = button("own-off", "Turn off", "icons/dismiss.svg", cx);
             // Its buttons before its name, which so stays put at the corner. The name alone has the tooltip.
@@ -401,7 +422,7 @@ impl Workspace {
                 .py(px(2.))
                 .child(crate::cut_text(own.layer.title.clone()).max_w(px(160.)))
                 .child(div().flex_none().text_color(rgb(colour)).child(said))
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| LineTip(tip.clone().into()))));
             let mark = self.controls.mark(format!("city-own:{place}:{id}"));
             let buttons = pill().p(px(2.)).invisible().group_hover(group.clone(), |s| s.visible());
             div()
@@ -410,7 +431,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(buttons.child(refresh).child(off))
+                .child(buttons.children(own_buttons).child(refresh).child(off))
                 .child(div().relative().child(mark).child(name))
         };
         let lines: Vec<_> = on.iter().map(line).collect();
@@ -427,13 +448,16 @@ impl Workspace {
         (!lines.is_empty()).then(|| column.children(lines).into_any_element())
     }
 
-    /// A press on a button of a layer's line: `own-refresh-0`, `own-off-0`.
+    /// A press on a button of a layer's line: `own-refresh-0`, `own-off-0`, `own-act-1-0` (its second).
     pub(super) fn city_own_button(&mut self, at: At, button: &str, window: &Window, cx: &mut Context<Self>) {
         let of = |what: &str| button.strip_prefix(what).and_then(|id| id.parse().ok());
         let Some(folder) = self.city_for(at).map(|city| city.dir.to_string()) else { return };
-        let step = match (of("own-refresh-"), of("own-off-")) {
-            (Some(layer), _) => Step::LayerRefresh { folder, layer },
-            (_, Some(layer)) => Step::Layer { folder, layer },
+        let act = button.strip_prefix("own-act-").and_then(|at| at.split_once('-'));
+        let act = act.and_then(|(action, layer)| Some((action.parse().ok()?, layer.parse().ok()?)));
+        let step = match (of("own-refresh-"), of("own-off-"), act) {
+            (Some(layer), ..) => Step::LayerRefresh { folder, layer },
+            (_, Some(layer), _) => Step::Layer { folder, layer },
+            (.., Some((action, layer))) => Step::LayerAct { folder, layer, action },
             _ => return,
         };
         // The user's alone: a client's label does nothing here.
