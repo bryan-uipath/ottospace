@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use super::room::waits_for_room;
+use super::room::{Places, waits_for_room};
 use super::{Effect, Model, Subject};
 use crate::agents;
 use crate::call::Phase;
@@ -238,12 +238,11 @@ impl Model {
         let mut waiting: Vec<&Task> = self.tasks.list.iter().filter(waits).collect();
         waiting.sort_by_key(|task| (task.priority, task.id));
         // Each machine's, counted only if one waits for it: `due` asks on each pass of the shell's loop.
-        let mut rooms: BTreeMap<Option<WorkerId>, Option<usize>> = BTreeMap::new();
+        let mut rooms: BTreeMap<Option<WorkerId>, Places> = BTreeMap::new();
         for task in waiting {
             if replies.contains(&task.id) {
-                let left = rooms.entry(task.machine).or_insert_with(|| self.room_on(task.machine));
-                if *left != Some(0) {
-                    *left = left.map(|left| left - 1);
+                let places = rooms.entry(task.machine).or_insert_with(|| self.places_on(task.machine));
+                if places.take(self.room_repo(task)) {
                     due.push((task.id, Due::Reply));
                 }
                 continue;
@@ -291,13 +290,10 @@ impl Model {
                 continue;
             }
             // A place on the machine it runs on: a worker's takes none of this Mac's.
-            match rooms.entry(task.machine).or_insert_with(|| self.room_on(task.machine)) {
-                Some(0) => {
-                    due.extend((!roomy).then_some((task.id, Due::Line)));
-                    continue;
-                }
-                Some(left) => *left -= 1,
-                None => {}
+            let places = rooms.entry(task.machine).or_insert_with(|| self.places_on(task.machine));
+            if !places.take(self.room_repo(task)) {
+                due.extend((!roomy).then_some((task.id, Due::Line)));
+                continue;
             }
             if !roomy {
                 busy.push(runner);

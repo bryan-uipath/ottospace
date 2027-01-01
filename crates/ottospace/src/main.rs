@@ -6150,8 +6150,11 @@ impl Workspace {
             let name_cut = cut_drawn(&repo.name, at);
             // The group's folder it is drawn under, if any.
             let group = self.model.repo_dirs.group_of(&repo.path).map(|dir| &dir.path);
+            // Its tasks at work and the most that may be: null without a limit of its own.
+            let running = self.model.repo_running(&repo.path);
             serde_json::json!({
                 "name": repo.name, "path": repo.path, "group": group, "header": header, "folded": folded, "dot": dot,
+                "running": running,
                 "rows": rows,
                 "name_cut": name_cut,
             })
@@ -11057,8 +11060,9 @@ impl Workspace {
     }
 
     /// A repository's name: a chevron that folds its rows (a click anywhere on the line does),
-    /// the name and the number of its checkouts; → (its own folder); under the pointer, + (a
-    /// worktree) and the trash (stop listing it). `at`: its place among the list's rows.
+    /// the name and the number of its checkouts, `2 of 3 running` when its tasks have a limit; → (its own
+    /// folder); under the pointer, + (a worktree), the trash (stop listing it) and ⋯, also a right click: its
+    /// menu (the limit). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
         (n, at): (usize, usize),
@@ -11098,6 +11102,11 @@ impl Workspace {
         // Its name drags it to another place: one the settings name as itself.
         let own = self.model.repo_dirs.dirs.iter().any(|dir| dir.path == repo.path) && !self.model.repo_dirs.fixed;
         let dragged = own.then(|| reorder::DraggedItem { item: ReorderItem::Repo { path: path.clone() }, place: 0 });
+        let menu = MenuOf::Row(ottospace_core::list::ListRow::RepoHead(path.clone()));
+        let dots = own.then(|| self.row_dots(("repo-menu", n), format!("repo-menu:{path}"), menu.clone(), cx));
+        // Its menu open, its ⋯ stays drawn: the menu hangs from it.
+        let shown = selected || self.model.row_menu_of() == Some(&menu);
+        let tip = path.clone();
         ui::section_heading(("repo-head", n), !folded, repo.name.clone(), count, dot, ui::State::focus(selected))
             .when_some(dragged, |d, dragged| {
                 d.on_mouse_down(
@@ -11109,20 +11118,36 @@ impl Workspace {
             .group("repo-name")
             .when(at > 0, |d| d.mt_1())
             .mb_1()
+            // Cut before the name is; gives way to the words over it.
+            .children(self.model.repo_running(&repo.path).filter(|_| !shown).map(|(runs, most)| {
+                let mut said = cut_text(format!("{runs} of {most} running")).text_size(px(theme::TEXT_XS));
+                said.style().flex_shrink = Some(1_000.);
+                let said = said.pr(px(theme::SPACE_1_5)).text_color(rgb(theme::MUTED));
+                said.group_hover("repo-name", |s| s.invisible())
+            }))
             .child(go.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(
-                words::words("repo-name", selected)
+                words::words("repo-name", shown)
                     .right(px(28.)) // left of →
                     .top_0()
                     .bottom_0()
                     .items_center()
                     .child(add)
                     .children(remove)
-                    // A press on + or the trash is theirs: an unsteady one must not carry the name.
+                    .children(dots)
+                    // A press on one of them is theirs: an unsteady one must not carry the name.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             )
             .child(mark(&self.marks, Mark::Repo(n)))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             .child(self.controls.mark(format!("repo-fold:{path}")))
+            .on_mouse_down(MouseButton::Right, {
+                let menu = menu.clone();
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_row_menu_at(menu.clone(), e.position, window, cx);
+                })
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::RepoFold { path: path.clone(), fold: None }, this.input, window, cx);
             }))
