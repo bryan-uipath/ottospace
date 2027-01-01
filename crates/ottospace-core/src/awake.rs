@@ -227,7 +227,7 @@ impl Model {
         // the one before it did.
         self.awake.expire(self.now);
         let counts = self.awake.mode == Mode::Auto && self.awake.power == Power::Adapter;
-        let working = counts && self.agents().working > 0;
+        let working = counts && self.agents().at_work() > 0;
         // A run only due keeps the Mac from sleeping, never the screen unlocked: its agent, once at
         // work, does.
         let hold = match self.awake.judge(self.now, working) {

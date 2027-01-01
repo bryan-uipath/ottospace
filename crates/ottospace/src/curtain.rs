@@ -574,7 +574,7 @@ impl Workspace {
                 let city = self.model.curtain_shown().map(|city| {
                     let name = self.curtain_repo(&city);
                     let turn = c.turn.look(now_ms(), name.chars().count(), crate::dial::calm());
-                    serde_json::json!({ "name": name, "working": city.count.working, "waiting": city.count.waiting, "needs_you": city.count.needs_you,
+                    serde_json::json!({ "name": name, "working": city.count.working, "background": city.count.background, "queued": city.count.queued, "elsewhere": self.model.curtain_elsewhere(&city), "needs_you": city.count.needs_you,
                         "typed": turn.typed, "dark": turn.dark })
                 });
                 let machines = &self.curtain.board.machines;
@@ -582,7 +582,7 @@ impl Workspace {
                 let look = rules::board::look(c.listed, c.turn.since, now_ms(), two, crate::dial::calm());
                 let row = |row: &rules::board::Row| {
                     let name = row.dir.as_ref().and_then(|dir| self.curtain.names.get(dir));
-                    serde_json::json!({ "name": name, "working": row.count.working, "waiting": row.count.waiting, "needs_you": row.count.needs_you, "here": row.here })
+                    serde_json::json!({ "name": name, "working": row.count.working, "background": row.count.background, "queued": row.count.queued, "needs_you": row.count.needs_you, "here": row.here })
                 };
                 let listed = &self.curtain.board.rows;
                 let rows: Vec<_> = listed.iter().map(row).collect();
@@ -689,6 +689,8 @@ impl Workspace {
         let (owner, repo) = (typed(owner, 0), typed(repo, owner.chars().count()));
         let (working, needs) = city.parts();
         let dot = (working.is_some() && needs.is_some()).then_some(" · ");
+        // The name's counts are its repository's alone.
+        let (others, alone) = (self.model.curtain_elsewhere(&city), working.is_none() && needs.is_none());
         let small = |color: theme::Token| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color));
         let cursor = div().ml(px(3.)).w(px(NAME * 0.55)).h(px(NAME * 1.1)).bg(rgb(theme::PRIMARY));
         let title = div()
@@ -707,7 +709,8 @@ impl Workspace {
             .text_color(rgb(theme::MUTED))
             .children(working)
             .children(dot)
-            .children(needs.map(|needs| div().text_color(rgb(theme::WARNING)).child(needs)));
+            .children(needs.map(|needs| div().text_color(rgb(theme::WARNING)).child(needs)))
+            .children(others.map(|others| format!("{}{others}", if alone { "" } else { " · " })));
         let words = div()
             .absolute()
             .left(px(EDGE + shows.drift.0))

@@ -89,22 +89,30 @@ pub struct Shown<'a> {
     pub count: Count,
 }
 
-/// Agents counted: each task the status bar counts is in one of these, never in none.
+/// Agents counted, and the tasks in line: each task the status bar counts is in one of these (`doing::Doing`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Count {
     pub working: usize,
-    /// Its turn over, it goes on by itself: a background task runs, or a wake is set.
-    pub waiting: usize,
+    pub background: usize,
+    pub queued: usize,
     pub needs_you: usize,
 }
 
+impl Count {
+    /// Those with an agent: not the ones in line.
+    pub fn agents(&self) -> usize {
+        self.working + self.background + self.needs_you
+    }
+}
+
 impl Shown<'_> {
-    /// `2 working · 1 waiting`, and `1 needs you`; none for a count of 0.
+    /// `2 working · 1 in background · 3 queued`, and `1 needs you`; none for a count of 0.
     pub fn parts(&self) -> (Option<String>, Option<String>) {
-        let Count { working, waiting, needs_you } = self.count;
+        let Count { working, background, queued, needs_you } = self.count;
         let needs = if needs_you == 1 { "needs" } else { "need" };
         let said = |n: usize, words: &str| (n > 0).then(|| format!("{n} {words}"));
-        let calm: Vec<String> = [said(working, "working"), said(waiting, "waiting")].into_iter().flatten().collect();
+        let calm = [said(working, "working"), said(background, "in background"), said(queued, "queued")];
+        let calm: Vec<String> = calm.into_iter().flatten().collect();
         ((!calm.is_empty()).then(|| calm.join(" · ")), said(needs_you, &format!("{needs} you")))
     }
 }
@@ -239,7 +247,7 @@ impl Model {
     /// no agent in any: the plain Curtain.
     fn curtain_pick(&mut self, now: u64) {
         let counts = self.curtain_tally().repos.into_iter().enumerate();
-        let active: Vec<(usize, Count)> = counts.filter(|(_, count)| *count != Count::default()).collect();
+        let active: Vec<(usize, Count)> = counts.filter(|(_, count)| count.agents() > 0).collect();
         let on = self.curtain_dir().and_then(|dir| self.repos.iter().position(|repo| repo.path == dir));
         let Some(curtain) = &mut self.curtain else { return };
         curtain.picked = now;
@@ -252,7 +260,7 @@ impl Model {
                 active.iter().find(|(at, _)| *at > on).or(active.first())
             }
             // The first listed of equals.
-            None => active.iter().rev().max_by_key(|(_, n)| (n.needs_you, n.working, n.waiting)),
+            None => active.iter().rev().max_by_key(|(_, n)| (n.needs_you, n.working, n.background)),
         };
         if !curtain.city {
             curtain.listed = now;
@@ -289,6 +297,14 @@ impl Model {
     pub fn curtain_counted<'a>(&'a self, dir: &'a str) -> Shown<'a> {
         let at = self.repos.iter().position(|repo| repo.path == dir);
         Shown { dir, count: at.map(|at| self.curtain_tally().repos[at]).unwrap_or_default() }
+    }
+
+    /// `6 elsewhere`: agents the status bar counts that are not of the city shown, whose counts are its own alone.
+    pub fn curtain_elsewhere(&self, shown: &Shown) -> Option<String> {
+        let tally = self.curtain_tally();
+        let all: usize = tally.repos.iter().chain([&tally.elsewhere]).map(Count::agents).sum();
+        let others = all.saturating_sub(shown.count.agents());
+        (others > 0).then(|| format!("{others} elsewhere"))
     }
 
     /// When a `Tick` is due: to close the prompt, or to look again whose city it shows.

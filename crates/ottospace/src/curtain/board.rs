@@ -132,11 +132,11 @@ impl Workspace {
                         .flex_1()
                         .gap(of(0.45))
                         .children((0..blocks.working).map(|n| block(theme::Token::SkylineGrew).opacity(shade(n))))
-                        .children((0..blocks.waiting).map(|_| hollow()))
+                        .children((0..blocks.background).map(|_| hollow()))
                         .children((0..blocks.needs_you).map(|_| block(theme::WARNING))),
                 )
                 .child(count(11.2, row.count.working, "working", theme::MUTED))
-                .child(count(11.7, row.count.waiting, "waiting", theme::MUTED))
+                .child(count(15., row.count.background, "in background", theme::MUTED))
                 .child(count(
                     13.7,
                     row.count.needs_you,
@@ -179,7 +179,8 @@ impl Workspace {
         });
         let shown = board::page(rows, rows_fit).into_iter().take(look.rows).enumerate().map(|(at, row)| line(at, row));
         let sum = |of: fn(&Count) -> usize| rows.iter().map(|row| of(&row.count)).sum::<usize>();
-        let (working, waiting, needs) = (sum(|n| n.working), sum(|n| n.waiting), sum(|n| n.needs_you));
+        let (working, needs) = (sum(|n| n.working), sum(|n| n.needs_you));
+        let (background, queued) = (sum(|n| n.background), self.model.agents().queued);
         let repos = rows.iter().filter(|row| row.dir.is_some()).count();
         let many = if repos == 1 { "repository" } else { "repositories" };
         let on = match machines.len() {
@@ -196,11 +197,16 @@ impl Workspace {
             .text_size(of(1.35))
             .text_color(rgb(theme::MUTED))
             .child(
-                div().flex().child(format!("{repos} {many}, {on}{working} working, {waiting} waiting, ")).child(
-                    div()
-                        .text_color(rgb(if needs == 0 { theme::MUTED } else { theme::WARNING }))
-                        .child(format!("{needs} {}", if needs == 1 { "needs you" } else { "need you" })),
-                ),
+                div()
+                    .flex()
+                    .child(format!(
+                        "{repos} {many}, {on}{working} working, {background} in background, {queued} queued, "
+                    ))
+                    .child(
+                        div()
+                            .text_color(rgb(if needs == 0 { theme::MUTED } else { theme::WARNING }))
+                            .child(format!("{needs} {}", if needs == 1 { "needs you" } else { "need you" })),
+                    ),
             )
             .child(self.curtain.board.clock.clone());
         // Lifted: where it was last drawn.

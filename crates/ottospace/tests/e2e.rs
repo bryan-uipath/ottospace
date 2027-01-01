@@ -15324,7 +15324,7 @@ fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
     otto.call(json!({"cmd": "type", "text": "/bin/bash -c 'exec -a claude sleep 120'\r"}));
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
     // Picked at its draw, or at the next look once the agent is seen.
-    let city = json!({"name": "Made-Up/App", "working": 1, "waiting": 0, "needs_you": 0, "typed": 11, "dark": 0.0});
+    let city = json!({"name": "Made-Up/App", "working": 1, "background": 0, "queued": 0, "elsewhere": null, "needs_you": 0, "typed": 11, "dark": 0.0});
     otto.wait_for("its repository's city, out of the dark, its name typed", |o| (shown(o) == city).then_some(()));
     let drawn = |o: &Otto| Some(state(o)["city"].clone()).filter(|c| c["on"] == "curtain" && !c["picture"].is_null());
     let picture = otto.wait_for("its picture", drawn);
@@ -15390,8 +15390,8 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
     }
     otto.call(json!({"cmd": "task_add", "title": "made-up", "state": "needs_you"}));
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
-    let row = |name: &str, here: bool| json!({"name": name, "working": 1, "waiting": 0, "needs_you": 0, "here": here});
-    let none = json!({"name": null, "working": 0, "waiting": 0, "needs_you": 1, "here": false});
+    let row = |name: &str, here: bool| json!({"name": name, "working": 1, "background": 0, "queued": 0, "needs_you": 0, "here": here});
+    let none = json!({"name": null, "working": 0, "background": 0, "queued": 0, "needs_you": 1, "here": false});
     let rows = json!([row("Made-Up/app", true), row("Made-Up/web", false), none]);
     otto.wait_for("both listed, none for the one with no agent", |o| {
         let board = board(o);

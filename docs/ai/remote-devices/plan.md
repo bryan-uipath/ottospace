@@ -724,7 +724,7 @@ GET cards
  "seq":4,"epoch":"..."}
 
 GET status   (usage null while none is read; a figure not read null)
-{"working":2,"in_terminal":0,"needs_you":1,"cards":1,
+{"working":2,"in_terminal":0,"background":1,"queued":0,"needs_you":1,"cards":1,
  "usage":{"cpu":23,"gpu":8,"memory":61,"disk":{"free":412000000000,"total":994000000000}},
  "seq":4,"epoch":"..."}
 

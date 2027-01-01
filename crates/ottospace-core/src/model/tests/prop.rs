@@ -5480,16 +5480,28 @@ fn drawn(material: &crate::capture::Material) -> Vec<crate::capture::Shape> {
     marks.shapes.iter().cloned().chain(typed).collect()
 }
 
-/// Agents in a terminal are part of the working count.
+/// Each running task is at work, in background or in line, once; agents in a terminal are part of the working count.
+/// The Curtain's rows add up to the same.
 fn check_waits(m: &Model) -> Result<(), String> {
-    let agents = m.agents();
-    let running = crate::tasks::Segments::of(&m.tasks.inbox()).running;
+    let bar = m.agents();
+    let running = m
+        .tasks
+        .list
+        .iter()
+        .filter(|t| t.group() == Some(crate::tasks::Group::Running) && !m.waits_for_place(t))
+        .count();
     ensure!(
-        agents.working == running + agents.in_terminal,
-        "working {} is not {running} + {}",
-        agents.working,
-        agents.in_terminal
+        bar.working + bar.background == running + bar.in_terminal,
+        "working {} and {} in background are not {running} + {}",
+        bar.working,
+        bar.background,
+        bar.in_terminal
     );
+    let tally = m.curtain_tally();
+    let sum =
+        |of: fn(&crate::curtain::Count) -> usize| tally.repos.iter().chain([&tally.elsewhere]).map(of).sum::<usize>();
+    let rows = (sum(|n| n.background), sum(|n| n.queued), sum(|n| n.needs_you));
+    ensure!(rows == (bar.background, bar.queued, bar.needs_you), "the Curtain's {rows:?} are not the bar's {bar:?}");
     Ok(())
 }
 
