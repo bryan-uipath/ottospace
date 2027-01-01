@@ -2855,7 +2855,7 @@ it shares with this Mac, Pair a worker…, then on the worker pair with that add
 field, or `ottospace-worker pair <address>`), which shows a code; type it in the dialog (three
 groups of seven, masked; a paste takes the whole code), Continue ↵. Both show six digits, and the
 dialog what the worker lets this Mac do (its grants to write or run; the rest behind Everything else
-it allows): when they match, Allow on the worker, then Pair (⌘↵) here; esc is Doesn't match. The code is good for one pairing within
+it allows): when they match, Allow on the worker, then Pair here (⌘↵, half a second after it shows, in a list you opened); esc is Doesn't match. The code is good for one pairing within
 two minutes. The listener takes `workers.port` on loopback and the checked interfaces only while a
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or

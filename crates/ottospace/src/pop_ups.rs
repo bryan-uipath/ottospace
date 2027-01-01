@@ -372,16 +372,22 @@ impl Workspace {
         let colour = if ask.ready(crate::loop_ms()) { theme::PRIMARY } else { theme::MUTED };
         // Its keys, where they act: in the terminal the user is in.
         let keyed = self.model.copy_key() == Some((pane, id));
-        let caps = |keys: [&'static str; 2]| {
-            keys.into_iter().filter(move |_| keyed).map(|key| crate::ui::dialog::cap(key, false))
+        let caps = |keys: &'static [&'static str]| {
+            keys.iter().filter(move |_| keyed).map(|key| crate::ui::dialog::cap(key, false))
         };
         let buttons = (!ask.too_large).then(|| {
             [
                 self.offer_button(format!("copy:{pane}.{id}"), "Copy", colour)
-                    .children(caps(["⌥⌘", "C"]))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children(caps(&["⌥", "⌘", "C"]))
                     .on_click(send(Answer::Copy)),
                 self.offer_button(format!("copy-always:{pane}.{id}"), "Always for this pane", colour)
-                    .children(caps(["⌥⇧⌘", "C"]))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children(caps(&["⌥", "⇧", "⌘", "C"]))
                     .on_click(send(Answer::Always)),
             ]
         });

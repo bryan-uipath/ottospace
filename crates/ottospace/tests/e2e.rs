@@ -43852,7 +43852,8 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.wait_for("the worker's allow", |o| (o.drawn()["machines"]["pairing"] == "allowed").then_some(()));
     // ⌘↵ pairs, the user's alone, once it has been on show a moment: not ↵ (it sent the code), nor a label.
     assert!(!sneak(&otto).1.contains_key("machines:pair"));
-    otto.user_key("escape");
+    // The list is the user's again: this test's look at the controls was a client's sneak mode over it.
+    otto.user_key("escape cmd-ctrl-e cmd-ctrl-e");
     std::thread::sleep(Duration::from_millis(600));
     otto.user_key("enter");
     let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-enter"}"#);

@@ -411,7 +411,8 @@ impl Workspace {
                         vec![self.pair_action(
                             "machines:pair",
                             ui::Button::Primary("Pair".into()),
-                            &["⌘", "↵"],
+                            // Shown only in a list where it will act, its half second aside.
+                            if self.model.pair_key(u64::MAX) { &["⌘", "↵"] } else { &[] },
                             Action::MachinesPairConfirm,
                             cx,
                         )],

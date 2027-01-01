@@ -121,7 +121,8 @@ impl Model {
     /// The pane whose program asks to copy, and the ask, that ⌥⌘C answers: in the terminal the user put the keyboard
     /// in, so a client that moves it has them answer no other program's.
     pub fn copy_key(&self) -> Option<(PaneId, u64)> {
-        let pane = self.keyboard_terminal().filter(|pane| self.users_keys.pane == Some(*pane))?;
+        let pane =
+            self.keyboard_terminal().filter(|pane| self.keys_to_pane() && self.users_keys.pane == Some(*pane))?;
         self.copy_asks.get(&pane).filter(|ask| !ask.too_large).map(|ask| (pane, ask.id))
     }
 
@@ -457,6 +458,9 @@ mod tests {
         assert_eq!((m.focused, m.copy_key()), (Some(1), None), "a client's focus");
         m.update(Action::Focus { pane: 1 });
         assert_eq!(m.copy_key(), Some((1, m.copy_asks[&1].id)), "the user's click there");
+        m.update(Action::ZoomOut);
+        assert_eq!(m.copy_key(), None, "zoomed out, the ask out of sight");
+        m.update(Action::ZoomOut);
         m.update(Action::FocusList);
         assert_eq!(m.copy_key(), None, "the list has the keyboard");
         m.update(Action::FocusList);
