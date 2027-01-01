@@ -880,12 +880,14 @@ impl Model {
     }
 
     /// True if `subject`'s agent can go on in another permission mode now (`structured.set_mode`): it
-    /// runs in a native view here and is not on its way out. Never a worker's: its policy says what it may do.
+    /// runs in a native view here and is not on its way out. Never a worker's: its policy says what it may do; nor one
+    /// that only reads (`agents::reader_args`).
     pub fn talk_modes(&self, subject: &Subject) -> bool {
         let live = self.chat(subject).is_some_and(|chat| chat.transcript.live) && self.agent_runs(subject);
         let live = live && !self.is_ending(subject) && !self.is_switching(subject);
         let runner = self.runner_of(subject).filter(|_| live && !self.on_worker(subject));
-        runner.is_some_and(|runner| runner.spec().structured.set_mode)
+        let reads = subject.task().is_some_and(|id| self.task_reads(id));
+        !reads && runner.is_some_and(|runner| runner.spec().structured.set_mode)
     }
 
     /// The permission mode `subject`'s agent is in, as its CLI names it; not said yet, the one picked.
@@ -1026,7 +1028,8 @@ impl Model {
         let picked = self.views.iter().find(|(of, _)| of == subject).map(|(_, view)| *view);
         let native = self.drawable(subject);
         // A worker's task is drawn from its events: it has no terminal here.
-        if self.on_worker(subject) {
+        // Nor does one that only reads: its flags are the structured run's.
+        if self.on_worker(subject) || subject.task().is_some_and(|id| self.task_reads(id)) {
             return View::Native;
         }
         picked.filter(|_| native).unwrap_or(if native { self.conversation_view } else { View::Terminal })

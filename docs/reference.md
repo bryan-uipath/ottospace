@@ -2590,7 +2590,8 @@ what is over `open_items`. A packet says which routine found it (amber: that one
 packet sends it to the agent after its queue, in a new worktree of the repository; its hover says why one can't start (off,
 the file's limits). The agent's station lights, and its card lists what it works on: click one for its conversation, Stop puts
 it back in its queue. Done, it goes on to the next station with what its agent said and its pull request; **Done** there
-takes it out. A packet the agent could not do is back in its queue, with why. **Turn off** starts no more; what runs goes on.
+takes it out. A packet the agent could not do is back in its queue, with why. A station with `access: read` reviews what comes to it by itself, in the worktree of the work, and can change nothing: approved, it goes on; sent back,
+its findings go to the agent that made it, `rounds` times at most, then to you. Its card says which commit it read, its hover what it found. **Turn off** starts no more; what runs goes on.
 With `release: auto` on its queue packets go by themselves, within `runs_at_once` and `runs_per_day`, and one not done goes again up to its agent's `attempts`. These
 wait for your ▶, in amber with why: what a `trust: external` routine found, one that was stopped, one out of attempts, and all after three failures in a row.
 Change the file or one of its agents, and nothing starts until you turn it on again. Reviewers and landing do not run yet.

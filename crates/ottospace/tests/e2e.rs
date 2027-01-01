@@ -41608,6 +41608,113 @@ fn a_factorys_packet_is_worked_on_once_the_user_sends_it() {
     assert_eq!((&last["t"], &last["packet"], &last["auto"]), (&json!("started"), &json!(3), &json!(true)));
 }
 
+/// A fix is reviewed by itself, in its worktree, by one started to read only; sent back once, then approved.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_factorys_fix_is_reviewed_by_itself() {
+    let home =
+        user_folder("factory-review", r#"{"restore_layout": false, "conversation_view": "native", "sessions": false}"#);
+    let (app, bin, record) = (home.join("app"), home.join("bin"), home.join("record"));
+    for dir in [&app, &bin, &record, &home.join("agents"), &home.join("factories")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let app = app.canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(&app).args(["-c", "user.name=a", "-c", "user.email=a@b.c"]);
+        let out = git.args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    std::fs::write(app.join("made_up.rs"), "fn made_up() {}\n").unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "made up"]);
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    for name in ["fixer", "reviewer"] {
+        let file = home.join(format!("agents/made-up-{name}.md"));
+        std::fs::write(file, "---\nrunner: claude\n---\nMade up.\n").unwrap();
+    }
+    let file = home.join("factories/a.yml");
+    let text = format!(
+        "version: 1\nname: made-up\nrepo: {}\nstations:\n  todo:\n    queue: priority\n    release: auto\n    to: fix\n  \
+         fix:\n    agent: made-up-fixer\n    unasked: true\n    worktree: new\n    to: review\n  review:\n    agent: \
+         made-up-reviewer\n    access: read\n    worktree: fix\n    on: {{ approve: land, changes: fix }}\n    rounds: 2\n  \
+         land:\n    gate: ready-to-land\n",
+        app.display()
+    );
+    std::fs::write(&file, &text).unwrap();
+    let say = |n: usize, more: Value| {
+        let mut said = json!({"cmd": "factory_result", "done": true, "summary": "Made up"});
+        said.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        std::fs::write(record.join(format!("say-{n}")), said.to_string()).unwrap();
+    };
+    say(1, json!({}));
+    say(2, json!({"decision": "changes", "findings": ["made_up.rs:1: with 0 it is wrong"]}));
+    say(3, json!({}));
+    say(4, json!({"decision": "approve"}));
+    let ottospace = support::app();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "factories"),
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", record.to_str().unwrap()),
+        ("FAKE_CTL", "{}"),
+        ("FAKE_OTTOSPACE", ottospace.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("factory-review", &env);
+    otto.call(json!({"cmd": "repo_add", "path": app.to_str().unwrap()}));
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    let city = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| is(&o.call(json!({"cmd": "state"}))["viewers"]["2"]["factory"]).then_some(()))
+    };
+    let click = |control: &str| otto.user_click(at(otto.control(control), 0.5, 0.5));
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok().filter(|text| text.ends_with('\n'));
+    let started = |n: usize| {
+        otto.wait_for("its agent", |_| (read("starts")?.lines().count() == n).then_some(()));
+        otto.wait_for("what it was started with", |_| read("argv").filter(|argv| argv.contains("factory_result")))
+    };
+    let answered = |n: usize| {
+        std::fs::write(record.join(format!("ask-{n}")), "").unwrap();
+        let reply = otto.wait_for("its answer taken", |_| read(&format!("ctl-own-{n}")));
+        assert_eq!(serde_json::from_str::<Value>(reply.trim()).unwrap(), json!({"ok": true}), "{n}");
+    };
+
+    city("off", &|c| c["stations"] == 4 && c["power"] == "Off");
+    click("factory-power:2");
+    otto.wait_for("asked", |o| (o.call(json!({"cmd": "state"}))["state"]["confirm"]["factory"] == true).then_some(()));
+    otto.user_key("cmd-enter");
+    city("on", &|c| c["power"] == "On");
+    click("factory-station:2:todo");
+    click("factory-write:2");
+    otto.user_key("o n e enter");
+    otto.user_key("escape");
+    assert!(started(1).contains("bypassPermissions"));
+    answered(1);
+    let argv = started(2);
+    assert!(argv.contains("dontAsk") && argv.contains("Read,Grep,Glob,Bash") && !argv.contains("bypass"), "{argv}");
+    city("in review", &|c| c["held"] == json!([0, 0, 1, 0]));
+    answered(2);
+    assert!(started(3).contains("bypassPermissions"));
+    answered(3);
+    assert!(started(4).contains("dontAsk"));
+    answered(4);
+    city("approved", &|c| c["held"] == json!([0, 0, 0, 1]));
+    assert_eq!(git(&["worktree", "list"]).lines().count(), 2, "one worktree for all of it");
+
+    let runs = std::fs::read_dir(home.join("factory-runs")).unwrap().next().unwrap().unwrap().path();
+    let log = std::fs::read_to_string(runs.join("log.jsonl")).unwrap();
+    let log: Vec<Value> = log.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let starts: Vec<&Value> = log.iter().filter(|entry| entry["t"] == "started").collect();
+    let head = git(&["rev-parse", "HEAD"]);
+    let commits: Vec<&Value> = starts.iter().map(|entry| &entry["commit"]).collect();
+    assert_eq!(json!(commits), json!([null, head.trim(), null, head.trim()]));
+    assert_eq!(log.last().unwrap()["decision"], "approve");
+}
+
 /// What a routine's run finds goes to its factory's queue by itself: each finding a packet that rides there, none twice.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
