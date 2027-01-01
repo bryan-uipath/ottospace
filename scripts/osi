@@ -167,6 +167,7 @@ setup() {
   self_url="${OSI_SELF_URL:-https://raw.githubusercontent.com/$repo/main/scripts/osi}"
   cmd="$bin_dir/ottospace"
   new_cmd="$bin_dir/taloplex"
+  worker_cmd="$bin_dir/taloplex-worker"
   app="$app_dir/ottospace.app"
   worker_dir="$app/Contents/Helpers/Taloplex Worker.app/Contents/MacOS"
   worker_home="$(dirname "$state_dir")/worker"
@@ -702,6 +703,7 @@ install_build() {
   write_state "$state_dir/current" "channel=$channel" "ref=$ref" "kind=web" "version=$b_version" "commit=$b_commit" \
     "date=$b_date" "binary_sha256=$(sha256_of "$cmd")" "installed=$(now)"
   place_new_cmd
+  place_worker_cmd
   # The web build used to be its own app beside this one: ottospace now is.
   web_places
   if web_owned; then
@@ -751,6 +753,23 @@ place_new_cmd() {
     # The build is installed all the same.
     rm -f "$staged"
     say "could not write $new_cmd: run \`ottospace\`."
+  fi
+  staged=""
+}
+
+# `taloplex-worker`: `osi worker` by a name of its own.
+worker_marker="# taloplex-worker: makes this Mac a worker (osi installs it)."
+worker_cmd_owned() { [ -f "$worker_cmd" ] && [ ! -L "$worker_cmd" ] && [ "$(sed -n 2p "$worker_cmd")" = "$worker_marker" ]; }
+place_worker_cmd() {
+  if { [ -e "$worker_cmd" ] || [ -L "$worker_cmd" ]; } && ! worker_cmd_owned; then
+    say "$worker_cmd exists and osi did not install it: left as it is. Run \`osi worker\`."
+    return 0
+  fi
+  staged="$bin_dir/.taloplex-worker.new.$$"
+  if ! { printf '#!/bin/sh\n%s\nexec '"'%s'"' worker "$@"\n' "$worker_marker" "$(quote "$bin_dir/osi")" >"$staged" &&
+    chmod 755 "$staged" && mv -f "$staged" "$worker_cmd"; }; then
+    rm -f "$staged"
+    say "could not write $worker_cmd: run \`osi worker\`."
   fi
   staged=""
 }
@@ -1000,6 +1019,8 @@ cmd_update() {
     say "Up to date: $(state_line "$state_dir/current")"
     # osi 9 installed this build, and then this osi: it knew no `taloplex`.
     if [ "$check" = 0 ] && [ ! -e "$new_cmd" ] && [ ! -L "$new_cmd" ]; then place_new_cmd; fi
+    # The same for osi 11 and `taloplex-worker`.
+    if [ "$check" = 0 ] && [ ! -e "$worker_cmd" ] && [ ! -L "$worker_cmd" ]; then place_worker_cmd; fi
     if [ "$channel" = main ]; then note_behind "$have"; fi
     return 0
   fi
@@ -1124,6 +1145,10 @@ cmd_uninstall() {
     if new_cmd_owned; then
       rm -f "$new_cmd"
       say "Removed $new_cmd"
+    fi
+    if worker_cmd_owned; then
+      rm -f "$worker_cmd"
+      say "Removed $worker_cmd"
     fi
   fi
   if app_owned && [ -d "$app" ]; then

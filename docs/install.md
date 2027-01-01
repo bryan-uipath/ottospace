@@ -81,7 +81,7 @@ With Taloplex on both Macs, one can run tasks the other sends it (experimental):
 
 1. On the Mac that sends them: turn on the `workers` flag; in Machines, check the network both share, Copy the
    address under it, then Pair a worker….
-2. On the other: `osi worker` (or `taloplex worker`) opens its window. Type that address, Pair, and type the code it shows on the first Mac.
+2. On the other: `taloplex-worker` (or `osi worker`) opens its window. Type that address, Pair, and type the code it shows on the first Mac.
    When both show the same six digits: Allow there, then Pair here.
 3. Add folder… in the window grants a folder tasks may work in. The worker starts at each login from then on.
 

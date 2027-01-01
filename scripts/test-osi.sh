@@ -221,6 +221,7 @@ printf '#!/bin/sh\necho "osi got $*"\n' >"$work/osi-stand-in"
 chmod 755 "$work/osi-stand-in"
 sed "s|exec '$bin/osi'|exec '$work/osi-stand-in'|" "$bin/taloplex" >"$work/taloplex"
 check "taloplex worker is osi's" [ "$(sh "$work/taloplex" worker status)" = "osi got worker status" ]
+check "taloplex-worker is osi worker" [ "$(sed "s|'$bin/osi'|'$work/osi-stand-in'|" "$bin/taloplex-worker" | sh -s status)" = "osi got worker status" ]
 check "taloplex update is osi's" [ "$(sh "$work/taloplex" update --check)" = "osi got update --check" ]
 check "recorded as web" state_has "kind=web"
 # From here on, the installed copy.
@@ -235,9 +236,11 @@ run "$osi" update
 check "nothing newer: says up to date" says "Up to date"
 rm "$bin/taloplex"
 run "$osi" update --check
+rm "$bin/taloplex-worker"
 check "update --check writes no taloplex" [ ! -e "$bin/taloplex" ]
 run "$osi" update
 check "up to date after osi 9's install: taloplex is added" "$bin/taloplex"
+check "and taloplex-worker" [ -x "$bin/taloplex-worker" ]
 make_build "$main_dir" B "$(commit b)"
 run "$osi" update --check
 check "update --check reports the newer build" says "main is at bbbbbbbbbbbb; installed is aaaaaaaaaaaa"
@@ -418,12 +421,15 @@ check "and says to run ottospace" says "osi did not install it: left as it is"
 rm "$bin/taloplex"
 run "$osi" install main --force
 check "with it gone, taloplex is back" "$bin/taloplex"
+printf 'mine\n' >"$bin/taloplex-worker"
 chflags uchg "$bin/taloplex"
 make_build "$main_dir" B2 "$(commit c)"
 run "$osi" update
 check "a locked taloplex does not stop the install" [ "$status" = 0 ]
 check "which is recorded" state_has "commit=$(commit c)"
 chflags nouchg "$bin/taloplex"
+check "a taloplex-worker that is not osi's is left alone" [ "$(cat "$bin/taloplex-worker")" = mine ]
+rm "$bin/taloplex-worker"
 make_build "$main_dir" B "$(commit b)"
 run "$osi" install main --force
 
@@ -747,6 +753,7 @@ mkdir -p "$HOME/.ottospace/tasks"
 run "$osi" uninstall
 check "removes the command" [ ! -e "$bin/ottospace" ]
 check "and taloplex" [ ! -e "$bin/taloplex" ]
+check "and taloplex-worker" [ ! -e "$bin/taloplex-worker" ]
 check "removes osi" [ ! -e "$bin/osi" ]
 check "removes the app" [ ! -e "$app" ]
 check "stops the worker" eval '! worker_pid'
