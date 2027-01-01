@@ -42760,6 +42760,45 @@ fn config_ts_tells_an_agent_of_its_ticket_and_one_that_hangs_holds_no_start() {
     });
 }
 
+/// A live item of `config.ts`, by the app's own bun: given the Mac's load (a test run's stand-in), in a process that stays
+/// up; one that loops is stopped and says so, while the other stays.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_puts_the_macs_load_in_the_status_bar_and_stops_what_loops() {
+    let home = user_folder("config-ts-live", r#"{"restore_layout": false}"#);
+    let text = "import { status } from \"taloplex\";
+const load = { live: true, on: [\"mac.load\"] } as const;
+status(\"Secret load\", { ...load, id: \"load\", item: ({ load }) => ({ text: `Secret ${load.cpu}% of ${load.cores.length}`, open: \"/\" }) });
+status(\"Secret loop\", { ...load, id: \"loop\", item: () => { while (true); } });
+";
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), text).unwrap();
+    }
+    std::fs::write(home.join("config-on/items.json"), r#"["load","loop"]"#).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_SYSTEM_USAGE", r#"{"cpu":41,"cores":[10,72]}"#),
+    ];
+    let otto = Otto::launch_with("config-ts-live", &env);
+    let item = |at: usize| {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state["config_ts"]["items"][at].clone()
+    };
+    let own = otto.wait_for("the load", |_| Some(item(0)).filter(|own| own["read"] == true));
+    assert_eq!((&own["live"], &own["failed"], &own["opens"]), (&json!(true), &json!(false), &json!(true)));
+    let failed = otto.wait_for("the loop stopped", |_| Some(item(1)).filter(|own| own["failed"] == true));
+    assert_eq!((&failed["dim"], &failed["off"]), (&json!(true), &json!(false)), "once is not too often");
+    assert_eq!(item(0)["failed"], false, "the other goes on");
+    let log = || std::fs::read_to_string(home.join("log")).unwrap_or_default();
+    otto.wait_for("its start in the log", |_| {
+        (log().contains("live_start") && log().contains("live_up")).then_some(())
+    });
+    assert!(!log().contains("Secret") && !log().contains("loop"), "the user's words");
+}
+
 /// A city layer of `config.ts`: off until the user picks it in the layers menu, then its pins are over the city, one whose
 /// file is not there counted; a failure keeps them, a client may not pick, and no word of it is in the state. A stand-in for bun.
 #[test]

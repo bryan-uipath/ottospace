@@ -3955,9 +3955,15 @@ const MAKERS: &[Make] = &[
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
             let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
-            let status =
-                |id: &str| OwnStatus { title: "It".into(), id: id.into(), every: 10_000, chars: 12, workspace: true };
-            let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
+            let status = |id: &str| OwnStatus {
+                title: "It".into(),
+                id: id.into(),
+                every: 10_000,
+                live: id == "live",
+                chars: 12,
+                workspace: true,
+            };
+            let statuses = if g.rng.coin() { vec![status("one"), status("two"), status("live")] } else { vec![] };
             let layers = if g.rng.coin() {
                 vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()], repo: None }]
             } else {
@@ -3975,7 +3981,7 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(37) {
+        Action::ConfigTs(match g.rng.below(40) {
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -3988,6 +3994,12 @@ const MAKERS: &[Make] = &[
                 Step::ContextSaid { ask: g.rng.below(40) as u64, said }
             }
             30 | 31 => Step::TagsSaid { now: g.m.now, said: if g.rng.coin() { Ok(tags(g)) } else { Err(g.text()) } },
+            36 | 37 => {
+                let said =
+                    if g.rng.coin() { Ok(Some(Item { text: g.text(), ..Item::default() })) } else { Err(g.text()) };
+                Step::ItemLive { hash: hash(g), id: "live".into(), now: g.m.now, said }
+            }
+            38 => Step::ItemOff { hash: hash(g), id: "live".into() },
             17 | 18 => Step::Layer { folder, layer },
             19 => Step::LayerRefresh { folder, layer },
             20 => {
@@ -4021,12 +4033,12 @@ const MAKERS: &[Make] = &[
                 };
                 Step::ItemSaid { now: g.m.now, said }
             }
-            36 => {
+            39 => {
                 let keys: Vec<_> = (0..2).flat_map(|id| g.m.own_lines(id)).map(|line| line.key.clone()).collect();
                 let key = if keys.is_empty() { g.text() } else { keys[g.rng.below(keys.len())].clone() };
                 Step::RowOpen { key, axis: Axis::Right }
             }
-            26 => Step::ItemClick { id: g.name(&["one", "two"]).into(), axis: Axis::Down },
+            26 => Step::ItemClick { id: g.name(&["one", "two", "live"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
@@ -11480,6 +11492,9 @@ impl Run {
                         own.section.title == *title && own.built_in == hash.is_none() && (open || first)
                     });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
+                }
+                Effect::ConfigTsAgain { .. } => {
+                    ensure!(matches!(origin, Origin::User), "{origin:?}'s {action:?} calls again what froze")
                 }
                 // One the user lets run by itself, of the text turned on.
                 Effect::ConfigTsItem { hash, id, .. } => ensure!(

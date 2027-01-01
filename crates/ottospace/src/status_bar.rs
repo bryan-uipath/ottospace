@@ -122,6 +122,8 @@ pub struct UsageReader {
     roots: std::sync::Arc<std::sync::Mutex<Vec<Root>>>,
     /// Whether the network is read (`network_usage`): set from the main thread.
     network: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether a live item is given the load (`own_status.rs`): each change is sent, not only what the bar shows.
+    pub(crate) whole: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Whether what a closed terminal or agent left running stays slowed (a call is on): set from the main thread.
     slow: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Whether a call is on, sent on a change; none in a test run.
@@ -142,6 +144,8 @@ impl UsageReader {
         let weighing = roots.clone();
         let network = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let networked = network.clone();
+        let whole = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let wholly = whole.clone();
         let slow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let slowing = slow.clone();
         let slowed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -227,7 +231,8 @@ impl UsageReader {
                 );
                 // The hover's rates are finer than the bar's.
                 let rates = usage.network.map(|(down, up)| [down, up].map(status_bar::rate_text));
-                let shown = Some((usage.parts(), rates, usage.memory, heats(&usage.cores), lines));
+                let whole = wholly.load(std::sync::atomic::Ordering::Relaxed).then(|| usage.clone());
+                let shown = Some((usage.parts(), rates, usage.memory, heats(&usage.cores), lines, whole));
                 if sent != shown {
                     sent = shown;
                     if done.send((usage, heavy, busy, moving)).is_err() {
@@ -238,7 +243,7 @@ impl UsageReader {
                 }
             }
         });
-        Self { reads, power, roots, network, slow, call, work, slowed, _alive: alive }
+        Self { reads, power, roots, network, whole, slow, call, work, slowed, _alive: alive }
     }
 }
 

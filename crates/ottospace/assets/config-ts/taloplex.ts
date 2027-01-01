@@ -90,6 +90,15 @@ function placed(of: Placed["of"], id: string): void {
   if (line) lines.push({ of, id, line: Number(line) });
 }
 
+/** What was thrown, and its line in the file: `host.ts` and `live-thread.ts` say it. */
+export function failed(thrown: any): { error: string; line?: number } {
+  // A file that does not parse throws its messages together, each with its place.
+  const first = thrown instanceof AggregateError ? thrown.errors[0] : thrown;
+  // Where it threw: the innermost frame in config.ts.
+  const frame = /config\.ts:(\d+)/.exec(String(first?.stack))?.[1];
+  return { error: String(first?.message ?? first), line: first?.position?.line ?? (frame && Number(frame)) };
+}
+
 const ICONS = ["book", "clock", "folder", "list", "robot", "web"] as const;
 
 export type SectionOptions = {
@@ -181,21 +190,54 @@ export function checked(all: unknown): (Given | { task: number })[] {
   return look(all, 0);
 }
 
-export type StatusOptions = {
-  /** How often it is read, counted from the end of the last read: `30s`, `5m`, `2h`. 10 seconds at least, a day at most. */
-  every: string;
+/** The Mac's load, as the status bar's own is: shares in whole percent, sizes in bytes; null: not read. */
+export type Load = {
+  cpu: number | null;
+  /** Each core's; none: not read. */
+  cores: number[];
+  gpu: number | null;
+  memory: number | null;
+  ram: { used: number; size: number } | null;
+  disk: { free: number; size: number } | null;
+  /** Bytes a second, while the `network_usage` flag is on. */
+  network: { down: number; up: number } | null;
+  /** The tasks and terminals using the most CPU, by title. */
+  busiest: { name: string; cpu: number }[];
+};
+
+type Shown = Item | null | Promise<Item | null>;
+
+type AnyStatus = {
   /** What it is known by; its title if left out. */
   id?: string;
-  /** Read as you switch workspace too: `item` is given it. */
-  on?: "workspace"[];
-  /** What it shows now; null: nothing, its place stays empty. 15 seconds at most. */
-  item: (now: { workspace?: Awaited<ReturnType<Workspaces["current"]>> }) => Item | null | Promise<Item | null>;
   /** Its place's width, in digits: 12 if left out, 4 to 24. It never changes, so nothing beside it moves. */
   chars?: number;
 };
 
-/** An item as registered; `every` in ms. */
-export type Status = { title: string; id: string; every: number; chars: number; workspace: boolean; item: StatusOptions["item"] };
+export type TimedStatus = AnyStatus & {
+  /** How often it is read, counted from the end of the last read: `30s`, `5m`, `2h`. 10 seconds at least, a day at most. */
+  every: string;
+  live?: undefined;
+  /** Read as you switch workspace too: `item` is given it. */
+  on?: readonly "workspace"[];
+  /** What it shows now; null: nothing, its place stays empty. 15 seconds at most. */
+  item: (now: { workspace?: Awaited<ReturnType<Workspaces["current"]>> }) => Shown;
+};
+
+export type LiveStatus = AnyStatus & {
+  /**
+   * Called as what is in `on` changes, in a process that stays up: `on: ["mac.load"]`, each 2 seconds. It says how a value looks, in a
+   * second at most: no `shell.cmd` and no other call of Taloplex, and nothing kept between two, as the process may start again.
+   */
+  live: true;
+  on: readonly ["mac.load"];
+  every?: undefined;
+  /** What it shows of the load now; null: nothing, its place stays empty. */
+  item: (now: { load: Load }) => Shown;
+};
+
+/** An item as registered; `every` in ms, 0 of a live one. */
+export type Status = { title: string; id: string; every: number; live: boolean; chars: number; workspace: boolean; item: (now: any) => Shown };
 
 /** The items registered so far: `host.ts` reads them. */
 export const statuses: Status[] = [];
@@ -215,17 +257,25 @@ const WRONG_EVERY = "its every is not from 10s to 24h, e.g. 30s, 5m or 2h";
  * Adds an item to the status bar, read by itself while the bar is on show; it only shows: no notice, no sound.
  * The first 4 have a place. The file is run again at each read, so keep nothing in a variable between two: use `store`.
  */
-export function status(title: string, { every, id, on = [], item, chars = 12 }: StatusOptions): void {
+export function status(title: string, options: TimedStatus): void;
+export function status(title: string, options: LiveStatus): void;
+export function status(title: string, { every, live, id, on: names = [], item, chars = 12 }: TimedStatus | LiveStatus): void {
+  const on: readonly string[] = names;
   title = titled("status", title);
   const wrong = (what: string) => new Error(`status "${title}": ${what}`);
-  const ms = msOf(every);
+  const ms = live ? 0 : msOf(every ?? "");
+  if (live !== undefined && live !== true) throw wrong("its live is not true");
+  if (live && every !== undefined) throw wrong("it is live, so it has no every");
   if (ms === null) throw wrong(WRONG_EVERY);
   if (typeof item !== "function") throw wrong("its item is not a function");
-  if (!Array.isArray(on) || on.some((what) => what !== "workspace")) throw wrong('its on is not ["workspace"]');
+  if (!Array.isArray(on)) throw wrong("its on is not a list");
+  if (live && String(on) !== "mac.load") throw wrong('it is live, so its on is ["mac.load"]');
+  if (!live && on.includes("mac.load")) throw wrong('"mac.load" is for a live one: live: true');
+  if (!live && on.some((what) => what !== "workspace")) throw wrong('its on is not ["workspace"]');
   if (!Number.isInteger(chars) || chars < 4 || chars > 24) throw wrong("its chars is not a whole number from 4 to 24");
   id = id === undefined ? title : titled("status, by id", id);
   if (statuses.some((known) => known.id === id)) throw wrong(id === title ? "is there twice" : `its id ${id} is there twice`);
-  statuses.push({ title, id, every: ms, chars, workspace: on.length > 0, item });
+  statuses.push({ title, id, every: ms, live: !!live, chars, workspace: on.includes("workspace"), item });
   placed("status", id);
 }
 
@@ -430,6 +480,11 @@ export function pinned(all: unknown, heat = false): Pin[] {
   });
 }
 
+/** In the live process, whose items say how a value looks and ask nothing: `live-thread.ts` says so. */
+let stays = false;
+export const stay = () => void (stays = true);
+const STAYS = "not in a live item: read it by `every`";
+
 /** The calls that go on now. */
 let running = 0;
 
@@ -458,6 +513,10 @@ export const shell = {
   cmd(line: string, { ok = [0], timeout = 10, cwd = homedir() }: CmdOptions = {}): Promise<Ran> {
     // Made here, so it holds the line of config.ts that asked.
     const failure: Failure = Object.assign(new Error(), { code: "failed" as const });
+    if (stays) {
+      failure.message = `shell.cmd: ${STAYS}`;
+      return Promise.reject(failure);
+    }
     // An app started from the Dock has a short PATH.
     const env = { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` };
     // Not longer than the command itself; a larger number would overflow the timer.
@@ -529,6 +588,7 @@ function ask<T>(call: string, line: () => object): Promise<T> {
     throw failure;
   };
   const answered = async (): Promise<T> => {
+    if (stays) fail("unavailable", STAYS);
     // The file is only read yet, which any client may ask for: `ottospace config check`.
     if (!runs) fail("unavailable", "only in a command, a section's rows, a status item, a list of tags, its context or a city layer's pins or heat, as they run");
     let said: string;

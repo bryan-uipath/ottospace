@@ -96,7 +96,11 @@ pub enum Step {
     ItemRead { id: String },
     /// What that read said, `now` (ms).
     ItemSaid { now: u64, said: Result<Option<Item>, String> },
-    /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
+    /// What the live item `id` of the text of `hash` said, `now` (ms).
+    ItemLive { hash: String, id: String, now: u64, said: Result<Option<Item>, String> },
+    /// It froze too often: it is not called any more.
+    ItemOff { hash: String, id: String },
+    /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question; one that is off is called again.
     ItemClick { id: String, axis: Axis },
     /// The user's click, or ↵, on the open section's row `key`: its file, as Projects opens one. Its path is theirs: no
     /// client opens it to read the path from the state.
@@ -243,6 +247,8 @@ impl Model {
             | Step::SectionRows { .. }
             | Step::ItemRead { .. }
             | Step::ItemSaid { .. }
+            | Step::ItemLive { .. }
+            | Step::ItemOff { .. }
             | Step::Ended { .. }
             | Step::TagsKept { .. }
             | Step::TagsRead { .. }
@@ -489,7 +495,11 @@ impl Model {
                 self.config_ts_built_in = Registered { commands, sections, layers, lines, ..Registered::default() }
             }
             Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } => self.own_step(step, effects),
-            Step::ItemRead { .. } | Step::ItemSaid { .. } | Step::ItemClick { .. } => self.item_step(step, effects),
+            Step::ItemRead { .. }
+            | Step::ItemSaid { .. }
+            | Step::ItemLive { .. }
+            | Step::ItemOff { .. }
+            | Step::ItemClick { .. } => self.item_step(step, effects),
             Step::Ended { what, last } => self.what_ended(what, last),
             Step::Layer { .. }
             | Step::LayerRefresh { .. }

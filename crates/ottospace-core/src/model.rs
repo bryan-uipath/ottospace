@@ -6811,6 +6811,10 @@ pub enum Effect {
         ask: u64,
         asked: Vec<(String, own_tags::Tag)>,
     },
+    /// Call its live item `id` again, which froze too often.
+    ConfigTsAgain {
+        id: String,
+    },
     /// Keep the ids of the status items and lists of tags that may run by themselves.
     ConfigTsItems {
         ids: Vec<String>,

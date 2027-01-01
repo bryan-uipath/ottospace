@@ -17,6 +17,7 @@ import {
   checkedItem,
   checkedTags,
   contextOf,
+  failed,
   idle,
   layers,
   lines,
@@ -49,12 +50,8 @@ function end(said: Said): never {
   process.exit(0);
 }
 
-function fail(thrown: any): never {
-  // A file that does not parse throws its messages together, each with its place.
-  const first = thrown instanceof AggregateError ? thrown.errors[0] : thrown;
-  // Where it threw: the innermost frame in config.ts.
-  const frame = /config\.ts:(\d+)/.exec(String(first?.stack))?.[1];
-  end({ error: String(first?.message ?? first), line: first?.position?.line ?? (frame && Number(frame)) });
+function fail(thrown: unknown): never {
+  end(failed(thrown));
 }
 
 // What nothing awaits fails the command too.

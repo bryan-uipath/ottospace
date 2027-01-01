@@ -2810,6 +2810,16 @@ status("CI", {
 load, is `chars` digits wide (12 if left out, 4 to 24) and never moves; a longer text is cut. The first four have a place. In a narrow window they go after the load, the last first.
 `on: ["workspace"]` reads it as you switch workspace too, and gives `item` its `{ workspace }`. `id` is what it is known by, its title if left out.
 
+A `live` item shows what changes too often for a run each time. It is called as the Mac's load is read, every 2 s, in one process that stays up:
+
+```ts
+status("CPU", { live: true, on: ["mac.load"], chars: 8, item: ({ load }) => ({ text: `CPU ${load.cpu}%` }) });
+```
+
+`load` has `cpu`, `gpu` and `memory` in percent, each of `cores`, `ram` and `disk` in bytes, `network` (with its flag on) and the `busiest` tasks; null is not read. A live item only says how
+that looks: it cannot call `shell.cmd` or anything else of Taloplex. One that runs for over a second is stopped, and its hover says where it was; after three such stops in ten
+minutes it is off, until you click it or save the file. The process takes some 80 to 95 MB, and runs only while a live item is on show and the screen is not locked.
+
 It only shows: no notice, sound or badge. One is read at a time, for 15 s at most, and only while the bar is on show and the screen is not locked; on battery each at most every five minutes, but for a switch of workspace or a save.
 One that fails keeps its last text, dimmed, and its hover says why and since when. It may ask what a section's `rows` may.
 
@@ -3586,6 +3596,9 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `hidden_wait` | Something waited 750 ms to be drawn while macOS said the window was hidden (GPUI draws none then; Taloplex does not kick it): `key`, `n` as `stall`'s |
 | `stall` | The window had something to draw for `stalled_ms` and presented nothing (no frame handed to the GPU); Taloplex has it draw again. `n`: stalls in a row (a minute with none starts over), written the 1st, 2nd, 4th, 8th.. |
 | `redrawn` | Frames came again after a written stall: `kicks`, `lasted_ms`, its `n` |
+| `live_start`, `live_woke`, `live_up` | The live items' process started, for `files` files; it lived through a sleep of `slept_s`; its first answer after either, `ms` later. None after the Mac wakes and is unlocked: it did not come back |
+| `live_end`, `live_gone` | It was ended (`locked`: as the screen was locked, 1 or 0), or ended by itself |
+| `live_froze`, `live_off` | An item of `file` (`ours`, `yours`) gave no answer in time, or did so three times in ten minutes and is off |
 | `resized` | The window's size changed after holding a second (a user's resize, the way out of a frozen window), as of that change: ms since our last render (`render_ms`), since a drawable was last handed to the GPU (`present_ms`), since the display link last stepped (`step_ms`), since a key down last reached GPUI's view (`key_ms`, an input method's too) and since the window received one (`app_key_ms`, a monitor ahead of it); `link` (a display link started), `visible`, `key`, 1 or 0. Keys came with no present since: drawing stopped (`step_ms` says whether the link still ticks); `app_key_ms` well under `key_ms`: keys never reached GPUI |
 | `main_stalled` | The main thread has not answered a ping (sent every 50 ms while the window shows, every 250 ms while it does not) for 750 ms: `ms` (750 and a little), `n` as `stall`'s |
 | `main_resumed` | That ping ran: `ms`, how long the main thread was held, its `n` |
