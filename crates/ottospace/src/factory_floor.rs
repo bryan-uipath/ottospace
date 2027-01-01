@@ -549,7 +549,7 @@ impl Workspace {
             if riding.of != of {
                 *riding = Riding { of, ..Riding::default() };
             }
-            riding.rides.iter_mut().for_each(|(ride, _)| ride.leave(entry));
+            riding.rides.iter_mut().for_each(|(ride, _)| ride.leave(factory, entry));
             let Some(ride) = self.model.factory_log(factory).and_then(|log| Rides::of(factory, log, entry)) else {
                 continue;
             };

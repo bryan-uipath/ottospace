@@ -2181,6 +2181,32 @@ mod tests {
     }
 
     #[test]
+    fn a_fix_rides_to_its_reviewer_though_that_starts_at_once() {
+        use crate::factory_work::{Rides, Tone};
+        let (mut city, review) = City::in_review();
+        let factory = city.m.factories.listed[0].clone();
+        let given = decided(Decision::Changes, &["a.rs:1: wrong"]);
+        let sent = city.m.factory_answer(review, &given).unwrap().1;
+        let mut back = Rides::of(&factory, city.state(), &sent).unwrap();
+        city.answer(review, given);
+        let logged = |effect| match effect {
+            Effect::FactoryLog { entry, .. } => Some(entry),
+            _ => None,
+        };
+        let begun = city.tick(3_000).into_iter().find_map(logged).unwrap();
+        assert!(matches!(&begun.event, Event::Started { station, .. } if station == "fix"), "{begun:?}");
+        back.leave(&factory, &begun);
+        let mut work = city.m.factory_work(&factory);
+        back.on(0.1, &mut work);
+        assert_eq!((work.moving.len(), work.moving[0].tone), (1, Tone::Back));
+        // Ended there, it rides on from there.
+        back.leave(&factory, &city.state().next(over(1, "no"), 3_000).unwrap());
+        let mut work = city.m.factory_work(&factory);
+        back.on(0.1, &mut work);
+        assert!(work.moving.is_empty());
+    }
+
+    #[test]
     fn packets_ride_from_station_to_station() {
         use crate::factory_work::{Rides, Tone};
         let mut city = City::on_of(fed(None));
@@ -2205,7 +2231,7 @@ mod tests {
         // One refused on its way rides no more, and hides none that waits.
         let refused = city.state().next(Event::Rejected { packet: 3 }, 2).unwrap();
         let mut left = came.clone();
-        left.leave(&refused);
+        left.leave(&factory, &refused);
         let work = at(&city, &left, 0.1);
         assert_eq!((work.moving.len(), work.held(1).waiting), (0, 3));
 

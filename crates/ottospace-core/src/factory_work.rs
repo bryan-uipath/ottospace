@@ -182,8 +182,13 @@ impl Rides {
         self.way[1] - self.way[0]
     }
 
-    /// `entry` takes its packet elsewhere: it rides here no more.
-    pub fn leave(&mut self, entry: &Entry) {
+    /// `entry` takes its packet elsewhere: it rides here no more. An agent that starts where it is on its way to, as
+    /// one with no queue before it does at once, does not.
+    pub fn leave(&mut self, factory: &Factory, entry: &Entry) {
+        let here = |id: &String| factory.stations.get(self.to).is_some_and(|station| station.id == *id);
+        if matches!(&entry.event, Event::Started { station, .. } if here(station)) {
+            return;
+        }
         let gone = moves(entry);
         self.packets.iter_mut().filter(|packet| gone.is_some() && **packet == gone).for_each(|packet| *packet = None);
     }
