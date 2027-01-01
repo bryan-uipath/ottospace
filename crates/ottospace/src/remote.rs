@@ -58,15 +58,18 @@ fn token_path(home: &Path) -> PathBuf {
     home.join("remote").join("token")
 }
 
+/// The token in `path`, if it is a whole one.
+fn kept(path: &Path) -> Option<String> {
+    let token = fs::read_to_string(path).ok()?;
+    let token = token.trim();
+    (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then(|| token.to_string())
+}
+
 /// The token, made once: 32 random bytes as hex. The folder is 0700, the file 0600. The app and
 /// `ottospace remote` may both make it at once: the first file linked in place wins, the other reads it.
 pub(crate) fn token(home: &Path) -> io::Result<String> {
     let path = token_path(home);
-    let read = || {
-        let token = fs::read_to_string(&path).ok()?;
-        let token = token.trim();
-        (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then(|| token.to_string())
-    };
+    let read = || kept(&path);
     if let Some(token) = read() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         return Ok(token);
@@ -253,9 +256,10 @@ impl Listener {
         let _ = to.send(sealed(reply, token));
     }
 
-    /// `text` as what leaves Rust may have it: no live pass, nor its token.
-    pub(crate) fn hide(&self, text: &str) -> String {
-        hidden(text, self.running.as_ref().map_or("", |running| running.token.as_str()))
+    /// `text` as what leaves Rust may have it: no live pass, nor its token. Off, the token in `home` opens it once on again.
+    pub(crate) fn hide(&self, text: &str, home: Option<&Path>) -> String {
+        let running = self.running.as_ref().map(|running| running.token.clone());
+        hidden(text, &running.or_else(|| kept(&token_path(home?))).unwrap_or_default())
     }
 
     /// A device waits for a new task's line to be read: the loop keeps looking (`Workspace::load`).
@@ -604,6 +608,17 @@ mod tests {
         assert_eq!(host("https://example.com:8443/a"), "example.com");
         assert_eq!(host("http://[::1]:80/"), "::1");
         assert_eq!(host("https://h?q@x"), "h");
+    }
+
+    #[test]
+    fn a_listener_that_is_off_hides_the_token_it_would_have() {
+        let home = Scratch::dir(&format!("ottospace-remote-hide-{}", std::process::id()));
+        let (off, text) = (Listener::default(), |token: &str| format!("open http://h:7878/v1/{token}/"));
+        let made = text(&"ab".repeat(32));
+        assert_eq!(off.hide(&made, Some(&home)), made, "none made yet");
+        assert!(!token_path(&home).exists(), "nor made by a look");
+        let token = token(&home).unwrap();
+        assert_eq!(off.hide(&text(&token), Some(&home)), text(crate::pass::HIDDEN));
     }
 
     #[test]

@@ -682,7 +682,10 @@ impl Workspace {
     pub(crate) fn answer_config_ts(&self) {
         for (ask, answer) in self.config_ts.asked.1.try_iter() {
             let said = match ask {
-                Ask::Tasks => Ok(self.remote.hide(&serde_json::json!(self.model.remote_tasks()).to_string())),
+                Ask::Tasks => {
+                    let rows = serde_json::json!(self.model.remote_tasks()).to_string();
+                    Ok(self.remote.hide(&rows, config::get().home.as_deref()))
+                }
                 _ => Err(Refused::Unavailable),
             };
             // A run that gave up has gone.

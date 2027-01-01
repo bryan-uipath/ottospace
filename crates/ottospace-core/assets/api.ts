@@ -113,7 +113,7 @@ export type Task = {
   priority: number;
   /** Its `#` tag. */
   project: string | null;
-  /** Its repository's name. */
+  /** Its repository's folder: a full path. */
   repo: string | null;
   /** Its `@` tag, as typed. */
   agent: string | null;
