@@ -18,7 +18,7 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 ## Who has what
 
 `config.ts` here is a command you ran, an offered action you pressed, the `rows` of a section that is open, the `item` of a status item, the `list` of `tags`, or the `pins`, `heat` or a pressed button (`actions`) of a city layer that is on: all but the first two have what a command has but `open.file`. A rule (`when`) has `windows.list` alone.
-The file's top level has `command`, `section`, `status`, `tags`, `cityLayer` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
+The file's top level has `command`, `section`, `status`, `tags`, `cityLayer`, `forRepo` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
 
 | Call | An app | `config.ts` | Built |
 |---|---|---|---|
