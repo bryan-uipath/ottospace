@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::city::{At, Hunk};
 use super::{Effect, Kind, Model, Pane, PaneId};
 use crate::changes::{Area, Done, Tree, tree};
-use crate::marks::MarkInput;
+use crate::inline_input::InlineInput;
 use crate::review::{
     BRIEF, BRIEF_NAME, Base, File, Listing, MAX_FILES, Page as Sheet, Seen, UNCOMMITTED, generated, order,
 };
@@ -392,8 +392,7 @@ impl Model {
         reading.pane = Some(Pane { id: RAIL, kind, cwd: None, fit: None, owned: false });
         (reading.open, reading.function) = (Some(open), None);
         // A comment being written on the file before ends with it.
-        self.marks.forget_pane(RAIL);
-        self.mark_input.take_if(|input| matches!(input, MarkInput::Comment { pane: RAIL, .. }));
+        self.inline_input.take_if(|input| matches!(input, InlineInput::Comment { pane: RAIL, .. }));
     }
 
     /// The rail's diff has the keyboard, and shows.
@@ -404,13 +403,13 @@ impl Model {
 
     /// A comment on its diff is being typed.
     pub fn rail_writing(&self) -> bool {
-        self.rail_keys() && matches!(self.mark_input, Some(MarkInput::Comment { pane: RAIL, .. }))
+        self.rail_keys() && matches!(self.inline_input, Some(InlineInput::Comment { pane: RAIL, .. }))
     }
 
     /// The comment being typed on its diff is not kept.
     pub(super) fn rail_write_end(&mut self, effects: &mut Vec<Effect>) {
-        let there = |input: &mut MarkInput| matches!(input, MarkInput::Comment { pane: RAIL, .. });
-        if self.mark_input.take_if(there).is_some() {
+        let there = |input: &mut InlineInput| matches!(input, InlineInput::Comment { pane: RAIL, .. });
+        if self.inline_input.take_if(there).is_some() {
             self.settle_editor(effects);
         }
     }
@@ -1692,11 +1691,11 @@ mod tests {
         assert_eq!(on(&m), Some(41));
         key(&mut m, "g");
         key(&mut m, "m");
-        assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Comment { pane: RAIL, .. })));
+        assert!(matches!(m.inline_input, Some(crate::inline_input::InlineInput::Comment { pane: RAIL, .. })));
         assert!(m.rail_writing());
         // Another file: its field goes with the one before.
         open(&mut m, "crates/app/src/a.rs");
-        assert!(m.mark_input.is_none() && !m.rail_writing() && m.keyboard_viewer() == Some(RAIL));
+        assert!(m.inline_input.is_none() && !m.rail_writing() && m.keyboard_viewer() == Some(RAIL));
         step(&mut m, Step::Expand);
         assert!(m.viewer(RAIL).is_none() && m.pane(RAIL).is_none() && m.keyboard_viewer() != Some(RAIL));
     }
@@ -1741,22 +1740,22 @@ mod tests {
         for edit in ["o", "k"] {
             m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(edit.into()) }.sent_by(Origin::User));
         }
-        m.update(Action::MarkSubmit.sent_by(Origin::User));
+        m.update(Action::InlineSubmit.sent_by(Origin::User));
         let id = m.diff_comments[0].id;
         assert!(m.comments_send_takes());
         // ⌘↵ is a field's only here: one left half typed in ottospace's window is not sent from this one.
         key(&mut m, "j");
         key(&mut m, "c");
         assert_eq!(m.comments_go(), Some(Action::DiffCommentNow));
-        let mut there = m.mark_input.clone();
-        if let Some(MarkInput::Comment { pane, .. }) = &mut there {
+        let mut there = m.inline_input.clone();
+        if let Some(InlineInput::Comment { pane, .. }) = &mut there {
             *pane = 1;
         }
-        let here = std::mem::replace(&mut m.mark_input, there);
+        let here = std::mem::replace(&mut m.inline_input, there);
         assert_eq!(m.comments_go(), Some(Action::DiffCommentsSend));
         assert!(m.update(Action::DiffCommentNow.sent_by(Origin::User)).is_empty() && m.compose.is_none());
-        m.mark_input = here;
-        m.update(Action::MarkCancel.sent_by(Origin::User));
+        m.inline_input = here;
+        m.update(Action::InlineCancel.sent_by(Origin::User));
         keys(&mut m, false);
         m.update(Action::Thread { pane: RAIL, thread: id, act: ThreadAct::Fold }.sent_by(Origin::User));
         assert_eq!(m.focused, panes.1);
@@ -1766,7 +1765,7 @@ mod tests {
         key(&mut m, "c");
         assert!(m.rail_writing());
         keys(&mut m, false);
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         // And as its display does.
         keys(&mut m, true);
         key(&mut m, "c");
@@ -1774,7 +1773,7 @@ mod tests {
         let frame = crate::ax::Frame::new(0., 0., 1920., 1080.);
         let one = crate::model::displays::Display { uid: "b".into(), frame, scale: 2., visible: None };
         m.update(Action::SetDisplays { displays: vec![one], main: Some("b".into()) }.sent_by(Origin::System));
-        assert!(m.mark_input.is_none() && m.keyboard_viewer() != Some(RAIL));
+        assert!(m.inline_input.is_none() && m.keyboard_viewer() != Some(RAIL));
     }
 
     /// `]n` there goes on to the user's comment on another file of the change, in the same display.
@@ -1791,7 +1790,7 @@ mod tests {
         let key = |m: &mut Model, key: &str| m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
         key(&mut m, "c");
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("one".into()) }.sent_by(Origin::User));
-        m.update(Action::MarkSubmit.sent_by(Origin::User));
+        m.update(Action::InlineSubmit.sent_by(Origin::User));
         let mut next = m.diff_comments[0].clone();
         (next.id, next.path, next.shown) = (5, format!("{APP}/z.md"), "z.md".into());
         // On a file the change has not: not opened there.
@@ -2322,7 +2321,7 @@ mod tests {
         local(&mut m, "3", vec![]);
         listed(&mut m, vec![file("a.rs")]);
         assert_eq!((m.rail_writing(), m.rail_is_local(), m.rail_reads()), (true, true, None));
-        m.update(Action::MarkCancel.sent_by(Origin::User));
+        m.update(Action::InlineCancel.sent_by(Origin::User));
         assert_eq!((m.rail_writing(), m.rail_is_local()), (false, false));
     }
 

@@ -418,7 +418,8 @@ pub enum Notice {
         app: String,
         pane: crate::model::PaneId,
         refused: Option<String>,
-        /// When, as the shell said, one use a time: which a picture is of (`Transcript::pictured`).
+        /// When, as the shell said, one use a time: which a picture is of (`Transcript::pictured`), and a desktop
+        /// window's step in the audit. 0: its record was deleted.
         #[serde(skip)]
         at: u64,
         /// Its picture (a look's, or what a read or an act left there), kept as a message's image is; drawn only.
@@ -746,6 +747,8 @@ pub struct Item {
     /// The revision it was added at: a later one under the same id is another entry (a watched
     /// file read anew).
     pub born: u64,
+    /// `Transcript::there` as it was added.
+    pub there: Option<u32>,
     pub entry: Entry,
 }
 
@@ -888,6 +891,8 @@ pub const MAX_LOOKS: usize = 20;
 /// One kind of use, `times` in a row: `Clicked ×2`. `acts`: it changed the pane, not only read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
+    /// Its first use's entry, if its task's audit has it: a desktop window's, until its record is deleted.
+    pub opens: Option<u64>,
     pub words: &'static str,
     pub times: usize,
     pub acts: bool,
@@ -924,13 +929,14 @@ pub fn drawn(items: Vec<&Item>) -> Vec<&Item> {
 pub fn uses(items: &[&Item]) -> Vec<Uses> {
     let mut out: Vec<Uses> = Vec::new();
     for (n, item) in items.iter().enumerate() {
-        let Entry::Notice(Notice::AppUsed { what, app, pane, refused, picture, .. }) = &item.entry else { continue };
+        let Entry::Notice(Notice::AppUsed { what, app, pane, refused, picture, at }) = &item.entry else { continue };
         let app = match app.as_str() {
             crate::agent_mode::WEB_PAGE => "Web page",
             crate::agent_mode::NO_NAME => "App",
             name => name,
         };
-        let step = Step { words: crate::act::words(*what), times: 1, acts: what.acts() };
+        let opens = (*pane == crate::agent_mode::NO_PANE && *at > 0).then_some(item.id);
+        let step = Step { opens, words: crate::act::words(*what), times: 1, acts: what.acts() };
         let look = picture.iter().map(|image| LookPicture {
             id: item.id,
             born: item.born,
@@ -939,7 +945,13 @@ pub fn uses(items: &[&Item]) -> Vec<Uses> {
         });
         let look: Vec<_> = look.collect();
         let joins = |run: &&mut Uses| {
-            run.items.end == n && run.pane == *pane && run.app == app && run.refused.is_none() && refused.is_none()
+            let kept = run.steps.iter().all(|step| step.opens.is_some() == opens.is_some());
+            run.items.end == n
+                && run.pane == *pane
+                && run.app == app
+                && run.refused.is_none()
+                && refused.is_none()
+                && kept
         };
         if let Some(run) = out.last_mut().filter(joins) {
             run.items.end = n + 1;
@@ -1132,6 +1144,8 @@ pub enum Mood {
 pub struct Transcript {
     items: VecDeque<Item>,
     next: u64,
+    /// Its process was started on a machine: the number of the newest piece its agent attached (0: none).
+    pub(crate) there: Option<u32>,
     /// Bumped by every change to an entry's content; kept when a watched file is read anew, so a
     /// replaced file's rows never pass for the old ones (ids start again, revisions do not).
     revision: u64,
@@ -1141,6 +1155,8 @@ pub struct Transcript {
     /// Requests waiting: the first is shown, the rest queue behind it.
     pub cards: VecDeque<Card>,
     pub turn: Option<Turn>,
+    /// Where each turn ended: the id its next entry took.
+    pub(crate) ends: Vec<u64>,
     pub session: Option<String>,
     /// When the account's refusing window resets (ms since 1970), by its last reading (`Event::Limit`).
     pub limit_resets: Option<u64>,
@@ -1335,7 +1351,7 @@ impl Transcript {
     fn push(&mut self, entry: Entry) {
         self.bytes += entry.bytes();
         let rev = self.stamp();
-        self.items.push_back(Item { id: self.next, rev, born: rev, entry });
+        self.items.push_back(Item { id: self.next, rev, born: rev, there: self.there, entry });
         self.next += 1;
         self.trim();
     }
@@ -1416,6 +1432,24 @@ impl Transcript {
         self.spent.turn(Some(at));
         self.activity.message(at);
         self.said = Some(at);
+    }
+
+    fn turn_over(&mut self) {
+        if self.turn.take().is_some() {
+            self.ends.push(self.next);
+        }
+    }
+
+    /// Its task's audit was deleted: its uses of desktop windows lead to no step, and their pictures go with it.
+    pub(crate) fn uses_forgotten(&mut self) {
+        let rev = self.revision + 1;
+        for item in &mut self.items {
+            if let Entry::Notice(Notice::AppUsed { pane: crate::agent_mode::NO_PANE, at, picture, .. }) =
+                &mut item.entry
+            {
+                (*at, *picture, item.rev, self.revision) = (0, None, rev, rev);
+            }
+        }
     }
 
     /// Its dial at `now` (ms since 1970). A watched one steps a message at a time: no clocks.
@@ -1698,7 +1732,7 @@ impl Transcript {
     pub(crate) fn set_working(&mut self, working: bool, at: u64) {
         match (working, self.turn.is_some()) {
             (true, false) => self.turn = Some(Turn { since: at, from: self.next, tool: None, tokens: None }),
-            (false, true) => self.turn = None,
+            (false, true) => self.turn_over(),
             _ => {}
         }
     }
@@ -2175,7 +2209,8 @@ impl Transcript {
             Event::TurnFinished { outcome } => {
                 self.settle();
                 self.end_calls(self.time(at));
-                (self.turn, self.cards) = (None, VecDeque::new());
+                self.turn_over();
+                self.cards = VecDeque::new();
                 self.rested = at;
                 self.wakes.iter_mut().for_each(|wake| wake.due = None);
                 let failed = match &outcome {
@@ -2204,7 +2239,8 @@ impl Transcript {
                 self.end_calls(when);
                 // Asked before `live` ends: only one that slept has a wake to miss.
                 let slept = self.sleeping().is_some();
-                (self.turn, self.cards, self.live) = (None, VecDeque::new(), false);
+                self.turn_over();
+                (self.cards, self.live) = (VecDeque::new(), false);
                 self.open.clear();
                 self.wakes.clear();
                 self.stop_tasks(when);
@@ -2527,7 +2563,10 @@ mod tests {
             'o' => call(n, Some("gone"), Call::Done),
             _ => Entry::Assistant { text: Text::new("said"), streaming: false },
         };
-        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, entry: entry((n, c)) }).collect()
+        of.chars()
+            .enumerate()
+            .map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, there: None, entry: entry((n, c)) })
+            .collect()
     }
 
     fn grouped(of: &str) -> Vec<(std::ops::Range<usize>, usize)> {
@@ -2563,8 +2602,11 @@ mod tests {
             said,
             used(Read, 4, None),
         ];
-        let items: Vec<Item> =
-            entries.into_iter().enumerate().map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, entry }).collect();
+        let items: Vec<Item> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, there: None, entry })
+            .collect();
         let runs = uses(&items.iter().collect::<Vec<_>>());
         let drawn: Vec<_> = runs
             .iter()

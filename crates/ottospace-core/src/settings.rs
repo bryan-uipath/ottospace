@@ -12,7 +12,7 @@ pub const DEFAULT_VIEW: crate::transcript::View = crate::transcript::View::Nativ
 /// Why a client's change to the user's settings is refused.
 pub const USERS_ALONE: &str = "settings are the user's to change";
 
-/// An entry of `repos`: `"~/code/app"`, or `{ "path": "~/code/app", "pinned": true }`.
+/// An entry of `repos`: `"~/code/app"`, or `{ "path": "~/code/app", "pinned": true, "max_running_tasks": 3 }`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged, expecting = "a path, or { \"path\": \"~/code/app\", \"pinned\": true }")]
 pub enum RepoEntry {
@@ -26,6 +26,9 @@ pub struct PinnedRepo {
     pub path: String,
     #[serde(default)]
     pub pinned: bool,
+    /// The most of its tasks that run at once on this Mac. 0: no limit.
+    #[serde(default)]
+    pub max_running_tasks: usize,
 }
 
 /// `null` read as an empty list, as `repos: null` was before it became a list of entries.
@@ -42,6 +45,13 @@ impl RepoEntry {
 
     pub fn pinned(&self) -> bool {
         matches!(self, RepoEntry::Entry(PinnedRepo { pinned: true, .. }))
+    }
+
+    pub fn max_running_tasks(&self) -> usize {
+        match self {
+            RepoEntry::Path(_) => 0,
+            RepoEntry::Entry(entry) => entry.max_running_tasks,
+        }
     }
 }
 
@@ -101,7 +111,9 @@ pub struct Settings {
     #[serde(default)]
     pub editor: Editor,
     /// The repositories the Repos section lists, in its order: added by the user (none by
-    /// default). An entry is a path, or `{ "path": …, "pinned": true }`. One that is a folder of
+    /// default). An entry is a path, or `{ "path": …, "pinned": true, "max_running_tasks": 3 }`: at most
+    /// 3 of its tasks run at once on this Mac, within `max_running_tasks` below (0 or left out: no limit
+    /// of its own). One that is a folder of
     /// repositories (from when this named folders to look in) lists them as one group. `null`: none.
     #[serde(default, deserialize_with = "null_is_empty")]
     pub repos: Vec<RepoEntry>,
@@ -193,6 +205,13 @@ pub struct Settings {
     /// Per-runner command prefixes for account selection. Enables Try another account after a usage limit.
     #[serde(default)]
     pub account_switch: Option<std::collections::BTreeMap<String, String>>,
+    /// Per-runner shell commands that print `{"left": 72}`, the percent of usage left, for routines that pick
+    /// a model. Default: asked of the runner's CLI. Only the user can set them.
+    #[serde(default)]
+    pub usage_commands: Option<std::collections::BTreeMap<String, String>>,
+    /// Percent of usage left under which a routine's run passes a model over (`model_low`). Default: 15.
+    #[serde(default)]
+    pub model_cutoff: Option<i64>,
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
@@ -298,8 +317,8 @@ pub struct Settings {
     /// waits and offers "Open <App>".
     #[serde(default)]
     pub restore_apps: Option<bool>,
-    /// How the Tasks section groups its tasks: `state` (default) or `project`. Written when the
-    /// user picks one in the section's header.
+    /// How the Tasks section groups its tasks: `state` (default), `project` or `machine`. Written
+    /// when the user picks one in the section's header.
     #[serde(default)]
     pub tasks_view: Option<crate::model::TasksView>,
     /// Stay awake: `auto` (default) or `off`. Written when the user picks in the ☕
@@ -661,6 +680,11 @@ impl Terminal {
 }
 
 impl Settings {
+    /// `model_cutoff`, checked as it was read.
+    pub(crate) fn cutoff(&self) -> u8 {
+        self.model_cutoff.and_then(|left| u8::try_from(left).ok()).unwrap_or(crate::model_pick::CUTOFF)
+    }
+
     /// Reads the file's text. An empty file is the defaults. The error names the place, e.g.
     /// `unknown field "font_family" at line 1 column 28`.
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -725,7 +749,11 @@ impl Settings {
         }
         let commands = settings.agent_commands.iter().flatten().map(|(runner, text)| (runner, text, " {runner}"));
         let switches = settings.account_switch.iter().flatten().map(|(runner, text)| (runner, text, ""));
-        for (runner, command, after) in commands.chain(switches) {
+        let usage = settings.usage_commands.iter().flatten().map(|(runner, text)| (runner, text, "-usage --json"));
+        if let Some(left) = settings.model_cutoff.filter(|left| !(0..=100).contains(left)) {
+            return Err(format!("{left} is not a percent left, 0 to 100, e.g. 20"));
+        }
+        for (runner, command, after) in commands.chain(switches).chain(usage) {
             if crate::runner::RunnerId::named(runner).is_none() {
                 return Err(format!("{runner:?} is not `claude` or `codex`"));
             }
@@ -835,7 +863,9 @@ impl Settings {
             });
         }
         // Its text may be private: a wrong shape is said without it.
-        for (key, example) in [("agent_commands", "ja claude"), ("account_switch", "ja")] {
+        for (key, example) in
+            [("agent_commands", "ja claude"), ("account_switch", "ja"), ("usage_commands", "ja-usage --json")]
+        {
             let commands = keys.get(key);
             if commands
                 .is_some_and(|c| !c.as_object().is_some_and(|map| map.values().all(serde_json::Value::is_string)))
@@ -1443,6 +1473,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Told to the core again on each good read.
         agent_commands: _,
         account_switch: _,
+        usage_commands: _,
+        model_cutoff: _,
         default_agent: _,
         default_effort: _,
         agent_colors: _,
@@ -1572,14 +1604,23 @@ pub fn closed_apps(wanted: &[Installed], running_bundles: &[String]) -> Vec<Inst
 }
 
 /// The settings file's text with `repos` as `dirs`, in their order: an entry as the settings
-/// named it, a pinned one as `{"path": …, "pinned": true}`. Only the Repos section's acts write
+/// named it, a pinned or limited one as `{"path": …, "pinned": true, "max_running_tasks": 3}`. Only the Repos section's acts write
 /// it. `Err`: the file is not a JSON object, or its `repos` is not a list of entries: it is left
 /// alone, nothing in it dropped for not being understood.
 pub fn with_repos(text: &str, dirs: &[crate::repos::RepoDir]) -> Result<String, String> {
     repos_of(text)?;
-    let entry = |dir: &crate::repos::RepoDir| match dir.pinned {
-        true => serde_json::json!({"path": dir.text, "pinned": true}),
-        false => serde_json::json!(dir.text),
+    let entry = |dir: &crate::repos::RepoDir| {
+        if !dir.pinned && dir.max_running_tasks == 0 {
+            return serde_json::json!(dir.text);
+        }
+        let mut entry = serde_json::json!({"path": dir.text});
+        if dir.pinned {
+            entry["pinned"] = true.into();
+        }
+        if dir.max_running_tasks > 0 {
+            entry["max_running_tasks"] = dir.max_running_tasks.into();
+        }
+        entry
     };
     with_items(text, "repos", &dirs.iter().map(entry).collect::<Vec<_>>())
 }
@@ -1752,8 +1793,16 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
 /// command may name one, a profile at `off` is named (`workspace` lists the others), a layout holds
 /// windows' titles.
-pub const WITHHELD: [&str; 7] =
-    ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles", "workers", "window_layouts"];
+pub const WITHHELD: [&str; 8] = [
+    "calendar_ics",
+    "calendar_email",
+    "agent_commands",
+    "account_switch",
+    "usage_commands",
+    "web_profiles",
+    "workers",
+    "window_layouts",
+];
 
 /// A problem's line (`key: why`), a private key's without what it says: that may quote the value.
 fn redacted(line: &str) -> String {
@@ -2114,6 +2163,20 @@ mod tests {
             assert!(wrong[0].starts_with("agent_commands: ") && wrong[0].contains(said), "{wrong:?}");
             assert!(!wrong[0].contains("private"), "its text is never said: {wrong:?}");
         }
+    }
+
+    #[test]
+    fn the_model_cutoff_is_a_percent_and_usage_commands_one_line_each() {
+        let read = |text: &str| Settings::read(text);
+        let (settings, wrong) = read(r#"{ "model_cutoff": 20, "usage_commands": { "claude": "ja-usage --json" } }"#);
+        assert_eq!((settings.cutoff(), wrong.len(), settings.usage_commands.unwrap().len()), (20, 0, 1));
+        for left in ["101", "300", "-5"] {
+            let (settings, wrong) = read(&format!(r#"{{ "model_cutoff": {left} }}"#));
+            assert_eq!(settings.cutoff(), crate::model_pick::CUTOFF);
+            assert_eq!(wrong, [format!("model_cutoff: {left} is not a percent left, 0 to 100, e.g. 20")]);
+        }
+        let (_, wrong) = read(r#"{ "usage_commands": { "claude": "a\nb" } }"#);
+        assert!(wrong[0].contains("ja-usage --json"), "{wrong:?}");
     }
 
     #[test]
@@ -2544,6 +2607,18 @@ mod tests {
         // What the file names now, which an act on the list starts from.
         let now = repos_of(r#"{"repos": ["/a", {"path": "/b", "pinned": true}]}"#).unwrap();
         assert_eq!(now.iter().map(|e| (e.path(), e.pinned())).collect::<Vec<_>>(), [("/a", false), ("/b", true)]);
+        // A limit stays with its entry, pinned or not.
+        let limited =
+            r#"{"repos": [{"path":"/b","pinned":true,"max_running_tasks":3}, {"path":"/a","max_running_tasks":1}]}"#;
+        let read = repos_of(limited).unwrap();
+        assert_eq!(read.iter().map(RepoEntry::max_running_tasks).collect::<Vec<_>>(), [3, 1]);
+        let dir = |entry: &RepoEntry| RepoDir {
+            pinned: entry.pinned(),
+            max_running_tasks: entry.max_running_tasks(),
+            ..RepoDir::new(entry.path(), entry.path())
+        };
+        let written = with_repos("{}", &read.iter().map(dir).collect::<Vec<_>>()).unwrap();
+        assert_eq!(repos_of(&written).unwrap(), read);
         assert_eq!(repos_of("{}"), Ok(vec![]));
         assert!(repos_of(r#"{"repos": "~/code"}"#).is_err());
         // `null` is no repository, not a mistake, and is written over.

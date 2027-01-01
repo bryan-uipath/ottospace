@@ -86,6 +86,7 @@ mod tests {
             last_due: None,
             next_fire,
             model: Some("codex/gpt-6-astra".into()),
+            pick: Default::default(),
             agent: None,
             effort: None,
             permission: None,

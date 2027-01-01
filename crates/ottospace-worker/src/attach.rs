@@ -41,7 +41,9 @@ impl Sending {
             return Err(why);
         }
         let (file, size) = open(cwd, &path)?;
-        let what = msg::Evidence { kind: word(&kind), name, summary, subject, role: role.as_ref().map(word), size };
+        let there = named(cwd, path);
+        let (kind, role) = (word(&kind), role.as_ref().map(word));
+        let what = msg::Evidence { kind, name, summary, subject, role, size, there: Some(there) };
         Ok(Self { call, link, n, what, file, sent: None })
     }
 
@@ -64,6 +66,15 @@ impl Sending {
     pub(crate) fn last(&self, part: u32) -> bool {
         (u64::from(part) + 1) * msg::PART as u64 >= self.what.size
     }
+}
+
+/// `path` as its agent's reply may name it: one whole, or with `..`, as `cwd` is, its links resolved.
+fn named(cwd: &str, path: String) -> msg::There {
+    let up = |part| part == std::path::Component::ParentDir;
+    let resolve = Path::new(&path).is_absolute() || Path::new(&path).components().any(up);
+    let whole = resolve.then(|| paths::canonical(cwd, &path)).flatten();
+    let slashed = |at: &str| at.replace(std::path::MAIN_SEPARATOR, "/");
+    msg::There { path: slashed(whole.as_deref().unwrap_or(&path)), root: slashed(cwd), said: path }
 }
 
 /// The file at `path` in worktree `cwd`, and its size: a regular one of one name (a hard link may be another job's
@@ -123,9 +134,12 @@ mod tests {
         std::fs::write(scratch.0.join("secret.png"), b"another's").unwrap();
         std::fs::hard_link(scratch.0.join("secret.png"), tree.join("hard.png")).unwrap();
         std::fs::File::create(tree.join("big.png")).unwrap().set_len(MAX_BYTES + 1).unwrap();
-        let whole = tree.join("out/a.png").to_str().unwrap().to_string();
+        // As an agent there gives it: Windows' temp folder may have a short name (`RUNNER~1`), refused by its text.
+        let whole = Path::new(&cwd).join("out/a.png").to_str().unwrap().to_string();
         assert_eq!(open(&cwd, "out/a.png").map(|(_, len)| len), Ok(4));
         assert!(open(&cwd, &whole).is_ok(), "its whole path too");
+        let there = named(&cwd, whole.clone());
+        assert_eq!((there.path, there.said), (format!("{}/out/a.png", there.root), whole));
         let refuses = |path: &str, why: &str| {
             let said = open(&cwd, path).map(|(_, len)| len).unwrap_err();
             assert!(said.contains(why), "{path}: {said}");
@@ -140,8 +154,13 @@ mod tests {
         ] {
             refuses(path, why);
         }
+        #[cfg(windows)]
+        refuses("../tree/out/a.png", "worktree");
         #[cfg(unix)]
         {
+            // Windows refuses any `..` by its text (`paths::local`): no such file is sent.
+            let up = named(&cwd, "../tree/out/a.png".into());
+            assert_eq!((up.path, up.said), (format!("{}/out/a.png", up.root), "../tree/out/a.png".into()));
             std::os::unix::fs::symlink(scratch.0.join("secret.png"), tree.join("soft.png")).unwrap();
             std::os::unix::fs::symlink(&scratch.0, tree.join("up")).unwrap();
             refuses("soft.png", "worktree");

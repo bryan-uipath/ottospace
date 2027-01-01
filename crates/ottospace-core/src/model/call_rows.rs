@@ -39,7 +39,7 @@ const SPECIAL: &[Special] = &[
     Special { tool: crate::memory::TOOL, keeps: Keeps::Input, go: None },
     Special { tool: "ottospace_task/open_file", keeps: Keeps::Input, go: Some(file) },
     Special { tool: "ottospace_task/web_open", keeps: Keeps::Input, go: Some(page) },
-    Special { tool: "ottospace_task/task_new", keeps: Keeps::Reply, go: Some(task) },
+    Special { tool: crate::tasks::TASK_NEW, keeps: Keeps::Reply, go: Some(task) },
     Special { tool: "ottospace_task/settings_propose", keeps: Keeps::Input, go: Some(setting) },
 ];
 

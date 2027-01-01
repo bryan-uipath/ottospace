@@ -144,12 +144,12 @@ impl Model {
     /// The routine station `station` of `factory` names, in any case: its repository's own before the user's.
     fn station_routine(&self, factory: &Factory, station: &Station) -> Option<&Routine> {
         let Kind::Routine { name, .. } = &station.kind else { return None };
-        // A repository's own is listed under its path: `/code/app/` is `/code/app`.
-        let repo =
-            factory.repo.as_ref().map(|repo| std::path::Path::new(repo).components().collect::<std::path::PathBuf>());
-        let own = repo.map(|repo| format!("{}/{name}", repo.display()));
-        let listed = |name: &String| self.routines.listed.iter().find(|routine| same(&routine.name, name));
-        own.iter().chain([name]).find_map(listed)
+        // A repository's own is listed under its path. As paths: `/code//app/` is `/code/app`, on Windows too.
+        let path = |name: &str| std::path::PathBuf::from(name.to_lowercase());
+        let own = factory.repo.as_ref().map(|repo| path(&format!("{repo}/{name}")));
+        let listed = &self.routines.listed;
+        let own = own.and_then(|own| listed.iter().find(|routine| path(&routine.name) == own));
+        own.or_else(|| listed.iter().find(|routine| same(&routine.name, name)))
     }
 
     /// Routine station `station`'s run is at work, as its row in Routines says it: not in review, asleep or put away.
@@ -524,7 +524,7 @@ impl Model {
                 self.tasks.set_body(id, Some(asked.clone()));
                 if let Some(task) = self.tasks.get_mut(id) {
                     task.repo = Some(fresh.repo.clone());
-                    task.name = named.map(|named| crate::marks::clean(&named));
+                    task.name = named.map(|named| crate::inline_input::clean(&named));
                     task.renamed = task.name.is_some();
                     task.packet = Some(Of { factory: file.into(), packet: *packet, attempt: *attempt, model });
                     self.factories.filed.push(Filed::of(task));

@@ -51,7 +51,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   lists, read only under `OTTOSPACE_E2E`; a test run that names none lists none, never the user's.
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
-  worker it installs, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
+  worker it installs, `OTTOSPACE_WORKER_WINDOWS` for the Windows one, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
   test run's worker says it uses, in place of the machine's: whether it is offered a task does not hang on it. The state's `machines.workers[].worktrees`
   (`list`, `reading`, `why`: a paired machine's, once its row was opened) is a test run's alone.
   The state's `machines.hosts` (`providers`: each `name`, its
@@ -134,6 +134,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   `OTTOSPACE_HOST_ONLY=<pid>`: then only that app (the canary, `{"cmd":"play"}` on its socket) is
   heard by SCK and the real recogniser. A test run never downloads the speech model and shows no
   menu-bar dot. The meter and its label are draw-only: never in the state.
+- `OTTOSPACE_HOST_BESIDE=<pid>`, with `OTTOSPACE_HOST_ONLY`: a second process of the same name, which
+  `open_app` by name counts and lists, and never hosts.
 - `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run
   starts Chromium, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). `cargo e2e` sets it for every test that names a home:
@@ -191,7 +193,7 @@ By one gate (`control::test_refusal`).
   `up` the middle button's (a mouse's wheel, pressed), and every `move` between them its drag (the
   code city's pan).
 - `"as":"user"` on `key`, `mouse`, `drag` and `section`: the event is `Origin::User`, for what a socket
-  client is refused (sneak mode, a mark's wait, the quit question, opening
+  client is refused (sneak mode, a name being typed, the quit question, opening
   the sidebar overlay).
   Every key and pointer event a client sends is otherwise the client's. Zoom-out
   is the user's alone: a test zooms with `cmd-|` and clicks a tile (`zoom_tiles`) this way.
@@ -408,6 +410,7 @@ By one gate (`control::test_refusal`).
   test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
 - State field `permission_buttons`: where each button of a permission card is, by id (those, and an app's
   `applet-allow:<pane>`, `applet-block:<pane>`, `applet-later:<pane>`): none has a sneak label. Null outside a test run.
+- State field `drawer.page.head.number` (null outside a test run): the number the page's header shows, e.g. `T1`.
 - State field `drawer.page.card_drawn`: whether the page painted the shown conversation's waiting card, so a key
   may answer it. Null outside a test run.
 - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
@@ -494,7 +497,7 @@ By one gate (`control::test_refusal`).
   `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
   task has), `rect`, `cone` (it is over a building or a searched folder, lit in the picture), `rests` (at no file: over the one it was last at, its light low), `over` (its turn is over and it needs nothing: dimmed, no light), `elsewhere` (it works in another worktree of the repository), `trail` (how many faint lines run to files it touched), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its icon drawn at its corner where it fits), `caption` (where its call's line was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`, `tool`, `rows`), `tool` (its call's icon: `read`, `edit`, `search`, `file` (a file call, what it does not known), `shell`, `web`.., null where it does not fit), `rows` (the green and red rows of code on its file's roof, `[added, removed]`, a read's `[0, 0]`; null with none drawn), `needs` (it needs you: its task under Needs you, or a session's card; over the file it was last at, its radar pinging)), `glimmer` (the reads' flashes, searches' sweeps and
   found files' lights playing now: `flash`, `sweep`, `found`, counts), `behind` (drawn behind its
-  tab's panes: each pane that lets it show, `pane` and `opacity`; null in front), `prs` (each open pull request's disc drawn over a repository's own city: `rect`, `look`, `ties` (the lines to its files, while pointed at) and `hovered`; never its number, title or files), `roof` (the open roof's `parts`, how many, and
+  tab's panes: each pane that lets it show, `pane` and `opacity`; null in front), `prs` (each open pull request's disc drawn over a repository's own city: `rect`, `look`, `ties` (the lines to its files, while pointed at) and `hovered`; never its number, title or files), `layers` (each of `config.ts`'s on in it: `layer`, `built_in`, `reading`, `read`, `failed`, `pins` and `missing`, how many, and `line`, where its line is) and `own_pins` (each of their dots: `layer`, `pins`, how many it stands for, `rect`, `tone`, `named`, `hovered`; never a word of them), `roof` (the open roof's `parts`, how many, and
   how much they show at its size, `shown`, 0 to 1; never a name), `goto` (⌘P's
   matches lit: how many boxes, `lit` (a closed folder stands for its files), each lit building's
   beam, `beams`, and the highlighted one's, `selected`; null with none lit), `stop` (the number of the review's tour's stop marked on its building; null with none), `spin` (`running`, and the last

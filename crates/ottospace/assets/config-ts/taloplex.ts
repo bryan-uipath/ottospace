@@ -7,19 +7,23 @@ import { promisify } from "node:util";
 import type {
   AppWindow,
   Failure,
+  Item,
   Model,
   Open,
+  Pin,
+  Repo,
   Row,
   Runner,
   Runners,
   Skill,
   Skills,
+  Spot,
   Store,
   Windows,
   Workspaces,
 } from "./api";
 
-export type { AppWindow, Failure, Model, Row, Runner, Skill };
+export type { AppWindow, Failure, Item, Model, Pin, Repo, Row, Runner, Skill, Spot };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -119,6 +123,113 @@ export function checked(all: unknown): Row[] {
     });
   };
   return look(all, 0);
+}
+
+export type StatusOptions = {
+  /** How often it is read, counted from the end of the last read: `30s`, `5m`, `2h`. 10 seconds at least, a day at most. */
+  every: string;
+  /** What it is known by; its title if left out. */
+  id?: string;
+  /** Read as you switch workspace too: `item` is given it. */
+  on?: "workspace"[];
+  /** What it shows now; null: nothing, its place stays empty. 15 seconds at most. */
+  item: (now: { workspace?: Awaited<ReturnType<Workspaces["current"]>> }) => Item | null | Promise<Item | null>;
+  /** Its place's width, in digits: 12 if left out, 4 to 24. It never changes, so nothing beside it moves. */
+  chars?: number;
+};
+
+/** An item as registered; `every` in ms. */
+export type Status = { title: string; id: string; every: number; chars: number; workspace: boolean; item: StatusOptions["item"] };
+
+/** The items registered so far: `host.ts` reads them. */
+export const statuses: Status[] = [];
+
+const UNITS = { s: 1_000, m: 60_000, h: 3_600_000 };
+
+/**
+ * Adds an item to the status bar, read by itself while the bar is on show; it only shows: no notice, no sound.
+ * The first 4 have a place. The file is run again at each read, so keep nothing in a variable between two: use `store`.
+ */
+export function status(title: string, { every, id, on = [], item, chars = 12 }: StatusOptions): void {
+  title = titled("status", title);
+  const wrong = (what: string) => new Error(`status "${title}": ${what}`);
+  const [, count, unit] = /^(\d+)([smh])$/.exec(every) ?? [];
+  const ms = Number(count) * UNITS[unit as keyof typeof UNITS];
+  if (!(ms >= 10_000 && ms <= 86_400_000)) throw wrong("its every is not from 10s to 24h, e.g. 30s, 5m or 2h");
+  if (typeof item !== "function") throw wrong("its item is not a function");
+  if (!Array.isArray(on) || on.some((what) => what !== "workspace")) throw wrong('its on is not ["workspace"]');
+  if (!Number.isInteger(chars) || chars < 4 || chars > 24) throw wrong("its chars is not a whole number from 4 to 24");
+  id = id === undefined ? title : titled("status, by id", id);
+  if (statuses.some((known) => known.id === id)) throw wrong(id === title ? "is there twice" : `its id ${id} is there twice`);
+  statuses.push({ title, id, every: ms, chars, workspace: on.length > 0, item });
+}
+
+const ITEM_ICONS = ["check", "x", "warning", "clock", "robot", "web"];
+const ITEM_TONES = ["dim", "warning", "error"];
+
+/** An address as Taloplex takes it (`calendar::joinable`), e.g. `/東京` encoded; null for one it would not open. */
+function page(open: string): string | null {
+  if (!URL.canParse(open)) return null;
+  const url = new URL(open);
+  const href = url.href.replace(/["'<>\\`{}|^]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  return url.username || url.password || href.length > 2000 ? null : href;
+}
+
+/** What an item's `item` gave, if it is right: `host.ts` asks. */
+export function checkedItem(given: any): Item | null {
+  if (given == null) return null;
+  const wrong = (what: string) => new Error(`item: ${what}`);
+  if (typeof given.text !== "string") throw wrong("it has no text");
+  const { text, icon, tone, hover, open } = given;
+  if (icon != null && !ITEM_ICONS.includes(icon)) throw wrong(`its icon is none of ${ITEM_ICONS.join(", ")}`);
+  if (tone != null && !ITEM_TONES.includes(tone)) throw wrong(`its tone is none of ${ITEM_TONES.join(", ")}`);
+  if (hover != null && typeof hover !== "string") throw wrong("its hover is no text");
+  if (open != null && !(typeof open === "string" && /^(https:\/\/|\/)/.test(open))) {
+    throw wrong("its open is neither an https:// address nor a full path");
+  }
+  const opens = open?.startsWith("https://") ? page(open) : open?.toWellFormed();
+  if (opens === null) throw wrong("its open is no address Taloplex opens");
+  return { text: text.toWellFormed(), icon, tone, hover: hover?.toWellFormed(), open: opens };
+}
+
+export type CityLayerOptions = {
+  /** Its dots, for the checkout the city is of: run as you pick the layer there, on Refresh, and once this file is another. 60 seconds at most. */
+  pins: (repo: Repo) => Pin[] | Promise<Pin[]>;
+};
+
+export type CityLayer = { title: string } & CityLayerOptions;
+
+/** The city layers registered so far: `host.ts` reads them. */
+export const layers: CityLayer[] = [];
+
+/** Adds a layer to the code city: a row of its layers menu, off until you pick it. 8 at most. */
+export function cityLayer(title: string, { pins }: CityLayerOptions): void {
+  title = titled("cityLayer", title);
+  if (typeof pins !== "function") throw new Error(`cityLayer "${title}": its pins are not a function`);
+  if (layers.some((known) => known.title === title)) throw new Error(`cityLayer "${title}" is there twice`);
+  if (layers.length === 8) throw new Error(`cityLayer "${title}": there are 8 already`);
+  layers.push({ title, pins });
+}
+
+/** What a layer's `pins` gave, if it is right: `host.ts` asks. */
+export function pinned(all: unknown): Pin[] {
+  if (!Array.isArray(all)) throw new Error("pins: they are not a list");
+  if (all.length > 500) throw new Error(`pins: ${all.length}, over the 500 a layer may have`);
+  return all.map((pin) => {
+    if (typeof pin?.path !== "string" || !pin.path) throw new Error("pins: one has no path");
+    const { path, line, title, hover, tone, value, url } = pin;
+    const wrong = (what: string) => new Error(`pin "${path.slice(-60)}": ${what}`);
+    for (const [name, text] of Object.entries({ title, hover, url })) {
+      if (text != null && typeof text !== "string") throw wrong(`its ${name} is no text`);
+    }
+    if (line != null && !(Number.isInteger(line) && line > 0 && line < 2 ** 32)) throw wrong("its line is no line number");
+    if (tone != null && tone !== "dim" && tone !== "error") throw wrong("its tone is neither dim nor error");
+    if (value != null && !(Number.isFinite(value) && value >= 0)) throw wrong("its value is not a number from 0");
+    if (url != null && !/^https:\/\//i.test(url)) throw wrong("its url is not https");
+    // Cut as Taloplex cuts them: all that is said has a limit of its own.
+    const whole = (text?: string | null) => text?.slice(0, 1000).toWellFormed();
+    return { path: path.toWellFormed(), line, title: whole(title), hover: whole(hover), tone, value, url: url?.toWellFormed() };
+  });
 }
 
 /** The calls that go on now. */
@@ -221,7 +332,7 @@ function ask<T>(call: string, line: () => object): Promise<T> {
   };
   const answered = async (): Promise<T> => {
     // The file is only read yet, which any client may ask for: `ottospace config check`.
-    if (!runs) fail("unavailable", "only in a command or a section's rows, as they run");
+    if (!runs) fail("unavailable", "only in a command, a section's rows, a status item or a city layer's pins, as they run");
     let said: string;
     try {
       said = JSON.stringify(line());

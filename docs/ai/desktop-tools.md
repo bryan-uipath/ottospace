@@ -435,7 +435,8 @@ come first.
    the filled display too, only with the first picture kept (owner, 2026-12-30). **What it did** in the task's
    menu steps through them (`web::Page::Steps`, `assets/steps/page.html`): a page of ours in a pane, as a report is, since it is
    text, two pictures and a layout that folds; the words and what counts as an act are the core's (`audit::shown`).
-   Next: a conversation's rows open their step, a line as a turn ends, and Delete record.
+   A conversation's rows open their step there, by the use's time, its step's; a turn that acted or was refused ends in a
+   line that opens its first (`chat_page::acted`). **Delete record…** asks, then deletes the task's (`Action::AuditDelete`).
 
 2. **Point**: `window_read` (built) and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).

@@ -59,7 +59,7 @@ impl Model {
     /// The name a memory row gives a note saved from checkout `path` (`memory::row`): its
     /// section's repository's, `/code/app` for a worktree of it at `/wt/app/fix` → `app`.
     pub fn memory_place<'a>(&'a self, path: &'a str) -> Option<&'a str> {
-        crate::marks::directory_name(self.memory_owner(path))
+        crate::records::directory_name(self.memory_owner(path))
     }
 
     /// Task `id`'s agent's save, checked: where it goes and what, else why not. Whether its key is

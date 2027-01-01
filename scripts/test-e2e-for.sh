@@ -172,6 +172,39 @@ check "--main, docs alone: main's set all the same" picks tasks_are_kept_between
 check "--main: smoke" picks splits_are_drawn_where_the_layout_says
 check "--main: broad" picks focus_and_close_follow_the_layout
 check "--main: not the rest" sh -c "! printf '%s' \"\$1\" | grep -q '^  the_calendar_says'" _ "$out"
+run "$for_" --main main
+check "--main <base>, docs alone: no more" says "and 0 of 0 affected"
+run "$for_" --main no-such-commit
+check "--main, no such base: its set alone" picks tasks_are_kept_between_runs
+check "--main, no such base: exits 0" [ "$status" = 0 ]
+git -C "$repo" checkout -q case-docs-and-area
+run "$for_" --main main
+check "--main <base>: the area's too" picks the_calendar_says_it_loads_what_failed_and_tries_again
+# Past runs: one test failed every try, an affected one flaked, a broken Mac failed nine; one is slow.
+mkdir -p "$work/past/1" "$work/past/2"
+{ echo '<testsuites><testsuite name="e2e">'
+  echo '<testcase name="cmd_k_clears_a_terminal_and_its_history" time="1"><failure/></testcase>'
+  echo '<testcase name="the_calendar_says_it_loads_what_failed_and_tries_again" time="1"><flakyFailure/></testcase>'
+  echo '<testcase name="the_calendar_band_keeps_its_room_while_it_loads_fails_and_reads" time="9999"/>'
+  echo '</testsuite></testsuites>'; } >"$work/past/1/junit.xml"
+{ echo '<testsuites><testsuite name="e2e">'
+  for n in no_feed_no_timeline page_down_retargets_jump rapid_file_end_reversals same_goal_restores_follow 1 2 3 4 5; do echo "<testcase name=\"$n\"><failure/></testcase>"; done
+  echo '</testsuite></testsuites>'; } >"$work/past/2/junit.xml"
+run "$for_" --main main --history "$work/past"
+check "--history: what failed every try" picks cmd_k_clears_a_terminal_and_its_history
+check "--history: says why" says "failed lately"
+check "--history: not an affected test that flaked" sh -c "! printf '%s' \"\$1\" | grep -q '^  the_calendar_says'" _ "$out"
+check "--history: a test past the time is left to the nightly run" says "left to the nightly run: the_calendar_band_keeps"
+check "--history: nothing of a broken Mac's" sh -c "! printf '%s' \"\$1\" | grep -q '^  page_down_retargets_jump'" _ "$out"
+mkdir "$work/past/3"
+echo "<half" >"$work/past/2/junit.xml"
+echo '<?xml version="1.0" encoding="none-such"?><testsuites/>' >"$work/past/3/junit.xml"
+run "$for_" --main main --history "$work/past"
+check "--history, two unreadable: exits 0" [ "$status" = 0 ]
+check "--history, two unreadable: the first's failure all the same" picks cmd_k_clears_a_terminal_and_its_history
+git -C "$repo" checkout -q case-harness
+run "$for_" --main main
+check "--main <base>, every test reached: never the full suite" sh -c "! printf '%s' \"\$1\" | grep -q 'the full suite'" _ "$out"
 git -C "$repo" checkout -q main
 change harness-helper edit "$e2e" 'fn rect(value: &Value) -> [f64; 4] {' $'fn rect(value: &Value) -> [f64; 4] {\n    let _ = 1;'
 run "$for_" main

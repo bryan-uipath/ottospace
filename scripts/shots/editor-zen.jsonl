@@ -1,0 +1,22 @@
+# ⌃G's editor on a new task, then alone on the display (⌘⇧↵), and back in its box.
+{"cmd":"split"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"keys_typed":"Plan the reader's login"}
+{"cmd":"key","keys":"ctrl-g","as":"user"}
+{"until":"editor.shown","is":true}
+{"cmd":"key","keys":"enter enter","as":"user"}
+{"keys_typed":"## Goal"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"keys_typed":"A reader who signs in lands on the page they asked for, not the front page, whichever way they came in and however long they took."}
+{"cmd":"key","keys":"enter enter","as":"user"}
+{"keys_typed":"## Open questions"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"keys_typed":"- What if the page is gone by then?"}
+{"settle":700}
+{"shot":"editor"}
+{"cmd":"key","keys":"cmd-shift-enter","as":"user"}
+{"settle":700}
+{"shot":"zen"}
+{"cmd":"key","keys":"cmd-shift-enter","as":"user"}
+{"settle":700}
+{"shot":"back"}

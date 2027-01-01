@@ -1740,7 +1740,7 @@ impl Workspace {
                 let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
                 let at = this.window_used(task, of, step, window, cx);
                 if let Ok(png) = &answer {
-                    let behind = this.window_behind(id, window);
+                    let behind = this.window_behind(id, None, window);
                     this.audit(task, (id, AppUse::Look, at, behind), name, None, Some(Ok(png.clone())), cx);
                 }
                 let text = match &answer {

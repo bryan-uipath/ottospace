@@ -322,7 +322,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   then passes is listed as flaky in the summary, with the slowest tests and waits; failure folders
   are an artifact), then `cargo e2e-apps`. A full run (`nightly.yml`, nightly and by hand) is split over two runners, each with its own build;
   each suite runs though an earlier one failed, and the summary names the failed tests. On every
-  push to `main` with main's set of e2e tests, `scripts/e2e-for --main` (`ci.yml` calls it; a newer push cancels the run). While main's or `check` fails, the issue
+  push to `main` with main's set of e2e tests and those affected since its last green commit, `scripts/e2e-for --main <base>` (`ci.yml` calls it; a newer push cancels the run). While main's or `check` fails, the issue
   "main is red" lists the failed tests and the commits since the last green run; it closes itself.
 - `.github/workflows/e2e.yml`, on pull requests with the label `pr-e2e`: `macos.yml` with the e2e
   tests `scripts/e2e-for` selects from the diff (all of them when the diff reaches every test), no app-window
@@ -397,7 +397,7 @@ signing in after a lock. `--curtain-trial` draws it for 30 seconds. `OTTOSPACE_W
 taking no key, to picture it.
 
 A branch's build: `gh workflow run windows.yml --ref <branch>`, then its run's
-`ottospace-worker-windows` artifact.
+`ottospace-worker-windows` artifact. The worker alone, built on a Mac or Linux (what the app carries for Connect…): `scripts/worker-windows`.
 
 ## The worker on Linux
 

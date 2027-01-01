@@ -3,9 +3,9 @@
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
+use crate::inline_input::InlineInput;
 use crate::insets::{Inset, Shown};
 use crate::layout::Axis;
-use crate::marks::MarkInput;
 use crate::review::{ARMED, Base};
 use crate::viewer::{self, Lines, Read, RoutineTab, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
@@ -419,8 +419,6 @@ impl Model {
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                     pane.kind = Kind::File { path: path.clone() };
                 }
-                // A mark of the file it showed stands for it no more.
-                self.marks.forget_pane(id);
                 self.settings_pane = self.settings_pane.filter(|settings| *settings != id);
                 let opener = if named == Some(id) { self.viewers.get(&id).and_then(|view| view.opener) } else { from };
                 self.viewers.insert(id, Viewer::at(&path, at, opener));
@@ -576,7 +574,6 @@ impl Model {
             if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                 pane.kind = Kind::File { path };
             }
-            self.marks.forget_pane(id);
             effects.push(Effect::ViewFile { pane: id });
         }
         if memory {
@@ -662,9 +659,6 @@ impl Model {
         let kind = Kind::File { path: path.to_string() };
         match from.and_then(|from| self.reusable(from)) {
             Some(id) => {
-                if self.pane(id).is_some_and(|pane| pane.kind != kind) {
-                    self.marks.forget_pane(id);
-                }
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                     pane.kind = kind;
                 }
@@ -698,7 +692,6 @@ impl Model {
             && (pane.kind != kind || !same)
         {
             pane.kind = kind;
-            self.marks.forget_pane(id);
             self.viewers.insert(id, Viewer::diff(&path, opener, Some(base)));
             effects.push(Effect::ViewFile { pane: id });
         }
@@ -1279,7 +1272,7 @@ impl Model {
 
     /// A comment's field was typed in: on show again, had the view been scrolled off it.
     pub(super) fn comment_typed(&mut self, effects: &mut Vec<Effect>) {
-        let Some(MarkInput::Comment { pane, .. }) = self.mark_input else { return };
+        let Some(InlineInput::Comment { pane, .. }) = self.inline_input else { return };
         let Some(typed) = self.typed_comment(pane) else { return };
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         let Some([first, last]) = view.insets.span(typed.id) else { return };
@@ -1430,7 +1423,6 @@ impl Model {
                 // The other file's own rename, never this one's.
                 let base = view.base.clone().map(|base| crate::review::Base { from, ..base });
                 *view = Viewer::diff(&path, view.opener, base);
-                self.marks.forget_pane(pane);
                 if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
                     open.kind = Kind::File { path };
                 }
@@ -2153,7 +2145,7 @@ mod tests {
         m.update(Action::ViewerScrolled { pane: id, top: 42, most: 100, page: 20 }.sent_by(Origin::System));
         let layout = m.layout_file(&[], &[], 0);
         let kept = &layout.tabs[0].tab.panes[0].kind;
-        assert_eq!(kept, &crate::marks::RecordKind::File { path: DOC.into(), top: 42, source: false });
+        assert_eq!(kept, &crate::records::RecordKind::File { path: DOC.into(), top: 42, source: false });
         let text = crate::layout_file::write(&layout);
         let mut r = Model::default();
         let parsed = crate::layout_file::parse(&text).expect("it reads back");
@@ -2177,7 +2169,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::OpenDiff { path: DOC.into(), beside: None });
         let kept = m.layout_file(&[], &[], 0).tabs[0].tab.panes[0].kind.clone();
-        assert_eq!(kept, crate::marks::RecordKind::File { path: DOC.into(), top: 0, source: true });
+        assert_eq!(kept, crate::records::RecordKind::File { path: DOC.into(), top: 0, source: true });
     }
 
     #[test]
@@ -2325,7 +2317,7 @@ mod tests {
         assert!(m.viewer_theirs(id) && m.viewer(id).is_some_and(|v| v.caret.is_none() && v.dirty));
         // A crash now: it comes back as its source, which takes its unsaved text back.
         let kept = m.layout_file(&[], &[], 0).tabs[0].tab.panes[0].kind.clone();
-        assert!(matches!(kept, crate::marks::RecordKind::File { source: true, .. }), "{kept:?}");
+        assert!(matches!(kept, crate::records::RecordKind::File { source: true, .. }), "{kept:?}");
         // The file gone under it: still kept, and asked about.
         shell(&mut m, Action::ViewerRead { pane: id, path: DOC.into(), read: Read::Missing });
         assert!(m.viewer(id).is_some_and(|v| v.conflict.is_some()) && m.viewer_unsaved(id));

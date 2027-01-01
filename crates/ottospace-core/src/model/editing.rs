@@ -197,7 +197,7 @@ impl Model {
     /// Closing `panes` ends what the user types in them: a file's text not saved, a comment in the
     /// editor, or a file a program waits for.
     pub(super) fn closes_typed(&self, panes: &[PaneId]) -> bool {
-        let comment = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. })
+        let comment = matches!(&self.inline_input, Some(crate::inline_input::InlineInput::Comment { pane, .. })
             if self.edits_comment() && panes.contains(pane));
         let waits = panes.iter().any(|pane| self.program_edit(*pane).is_some());
         comment || waits || !self.losing(panes).is_empty()
@@ -815,7 +815,6 @@ impl Model {
                 && path == from
             {
                 *path = to.to_string();
-                self.marks.forget_pane(pane.id);
                 effects.push(Effect::ViewFile { pane: pane.id });
             }
         }
@@ -1468,7 +1467,7 @@ mod tests {
         keys(&mut m, &["shift-down", "shift-down"]);
         m.update(Action::ViewerComment { pane: id, line: 1 });
         assert_eq!(m.viewer(id).and_then(|v| v.select), Some([0, 1]), "line 2's start ends it: lines 1 and 2");
-        assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Comment { .. })));
+        assert!(matches!(m.inline_input, Some(crate::inline_input::InlineInput::Comment { .. })));
         let (mut m, id) = opened("a\nb\nc\n");
         m.update(Action::ViewerComment { pane: id, line: 2 });
         assert_eq!(m.viewer(id).and_then(|v| v.select), Some([2, 2]));
@@ -1614,7 +1613,7 @@ mod tests {
         };
         m.update(quote([2, 2], &["three"]).sent_by(Origin::System));
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let on = |m: &Model| {
             let c = &m.diff_comments[0];
             (c.rows, c.lines, c.quote.join("|"), c.outdated)
