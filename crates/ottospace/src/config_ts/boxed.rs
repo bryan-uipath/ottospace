@@ -1,6 +1,9 @@
 //! A repository's `config.ts`, run in macOS's sandbox (`docs/ai/permissions.md`, "The box"): it reads the system, bun and its
 //! run's folder, and nothing else; it writes nothing, starts nothing and has no network. What it says comes by its pipe.
 
+use ottospace_core::ax::truncate;
+use ottospace_core::spoken::one_line;
+
 use super::*;
 
 /// What bun needs to start, as tried; `BUN` and `RUN` are real paths, given beside it.
@@ -16,6 +19,16 @@ const PROFILE: &str = r#"(version 1)
 
 /// Runs `text` for what it registers: city layers alone for now. Never without the box: if it cannot start, this fails.
 pub(super) fn run(bun: &Path, text: &str) -> Result<Registered, String> {
+    let mut all = said(bun, text).map_err(|why| plain(&why))?;
+    all.layers.truncate(8);
+    for own in &mut all.layers {
+        own.title = plain(&own.title);
+        own.actions = own.actions.iter().take(2).map(|name| plain(name)).collect();
+    }
+    Ok(all)
+}
+
+fn said(bun: &Path, text: &str) -> Result<Registered, String> {
     let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
     let bun = bun.canonicalize().map_err(|err| format!("bun: {err}"))?;
     let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
@@ -53,14 +66,27 @@ fn param(name: &str, path: &Path) -> std::ffi::OsString {
     param
 }
 
-/// True for a file in a `.ottospace` folder that is not the user's own (`home`): by the path as given, so that no link
-/// takes it out of the box.
+/// True for a file in a `.ottospace` folder that is not the user's own (`home`): as given, or where its links lead, so
+/// that none takes it out of the box. One whose folder cannot be told is in it.
 pub(super) fn is_for(file: &Path, home: Option<&Path>) -> bool {
-    let Some(folder) = std::path::absolute(file).ok().and_then(|file| Some(file.parent()?.to_path_buf())) else {
+    let given = std::path::absolute(file).ok().and_then(|file| Some(file.parent()?.to_path_buf()));
+    let Some((given, folder)) = given.and_then(|given| Some((given.clone(), given.canonicalize().ok()?))) else {
         return true;
     };
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    folder.file_name().is_some_and(|name| name == ".ottospace") && home.is_none_or(|home| real(home) != real(&folder))
+    if home.and_then(|home| home.canonicalize().ok()).is_some_and(|home| home == folder) {
+        return false;
+    }
+    let led = file.canonicalize().ok().and_then(|file| Some(file.parent()?.to_path_buf()));
+    // The disk may take `.Ottospace` for it.
+    let named = |folder: &PathBuf| folder.file_name().is_some_and(|name| name.eq_ignore_ascii_case(".ottospace"));
+    [Some(given), Some(folder), led].iter().flatten().any(named)
+}
+
+/// What the box said, for a terminal: on one line, no escape in it, 200 characters at most.
+fn plain(said: &str) -> String {
+    // Marks that turn the text round too.
+    let turns = |c: char| matches!(c, '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    truncate(&one_line(&said.replace(turns, "")), 200)
 }
 
 #[cfg(test)]
@@ -99,7 +125,13 @@ cityLayer(tried.join(" ") + " " + Object.keys(process.env).filter((key) => key !
         let why = |text: &str| run(&bun, &format!("import * as t from \"taloplex\";\n{text}")).map(|_| ()).unwrap_err();
         assert!(why("t.command(\"A\", () => {});").ends_with("city layers of its own alone for now"));
         assert!(why("t.forRepo(\"/a\", () => t.cityLayer(\"A\", { pins: () => [] }));").ends_with("alone for now"));
-        assert_eq!(why("throw new Error(\"made up\");"), "line 2: made up");
+        assert_eq!(why("throw new Error(\"made\\x1b]0;up\");"), "line 2: made ]0;up");
+        // What it says by the pipe itself, past `taloplex.ts`.
+        let layers = r#"[{ title: "A\x1b[2J\u202e", actions: [] }]"#;
+        let text = format!(
+            "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync(3, JSON.stringify({{ commands: [], layers: {layers} }}));\nprocess.exit(0);"
+        );
+        assert_eq!(run(&bun, &text).unwrap().layers[0].title, "A [2J");
     }
 
     #[test]
@@ -117,5 +149,14 @@ cityLayer(tried.join(" ") + " " + Object.keys(process.env).filter((key) => key !
         std::fs::create_dir(dir.join("other")).unwrap();
         std::os::unix::fs::symlink(&dir.join("repo"), dir.join("other/.ottospace")).unwrap();
         assert!(boxed(dir.join("other/.ottospace/config.ts")), "a folder that is a link too");
+        std::fs::create_dir(repo.join("sub")).unwrap();
+        std::os::unix::fs::symlink(&repo, dir.join("named")).unwrap();
+        std::fs::write(repo.join("own.ts"), "").unwrap();
+        std::os::unix::fs::symlink(repo.join("own.ts"), dir.join("led.ts")).unwrap();
+        for file in ["repo/.ottospace/sub/../own.ts", "named/own.ts", "led.ts", "gone/config.ts"] {
+            assert!(boxed(dir.join(file)), "{file}");
+        }
+        std::fs::create_dir_all(dir.join("cased/.Ottospace")).unwrap();
+        assert!(boxed(dir.join("cased/.Ottospace/config.ts")));
     }
 }
