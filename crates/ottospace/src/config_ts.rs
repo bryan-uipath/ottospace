@@ -1469,6 +1469,8 @@ command(\"Codes\", async () => {{
             (titles(&wrong[1].1), wrong.len(), titles(&wrong[2].1).len()),
             (vec!["Atlas".into(), "beacon".into()], 5, 0)
         );
+        std::fs::write(dir.join("notes/weekly/odd.md"), b"- [ ] \xff\n").unwrap();
+        assert_eq!(read(&[], "weekly/odd.md").unwrap()[0].1[0].tone, Some(Tone::Error), "no text");
         // Names as `explorer::natural` orders them; headings as the note has them, a bare one ending the last.
         for (name, title) in [("b", "Éclair"), ("c", "Zulu"), ("d", "zulu 10"), ("e", "zulu 2")] {
             write(&format!("areas/{name}.md"), &format!("# {title}\n"));

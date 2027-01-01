@@ -8,10 +8,11 @@ const DAY = 86_400_000;
 const NOTE_BYTES = 256 * 1024;
 const short = (path: string) => (path.startsWith(`${homedir()}/`) ? `~${path.slice(homedir().length)}` : path);
 
+const less = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /** Names as Taloplex lists them: case aside, `2` before `10`. */
 function names(a: string, b: string): number {
   const [x, y] = [a, b].map((name) => name.toLowerCase().split(/([0-9]+)/));
-  const less = (p: string | number, q: string | number) => (p < q ? -1 : p > q ? 1 : 0);
   for (let at = 0; at < Math.min(x.length, y.length); at++) {
     // Every second part is a number, of any length.
     const [p, q] = at % 2 ? [x[at], y[at]].map((digits) => digits.replace(/^0+/, "")) : [x[at], y[at]];
@@ -165,7 +166,7 @@ function ordered(all: Note[], placed: string[]): Note[] {
   const due = (note: Note) => note.due ?? "9999-99";
   return [...all].sort(
     (a, b) =>
-      rank(a) - rank(b) || (a.priority ?? 9) - (b.priority ?? 9) || names(due(a), due(b)) || names(a.title, b.title) || names(a.path, b.path),
+      rank(a) - rank(b) || (a.priority ?? 9) - (b.priority ?? 9) || names(due(a), due(b)) || names(a.title, b.title) || less(a.path, b.path),
   );
 }
 
@@ -212,7 +213,7 @@ function todos(dir: string, pattern: string): Todo[] {
   if (!is.isFile() || !realpathSync(note).startsWith(`${realpathSync(dir)}/`)) throw new Error("todo_note is a link, a folder or outside your notes");
   if (is.size > NOTE_BYTES) throw new Error("your to-do note is over 256 KB");
   let under = "";
-  const all = parts(readFileSync(note, "utf8")).lines.flatMap((line) => {
+  const all = parts(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(note))).lines.flatMap((line) => {
     const head = heading(line);
     if (head !== null) under = /^todos?$/i.test(head.replace(/[^\p{L}\p{N}]/gu, "")) ? "" : head;
     const [, words] = /^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(.+)$/.exec(line) ?? [];
@@ -228,16 +229,35 @@ section("Projects (config.ts)", {
     const [dir, pattern, known] = [await settings.get("notes_dir"), await settings.get("todo_note"), await projects.list()];
     if (!dir || !stat(dir)) throw new Error("your notes folder is not there");
     const { placed, used } = kept();
-    const all = ordered(notesIn(`${dir}/projects`), placed);
-    const areas = ordered(notesIn(`${dir}/areas`), placed);
+    const read = [notesIn(`${dir}/projects`), notesIn(`${dir}/areas`)];
+    const [all, areas] = read.map((notes) => ordered(notes, placed));
     const resources = ordered(notesIn(`${dir}/resources`, true), placed);
     const tags = new Map(known.map((tag) => [tag.name.toLowerCase(), tag]));
-    // Of two of one name, the first has its tasks.
-    const owners = new Map([...all, ...areas].reverse().map((note) => [note.name.toLowerCase(), note]));
+    // Of two of one name, the first read has its tasks, wherever it is placed.
+    const owners = new Map(read.flat().reverse().map((note) => [note.name.toLowerCase(), note]));
     const tasksOf = (note: Note) => (owners.get(note.name.toLowerCase()) === note ? (tags.get(note.name.toLowerCase())?.tasks ?? []) : []);
 
-    // A section has 3,000 rows at most: what is over those always there is for the files of open folders.
-    let left = 2900 - 500 - all.length - areas.length - resources.length - known.reduce((sum, { tasks }) => sum + tasks.length, 0);
+    const todo = (): Row[] => {
+      const heads = Map.groupBy(todos(dir, pattern ?? "todo.md"), ({ under }) => under);
+      const boxes = (those: Todo[] = []) => those.map(({ words }): Row => ({ title: words, check: false }));
+      const plain = boxes(heads.get(""));
+      heads.delete("");
+      return [...plain, ...[...heads].map(([title, those]): Row => ({
+        title, key: `to do: ${title}`, folded: /backlog|someday|done/i.test(title), rows: boxes(those),
+      }))];
+    };
+    // A to-do note that does not read hides no project.
+    const why = (thrown: unknown): Row[] => [{ title: thrown instanceof Error ? thrown.message : String(thrown), tone: "error" }];
+    let dos: Row[];
+    try { dos = todo(); } catch (thrown) { dos = why(thrown); }
+
+    // A section has 3,000 rows at most: what the rest leaves is for the files of open folders. Each open
+    // heading may add one row: a lone note's own, or how many more there are. 5: the headings at the top.
+    const sum = (counts: number[]) => counts.reduce((all, one) => all + one, 5);
+    let left = 3000 - sum([
+      ...dos.map(({ rows }) => 1 + (rows?.length ?? 0)), all.length, areas.length, resources.length, unfolded.length,
+      ...known.map(({ tasks }) => tasks.length),
+    ]);
     // What a folder holds, read once it is open; so are those in it. `deep`: the headings over it. `agents`: an agent wrote
     // it, as all in a project's folder `ai`; null: not said, of a resource.
     const inside = (folder: string, deep: number, agents: boolean | null): Row[] => {
@@ -294,28 +314,16 @@ section("Projects (config.ts)", {
       placed.includes(note.path) || !!note.priority || !!note.due || Date.now() - note.changed < 30 * DAY ||
       !!tags.get(note.name.toLowerCase())?.focused || tasksOf(note).length > 0;
 
-    const todo = (): Row[] => {
-      const heads = Map.groupBy(todos(dir, pattern ?? "todo.md"), ({ under }) => under);
-      const boxes = (those: Todo[] = []) => those.map(({ words }): Row => ({ title: words, check: false }));
-      const plain = boxes(heads.get(""));
-      heads.delete("");
-      return [...plain, ...[...heads].map(([title, those]): Row => ({
-        title, key: `to do: ${title}`, folded: /backlog|someday|done/i.test(title), rows: boxes(those),
-      }))];
-    };
-    // A to-do note that does not read hides no project.
-    const why = (thrown: unknown): Row[] => [{ title: thrown instanceof Error ? thrown.message : String(thrown), tone: "error" }];
-    let dos: Row[];
-    try { dos = todo(); } catch (thrown) { dos = why(thrown); }
-
     // One folded at the start gives its rows once it is open.
-    const closed = (title: string, rows: Row[]): Row => ({ title, folded: true, count: rows.length, rows: unfolded.includes(title) ? rows : "later" });
+    const closed = (title: string, notes: Note[], row: (note: Note) => Row): Row => ({
+      title, folded: true, count: notes.length, rows: unfolded.includes(title) ? notes.map(row) : "later",
+    });
     return [
       { title: "To do", rows: dos },
       { title: "Active", rows: all.filter(active).map(withTasks) },
-      closed("Quiet", all.filter((note) => !active(note)).map(withTasks)),
+      closed("Quiet", all.filter((note) => !active(note)), withTasks),
       { title: "Areas", rows: areas.map(withTasks) },
-      closed("Resources", resources.map((note) => row(note, [], null))),
+      closed("Resources", resources, (note) => row(note, [], null)),
     ].filter(({ count, rows }: Row) => count ?? rows?.length);
   },
 });

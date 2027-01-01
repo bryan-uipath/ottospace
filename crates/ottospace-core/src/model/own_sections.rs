@@ -382,10 +382,13 @@ impl Model {
         all.collect::<std::collections::BTreeSet<_>>().into_iter().take(MOST_ROWS).cloned().collect()
     }
 
-    /// A heading on show is open and its rows were not asked for.
-    fn own_lacks(&self, asked: &Asked) -> bool {
+    /// A heading on show is open and its rows were not asked for. At once if the user opened it; one that came open waits, as
+    /// a file may give another name at each read.
+    fn own_lacks(&self, asked: &Asked, since: u64) -> bool {
         let id = asked.of.id;
-        let open = |line: &Line| line.later && !self.own_folded(id, line) && !asked.unfolded.contains(&line.own);
+        let due = |line: &Line| since >= AGAIN_MS || self.own.folds.contains_key(&(id, line.fold.clone()));
+        let open =
+            |line: &Line| line.later && !self.own_folded(id, line) && !asked.unfolded.contains(&line.own) && due(line);
         self.own_lines(id).into_iter().any(open)
     }
 
@@ -444,7 +447,7 @@ impl Model {
                 (opened && self.own_held(of.id).is_some())
                     || asked.ended.map(|at| now.saturating_sub(at)).is_some_and(|since| {
                         let changed = || asked.names.as_ref().is_some_and(|names| *names != self.names_listed());
-                        since >= READ_EVERY_MS || self.own_lacks(asked) || since >= AGAIN_MS && changed()
+                        since >= READ_EVERY_MS || self.own_lacks(asked, since) || since >= AGAIN_MS && changed()
                     })
             }
             _ => true,
@@ -740,10 +743,15 @@ mod tests {
         // It still says later: not asked again and again.
         answer(&mut m, 2, 1, Ok(&quiet));
         assert!(!m.own_due(false, 2));
+        // One that comes open is waited for a little: its name may be another each time.
+        let named = |at: u32| format!(r#"[{{"title": "{at}", "rows": [], "later": true}}]"#);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 3, 2, Ok(&named(1)));
+        assert!(!m.own_due(false, 2) && m.own_due(false, 2 + AGAIN_MS));
         // Under another heading by now, and open there.
         let open = closed.replace(r#""rows": [], "later": true"#, r#""rows": [{"title": "README.md"}]"#);
         step(&mut m, Step::SectionRead);
-        answer(&mut m, 3, 2, Ok(&format!(r#"[{{"title": "Active", "rows": [{open}]}}]"#)));
+        answer(&mut m, 4, 2, Ok(&format!(r#"[{{"title": "Active", "rows": [{open}]}}]"#)));
         let titles: Vec<_> = m.own_lines(0).iter().map(|line| line.title.as_str()).collect();
         assert_eq!(titles, ["Active", "Atlas", "README.md"]);
     }
