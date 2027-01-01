@@ -106,7 +106,7 @@ export type Workspaces = {
 export type Task = {
   id: number;
   title: string;
-  /** The heading it is under in the Tasks list. */
+  /** What it waits for. The Tasks list has `captured` and `on_hold` under Later. */
   group: "needs_you" | "running" | "sleeping" | "captured" | "on_hold" | "done";
   state: "captured" | "triaged" | "running" | "needs_you" | "review" | "stale" | "parked" | "done" | "cleaned";
   /** 1, the highest, to 9. */
@@ -128,7 +128,7 @@ export type Task = {
 };
 
 export type Tasks = {
-  /** Those of the Tasks list, in its order, as they are now. */
+  /** Your tasks as they are now, by `group`, then the most urgent, then the oldest. One you snoozed is not there until it is back. */
   list(): Promise<Task[]>;
 };
 

@@ -24,6 +24,7 @@ use ottospace_core::model::own_layers::Pin;
 use ottospace_core::model::own_sections::Row;
 use ottospace_core::model::own_status::{self, Allowed, Item, Looks, OwnStatus};
 use ottospace_core::model::own_tags::{Kept, Mark, Tag, tags_title};
+use ottospace_core::model::remote::TaskRow;
 use ottospace_core::model::tag_context::{Context as TagContext, context_title};
 use ottospace_core::model::what_runs;
 use ottospace_core::projects::READ_EVERY_MS;
@@ -445,6 +446,18 @@ impl Answers {
     }
 }
 
+/// The tasks as JSON, no live pass nor `token` in them: hidden in each text, as in the JSON `\\b` may be half an escape.
+fn listed(mut rows: Vec<TaskRow>, token: &str) -> String {
+    for row in &mut rows {
+        let TaskRow { title, project, repo, agent, doing, .. } = row;
+        for text in [Some(title), project.as_mut(), repo.as_mut(), agent.as_mut(), doing.as_mut()].into_iter().flatten()
+        {
+            *text = crate::remote::hidden(text, token);
+        }
+    }
+    serde_json::json!(rows).to_string()
+}
+
 /// Sends a run's questions to the main loop, which `wake` wakes, and waits `most` for each answer.
 fn of_model(asks: Sender<Asked>, wake: fn(), most: Duration) -> Box<dyn Fn(Ask) -> Result<String, Refused> + Send> {
     Box::new(move |ask| {
@@ -739,10 +752,7 @@ impl Workspace {
     pub(crate) fn answer_config_ts(&self) {
         for (ask, answer) in self.config_ts.asked.1.try_iter() {
             let said = match ask {
-                Ask::Tasks => {
-                    let rows = serde_json::json!(self.model.remote_tasks()).to_string();
-                    Ok(self.remote.hide(&rows, config::get().home.as_deref()))
-                }
+                Ask::Tasks => Ok(listed(self.model.remote_tasks(), &self.remote.secret(config::get().home.as_deref()))),
                 _ => Err(Refused::Unavailable),
             };
             // A run that gave up has gone.
@@ -1307,6 +1317,20 @@ command(\"Codes\", async () => {{
         // The file's top level, which a client may run, gets none.
         let top = "import { tasks } from \"taloplex\";\nawait tasks.list();";
         assert!(run(&bun, top, None, None).is_err_and(|why| why.contains("tasks.list: only in a command")));
+    }
+
+    /// A title whose JSON has the token across an escape (a backspace is `\\b`) is still read.
+    #[test]
+    fn listed_tasks_hide_the_token_and_stay_json() {
+        let mut model = ottospace_core::model::Model::default();
+        let token = format!("b{}", "a".repeat(63));
+        for title in [format!("open /v1/{token}/"), format!("\u{8}{}", "a".repeat(63))] {
+            let (state, tab, assign) = (ottospace_core::tasks::State::Captured, None, Default::default());
+            model.update(Action::TaskAdd { title, priority: 3, state, tab, assign }.sent_by(Origin::User));
+        }
+        let said: serde_json::Value = serde_json::from_str(&listed(model.remote_tasks(), &token)).unwrap();
+        assert_eq!(said[0]["title"], format!("open /v1/{}/", crate::pass::HIDDEN));
+        assert_eq!(said[1]["title"], format!("\u{8}{}", "a".repeat(63)));
     }
 
     /// A section's rows as its file gives them, or what is wrong with them. With the bun of this machine.

@@ -2765,7 +2765,7 @@ section("Notes", {
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
 most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why; another workspace's open
 nothing, and go if it fails. It may ask what a command may
-(`skills.list()`, `tasks.list()`: the Tasks list as it is now, `workspace.current()`: the workspace's `{ name, folder }`, or null), but not open a file: `await open.file(path)` is a
+(`skills.list()`, `tasks.list()`: your tasks as they are now, without those you snoozed, `workspace.current()`: the workspace's `{ name, folder }`, or null), but not open a file: `await open.file(path)` is a
 command's, and opens nothing while a box, the palette or the key reference is up. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
 
 ### A status bar item of your own

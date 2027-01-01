@@ -4,7 +4,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -58,9 +58,14 @@ fn token_path(home: &Path) -> PathBuf {
     home.join("remote").join("token")
 }
 
-/// The token in `path`, if it is a whole one.
+/// The token in `path`, if it is a whole one. A pipe there is none, and no wait.
 fn kept(path: &Path) -> Option<String> {
-    let token = fs::read_to_string(path).ok()?;
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut token = String::new();
+    file.take(1_024).read_to_string(&mut token).ok()?;
     let token = token.trim();
     (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then(|| token.to_string())
 }
@@ -256,10 +261,10 @@ impl Listener {
         let _ = to.send(sealed(reply, token));
     }
 
-    /// `text` as what leaves Rust may have it: no live pass, nor its token. Off, the token in `home` opens it once on again.
-    pub(crate) fn hide(&self, text: &str, home: Option<&Path>) -> String {
+    /// The token to hide (`hidden`); empty: none. Off, the one in `home` opens it once on again.
+    pub(crate) fn secret(&self, home: Option<&Path>) -> String {
         let running = self.running.as_ref().map(|running| running.token.clone());
-        hidden(text, &running.or_else(|| kept(&token_path(home?))).unwrap_or_default())
+        running.or_else(|| kept(&token_path(home?))).unwrap_or_default()
     }
 
     /// A device waits for a new task's line to be read: the loop keeps looking (`Workspace::load`).
@@ -288,7 +293,7 @@ fn logged(running: &Running, failed: &[(SocketAddr, io::Error)], port: u16) {
 }
 
 /// `text` with every live pass and `token` as `HIDDEN`.
-fn hidden(text: &str, token: &str) -> String {
+pub(crate) fn hidden(text: &str, token: &str) -> String {
     let hidden = crate::pass::hide(text);
     match token.is_empty() {
         true => hidden.into_owned(),
@@ -611,14 +616,17 @@ mod tests {
     }
 
     #[test]
-    fn a_listener_that_is_off_hides_the_token_it_would_have() {
+    fn a_listener_that_is_off_has_the_token_it_would_have_to_hide() {
         let home = Scratch::dir(&format!("ottospace-remote-hide-{}", std::process::id()));
-        let (off, text) = (Listener::default(), |token: &str| format!("open http://h:7878/v1/{token}/"));
-        let made = text(&"ab".repeat(32));
-        assert_eq!(off.hide(&made, Some(&home)), made, "none made yet");
+        let off = Listener::default();
+        assert_eq!(off.secret(Some(&home)), "", "none made yet");
         assert!(!token_path(&home).exists(), "nor made by a look");
         let token = token(&home).unwrap();
-        assert_eq!(off.hide(&text(&token), Some(&home)), text(crate::pass::HIDDEN));
+        assert_eq!(off.secret(Some(&home)), token);
+        // A pipe in its place, which nobody writes: no wait.
+        fs::remove_file(token_path(&home)).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(token_path(&home)).status().unwrap().success());
+        assert_eq!(off.secret(Some(&home)), "");
     }
 
     #[test]

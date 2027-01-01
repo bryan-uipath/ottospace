@@ -134,7 +134,7 @@ pub enum Ask {
     Skills,
     /// The workspace it was run in: its repository's name and its folder.
     Workspace,
-    /// The Tasks list, as it is now (`Model::remote_tasks`).
+    /// The tasks, as they are now (`Model::remote_tasks`).
     Tasks,
     /// A file in the viewer.
     Open(String),
