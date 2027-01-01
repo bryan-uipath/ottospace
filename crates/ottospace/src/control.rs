@@ -351,6 +351,11 @@ pub enum Request {
         output: serde_json::Map<String, serde_json::Value>,
         #[serde(default)]
         packets: Option<Vec<ottospace_core::factory_log::Finding>>,
+        /// A reviewer's: `approve`, `changes` (with `findings`) or `escalate`.
+        #[serde(default)]
+        decision: Option<String>,
+        #[serde(default)]
+        findings: Vec<String>,
     },
     /// Saves a note to the memory of the agent of the live task named by the caller's pass
     /// (`<agent>.memory.md` in the agents folder): `scope` `general` (the default) or `repo`, the

@@ -214,7 +214,9 @@ impl Model {
     /// `subject` is a started task whose replies the limit holds: not a call's, nor the dispatcher's.
     pub(super) fn limited(&self, subject: &Subject) -> bool {
         let Some(task) = subject.task().and_then(|id| self.tasks.live(id)) else { return false };
-        let alone = task.board.is_none() && self.tasks.host(task.id) == task.id && !task.dispatched;
+        // A round over holds no place.
+        let called = task.board.as_ref().is_some_and(|call| call.round.is_none() || call.phase.goes());
+        let alone = !called && self.tasks.host(task.id) == task.id && !task.dispatched;
         let begun = self.chat(subject).is_some_and(|chat| !chat.transcript.preview);
         let held = self.room_on(task.machine).is_some() || self.room_repo(task).is_some_and(|r| self.repo_most(r) > 0);
         self.later.read && held && alone && begun && task.undone()
@@ -774,15 +776,15 @@ pub(super) mod tests {
         assert!(m.refusal(&open, Origin::Socket).is_some());
         m.update(open.sent_by(Origin::User));
         let items = m.row_menu().unwrap().1;
-        assert_eq!(items, [0, 1, 2, 3, 4, 5].map(Item::RepoLimit));
-        assert_eq!(m.menu_label(items[1]), "✓ 1 task at once");
-        let effects = m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
+        assert_eq!((items[0], &items[1..]), (Item::NewWorktree, &[0, 1, 2, 3, 4, 5].map(Item::RepoLimit)[..]));
+        assert_eq!(m.menu_label(items[2]), "✓ 1 task at once");
+        let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
         assert!(matches!(&effects[..], [Effect::SaveRepos { dirs }] if dirs[0].max_running_tasks == 0), "{effects:?}");
         let effects = tick(&mut m, 1_100);
         assert_eq!(began(&mut m, &effects), [waits]);
         // `OTTOSPACE_REPOS` names the list: no entry to keep it in.
         m.repo_dirs.fixed = true;
-        assert!(m.menu_items(&row).is_empty());
+        assert_eq!(m.menu_items(&row), [Item::NewWorktree]);
     }
 
     /// ⌘↵ in the conversation of a task in line was its Done: it starts it, over the limit, with what is written.

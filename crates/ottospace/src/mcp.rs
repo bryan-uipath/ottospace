@@ -407,8 +407,10 @@ const TOOLS: [Tool; 61] = [
             ("done", "boolean", "false: you could not", true),
             ("summary", "string", "what you did, or why not", true),
             ("pr", "string", "its pull request", false),
-            ("output", "object", "the fields you were asked for", false),
+            ("output", "object", "", false),
             ("packets", "packets", "", false),
+            ("decision", "string", "", false),
+            ("findings", "array", "", false),
         ],
     },
     Tool {

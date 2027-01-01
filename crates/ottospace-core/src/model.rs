@@ -1357,10 +1357,10 @@ pub enum Action {
         axis: Axis,
     },
     /// A repository's → in Repos: its workspace (as `RepoClick`), the new-task box open there for
-    /// that repository. Only the user's.
+    /// that repository. Its + (`axis`: none): the box alone, over the workspace on show. Only the user's.
     RepoNewTask {
         path: String,
-        axis: Axis,
+        axis: Option<Axis>,
     },
     /// A project's + in Projects: the new-task box, that project picked in it. Only the user's.
     ProjectNewTask {
@@ -1372,7 +1372,7 @@ pub enum Action {
         path: String,
         fold: Option<bool>,
     },
-    /// The user's + on a repository's name: a field in its rows for a new worktree's branch.
+    /// New worktree… in a repository's menu: a field in its rows for a new worktree's branch.
     /// `InlineSubmit` asks the shell to make it (`Effect::AddWorktree`).
     WorktreeEdit {
         repo: String,
@@ -1862,6 +1862,10 @@ pub enum Action {
     /// Another app came to the front, or another Space shows, while the Curtain is up: the
     /// shell's alone.
     CurtainFrontLost,
+    /// What this Mac's own worker runs for other Macs, read while the Curtain is up. The shell's alone.
+    SetHosted {
+        jobs: Vec<crate::curtain::Hosted>,
+    },
     /// The power source and the battery's charge (percent; None with no battery), at launch and
     /// on each change. The shell's alone.
     SetPower {
@@ -4734,7 +4738,7 @@ impl Action {
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
-                | Action::RepoNewTask { .. }
+                | Action::RepoNewTask { axis: Some(_), .. }
                 | Action::ProjectNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
@@ -5210,6 +5214,7 @@ impl Action {
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
+            | Action::SetHosted { .. }
             | Action::SetPower { .. }
             | Action::LimitsAsk { .. }
             | Action::WorkerPaired { .. }
@@ -5647,6 +5652,7 @@ impl Action {
                 | config_ts::Step::BuiltIn { .. }
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
+                | config_ts::Step::RowOpen { .. }
                 | config_ts::Step::ItemSaid { .. }
                 | config_ts::Step::TagsSaid { .. }
                 | config_ts::Step::Ended { .. }
@@ -5735,6 +5741,7 @@ impl Action {
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
+            | Action::SetHosted { .. }
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. }
             | Action::AgentOpen { .. }
@@ -6769,6 +6776,8 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
         ask: u64,
+        /// The rows open in it, by key, else title.
+        unfolded: Vec<String>,
     },
     /// Read its status item `id` (`config_ts::Step::ItemSaid`), of the text kept of `hash`.
     ConfigTsItem {
@@ -8830,6 +8839,10 @@ pub struct Model {
     /// The repository whose city the Curtain shows, by its folder (`curtain_pick`). Not in the state: a path.
     #[serde(skip)]
     pub(crate) curtain_city: Option<String>,
+    /// What this Mac's worker runs for other Macs (`SetHosted`): the Curtain alone counts it. Not in the
+    /// state: paths.
+    #[serde(skip)]
+    pub(crate) hosted: Vec<crate::curtain::Hosted>,
     /// The Factories section's list. Not in the state: names and paths are the user's (`factories_bar`).
     #[serde(skip)]
     pub factories: crate::factories::Factories,
@@ -9376,6 +9389,7 @@ impl Default for Model {
             curtain: None,
             curtain_noted: false,
             curtain_city: None,
+            hosted: Vec::new(),
             factories: Default::default(),
             applets: Default::default(),
             history: crate::history::History::default(),
@@ -9968,6 +9982,7 @@ impl Model {
             }
             Action::CurtainAnswer { .. } if origin != Origin::System => Some(crate::curtain::SYSTEMS_ALONE),
             Action::CurtainFrontLost if origin != Origin::System => Some(crate::curtain::FRONT_SHELLS),
+            Action::SetHosted { .. } if origin != Origin::System => Some(crate::curtain::HOSTED_SHELLS),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
@@ -10815,18 +10830,18 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.inline_input.is_some();
-        // The open box takes the machine itself.
-        let held = held && !(matches!(action, Action::MachineNewTask { .. }) && self.composing());
-        if matches!(
+        // The open box takes the machine, or a repository's +, itself.
+        let picks = matches!(action, Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. });
+        let held = held && !(picks && self.composing());
+        let opens = matches!(
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
                 | Action::HostUnclone { .. }
-                | Action::MachineNewTask { .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
-        ) && held
-        {
+        );
+        if (picks || opens) && held {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
@@ -14741,6 +14756,8 @@ impl Model {
             Action::CurtainAnswer { .. } => {}
             Action::CurtainFrontLost if !self.by_user => self.curtain_front_lost(effects),
             Action::CurtainFrontLost => {}
+            Action::SetHosted { jobs } if !self.by_user => self.hosted = jobs,
+            Action::SetHosted { .. } => {}
             Action::SetPower { power, battery } if !self.by_user => {
                 self.awake.power = power;
                 self.awake.battery = battery;
@@ -15778,7 +15795,12 @@ impl Model {
         if let Some(task) = id.task() {
             self.move_drop(task);
             self.back_drop(task, effects);
+            // A round's Stop stops its members: the task's own agent, asked nothing by it, stays.
+            let stays = self.call_waits(task) && self.round_holds(task);
             self.call_stop(task, effects);
+            if stays {
+                return;
+            }
         }
         // A resume waiting on its read is asked for no more, nor a switch of view.
         self.awaiting.retain(|subject| *subject != id);
@@ -15834,7 +15856,13 @@ impl Model {
                 let authoring =
                     task.and_then(|task| self.routine_authoring(task).or_else(|| self.agent_authoring(task))).is_some();
                 let dev_repo = self.bug_repo.as_deref();
-                Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone(), dev_repo) })
+                let reads = subject.task().is_some_and(|id| self.task_reads(id));
+                let mut added =
+                    agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone(), dev_repo) };
+                if reads {
+                    added.tools = &agents::READER_OWN;
+                }
+                Some(added)
             }
             _ => None,
         };
@@ -20128,9 +20156,9 @@ impl Model {
         self.repos.iter().find(of).map(|repo| repo.path.clone())
     }
 
-    /// The user's +: a field in the repository's rows for the branch of a new worktree. None
+    /// New worktree…: a field in the repository's rows for the branch of a new worktree. None
     /// while no folder is set for worktrees (a test run with no folder of its own).
-    fn worktree_edit(&mut self, repo: String, effects: &mut Vec<Effect>) {
+    pub(crate) fn worktree_edit(&mut self, repo: String, effects: &mut Vec<Effect>) {
         if !self.repos.iter().any(|r| r.path == repo) || !self.inline_may_start() {
             return;
         }
@@ -21345,6 +21373,7 @@ mod tests {
         Action::CurtainPoint { .. },
         Action::CurtainAnswer { .. },
         Action::CurtainFrontLost,
+        Action::SetHosted { .. },
         Action::SetPower { .. },
         Action::LimitsAsk { .. },
         Action::WorkerPaired { .. },
@@ -21691,7 +21720,7 @@ mod tests {
             Action::RepoRemove { path: text() },
             Action::OpenRepo { path: text(), axis: Right },
             Action::RepoClick { path: text(), axis: Right },
-            Action::RepoNewTask { path: text(), axis: Right },
+            Action::RepoNewTask { path: text(), axis: Some(Right) },
             Action::ProjectNewTask { path: text() },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
@@ -22222,6 +22251,7 @@ mod tests {
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
+            Action::SetHosted { jobs: Vec::new() },
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
             Action::NoticeSaid {
                 notice: crate::notice::Notice { kind: crate::notice::Kind::Told, text: text() },
@@ -23698,6 +23728,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
+                    Action::SetHosted { .. } if origin == Origin::Socket => Some(crate::curtain::HOSTED_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
@@ -26912,7 +26943,7 @@ mod tests {
     fn a_repos_arrow_opens_the_new_task_box_in_its_workspace_for_that_repository() {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
-        let arrow = |path: &str| Action::RepoNewTask { path: path.into(), axis: Right };
+        let arrow = |path: &str| Action::RepoNewTask { path: path.into(), axis: Some(Right) };
         // No workspace yet: one of its own, its terminal, the box over it.
         m.update(arrow("/code/app-2"));
         assert_eq!(
@@ -26942,6 +26973,33 @@ mod tests {
         assert_eq!(m.refusal(&arrow("/code/app"), Origin::Socket), Some(worktrees::NEW_TASK_USERS));
         m.update(arrow("/code/app").sent_by(Origin::Socket));
         assert_eq!((m.space(), m.compose.is_none()), (&Owner::Home, true));
+    }
+
+    /// The user's + on a repository: the new-task box for it over what is on show, its choice over
+    /// the draft's; its menu makes the worktree.
+    #[test]
+    fn a_repos_plus_opens_the_new_task_box_for_it_where_the_user_is() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
+        let plus = |path: &str| Action::RepoNewTask { path: path.into(), axis: None };
+        let shown =
+            |m: &Model| (m.space().clone(), m.workbooks.list.len(), m.mode(), m.compose_picked.repo.clone().unwrap());
+        m.update(plus("/code/zed"));
+        assert_eq!(shown(&m), (WORKSPACE, 1, Mode::Compose, "zed".into()));
+        // The box open with words in it: they stay, for the repository pressed last.
+        keys(&mut m, "mine");
+        m.update(plus("/code/app"));
+        assert_eq!((shown(&m), line(&m)), ((WORKSPACE, 1, Mode::Compose, "app".into()), "mine"));
+        m.update(Action::ComposeEscape);
+        assert_eq!(m.refusal(&plus("/code/app"), Origin::Socket), Some(worktrees::NEW_TASK_USERS));
+        // New worktree… is its menu's first, though the list is fixed: the field opens.
+        let dirs = repos::RepoDirs { worktrees: Some("/wt".into()), fixed: true, ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::ToggleSection { section: Section::Repos });
+        m.update(Action::RowMenu { row: ListRow::RepoHead("/code/zed".into()).into(), dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert!(matches!(&m.inline_input, Some(InlineInput::Worktree { repo, .. }) if repo == "/code/zed"));
     }
 
     /// The Repos list of `listed`, its worktree on branch `fix/login`, and a second repository.
@@ -33735,7 +33793,7 @@ mod tests {
     }
 
     #[test]
-    fn the_users_plus_takes_a_branch_and_asks_for_a_worktree_in_the_repositorys_folder() {
+    fn new_worktree_takes_a_branch_and_asks_for_a_worktree_in_the_repositorys_folder() {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
         let edit = Action::WorktreeEdit { repo: "/code/app".into() };
@@ -35495,6 +35553,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
+                    Action::SetHosted { .. } if origin == Origin::Socket => Some(crate::curtain::HOSTED_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }

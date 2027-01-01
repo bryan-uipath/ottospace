@@ -85,6 +85,9 @@ With Taloplex on both Macs, one can run tasks the other sends it (experimental):
    When both show the same six digits: Allow there, then Pair here.
 3. Add folder… in the window grants a folder tasks may work in. The worker starts at each login from then on.
 
+With Taloplex running on that Mac too, its Curtain shows what the worker runs: list the granted folder in its Repos, and
+its city comes up as tasks work in it.
+
 The worker is inside the app, so `osi update` brings a new one; a running one moves to it with `osi worker restart`
 (refused while tasks run on it; `--force` ends them). Over SSH, with no window: `osi worker pair <address>`, and
 `ottospace-worker`'s other commands the same way (`osi worker status`). `osi uninstall` stops it and its start at login;

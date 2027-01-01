@@ -1298,8 +1298,7 @@
             "description": "its pull request"
           },
           "output": {
-            "type": "object",
-            "description": "the fields you were asked for"
+            "type": "object"
           },
           "packets": {
             "type": "array",
@@ -1323,6 +1322,15 @@
                   "type": "string"
                 }
               }
+            }
+          },
+          "decision": {
+            "type": "string"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         },
