@@ -88,6 +88,11 @@ const PICKS: [Pick; 10] = [
 ];
 
 impl Pick {
+    /// It colours the buildings: a layer of `config.ts` that gives heat takes its place.
+    pub fn ground(self) -> bool {
+        matches!(self, Pick::Colours | Pick::Hotspots | Pick::Fixes)
+    }
+
     /// Its name; of how the rest looks, under a heading that says so (`REST`).
     pub fn name(self) -> &'static str {
         match self {

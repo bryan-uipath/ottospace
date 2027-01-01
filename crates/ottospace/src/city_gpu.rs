@@ -163,12 +163,20 @@ pub struct Boxes {
 
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
-        Self::for_city(scene, (glass, Rest::Glass), &Default::default(), &Default::default(), &scene.blocks, false)
+        Self::for_city(
+            scene,
+            (glass, Rest::Glass, false),
+            &Default::default(),
+            &Default::default(),
+            &scene.blocks,
+            false,
+        )
     }
 
     pub fn for_city(
         scene: &Scene,
-        (glass, rest): (bool, Rest),
+        // `heat`: its buildings' colours are a layer's heat, which a change dims in none, solid but where it changed one.
+        (glass, rest, heat): (bool, Rest, bool),
         plan: &ottospace_core::atlas::Atlas,
         changes: &crate::city::Changes,
         uncut: &[Block],
@@ -176,11 +184,12 @@ impl Boxes {
     ) -> Self {
         let delays = scene.rise_delays();
         let review = !scene.changes.is_empty();
+        let rest = if heat { Rest::Solid } else { rest };
         let changed = |i: usize| scene.changes.get(i).is_some_and(Option::is_some);
         let ground = on_ground(0x111115);
         let tint = |i: usize| {
             let original = scene.tints.get(i).copied().flatten();
-            if review && (scene.blocks[i].kind == Kind::Building || changed(i)) {
+            if review && !heat && (scene.blocks[i].kind == Kind::Building || changed(i)) {
                 original.map(|(top, edge)| {
                     let dim = |c: u32| ottospace_core::palette::dim(ottospace_core::palette::dim(c, ground), ground);
                     (dim(top), dim(edge))
@@ -262,8 +271,11 @@ impl Boxes {
                 }
             }
             // Its cap's colour on each part; its height where it stands (`placed`).
-            let cap = scene.caps.get(i).copied().flatten().filter(|_| !changed(i)).map(|kind| {
-                let [r, g, b] = rgb(crate::look::by_day(kind.colour()));
+            // Under heat its heat's: a roof is most of a building seen from above, and brighter than its walls.
+            let kind = scene.caps.get(i).copied().flatten().map(|kind| kind.colour());
+            let roof = if heat { tint(i).map(|(top, _)| top) } else { kind };
+            let cap = roof.filter(|_| !changed(i)).map(|colour| {
+                let [r, g, b] = rgb(crate::look::by_day(colour));
                 [r, g, b, 1.]
             });
             if review && see_through {
@@ -277,10 +289,13 @@ impl Boxes {
             }
             let layers = strata.get(&i).copied().unwrap_or_default();
             // A building's strata in place of its box, each in its commit's colour edged a third of
-            // the way to white (its stub in the block's own), rising from the building's floor.
-            let slices = layers
-                .iter()
-                .map(|l| (Some(l.y), l.colour.map(|c| (c, ottospace_core::palette::dim(c, 0xffffff))).or(tint(i))));
+            // the way to white (its stub, and all under heat, in the block's own), rising from the building's floor.
+            let slices = layers.iter().map(|l| {
+                (
+                    Some(l.y),
+                    l.colour.filter(|_| !heat).map(|c| (c, ottospace_core::palette::dim(c, 0xffffff))).or(tint(i)),
+                )
+            });
             let whole = std::iter::once((None, tint(i)));
             let parts: Vec<_> = if layers.is_empty() { whole.collect() } else { slices.collect() };
             let starts = layers.iter().skip(1).map(|l| l.y[0]).chain([f32::INFINITY]);
@@ -641,7 +656,7 @@ pub(crate) mod tests {
         for b in &mut scene.blocks {
             b.max[1] = (b.min[1] + b.max[1]) / 2.;
         }
-        let boxes = Boxes::for_city(&scene, (false, Rest::Faint), &plan, &changes, &uncut, true);
+        let boxes = Boxes::for_city(&scene, (false, Rest::Faint, false), &plan, &changes, &uncut, true);
         assert_eq!((boxes.glass.len(), boxes.insets.len()), (1, 1));
         let (i, inset) = boxes.insets[0];
         let b = &scene.blocks[i];
@@ -676,12 +691,17 @@ pub(crate) mod tests {
         let changes = crate::city::Changes::of(&changed, None);
         assert!(changes.kept("c/", Rest::Outlines) < 1.);
 
-        let Ok(gpu) = Gpu::new() else { return eprintln!("no GPU: skipped") };
         let mut scene = ottospace_core::scene::scene(&plan, &[], 1.6, &View::default());
         scene.changes = block_changes(&plan, &scene.blocks, &changed);
+        // Glass, but under heat, which is their colour: the changed one alone.
+        let glass = |heat| {
+            Boxes::for_city(&scene, (false, Rest::Outlines, heat), &plan, &changes, &scene.blocks, false).glass.len()
+        };
+        assert!(glass(false) > 1 && glass(true) == 1, "{} and {}", glass(false), glass(true));
+        let Ok(gpu) = Gpu::new() else { return eprintln!("no GPU: skipped") };
         let (w, h) = (320, 200);
         let draw = |scene: &Scene| {
-            let boxes = Boxes::for_city(scene, (false, Rest::Outlines), &plan, &changes, &scene.blocks, false);
+            let boxes = Boxes::for_city(scene, (false, Rest::Outlines, false), &plan, &changes, &scene.blocks, false);
             gpu.render_boxes(scene, &boxes, w, h, 1., false, &[]).unwrap()
         };
         let at = |id: &str| {

@@ -27920,6 +27920,11 @@ fn an_agent_saves_its_memory_and_its_next_task_is_given_it() {
         json!({"cmd": "agent_memory", "pass": pass, "note": "e2e needs a screen-7f3a", "key": "e2e", "scope": "repo"}),
     );
     assert!(saved["memory"]["section"].as_str().is_some_and(|s| s.ends_with("/repos/app")), "{saved}");
+    // This Mac's, in a file of its own beside the agents'.
+    let quirk = json!({"cmd": "agent_memory", "pass": pass, "note": "a quirk-7f3a", "key": "q", "scope": "machine"});
+    assert_eq!(save(quirk)["memory"], json!({"machine": "this Mac"}));
+    let machine = std::fs::read_to_string(root.join("home/machines/this Mac.md")).unwrap();
+    assert!(machine.contains("- [q] a quirk-7f3a"), "{machine}");
     assert_eq!(save(json!({"cmd": "agent_memory", "pass": pass, "note": "x", "key": "no spaces"}))["ok"], false);
     let file = otto.wait_for("bob's memory", |_| std::fs::read_to_string(agents.join("bob.memory.md")).ok());
     assert!(
@@ -27940,6 +27945,7 @@ fn an_agent_saves_its_memory_and_its_next_task_is_given_it() {
         std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("e2e needs a screen-7f3a"))
     });
     assert!(stdin.contains("<memory>") && stdin.contains("terse PRs-7f3a"), "{stdin}");
+    assert!(stdin.contains("a quirk-7f3a"), "{stdin}");
     // Gone from disk before the reply says so: a key with no note forgets it.
     let forgot = save(json!({"cmd": "agent_memory", "pass": pass, "key": "terse"}));
     assert_eq!(forgot["ok"], true, "{forgot}");
@@ -37482,6 +37488,17 @@ fn a_live_citys_hovered_beam_turns_with_its_picture() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The textures and buffers of 4 MB or more the app holds (`vmmap`): GPUI's atlas's smallest is 4 MB.
+fn big_textures(otto: &Otto) -> usize {
+    let out = Command::new("/usr/bin/vmmap").args(["-w", &otto.child.id().to_string()]).output().expect("vmmap");
+    assert!(out.status.success(), "vmmap: {}", String::from_utf8_lossy(&out.stderr));
+    let bytes = |line: &str| {
+        let (from, to) = line.strip_prefix("IOAccelerator (graphics)")?.split_whitespace().next()?.split_once('-')?;
+        Some(u64::from_str_radix(to, 16).ok()? - u64::from_str_radix(from, 16).ok()?)
+    };
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(bytes).filter(|bytes| *bytes >= 4 << 20).count()
+}
+
 /// The Metal drawables the app holds (`vmmap`): each live layer's, and the window's own.
 fn drawables(otto: &Otto) -> usize {
     let out = Command::new("/usr/bin/vmmap").args(["-w", &otto.child.id().to_string()]).output().expect("vmmap");
@@ -41839,6 +41856,12 @@ fn a_factorys_file_is_its_city() {
     otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
     city("work in its queue", &|c| c["demo"] == true && held(c) > 0);
     city("an item on a belt", &|c| c["moving"].as_u64() > Some(0));
+    // A picture replaced leaves the GPU: about 40 are made in this time.
+    let before = big_textures(&otto);
+    assert!(before > 0 || !says_shown(), "vmmap names no texture: nothing is counted");
+    std::thread::sleep(Duration::from_secs(2));
+    let after = big_textures(&otto);
+    assert!(after <= before + 5, "textures kept while it plays: {before}, then {after}");
     otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
     city("no work again", &|c| c["demo"] == false && c["moving"] == 0 && held(c) == 0);
 
@@ -42422,10 +42445,11 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         {"path": "gone.rs", "title": "Secret miss"},
     ]});
     std::fs::write(home.join("pins.json"), pins.to_string()).unwrap();
-    // `$3`: the title asked for; `$4`: `pins`; `$5`: the checkout.
+    // `$3`: the title asked for; `$4`: `pins`; `$5`: the checkout; `$7`: its button's name, if one was pressed.
     let script = format!(
-        "#!/bin/sh\nhome='{home}'\n[ \"$4\" = pins ] && echo \"$5\" >> \"$home/reads\" && cp \"$home/pins.json\" said.json && exit\n\
-         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\"}}]}}' > said.json && exit\n\
+        "#!/bin/sh\nhome='{home}'\n[ -n \"$7\" ] && echo \"$7\" >> \"$home/acts\" && cp \"$home/after.json\" \"$home/pins.json\"\n\
+         [ \"$4\" = pins ] && echo \"$5\" >> \"$home/reads\" && cp \"$home/pins.json\" said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\",\"actions\":[\"Secret one\",\"Secret two\"]}}]}}' > said.json && exit\n\
          echo '{{\"commands\":[]}}' > said.json\n",
         home = home.display()
     );
@@ -42483,6 +42507,20 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
         Some(state()["city"].clone()).filter(|city| city["layers"][0]["failed"] == true)
     });
     assert_eq!((&city["layers"][0]["pins"], city["own_pins"].as_array().unwrap().len()), (&json!(3), 2));
+    // A button of its own runs, then the layer is read again; a client's press does neither.
+    std::fs::write(home.join("after.json"), pins.to_string()).unwrap();
+    let act = at(otto.control("city:own-act-1-0:tab"), 0.5, 0.5);
+    // `state` leaves the line, whose buttons show only under the pointer.
+    let pointed = || otto.call(json!({"cmd": "mouse", "action": "move", "x": act[0], "y": act[1], "as": "user"}));
+    pointed();
+    otto.click(act, 1);
+    assert!(state()["city"]["layers"][0]["reading"] == false && !home.join("acts").exists());
+    pointed();
+    otto.user_click(act);
+    let city = otto.wait_for("a read after it", |_| {
+        Some(state()["city"].clone()).filter(|city| city["layers"][0]["failed"] == false && home.join("acts").exists())
+    });
+    assert_eq!(std::fs::read_to_string(home.join("acts")).unwrap(), "Secret two\n");
     // The one without a link, clear of the key hints, opens its file.
     let dot = city["own_pins"].as_array().unwrap().iter().find(|dot| dot["tone"].is_null()).unwrap().clone();
     otto.user_click(at(rect(&dot["rect"]), 0.5, 0.5));
@@ -42494,6 +42532,80 @@ fn config_ts_gives_a_city_layer_the_user_alone_turns_on() {
             .any(|pane| pane["kind"]["path"].as_str().is_some_and(|p| p.ends_with("src/a.rs")))
             .then_some(())
     });
+}
+
+/// A city layer of `config.ts` that gives heat: the buildings' ground in that city, until another is picked there or it is
+/// turned off; the user's own ground is as it was. A stand-in for bun.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_gives_a_city_heat_in_place_of_its_ground() {
+    let root = support::temp(&format!("ottospace-e2e-config-ts-heat-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(app.join(format!("src/{name}.rs")), "fn made_up() {}\n".repeat(40)).unwrap();
+    }
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "."]);
+    let app = app.canonicalize().unwrap();
+    let settings = json!({"repos": [app], "restore_layout": false, "city_layer": {"hotspots": 10}});
+    let home = user_folder("config-ts-heat", &settings.to_string());
+    let bun = home.join("bun");
+    let heat = json!({"pins": [
+        {"path": "src/a.rs", "line": 3, "title": "Secret parse", "value": 9},
+        {"path": "src/a.rs", "value": 2}, {"path": "src/b.rs", "value": 1}, {"path": "gone.rs", "value": 1},
+    ]});
+    let script = format!(
+        "#!/bin/sh\n[ \"$4\" = pins ] && echo '{heat}' > said.json && exit\n\
+         grep -q 'made up' config.ts && echo '{{\"commands\":[],\"layers\":[{{\"title\":\"Secret layer\",\"heat\":true}}]}}' > said.json && exit\n\
+         echo '{{\"commands\":[]}}' > said.json\n"
+    );
+    std::fs::write(&bun, script).unwrap();
+    std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(home.join("config-on")).unwrap();
+    for file in ["config.ts", "config-on/config.ts"] {
+        std::fs::write(home.join(file), "// made up\n").unwrap();
+    }
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_BUN", bun.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let otto = Otto::launch_with("config-ts-heat", &env);
+    let state = || {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state
+    };
+    otto.wait_for("the layer", |_| (state()["config_ts"]["layers"].as_array()?.len() == 1).then_some(()));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    otto.wait_for("the city", |_| state()["city"]["picture"].is_array().then_some(()));
+    assert!(state()["city"]["heat"].is_null());
+    let pick = |label: &str| {
+        otto.user_click(at(otto.control("city:layers:tab"), 0.5, 0.5));
+        let row = otto.wait_for("its row", |_| {
+            let items = state()["row_menu"]["items"].as_array()?.clone();
+            items.iter().position(|item| item["label"] == label)
+        });
+        otto.user_click(at(otto.control(&format!("row-menu:{row}")), 0.5, 0.5));
+    };
+    let heated =
+        || otto.wait_for("a picture in its heat", |_| Some(state()["city"].clone()).filter(|city| city["heat"] == 3));
+    pick("Layer of config.ts");
+    let city = heated();
+    let on = &city["layers"][0];
+    assert_eq!((&on["heat"], &on["missing"], &city["own_pins"]), (&json!(3), &json!(1), &json!([])));
+    // Another ground picked there, the one the settings had too, takes its place.
+    let cool = || otto.wait_for("a picture without", |_| state()["city"]["heat"].is_null().then_some(()));
+    pick("Hot spots");
+    cool();
+    assert_eq!(state()["city"]["layers"], json!([]));
+    pick("Layer of config.ts");
+    heated();
+    pick("Layer of config.ts");
+    cool();
 }
 
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
@@ -44068,8 +44180,8 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     sneak_to(&otto, "machine-more:0");
     assert_eq!(otto.drawn()["row_menu"], Value::Null, "a client's sneak opens no menu");
     otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
-    assert_eq!(otto.drawn()["row_menu"]["items"][1]["item"], "remove_machine");
-    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["row_menu"]["items"][2]["item"], "remove_machine");
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     // A right click on the row as it asks opens nothing.
     let p = at(otto.control("machine:0"), 0.2, 0.5);
     for action in ["down", "up"] {
@@ -44079,7 +44191,7 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.user_click(at(otto.control("machine-keep:0"), 0.5, 0.5));
     assert_eq!(otto.control_opt("machine-remove:0"), None, "kept");
     otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| {
         let m = o.drawn()["machines"].clone();
@@ -44502,14 +44614,14 @@ echo $! > "$D/run"
     otto.wait_for("its link back", online);
     // Set up again, in its one row's menu: the same worker.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:6"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     let m = otto.wait_for("online again", online);
     assert_eq!(m["workers"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(std::fs::read_to_string(vm.0.join("installs")).unwrap(), "x\n", "the same build: installed once");
     // Removed: told over its link.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:6"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| (o.drawn()["machines"]["listening"] == false).then_some(()));
     otto.wait_for("the worker told", |_| {
@@ -44535,7 +44647,7 @@ echo $! > "$D/run"
     otto.wait_for("online once more", online);
     // Its menu's last: Delete machine….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:8"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));
@@ -45582,6 +45694,8 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
         std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("task_handoff"))
     });
     assert!(rig.stdin().is_empty(), "nothing runs there yet");
+    // Its machine lists it already.
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["counts"], "1 moving here");
     otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "half done-7f3a"}));
     let stdin = otto.wait_for("the agent there told", |_| Some(rig.stdin()).filter(|s| s.contains("<handoff>")));
     assert!(stdin.contains("half done-7f3a") && stdin.contains("fix it"), "{stdin}");
