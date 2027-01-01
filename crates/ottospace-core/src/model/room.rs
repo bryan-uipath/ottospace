@@ -774,15 +774,15 @@ pub(super) mod tests {
         assert!(m.refusal(&open, Origin::Socket).is_some());
         m.update(open.sent_by(Origin::User));
         let items = m.row_menu().unwrap().1;
-        assert_eq!(items, [0, 1, 2, 3, 4, 5].map(Item::RepoLimit));
-        assert_eq!(m.menu_label(items[1]), "✓ 1 task at once");
-        let effects = m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
+        assert_eq!((items[0], &items[1..]), (Item::NewWorktree, &[0, 1, 2, 3, 4, 5].map(Item::RepoLimit)[..]));
+        assert_eq!(m.menu_label(items[2]), "✓ 1 task at once");
+        let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
         assert!(matches!(&effects[..], [Effect::SaveRepos { dirs }] if dirs[0].max_running_tasks == 0), "{effects:?}");
         let effects = tick(&mut m, 1_100);
         assert_eq!(began(&mut m, &effects), [waits]);
         // `OTTOSPACE_REPOS` names the list: no entry to keep it in.
         m.repo_dirs.fixed = true;
-        assert!(m.menu_items(&row).is_empty());
+        assert_eq!(m.menu_items(&row), [Item::NewWorktree]);
     }
 
     /// ⌘↵ in the conversation of a task in line was its Done: it starts it, over the limit, with what is written.

@@ -1,4 +1,4 @@
-# A repository's own limit (`max_running_tasks` on its entry of `repos`): its name's right click, one picked, its name saying
+# A repository's menu: New worktree…, and its own limit (`max_running_tasks` on its entry of `repos`): its name's right click, one picked, its name saying
 # what runs, and its next task waiting under Later.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{REPO}/scripts/shots/max-running/bin"}}
 {"commit":"repos/canvas-app"}
@@ -8,7 +8,7 @@
 {"click":"repo-fold:{ROOT}/repos/canvas-app","button":"right","at":[0.35,0.5]}
 {"settle":500}
 {"shot":"menu"}
-{"click":"row-menu:1"}
+{"click":"row-menu:2"}
 {"settle":300}
 {"hover":"repo-fold:{ROOT}/repos/canvas-app","at":[0.35,0.5]}
 {"settle":300}
