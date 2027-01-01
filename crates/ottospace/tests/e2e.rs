@@ -42633,7 +42633,7 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
         o.wait_for("the card", |o| {
             let state = state(o);
             let card = state["apps_bar"]["cards"].as_array()?.first()?.clone();
-            assert_eq!(card["asks"], "read api.example.com");
+            assert_eq!(card["lines"], json!([{"asks": "read api.example.com", "on": true}]));
             (!card["allow"].is_null()).then(|| card["pane"].as_u64())?
         })
     };
@@ -42922,7 +42922,7 @@ printf 'HTTP/2.0 200 OK\r\nX-Echo: gho_madeuptoken\r\n\r\n{"data":"made up"}'
     otto.user_click(row);
     let allow = otto.wait_for("the card", |o| {
         let card = o.call(json!({"cmd": "state"}))["apps_bar"]["cards"].as_array()?.first()?.clone();
-        (card["asks"] == "read api.github.com as you" && !card["allow"].is_null())
+        (card["lines"][0]["asks"] == "read api.github.com as you" && !card["allow"].is_null())
             .then(|| at(rect(&card["allow"]), 0.5, 0.5))
     });
     let asked = || std::fs::read_to_string(temp.join("asked")).unwrap_or_default();
@@ -42970,11 +42970,73 @@ printf 'HTTP/2.0 200 OK\r\nX-Echo: gho_madeuptoken\r\n\r\n{"data":"made up"}'
     }
 }
 
-/// An app's card put off by × (`apps` flag), the user's alone to press: a page that asks in a loop gets it back only by
-/// their click in it. Blocked, its pane's own ⋯ lets it ask again.
+/// All an app lists is asked as it opens, in one dialog (`apps` flag), though its page calls nothing: a switch for each
+/// line, what acts as the user off. Only the user's click moves one. `i` shows the answers in list mode.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn apps_section_puts_a_question_off_until_the_user_clicks_in_the_app() {
+fn apps_section_asks_for_all_an_app_lists_in_one_dialog_as_it_opens() {
+    let temp = support::temp(&format!("ottospace-e2e-app-lines-{}", std::process::id()));
+    let home = temp.join("home");
+    let dir = home.join("apps/lines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let about = r#"{"name": "Made-up lines", "uses": {"network": {"a.example.com": {"access": "read"},
+        "api.github.com": {"login": "gh", "access": "write"}, "b.example.com": {"access": "write"}}}}"#;
+    std::fs::write(dir.join("app.json"), about).unwrap();
+    std::fs::write(dir.join("index.html"), "<h1>Made up</h1><script type=module>taloplex.ready()</script>").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps")];
+    let otto = Otto::launch_with("app-lines", &env);
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    otto.wait_for("the app's row", |o| {
+        (o.call(json!({"cmd": "state"}))["apps_bar"]["rows"].as_array()?.len() == 1).then_some(())
+    });
+    otto.user_key("enter");
+    let bar = || otto.call(json!({"cmd": "state"}))["apps_bar"].clone();
+    let pane = otto.wait_for("the dialog", |_| {
+        let card = bar()["cards"].as_array()?.first()?.clone();
+        (!card["allow"].is_null()).then(|| card["pane"].as_u64())?
+    });
+    let lines = || bar()["cards"][0]["lines"].clone();
+    let want = |on: [bool; 3]| {
+        let asks = ["read a.example.com", "read and write api.github.com as you", "read and write b.example.com"];
+        json!(asks.iter().zip(on).map(|(asks, on)| json!({"asks": asks, "on": on})).collect::<Vec<_>>())
+    };
+    assert_eq!(lines(), want([true, false, true]));
+    std::thread::sleep(Duration::from_millis(700));
+    let switch = |n: u32| at(otto.control(&format!("applet-switch:{pane}:{n}")), 0.5, 0.5);
+    otto.click(switch(1), 1);
+    assert_eq!(lines(), want([true, false, true]), "a client's click is not the user's");
+    otto.user_click(switch(2));
+    assert_eq!(lines(), want([true, false, false]));
+    otto.user_click(at(rect(&bar()["cards"][0]["allow"]), 0.5, 0.5));
+    let kept = otto.wait_for("the answers", |_| {
+        serde_json::from_str::<Value>(&std::fs::read_to_string(home.join("apps.json")).ok()?).ok()
+    });
+    let kept = kept["grants"]["lines"]["lines"].as_array().unwrap().clone();
+    let kept: Vec<Value> = kept.iter().map(|line| json!([line["network"], line["allowed"]])).collect();
+    assert_eq!(
+        kept,
+        [json!(["a.example.com", true]), json!(["api.github.com", false]), json!(["b.example.com", false])]
+    );
+    assert_eq!(bar()["cards"], json!([]));
+
+    // Its hover by a key, until the next one.
+    if otto.call(json!({"cmd": "state"}))["mode"] != "list" {
+        otto.user_key("cmd-ctrl-e");
+    }
+    otto.user_key("i");
+    assert_eq!(bar()["about"], true);
+    otto.user_key("i");
+    assert_eq!(bar()["about"], false);
+    otto.user_key("i");
+    otto.user_key("j");
+    assert_eq!(bar()["about"], false);
+}
+
+/// An app's dialog put off by × (`apps` flag), the user's alone to press: a page that asks in a loop gets it back only
+/// once it is opened anew. Blocked, its pane's own ⋯ lets it ask again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_puts_a_question_off_until_the_app_is_opened_anew() {
     let temp = support::temp(&format!("ottospace-e2e-app-later-{}", std::process::id()));
     let home = temp.join("home");
     let dir = home.join("apps/loop");
@@ -43013,15 +43075,20 @@ fn apps_section_puts_a_question_off_until_the_user_clicks_in_the_app() {
         pane
     };
     let press = |name: &str, pane: u64| otto.user_click(at(otto.control(&format!("applet-{name}:{pane}")), 0.5, 0.5));
-    otto.call(json!({"cmd": "section", "section": "apps"}));
-    let row = otto.wait_for("the app's row, at rest", |o| {
-        let drawn = o.drawn();
-        drawn["overlays"]["sidebar"].as_array()?;
-        let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
-        let row = &drawn["apps_bar"]["rows"][0]["row"];
-        (rest && !row.is_null()).then(|| at(rect(row), 0.3, 0.5))
-    });
-    otto.user_click(row);
+    let open = || {
+        if otto.drawn()["overlays"]["sidebar"].is_null() {
+            otto.call(json!({"cmd": "section", "section": "apps"}));
+        }
+        let row = otto.wait_for("the app's row, at rest", |o| {
+            let drawn = o.drawn();
+            drawn["overlays"]["sidebar"].as_array()?;
+            let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+            let row = &drawn["apps_bar"]["rows"][0]["row"];
+            (rest && !row.is_null()).then(|| at(rect(row), 0.3, 0.5))
+        });
+        otto.user_click(row);
+    };
+    open();
     let pane = card();
     // Typed for the app, or a client's: neither puts it off.
     otto.click(at(otto.control(&format!("applet-later:{pane}")), 0.5, 0.5), 1);
@@ -43040,12 +43107,13 @@ fn apps_section_puts_a_question_off_until_the_user_clicks_in_the_app() {
     assert!(!home.join("apps.json").exists(), "× is no answer");
     let head = otto.control(&format!("header:{pane}"));
     let body = [head[0] + 200., head[1] + head[3] + 300.];
-    otto.click(body, 1);
+    otto.user_click(body);
     let n = got().0;
     otto.wait_for("asked since", |_| (got().0 > n + 5).then_some(()));
-    assert_eq!(cards(&otto), 0, "a client's click is not the user's");
-    otto.user_click(body);
-    card();
+    assert_eq!(cards(&otto), 0, "a click in it is no asking for it");
+    otto.call(json!({"cmd": "close", "pane": pane}));
+    open();
+    let pane = card();
     press("block", pane);
     otto.wait_for("the no", |_| (got().1 == "not_approved").then_some(()));
     otto.user_click(at(otto.control(&format!("slot-dots:{pane}")), 0.5, 0.5));
@@ -43157,14 +43225,14 @@ done
     let allow = |asks: &str| {
         let button = otto.wait_for(&format!("the card to {asks}"), |o| {
             let card = o.call(json!({"cmd": "state"}))["apps_bar"]["cards"].as_array()?.first()?.clone();
-            (card["asks"] == asks && !card["allow"].is_null()).then(|| at(rect(&card["allow"]), 0.5, 0.5))
+            (card["lines"][0]["asks"] == asks && !card["allow"].is_null()).then(|| at(rect(&card["allow"]), 0.5, 0.5))
         });
         std::thread::sleep(Duration::from_millis(700));
         otto.user_click(button);
     };
     let (pane, body) = open();
-    otto.user_click(body);
     allow("read api.example.com");
+    otto.user_click(body);
     got(json!([1, 200]));
     otto.user_click(body);
     got(json!([2, 200]));
@@ -43174,8 +43242,8 @@ done
     got(json!([3, "unavailable"]));
     otto.call(json!({"cmd": "close", "pane": pane}));
     let (_, body) = open();
-    otto.user_click(body);
     allow("read api.example.com");
+    otto.user_click(body);
     got(json!([1, 200]));
 
     let design = |o: &Otto| o.call(json!({"cmd": "state"}))["apps_bar"]["design"].clone();

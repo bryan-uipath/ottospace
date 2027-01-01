@@ -2842,6 +2842,15 @@ mod cef_pages {
             Some(page.load)
         }
 
+        /// App pane `pane`'s document.
+        pub(crate) fn applet_doc_of(&self, pane: PaneId) -> Option<String> {
+            let Pages::Running(pages) = self else { return None };
+            let url = pages.get(&pane)?.local.as_ref()?;
+            let served = SERVED.lock().ok()?;
+            let page = served.as_ref()?.get(url).filter(|page| !page.doc.is_empty())?;
+            Some(page.doc.clone())
+        }
+
         /// `script` run in pane `pane`'s page, if it is an app's.
         pub(crate) fn applet_run(&self, pane: PaneId, script: &str) {
             let Pages::Running(pages) = self else { return };

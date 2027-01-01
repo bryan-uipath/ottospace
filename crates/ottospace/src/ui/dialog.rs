@@ -259,6 +259,47 @@ pub(crate) fn choice_row(
         .when(state == State::Focus, |d| d.child(super::ring(0., theme::RADIUS_MD)))
 }
 
+/// A switch: on, filled with its knob at the right.
+fn switch(on: bool) -> Div {
+    let knob = div().size(px(10.)).rounded_full();
+    let d = div().flex_none().flex().items_center().w(px(26.)).h(px(16.)).px(px(2.)).rounded_full().border_1();
+    match on {
+        true => {
+            d.justify_end().bg(rgb(theme::TEXT)).border_color(rgb(theme::TEXT)).child(knob.bg(rgb(theme::ON_ACCENT)))
+        }
+        false => d.border_color(rgb(theme::SCROLL_THUMB_HOVER)).child(knob.bg(rgb(theme::MUTED))),
+    }
+}
+
+/// A switch's row: the label in white over `says`, one muted sentence, the switch at the right. For a yes or no the
+/// dialog's button then keeps, each row by itself.
+pub(crate) fn switch_row(
+    id: impl Into<ElementId>,
+    on: bool,
+    label: impl Into<SharedString>,
+    says: impl Into<SharedString>,
+    state: State,
+) -> Stateful<Div> {
+    let says = div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::MUTED)).child(says.into());
+    let d = div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_start()
+        .gap(px(theme::SPACE_3))
+        .py(px(theme::SPACE_1))
+        .px(px(theme::SPACE_1_5))
+        .mx(px(-theme::SPACE_1_5))
+        .rounded(px(theme::RADIUS_MD))
+        .text_size(px(theme::TEXT_ROW))
+        .cursor_pointer()
+        .child(div().flex_1().min_w_0().child(label.into()).child(says))
+        .child(div().pt(px(1.)).child(switch(on)));
+    states(d, state, |s| s.bg(rgb(theme::SELECTED)), None)
+        .when(state == State::Focus, |d| d.child(super::ring(0., theme::RADIUS_MD)))
+}
+
 /// A text box in a dialog: the caller puts the field in it. `focus`: it has the keys.
 pub(crate) fn text_box(focus: bool) -> Div {
     div()

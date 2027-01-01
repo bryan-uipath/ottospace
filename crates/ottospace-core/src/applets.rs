@@ -2,7 +2,7 @@
 //! no network in it but what the user allows (`docs/ai/apps/plan.md`). Here: the section's list, what a page may ask
 //! (`ask`) and what it keeps (`Store`); what the user lets it do is in `grants`. "Applet" in code: "app" is another app's window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -223,8 +223,10 @@ pub struct Apps {
     pub kept: grants::Kept,
     /// What is asked of them now, oldest first.
     pub cards: Vec<grants::Card>,
-    /// Lines the user put off (×), by pane: not asked there again until they click in the app, or open it anew.
-    pub(crate) put_off: Vec<(crate::PaneId, grants::Line)>,
+    /// The last dialog's number (`grants::Card.n`).
+    pub(crate) asked: u64,
+    /// The panes whose dialog the user put off (×): not asked there again until the app is opened anew.
+    pub(crate) put_off: BTreeSet<crate::PaneId>,
 }
 
 impl Apps {
@@ -260,9 +262,12 @@ impl Apps {
         self.kept.grants.get(id).map_or(&[], |answers| answers.lines())
     }
 
-    /// Whether the user put a card of `pane`'s off.
-    pub fn put_off(&self, pane: crate::PaneId) -> bool {
-        self.put_off.iter().any(|(of, _)| *of == pane)
+    /// Each line `app` lists, with the user's answer to it. None: not asked yet.
+    pub fn may<'a>(&'a self, app: &'a App) -> impl Iterator<Item = (&'a grants::Line, Option<bool>)> {
+        let answers = self.answered(&app.id);
+        let answer =
+            |line: &grants::Line| answers.iter().find(|answer| answer.line == *line).map(|answer| answer.allowed);
+        app.about.uses.iter().map(move |line| (line, answer(line)))
     }
 
     /// The model that builds app `id`.

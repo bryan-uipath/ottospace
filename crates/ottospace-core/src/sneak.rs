@@ -50,7 +50,7 @@ pub fn permission(id: &str) -> bool {
     ["applet-", "local-"]
         .iter()
         .filter_map(|card| id.strip_prefix(card))
-        .any(|button| ["allow:", "block:", "later:"].iter().any(|of| button.starts_with(of)))
+        .any(|button| ["allow:", "block:", "later:", "switch:"].iter().any(|of| button.starts_with(of)))
 }
 
 /// Why a client's sneak mode does not start over the new-task box: the user's letters are typing
@@ -400,7 +400,8 @@ mod tests {
     #[test]
     fn a_permission_cards_buttons_get_no_label() {
         let card = |of: &str| ["allow", "block", "later"].map(|button| format!("{of}-{button}:3"));
-        let ids: Vec<String> = [card("applet"), card("local")].concat();
+        let ids: Vec<String> =
+            [card("applet").to_vec(), card("local").to_vec(), vec!["applet-switch:3:0".into()]].concat();
         let drawn = |ids: &[String]| ids.iter().enumerate().map(|(n, id)| own(id, n as f64 * 30., 0.)).collect();
         let all = [ids.clone(), vec!["applet-menu:3".into(), "close:3".into()]].concat();
         let mut sneak = Sneak::new(drawn(&all)).unwrap();
