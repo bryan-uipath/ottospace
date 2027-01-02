@@ -64,6 +64,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   sections, so no Skills: name the app's, with an `OTTOSPACE_HOME` (`launch_skills` in `e2e.rs`), for it.
 - `OTTOSPACE_PRS_WATCH`: a test run asks its stand-in `gh` where the pull requests on show are now, every second (`gh api graphql`,
   `prs_watch.rs`); without it, never.
+- `OTTOSPACE_LAND_LOOK` (ms): how often a test run looks at the pull requests at a factory's gate through its stand-in `gh`
+  (`gh api graphql`, `factory_land.rs`), in place of every minute.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
@@ -449,7 +451,7 @@ By one gate (`control::test_refusal`).
 - State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open), `power` (`Off`, `On`, `Changed`), `told` (its
   agent's instructions unfolded),
   `moved`, and once its picture is made `stations` and `broken` (how many) and `code` (its repository's city stands in it).
-  Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count) and `running` (stations a
+  Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count), `landed` (packets merged) and `running` (stations a
   routine or an agent works at). Null otherwise.
 - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.
 - State fields `viewers[n].caret_rect` and `lines_rect` (drawn): where a viewer's
