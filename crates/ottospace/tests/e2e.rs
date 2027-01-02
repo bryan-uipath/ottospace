@@ -45099,7 +45099,7 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.user_click(at(rect(&otto.drawn()["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
     otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
     assert_eq!(otto.drawn()["mode"], "inline");
-    assert!(otto.control_opt("machines:pair").is_some(), "the digits are up");
+    assert!(!otto.drawn()["permission_buttons"]["machines:pair"].is_null(), "the digits are up");
     otto.user_key("cmd-enter escape");
     assert_eq!((&otto.drawn()["mode"], &otto.drawn()["machines"]["pairing"]), (&json!("list"), &json!("allowed")));
     otto.user_key("cmd-ctrl-e cmd-ctrl-e");
