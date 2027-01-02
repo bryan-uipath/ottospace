@@ -1316,7 +1316,8 @@ impl Model {
     /// A name about to be typed takes the keyboard from the conversation, until it is (`rename_closed`).
     pub(crate) fn name_over_talk(&mut self, effects: &mut Vec<crate::model::Effect>) {
         if self.mode() == crate::model::Mode::Talk {
-            self.rename_over_talk = self.talk.as_ref().map(|talk| talk.task.clone());
+            let users = self.keys_are_users();
+            self.rename_over_talk = self.talk.as_ref().filter(|_| users).map(|talk| talk.task.clone());
             self.talk_keys(false, effects);
         }
     }

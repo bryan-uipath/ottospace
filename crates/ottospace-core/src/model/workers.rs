@@ -1400,6 +1400,7 @@ impl Model {
                 Some(Pairing::Compare { peer, allowed: false, closes })
             }
             (Some(Pairing::Compare { peer, closes, .. }), PairStep::Allowed) => {
+                self.pair_allowed_at = self.now;
                 Some(Pairing::Compare { peer, allowed: true, closes })
             }
             // Paired again (its user forgot this Mac): the new pairing's row replaces its old one.
@@ -1657,7 +1658,7 @@ pub(super) fn not_found(title: &str) -> Option<String> {
 pub(super) mod tests {
     use super::*;
     use crate::features::{Feature, Features};
-    use crate::model::Origin;
+    use crate::model::{Mode, Origin, Section};
     use crate::row_menu::{Item, MenuOf};
     use crate::runner::RunnerId;
     use crate::tasks::MAX_TAG;
@@ -2689,6 +2690,7 @@ pub(super) mod tests {
         let step = |m: &mut Model, step| m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
         assert!(m.update(Action::MachinesPair.sent_by(Origin::Socket)).is_empty());
         assert_eq!(m.pairing, None, "only the user pairs");
+        m.set_sidebar(Some(Section::Machines));
         m.update(Action::MachinesPair.sent_by(Origin::User));
         step(&mut m, PairStep::Mistyped { why: "a typo".into() });
         assert_eq!(m.pairing, Some(Pairing::Code { error: Some("a typo".into()) }));
@@ -2698,7 +2700,22 @@ pub(super) mod tests {
         step(&mut m, PairStep::Waiting { closes: 120_000 });
         step(&mut m, PairStep::Compare { peer: peer() });
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::User)).is_empty(), "not yet allowed");
+        assert!(!m.pair_key(u64::MAX), "not yet allowed");
+        m.update(Action::Tick { now: 7_000 }.sent_by(Origin::System));
         step(&mut m, PairStep::Allowed);
+        // ⌘↵ pairs once it has been on show a moment, in the list the user opened: not in one a client did.
+        let seen = 7_000 + crate::copy_ask::GUARD_MS;
+        assert_eq!((m.pair_key(seen - 1), m.pair_key(seen)), (false, true));
+        m.update(Action::FocusList);
+        assert!(!m.pair_key(seen), "the keyboard is in a pane");
+        // The same list, opened by a client, then by the user.
+        for by in [Origin::Socket, Origin::User] {
+            m.set_sidebar(Some(Section::Machines));
+            m.update(Action::FocusList.sent_by(by));
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert_eq!(m.pair_key(seen), by == Origin::User, "{by:?}");
+            m.update(Action::LeaveList);
+        }
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::Socket)).is_empty());
         let effects = m.update(Action::MachinesPairConfirm.sent_by(Origin::User));
         assert_eq!(effects, [Effect::WorkerPairConfirm]);
