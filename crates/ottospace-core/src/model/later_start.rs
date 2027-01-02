@@ -222,7 +222,7 @@ impl Model {
     }
 
     pub(crate) fn save_later(&self) -> Effect {
-        Effect::SaveLaterArms { arms: self.later.arms.clone() }
+        Effect::SaveLaterArms { arms: self.later.arms.iter().chain(&self.later.replies).cloned().collect() }
     }
 
     /// The tasks whose time has come, and what each does now.
@@ -236,7 +236,7 @@ impl Model {
         let replies = self.replies();
         let waits = |task: &&Task| waits(task, now) || replies.contains(&task.id);
         let mut waiting: Vec<&Task> = self.tasks.list.iter().filter(waits).collect();
-        waiting.sort_by_key(|task| (task.priority, task.id));
+        waiting.sort_by_cached_key(|task| self.rank(task));
         // Each machine's, counted only if one waits for it: `due` asks on each pass of the shell's loop.
         let mut rooms: BTreeMap<Option<WorkerId>, Places> = BTreeMap::new();
         for task in waiting {
@@ -343,6 +343,14 @@ impl Model {
         let (replies, due): (Vec<_>, Vec<_>) =
             self.later_now(self.now).into_iter().partition(|(_, due)| *due == Due::Reply);
         for (id, _) in replies {
+            // At a restart: a model only its CLI lists is not known yet, not changed.
+            if self.reply_changed(id) {
+                if self.models_heard {
+                    self.reply_holds(&Subject::Task(id));
+                }
+                continue;
+            }
+            self.note_picked(id);
             self.reply_go(id, effects);
         }
         if due.is_empty() {
@@ -390,6 +398,9 @@ impl Model {
                 self.later.fired.push(Fired { task: id, at, who });
             }
             self.later.started.push((id, later_at.map(|_| runner)));
+            if later_at.is_none() {
+                self.note_picked(id);
+            }
             match fresh {
                 Some(fresh) => {
                     self.start_fresh(id, &fresh, effects);
@@ -427,7 +438,8 @@ impl Model {
         }
         let runs = Runs::of(task);
         if let Some(arm) = self.later.arms.iter_mut().find(|arm| arm.task == id) {
-            arm.runs = runs;
+            // In line since now (`rank`).
+            (arm.runs, arm.at) = (runs, self.now);
         }
     }
 
@@ -1511,7 +1523,7 @@ mod tests {
         let mut m = Model::default();
         let id = m.tasks.add("t".into(), 3, State::Captured);
         let task = m.tasks.get(id).unwrap().clone();
-        let arm = crate::later::Arm { task: id, at: 0, runs: Runs::of(&task), who: None };
+        let arm = crate::later::Arm { task: id, at: 0, runs: Runs::of(&task), who: None, sends: None };
         m.update(Action::SetLaterArms { arms: vec![arm] }.sent_by(Origin::User));
         assert!(m.later.arms.is_empty());
     }

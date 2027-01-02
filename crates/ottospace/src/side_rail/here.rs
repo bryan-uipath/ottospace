@@ -139,6 +139,9 @@ impl Workspace {
 
     /// The row the keyboard is on in view; its diff read ahead, as under the pointer.
     pub(super) fn rail_row_shown(&mut self) {
+        if self.rail_history_shown() {
+            return;
+        }
         let lines = self.model.rail_lines();
         let Some(at) = self.model.rail_row(&lines) else { return };
         self.side_rail.code_list.scroll_to_item(at, gpui::ScrollStrategy::Center);
@@ -215,7 +218,7 @@ impl Workspace {
             "links-uses" => Step::Links { show: Show::Uses },
             "diff-done" => Step::DoneShown,
             "commits" => Step::Commits { on: !self.model.rail_commits_open() },
-            "commit-0" => Step::Commit { id: None },
+            "commit-0" | "history" => Step::Commit { id: None },
             "commit-before" | "commit-after" => match self.model.rail_commit_next(name == "commit-after") {
                 Some(id) => Step::Commit { id: Some(id.into()) },
                 None => return,

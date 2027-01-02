@@ -62,7 +62,7 @@ pub(crate) struct MoveAsks {
 }
 
 /// A worker as what a task may go on with: `%atlas`.
-fn as_target(w: &Worker) -> Handover {
+pub(super) fn as_target(w: &Worker) -> Handover {
     Handover { key: format!("%{}", w.name), tag: String::new(), name: w.name.clone(), colour: None }
 }
 
@@ -117,7 +117,7 @@ impl Model {
         if task.routine_draft || task.agent_draft.is_some() {
             return Err("it writes a file of this Mac's".into());
         }
-        if task.member_of.is_some() || self.call_waits(id) {
+        if task.member_of.is_some() || self.call_goes(id) {
             return Err("it is in a call".into());
         }
         let named = |path: Option<&str>| path.and_then(|path| self.repo_name(path));

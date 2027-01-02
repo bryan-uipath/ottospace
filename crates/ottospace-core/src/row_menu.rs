@@ -20,6 +20,7 @@ use crate::list::ListRow;
 use crate::model::city::At;
 use crate::model::config_ts::Step;
 use crate::model::rail_review::Page;
+use crate::model::room::limit_picks;
 use crate::model::start_picks::StartPick;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
 use crate::note_front::{Key, Set};
@@ -28,6 +29,15 @@ use crate::workbook::WorkbookId;
 
 /// Why a client's request that takes the keyboard waits: the user's keys are in a row's menu.
 pub const MENU_OPEN: &str = "a row's menu is open";
+
+/// `No task limit`, `1 task at once`, `3 tasks at once`.
+fn at_once(most: usize) -> String {
+    match most {
+        0 => "No task limit".into(),
+        1 => "1 task at once".into(),
+        _ => format!("{most} tasks at once"),
+    }
+}
 
 /// Why a client may not use a file pane's title menu: it copies, reveals and opens outside the sandbox.
 pub const TITLE_USERS: &str = "a file pane's title menu is the user's alone";
@@ -41,8 +51,16 @@ pub enum Item {
     /// A linked worktree `git worktree lock`ed, or unlocked: a locked one is never deleted.
     LockWorktree,
     UnlockWorktree,
+    /// A repository's name: a worktree of it, its branch typed in its rows.
+    NewWorktree,
     /// A repository's name: at most this many of its tasks at once on this Mac; 0, no limit (`Model::repo_most`).
     RepoLimit(usize),
+    /// The status bar's task limits: at most this many at once on this Mac; 0, no limit (`Model::here_limit`).
+    HereLimit(usize),
+    /// There: a repository with a limit or a task of its own, by its place in Repos, to its limits.
+    LimitsOf(u16),
+    /// There: the Curtain's limit and the machines', which the settings file alone sets.
+    LimitSettings,
     /// The Repos section's +: the folder picker, as before; or a repository cloned from GitHub.
     LocalFolder,
     FromGitHub,
@@ -199,6 +217,8 @@ pub enum Item {
     MachineTask,
     /// What every task on a machine gets in its environment.
     Variables,
+    /// A machine's notes, in a viewer: what every task there is told of it.
+    MachineMemory,
     /// A machine's desktop, in a pane.
     Desktop,
     /// A login shell on a machine.
@@ -257,13 +277,18 @@ impl Item {
             Item::DeleteMachine => "delete_machine",
             Item::MachineTask => "machine_task",
             Item::Variables => "variables",
+            Item::MachineMemory => "machine_memory",
             Item::Desktop => "desktop",
             Item::Terminal => "terminal",
             Item::Editor => "editor",
             Item::Level(_) => "level",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
+            Item::NewWorktree => "new_worktree",
             Item::RepoLimit(_) => "repo_limit",
+            Item::HereLimit(_) => "here_limit",
+            Item::LimitsOf(_) => "limits_of",
+            Item::LimitSettings => "limit_settings",
             Item::LocalFolder => "local_folder",
             Item::FromGitHub => "from_github",
             Item::ProjectsAdd(Add::Project) => "new_project",
@@ -366,13 +391,16 @@ impl Item {
             Item::DeleteMachine => "Delete machine…",
             Item::MachineTask => "New task…",
             Item::Variables => "Variables…",
+            Item::MachineMemory => "Memory",
             Item::Desktop => "Open desktop",
             Item::Terminal => "Open terminal",
             Item::Editor => "Open editor",
             Item::Level(access) => access.title(),
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
-            Item::RepoLimit(_) => "Tasks at once",
+            Item::NewWorktree => "New worktree…",
+            Item::RepoLimit(_) | Item::HereLimit(_) | Item::LimitsOf(_) => "Tasks at once",
+            Item::LimitSettings => "In settings…",
             Item::LocalFolder => "Local folder…",
             Item::FromGitHub => "From GitHub…",
             Item::ProjectsAdd(Add::Project) => "New project",
@@ -532,6 +560,10 @@ pub enum MenuOf {
     Awake,
     /// The status bar's call mode.
     CallMode,
+    /// The status bar's task limits: this Mac's, each repository's, and what the settings say of the others.
+    Limits,
+    /// A repository's limits, by its path, from there: as its name's menu in Repos.
+    RepoLimits(String),
     /// The layers button of the city an empty place draws.
     CityLayers(crate::model::city::At),
     /// The pins `pins` of the read `read` of a layer of `config.ts`, drawn as one there: a click on them.
@@ -649,12 +681,13 @@ impl Model {
                 }
                 return items;
             }
-            // One the settings name as itself: a group's, and `OTTOSPACE_REPOS`', have no entry to keep it in.
-            MenuOf::Row(ListRow::RepoHead(path)) => {
+            // Its limit only for one the settings name as itself: a group's, and `OTTOSPACE_REPOS`', have no entry to keep it in.
+            MenuOf::Row(ListRow::RepoHead(path)) | MenuOf::RepoLimits(path) => {
                 let own = !self.repo_dirs.fixed && self.repo_dirs.dirs.iter().any(|dir| dir.path == *path);
-                // One written by hand past them, too.
-                let past = Some(self.repo_most(path)).filter(|most| *most > 5);
-                return (0..=5).chain(past).filter(|_| own).map(Item::RepoLimit).collect();
+                let picks = if own { limit_picks(self.repo_most(path)) } else { Vec::new() };
+                // The limits' own list, from the status bar: no worktree there.
+                let new = matches!(of, MenuOf::Row(_)).then_some(Item::NewWorktree);
+                return new.into_iter().chain(picks.into_iter().map(Item::RepoLimit)).collect();
             }
             // A folder; a file; a link (shown, never read through).
             MenuOf::Explorer(pane, path) => {
@@ -741,8 +774,8 @@ impl Model {
             }
             // None over a question its row asks: its ⋯ is not drawn then.
             MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => match self.takes_new_task(*id) {
-                true => &[Item::MachineTask, Item::RemoveMachine],
-                false => &[Item::RemoveMachine],
+                true => &[Item::MachineTask, Item::MachineMemory, Item::RemoveMachine],
+                false => &[Item::MachineMemory, Item::RemoveMachine],
             },
             MenuOf::Host(id) if !self.hosts.asks_of(id) => {
                 let worker = self.host_worker(id).map(|w| w.id);
@@ -761,6 +794,7 @@ impl Model {
                     self.host_runs(id).then_some(Item::Terminal),
                     self.host_may(&Ask::Editor(id.clone())).then_some(Item::Editor),
                     self.host_varies(id).then_some(Item::Variables),
+                    worker.map(|_| Item::MachineMemory),
                 ];
                 return first.into_iter().flatten().chain(acts).collect();
             }
@@ -801,13 +835,21 @@ impl Model {
             }
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
+            MenuOf::Limits => return self.limit_items(),
             MenuOf::CallMode => {
                 let works = self.full_speed.listed.iter().map(|id| Item::FullSpeed(*id));
                 return crate::call_mode::PICKS.into_iter().map(Item::CallMode).chain(works).collect();
             }
-            MenuOf::CityLayers(_) => {
-                let own = self.own_layers().into_iter().map(|own| Item::OwnLayer(own.id));
-                return self.city_layers.picks().map(Item::CityLayer).chain(own).collect();
+            MenuOf::CityLayers(at) => {
+                // Under heat the files a change leaves alone are solid: it is their colour.
+                let heated = self.menu_heated(of);
+                let picks = self
+                    .city_layers
+                    .picks()
+                    .filter(|pick| !heated || !matches!(pick, crate::city_layers::Pick::Rest(_)));
+                let dir = self.empty_folder(*at).unwrap_or_default();
+                let own = self.own_layers_at(dir).into_iter().map(|own| Item::OwnLayer(own.id));
+                return picks.map(Item::CityLayer).chain(own).collect();
             }
             MenuOf::CityPins { pins, .. } => return pins.iter().map(|pin| Item::CityPin(*pin as u16)).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
@@ -1014,13 +1056,18 @@ impl Model {
                 let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
-            Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
+            Item::Awake(pick) => {
+                let agents = self.agents();
+                self.awake.label(pick, self.now, (agents.working, agents.background), self.awake_due())
+            }
             Item::CallMode(pick) => self.call_mode.label(pick),
             // By name where it stands beside others.
             Item::FullSpeed(id) => self.pace_label(id, menu.row == MenuOf::CallMode),
             Item::RunSlower if Self::menu_task(&menu.row).is_some_and(|id| self.slower(id)) => {
                 format!("✓ {}", item.label())
             }
+            // A layer's heat is that city's ground: none of these is.
+            Item::CityLayer(pick) if pick.ground() && self.menu_heated(&menu.row) => pick.name().into(),
             Item::CityLayer(pick) => self.city_layers.label(pick),
             // Under no heading here: whose it is, said.
             Item::OwnLayer(id) => {
@@ -1124,14 +1171,18 @@ impl Model {
             }
             // `✓ no task limit`, `3 tasks at once`.
             Item::RepoLimit(most) => {
-                let MenuOf::Row(ListRow::RepoHead(path)) = &menu.row else { return String::new() };
+                let (MenuOf::Row(ListRow::RepoHead(path)) | MenuOf::RepoLimits(path)) = &menu.row else {
+                    return String::new();
+                };
                 let on = if self.repo_most(path) == most { "✓ " } else { "" };
-                match most {
-                    0 => format!("{on}No task limit"),
-                    1 => format!("{on}1 task at once"),
-                    _ => format!("{on}{most} tasks at once"),
-                }
+                format!("{on}{}", at_once(most))
             }
+            Item::HereLimit(most) => {
+                let on = if self.limits.working == most { "✓ " } else { "" };
+                format!("{on}{}", at_once(most))
+            }
+            Item::LimitsOf(at) => self.repo_limit_said(at).unwrap_or_default(),
+            Item::LimitSettings => self.limits_elsewhere(),
             // Its name, the task's own checked: `✓ atlas`.
             Item::Project(at, _) => {
                 let (MenuOf::TaskProject(id) | MenuOf::HeadProject(id)) = &menu.row else { return String::new() };
@@ -1183,7 +1234,9 @@ impl Model {
             | MenuOf::Snooze(_)
             | MenuOf::Back
             | MenuOf::Awake
-            | MenuOf::CallMode => true,
+            | MenuOf::CallMode
+            | MenuOf::Limits
+            | MenuOf::RepoLimits(_) => true,
             // Not over the side rail's map.
             MenuOf::CityLayers(At::Rail) => self.rail_page() == Some(Page::City),
             MenuOf::CityLayers(at) => self.empty_places().contains(at) && self.city_at(*at).is_some(),
@@ -1420,6 +1473,13 @@ impl Model {
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
             (row, Item::RunSlower) => return Some(Action::TaskSlow { id: Self::menu_task(row)? }),
             (_, Item::FullSpeed(work)) => return Some(Action::WorkPush { work: *work }),
+            (MenuOf::Limits, Item::HereLimit(most)) => return Some(Action::HereLimit { most: *most }),
+            (MenuOf::Limits, Item::LimitsOf(at)) => {
+                let (path, keys) = (self.repos.get(usize::from(*at))?.path.clone(), menu.selected.is_some());
+                return Some(Action::RowMenu { row: MenuOf::RepoLimits(path), dots: menu.dots, keys });
+            }
+            // The shell opens the file: it knows where it is.
+            (MenuOf::Limits, Item::LimitSettings) => return Some(Action::RowMenuClose),
             (MenuOf::CallMode, Item::CallMode(mode)) => return Some(Action::CallMode { mode: *mode }),
             (MenuOf::CityLayers(_), Item::CityLayer(pick)) => {
                 return Some(Action::CityLayers { layers: self.city_layers.picked(*pick) });
@@ -1452,6 +1512,14 @@ impl Model {
             (MenuOf::Machine(id), Item::MachineTask) => return Some(Action::MachineNewTask { worker: *id }),
             (MenuOf::Host(id), Item::MachineTask) => {
                 return Some(Action::MachineNewTask { worker: self.host_worker(id)?.id });
+            }
+            (MenuOf::Machine(_) | MenuOf::Host(_), Item::MachineMemory) => {
+                let w = match &menu.row {
+                    MenuOf::Machine(id) => self.workers.iter().find(|w| w.id == *id),
+                    MenuOf::Host(id) => self.host_worker(id),
+                    _ => None,
+                }?;
+                return Some(Action::AgentOpen { name: format!("%{}", w.name), memory: true });
             }
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
             (MenuOf::Host(id), Item::Desktop) => {
@@ -1496,7 +1564,10 @@ impl Model {
             (MenuOf::Link(..), _) => return Some(Action::RowMenuClose),
             // A title's acts: done as the menu closes (`title_act`), none to wait for.
             (MenuOf::Title(_) | MenuOf::Crumb(..), _) => return Some(Action::RowMenuClose),
-            (MenuOf::Row(ListRow::RepoHead(path)), Item::RepoLimit(most)) => {
+            (MenuOf::Row(ListRow::RepoHead(path)), Item::NewWorktree) => {
+                return Some(Action::WorktreeEdit { repo: path.clone() });
+            }
+            (MenuOf::Row(ListRow::RepoHead(path)) | MenuOf::RepoLimits(path), Item::RepoLimit(most)) => {
                 return Some(Action::RepoLimit { path: path.clone(), most: *most });
             }
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
@@ -1619,6 +1690,11 @@ impl Model {
         })
     }
 
+    /// `row` is the layers menu of a city a layer's heat colours.
+    fn menu_heated(&self, row: &MenuOf) -> bool {
+        matches!(row, MenuOf::CityLayers(at) if self.empty_folder(*at).is_some_and(|dir| self.city_heated(dir)))
+    }
+
     /// Takes an item: the menu closes, and the row is renamed (its name typed in place) or
     /// deleted. ↵ with the keys on no item: nothing, the menu stays.
     pub(crate) fn row_menu_choose(&mut self, index: Option<usize>, effects: &mut Vec<crate::model::Effect>) {
@@ -1645,6 +1721,13 @@ impl Model {
                 self.title_act(*pane, *item, effects);
             }
             return;
+        }
+        if let Some(RowMenu { row: MenuOf::CityLayers(at), selected, items, .. }) = &menu
+            && let Some(Item::CityLayer(pick)) = index.or(*selected).and_then(|at| items.get(at))
+            && pick.ground()
+            && let Some(folder) = self.empty_folder(*at).map(String::from)
+        {
+            self.city_heat_off(&folder);
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Routine(name)), selected, items, .. }) = &menu
             && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
@@ -1744,9 +1827,15 @@ impl Model {
             }
         }
         // A name typed from the menu takes the keyboard from the new task: its line goes aside,
-        // as for the same act by a click (`beside_box`). A project's name and an idea's page too: other items stay as they were.
-        let renames =
-            matches!(action, Action::TaskRename { .. } | Action::TabEdit { .. } | Action::WorkbookEdit { .. });
+        // as for the same act by a click (`beside_box`). A new worktree's branch, a project's name and an idea's page too:
+        // other items stay as they were.
+        let renames = matches!(
+            action,
+            Action::TaskRename { .. }
+                | Action::TabEdit { .. }
+                | Action::WorkbookEdit { .. }
+                | Action::WorktreeEdit { .. }
+        );
         let makes = matches!(action, Action::ProjectAdd { add: Add::Project | Add::Area | Add::Idea | Add::Todo });
         if (renames || makes) && self.beside_box(&action) == Some(true) {
             self.put_compose_aside();
@@ -1765,9 +1854,11 @@ impl Model {
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
             action @ Action::ListenShow { .. } => self.listen_act(action, effects),
+            Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoLimit { path, most } => self.repo_limit(&path, most, effects),
+            Action::HereLimit { most } => self.here_limit(most, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::CloneOpen => self.clone_open(effects),
@@ -1826,6 +1917,8 @@ impl Model {
             | Action::HostClone { .. }
             | Action::HostVars { .. }
             | Action::MachineNewTask { .. }) => self.worker_act(action, effects),
+            // A machine's notes: the user's alone, as the click on an agent's Memory.
+            action @ Action::AgentOpen { .. } if self.by_user => self.act(action, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
             Action::SideRail(act) => self.side_rail_act(act, effects),
             // A past notice's words, whole.

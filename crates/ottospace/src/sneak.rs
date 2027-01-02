@@ -707,11 +707,11 @@ impl Workspace {
             ("repo", _) => Some(Action::RepoClick { path: name.into(), axis: Axis::Right }),
             // As its click: the repository's workspace, the new-task box open there.
             ("repo-go", _) => {
-                self.repo_new_task(name.into(), Axis::Right, window, cx);
+                self.repo_new_task(name.into(), Some(Axis::Right), window, cx);
                 None
             }
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
-            // A repository's ⋯: its limit.
+            // A repository's ⋯: a new worktree, its limit.
             ("repo-menu", _) => {
                 self.open_row_menu(ListRow::RepoHead(name.into()).into(), true, window, cx);
                 None
@@ -734,7 +734,7 @@ impl Workspace {
                 None
             }
             ("repo-add", _) => {
-                self.add_worktree(name, window, cx);
+                self.repo_new_task(name.into(), None, window, cx);
                 None
             }
             ("repo-terminal", _) => Some(Action::OpenRepo { path: name.into(), axis: Axis::Right }),
@@ -901,6 +901,12 @@ impl Workspace {
             ("task-machine" | "task-machine-done", _) => {
                 let machine = Some(name.to_string()).filter(|name| !name.is_empty());
                 Some(Action::ToggleMachine { machine, done: kind == "task-machine-done" })
+            }
+            // The + on a group's name, of the view on show.
+            ("group-new", _) => {
+                let group = Some(name.to_string()).filter(|name| !name.is_empty());
+                self.group_new_task(group, window, cx);
+                None
             }
             ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
             // A Routines group's heading, by its repository (none: global).

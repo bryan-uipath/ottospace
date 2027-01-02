@@ -854,7 +854,7 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
         review::STAGED => Some(&["-M", "--cached", "HEAD"]),
         review::UNSTAGED => Some(&["-M"]),
         // Nothing committed yet: from nothing.
-        review::UNCOMMITTED if head_commit(&top).is_none() => Some(&["-M", EMPTY_TREE]),
+        review::UNCOMMITTED if head_commit(&top).is_none() => Some(&["-M", review::EMPTY_TREE]),
         review::CONFLICTED | review::UNCOMMITTED => Some(&["-M", "HEAD"]),
         name if review::base_ref(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
@@ -865,6 +865,10 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
     // Another pull request's commit in place of `HEAD`, its last commit's parent in place of `HEAD~1`.
     let moved: Option<Vec<String>> = match (&head, revs) {
         (None, _) => None,
+        // A first commit: no merge base with nothing.
+        (Some(head), Some(_)) if base.base == review::EMPTY_TREE && review::commit_id(head) => {
+            Some(["-M", review::EMPTY_TREE, head].map(String::from).to_vec())
+        }
         (Some(head), Some([_, "--merge-base", name, _])) if review::commit_id(head) => Some(
             ["-M", "--merge-base"]
                 .map(String::from)
@@ -913,9 +917,6 @@ pub(super) fn untracked(top: &Path, rel: &str) -> bool {
     git.env("GIT_LITERAL_PATHSPECS", "1").args(["ls-files", "--others", "-z", "--", rel]);
     crate::child::run(git, DIFF_TIME, 64 * 1024).is_ok_and(|said| said.ok && !said.out.is_empty())
 }
-
-/// Git's own name for a tree with nothing in it, in every SHA-1 repository.
-pub(super) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// `git diff` of two files, in no repository.
 const NO_INDEX: &str = "--no-index";
@@ -1624,7 +1625,7 @@ impl Workspace {
             let unsaved = || unsaved.map(|buffer| (buffer.version(), Arc::from(buffer.text())));
             let view = (self.viewers.entry(*id)).or_insert_with(|| {
                 let brief = base.as_ref().filter(|base| base.is_brief());
-                let brief = brief.and_then(|base| self.model.review_brief(&base.root)).map(|read| read.brief.clone());
+                let brief = brief.and_then(|base| self.model.brief_words(base));
                 FileView::new(
                     path.clone(),
                     *shows,
@@ -5867,6 +5868,101 @@ mod tests {
         assert!(matches!(read("words.rs"), (Read::Diff { added: 1, .. }, Some(Loaded::Diff(..)))));
     }
 
+    /// An agent's checkout asked whether all is committed (`child::git_dirty`): its own filter never runs.
+    #[test]
+    fn a_checkout_is_asked_what_is_not_committed_with_no_filter_of_its_own() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("its path");
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            assert!(git.status().is_ok_and(|s| s.success()), "git {args:?}");
+        };
+        let ran = dir.0.join(".git/ran");
+        fs::write(top.join("a.txt"), "one\n").expect("a file");
+        fs::write(top.join(".gitattributes"), "a.txt filter=own\n").expect("a file");
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        assert!(!crate::child::git_dirty(&top));
+        git(&["config", "filter.own.clean", &format!("touch '{}'; cat", ran.display())]);
+        git(&["config", "status.showUntrackedFiles", "no"]);
+        fs::write(top.join("a.txt"), "two\n").expect("a file");
+        assert!(crate::child::git_dirty(&top) && !ran.exists());
+        git(&["checkout", "-q", "--", "a.txt"]);
+        fs::write(top.join("new.txt"), "").expect("a file");
+        assert!(crate::child::git_dirty(&top), "one never added");
+        assert!(crate::child::git_dirty(&top.join("none")), "git could not say");
+    }
+
+    /// The git of an agent that only reads: a filter or a signature's program never runs, a diff driver is refused.
+    #[test]
+    fn a_readers_git_runs_no_program_its_repository_names() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("its path");
+        let ran = dir.0.join(".git/ran");
+        let touch = format!("touch '{}'; cat", ran.display());
+        let git = |args: &[&str], reads: bool| {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            // The driver's `cat` would wait on a terminal's input, a pager on its keys.
+            git.env("GIT_PAGER", "cat").stdin(std::process::Stdio::null());
+            if reads {
+                crate::child::git_only_reads(&mut git, &top)?;
+            }
+            Ok::<_, String>(git.status().is_ok_and(|s| s.success()))
+        };
+        fs::write(top.join("a.txt"), "one\n").expect("a file");
+        fs::write(top.join(".gitattributes"), "a.txt filter=own diff=own\n").expect("a file");
+        for args in [&["init", "-q"][..], &["add", "."], &["commit", "-q", "-m", "one"]] {
+            assert_eq!(git(args, false), Ok(true));
+        }
+        for key in ["filter.own.clean", "core.fsmonitor", "gpg.program"] {
+            assert_eq!(git(&["config", key, &touch], false), Ok(true));
+        }
+        fs::write(top.join("a.txt"), "two\n").expect("a file");
+        for args in [&["status"][..], &["diff"], &["log", "--show-signature"]] {
+            assert_eq!(git(args, true), Ok(true), "{args:?}");
+        }
+        assert!(!ran.exists());
+        // A hook the config names, run as `status` writes the index.
+        assert_eq!(git(&["config", "hook.own.command", &touch], false), Ok(true));
+        assert_eq!(git(&["config", "hook.own.event", "post-index-change"], false), Ok(true));
+        assert_eq!(git(&["add", "--refresh", "."], true), Ok(true));
+        assert!(!ran.exists());
+        // A merge's driver, run to show one again.
+        assert_eq!(git(&["config", "--remove-section", "hook.own"], false), Ok(true));
+        assert_eq!(git(&["config", "--unset", "filter.own.clean"], false), Ok(true));
+        assert_eq!(git(&["config", "core.fsmonitor", "false"], false), Ok(true));
+        fs::write(top.join(".gitattributes"), "a.txt merge=own\n").expect("a file");
+        assert_eq!(git(&["checkout", "-q", "-b", "side"], false), Ok(true));
+        assert_eq!(git(&["commit", "-qam", "two"], false), Ok(true));
+        assert_eq!(git(&["checkout", "-q", "-"], false), Ok(true));
+        fs::write(top.join("a.txt"), "three\n").expect("a file");
+        fs::write(top.join(".gitattributes"), "a.txt merge=own\n").expect("a file");
+        assert_eq!(git(&["commit", "-qam", "three"], false), Ok(true));
+        assert_eq!(git(&["merge", "-q", "-s", "ours", "-m", "both", "side"], false), Ok(true));
+        assert_eq!(git(&["config", "merge.own.driver", &touch], false), Ok(true));
+        assert_eq!(git(&["show", "--remerge-diff"], true), Ok(true));
+        assert!(!ran.exists());
+        assert_eq!(git(&["show", "--remerge-diff"], false), Ok(true));
+        assert!(ran.exists(), "it runs where nothing stops it");
+        let remote = top.to_string_lossy();
+        assert_eq!(git(&["ls-remote", &remote], true), Ok(false), "nothing is fetched");
+        for key in ["diff.external", "diff.own.textconv", "diff.own.command"] {
+            assert_eq!(git(&["config", key, &touch], false), Ok(true));
+            assert!(git(&["diff"], true).unwrap_err().contains(key));
+            assert_eq!(git(&["config", "--unset", key], false), Ok(true));
+        }
+        // Its config is read there alone.
+        assert_eq!(git(&["init", "-q", "sub"], false), Ok(true));
+        assert_eq!(git(&["-C", "sub", "commit", "-q", "--allow-empty", "-m", "one"], false), Ok(true));
+        assert_eq!(git(&["add", "sub"], false), Ok(true));
+        assert!(git(&["status"], true).unwrap_err().contains("submodule"));
+    }
+
     /// A function moved to another file, its first line edited: each file's diff says where the other half
     /// is, and an edited line has what it was over it.
     #[test]
@@ -6162,6 +6258,11 @@ mod tests {
         git(&["checkout", "-q", "main"]);
         let other = review::Base { head: Some(feature.clone()), ..base(Some("old.rs")) };
         assert_eq!(counts(read_base_diff(&format!("{root}/new.rs"), &other, &roots, true).0), Some((1, 1)));
+        // The repository's first commit: all of each file is new.
+        let out = std::process::Command::new("git").args(["rev-parse", "main"]).current_dir(&top).output();
+        let first = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).ok();
+        let first = review::Base { base: review::EMPTY_TREE.into(), head: first, ..base(None) };
+        assert_eq!(counts(read_base_diff(&format!("{root}/gone.rs"), &first, &roots, true).0), Some((2, 0)));
         let named = review::Base { head: Some("feature".into()), ..base(None) };
         assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &named, &roots, true).0, Read::Unreadable, "an id only");
         git(&["checkout", "-q", "feature"]);

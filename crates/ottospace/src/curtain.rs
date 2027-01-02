@@ -14,6 +14,7 @@
 //! wink, or its city, fades over the workspace, letting input through.
 
 mod board;
+mod hosted;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -83,6 +84,8 @@ pub struct Answers {
     spun: Cell<(u64, f32, Option<Instant>)>,
     /// Every repository with an agent, for the other displays.
     board: board::Board,
+    /// This Mac's worker, asked what it runs.
+    hosted: hosted::Reader,
     /// Its steps drawn (`counts.curtain_steps`).
     pub steps: Cell<u64>,
     /// Its next step is on a timer.
@@ -131,6 +134,7 @@ impl Default for Answers {
             names: HashMap::new(),
             spun: Cell::default(),
             board: board::Board::default(),
+            hosted: hosted::Reader::default(),
             steps: Cell::new(0),
             spinning: Cell::new(false),
             asks: 0,
@@ -330,7 +334,7 @@ impl Workspace {
         let drawn = curtain.map(|c| {
             let prompts = want.iter().map(|cover| cover.prompt).collect();
             let (shows, behind) = (self.curtain_shows(&c), self.model.keeps_behind());
-            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), shows, behind)
+            (self.model.curtain_agents().text(false), c.prompt(now_ms()), prompts, blurred(), shows, behind)
         });
         let redraw = drawn != self.curtain.drawn;
         self.curtain.drawn = drawn;
@@ -570,7 +574,7 @@ impl Workspace {
                 let city = self.model.curtain_shown().map(|city| {
                     let name = self.curtain_repo(&city);
                     let turn = c.turn.look(now_ms(), name.chars().count(), crate::dial::calm());
-                    serde_json::json!({ "name": name, "working": city.count.working, "waiting": city.count.waiting, "needs_you": city.count.needs_you,
+                    serde_json::json!({ "name": name, "working": city.count.working, "background": city.count.background, "queued": city.count.queued, "elsewhere": city.others, "needs_you": city.count.needs_you,
                         "typed": turn.typed, "dark": turn.dark })
                 });
                 let machines = &self.curtain.board.machines;
@@ -578,7 +582,7 @@ impl Workspace {
                 let look = rules::board::look(c.listed, c.turn.since, now_ms(), two, crate::dial::calm());
                 let row = |row: &rules::board::Row| {
                     let name = row.dir.as_ref().and_then(|dir| self.curtain.names.get(dir));
-                    serde_json::json!({ "name": name, "working": row.count.working, "waiting": row.count.waiting, "needs_you": row.count.needs_you, "here": row.here })
+                    serde_json::json!({ "name": name, "working": row.count.working, "background": row.count.background, "queued": row.count.queued, "needs_you": row.count.needs_you, "here": row.here })
                 };
                 let listed = &self.curtain.board.rows;
                 let rows: Vec<_> = listed.iter().map(row).collect();
@@ -685,6 +689,9 @@ impl Workspace {
         let (owner, repo) = (typed(owner, 0), typed(repo, owner.chars().count()));
         let (working, needs) = city.parts();
         let dot = (working.is_some() && needs.is_some()).then_some(" · ");
+        // The name's counts are its repository's alone.
+        let (others, alone) =
+            ((city.others > 0).then(|| format!("{} elsewhere", city.others)), working.is_none() && needs.is_none());
         let small = |color: theme::Token| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color));
         let cursor = div().ml(px(3.)).w(px(NAME * 0.55)).h(px(NAME * 1.1)).bg(rgb(theme::PRIMARY));
         let title = div()
@@ -703,7 +710,8 @@ impl Workspace {
             .text_color(rgb(theme::MUTED))
             .children(working)
             .children(dot)
-            .children(needs.map(|needs| div().text_color(rgb(theme::WARNING)).child(needs)));
+            .children(needs.map(|needs| div().text_color(rgb(theme::WARNING)).child(needs)))
+            .children(others.map(|others| format!("{}{others}", if alone { "" } else { " · " })));
         let words = div()
             .absolute()
             .left(px(EDGE + shows.drift.0))
@@ -791,7 +799,7 @@ impl Workspace {
     /// The face, the counts, the note and low battery's line, the prompt as much as shows: its room
     /// kept while hidden, so the face never moves as it comes and goes.
     fn words(&self, base: Div, face: Face, shows: Shows, prompt: f32) -> Div {
-        let counts = self.model.agents().text(false);
+        let counts = self.model.curtain_agents().text(false);
         let line =
             |text: String, color: theme::Token| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color)).child(text);
         let words = div()

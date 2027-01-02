@@ -52,7 +52,8 @@ pub struct Read {
 }
 
 /// The agents folder as read: its saved agents, and each one's memory (`<name>.memory.md`).
-pub type Folder = (Vec<Saved>, Vec<(String, String)>);
+/// Then the machines' notes, in the folder beside it.
+pub type Folder = (Vec<Saved>, Vec<(String, String)>, Vec<(String, String)>);
 
 pub struct Reader {
     jobs: Sender<Job>,
@@ -216,7 +217,8 @@ pub(crate) fn saved_agents() -> Vec<Saved> {
 
 /// The agents folder `dir` as it reads now.
 fn read_folder(dir: &Path) -> Folder {
-    (read_agents(dir), ottospace_routines::agents::memories(dir))
+    let machines = ottospace_routines::agents::machines(&dir.with_file_name("machines"));
+    (read_agents(dir), ottospace_routines::agents::memories(dir), machines)
 }
 
 /// The saved agents in `dir`. A `secretary.md` (the briefer's old name) becomes `briefer.md` first,

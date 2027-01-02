@@ -1,7 +1,8 @@
 //! What the Curtain counts, by listed repository and in none: the tasks and terminal sessions the status bar
-//! counts (`Model::agents`), each once, so the rows add up to it. Never by what a city draws.
+//! counts (`Model::agents`), each once, so the rows add up to it, and then what this Mac's worker runs for
+//! other Macs, which is in no list here. Never by what a city draws.
 
-use super::repo_dots::Activity;
+use super::doing::Doing;
 use super::worktrees::paths;
 use super::{Model, Owner};
 use crate::curtain::Count;
@@ -23,15 +24,17 @@ impl Model {
             let home = checkout.and_then(|at| self.repos.iter().position(|repo| paths(repo).any(|path| path == at)));
             *to(home.map_or(&mut tally.elsewhere, |at| &mut tally.repos[at])) += 1;
         };
-        for task in self.tasks.list.iter().filter(|task| self.curtain_counts(task)) {
-            // Its group first: few run or wait, and its checkout is looked for in them all.
-            let to: fn(&mut Count) -> &mut usize = match task.group() {
-                Some(Group::Running) if self.task_activity(task) == Activity::Working => |n| &mut n.working,
-                Some(Group::Running) => |n| &mut n.waiting,
-                Some(Group::NeedsYou) => |n| &mut n.needs_you,
-                _ => continue,
+        for task in &self.tasks.list {
+            // First: few do anything, and its checkout is looked for in them all.
+            let to: fn(&mut Count) -> &mut usize = match self.doing(task) {
+                Some(Doing::Working) => |n| &mut n.working,
+                Some(Doing::Background) => |n| &mut n.background,
+                Some(Doing::Queued) => |n| &mut n.queued,
+                Some(Doing::NeedsYou) => |n| &mut n.needs_you,
+                None => continue,
             };
-            add(self.task_checkout(task), to);
+            // One in line for a new worktree is in no checkout yet: its repository's.
+            add(self.task_checkout(task).or_else(|| self.room_repo(task)), to);
         }
         for card in self.session_cards() {
             // Its shell's folder not known: its process's.
@@ -49,16 +52,23 @@ impl Model {
                 add(Some(at), |n| &mut n.working);
             }
         }
+        for job in &self.hosted {
+            add(self.checkout_at(&job.dir), if job.asks { |n| &mut n.needs_you } else { |n| &mut n.working });
+        }
         tally
     }
 
-    /// `curtain_tally` counts this task.
+    /// The status bar's agents and what this Mac's worker runs: the line under the face.
+    pub fn curtain_agents(&self) -> crate::status_bar::Agents {
+        let mut agents = self.agents();
+        agents.needs_you += self.hosted.iter().filter(|job| job.asks).count();
+        agents.working += self.hosted.iter().filter(|job| !job.asks).count();
+        agents
+    }
+
+    /// It has an agent: not one in line.
     pub(crate) fn curtain_counts(&self, task: &Task) -> bool {
-        match task.group() {
-            Some(Group::Running) => true,
-            Some(Group::NeedsYou) => !self.snoozed(task.id),
-            _ => false,
-        }
+        self.doing(task).is_some_and(|doing| doing != Doing::Queued)
     }
 
     /// No task or session counted is this pane's agent, as far as is known.
