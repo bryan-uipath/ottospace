@@ -117,6 +117,8 @@ pub enum AppUse {
     Hover,
     /// Text typed into a field (`web_type`).
     Type,
+    /// An option of a native `<select>` chosen (a `select` step of `web_steps`).
+    Select,
     /// A key pressed: Enter, Tab, Escape, an arrow (`web_key`).
     Key,
     /// Scrolled (`web_scroll`).
@@ -142,8 +144,8 @@ pub enum AppUse {
 impl AppUse {
     /// Its row shows a picture: a look's, or what it left there.
     pub fn pictured(self) -> bool {
-        use AppUse::{Click, Hover, Key, Look, Press, Read, Set, Type};
-        matches!(self, Look | Read | Press | Set | Click | Hover | Type | Key)
+        use AppUse::{Click, Hover, Key, Look, Press, Read, Select, Set, Type};
+        matches!(self, Look | Read | Press | Set | Click | Hover | Type | Select | Key)
     }
 
     pub fn verb(self) -> &'static str {
@@ -153,6 +155,7 @@ impl AppUse {
             AppUse::Click => "clicked in",
             AppUse::Hover => "pointed in",
             AppUse::Type => "typed in",
+            AppUse::Select => "chose an option in",
             AppUse::Key => "pressed a key in",
             AppUse::Scroll => "scrolled",
             AppUse::Go => "sent to an address",

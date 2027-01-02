@@ -51,15 +51,17 @@ const LATE: &str = "the page was not read in time";
 const HOVER_LOST: &str = "the user's pointer moved over the page and ended the hover";
 
 /// Why a step is not done; `again`: it may be yet. `matches`: the nodes its target fits, if many.
+/// `options`: a `<select>`'s, when none or several fit.
 struct Miss {
     why: String,
     again: bool,
     matches: Vec<Value>,
+    options: Option<Vec<String>>,
 }
 
 impl Miss {
     fn again(why: impl Into<String>) -> Self {
-        Self { why: why.into(), again: true, matches: Vec::new() }
+        Self { why: why.into(), again: true, matches: Vec::new(), options: None }
     }
 
     fn never(why: impl Into<String>) -> Self {
@@ -196,6 +198,9 @@ impl Run {
             if !miss.matches.is_empty() {
                 captured["matches"] = miss.matches.into();
             }
+            if let Some(options) = miss.options {
+                captured["options"] = options.into();
+            }
             if let Some(page) = page {
                 // The part its target is in, if it names one there; else the page.
                 let within = step.target().and_then(|target| target.within.as_deref());
@@ -268,7 +273,12 @@ impl Run {
                 }
                 return Ok(listed);
             }
-            Step::Click { .. } | Step::Hover { .. } | Step::Type { .. } | Step::Wait { .. } | Step::Read { .. } => {}
+            Step::Click { .. }
+            | Step::Hover { .. }
+            | Step::Type { .. }
+            | Step::Select { .. }
+            | Step::Wait { .. }
+            | Step::Read { .. } => {}
         }
         let started = Instant::now();
         let until = until.min(started + Duration::from_millis(step.waits_ms()));
@@ -324,6 +334,7 @@ impl Run {
             }
             Step::Click { button, .. } => Some(WebAct::Click(node.reference?, *button)),
             Step::Hover { .. } => Some(WebAct::Hover(node.reference?)),
+            Step::Select { option, .. } => Some(WebAct::Select(node.reference?, option.clone())),
             _ => None,
         };
         match step {
@@ -347,7 +358,10 @@ impl Run {
                 *left = left.saturating_sub(read["count"].as_u64().unwrap_or_default() as usize);
                 Ok(read)
             }
-            Step::Click { target, .. } | Step::Hover { target, .. } | Step::Type { target, .. } => {
+            Step::Click { target, .. }
+            | Step::Hover { target, .. }
+            | Step::Type { target, .. }
+            | Step::Select { target, .. } => {
                 let node = the_one(target)?;
                 // Past the cut there may be another: only a ref is sure to be the one.
                 if cut_short && target.reference.is_none() {
@@ -392,7 +406,8 @@ impl Run {
             ghost(&of, cx, run.pane, (run.task, run.pass.as_ref()), tells, sent, ok).await;
         })
         .detach();
-        let note = acted.map_err(|undone| Miss { again: undone.early, ..Miss::again(undone.why) })?;
+        let note =
+            acted.map_err(|undone| Miss { again: undone.early, options: undone.options, ..Miss::again(undone.why) })?;
         cx.background_executor().timer(SETTLE).await;
         if what == AppUse::Hover && self.hover_lost(this, cx) {
             return Err(Miss::never(HOVER_LOST));

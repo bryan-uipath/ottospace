@@ -4993,6 +4993,7 @@ const MAKERS: &[Make] = &[
             AppUse::Click,
             AppUse::Hover,
             AppUse::Type,
+            AppUse::Select,
             AppUse::Key,
             AppUse::Scroll,
             AppUse::Go,
