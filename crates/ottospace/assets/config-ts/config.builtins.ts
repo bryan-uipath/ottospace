@@ -1,10 +1,10 @@
-// The commands and sections that come with Taloplex. To change one, copy it to `~/.ottospace/config.ts`: yours is run in place of
+// The commands, sections and status bar items that come with Taloplex. To change one, copy it to `~/.ottospace/config.ts`: yours is run in place of
 // ours of the same title. Taloplex keeps a copy of this file in `~/.ottospace/node_modules/taloplex` to read; what
 // runs is its own.
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
-import { type Row, type Skill, command, runners, section, shell, skills, workspace } from "taloplex";
+import { type Row, type Skill, command, runners, section, shell, skills, status, workspace } from "taloplex";
 
 // Your Dock settings while it is hidden: the file the `hide_dock` setting keeps them in (`dock.rs`), so the next start
 // of Taloplex puts them back. `started: 0`: put there by this command.
@@ -112,6 +112,31 @@ section("Skills", {
       ];
       return those.length ? [{ title, key, hover, rows: groups.filter(({ rows }) => rows.length) }] : [];
     });
+  },
+});
+
+// How full a share is, as a figure is coloured: amber from 85%, red from 95%.
+const full = (share: number): "error" | "warning" | undefined => (share >= 95 ? "error" : share >= 85 ? "warning" : undefined);
+const share = (name: string, of: number | null) => (of === null ? [] : [{ text: `${name} ${of}%`, tone: full(of) }]);
+// As Finder has them (1 GB = 10⁹), and memory as macOS has it.
+const size = (bytes: number) => (bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB`);
+const gib = (bytes: number) => (bytes / 2 ** 30).toFixed(1);
+
+// The Mac's load, beside the one drawn by the app itself, until this one is as good.
+status("Mac load", {
+  live: true,
+  on: ["mac.load"],
+  chars: 52,
+  item: ({ load: { cpu, cores, gpu, memory, ram, disk, busiest } }) => {
+    const mem = ram && memory !== null ? [{ text: `Mem ${gib(ram.used)}/${gib(ram.size).replace(".0", "")} GB`, tone: full(memory) }] : share("Mem", memory);
+    const used = disk && disk.size > 0 ? Math.floor((100 * (disk.size - disk.free)) / disk.size) : 100;
+    const text = [
+      ...share("CPU", cpu).map((part) => ({ ...part, dots: cores })),
+      ...share("GPU", gpu),
+      ...mem,
+      ...(disk ? [{ text: `${size(disk.free)} free`, tone: full(used) }] : []),
+    ];
+    return text.length ? { text, hover: busiest.map(({ name, cpu }) => `${name} ${cpu}%`).join("\n") } : null;
   },
 });
 

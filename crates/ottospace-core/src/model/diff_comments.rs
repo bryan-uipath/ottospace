@@ -1173,12 +1173,15 @@ impl Model {
         c.agents.push(c.sent);
         c.sent += 1;
         // The new-task box counts the words it holds, put aside or not.
-        let kept = self.compose_kept.iter_mut().flat_map(|kept| {
-            let under = kept.under.iter_mut().flat_map(|under| &mut under.comments);
-            kept.comments.iter_mut().chain(under)
-        });
-        let boxed = self.compose_comments.iter_mut().chain(kept);
-        boxed.filter(|(on, _)| *on == id).for_each(|(_, said)| *said += 1);
+        let count = |comments: &mut Vec<(u32, usize)>| {
+            comments.iter_mut().filter(|(on, _)| *on == id).for_each(|(_, said)| *said += 1);
+        };
+        count(&mut self.compose_comments);
+        let mut kept = self.compose_kept.as_mut();
+        while let Some(draft) = kept {
+            count(&mut draft.comments);
+            kept = draft.under.as_deref_mut();
+        }
     }
 
     /// The box holding `boxed` was submitted with `line`: those whose words it still has are sent.
@@ -2099,6 +2102,19 @@ mod tests {
         let c = &m.diff_comments[0];
         assert_eq!((c.said[4..].join("|"), c.sent, c.waits()), ("ok|ok".into(), 5, true));
         assert!(m.comment_unanswerable(task, 1, "\u{7} ").is_some(), "nothing shows");
+        // A box that holds its words counts the answer, however many drafts were put aside over it.
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "more".into() });
+        m.compose_comments = vec![(1, 6)];
+        m.put_compose_aside();
+        for name in ["Tea", "Clock"] {
+            m.update(Action::AppletNew);
+            m.compose_name = name.into();
+            m.put_compose_aside();
+        }
+        answer(&mut m, task, "and that");
+        let boxed: Vec<_> = m.kept_lines().map(|kept| kept.comments.clone()).collect();
+        assert_eq!(boxed, [vec![], vec![], vec![(1, 7)]]);
         m.diff_comments.clear();
         assert_eq!(m.comment_unanswerable(task, 1, "x"), Some(super::NOT_ASKED), "closed");
     }

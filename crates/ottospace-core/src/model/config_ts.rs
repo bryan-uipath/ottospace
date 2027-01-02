@@ -96,11 +96,18 @@ pub enum Step {
     ItemRead { id: String },
     /// What that read said, `now` (ms).
     ItemSaid { now: u64, said: Result<Option<Item>, String> },
-    /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
+    /// What the live item `id` of the text of `hash` said, `now` (ms).
+    ItemLive { hash: Option<String>, id: String, now: u64, said: Result<Option<Item>, String> },
+    /// It froze too often: it is not called any more.
+    ItemOff { hash: Option<String>, id: String },
+    /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question; one that is off is called again.
     ItemClick { id: String, axis: Axis },
-    /// The user's click, or ↵, on the open section's row `key`: its file, as Projects opens one. Its path is theirs: no
+    /// The user's click, or ↵, on the open section's row `key`: its file, folder or page, as Projects opens one, or what it
+    /// runs (`Effect::ConfigTsPress`), its box ticked at once. Its path is theirs: no
     /// client opens it to read the path from the state.
     RowOpen { key: String, axis: Axis },
+    /// What a press ran (`Effect::ConfigTsPress`) ended.
+    Pressed { said: Result<(), String> },
     /// A run of one ended, whatever came of it.
     Ended { what: What, last: Last },
     /// What the lists of tags of the text of `hash` last gave, by title, as Taloplex starts.
@@ -142,8 +149,28 @@ pub enum Ask {
     Setting(Setting),
     /// The workspace it was run in: its repository's name and its folder.
     Workspace,
+    /// The tasks, as they are now (`Model::remote_tasks`).
+    Tasks,
+    /// The listed repositories and their worktrees, the agents at work, the questions that wait (`Model::own_list`).
+    Repos,
+    Agents,
+    Cards,
+    /// This Mac and the workers, each listed repository's pull requests (`Model::own_list`).
+    Machines,
+    Prs,
+    /// A task's conversation (`Model::own_conversation`).
+    Conversation(crate::tasks::TaskId),
+    /// The routines: what their files say, which the shell reads as it is asked.
+    Routines(Vec<crate::routines::Routine>),
     /// A file in the viewer.
     Open(String),
+    /// A file's text, where it still is `was` (none: no file): `file` is in the folder `within`.
+    Write {
+        file: String,
+        within: String,
+        text: String,
+        was: Option<String>,
+    },
 }
 
 /// The settings a file may read.
@@ -152,6 +179,9 @@ pub enum Setting {
     NotesDir,
     TodoNote,
 }
+
+/// The longest text `files.write` takes.
+const MAX_WRITTEN: usize = 1 << 20;
 
 /// A line of its pipe.
 pub fn ask(line: &str) -> Result<Ask, Refused> {
@@ -167,9 +197,33 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
             _ => Err(Refused::BadInput),
         },
         Some("workspace") => Ok(Ask::Workspace),
+        Some("tasks") => Ok(Ask::Tasks),
+        Some("repos") => Ok(Ask::Repos),
+        Some("agents") => Ok(Ask::Agents),
+        Some("cards") => Ok(Ask::Cards),
+        Some("machines") => Ok(Ask::Machines),
+        Some("routines") => Ok(Ask::Routines(Vec::new())),
+        Some("prs") => Ok(Ask::Prs),
+        Some("conversation") => {
+            let id = line["id"].as_u64().and_then(|id| id.try_into().ok());
+            id.map(Ask::Conversation).ok_or(Refused::BadInput)
+        }
         Some("open") => {
             let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
             path.map(|path| Ask::Open(path.into())).ok_or(Refused::BadInput)
+        }
+        Some("write") => {
+            let path = |key: &str| line[key].as_str().filter(|path| crate::viewer::sound(path)).map(String::from);
+            let was = match &line["was"] {
+                serde_json::Value::Null => None,
+                was => Some(was.as_str().ok_or(Refused::BadInput)?.to_string()),
+            };
+            let text = line["text"].as_str().ok_or(Refused::BadInput)?.to_string();
+            if text.len() > MAX_WRITTEN {
+                return Err(Refused::TooBig);
+            }
+            let (file, within) = path("path").zip(path("in")).ok_or(Refused::BadInput)?;
+            Ok(Ask::Write { file, within, text, was })
         }
         _ => stored(&line).map(Ask::Store),
     }
@@ -238,8 +292,11 @@ impl Model {
             | Step::Called { .. }
             | Step::SectionRead
             | Step::SectionRows { .. }
+            | Step::Pressed { .. }
             | Step::ItemRead { .. }
             | Step::ItemSaid { .. }
+            | Step::ItemLive { .. }
+            | Step::ItemOff { .. }
             | Step::Ended { .. }
             | Step::TagsKept { .. }
             | Step::TagsRead { .. }
@@ -328,6 +385,12 @@ impl Model {
     pub(super) fn config_ts_layers_built_in(&self) -> &[OwnLayer] {
         let on = self.features.on(crate::features::Feature::ConfigTs);
         if on { &self.config_ts_built_in.layers } else { &[] }
+    }
+
+    /// Ours run with no yes, so a live one alone: it can run no program.
+    pub(super) fn config_ts_statuses_built_in(&self) -> &[OwnStatus] {
+        let on = self.features.on(crate::features::Feature::ConfigTs);
+        if on { &self.config_ts_built_in.statuses } else { &[] }
     }
 
     /// A text is on that has not said yet what it registers.
@@ -480,13 +543,23 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
-            // Ours have no status item and no tags yet.
-            Step::BuiltIn { said: Ok(Registered { commands, sections, layers, lines, .. }) } => {
+            // Ours have no tags yet.
+            Step::BuiltIn { said: Ok(Registered { commands, sections, mut statuses, layers, lines, .. }) } => {
+                statuses.retain(|own| own.live);
+                statuses.truncate(own_status::PLACES - own_status::MOST);
+                let statuses = own_status::registered(statuses);
                 let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
-                self.config_ts_built_in = Registered { commands, sections, layers, lines, ..Registered::default() }
+                self.config_ts_built_in =
+                    Registered { commands, sections, statuses, layers, lines, ..Registered::default() }
             }
-            Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } => self.own_step(step, effects),
-            Step::ItemRead { .. } | Step::ItemSaid { .. } | Step::ItemClick { .. } => self.item_step(step, effects),
+            Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } | Step::Pressed { .. } => {
+                self.own_step(step, effects)
+            }
+            Step::ItemRead { .. }
+            | Step::ItemSaid { .. }
+            | Step::ItemLive { .. }
+            | Step::ItemOff { .. }
+            | Step::ItemClick { .. } => self.item_step(step, effects),
             Step::Ended { what, last } => self.what_ended(what, last),
             Step::Layer { .. }
             | Step::LayerRefresh { .. }
@@ -1094,15 +1167,30 @@ mod tests {
         let of = |op: &str| format!(r#"{{"op":"{op}","key":"k","value":"1","token":"0123456789abcdef","id":1}}"#);
         assert_eq!(ask(&of("windows")), Ok(Ask::Windows));
         assert_eq!((ask(&of("runners")), ask(&of("skills"))), (Ok(Ask::Runners), Ok(Ask::Skills)));
+        assert_eq!(ask(&of("tasks")), Ok(Ask::Tasks));
+        assert_eq!(
+            ["repos", "agents", "cards"].map(|op| ask(&of(op))),
+            [Ok(Ask::Repos), Ok(Ask::Agents), Ok(Ask::Cards)]
+        );
+        assert_eq!(
+            ["machines", "routines", "prs"].map(|op| ask(&of(op))),
+            [Ok(Ask::Machines), Ok(Ask::Routines(Vec::new())), Ok(Ask::Prs)]
+        );
         assert_eq!(ask(&of("get")), Ok(Ask::Store(Call::Get { key: "k".into() })));
         assert_eq!(ask(&of("set")), Ok(Ask::Store(Call::Set { key: "k".into(), value: "1".into() })));
         assert_eq!(ask(&of("projects")), Ok(Ask::Projects));
         let notes = ask(r#"{"op":"setting","key":"notes_dir"}"#);
         assert_eq!(notes, Ok(Ask::Setting(Setting::NotesDir)));
+        assert_eq!(ask(&of("conversation")), Ok(Ask::Conversation(1)));
+        for not in [r#"{"op":"conversation","id":"1"}"#, r#"{"op":"conversation","id":-1}"#] {
+            assert_eq!(ask(not), Err(Refused::BadInput), "{not}");
+        }
         for not in [of("setting"), of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
             assert_eq!(ask(&not), Err(Refused::BadInput), "{not}");
         }
-        assert_eq!(crate::applets::ask(&of("windows")).unwrap().call, Err(Refused::BadInput));
+        for not in ["windows", "tasks", "repos", "agents", "cards", "machines", "routines", "prs", "conversation"] {
+            assert_eq!(crate::applets::ask(&of(not)).unwrap().call, Err(Refused::BadInput), "{not}");
+        }
     }
 
     #[test]

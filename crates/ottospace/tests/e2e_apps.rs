@@ -2855,12 +2855,16 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
         files.filter(|path| path.extension().is_some_and(|kind| kind == "png")).collect()
     };
     let before = pictures().len();
-    let pressed = press();
-    assert_eq!((&pressed["done"], &pressed["id"]), (&json!("press"), &json!(window)), "{pressed}");
     let id = window.to_string();
-    let ghost = wait_for("its cursor's panel", || {
-        Some(state()["window_act_rects"][&id].clone()).filter(|g| g["mark"] == "ring")
+    // Looked for while the press runs: its reply waits for the second picture, and the ring may be gone by then.
+    let (pressed, ghost) = std::thread::scope(|threads| {
+        let pressed = threads.spawn(press);
+        let ghost = wait_for("its cursor's panel", || {
+            Some(state()["window_act_rects"][&id].clone()).filter(|g| g["mark"] == "ring")
+        });
+        (pressed.join().expect("the press"), ghost)
     });
+    assert_eq!((&pressed["done"], &pressed["id"]), (&json!("press"), &json!(window)), "{pressed}");
     let (tip, target) = (&ghost["cursor"], rect(&ghost["target"]).expect("its target"));
     let inside = |at: usize| tip[at].as_f64().is_some_and(|v| v >= target[at] && v <= target[at] + target[at + 2]);
     assert!(inside(0) && inside(1) && ghost["number"] == "T1", "{ghost}");

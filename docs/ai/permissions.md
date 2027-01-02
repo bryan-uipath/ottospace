@@ -1,6 +1,6 @@
 # One permission model for everything that extends Taloplex
 
-Agreed 2027-01-01; nothing here is built but the apps' `network`. Bryan: "ideally all our extensibility points would have the same model as apps - we allow
+Agreed 2027-01-01; built: the apps' `network`, and the box for `ottospace config check` of a repository's file (`config_ts/boxed.rs`). Bryan: "ideally all our extensibility points would have the same model as apps - we allow
 certain permissions for it and once approved those stick. if it changes and needs a _new_ permission than we'd prompt".
 
 **You approve what code may do, not the code.** An app, your `config.ts` and a repository's are the same in this: each lists what it needs, you answer each line once, and
@@ -35,7 +35,15 @@ That was with its environment emptied by hand. What the build must do, as today'
   code asks and its answers, as it registers too. Nothing said in the box about itself is believed.
 - **Its answer comes by a pipe**, with a limit, and its folder is read-only. Today it writes `said.json`, which Taloplex then reads: a link there would have Taloplex read what the box cannot.
 - **Reading the repository is its source**: the files git tracks. Not `.git` (a remote's address may hold a password), nor what git ignores (`.env`, a build), nor a link that leads
-  out. Seatbelt's rules are by path, so how (a list of refused paths, or the files read through the pipe) is the first thing to settle in the build. The rest of the folder is a line.
+  out. Read through the pipe, not by Seatbelt: the box is given no file of the repository, and Taloplex reads the one asked for if git tracks it. The rest of the folder is a line.
+
+Why the pipe, tried on 2027-01-01 on this repository (5,508 tracked files and folders):
+
+| How | |
+|---|---|
+| Seatbelt allows each tracked file | does not start: "data object length 76581 exceeds maximum (65535)", after 7 s |
+| Seatbelt allows the folder, refuses `.git` and each file git does not track | starts in 0.02 s, but a file made during the run (a new `.env`) is read |
+| Through the pipe | refused unless tracked, as each is asked; `node:fs` does not read the repository, so the calls take many paths at once |
 
 Apple calls `sandbox-exec` deprecated, but it is what there is. If it cannot start, the code does not run: never without the box.
 
@@ -82,7 +90,7 @@ The price of not asking again, to be said in the dialog:
 
 ## Steps
 
-1. **The box, and a repository's `config.ts` in it**, `cityLayer` alone, with no kinds and no calls but its own `store`: pins, heat and roads from the repository's own files. No question is needed, as it can reach nothing.
+1. **The box, and a repository's `config.ts` in it** (built: the box, and `config check` in it), `cityLayer` alone, with no kinds and no calls but its own `store`: pins, heat and roads from the repository's own files. No question is needed, as it can reach nothing.
 2. **`uses`, its dialog and its record**, shared with apps: `network`, then `run`. A repository's Sentry layer works, its example in the docs rewritten for `shell.run`.
 3. **Your own `config.ts`** moves into the box, and its question goes.
 4. **A repository's app** keeps its answers as its files change.

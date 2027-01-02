@@ -13,6 +13,8 @@ use crate::workbook::Workbook;
 
 /// Why a client's → on a repository is refused: it opens the box over the user's work.
 pub const NEW_TASK_USERS: &str = "only the user opens a new task from a repository's + or →";
+/// The same of the + on a group's name in Tasks.
+pub const GROUP_USERS: &str = "only the user opens a new task from a group's +";
 
 /// How often a folder an agent moved into, that the Repos list does not hold yet, is looked for
 /// again (ms), and for how long: a worktree made a moment ago may not be read yet.
@@ -709,12 +711,12 @@ impl Model {
         let Some(axis) = axis else {
             if self.repo_listed(&path) && self.capture.is_none() {
                 let name = self.place_key(&path);
-                self.box_picking('>', name.clone(), effects);
+                let picked = self.box_picking('>', name.clone(), effects);
                 // A folder taken would win over it; a machine that does not share it refused it.
                 self.compose_folder = None;
-                if self.compose_picked.repo.as_ref() != Some(&name) {
-                    self.compose_pick('%', None);
-                    self.compose_pick('>', Some(name));
+                if !picked {
+                    self.pick_over('%', None);
+                    self.pick_over('>', Some(name));
                 }
             }
             return;
