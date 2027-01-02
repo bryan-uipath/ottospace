@@ -455,6 +455,7 @@ By one gate (`control::test_refusal`).
 - State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open), `power` (`Off`, `On`, `Changed`), `told` (its
   agent's instructions unfolded),
   `moved`, and once its picture is made `stations` and `broken` (how many) and `code` (its repository's city stands in it).
+  Of its past: `at` (the entry of its log it is shown as of; null: now), `plays`, `trail` (a packet's steps are open), `written` (how many entries).
   Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count), `landed` (packets merged) and `running` (stations a
   routine or an agent works at). Null otherwise.
 - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.

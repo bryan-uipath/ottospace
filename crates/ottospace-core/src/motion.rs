@@ -65,6 +65,8 @@ pub enum Anim {
     FactoryDemo,
     /// Work packets on their way between a factory's stations.
     FactoryRide,
+    /// One entry of a factory's log, played again.
+    FactoryReplay,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

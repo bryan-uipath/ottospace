@@ -8007,6 +8007,7 @@ pub mod editing;
 pub mod editor;
 mod explorer;
 pub mod factory_land;
+pub mod factory_past;
 pub mod factory_run;
 pub mod finish;
 pub mod goto;
@@ -14822,8 +14823,9 @@ impl Model {
             }
             Action::FactoryStep { pane, step } => self.factory_step(pane, step, effects),
             Action::SetFactoryLog { file, log } => {
-                let log = log.and_then(|entries| crate::factory_log::State::replay(&entries));
-                self.factories.logs.insert(file, log);
+                let state = log.as_ref().map_err(Clone::clone).and_then(crate::factory_log::State::replay);
+                self.factory_entries_read(&file, log.ok().filter(|_| state.is_ok()));
+                self.factories.logs.insert(file, state);
             }
             Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry, effects),
             Action::FactoryResult { task, given } => self.packet_result(task, given, effects),

@@ -338,6 +338,14 @@ pub struct Canvas {
     pub demo: bool,
     /// Its text shows instead.
     pub text: bool,
+    /// Its work as it was, in place of now (`model::factory_past`).
+    pub then: Option<std::sync::Arc<crate::factory_log::State>>,
+    /// It goes on from there, entry by entry.
+    pub plays: bool,
+    /// The packet whose way through is shown.
+    pub trail: Option<PacketId>,
+    /// The packets done with are listed.
+    pub done: bool,
 }
 
 /// What the user did on a factory's city.
@@ -395,6 +403,21 @@ pub enum Step {
     Return(PacketId),
     /// Its agent's conversation.
     Open(PacketId),
+    /// That of one try at it.
+    Try {
+        packet: PacketId,
+        attempt: u32,
+    },
+    /// The city as of this entry of its log. None: as it is now.
+    Moment(Option<u64>),
+    /// Played on from there, or held.
+    Play(bool),
+    /// This entry was played to its end. The shell's.
+    Next(u64),
+    /// How this packet came about, and what became of it.
+    Trail(Option<PacketId>),
+    /// The packets done with, listed.
+    Past(bool),
 }
 
 impl Step {
@@ -411,6 +434,7 @@ impl Step {
                 | Stop(_)
                 | Finish(_)
                 | Open(_)
+                | Try { .. }
                 | Land(_)
                 | Unland(_)
                 | Return(_)
@@ -419,10 +443,16 @@ impl Step {
 }
 
 impl Canvas {
+    /// A card is open over it.
+    pub fn card(&self) -> bool {
+        self.picked.is_some() || self.trail.is_some() || self.done
+    }
+
     pub fn step(&mut self, step: Step) {
         match step {
             Step::Pick(station) => {
                 (self.picked, self.told) = (station.filter(|id| self.picked.as_ref() != Some(id)), false);
+                (self.trail, self.done) = (None, false);
             }
             Step::Told(on) => self.told = on,
             Step::Flat(flat) => (self.flat, self.view) = (flat, View::default()),
@@ -432,9 +462,11 @@ impl Canvas {
             Step::Pan { dx, dz, up } => self.view = self.view.panned(dx, dz, up),
             Step::Zoom { factor, about } => self.view = self.view.zoomed(factor, about),
             Step::Reset => self.view = View::default(),
-            Step::Demo(on) => self.demo = on,
+            Step::Demo(on) => (self.demo, self.then, self.plays) = (on, None, false),
+            Step::Trail(packet) => (self.trail, self.picked, self.done) = (packet, None, false),
+            Step::Past(on) => (self.done, self.picked, self.trail) = (on, None, None),
             // The log's and the panes', not the view's.
-            Step::Text | Step::Agent => {}
+            Step::Text | Step::Agent | Step::Moment(_) | Step::Play(_) | Step::Next(_) => {}
             of_work => debug_assert!(of_work.of_work()),
         }
     }

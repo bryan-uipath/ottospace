@@ -9,7 +9,7 @@ mod controls;
 mod motions;
 pub(crate) mod pins;
 pub(crate) mod pulls;
-mod ranges;
+pub(crate) mod ranges;
 mod roof;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

@@ -174,7 +174,7 @@ main: the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
 /src/(.*/)?(projects|shelve|note_front|todo)(\.rs|/)                                             projects_section|a_project_dragged|archived_with_undo|front_matter|a_to_do_is
 /src/(.*/)?(routines|routine_board)(\.rs|/)                                                  routines_section|routines_run
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section|apps_section|factories_section
-/src/(.*/)?(factories|factory_city|factory_log|factory_run|factory_store|factory_work|factory_floor|factory_land)(\.rs|/)                       factories_section|a_factorys_
+/src/(.*/)?(factories|factory_city|factory_log|factory_run|factory_store|factory_work|factory_floor|factory_land|factory_past)(\.rs|/)                       factories_section|a_factorys_
 ^crates/ottospace/tests/fixtures/factory-land/                                    a_factorys_approved_fix_lands
 /src/(.*/)?config_ts(/(boxed|checkout|repos))?\.rs                                                     config_ts
 /src/(.*/)?(own_(conversation|lists|sections|status|tags)|tag_context|what_runs|live|follow)\.rs                                config_ts

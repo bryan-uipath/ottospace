@@ -4605,7 +4605,13 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::factory_city::Step;
-        let step = match g.rng.below(21) {
+        let step = match g.rng.below(27) {
+            21 => Step::Moment(g.rng.coin().then(|| g.rng.below(4) as u64)),
+            22 => Step::Play(g.rng.coin()),
+            23 => Step::Next(g.rng.below(4) as u64),
+            24 => Step::Trail(g.rng.coin().then(|| g.rng.below(4) as u64)),
+            25 => Step::Past(g.rng.coin()),
+            26 => Step::Try { packet: g.rng.below(4) as u64, attempt: g.rng.below(3) as u32 },
             18 => Step::Land(g.rng.below(4) as u64),
             19 => Step::Unland(g.rng.below(4) as u64),
             20 => Step::Return(g.rng.below(4) as u64),
@@ -6009,6 +6015,15 @@ fn check(m: &Model) -> Result<(), String> {
     let wanted = m.language_wanted();
     ensure!(m.problems_fit(), "a mark is past its file's text, or within a character");
     ensure!(wanted.len() <= 2 && wanted.iter().all(|w| m.language_on(&w.repo)), "servers: {wanted:?}");
+    // A factory's past is of what its log says, plays from a moment of it, and is never under a demo.
+    for canvas in m.factories.canvases.values() {
+        let last = m.factories.entries.get(&canvas.file).and_then(|entries| entries.last()).map_or(0, |entry| entry.n);
+        ensure!(
+            canvas.at().is_none_or(|at| (1..=last).contains(&at) && !canvas.demo),
+            "a past that is not: {canvas:?}"
+        );
+        ensure!(!canvas.plays || canvas.then.is_some(), "it plays nothing: {canvas:?}");
+    }
     // Under the code view no key goes to a pane.
     if m.code_here() {
         let talks = m.talk.as_ref().is_some_and(|t| t.keys && m.talk_pane(&t.task).is_some());

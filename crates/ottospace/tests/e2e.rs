@@ -42398,6 +42398,24 @@ fn a_factorys_approved_fix_lands() {
     otto.wait_for("labelled again", |_| labelled().then_some(()));
     std::fs::write(home.join("state"), "MERGED").unwrap();
     city("merged", &|c| c["landed"] == 1 && c["held"] == json!([0, 0, 0, 0]));
+
+    // Its past: from what landed to the packet's trail, back to its first fix, and played on to its end.
+    click("factory-landed:2");
+    click("factory-packet:2:1");
+    city("its trail", &|c| c["trail"] == true && c["at"].is_null());
+    let written = otto.call(json!({"cmd": "state"}))["viewers"]["2"]["factory"]["written"].clone();
+    click("factory-step:2:3");
+    city("fixed then", &|c| c["at"] == 4 && c["held"] == json!([0, 0, 1, 0]) && c["landed"] == 0);
+    click("factory-play:2");
+    city("moves again", &|c| c["plays"] == true && c["moving"] == 1);
+    city("back to now", &|c| c["plays"] == false && c["at"].is_null() && c["landed"] == 1);
+    // The bar's middle is its past; Esc closes the card, then leaves it.
+    click("factory-time:2");
+    city("its middle", &|c| c["at"].as_u64() > Some(4) && c["at"].as_u64() < written.as_u64());
+    otto.user_key("escape");
+    city("no card", &|c| c["trail"] == false && !c["at"].is_null());
+    otto.user_key("escape");
+    city("now", &|c| c["at"].is_null() && c["written"] == written);
 }
 
 /// What a routine's run finds goes to its factory's queue by itself: each finding a packet that rides there, none twice.

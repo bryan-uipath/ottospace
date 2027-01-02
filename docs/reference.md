@@ -2614,7 +2614,7 @@ what is over `open_items`. A packet says which routine found it (amber: that one
 
 **Turn on**, top left, lets the factory's agents work; asked first: it names those that run without permission prompts, which queues send by themselves and how many a day, and what changed since it was last on. Then ▶ on a
 packet sends it to the agent after its queue, in a new worktree of the repository; its hover says why one can't start (off,
-the file's limits). The agent's station lights, and its card lists what it works on: click one for its conversation, Stop puts
+the file's limits). The agent's station lights, and its card lists what it works on: click how long it has been at it, or **Needs you**, for its conversation, Stop puts
 it back in its queue. Done, it goes on to the next station with what its agent said and its pull request; **Done** there
 takes it out. A packet the agent could not do is back in its queue, with why. A station with `access: read` reviews what comes to it by itself, in the worktree of the work, and can change nothing: approved, it goes on; sent back,
 its findings go to the agent that made it, `rounds` times at most, then to you. Its card says which commit it read, its hover what it found. **Turn off** starts no more; what runs goes on.
@@ -2630,7 +2630,14 @@ taken away goes back to be fixed, told why. Merged, it rides into your code. It 
 Where work waits, a station grows a layer for each item, and has none without (twelve at most; its name has the count): amber waits for you, cyan is
 being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. A
 packet that moves rides its belt: white onward, red back to its queue, not done or stopped; it counts where it goes once it is there.
-Under Reduce Motion it is there at once. **Play demo** plays about a minute of made-up work, green landed: it never
+Under Reduce Motion it is there at once.
+
+Click a packet's title for how it came about: the report it was found in, each try and what it said, each review, to the merge. The step on show is
+open, with → to its conversation. What is done with is under `3 landed`, at your code's name.
+The bar at the city's foot is all that happened, an equal step each: press or drag it, or click a step, and the city shows that moment, marked **Past**, with nothing to press. ▶ plays on
+from there, or from the last find; with a packet's steps open, that packet alone. **Now**, or Esc, comes back. The factory goes on meanwhile, and nothing of the past is changed. Under Reduce Motion ▶ goes one step on.
+
+**Play demo** plays about a minute of made-up work, green landed: it never
 changes a file or starts anything.
 
 A station is a saved agent (`agent:`), and may say more: `prompt:` what to do there, beside what the agent's own file

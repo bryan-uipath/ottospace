@@ -600,9 +600,9 @@ impl Model {
         self.tasks.list.iter().filter(of).max_by_key(|task| task.id).map(|task| task.id)
     }
 
-    /// That try's conversation, on show.
-    pub(crate) fn packet_open(&mut self, file: &str, id: PacketId, effects: &mut Vec<Effect>) {
-        if let Some(task) = self.packet_task(file, id) {
+    /// A try's conversation, on show.
+    pub(crate) fn packet_open(&mut self, task: Option<TaskId>, effects: &mut Vec<Effect>) {
+        if let Some(task) = task {
             self.talk_to(Subject::Task(task), false, effects);
         }
     }
@@ -964,7 +964,7 @@ pub(super) mod tests {
 
     pub(crate) struct City {
         pub(crate) m: Model,
-        pane: PaneId,
+        pub(crate) pane: PaneId,
         log: Vec<Entry>,
         /// The commit a reviewer's worktree is at, as the shell says it.
         pub(crate) commit: Option<String>,

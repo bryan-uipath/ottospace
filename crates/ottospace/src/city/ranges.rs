@@ -262,14 +262,20 @@ fn said(bar: &ranges::Bar, by_folder: bool) -> String {
     }
 }
 
+/// `at`, in seconds, on this Mac's clock.
+pub(crate) fn local(at: u64) -> u64 {
+    at.saturating_add_signed(ottospace_mac::time::utc_offset(at as i64))
+}
+
+/// `local` time's day, e.g. `Jan 2`.
+pub(crate) fn day(at: u64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let (_, month, day) = ottospace_core::ics::civil((at / 86_400) as i64);
+    format!("{} {day}", MONTHS[(month as usize).clamp(1, 12) - 1])
+}
+
 /// A bar's time, on this Mac's clock: its day, its days, or with less than a day its hours too.
 fn when(from: u64, to: u64) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let local = |at: u64| at.saturating_add_signed(ottospace_mac::time::utc_offset(at as i64));
-    let day = |at: u64| {
-        let (_, month, day) = ottospace_core::ics::civil((at / 86_400) as i64);
-        format!("{} {day}", MONTHS[(month as usize).clamp(1, 12) - 1])
-    };
     let hour = |at: u64| ottospace_core::calendar::clock(at * 1000, 0);
     // Before the clocks' change: set back, a bar may end at an earlier hour than it began.
     let long = to.saturating_sub(from);

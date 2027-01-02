@@ -75,7 +75,7 @@ impl Model {
         self.factories.canvases.get(&pane).filter(own).cloned().unwrap_or_default()
     }
 
-    fn factory_canvas_mut(&mut self, pane: PaneId) -> Option<&mut crate::factory_city::Canvas> {
+    pub(super) fn factory_canvas_mut(&mut self, pane: PaneId) -> Option<&mut crate::factory_city::Canvas> {
         let file = self.factory_at(pane)?.file.clone();
         let canvas = crate::factory_city::Canvas { file, ..self.factory_canvas(pane) };
         self.factories.canvases.insert(pane, canvas);
@@ -149,7 +149,17 @@ impl Model {
         }
         use crate::factory_city::Step;
         let (picks, opens, agent) = (matches!(step, Step::Pick(Some(_))), step == Step::Text, step == Step::Agent);
-        if let Some(canvas) = self.factory_canvas_mut(pane) {
+        let replays = self.factory_replay(pane, &step);
+        // None that is not there.
+        let step = match step {
+            Step::Trail(Some(id)) => {
+                let factory = self.factory_shown(pane);
+                let there = factory.and_then(|factory| self.factory_log(factory)?.packet(id));
+                Step::Trail(there.map(|packet| packet.id))
+            }
+            step => step,
+        };
+        if !replays && let Some(canvas) = self.factory_canvas_mut(pane) {
             canvas.step(step);
         }
         if !self.by_user {
@@ -184,13 +194,14 @@ impl Model {
         self.keyboard_city(key).is_some()
     }
 
-    /// The focused factory's city, while ottospace has the keyboard: ⌃G is its text, Esc closes its card.
+    /// The focused factory's city, while ottospace has the keyboard: ⌃G is its text, Esc closes its card, then leaves its past.
     fn keyboard_city(&self, key: &str) -> Option<PaneId> {
         let id =
             self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys && self.keyboard_viewer().is_none())?;
         self.factory_shown(id)?;
-        let card = self.factory_canvas(id).picked.is_some();
-        (key == "ctrl-g" || key == "escape" && card).then_some(id)
+        let canvas = self.factory_canvas(id);
+        let open = canvas.card() || canvas.then.is_some();
+        (key == "ctrl-g" || key == "escape" && open).then_some(id)
     }
 
     /// True if `key` is the focused viewer's: a count, a move, or ⌃G. Else it is a shortcut's.
@@ -721,7 +732,11 @@ impl Model {
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         if let Some(id) = self.keyboard_city(key) {
             return match key {
-                "escape" => self.factory_step(id, crate::factory_city::Step::Pick(None), effects),
+                // Its card, then its past.
+                "escape" if self.factory_canvas(id).card() => {
+                    self.factory_step(id, crate::factory_city::Step::Pick(None), effects)
+                }
+                "escape" => self.factory_step(id, crate::factory_city::Step::Moment(None), effects),
                 _ => self.viewer_edit(Some(id), effects),
             };
         }

@@ -472,6 +472,8 @@ pub struct Factories {
     pub canvases: BTreeMap<PaneId, Canvas>,
     /// What each file's log replays to, or why it cannot be used. None: not read yet.
     pub logs: BTreeMap<String, Result<crate::factory_log::State, String>>,
+    /// What each log that reads says, oldest first: what was so is less of it (`model::factory_past`).
+    pub(crate) entries: BTreeMap<String, Vec<crate::factory_log::Entry>>,
     /// The packets' tasks filed this session, as filed.
     pub(crate) filed: Vec<crate::model::factory_run::Filed>,
     /// Since when each packet's agent has been at work with no wait for the user (`settle_factories`).
