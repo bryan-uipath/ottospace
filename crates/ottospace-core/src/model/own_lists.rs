@@ -205,7 +205,8 @@ mod tests {
         use crate::sessions::WaitsFor;
         use crate::transcript::Mood;
         let groups = [Group::NeedsYou, Group::Running, Group::Sleeping, Group::Captured, Group::OnHold, Group::Done];
-        assert_eq!(words("Task", "group"), said(groups));
+        let group = crate::applets::API.lines().find(|line| line.starts_with("export type TaskGroup =")).unwrap();
+        assert_eq!(group.split('"').skip(1).step_by(2).map(String::from).collect::<Vec<_>>(), said(groups));
         let states = [
             State::Captured,
             State::Triaged,

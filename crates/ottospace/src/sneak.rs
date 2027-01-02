@@ -930,6 +930,30 @@ impl Workspace {
                 }),
                 _ => None,
             },
+            // What one offers: `own-act:3:0`, by its row and its place; its ⋯; an empty section's.
+            ("own-act", _) => match self.model.sidebar() {
+                Some(Section::Own(id)) => name.split_once(':').and_then(|(row, nth)| {
+                    let key = self.model.own_lines(id).get(row.parse::<usize>().ok()?)?.key.clone();
+                    let act = ottospace_core::model::config_ts::Step::RowAct {
+                        key: Some(key),
+                        at: nth.parse().ok()?,
+                        axis: Axis::Right,
+                    };
+                    Some(Action::ConfigTs(act))
+                }),
+                _ => None,
+            },
+            ("own-menu", _) => {
+                if let Some(Section::Own(id)) = self.model.sidebar()
+                    && let Some(key) =
+                        number.and_then(|at| Some(self.model.own_lines(id).get(at as usize)?.key.clone()))
+                    && let Some(menu) = self.model.own_menu(Some(key))
+                {
+                    self.open_row_menu(menu, true, window, cx);
+                }
+                None
+            }
+            ("own-empty", _) => number.and_then(|at| u8::try_from(at).ok()).map(crate::own_sections::act_of_section),
             // A row of `config.ts`'s, as its click.
             ("own", _) => match self.model.sidebar() {
                 Some(Section::Own(id)) => number

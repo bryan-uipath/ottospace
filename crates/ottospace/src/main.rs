@@ -9617,6 +9617,11 @@ impl Workspace {
             Section::Apps => Some(("New app", "bar:add")),
             _ => None,
         };
+        let add = add.map(|(tip, mark)| (SharedString::from(tip), mark)).or_else(|| {
+            let Section::Own(id) = section else { return None };
+            let titles: Vec<_> = self.model.own_offers(id, None).iter().map(|offer| offer.title.as_str()).collect();
+            (!titles.is_empty()).then(|| (titles.join(", ").into(), "bar:add"))
+        });
         let header = ui::panel_header(&title)
             // Beside the tab row, its foot on the row's line, not the pane headers' under it.
             .when(self.space_tabs_shown(), |d| d.h(px(SPACE_TABS)))
@@ -9634,7 +9639,7 @@ impl Workspace {
             .children((section == Section::Repos).then(|| self.repos_clean_button(looks, cx)).flatten())
             .children(add.map(|(tip, mark)| {
                 ui::button("bar-add", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
-                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                     // Tasks' + is ⌘N: sneak mode shows the key.
                     .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
@@ -9696,14 +9701,14 @@ impl Workspace {
     pub(crate) fn empty_row(
         &self,
         mark: String,
-        label: &'static str,
+        label: impl Into<SharedString>,
         key: Option<&'static str>,
         selected: bool,
     ) -> Stateful<Div> {
         let plus = svg().path("icons/plus.svg").size(px(theme::ICON_SM)).flex_none();
         sidebar_row(SharedString::from(mark.clone()), selected)
             .child(plus.text_color(rgb(theme::PRIMARY)))
-            .child(div().flex_1().child(label))
+            .child(div().flex_1().child(label.into()))
             .children(key.map(row_meta))
             .child(self.controls.mark(mark))
     }
@@ -9713,7 +9718,7 @@ impl Workspace {
         &self,
         at: usize,
         mark: String,
-        label: &'static str,
+        label: impl Into<SharedString>,
         key: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -9727,6 +9732,7 @@ impl Workspace {
             Some(Section::Repos) => [Action::RepoPickFolder, Action::CloneOpen].into_iter().nth(at),
             Some(Section::Projects) => crate::projects::EMPTY.get(at).map(|(.., add)| Action::ProjectAdd { add: *add }),
             Some(section @ (Section::Routines | Section::Apps)) => return self.bar_add(section, window, cx),
+            Some(Section::Own(_)) => u8::try_from(at).ok().map(crate::own_sections::act_of_section),
             _ => None,
         };
         if let Some(act) = act {
@@ -9749,6 +9755,10 @@ impl Workspace {
             }
             Section::Agents => self.agent_draft(Action::AgentDraft { name: None }, window, cx),
             Section::Apps => drop(self.dispatch(Action::AppletNew, self.input, window, cx)),
+            Section::Own(id) if self.model.own_offers(id, None).len() == 1 => {
+                self.row_menu_act(crate::own_sections::act_of_section(0), window, cx)
+            }
+            Section::Own(_) => self.own_menu(None, None, window, cx),
             _ => {}
         }
     }
@@ -12813,6 +12823,10 @@ impl Workspace {
                 Some(InlineInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(InlineInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(InlineInput::Own { ref offer, .. }) => match offer.input.as_ref().is_some_and(|input| input.again) {
+                    true => ("", "↵ add, then the next · esc ends"),
+                    false => ("", "↵ done · esc cancels"),
+                },
                 Some(InlineInput::Packet { back: Some(_), .. }) => ("", "↵ send back · esc cancels"),
                 Some(InlineInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Board { .. }) => ("", "↵ leave it, then the next · ⇧↵ new line · esc ends"),

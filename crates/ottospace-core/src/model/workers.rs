@@ -1235,6 +1235,20 @@ impl Model {
         self.over_last_group(|m| m.group_project(group, effects));
     }
 
+    /// The open box's task in the project `name`, never a repository of that name.
+    pub(crate) fn tag_new_task(&mut self, name: &str) {
+        let repo = self.project_named(name).and_then(|of| self.project_repo(&of.path));
+        self.over_last_group(|m| {
+            // One made a moment ago is not read yet: its picker has no such row. A client's line keeps its own.
+            let new = |m: &mut Self| {
+                m.pick_over('#', None);
+                m.compose_picked.project = Some(name.into());
+                true
+            };
+            m.pick_project(name, repo) || m.names_notes() && new(m)
+        });
+    }
+
     /// `pick`, a group's or a project's + in the open box: what the last one's brought goes, with what was read
     /// there; the user's own choice stays.
     /// `pick` false: nothing it could pick, all stays.

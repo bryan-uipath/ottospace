@@ -51,7 +51,7 @@ pub(crate) fn on_rail(row: &MenuOf) -> bool {
 fn dots_control(row: &MenuOf) -> Option<String> {
     match row {
         MenuOf::Space(id) => Some(format!("space-menu:{id}")),
-        MenuOf::ReposAdd | MenuOf::ProjectsAdd => Some("bar:add".into()),
+        MenuOf::ReposAdd | MenuOf::ProjectsAdd | MenuOf::Own { key: None, .. } => Some("bar:add".into()),
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
         MenuOf::Effort(_) => Some("talk:talk-effort".into()),
@@ -124,6 +124,9 @@ impl Workspace {
                 let listed = self.model.list_rows().iter().position(|r| r == row)?;
                 return Some(format!("projects-menu:{listed}"));
             }
+            MenuOf::Own { id, key: Some(key), .. } => {
+                return Some(format!("own-menu:{}", self.own_at(*id, key)?));
+            }
             MenuOf::ProjectPriority(path) => {
                 return self.menu_control(&MenuOf::Row(ListRow::ProjectEntry(path.clone())));
             }
@@ -144,6 +147,11 @@ impl Workspace {
     fn clicked_control(&self, row: &MenuOf) -> Option<String> {
         if let MenuOf::Row(ListRow::RepoHead(path)) = row {
             return Some(format!("repo-fold:{path}"));
+        }
+        if let MenuOf::Own { id, key: Some(key), .. } = row {
+            let at = self.own_at(*id, key)?;
+            let lines = self.model.own_lines(*id);
+            return Some(format!("{}:{at}", if lines[at].count.is_some() { "own-group" } else { "own" }));
         }
         if let MenuOf::Row(ListRow::Agent(key)) = row {
             return Some(format!("agent-fold:{key}"));

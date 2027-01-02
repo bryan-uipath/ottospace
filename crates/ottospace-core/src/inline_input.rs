@@ -92,6 +92,21 @@ pub enum InlineInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// The line an action of a section of `config.ts` asks for is being typed in its list, for the row `key` or the section
+    /// (`model::own_sections`). The user's alone; its words are never in the state.
+    Own {
+        #[serde(skip)]
+        of: crate::model::own_sections::Of,
+        #[serde(skip)]
+        key: Option<String>,
+        #[serde(skip)]
+        offer: crate::model::own_sections::Offer,
+        #[serde(skip)]
+        text: crate::edit::Field,
+        /// Lines that failed while this one was typed: each is next after it.
+        #[serde(skip)]
+        left: Vec<String>,
+    },
     /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
     /// in the state.
     Name {
@@ -115,6 +130,7 @@ impl InlineInput {
             InlineInput::Name { .. } => "name",
             InlineInput::Packet { .. } => "packet",
             InlineInput::Board { .. } => "board",
+            InlineInput::Own { .. } => "own",
         }
     }
 
@@ -131,6 +147,7 @@ impl InlineInput {
             | InlineInput::Design { text, .. }
             | InlineInput::Packet { text, .. }
             | InlineInput::Board { text, .. }
+            | InlineInput::Own { text, .. }
             | InlineInput::Todo { text }
             | InlineInput::Name { text } => text,
         }
@@ -148,6 +165,7 @@ impl InlineInput {
             | InlineInput::Design { text, .. }
             | InlineInput::Packet { text, .. }
             | InlineInput::Board { text, .. }
+            | InlineInput::Own { text, .. }
             | InlineInput::Todo { text }
             | InlineInput::Name { text } => text,
         }
@@ -230,6 +248,7 @@ impl Model {
             Some(InlineInput::Name { .. }) => self.name_typed(),
             Some(InlineInput::Packet { .. }) => self.packet_submit(effects),
             Some(InlineInput::Board { .. }) => self.board_submit(effects),
+            Some(InlineInput::Own { .. }) => self.own_typed(effects),
             _ => {}
         }
     }

@@ -41979,15 +41979,29 @@ fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
         let rows = otto.wait_for("the rows read again", |o| lines(o, &closed));
         assert_eq!(rows[1]["check"], done);
     }
+    // The header's + has three: its first types a to-do in the list, and asks for the next.
+    otto.user_click(at(otto.control("bar:add"), 0.5, 0.5));
+    otto.wait_for("its menu", |o| o.control_opt("row-menu:2"));
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_key("b u y space t e a");
+    let typing = otto.user_key("enter").to_string();
+    assert!(!typing.contains("buy tea"), "the user's words");
+    otto.wait_for("the to-do written", |_| {
+        (note() == "- [ ] madeup words\n\n## To do\n\n- [ ] buy tea\n").then_some(())
+    });
+    otto.user_key("escape");
+    let closed = ["heading 0", "row 1", "row 1", "heading 0", "heading 1"];
+    let rows = otto.wait_for("both to-dos", |o| lines(o, &closed));
+    assert_eq!((&rows[1]["actions"], &rows[4]["actions"]), (&json!(2), &json!(5)));
     let began = std::time::Instant::now();
-    otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
+    otto.user_click(at(rect(&rows[4]["row"]), 0.3, 0.5));
     let open = [&closed[..], &["row 2", "row 2", "task 2"]].concat();
     let rows = otto.wait_for("its files and its task", |o| lines(o, &open));
     eprintln!("unfolded and drawn in {:?}", began.elapsed());
     let state = otto.drawn().to_string();
     assert!(!state.contains("madeup words") && !state.contains("Madeup title"), "the user's words");
     // A file opens in the viewer, the task's row goes to it.
-    otto.user_click(at(rect(&rows[5]["row"]), 0.3, 0.5));
+    otto.user_click(at(rect(&rows[6]["row"]), 0.3, 0.5));
     let file = home.join("notes/projects/madeup-atlas/plan.md").to_string_lossy().into_owned();
     otto.wait_for("the file open", |o| {
         let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
@@ -41996,7 +42010,7 @@ fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
     // The sidebar closed with it (it is not pinned); what was unfolded still is.
     otto.user_click(at(otto.control("rail:own-1"), 0.5, 0.5));
     let rows = otto.wait_for("the rows still", |o| lines(o, &open));
-    otto.user_click(at(rect(&rows[6]["row"]), 0.5, 0.5));
+    otto.user_click(at(rect(&rows[7]["row"]), 0.5, 0.5));
     otto.wait_for("the task's tab", |o| {
         let state = o.drawn()["state"].clone();
         let active = state["active"].as_u64()? as usize;

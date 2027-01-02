@@ -448,7 +448,7 @@ pub(crate) struct Answers {
     pub(crate) projects: (Vec<Named>, Arc<AtomicBool>),
     /// The notes folder, and `todo_note` as the settings have it.
     pub(crate) notes: (Option<String>, Option<String>),
-    /// Opens a file in the viewer; none while a section, a status item, a list of tags or its context is read, which nobody pressed.
+    /// Opens a file in the viewer; none while a section's rows, a status item, a list of tags or its context is read, which nobody pressed.
     pub(crate) open: Option<Box<dyn Fn(String) + Send>>,
 }
 
@@ -1167,7 +1167,8 @@ impl Workspace {
         } else {
             Default::default()
         };
-        let open = title.clone().map(|title| {
+        let opens = if let For::Press(_, title, ..) = &what { Some(title.clone()) } else { title.clone() };
+        let open = opens.map(|title| {
             let tx = tx.clone();
             Box::new(move |path| {
                 let _ = tx.send((Step::Open { title: title.clone(), path }, String::new()));
@@ -1304,7 +1305,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use ottospace_core::model::own_sections::Tone;
+    use ottospace_core::model::own_sections::{Act, Offer, Tone};
     use ottospace_core::model::own_tags::Link;
 
     use super::*;
@@ -1864,12 +1865,21 @@ command(\"Codes\", async () => {{
         for path in ["notes/projects/old/log.md", "notes/projects/old"] {
             std::fs::File::open(dir.join(path)).unwrap().set_modified(past).unwrap();
         }
-        let read = |unfolded: &[&str], pattern: &str| {
+        let listed = |unfolded: &[&str], pattern: &str| {
             let mut answers = Answers::kept_in(dir.join("data"));
             answers.notes = (Some(dir.join("notes").display().to_string()), Some(pattern.into()));
             let task = |id, needs_you| ottospace_core::projects::ListedTask { id, needs_you };
             let tasks = vec![task(4, true), task(5, false)];
             answers.projects.0 = vec![Named { name: "CI".into(), listed: true, focused: false, tasks }];
+            answers.model = Box::new(|ask| {
+                match ask {
+                Ask::Tasks => Ok(serde_json::json!([
+                    { "id": 4, "group": "needs_you", "repo": "/code/app" }, { "id": 5, "group": "sleeping", "repo": null },
+                ])
+                .to_string()),
+                _ => Err(Refused::Unavailable),
+            }
+            });
             let unfolded: Vec<String> = unfolded
                 .iter()
                 .map(|path| {
@@ -1880,8 +1890,11 @@ command(\"Codes\", async () => {{
                     }
                 })
                 .collect();
-            let all = rows(&bun, BUILT_INS, ("Projects (config.ts)", &unfolded), answers, &AtomicBool::new(false));
-            all.map(|all| all.into_iter().map(|row| (row.title, row.rows.unwrap_or_default())).collect::<Vec<_>>())
+            rows(&bun, BUILT_INS, ("Projects (config.ts)", &unfolded), answers, &AtomicBool::new(false))
+        };
+        let read = |unfolded: &[&str], pattern: &str| {
+            listed(unfolded, pattern)
+                .map(|all| all.into_iter().map(|row| (row.title, row.rows.unwrap_or_default())).collect::<Vec<_>>())
         };
         let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
         let all = read(&["Quiet", "Resources"], "weekly/now.md").unwrap();
@@ -1898,7 +1911,8 @@ command(\"Codes\", async () => {{
         let (atlas, beacon, ci) = (&all[1].1[0], &all[1].1[1], &all[3].1[0]);
         assert!(atlas.later && atlas.facts[1].text.ends_with("d late") && atlas.facts[0].text == "P1", "{atlas:?}");
         assert!(beacon.open.is_some() && beacon.hover.as_ref().is_some_and(|tip| tip.contains("cannot read due")));
-        assert_eq!((ci.facts[0].text.as_str(), ci.later), ("1 needs you", true), "its tag in any case");
+        assert_eq!((ci.facts[0].text.as_str(), ci.later), ("1 needs you +1", true), "its tag in any case");
+        assert!(ci.hover.as_ref().is_some_and(|tip| tip.starts_with("1 needs you · 1 running · last used")), "{ci:?}");
         let open = read(&["projects/atlas", "projects/atlas/ai", "areas/ci.md"], "weekly/now.md").unwrap();
         let under = |row: &Row| row.rows.clone().unwrap_or_default();
         let atlas = under(&open[1].1[0]);
@@ -1906,6 +1920,7 @@ command(\"Codes\", async () => {{
         assert_eq!(titles(&under(&atlas[1])), ["summary.md"]);
         let ci = under(&open[3].1[0]);
         assert_eq!((ci[0].title.as_str(), ci[1].task, ci[2].task), ("ci.md", Some(4), Some(5)));
+        assert_eq!((ci[1].detail.as_deref(), ci[2].detail.as_deref()), (Some("app"), None), "its repository");
         // A wrong to-do note hides no project.
         let wrong = read(&[], "../out.md").unwrap();
         assert_eq!(titles(&wrong[0].1), ["todo_note is a path inside your notes folder"]);
@@ -1929,22 +1944,24 @@ command(\"Codes\", async () => {{
         write("weekly/tick.md", "\u{feff}# To do\r\n- [ ] same\r\n- [ ] one [ ] two\r\n- [ ] same\r\n");
         let text = || std::fs::read_to_string(dir.join("notes/weekly/tick.md")).unwrap();
         let boxes = read(&[], "weekly/tick.md").unwrap().remove(0).1;
-        let click = |row: &Row, done: bool, unsaved: bool| {
+        let run = |act: &Act, last: serde_json::Value, pattern: &str, unsaved: bool| {
             let mut answers = Answers::kept_in(dir.join("data"));
-            answers.notes = (Some(dir.join("notes").display().to_string()), None);
+            answers.notes = (Some(dir.join("notes").display().to_string()), Some(pattern.into()));
+            answers.open = Some(Box::new(|_| ()));
             answers.model = Box::new(move |ask| match ask {
                 Ask::Write { file, within, text, was } => {
                     super::write(&file, &within, &text, was.as_deref(), |_| unsaved).map(|()| "null".into())
                 }
                 _ => Err(Refused::Unavailable),
             });
-            let act = row.press.clone().unwrap();
-            let with = [act.with, vec![done.into()]].concat();
+            let with = [act.with.clone(), vec![last]].concat();
             let pressed = serde_json::json!({ "run": act.run, "with": with }).to_string();
             press(&bun, BUILT_INS, "Projects (config.ts)", &pressed, answers, &AtomicBool::new(false))
         };
+        let click =
+            |row: &Row, done: bool, unsaved: bool| run(row.press.as_ref().unwrap(), done.into(), "todo.md", unsaved);
         assert_eq!(titles(&boxes), ["same", "one [ ] two", "same"]);
-        assert_eq!(click(&boxes[1], true, true), Err("it has unsaved changes: save them first".into()));
+        assert_eq!(click(&boxes[1], true, true), Err("It has unsaved changes: save them first".into()));
         assert_eq!((click(&boxes[2], true, false), click(&boxes[1], true, false)), (Ok(()), Ok(())));
         assert_eq!(text(), "\u{feff}# To do\r\n- [ ] same\r\n- [x] one [ ] two\r\n- [x] same\r\n");
         let after = read(&[], "weekly/tick.md").unwrap().remove(0).1;
@@ -1958,6 +1975,60 @@ command(\"Codes\", async () => {{
         let invoice = read(&[], "weekly/tick.md").unwrap().remove(0).1.remove(0).rows.unwrap().remove(0);
         write("weekly/tick.md", "## Client B\n- [ ] Invoice\n");
         assert!(click(&invoice, true, false).unwrap_err().contains("is not where it was"));
+        // What is typed for an action of a heading, a row or the section: a to-do after the last of its own, other words
+        // for one, and what is made in your notes.
+        let act = |actions: &[Offer], title: &str| {
+            actions.iter().find(|offer| offer.title == title).and_then(|offer| offer.press.clone()).unwrap()
+        };
+        let says = |file: &str| std::fs::read_to_string(dir.join("notes").join(file)).unwrap();
+        let all = listed(&[], "weekly/add.md").unwrap();
+        let (to_do, areas) = (&all[0], all.iter().find(|row| row.title == "Areas").unwrap());
+        assert!(to_do.rows.as_ref().unwrap().is_empty(), "there to add to");
+        let new = |words: &str| run(&act(&to_do.actions, "New to-do"), words.into(), "weekly/add.md", false);
+        assert_eq!(new("first"), Ok(()));
+        assert_eq!(says("weekly/add.md"), "# To do\n\n- [ ] first\n");
+        for (was, now) in [
+            (
+                "# Week\r\n\r\n## To-dos\r\n- [x] a\r\n\r\n## Log\r\nb",
+                "# Week\r\n\r\n## To-dos\r\n- [x] a\r\n- [ ] new\r\n\r\n## Log\r\nb",
+            ),
+            ("Words", "Words\n\n## To do\n\n- [ ] new\n"),
+            ("# To do\n\nWords\n", "# To do\n\nWords\n\n- [ ] new\n"),
+        ] {
+            write("weekly/add.md", was);
+            assert_eq!((new("new"), says("weekly/add.md")), (Ok(()), now.to_string()));
+        }
+        write("weekly/add.md", "# To do\n```\n");
+        assert!(new("lost").unwrap_err().contains("not closed"));
+        write("weekly/add.md", "# To do\r\n1. [ ] call $& Sam  \r\n");
+        let row = listed(&[], "weekly/add.md").unwrap().remove(0).rows.unwrap().remove(0);
+        assert_eq!(run(&act(&row.actions, "Edit…"), "ring $& Al".into(), "weekly/add.md", false), Ok(()));
+        assert_eq!(says("weekly/add.md"), "# To do\r\n1. [ ] ring $& Al  \r\n");
+        // An Edit that changes nothing leaves the line as it is; one too long to be typed has none.
+        let spaced = "- [ ] two  spaces\n";
+        write("weekly/add.md", &format!("{spaced}- [ ] {}\n", "é".repeat(501)));
+        let rows = listed(&[], "weekly/add.md").unwrap().remove(0).rows.unwrap();
+        assert_eq!(run(&act(&rows[0].actions, "Edit…"), "two spaces".into(), "weekly/add.md", false), Ok(()));
+        assert!(says("weekly/add.md").starts_with(spaced));
+        assert_eq!(rows[1].actions.iter().map(|offer| offer.title.as_str()).collect::<Vec<_>>(), ["Start a task…"]);
+        let whole = serde_json::to_string(&act(&rows[1].actions, "Start a task…").with).unwrap();
+        assert!(whole.contains(&"é".repeat(501)), "what to do is not cut");
+        // One that would not be read after is not written.
+        write("weekly/add.md", &"a\n".repeat(128 * 1024 - 2));
+        assert!(new("milk").unwrap_err().contains("over 256 KB"));
+        let typed =
+            |actions: &[Offer], title: &str, line: &str| run(&act(actions, title), line.into(), "todo.md", false);
+        assert_eq!(typed(&areas.actions, "New area…", "On call: Été"), Ok(()));
+        assert_eq!(says("areas/on-call-été/README.md"), "# On call: Été\n\n");
+        assert!(typed(&areas.actions, "New area…", "Beacon").unwrap_err().contains("of that name"), "a project's");
+        assert!(typed(&areas.actions, "New area…", "2027").unwrap_err().contains("with a letter"));
+        let atlas = all[1].rows.as_ref().unwrap().iter().find(|row| row.title == "Atlas").unwrap();
+        assert_eq!(typed(&atlas.actions, "New note…", "Launch plan"), Ok(()));
+        assert_eq!(says("projects/atlas/launch-plan.md"), "# Launch plan\n\n");
+        assert!(typed(&atlas.actions, "New note…", "launch plan").is_err(), "there is one");
+        assert_eq!(typed(&atlas.actions, "New folder…", "Mock ups"), Ok(()));
+        assert!(dir.join("notes/projects/atlas/Mock ups").is_dir());
+        assert!(typed(&atlas.actions, "New folder…", "../out").is_err() && !dir.join("notes/projects/out").exists());
         // A note's links come first, each to what is there.
         write(
             "projects/atlas/README.md",

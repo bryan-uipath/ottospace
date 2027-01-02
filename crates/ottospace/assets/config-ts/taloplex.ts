@@ -5,6 +5,7 @@ import { read, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
 import type {
+  Act,
   Agent,
   Agents,
   AppWindow,
@@ -36,6 +37,7 @@ import type {
   Routine,
   Routines,
   Row,
+  RowAction,
   Runner,
   Runners,
   Settings,
@@ -45,13 +47,14 @@ import type {
   Store,
   Tag,
   Task,
+  TaskGroup,
   Tasks,
   TextPart,
   Windows,
   Workspaces,
 } from "./api";
 
-export type { Agent, AppWindow, Card, CityRepo, Conversation, Entry, Fact, Failure, Heat, Item, Line, ListedRepo, Machine, Model, Pin, Project, PullRequest, Question, Repo, RepoPrs, Routine, Row, Runner, Skill, Spot, Tag, Task, TextPart };
+export type { Agent, AppWindow, Card, CityRepo, Conversation, Entry, Fact, Failure, Heat, Item, Line, ListedRepo, Machine, Model, Pin, Project, PullRequest, Question, Repo, RepoPrs, Routine, Row, RowAction, Runner, Skill, Spot, Tag, Task, TaskGroup, TextPart };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -130,6 +133,8 @@ export type SectionOptions = {
   rows: (now: { unfolded: string[] }) => Entry[] | Promise<Entry[]>;
   /** What it says while there is no row. */
   empty?: string;
+  /** What its header's + offers, a menu if there are more than one; also its rows while it has none. 8 at most. */
+  actions?: RowAction[];
   /**
    * What a row's `press` runs, by name: given its `with`, then for a box whether it is now ticked. You see the tick at once;
    * it runs after, one press at a time, 60 seconds at most, and then the rows are read again. If it throws, the box is as it was and a card says why.
@@ -143,7 +148,7 @@ export type Section = { title: string } & SectionOptions;
 export const sections: Section[] = [];
 
 /** Adds a section: a button in the left rail that opens a list. 8 at most. Its rows are looked at here, before Taloplex draws them. */
-export function section(title: string, { icon, rows, empty, run }: SectionOptions): void {
+export function section(title: string, { icon, rows, empty, actions, run }: SectionOptions): void {
   title = titled("section", title);
   if (!ICONS.includes(icon)) throw new Error(`section "${title}": its icon is none of ${ICONS.join(", ")}`);
   if (typeof rows !== "function") throw new Error(`section "${title}": its rows are not a function`);
@@ -151,7 +156,8 @@ export function section(title: string, { icon, rows, empty, run }: SectionOption
   if (run !== undefined && !(run && Object.values(run).every((one) => typeof one === "function"))) throw new Error(`section "${title}": its run holds more than functions`);
   if (sections.some((known) => known.title === title)) throw new Error(`section "${title}" is there twice`);
   if (sections.length === 8) throw new Error(`section "${title}": there are 8 already`);
-  sections.push({ title, icon, rows, empty: empty?.toWellFormed(), run });
+  const wrong = (what: string) => new Error(`section "${title}": ${what}`);
+  sections.push({ title, icon, rows, empty: empty?.toWellFormed(), actions: offered(actions, run, wrong), run });
   placed("section", title);
 }
 
@@ -161,14 +167,46 @@ const FACT_TONES = ["warning", "needs_you", "error"];
 /** JSON with no half emoji in it, which would fail the whole list. */
 const sound = (value: unknown) => JSON.parse(JSON.stringify(value ?? null, (_, of) => (typeof of === "string" ? of.toWellFormed() : of)));
 
+/** A press of one of `run`'s, or a call of Taloplex's, if it is right. */
+function pressed(press: any, run: SectionOptions["run"] = {}, wrong: (what: string) => Error): Act {
+  const { run: name, call, with: given = [] } = press;
+  if (call !== undefined && (call !== "tasks.new" || name !== undefined)) throw wrong("its press's call is not tasks.new alone");
+  if (call === undefined && (typeof name !== "string" || !Object.hasOwn(run, name))) throw wrong("its press runs nothing of its section's run");
+  if (!Array.isArray(given) || JSON.stringify(given).length > 4000) throw wrong("its press's with is not a list of 4,000 characters of JSON at most");
+  return { ...(call ? { call } : { run: name }), with: given.map(sound) } as Act;
+}
+
+const opens = (open: unknown) => typeof open === "string" && /^(\/|https?:\/\/)/i.test(open);
+
+/** A row's actions, or a section's, if they are right. */
+function offered(all: any, run: SectionOptions["run"], wrong: (what: string) => Error): RowAction[] | undefined {
+  if (all == null) return undefined;
+  if (!Array.isArray(all) || all.length > 8) throw wrong("its actions are not a list of 8 at most");
+  return all.map((action) => {
+    if (typeof action?.title !== "string" || !action.title.trim()) throw wrong("one of its actions has no title");
+    const { title, icon, open, press, input } = action;
+    const not = (what: string) => wrong(`its action "${title.slice(0, 60)}": ${what}`);
+    if (icon != null && icon !== "plus" && icon !== "file") throw not("its icon is neither plus nor file");
+    if ((open == null) === (press == null)) throw not("it has one of open and press");
+    if (open != null && !opens(open)) throw not("its open is neither a full path nor a page");
+    if (input != null && (press?.run === undefined || typeof input.hint !== "string" || (input.text != null && typeof input.text !== "string") || (input.again != null && typeof input.again !== "boolean"))) {
+      throw not("its input has no hint, or it runs nothing");
+    }
+    return {
+      title: title.toWellFormed(), icon: icon ?? undefined, open: open?.toWellFormed(), press: press ? pressed(press, run, not) : undefined,
+      input: input ? sound(input) : undefined,
+    };
+  });
+}
+
 /** An entry as Taloplex reads it: rows to come are none, and `later`. */
-type Given = Omit<Row, "rows"> & { rows?: (Given | { task: number })[]; later?: true };
+type Given = Omit<Row, "rows"> & { rows?: (Given | { task: number; detail?: string })[]; later?: true };
 
 /** What a section's `rows` gave, if it is right, its presses in `run`: `host.ts` asks. */
-export function checked(all: unknown, run: SectionOptions["run"] = {}): (Given | { task: number })[] {
+export function checked(all: unknown, run: SectionOptions["run"] = {}): (Given | { task: number; detail?: string })[] {
   let count = 0;
   const texts = ["key", "detail", "hover", "open"] as const;
-  const look = (rows: unknown, depth: number): (Given | { task: number })[] => {
+  const look = (rows: unknown, depth: number): (Given | { task: number; detail?: string })[] => {
     if (!Array.isArray(rows)) throw new Error("rows: they are not a list");
     if (depth > 8) throw new Error("rows: a heading is more than eight deep");
     // A tick stays with its box by this name.
@@ -180,20 +218,16 @@ export function checked(all: unknown, run: SectionOptions["run"] = {}): (Given |
       if (++count > 3000) throw new Error("rows: more than 3,000");
       if (row?.task !== undefined) {
         if (!Number.isInteger(row.task) || row.task < 0 || row.task >= 2 ** 32) throw new Error("rows: one's task is no task's id");
-        return { task: row.task };
+        if (row.detail != null && typeof row.detail !== "string") throw new Error(`rows: the detail of task ${row.task} is no text`);
+        return { task: row.task, detail: row.detail?.toWellFormed() };
       }
       if (typeof row?.title !== "string") throw new Error("rows: one has no title");
       const wrong = (what: string) => new Error(`row "${row.title.slice(0, 60)}": ${what}`);
       for (const text of texts) {
         if (row[text] != null && typeof row[text] !== "string") throw wrong(`its ${text} is no text`);
       }
-      if (row.open != null && !/^(\/|https?:\/\/)/i.test(row.open)) throw wrong("its open is neither a full path nor a page");
-      if (row.press != null) {
-        const { run: name, with: given = [] } = row.press;
-        if (row.open != null || row.rows != null) throw wrong("it has a press, so no open and no rows");
-        if (typeof name !== "string" || !Object.hasOwn(run, name)) throw wrong("its press runs nothing of its section's run");
-        if (!Array.isArray(given) || JSON.stringify(given).length > 4000) throw wrong("its press's with is not a list of 4,000 characters of JSON at most");
-      }
+      if (row.open != null && !opens(row.open)) throw wrong("its open is neither a full path nor a page");
+      if (row.press != null && (row.open != null || row.rows != null)) throw wrong("it has a press, so no open and no rows");
       const { emoji, file } = row.icon ?? {};
       if (row.icon != null && !ROW_ICONS.includes(row.icon) && typeof (emoji ?? file) !== "string") {
         throw wrong(`its icon is none of ${ROW_ICONS.join(", ")}, { emoji } and { file }`);
@@ -218,7 +252,7 @@ export function checked(all: unknown, run: SectionOptions["run"] = {}): (Given |
       const later = row.rows === "later";
       return {
         title: title.toWellFormed(), key: whole(key), detail: whole(detail), hover: whole(hover), tone, open: whole(open),
-        press: press ? { run: press.run, with: (press.with ?? []).map(sound) } : undefined,
+        press: press != null ? pressed(press, run, wrong) : undefined, actions: offered(row.actions, run, wrong),
         icon: typeof emoji === "string" ? { emoji: emoji.toWellFormed() } : typeof file === "string" ? { file: file.toWellFormed() } : icon,
         check: row.check ?? undefined, count: row.count ?? undefined,
         facts: row.facts?.map(({ text, icon, tone }: Fact) => ({ text: whole(text) ?? "", icon, tone })),
@@ -698,10 +732,10 @@ export const settings: Settings = { get: (key) => ask("settings.get", () => ({ o
 export const workspace: Workspaces = { current: () => ask("workspace.current", () => ({ op: "workspace" })) };
 
 const WHY: Partial<Record<Failure["code"], string>> = {
-  changed: "the file changed since it was read: try again",
-  unsaved: "it has unsaved changes: save them first",
-  bad_input: "the file is a link, or not in that folder",
-  unavailable: "the file could not be written now",
+  changed: "The file changed since it was read: try again",
+  unsaved: "It has unsaved changes: save them first",
+  bad_input: "The file is a link, or not in that folder",
+  unavailable: "The file could not be written now",
 };
 
 export const files: Files = {

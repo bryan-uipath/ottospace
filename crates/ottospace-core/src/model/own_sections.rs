@@ -10,10 +10,13 @@ use serde::Deserialize;
 use super::config_ts::Step;
 use super::{Action, Effect, Model, Section};
 use crate::ax::truncate;
+use crate::edit::Field;
 use crate::features::Feature;
+use crate::inline_input::InlineInput;
 use crate::layout::Axis;
 use crate::list::{ListGroup, ListRow};
 use crate::projects::{Listed, READ_EVERY_MS};
+use crate::row_menu::MenuOf;
 use crate::runner::RunnerId;
 use crate::spoken::one_line;
 use crate::tasks::TaskId;
@@ -34,7 +37,44 @@ pub struct OwnSection {
     /// What it says with no row.
     #[serde(default)]
     pub empty: String,
+    /// Its header's +; and its rows while it has none.
+    #[serde(default)]
+    pub actions: Vec<Offer>,
 }
+
+/// What the user may do with a row, a heading or a section: an item of its menu, one with an icon on its hover too.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Offer {
+    pub title: String,
+    pub icon: Option<OfferIcon>,
+    pub open: Option<String>,
+    pub press: Option<Act>,
+    /// A line typed first, given to `press` last.
+    pub input: Option<Input>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OfferIcon {
+    Plus,
+    File,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Input {
+    /// What the empty field says.
+    pub hint: String,
+    /// What it starts with.
+    pub text: String,
+    /// The next one is typed after it.
+    pub again: bool,
+}
+
+/// The most actions of one row, and the longest line typed for one.
+const MOST_OFFERS: usize = 8;
+const TYPED: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -63,6 +103,8 @@ pub struct Row {
     pub open: Option<String>,
     /// What a click runs, where it opens nothing.
     pub press: Option<Act>,
+    /// Its menu (⋯, a right click).
+    pub actions: Vec<Offer>,
     /// The agents it is of, by `RunnerSpec::name`: drawn as their icons. One not known is left out.
     pub runners: Vec<String>,
     pub rows: Option<Vec<Row>>,
@@ -80,12 +122,21 @@ pub struct Row {
     pub task: Option<TaskId>,
 }
 
-/// A function of the section's `run`, by name, and what it is given.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+/// A function of the section's `run`, by name, or a call of Taloplex's, and what it is given.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Act {
     pub run: String,
+    pub call: Option<Call>,
     pub with: Vec<serde_json::Value>,
+}
+
+/// What a press may ask of Taloplex itself, at once: no run of bun between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum Call {
+    /// The new-task box, of a `project` and with `text` if given.
+    #[serde(rename = "tasks.new")]
+    TasksNew,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -165,6 +216,7 @@ pub struct Line {
     pub tone: Option<Tone>,
     pub open: Option<String>,
     press: Option<Act>,
+    pub actions: Vec<Offer>,
     pub runners: Vec<RunnerId>,
 }
 
@@ -177,10 +229,10 @@ pub struct Shown<'a> {
     pub built_in: bool,
 }
 
-/// What a read is of: another one is due when any of it changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Of {
-    id: u16,
+/// What a read is of: another one is due when any of it changes. A line being typed is of it too.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Of {
+    pub id: u16,
     hash: Option<String>,
     folder: Option<String>,
 }
@@ -221,11 +273,13 @@ struct Press {
     hash: Option<String>,
     /// The workspace's folder as it was pressed: its run is told of that one.
     folder: Option<String>,
-    /// Its row, and for a box whether it was ticked, and is now.
-    key: String,
+    /// Its row (none: the section's own), and for a box whether it was ticked, and is now.
+    key: Option<String>,
     was: Option<bool>,
     done: Option<bool>,
     act: Act,
+    /// The field its last argument was typed in, and that line: it comes back if the run fails.
+    typed: Option<InlineInput>,
 }
 
 #[derive(Debug, Default)]
@@ -245,12 +299,29 @@ pub(crate) struct OwnSections {
 
 /// `all` as kept: the first `MOST`, cut and on one line.
 pub(super) fn registered(all: Vec<OwnSection>) -> Vec<OwnSection> {
-    let kept = |OwnSection { title, icon, empty }| OwnSection {
+    let kept = |OwnSection { title, icon, empty, actions }| OwnSection {
         title: truncate(&one_line(&title), TITLE),
         icon,
         empty: truncate(&one_line(&empty), TEXT),
+        actions: offers(actions),
     };
     all.into_iter().take(MOST).map(kept).collect()
+}
+
+/// `all` as kept: each does one thing, and has a title.
+fn offers(all: Vec<Offer>) -> Vec<Offer> {
+    let kept = |offer: Offer| Offer {
+        title: truncate(&one_line(&offer.title), TITLE),
+        open: offer.open.filter(|open| opens(open)),
+        input: offer.input.map(|input| Input {
+            hint: truncate(&one_line(&input.hint), TITLE),
+            text: one_line(&input.text),
+            ..input
+        }),
+        ..offer
+    };
+    let good = |offer: &Offer| !offer.title.is_empty() && (offer.open.is_some() || offer.press.is_some());
+    all.into_iter().map(kept).filter(good).take(MOST_OFFERS).collect()
 }
 
 /// Those that come with Taloplex (`ours`), one of the user's of the same title in its place, then the user's others; each
@@ -325,8 +396,9 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
                 hover: row.hover.map(|text| lines_of(&text)),
                 icon: row.icon,
                 tone: row.tone,
-                open: row.open.filter(|open| crate::viewer::sound(open) || web(open)),
+                open: row.open.filter(|open| opens(open)),
                 press: row.press.filter(|_| !heads),
+                actions: offers(row.actions),
                 runners: RunnerId::ALL.into_iter().filter(|id| row.runners.iter().any(|of| of == id.name())).collect(),
             });
             if let Some(rows) = row.rows {
@@ -342,6 +414,10 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
     let mut lines = Vec::new();
     add(rows, &[], &mut lines, &mut Default::default());
     lines
+}
+
+fn opens(open: &str) -> bool {
+    crate::viewer::sound(open) || web(open)
 }
 
 fn web(open: &str) -> bool {
@@ -477,10 +553,50 @@ impl Model {
     /// Whether a click on `line` does anything: none of the workspace before, whose rows stay up while this one's are read,
     /// nor a press of a text before, whose functions may be others now.
     pub fn own_opens(&self, id: u16, line: &Line) -> bool {
-        let Some(held) = self.own_held(id).filter(|held| held.folder.as_deref() == self.workspace_folder()) else {
-            return false;
+        line.open.is_some() && self.own_fresh(id, false) || line.press.is_some() && self.own_fresh(id, true)
+    }
+
+    /// The rows on show are of this workspace; `text`: of the text that is on now too.
+    fn own_fresh(&self, id: u16, text: bool) -> bool {
+        self.own_held(id).is_some_and(|held| {
+            held.folder.as_deref() == self.workspace_folder()
+                && (!text || held.hash.is_none() || held.hash == self.config_ts.on)
+        })
+    }
+
+    /// What the row `key` of the section offers now, or with none the section itself.
+    pub fn own_offers(&self, id: u16, key: Option<&str>) -> &[Offer] {
+        let Some(key) = key else {
+            // Its text not run yet, they are those of the one before.
+            let own = self.own_section(id).filter(|own| own.built_in || !self.config_ts_pending());
+            return own.map_or(&[], |own| &own.section.actions);
         };
-        line.open.is_some() || line.press.is_some() && (held.hash.is_none() || held.hash == self.config_ts.on)
+        let line = self.own_held(id).and_then(|held| held.lines.iter().find(|line| line.key == key));
+        line.filter(|_| self.own_fresh(id, true)).map_or(&[], |line| &line.actions)
+    }
+
+    /// Whether the action at `at` of the open section's row `key`, or of its own, asks for a line first.
+    pub(super) fn own_types(&self, key: Option<&str>, at: u8) -> bool {
+        let Some(Section::Own(id)) = self.sidebar() else { return false };
+        let offer = self.own_offers(id, key).get(usize::from(at));
+        offer.is_some_and(|offer| offer.input.is_some() && offer.press.is_some())
+    }
+
+    /// The menu of the row `key` of the open section, or of its header: what it offers now.
+    pub fn own_menu(&self, key: Option<String>) -> Option<MenuOf> {
+        let Some(Section::Own(id)) = self.sidebar() else { return None };
+        let offers = self.own_offers(id, key.as_deref()).to_vec();
+        (!offers.is_empty()).then_some(MenuOf::Own { id, key, offers })
+    }
+
+    /// The line being typed for the row `key` of the section, or with none for the section: what its empty field says.
+    pub fn own_typing(&self, of: u16, at: Option<&str>) -> Option<&str> {
+        match &self.inline_input {
+            Some(InlineInput::Own { of: typed, key, offer, .. }) if typed.id == of && key.as_deref() == at => {
+                offer.input.as_ref().map(|input| input.hint.as_str())
+            }
+            _ => None,
+        }
     }
 
     /// What a read now would be of: the open section, else one of Taloplex's own that was never read.
@@ -489,13 +605,17 @@ impl Model {
             Some(Section::Own(id)) => self.own_section(id)?,
             _ => self.own_sections().into_iter().find(|own| own.built_in && self.own_held(own.id).is_none())?,
         };
-        let hash = match own.built_in {
-            true => None,
-            // A text that has not said yet what it registers is not asked for rows.
-            false if self.config_ts_pending() => return None,
-            false => self.config_ts.on.clone(),
-        };
-        Some(Of { id: own.id, hash, folder: self.workspace_folder().map(String::from) })
+        // A text that has not said yet what it registers is not asked for rows.
+        if !own.built_in && self.config_ts_pending() {
+            return None;
+        }
+        self.own_now(own.id)
+    }
+
+    /// The section with the text and the workspace it is of now.
+    pub(crate) fn own_now(&self, id: u16) -> Option<Of> {
+        let hash = self.config_ts.on.clone().filter(|_| self.own_section(id).is_some_and(|own| !own.built_in));
+        self.own_section(id).map(|_| Of { id, hash, folder: self.workspace_folder().map(String::from) })
     }
 
     /// Whether a section is read now: the open one as it is `opened`, as its text or the workspace changes, as the user
@@ -534,38 +654,54 @@ impl Model {
                 else {
                     return;
                 };
-                if let Some(act) = line.press.clone() {
-                    return self.own_pressed(id, key, act, effects);
+                match (line.press.clone(), line.open.clone()) {
+                    (Some(act), _) => self.own_pressed(id, key, act, effects),
+                    (None, Some(open)) => self.own_go(open, axis, effects),
+                    _ => {}
                 }
-                let Some(open) = line.open.clone() else { return };
-                // As a project's link (`project_link`).
-                match open.strip_suffix('/') {
-                    _ if web(&open) => self.link_open(open, None, false, axis, effects),
-                    Some(path) if self.repo_listed(path) => {
-                        self.act(Action::RepoClick { path: path.into(), axis }, effects)
+            }
+            Step::RowAct { key, at, axis } if self.by_user => {
+                let Some(Section::Own(id)) = self.sidebar() else { return };
+                let Some(offer) = self.own_offers(id, key.as_deref()).get(usize::from(at)).cloned() else { return };
+                if self.own_types(key.as_deref(), at) {
+                    // The new task's line goes aside for it, as for a project's name.
+                    if self.beside_box(&Action::ConfigTs(Step::RowAct { key: key.clone(), at, axis })) == Some(true) {
+                        self.put_compose_aside();
                     }
-                    Some(path) => {
-                        let path = if path.is_empty() { "/" } else { path };
-                        self.open_terminal_at(axis, Some(path.into()), effects);
-                    }
-                    None => self.open_listed(open, axis, effects),
+                    return self.own_type(id, key, offer, effects);
+                }
+                match (offer.press, offer.open) {
+                    (Some(act), _) => self.own_queue(id, key, None, act, None, effects),
+                    (None, Some(open)) => self.own_go(open, axis, effects),
+                    _ => {}
                 }
             }
             Step::Pressed { said } => {
                 let Some(press) = self.own.presses.pop_front() else { return };
                 if let Err(why) = said {
                     let title = self.own.titles.get(press.id as usize).cloned().unwrap_or_default();
-                    let text = format!("{title}: {}", truncate(&one_line(&why), TEXT));
+                    let why = truncate(&one_line(&why), TEXT);
+                    // Taloplex's own says what to do in its own words.
+                    let text = if press.hash.is_some() { format!("{title}: {why}") } else { why };
                     effects.push(Effect::ConfigTsFailed { title: Some(title), text });
                     // As it was; pressed again, that run says, and it too starts from there.
-                    let again = self.own.presses.iter_mut().find(|next| (next.id, &next.key) == (press.id, &press.key));
+                    let same = |next: &&mut Press| (next.id, &next.key) == (press.id, &press.key) && next.was.is_some();
+                    let again = self.own.presses.iter_mut().find(same).filter(|_| press.was.is_some());
                     let held = self.own.held.get_mut(&press.id).filter(|held| held.folder == press.folder);
                     if let Some(next) = again {
                         next.was = press.was;
                     } else if let Some(line) =
-                        held.and_then(|held| held.lines.iter_mut().find(|line| line.key == press.key))
+                        held.and_then(|held| held.lines.iter_mut().find(|line| Some(&line.key) == press.key.as_ref()))
+                        && press.was.is_some()
                     {
                         line.check = press.was;
+                    }
+                    self.own_untyped(press.typed);
+                } else if let (Some(key), Some(_)) = (&press.key, &press.typed) {
+                    // What was made in it is seen.
+                    let line = self.own_held(press.id).and_then(|held| held.lines.iter().find(|line| line.key == *key));
+                    if let Some(fold) = line.filter(|line| line.count.is_some()).map(|line| line.fold.clone()) {
+                        self.own.folds.insert((press.id, fold), false);
                     }
                 }
                 self.own_press(false, effects);
@@ -618,21 +754,149 @@ impl Model {
         !self.own.presses.is_empty()
     }
 
+    /// Whether what runs is a press of the section `title`.
+    pub(super) fn own_pressing(&self, title: &str) -> bool {
+        self.own
+            .presses
+            .front()
+            .and_then(|press| self.own.titles.get(usize::from(press.id)))
+            .is_some_and(|of| of == title)
+    }
+
     /// The user's press on the row `key`: its box is ticked first, then its `act` runs, after those before it.
     fn own_pressed(&mut self, id: u16, key: String, act: Act, effects: &mut Vec<Effect>) {
         let Some(held) = self.own.held.get_mut(&id) else { return };
         let Some(line) = held.lines.iter_mut().find(|line| line.key == key) else { return };
-        let was = line.check;
-        line.check = was.map(|done| !done);
-        let (done, hash, folder) = (line.check, held.hash.clone(), held.folder.clone());
-        if done.is_some() {
+        // A call runs nothing that could tick it.
+        let was = line.check.filter(|_| act.call.is_none());
+        if let Some(done) = was {
+            line.check = Some(!done);
             self.own.ticked.insert((id, key.clone()));
         }
+        self.own_queue(id, Some(key), was, act, None, effects);
+    }
+
+    /// Runs `act` for the row `key`, or the section, after the presses before it; a call of Taloplex's at once.
+    fn own_queue(
+        &mut self,
+        id: u16,
+        key: Option<String>,
+        was: Option<bool>,
+        act: Act,
+        typed: Option<InlineInput>,
+        effects: &mut Vec<Effect>,
+    ) {
+        if let Some(call) = act.call {
+            return self.own_call(call, &act.with, effects);
+        }
+        // The section's own are of the text on now; a row's of the one that gave it, the same (`own_fresh`).
+        let Some(Of { hash, folder, .. }) = self.own_now(id) else { return };
         // What a read that runs says is from before.
         self.own.asked.take_if(|asked| asked.of.id == id);
-        self.own.presses.push_back(Press { id, hash, folder, key, was, done, act });
+        self.own.presses.push_back(Press { id, hash, folder, key, was, done: was.map(|done| !done), act, typed });
         if self.own.presses.len() == 1 {
             self.own_press(true, effects);
+        }
+    }
+
+    /// What a press asks of Taloplex itself.
+    fn own_call(&mut self, call: Call, with: &[serde_json::Value], effects: &mut Vec<Effect>) {
+        // No longer than `with` may be.
+        let of = |name: &str| {
+            let text = with.first().and_then(|given| given.get(name)?.as_str()).map(str::trim);
+            text.filter(|text| !text.is_empty()).map(|text| truncate(text, 4_000))
+        };
+        match call {
+            Call::TasksNew => {
+                if !self.task_box(effects) {
+                    return;
+                }
+                if let Some(text) = of("text") {
+                    // A line being written waits for the box's next opening.
+                    self.put_compose_aside();
+                    self.open_box(text, false, effects);
+                }
+                if let Some(project) = of("project") {
+                    self.tag_new_task(&project);
+                }
+            }
+        }
+    }
+
+    /// Opens what a row or an action names, as a project's link (`project_link`).
+    fn own_go(&mut self, open: String, axis: Axis, effects: &mut Vec<Effect>) {
+        match open.strip_suffix('/') {
+            _ if web(&open) => self.link_open(open, None, false, axis, effects),
+            Some(path) if self.repo_listed(path) => self.act(Action::RepoClick { path: path.into(), axis }, effects),
+            Some(path) => {
+                let path = if path.is_empty() { "/" } else { path };
+                self.open_terminal_at(axis, Some(path.into()), effects);
+            }
+            None => self.open_listed(open, axis, effects),
+        }
+    }
+
+    /// The line `offer` asks for is typed in the list: for the row `key` in its place, for a heading or the section over the rows.
+    fn own_type(&mut self, id: u16, key: Option<String>, offer: Offer, effects: &mut Vec<Effect>) {
+        self.name_over_talk(effects);
+        if self.inline_may_start()
+            && let Some(of) = self.own_now(id)
+        {
+            let text = Field::new(offer.input.as_ref().map_or("", |input| &input.text), TYPED);
+            self.inline_input = Some(InlineInput::Own { of, key, offer, text, left: vec![] });
+        }
+    }
+
+    /// ↵ on it: its action runs with the line. An empty one ends the typing.
+    pub(crate) fn own_typed(&mut self, effects: &mut Vec<Effect>) {
+        let Some(InlineInput::Own { of, key, offer, text, mut left }) = self.inline_input.take() else { return };
+        let line = one_line(text.text()).trim().to_string();
+        let id = of.id;
+        let field = |line: &str, left| InlineInput::Own {
+            of: of.clone(),
+            key: key.clone(),
+            offer: offer.clone(),
+            text: Field::new(line, TYPED),
+            left,
+        };
+        let from = field(&line, vec![]);
+        // One that failed meanwhile is next, else an empty one.
+        let next = if left.is_empty() { None } else { Some(left.remove(0)) };
+        let asks = !line.is_empty() && offer.input.as_ref().is_some_and(|input| input.again);
+        let again = next.is_some() || asks;
+        self.inline_input = again.then(|| field(&next.unwrap_or_default(), left));
+        let Some(mut act) = offer.press.clone().filter(|_| !line.is_empty()) else { return };
+        act.with.push(line.into());
+        self.own_queue(id, key, None, act, Some(from), effects);
+    }
+
+    /// The run of a typed line failed: the line is there to change; where another is typed for the same by now, after that one.
+    fn own_untyped(&mut self, typed: Option<InlineInput>) {
+        let Some(InlineInput::Own { of: was, key: at, offer: for_, text: line, .. }) = &typed else { return };
+        let free = matches!(self.mode(), super::Mode::Normal | super::Mode::List);
+        match &mut self.inline_input {
+            Some(InlineInput::Own { of, key, offer, text, left }) if (&*of, &*key, &*offer) == (was, at, for_) => {
+                left.push(line.text().to_string());
+                if text.text().is_empty() {
+                    *text = Field::new(&left.remove(0), TYPED);
+                }
+                return;
+            }
+            Some(InlineInput::Own { text, .. }) if !text.text().is_empty() => return,
+            None if !free => return,
+            None | Some(InlineInput::Own { .. }) => {}
+            Some(_) => return,
+        }
+        self.inline_input = typed;
+        self.own_settle_typing();
+    }
+
+    /// The line typed for a row that went, in a section that closed, or of another text or workspace, ends.
+    fn own_settle_typing(&mut self) {
+        let Some(InlineInput::Own { of, key, .. }) = &self.inline_input else { return };
+        let there = key.as_ref().is_none_or(|key| self.own_lines(of.id).iter().any(|line| line.key == *key));
+        if self.sidebar() != Some(Section::Own(of.id)) || self.own_now(of.id).as_ref() != Some(of) || !there {
+            self.inline_input = None;
         }
     }
 
@@ -650,6 +914,7 @@ impl Model {
     pub(crate) fn own_closed(&mut self) {
         let open = self.sidebar();
         self.own.ticked.retain(|(id, _)| open == Some(Section::Own(*id)));
+        self.own_settle_typing();
     }
 
     /// After what is registered changed: numbers for new titles, and what is no longer there goes.
@@ -675,7 +940,7 @@ mod tests {
     use crate::model::{Kind, Origin};
 
     fn own(title: &str) -> OwnSection {
-        OwnSection { title: title.into(), icon: Icon::Book, empty: String::new() }
+        OwnSection { title: title.into(), icon: Icon::Book, empty: String::new(), actions: vec![] }
     }
 
     fn step(m: &mut Model, step: Step) -> Vec<Effect> {
@@ -1190,5 +1455,196 @@ mod tests {
         m.keys = false;
         step(&mut m, asks("One"));
         assert!(m.panes.iter().any(|pane| pane.kind == Kind::File { path: "/s/a.md".into() }));
+    }
+
+    fn user(m: &mut Model, action: Action) -> Vec<Effect> {
+        m.update(action.sent_by(Origin::User))
+    }
+
+    /// The press of the action at `at` of the row `title`, or of the section.
+    fn act(m: &Model, title: Option<&str>, at: u8) -> Action {
+        let of = |title: &str| m.own_lines(0).iter().find(|line| line.title == title).unwrap().key.clone();
+        Action::ConfigTs(Step::RowAct { key: title.map(of), at, axis: Axis::Right })
+    }
+
+    fn type_in(m: &mut Model, text: &str) {
+        user(m, Action::FieldEdit { edit: crate::edit::Edit::Insert(text.into()) });
+    }
+
+    /// What it pressed: its `run` and what it is given, as JSON.
+    fn ran(effects: &[Effect]) -> String {
+        let said = effects.iter().filter_map(|effect| match effect {
+            Effect::ConfigTsPress { run, with, .. } => Some(format!("{run}{}", serde_json::json!(with))),
+            _ => None,
+        });
+        said.collect::<Vec<_>>().join(" ")
+    }
+
+    const ACTIONS: &str = r#"[{"title": "To do", "actions": [
+            {"title": "New to-do", "icon": "plus", "press": {"run": "add", "with": ["n"]}, "input": {"hint": "To do", "again": true}},
+            {"title": "Open its note", "icon": "file", "open": "/n/todo.md"}, {"title": "does nothing"}],
+        "rows": [{"title": "call", "check": false, "press": {"run": "tick"}, "actions": [
+            {"title": "Start a task…", "press": {"call": "tasks.new", "with": [{"text": "call", "project": "atlas"}]}},
+            {"title": "Edit…", "press": {"run": "edit"}, "input": {"hint": "To do", "text": "call"}},
+            {"title": "Forget", "press": {"run": "forget"}}]}]},
+        {"title": "Atlas", "folded": true, "icon": "folder", "rows": [{"title": "a.md"}], "actions": [
+            {"title": "New note…", "press": {"run": "note"}, "input": {"hint": "Note"}}]}]"#;
+
+    fn with_actions() -> Model {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Mine"]);
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 1, 0, Ok(ACTIONS));
+        m
+    }
+
+    #[test]
+    fn a_row_and_a_heading_offer_what_the_file_gives_in_one_menu() {
+        let mut m = with_actions();
+        let titles = |m: &Model, key: Option<&str>| {
+            m.own_offers(0, key).iter().map(|offer| offer.title.clone()).collect::<Vec<_>>().join(", ")
+        };
+        let (head, call) = (m.own_lines(0)[0].key.clone(), m.own_lines(0)[1].key.clone());
+        assert_eq!(titles(&m, Some(&head)), "New to-do, Open its note", "one that does nothing is left out");
+        let menu = |m: &Model, key: &str| {
+            let row = m.own_menu(Some(key.into())).unwrap();
+            Action::RowMenu { row, dots: None, keys: true }
+        };
+        assert!(m.refusal(&menu(&m, &call), Origin::Socket).is_some(), "the user's alone");
+        let shown = menu(&m, &call);
+        user(&mut m, shown);
+        let labels =
+            |m: &Model| m.row_menu().map(|(_, items)| items.iter().map(|i| m.menu_label(*i)).collect::<Vec<_>>());
+        assert_eq!(labels(&m).unwrap(), ["Start a task…", "Edit…", "Forget"]);
+        let pick = |at| Action::RowMenuChoose { index: Some(at) };
+        assert!(m.refusal(&pick(2), Origin::Socket).is_some());
+        assert_eq!(ran(&user(&mut m, pick(2))), "forget[]");
+        assert_eq!((m.own_lines(0)[1].check, m.row_menu().is_none()), (Some(false), true), "no tick");
+        // A read that gives other ones closes the menu: its places are others'.
+        step(&mut m, Step::Pressed { said: Ok(()) });
+        let shown = menu(&m, &call);
+        user(&mut m, shown);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 2, 9, Ok(ACTIONS));
+        assert!(m.row_menu().is_some(), "the same");
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 3, 9, Ok(&ACTIONS.replace("Forget", "Delete")));
+        assert!(m.row_menu().is_none());
+        // One that opens, opens.
+        let note = act(&m, Some("To do"), 1);
+        let panes = m.panes.len();
+        user(&mut m, note.clone());
+        assert_eq!(m.panes.len(), panes + 1);
+        assert!(m.update(note.sent_by(Origin::Socket)).is_empty());
+        // Rows of a text before offer nothing.
+        m.config_ts.on = Some("b".into());
+        assert_eq!(titles(&m, Some(&head)), "");
+    }
+
+    #[test]
+    fn a_line_is_typed_for_an_action_and_comes_back_if_it_fails() {
+        let mut m = with_actions();
+        let typed = |m: &Model| m.inline_input.as_ref().map(|input| input.text().text().to_string());
+        let new = act(&m, Some("To do"), 0);
+        user(&mut m, new.clone());
+        let head = m.own_lines(0)[0].key.clone();
+        assert_eq!((m.own_typing(0, Some(&head)), m.own_typing(0, None)), (Some("To do"), None));
+        assert!(m.refusal(&Action::InlineSubmit, Origin::Socket).is_some());
+        assert!(!serde_json::to_string(&m.inline_input).unwrap().contains("To do"));
+        assert!(m.field_hidden(), "never in the state");
+        type_in(&mut m, " milk ");
+        assert_eq!(ran(&user(&mut m, Action::InlineSubmit)), r#"add["n","milk"]"#);
+        assert_eq!(typed(&m).as_deref(), Some(""), "the next one");
+        // It failed: the words are there again. Not over what is typed since.
+        step(&mut m, Step::Pressed { said: Err("no".into()) });
+        assert_eq!(typed(&m).as_deref(), Some("milk"));
+        user(&mut m, Action::InlineSubmit);
+        type_in(&mut m, "eggs");
+        step(&mut m, Step::Pressed { said: Err("no".into()) });
+        assert_eq!(typed(&m).as_deref(), Some("eggs"));
+        user(&mut m, Action::InlineSubmit);
+        assert_eq!(typed(&m).as_deref(), Some("milk"), "the one that failed is next");
+        // Both fail as a third is typed: cleared, that one gives way to them, in their order.
+        user(&mut m, Action::InlineSubmit);
+        type_in(&mut m, "x");
+        step(&mut m, Step::Pressed { said: Err("no".into()) });
+        user(&mut m, Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
+        user(&mut m, Action::FieldEdit { edit: crate::edit::Edit::Insert(String::new()) });
+        step(&mut m, Step::Pressed { said: Err("no".into()) });
+        for line in ["eggs", "milk"] {
+            assert_eq!(typed(&m).as_deref(), Some(line));
+            user(&mut m, Action::InlineSubmit);
+        }
+        step(&mut m, Step::Pressed { said: Ok(()) });
+        step(&mut m, Step::Pressed { said: Ok(()) });
+        assert!(user(&mut m, Action::InlineSubmit).is_empty() && m.inline_input.is_none(), "an empty one ends it");
+        // One that is not `again` ends; a folded row opens once what was made in it is there.
+        let edit = act(&m, Some("call"), 1);
+        user(&mut m, edit);
+        assert_eq!(typed(&m).as_deref(), Some("call"));
+        assert_eq!(ran(&user(&mut m, Action::InlineSubmit)), r#"edit["call"]"#);
+        assert!(m.inline_input.is_none());
+        step(&mut m, Step::Pressed { said: Ok(()) });
+        let note = act(&m, Some("Atlas"), 0);
+        user(&mut m, note);
+        type_in(&mut m, "Plan");
+        user(&mut m, Action::InlineSubmit);
+        assert_eq!(m.own_lines(0).len(), 3);
+        step(&mut m, Step::Pressed { said: Ok(()) });
+        assert_eq!(m.own_lines(0).len(), 4, "open");
+        // The text that gave it is another by now: ↵ would run what was not offered.
+        user(&mut m, new.clone());
+        m.config_ts.on = Some("b".into());
+        user(&mut m, Action::FieldEdit { edit: crate::edit::Edit::Insert("x".into()) });
+        assert!(m.inline_input.is_none());
+        m.config_ts.on = Some("a".into());
+        // The section closes, or the row goes: the typing ends.
+        user(&mut m, new.clone());
+        open(&mut m, 0);
+        assert!(m.inline_input.is_none());
+        open(&mut m, 0);
+        user(&mut m, new);
+        assert!(m.inline_input.is_some());
+        m.own.asked = None;
+        step(&mut m, Step::SectionRead);
+        let ask = m.own.asks;
+        answer(&mut m, ask, 9, Ok("[]"));
+        assert!(m.inline_input.is_none());
+    }
+
+    #[test]
+    fn a_to_do_starts_a_task_with_its_words_and_keeps_the_line_being_written() {
+        let mut m = with_actions();
+        user(&mut m, Action::OpenCompose { text: "half a thought".into() });
+        let start = act(&m, Some("call"), 0);
+        assert_eq!(ran(&user(&mut m, start)), "", "no run of bun");
+        assert_eq!(m.compose_line().map(String::as_str), Some("call"));
+        assert!(!m.own_presses() && m.own_lines(0)[1].check == Some(false));
+        assert_eq!(m.compose_kept.as_ref().map(|kept| kept.line.text()), Some("half a thought"));
+    }
+
+    #[test]
+    fn a_sections_own_actions_are_its_header_and_its_rows_while_it_is_empty() {
+        let mut m = Model::default();
+        let mut mine = own("Mine");
+        mine.actions = serde_json::from_str(
+            r#"[{"title": "New project…", "press": {"run": "make"}, "input": {"hint": "Project name"}},
+                {"title": "Read more", "open": "https://example.com/"}]"#,
+        )
+        .unwrap();
+        on(&mut m, "a", &[]);
+        let said = Ok(Registered { sections: vec![mine], ..Registered::default() });
+        step(&mut m, Step::Ran { hash: "a".into(), said, taken: vec![] });
+        open(&mut m, 0);
+        assert_eq!(m.list_rows(), [], "not read yet");
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 1, 0, Ok("[]"));
+        assert_eq!(m.list_rows(), [ListRow::Empty(0), ListRow::Empty(1)]);
+        let make = act(&m, None, 0);
+        user(&mut m, make);
+        type_in(&mut m, "Atlas");
+        assert_eq!(m.own_typing(0, None), Some("Project name"));
+        assert_eq!(ran(&user(&mut m, Action::InlineSubmit)), r#"make["Atlas"]"#);
     }
 }

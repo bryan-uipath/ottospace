@@ -486,6 +486,12 @@ impl Gen<'_> {
                 ListRow::Agent(self.rng.pick(&keys)).into()
             }
             0 => ListRow::Task(self.task()).into(),
+            8 if self.rng.one_in(3) => {
+                let keys: Vec<_> =
+                    (0..2).flat_map(|id| self.m.own_lines(id)).map(|line| Some(line.key.clone())).collect();
+                let key = self.one_of(&keys, |_| None);
+                self.m.own_menu(key).unwrap_or(MenuOf::Own { id: 0, key: None, offers: vec![] })
+            }
             8 if self.rng.coin() => {
                 let apps: Vec<String> = self.m.applets.listed.iter().map(|app| app.id.clone()).collect();
                 ListRow::Applet(self.one_of(&apps, |_| "made-up".into())).into()
@@ -3998,7 +4004,7 @@ const MAKERS: &[Make] = &[
     |g| {
         use crate::model::config_ts::{Own, Registered, Step};
         use crate::model::own_layers::{OwnLayer, Pin};
-        use crate::model::own_sections::{Icon, OwnSection, Row};
+        use crate::model::own_sections::{Act, Call, Icon, Input, Offer, OfferIcon, OwnSection, Row};
         use crate::model::own_status::{Allowed, Item, OwnStatus};
         use crate::model::own_tags::{Mark, OwnTags, Tag};
         use crate::model::tag_context::Context;
@@ -4007,9 +4013,23 @@ const MAKERS: &[Make] = &[
             let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
         };
+        let offers = |g: &mut Gen| {
+            let input = Input { hint: g.text(), text: g.text(), again: g.rng.coin() };
+            let press = |call| Some(Act { run: "make".into(), call, with: vec![] });
+            let typed = Offer {
+                title: "New".into(),
+                icon: Some(OfferIcon::Plus),
+                press: press(None),
+                input: Some(input),
+                ..Offer::default()
+            };
+            let task = Offer { title: "Task".into(), press: press(Some(Call::TasksNew)), ..Offer::default() };
+            let file = Offer { title: "Open".into(), open: Some("/s/a.md".into()), ..Offer::default() };
+            if g.rng.coin() { vec![typed, task, file] } else { vec![] }
+        };
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
-            let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
+            let section = OwnSection { title, icon: Icon::Book, empty: g.text(), actions: offers(g) };
             let status = |id: &str| OwnStatus {
                 title: "It".into(),
                 id: id.into(),
@@ -4036,7 +4056,7 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(44) {
+        Action::ConfigTs(match g.rng.below(46) {
             41 | 42 => Step::RepoRead { repo: g.repo_path(), hash: (!g.rng.one_in(4)).then(|| hash(g)) },
             43 => {
                 let own = OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), ..OwnLayer::default() };
@@ -4100,17 +4120,24 @@ const MAKERS: &[Make] = &[
                 Step::RowOpen { key, axis: Axis::Right }
             }
             40 => Step::Pressed { said: if g.rng.coin() { Ok(()) } else { Err(g.text()) } },
+            44 | 45 => {
+                let keys: Vec<_> = (0..2).flat_map(|id| g.m.own_lines(id)).map(|line| line.key.clone()).collect();
+                let key = (!keys.is_empty() && g.rng.coin()).then(|| keys[g.rng.below(keys.len())].clone());
+                Step::RowAct { key, at: g.rng.below(3) as u8, axis: Axis::Right }
+            }
             26 => Step::ItemClick { id: g.name(&["one", "two", "live"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
                     |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
-                let press = crate::model::own_sections::Act { run: "tick".into(), with: vec![] };
+                let press = crate::model::own_sections::Act { run: "tick".into(), ..Default::default() };
                 let mut todo = row(g, None);
                 (todo.open, todo.check, todo.press) = (None, Some(g.rng.coin()), Some(press));
+                todo.actions = offers(g);
                 let deep = vec![row(g, None), todo];
                 let mut within = row(g, Some(deep));
                 (within.folded, within.later) = (g.rng.coin(), g.rng.coin());
+                within.actions = offers(g);
                 let task = Row { task: Some(g.rng.below(6) as u32), ..Row::default() };
                 let under = vec![within, row(g, None), task];
                 let said = if g.rng.coin() { Ok(vec![row(g, Some(under)), row(g, None)]) } else { Err(g.text()) };
@@ -5699,7 +5726,8 @@ fn check_needs(m: &Model) -> Result<(), String> {
     let next = m.next_task().and_then(|id| m.tasks.get(id));
     // A member's shows on its task.
     let hosts: Vec<TaskId> = ids.iter().map(|id| m.tasks.host(*id)).collect();
-    let asks = |task: &Task| hosts.contains(&task.id) || m.asks_user(task.id);
+    // A done one's note to a routine waits in Routines: ⌘J goes to none done.
+    let asks = |task: &Task| hosts.contains(&task.id) || task.undone() && m.asks_user(task.id);
     let any = m.task_inbox().iter().any(|(_, task)| asks(task) && !m.snoozed(task.id));
     ensure!(!any || next.is_some_and(asks), "a task asks, and ⌘J goes to {:?}", next.map(|task| task.id));
     Ok(())
@@ -6981,6 +7009,9 @@ fn check(m: &Model) -> Result<(), String> {
                 "a note is typed on the board of {routine}, not on show"
             );
         }
+        Some(InlineInput::Own { of, .. }) => {
+            ensure!(m.sidebar() == Some(Section::Own(of.id)), "a line is typed for section {}, which is closed", of.id);
+        }
         Some(InlineInput::Name { text }) => {
             ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
             ensure!(text.text().chars().count() <= crate::applets::MAX_NAME, "a box's name is too long");
@@ -7164,6 +7195,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::RepoLimits(_) => !items.is_empty(),
             MenuOf::CityLayers(at) | MenuOf::CityPins { at, .. } => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
+            MenuOf::Own { id, .. } => m.sidebar() == Some(Section::Own(*id)) && !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
@@ -9702,6 +9734,10 @@ impl Run {
             // A note for a routine goes with its board (`settle_board`).
             let gone = gone
                 || matches!(&inline_input, Some(InlineInput::Board { pane, routine, .. }) if m.board_in(*pane) != Some(routine.as_str()));
+            // A line for a section of `config.ts` goes with its row, or the section (`own_closed`).
+            let gone = gone
+                || matches!(&inline_input, Some(InlineInput::Own { of, key, .. }) if m.sidebar() != Some(Section::Own(of.id)) || m.own_now(of.id).as_ref() != Some(of)
+                    || key.as_ref().is_some_and(|key| !m.own_lines(of.id).iter().any(|line| line.key == *key)));
             // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
             let starts = matches!(
                 action,
@@ -13157,7 +13193,15 @@ fn code(sent: &Envelope) -> String {
             _ if out.starts_with("Action::ConfigTs") && field.as_deref() == Some("of") => {
                 out += &format!("crate::model::what_runs::Of::{token}")
             }
-            _ if token == "Act" && out.starts_with("Action::ConfigTs") => out += "crate::model::own_sections::Act",
+            _ if out.starts_with("Action::ConfigTs")
+                && matches!(token.as_str(), "Act" | "Offer" | "OfferIcon" | "Input") =>
+            {
+                out += &format!("crate::model::own_sections::{token}")
+            }
+            _ if out.starts_with("Action::ConfigTs") && matches!(token.as_str(), "Plus" | "File") => {
+                out += &format!("crate::model::own_sections::OfferIcon::{token}")
+            }
+            _ if token == "TasksNew" => out += "crate::model::own_sections::Call::TasksNew",
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",
             _ if token == "Pin" => out += "crate::model::own_layers::Pin",
@@ -19590,6 +19634,42 @@ fn deleting_a_record_is_not_the_quit_question() {
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
         Action::AuditsRead { there: ["0-0".to_string()].into() }.sent_by(Origin::System),
         Action::AuditDelete { task: 0 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A task done while its note to a routine waits for the user, its members still at work: ⌘J goes to
+/// none, and the note waits in Routines (seed 96).
+#[test]
+fn a_done_tasks_note_to_a_routine_is_not_where_the_jump_goes() {
+    use crate::routines::{Routine, Trigger};
+    let tasks = r#"[{"id":1,"title":"host","state":"running"},{"id":2,"title":"bob","state":"running","member_of":1}]"#;
+    replay(&[
+        restore_tasks(tasks, 0).sent_by(Origin::User),
+        Action::SetRoutines {
+            dir: None,
+            listed: vec![Routine {
+                name: "routine-0".into(),
+                file: "a.md".into(),
+                repo: None,
+                own: false,
+                trigger: Trigger::Event { watch: false, every_ms: 0 },
+                last_due: None,
+                next_fire: None,
+                model: None,
+                pick: crate::model_pick::Rule::default(),
+                agent: None,
+                effort: None,
+                permission: None,
+                body: "b".into(),
+                hash: "h".into(),
+            }],
+            broken: vec![],
+        }
+        .sent_by(Origin::User),
+        Action::RoutineNoteLeave { from: 1, routine: "routine-0".into(), text: "a".into(), why: "b".into(), at: 1 }
+            .sent_by(Origin::User),
+        Action::TaskDone { id: 1 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

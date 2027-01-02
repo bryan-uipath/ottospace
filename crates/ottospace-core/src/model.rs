@@ -5692,6 +5692,7 @@ impl Action {
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
                 | config_ts::Step::RowOpen { .. }
+                | config_ts::Step::RowAct { .. }
                 | config_ts::Step::Pressed { .. }
                 | config_ts::Step::ItemSaid { .. }
                 | config_ts::Step::TagsSaid { .. }
@@ -10263,6 +10264,25 @@ impl Model {
             Action::RowMenuChoose { index } if self.applet_line_picked(*index) => {
                 Some(crate::applets::grants::USERS_ALONE)
             }
+            // What a section of `config.ts` offers runs the user's code, and the line typed for it is theirs.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Own { .. }, .. } => Some(config_ts::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if (self.row_menu.as_ref())
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Own { .. })) =>
+            {
+                Some(config_ts::USERS_ALONE)
+            }
+            Action::FieldEdit { .. }
+            | Action::InlineSubmit
+            | Action::InlineCancel
+            | Action::InlineLeave
+            | Action::ToggleSection { .. }
+            | Action::CloseSidebar
+            | Action::ListSection { .. }
+                if matches!(self.inline_input, Some(InlineInput::Own { .. })) =>
+            {
+                Some(config_ts::USERS_ALONE)
+            }
             // A city's layers menu writes the settings, as `CityLayers`, and a pin's opens a link: the user's alone.
             Action::RowMenu {
                 row: crate::row_menu::MenuOf::CityLayers(_) | crate::row_menu::MenuOf::CityPins { .. },
@@ -11086,6 +11106,8 @@ impl Model {
             | Action::HostShell { .. }
             | Action::SettingsDispatch { .. } => Some(true),
             Action::AppletNew if !self.compose_applet => Some(true),
+            // One that asks for a line first.
+            Action::ConfigTs(config_ts::Step::RowAct { key, at, .. }) if self.own_types(key.as_deref(), *at) => Some(true),
             _ => None,
         }
     }
@@ -12667,7 +12689,7 @@ impl Model {
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
                     "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
-                    | "packet" | "board",
+                    | "packet" | "board" | "own",
                 ) => {
                     if let Some(input) = &mut self.inline_input {
                         input.text_mut().apply(edit);
@@ -19366,7 +19388,7 @@ impl Model {
             "btw" => self.btw_field(),
             "slot" => self.slot_words(),
             "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
-            | "packet" | "board" => {
+            | "packet" | "board" | "own" => {
                 self.inline_input.as_ref().filter(|input| input.name() == of).map(InlineInput::text)
             }
             _ => self.compose.as_ref(),
@@ -19458,6 +19480,10 @@ impl Model {
             Some(Section::Projects) if self.projects_empty() => crate::projects::EMPTY_ROWS,
             Some(Section::Routines) if self.routines.ordered().is_empty() && self.routines.dir.is_some() => 1,
             Some(Section::Apps) if self.applets.listed.is_empty() => 1,
+            // Once a read said there is none.
+            Some(Section::Own(id)) if self.own_lines(id).is_empty() && self.own_read(id) == (None, true) => {
+                self.own_offers(id, None).len()
+            }
             _ => 0,
         }
     }
