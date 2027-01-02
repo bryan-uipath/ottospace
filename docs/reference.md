@@ -2436,7 +2436,7 @@ and archives nothing yet, and leaves out ideas.
   folder with a first note, which opens; a to-do's line waits for the next, until an empty ↵ or Esc.
 - A to-do's menu (⋯ on hover, or a right click): **Start a task…**, the new-task box with its words, and **Edit…**.
 - A project's or area's: **New task…** (its + on hover), **Open its note**, **New note…**, **New folder…** and **Reveal in Finder**; a folder in one has the last three.
-- A project's row says what is in flight, in whichever repositories: `1 needs you · 2 running · 3 queued` (queued: in Later, on hold or snoozed). Open, each task says its repository.
+- A project's row says what is in flight, in whichever repositories: `1 needs you +5`, and on hover `1 needs you · 2 running · 3 queued` (queued: in Later, on hold or snoozed). Open, each task says its repository.
 
 Its code: `~/.ottospace/node_modules/taloplex/projects.builtins.ts`.
 

@@ -38,10 +38,10 @@
 {"click":"own:1"}
 {"settle":800}
 {"shot":"list-open"}
-{"hover":{"rect":"config_ts.sections.1.rows.7.row"}}
+{"hover":{"rect":"config_ts.sections.1.rows.6.row"}}
 {"settle":500}
 {"shot":"hover"}
-{"click":"own-menu:7"}
+{"click":"own-menu:6"}
 {"settle":500}
 {"shot":"menu"}
 {"cmd":"key","keys":"escape","as":"user"}

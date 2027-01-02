@@ -1911,7 +1911,8 @@ command(\"Codes\", async () => {{
         let (atlas, beacon, ci) = (&all[1].1[0], &all[1].1[1], &all[3].1[0]);
         assert!(atlas.later && atlas.facts[1].text.ends_with("d late") && atlas.facts[0].text == "P1", "{atlas:?}");
         assert!(beacon.open.is_some() && beacon.hover.as_ref().is_some_and(|tip| tip.contains("cannot read due")));
-        assert_eq!((ci.facts[0].text.as_str(), ci.later), ("1 needs you · 1 running", true), "its tag in any case");
+        assert_eq!((ci.facts[0].text.as_str(), ci.later), ("1 needs you +1", true), "its tag in any case");
+        assert!(ci.hover.as_ref().is_some_and(|tip| tip.starts_with("1 needs you · 1 running · last used")), "{ci:?}");
         let open = read(&["projects/atlas", "projects/atlas/ai", "areas/ci.md"], "weekly/now.md").unwrap();
         let under = |row: &Row| row.rows.clone().unwrap_or_default();
         let atlas = under(&open[1].1[0]);

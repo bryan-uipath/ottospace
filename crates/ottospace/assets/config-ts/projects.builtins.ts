@@ -416,11 +416,13 @@ const inFolder = (path: string): RowAction[] => [
   { title: "Reveal in Finder", press: { run: "reveal", with: [path] } },
 ];
 
-/** What its open tasks are at: `1 needs you · 2 running · 3 queued`. */
-function inFlight(all: TaskGroup[]): string {
+/** What its open tasks are at: `1 needs you +5` on its row, which has little room, and `1 needs you · 2 running · 3 queued`. */
+function inFlight(all: TaskGroup[]): { row: string; all: string } {
   const count = (...of: TaskGroup[]) => all.filter((group) => of.includes(group)).length;
   const [needs, runs, waits] = [count("needs_you"), count("running", "sleeping"), count("captured", "on_hold")];
-  return [needs && `${needs} need${needs === 1 ? "s" : ""} you`, runs && `${runs} running`, waits && `${waits} queued`].filter(Boolean).join(" · ");
+  const said = [needs && `${needs} need${needs === 1 ? "s" : ""} you`, runs && `${runs} running`, waits && `${waits} queued`].filter(Boolean);
+  const rest = needs + runs + waits - (needs || runs || waits);
+  return { row: `${said[0] ?? ""}${rest ? ` +${rest}` : ""}`, all: said.join(" · ") };
 }
 
 /** A project's link: a page, a folder or a file; dimmed, nothing is there, and a click says so. */
@@ -527,16 +529,17 @@ section("Projects (config.ts)", {
       const { path, name, title, folder, icon, priority, due, links, unread } = note;
       const [date, pinned] = [due ? dueSays(due) : null, placed.includes(path)];
       const waiting = tasks.some(({ group }) => group === "needs_you");
+      const going = inFlight(tasks.map(({ group }) => group));
       const facts: (Fact | false)[] = [
         pinned && { icon: "pin" },
         !!priority && !(tasks.length > 0 && date?.near) && { text: `P${priority}` },
         !!date?.near && { text: date.text, tone: date.tone },
         // What is in flight; else any date.
-        tasks.length > 0 ? { text: inFlight(tasks.map(({ group }) => group)), tone: waiting ? "needs_you" : undefined }
+        tasks.length > 0 ? { text: going.row, tone: waiting ? "needs_you" : undefined }
         : !!date && !date.near && { text: date.text },
       ];
       const about = [
-        priority && `priority ${priority}`, pinned && "pinned", due && `due ${due}`,
+        going.all, priority && `priority ${priority}`, pinned && "pinned", due && `due ${due}`,
         unread.length > 0 && `cannot read ${unread.join(", ")}`, `last used ${ago(Math.max(note.changed, used[path] ?? 0))}`,
       ];
       const actions: RowAction[] = [
