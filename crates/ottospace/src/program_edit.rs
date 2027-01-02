@@ -47,7 +47,7 @@ pub fn main(args: &[String]) -> ! {
     std::process::exit(1);
 }
 
-/// The pane to ask from and the file's whole path; none where ottospace is not to be asked: in tmux
+/// The pane to ask from and the file's real path (no `..` or link: a rename knows it by that); none where ottospace is not to be asked: in tmux
 /// or over SSH (the pane is another's, or this Mac is not the one looked at), and for several files
 /// or a flag (`+12`).
 fn asks(files: &[String], var: &dyn Fn(&str) -> Option<String>) -> Option<(PaneId, String)> {
@@ -57,7 +57,7 @@ fn asks(files: &[String], var: &dyn Fn(&str) -> Option<String>) -> Option<(PaneI
         return None;
     }
     let path = std::path::absolute(file).ok()?.into_os_string().into_string().ok()?;
-    Some((var("OTTOSPACE_PANE")?.parse().ok()?, path))
+    Some((var("OTTOSPACE_PANE")?.parse().ok()?, crate::viewer::real_path(&path)))
 }
 
 /// The user's own editor in this terminal, in this process's place: split by the shell, as git does.
@@ -190,6 +190,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn vars<'a>(set: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         |name| set.iter().find(|(n, _)| *n == name).map(|(_, value)| value.to_string())
@@ -205,6 +206,9 @@ mod tests {
         assert_eq!(asks(&files(&["/w/a.txt"]), &vars(&here)), Some((3, "/w/a.txt".into())));
         let (_, path) = asks(&files(&["a.txt"]), &vars(&here)).unwrap();
         assert!(path.starts_with('/') && path.ends_with("/a.txt"));
+        let real = std::fs::canonicalize("Cargo.toml").unwrap();
+        let (_, path) = asks(&files(&["src/../Cargo.toml"]), &vars(&here)).unwrap();
+        assert_eq!(Path::new(&path), real);
         assert_eq!(asks(&files(&["/w/a.txt"]), &vars(&[])), None);
         for elsewhere in ["TMUX", "STY", "SSH_CONNECTION", "SSH_TTY", FALLBACK_VAR] {
             assert_eq!(asks(&files(&["/w/a.txt"]), &vars(&[here[0], (elsewhere, "1")])), None, "{elsewhere}");
