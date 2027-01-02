@@ -383,9 +383,26 @@ mod tests {
     fn nothing_changes_a_diffs_rows() {
         let (mut m, id) = opened();
         assert_eq!(m.keyboard_editor(), None);
-        for key in
-            ["x", "p", "d d", "i", "a", "o", "r z", "J", "~", ".", "u", "> >", "backspace", "cmd-x", "ctrl-v", "D"]
-        {
+        for key in [
+            "x",
+            "p",
+            "d d",
+            "i",
+            "a",
+            "o",
+            "r z",
+            "J",
+            "~",
+            ".",
+            "u",
+            "> >",
+            "backspace",
+            "cmd-x",
+            "ctrl-v",
+            "D",
+            "ctrl-a",
+            "ctrl-x",
+        ] {
             keys(&mut m, key);
             assert_eq!(m.viewer_mode(id), Some(Mode::Normal), "{key}");
         }

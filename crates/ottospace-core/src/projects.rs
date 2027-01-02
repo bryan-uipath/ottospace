@@ -518,6 +518,9 @@ impl Projects {
 /// notes': never in the socket's state, nor a client's to pick (`Model::notes_alone`).
 pub const NO_TASKS: &str = "no tasks";
 
+/// The kind of a row of the `^` list that `config.ts` gave, as private.
+pub(crate) const TAG: &str = "tag";
+
 /// A task's project as its own agent's `workspace` request gives it. Titles are the user's words: data.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProjectView {
@@ -546,7 +549,45 @@ type Open<'a> = (crate::tasks::Group, &'a crate::tasks::Task);
 
 use crate::model::own_tags::Tagged;
 
+/// A `#` name of `projects.list()` (`api.ts`), with its open tasks, what needs the user first.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Listed {
+    pub name: String,
+    /// The notes or `config.ts` have it; else only a task does.
+    pub listed: bool,
+    /// The week's focus has it.
+    pub focused: bool,
+    pub tasks: Vec<ListedTask>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedTask {
+    pub id: crate::tasks::TaskId,
+    pub needs_you: bool,
+}
+
 impl crate::model::Model {
+    /// Each `#` name there is, once, whatever its case: the notes', `config.ts`'s, then those only a task has.
+    pub fn names_listed(&self) -> Vec<Listed> {
+        let notes = self.projects.listed.iter().chain(&self.projects.areas);
+        let notes = notes.map(|project| (crate::focus::project_name(&project.path).to_string(), true));
+        let given = self.tags_given().map(|tag| (tag.name.clone(), true));
+        let of_tasks = self.tasks.projects().into_iter().map(|name| (name.to_string(), false));
+        let (mut open, mut seen) = (self.open_by_name(), std::collections::BTreeSet::new());
+        let all = notes.chain(given).chain(of_tasks).filter(|(name, _)| seen.insert(name.to_lowercase()));
+        all.map(|(name, listed)| {
+            let tasks = open.remove(&name.to_lowercase()).unwrap_or_default();
+            let task = |(group, task): (_, &crate::tasks::Task)| ListedTask {
+                id: task.id,
+                needs_you: group == crate::tasks::Group::NeedsYou,
+            };
+            let focused = self.focus.area_of(Some(&name), None).is_some();
+            Listed { name, listed, focused, tasks: tasks.into_iter().map(task).collect() }
+        })
+        .collect()
+    }
+
     /// The Projects section's headings and the rows under each (`Projects::groups`). One with an open
     /// task is active.
     pub fn project_headings(&self) -> Vec<(Group, Vec<&Project>)> {
@@ -611,12 +652,17 @@ impl crate::model::Model {
         self.project_home(project)
     }
 
+    /// Task `id`, if its agent is told what its tags are.
+    pub(crate) fn told_of_tags(&self, id: crate::tasks::TaskId) -> Option<&crate::tasks::Task> {
+        let draft = |task: &crate::tasks::Task| task.routine_draft || task.agent_draft.is_some();
+        self.tasks.get(id).filter(|t| t.machine.is_none() && !t.unattended() && !draft(t))
+    }
+
     /// The line task `id`'s new session is told of its project: where the note is, never its words, the
     /// title's among them (a note may hold others' text). None to a worker's, whose Mac has no such file, nor to
     /// a routine's or a factory's run (unattended) or a draft.
     pub(crate) fn project_line(&self, id: crate::tasks::TaskId) -> Option<String> {
-        let draft = |task: &crate::tasks::Task| task.routine_draft || task.agent_draft.is_some();
-        let task = self.tasks.get(id).filter(|t| t.machine.is_none() && !t.unattended() && !draft(t))?;
+        let task = self.told_of_tags(id)?;
         let project = self.tagged(task.project.as_deref()?)?;
         let kind = if project.area { "area" } else { "project" };
         let at = match (project.note, project.path) {
@@ -711,9 +757,9 @@ impl crate::model::Model {
         project.filter(|name| typed.as_ref() == Some(name) || of_task(name) || self.tagged(name).is_none())
     }
 
-    /// Whether `row`, of a list of the box, is a project only the notes, or `config.ts`, name (`project_told`).
+    /// Whether `row`, of a list of the box, is a project only the notes, or `config.ts`, name (`project_told`), or a tag for `^`.
     pub(crate) fn notes_alone(&self, row: &crate::complete::Row) -> bool {
-        row.kind == "project" && self.project_told(Some(row.name.clone())).is_none()
+        row.kind == TAG || row.kind == "project" && self.project_told(Some(row.name.clone())).is_none()
     }
 
     /// The dropdown as the socket's state gives it (`told`).
@@ -933,11 +979,9 @@ impl crate::model::Model {
     /// A project's +: the box as ⌘N opens it, with that project picked unless a line kept in it has one, and
     /// the first listed repository it links, unless that line says where.
     pub(crate) fn project_new_task(&mut self, path: &str, effects: &mut Vec<crate::Effect>) {
-        let open = crate::Action::OpenCompose { text: String::new() };
-        if self.projects.entry(path).is_none() || self.capture.is_some() || self.waits(&open).is_some() {
+        if self.projects.entry(path).is_none() || !self.task_box(effects) {
             return;
         }
-        self.act(open, effects);
         let Some(choices) = self.compose_choices() else { return };
         // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
         let name = crate::focus::project_name(path).to_lowercase();
@@ -956,7 +1000,7 @@ impl crate::model::Model {
     }
 
     /// The first repository or worktree in Repos that the project at `path` links, as the box picks it.
-    fn project_repo(&self, path: &str) -> Option<String> {
+    pub(crate) fn project_repo(&self, path: &str) -> Option<String> {
         self.projects.entry(path)?.front.links.iter().find_map(|link| match &link.place {
             To::Folder(path) if self.repo_listed(path) => Some(self.place_key(path)),
             _ => None,

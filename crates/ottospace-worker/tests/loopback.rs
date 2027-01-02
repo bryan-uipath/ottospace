@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use ottospace_core::workers::{Access, HOME_ALIAS};
 use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
 use ottospace_link::msg::{self, Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Tree, Work};
@@ -23,6 +24,7 @@ use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
 use ottospace_link::{Error, Keypair, Session};
 use ottospace_worker_core::control::Req;
 use ottospace_worker_core::lease::GRACE;
+use ottospace_worker_core::policy::Folder;
 
 // The window's client, as the window compiles it.
 #[path = "../src/client.rs"]
@@ -1463,6 +1465,50 @@ fn window_demo() {
     drop(conn);
 }
 
+/// The window's levels, as it saves them: the runners found here, and *Full access* with a home folder's path only
+/// the worker knows.
+#[test]
+fn the_window_gives_each_runner_a_level() {
+    let (w, _conn) = World::started("window-level", 3_600_000, false);
+    let state = || match client::ask(&w.home().join("worker"), &Req::State) {
+        Asked::Reply(reply) => *reply.state.expect("a state"),
+        _ => panic!("no state"),
+    };
+    assert!(state().runners.iter().any(|r| r == "claude"), "{:?}", state().runners);
+    for level in [Access::Auto, Access::Full, Access::Ask] {
+        let mut policy = state().policy;
+        let home = Folder { alias: HOME_ALIAS.into(), path: String::new(), write: true, bypass: false };
+        policy.set_level("claude", level, home);
+        let base = Some(policy.rev);
+        let req = Req::Policy { policy: Some(Box::new(policy)), base };
+        let Asked::Reply(reply) = client::ask(&w.home().join("worker"), &req) else { panic!("no reply") };
+        assert!(reply.ok, "{}", reply.text);
+        let now = state().policy;
+        assert_eq!(now.level("claude"), level);
+        assert_eq!(now.whole().is_some_and(|f| !f.path.is_empty()), level == Access::Full);
+    }
+}
+
+/// Home, then work: the Mac's address there added, not paired again. Another machine has its home address at work.
+#[test]
+fn a_main_is_found_on_its_other_network() {
+    let (mut w, conn) = World::started("networks", 3_600_000, false);
+    let address = |w: &World, verb: &str, at: &str| w.command(&["address", verb, "test-main", at]).output().unwrap();
+    let home_at = w.addr();
+    let home = std::mem::replace(&mut w.listener, TcpListener::bind("127.0.0.1:0").unwrap());
+    drop(conn);
+    // Not the Mac: it ends whatever dials it. Blocking: `accept` left it not so.
+    home.set_nonblocking(false).unwrap();
+    std::thread::spawn(move || home.incoming().for_each(drop));
+    assert!(address(&w, "add", &w.addr()).status.success());
+    drop(w.accept());
+    // Its last address stays; the other may go.
+    assert!(w.status().contains(&format!("{home_at}, {}", w.addr())), "{}", w.status());
+    assert!(address(&w, "remove", &home_at).status.success());
+    assert!(!address(&w, "remove", &w.addr()).status.success());
+    drop(w.accept());
+}
+
 /// Start at login: unset until chosen; on writes the entry that starts this worker (macOS: a
 /// LaunchAgent; Linux: an enabled systemd user unit; Windows: a Run value; a test run's in its home); off removes it.
 #[test]
@@ -1671,8 +1717,8 @@ fn each_task_works_in_a_worktree_of_its_own() {
     while said.len() < 2 {
         said.extend(conn.until(|m| noted(m, "on the branch"), 20).into_iter().filter_map(|m| match m {
             ToMain::Ev { event: Event::Note { text }, .. } => Some(text),
-            ToMain::Landed { branch, .. } => {
-                landed.push(branch);
+            ToMain::Landed { job, branch, .. } => {
+                landed.push((branch, job.0));
                 None
             }
             _ => None,
@@ -1680,7 +1726,11 @@ fn each_task_works_in_a_worktree_of_its_own() {
     }
     said.sort();
     landed.sort();
-    assert_eq!(landed, ["ottospace/fix-the-thing", "ottospace/fix-the-thing-2"]);
+    // Started at once, either may take the first name.
+    let (branches, jobs): (Vec<_>, Vec<_>) = landed.into_iter().unzip();
+    assert_eq!(branches, ["ottospace/fix-the-thing", "ottospace/fix-the-thing-2"]);
+    let [first, second] = &jobs[..] else { panic!("{jobs:?}") };
+    assert!(first != second && jobs.iter().all(|job| ["own-0001", "own-0002"].contains(&job.as_str())), "{jobs:?}");
     let on = |branch: &str| format!("It works in a worktree of its own there, on the branch ottospace/{branch}.");
     assert_eq!(said, [on("fix-the-thing-2"), on("fix-the-thing")]);
     for name in ["fix-the-thing", "fix-the-thing-2"] {
@@ -1699,12 +1749,12 @@ fn each_task_works_in_a_worktree_of_its_own() {
         (trees, why)
     };
     let drop = |name: &str, changes| ToWorker::DropTree { alias: "app".into(), name: name.into(), changes };
-    stop(&mut conn, "own-0001");
+    stop(&mut conn, first);
     std::fs::write(w.work.join(".ottospace/worktrees/fix-the-thing/new.txt"), "new\n").unwrap();
     let (trees, why) = ask(&mut conn, ToWorker::ReadTrees);
     let short: Vec<_> = trees.iter().map(|t| (t.name.as_str(), t.busy, t.changes, t.commits)).collect();
     assert_eq!(short, [("fix-the-thing", false, Some(1), 0), ("fix-the-thing-2", true, Some(0), 0)]);
-    assert_eq!((trees[0].alias.as_str(), trees[0].job.clone()), ("app", Some(JobId("own-0001".into()))));
+    assert_eq!((trees[0].alias.as_str(), trees[0].job.clone()), ("app", Some(JobId(first.clone()))));
     assert_eq!((trees[0].branch.as_deref(), why), (Some("ottospace/fix-the-thing"), None));
     for (name, changes, said) in
         [("fix-the-thing-2", 0, "an agent works there"), ("fix-the-thing", 0, "changed"), ("../..", 0, "not there")]
@@ -1717,9 +1767,9 @@ fn each_task_works_in_a_worktree_of_its_own() {
     assert_eq!((trees.len(), why), (1, None));
     assert!(!w.work.join(".ottospace/worktrees/fix-the-thing").exists());
     // Its agent cannot go on there: it says why.
-    conn.send(&ToWorker::Resume { job: JobId("own-0001".into()) });
+    conn.send(&ToWorker::Resume { job: JobId(first.clone()) });
     conn.until(|m| noted(m, "moved or deleted"), 20);
-    stop(&mut conn, "own-0002");
+    stop(&mut conn, second);
 }
 
 /// A moved task's work: the commits in common, the pack in parts, then its agent in a worktree of its own
@@ -1979,32 +2029,16 @@ fn a_jobs_agent_attaches_files_of_its_worktree_as_evidence() {
     nothing(&mut conn);
 }
 
-/// A job's agent asks its main for the machines and files a task (plan §14): each call answered once, by the main it
-/// was asked of; none to a main that never said it answers, and a lost connection fails those waiting.
-#[test]
-fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
-    let mut w = World::new("queries");
-    w.pair();
-    w.grant(60_000);
-    let call = |id: &str, name: &str, arguments: &str| {
-        format!(
-            r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_task","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}}}}}"#
-        )
-    };
-    let fx = w.dir.0.join("fixtures/turn1.jsonl");
-    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
-    let filed = r#"{"line":"shoot it >app","body":"made up","machine":"atlas"}"#;
-    let calls = [
-        call("q1", "machines", "{}"),
-        call("q2", "task_new", filed),
-        call("q3", "task_new", filed),
-        call("q4", "task_evidence", r#"{"path":"a.png","kind":"screenshot","summary":"s"}"#),
-    ];
-    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
-    w.run();
-    let mut conn = w.accept();
-    // In the shared folder itself: it needs no worktree of its own to ask.
-    let start = |job: &str| ToWorker::Start {
+/// The CLI's request `id`: its agent calls `name` of the worker's tools.
+fn tool_call(id: &str, name: &str, arguments: &str) -> String {
+    format!(
+        r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_task","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}}}}}"#
+    )
+}
+
+/// A job in the shared folder itself: it needs no worktree of its own to ask its main.
+fn start_in_app(job: &str) -> ToWorker {
+    ToWorker::Start {
         job: JobId(job.into()),
         runner: "claude".into(),
         model: None,
@@ -2016,22 +2050,94 @@ fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
         told: None,
         work: None,
         own: None,
-    };
-    let fake = w.dir.0.join("fake");
-    let answered = |id: &str| {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let said = std::fs::read_to_string(fake.join("stdin")).unwrap_or_default();
-            if let Some(line) = said.lines().find(|line| line.contains(&format!(r#""request_id":"{id}""#))) {
-                return line.to_string();
-            }
-            assert!(Instant::now() < deadline, "{id} was never answered: {said}");
-            std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The line that answered request `id`, as the fake CLI read it.
+fn answered(fake: &Path, id: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let said = std::fs::read_to_string(fake.join("stdin")).unwrap_or_default();
+        if let Some(line) = said.lines().find(|line| line.contains(&format!(r#""request_id":"{id}""#))) {
+            return line.to_string();
         }
+        assert!(Instant::now() < deadline, "{id} was never answered: {said}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A job's agent saves a note on its machine, kept by its main (plan §14): the tool only with a main that takes
+/// notes, a bad key refused there and never sent, the main's answer the call's.
+#[test]
+fn a_jobs_agent_saves_a_note_on_its_machine() {
+    let mut w = World::new("notes");
+    w.pair();
+    w.grant(60_000);
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    // One letter and 5 MB of spaces: past the link's limit, though short once trimmed.
+    let huge = format!(r#"{{"scope":"machine","key":"k","note":"x{}"}}"#, " ".repeat(5 << 20));
+    let calls = [
+        tool_call("n1", "agent_memory", r#"{"scope":"machine","key":"no spaces","note":"made up"}"#),
+        tool_call("n3", "agent_memory", &huge),
+        tool_call("n2", "agent_memory", r#"{"scope":"machine","key":"screen","note":"No screen: xvfb-run"}"#),
+    ];
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    let fake = w.dir.0.join("fake");
+    let answered = |id: &str| answered(&fake, id);
+
+    // An older main answers queries, but keeps no notes: no such tool.
+    conn.send(&ToWorker::TakesQueries);
+    conn.send(&start_in_app("no-00001"));
+    assert!(answered("n2").contains("refused: only machines, task_new"));
+    conn.send(&ToWorker::Stop { job: JobId("no-00001".into()) });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Query { .. })), "{seen:#?}");
+
+    std::fs::remove_file(fake.join("stdin")).unwrap();
+    conn.send(&ToWorker::TakesNotes);
+    let job = JobId("no-00002".into());
+    conn.send(&start_in_app("no-00002"));
+    let Some(ToMain::Query { n, query, .. }) = conn.until(|m| matches!(m, ToMain::Query { .. }), 20).pop() else {
+        panic!("nothing asked")
     };
+    let want = msg::Query::Note { key: "screen".into(), note: Some("No screen: xvfb-run".into()) };
+    assert_eq!(query, want, "neither the bad key nor the huge note went");
+    assert!(answered("n3").contains("longer than"));
+    assert!(answered("n1").contains("a note needs a key"));
+    conn.send(&ToWorker::Queried { job: job.clone(), n, said: "made-up saved".into(), failed: false });
+    let said = answered("n2");
+    assert!(said.contains("made-up saved") && said.contains(r#""isError":false"#), "{said}");
+    conn.send(&ToWorker::Stop { job });
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+}
+
+/// A job's agent asks its main for the machines and files a task (plan §14): each call answered once, by the main it
+/// was asked of; none to a main that never said it answers, and a lost connection fails those waiting.
+#[test]
+fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
+    let mut w = World::new("queries");
+    w.pair();
+    w.grant(60_000);
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    let filed = r#"{"line":"shoot it >app","body":"made up","machine":"atlas"}"#;
+    let calls = [
+        tool_call("q1", "machines", "{}"),
+        tool_call("q2", "task_new", filed),
+        tool_call("q3", "task_new", filed),
+        tool_call("q4", "task_evidence", r#"{"path":"a.png","kind":"screenshot","summary":"s"}"#),
+    ];
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    let fake = w.dir.0.join("fake");
+    let answered = |id: &str| answered(&fake, id);
 
     // A main that never said it answers: no tool, and nothing is asked of it.
-    conn.send(&start("qu-00001"));
+    conn.send(&start_in_app("qu-00001"));
     assert!(answered("q1").contains(r#""subtype":"error""#));
     conn.send(&ToWorker::Stop { job: JobId("qu-00001".into()) });
     let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
@@ -2040,7 +2146,7 @@ fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
     std::fs::remove_file(fake.join("stdin")).unwrap();
     conn.send(&ToWorker::TakesQueries);
     let job = JobId("qu-00002".into());
-    conn.send(&start("qu-00002"));
+    conn.send(&start_in_app("qu-00002"));
     let asked = |conn: &mut Conn| match conn.until(|m| matches!(m, ToMain::Query { .. }), 20).pop() {
         Some(ToMain::Query { n, query, .. }) => (n, query),
         other => panic!("{other:?}"),

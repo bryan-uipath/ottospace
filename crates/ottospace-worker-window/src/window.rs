@@ -14,9 +14,11 @@ use gpui::{
     App, Application, Bounds, Context, Div, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, Stateful,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
+use ottospace_core::runner::RunnerId;
+use ottospace_core::workers::{Access, HOME_ALIAS};
 use ottospace_link::pairing::WINDOW_MS;
 use ottospace_worker_core::control::{Req, State};
-use ottospace_worker_core::policy::{Folder, Policy, SHELL_BY_MAIN, Shell, alias_for, folds};
+use ottospace_worker_core::policy::{Folder, Policy, RAISES, SHELL_BY_MAIN, Shell, alias_for, folds};
 
 use crate::window::client::Asked;
 use crate::window::look::Kind;
@@ -97,6 +99,23 @@ fn narrow_offline() -> Result<(), String> {
     }
 }
 
+/// The levels `runner` may be given here.
+fn levels(runner: RunnerId) -> Vec<Access> {
+    let auto = runner.spec().confined.is_some_and(|c| c.has_auto());
+    Access::ALL.into_iter().filter(|a| *a != Access::Auto || auto).collect()
+}
+
+/// Whether `runner` has a row: found here, or given a level though not found now, which must stay seen to be taken back.
+fn has_row(runner: RunnerId, found: &[String], policies: [&Policy; 2]) -> bool {
+    found.iter().any(|n| n == runner.name()) || policies.iter().any(|p| p.level(runner.name()) != Access::Ask)
+}
+
+/// `runner` at `level` in `policy`. The home folder's path is the worker's to fill in (`control::checked`).
+fn give(policy: &mut Policy, runner: RunnerId, level: Access) {
+    let home = Folder { alias: HOME_ALIAS.into(), path: String::new(), write: true, bypass: false };
+    policy.set_level(runner.name(), level, home);
+}
+
 /// The last Mac address paired with (or tried), kept beside the worker's own files.
 fn last_mac() -> PathBuf {
     home().join("worker-window-last-mac")
@@ -139,8 +158,10 @@ struct Panel {
     started_for: Option<u64>,
     /// The pairing's disclosure open: everything the PC allows.
     details: bool,
-    /// Paired already, the address screen asked for (Pair with another Mac…).
+    /// Paired already, the address screen asked for (Pair with another Mac…, Add address…).
     adding: bool,
+    /// The address asked for is one more of this paired Mac's: its key (`fp:…`) and name.
+    adding_to: Option<(String, String)>,
 }
 
 impl Panel {
@@ -340,13 +361,17 @@ impl Panel {
         open
     }
 
-    /// The first folder, saved from its prompt: refused, it goes (never sent again with the next).
+    /// Setup's first folder or a level, saved as picked: refused, it goes (never sent again with the next).
     fn save_now(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.draft.clone() else { return };
         if self.pairing_holds_policy() {
             return;
         }
-        self.act(Req::Policy { policy: Some(Box::new(d.clone())), base: Some(d.rev) }, cx, move |this, _| {
+        self.act(Req::Policy { policy: Some(Box::new(d.clone())), base: Some(d.rev) }, cx, move |this, ok| {
+            // As the worker has it now: a second pick before the next read is made from this one.
+            if let Some(state) = this.state.as_mut().filter(|s| ok && s.policy.rev == d.rev) {
+                state.policy = Policy { rev: d.rev + 1, ..d.clone() };
+            }
             if this.draft.as_ref() == Some(&d) {
                 this.draft = None;
             }
@@ -381,6 +406,41 @@ impl Panel {
             });
         })
         .detach();
+    }
+
+    /// The address screen's own act: one more address of a paired Mac, else a pairing.
+    fn go(&mut self, cx: &mut Context<Self>) {
+        match self.adding_to.clone() {
+            Some((main, _)) if !self.addr.trim().is_empty() => self.address("add", main, with_port(&self.addr), cx),
+            _ => self.pair(),
+        }
+    }
+
+    /// `ottospace-worker address <verb>`, off the window's thread. Added: back to the main view; refused, said there.
+    fn address(&mut self, verb: &'static str, main: String, addr: String, cx: &mut Context<Self>) {
+        self.said = Some((true, "…".into()));
+        cx.spawn(async move |this, cx| {
+            let run = async move { login_command(&["address", verb, &main, &addr]) };
+            let out = cx.background_executor().spawn(run).await;
+            let _ = this.update(cx, |this: &mut Panel, cx| {
+                let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+                let said = match out {
+                    Ok(o) if o.status.success() => (true, said(&o.stdout)),
+                    Ok(o) => (false, said(&o.stderr).trim_start_matches("ottospace-worker: ").to_string()),
+                    Err(e) => (false, format!("ottospace-worker: {e}")),
+                };
+                if said.0 && verb == "add" {
+                    this.close_address();
+                }
+                this.said = Some(said);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn close_address(&mut self) {
+        (self.adding, self.adding_to) = (false, None);
     }
 
     fn pair(&mut self) {
@@ -424,8 +484,8 @@ impl Panel {
         self.said = None;
         match k.key.as_str() {
             "backspace" => drop(self.addr.pop()),
-            "enter" => self.pair(),
-            "escape" => self.adding = false,
+            "enter" => self.go(cx),
+            "escape" => self.close_address(),
             // ⌘V (Windows: Ctrl+V): the address copied on the Mac.
             "v" if k.modifiers.platform || k.modifiers.control => {
                 let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
@@ -587,6 +647,7 @@ impl Panel {
     /// Paired: the worker started (and at each login), then a folder for the Mac's tasks.
     fn render_paired(&self, mac: &str, cx: &mut Context<Self>) -> Div {
         let folders = self.state.as_ref().map(|s| s.policy.folders.clone());
+        let levels = self.policy().map(|p| self.render_levels(p, true, cx)).unwrap_or_default();
         let login = look::checkbox("login", self.login_checked(), "Start the worker when I log in").on_click(
             cx.listener(|this, _, _, cx| {
                 this.click_login();
@@ -618,19 +679,56 @@ impl Panel {
                 )),
             Some(f) => card
                 .children(f.iter().map(|f| look::said(look::OK, format!("✓ {}: {}", f.alias, f.path))))
+                .children(levels)
                 .child(look::actions(None, vec![done(Kind::Primary)])),
         }
     }
 
+    /// What each agent here does unasked, a row each, with what the level chosen means. `save`: saved at once
+    /// (setup), without *Full access*, which is given under Grants and its Save; else a draft.
+    fn render_levels(&self, p: &Policy, save: bool, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(state) = &self.state else { return Vec::new() };
+        let shown = |r: &RunnerId| has_row(*r, &state.runners, [p, &state.policy]);
+        let row_of = |runner: RunnerId| {
+            let has = p.level(runner.name());
+            let offered = levels(runner).into_iter().filter(|to| !save || *to != Access::Full || has == *to);
+            let options = offered.map(|to| {
+                let id = format!("{}level-{}-{}", if save { "setup-" } else { "" }, runner.name(), to.id());
+                look::segment(id, to.title(), to == has).on_click(cx.listener(move |this, _, _, cx| {
+                    if this.policy().is_some_and(|p| p.level(runner.name()) != to) {
+                        this.edit(|p| give(p, runner, to));
+                        if save {
+                            this.save_now(cx);
+                        }
+                    }
+                    cx.notify();
+                }))
+            });
+            let less = has < state.policy.level(runner.name());
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(row().child(div().w(px(90.)).child(runner.spec().display)).child(look::segments(options)))
+                .child(match has {
+                    Access::Full => look::said(look::WARN, format!("{}.", has.says(runner))),
+                    _ => look::muted(format!("{}.", has.says(runner))),
+                })
+                .children(less.then(|| look::said(look::WARN, "Less than now: stops its tasks running here.")))
+        };
+        RunnerId::ALL.into_iter().filter(shown).map(row_of).collect()
+    }
+
     /// No pairing yet: the Mac's address, then Pair.
     fn render_address(&self, fresh: bool, cx: &mut Context<Self>) -> Div {
-        let (title, back) = match fresh {
-            true => ("Pair with your Mac", None),
+        let to = self.adding_to.as_ref().map(|(_, name)| name);
+        let (title, back) = match fresh && to.is_none() {
+            true => ("Pair with your Mac".to_string(), None),
             false => (
-                "Pair with another Mac",
+                to.map_or("Pair with another Mac".into(), |name| format!("Add an address for {name}")),
                 Some(look::button("pair-back", Kind::Ghost, "Back", Some("esc")).on_click(cx.listener(
                     |this, _, _, cx| {
-                        this.adding = false;
+                        this.close_address();
                         cx.notify();
                     },
                 ))),
@@ -649,23 +747,28 @@ impl Panel {
                 true => div().text_color(rgb(look::MUTED)).child("192.168.1.20:7879"),
                 false => div().child(format!("{}▏", self.addr)),
             });
-        look::card(
-            title,
-            Some(
+        let (purpose, act) = match to {
+            None => (
                 "On the Mac: Machines, Trusted networks. Check the network this PC shares with it, \
-                 then Copy the address under it and paste it here. The port is 7879 unless typed."
-                    .into(),
+                 then Copy the address under it and paste it here. The port is 7879 unless typed.",
+                "Pair",
             ),
-        )
-        .child(div().flex().flex_col().gap(px(4.)).child(look::muted("The Mac's address")).child(field))
-        .children(self.said.as_ref().filter(|(ok, _)| !ok).map(|(_, t)| look::said(look::ERROR, t.clone())))
-        .child(look::actions(
-            back,
-            vec![look::button("pair", Kind::Primary, "Pair", Some("↵")).on_click(cx.listener(|this, _, _, cx| {
-                this.pair();
-                cx.notify();
-            }))],
-        ))
+            Some(_) => (
+                "Its address on another network, e.g. at work: on the Mac there, Machines, Trusted networks, Copy. \
+                 The worker tries each. No new pairing.",
+                "Add",
+            ),
+        };
+        look::card(title, Some(purpose.into()))
+            .child(div().flex().flex_col().gap(px(4.)).child(look::muted("The Mac's address")).child(field))
+            .children(self.said.as_ref().filter(|(ok, _)| !ok).map(|(_, t)| look::said(look::ERROR, t.clone())))
+            .child(look::actions(
+                back,
+                vec![look::button("pair", Kind::Primary, act, Some("↵")).on_click(cx.listener(|this, _, _, cx| {
+                    this.go(cx);
+                    cx.notify();
+                }))],
+            ))
     }
 
     fn render_policy(&self, p: &Policy, cx: &mut Context<Self>) -> Div {
@@ -673,15 +776,17 @@ impl Panel {
         let title = if editing { "Policy (edited, not saved)" } else { "Policy" };
         let mut out = section("Grants").child(div().text_sm().child(format!("{title}, revision {}", p.rev)));
         let full = p.whole().is_some();
-        let given = p.given();
-        if !given.is_empty() {
-            out = out.child(row().child(div().flex_1().min_w(px(0.)).children(given)).child(
+        out = out.children(self.render_levels(p, false, cx));
+        // A Mac set up over SSH may give a task more: each level's words say the rest.
+        if p.raises.values().any(|on| *on) {
+            out = out.child(row().child(div().flex_1().min_w(px(0.)).child(RAISES)).child(
                 button("ask-first", "Ask first").on_click(cx.listener(|this, _, _, cx| {
                     this.edit(|p| p.ask_first());
                     cx.notify();
                 })),
             ));
-        } else if p.folders.is_empty() {
+        }
+        if p.folders.is_empty() && p.whole().is_none() {
             out = out.child("No folders: the Mac can start nothing.");
         }
         for f in &p.folders {
@@ -855,9 +960,19 @@ impl Render for Panel {
             };
             // Its whole key: a fingerprint two mains might share.
             let which = format!("fp:{}", m.key);
+            let (to, name) = (which.clone(), m.name.clone());
+            // More than one: each on a line of its own, with its Remove.
+            let at = if m.others.is_empty() { format!(" {}", m.addr) } else { String::new() };
             mains = mains.child(
                 row()
-                    .child(div().flex_1().child(format!("{} [fp:{}] {} — {up}", m.name, m.fingerprint, m.addr)))
+                    .child(div().flex_1().child(format!("{} [fp:{}]{at} — {up}", m.name, m.fingerprint)))
+                    .child(button(format!("address-{}", m.key), "Add address…").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            (this.adding, this.addr, this.said) = (true, String::new(), None);
+                            this.adding_to = Some((to.clone(), name.clone()));
+                            cx.notify();
+                        },
+                    )))
                     .child(button(format!("forget-{}", m.key), "Remove").on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.act(Req::Forget { main: which.clone() }, cx, |_, _| {});
@@ -865,6 +980,21 @@ impl Render for Panel {
                         },
                     ))),
             );
+            if m.others.is_empty() {
+                continue;
+            }
+            for addr in std::iter::once(&m.addr).chain(&m.others) {
+                let (main, gone) = (format!("fp:{}", m.key), addr.clone());
+                mains = mains.child(
+                    row().pl_4().child(div().flex_1().text_color(rgb(look::MUTED)).child(addr.clone())).child(
+                        look::button(format!("address-{}-{addr}", m.key), Kind::Ghost, "Remove address", None)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.address("remove", main.clone(), gone.clone(), cx);
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
         }
         root = root.child(mains);
         // Jobs.
@@ -945,6 +1075,7 @@ pub(crate) fn main() {
                     started_for: None,
                     details: false,
                     adding: false,
+                    adding_to: None,
                 };
                 // `--pair <host:port>`: a pairing with that main, started at once.
                 let args: Vec<String> = std::env::args().collect();
@@ -1039,6 +1170,31 @@ mod tests {
         ] {
             assert_eq!(with_port(typed), want, "{typed}");
         }
+    }
+
+    #[test]
+    fn a_level_is_given_to_its_agent_alone_and_taken_back() {
+        let mut p = Policy::default();
+        let levels_of = |p: &Policy| [RunnerId::Claude, RunnerId::Codex].map(|r| p.level(r.name()));
+        give(&mut p, RunnerId::Claude, Access::Auto);
+        assert_eq!(levels_of(&p), [Access::Auto, Access::Ask]);
+        give(&mut p, RunnerId::Codex, Access::Full);
+        assert_eq!(levels_of(&p), [Access::Auto, Access::Full]);
+        assert_eq!(p.whole().map(|f| f.alias.as_str()), Some(HOME_ALIAS));
+        give(&mut p, RunnerId::Codex, Access::Ask);
+        give(&mut p, RunnerId::Claude, Access::Ask);
+        assert_eq!(p, Policy::default());
+    }
+
+    #[test]
+    fn an_agent_not_found_now_is_shown_while_it_has_a_level() {
+        let (asks, mut given) = (Policy::default(), Policy::default());
+        give(&mut given, RunnerId::Codex, Access::Full);
+        let found = ["claude".to_string()];
+        assert!(has_row(RunnerId::Claude, &found, [&asks, &asks]));
+        assert!(!has_row(RunnerId::Codex, &found, [&asks, &asks]));
+        // In the draft or as saved.
+        assert!(has_row(RunnerId::Codex, &found, [&given, &asks]) && has_row(RunnerId::Codex, &found, [&asks, &given]));
     }
 
     #[test]

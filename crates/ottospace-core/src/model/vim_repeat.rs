@@ -3,6 +3,7 @@
 use super::{Effect, Model, PaneId};
 use crate::caret::{self, By, Caret, EditKey};
 use crate::viewer::MAX_BYTES;
+use crate::vim_change::Small;
 use crate::vim_edit::{self, Command, Enter, Mode};
 use crate::vim_op::line_end;
 use std::ops::Range;
@@ -38,6 +39,12 @@ pub(super) enum Typed {
 }
 
 impl Repeat {
+    /// `3.`; Visual's ⌃A and ⌃X keep the count they had, as in vim.
+    fn recount(&mut self, to: Option<u32>) {
+        let keeps = self.extent.is_some() && matches!(self.command, Command::Small { small: Small::Add { .. }, .. });
+        self.command.recount(to.filter(|_| !keeps));
+    }
+
     /// Its text was changed from another pane than `pane`: typed there no more.
     pub(super) fn elsewhere(&mut self, pane: PaneId) {
         self.typing = self.typing.filter(|typing| *typing != pane);
@@ -48,9 +55,9 @@ impl Model {
     /// What `.` does, `count` in place of its own, and over how much text where that was Visual's.
     pub(super) fn vim_repeats(&self, count: Option<u32>) -> (Command, Option<Extent>) {
         let Some(repeat) = &self.repeat else { return (Command::Unbound, None) };
-        let mut command = repeat.command.clone();
-        command.recount(count);
-        (command, repeat.extent)
+        let mut repeat = repeat.clone();
+        repeat.recount(count);
+        (repeat.command, repeat.extent)
     }
 
     /// `command` at viewer `id`'s main cursor, kept for `.` if it changed the text or began typing.
@@ -159,7 +166,7 @@ impl Model {
         let caret = self.viewer(id).and_then(|view| view.caret.clone());
         let was = self.doc(id).map(|doc| (doc.buffer.top(), doc.buffer.text().len()));
         let mut repeat = Repeat { typing: None, ..old.clone() };
-        repeat.command.recount(count);
+        repeat.recount(count);
         if let Some(extent) = repeat.extent {
             self.vim_select(id, extent);
         }
