@@ -92,7 +92,7 @@ impl Model {
             on_left: self.on_left,
             collapsed: self.drawer_collapsed(),
             target: self.focus_target(),
-            talk: self.talk.as_ref().is_some_and(|talk| talk.keys),
+            talk: self.talk.as_ref().is_some_and(|talk| talk.keys) && self.keys_are_users(),
             view,
             empty: self.focused_empty(),
         }
@@ -239,12 +239,14 @@ impl Model {
             if esc || gone || chose || filled || view != before.view {
                 self.close_overlay_sidebar();
                 if esc && std::mem::take(&mut self.overlay_back) {
+                    self.keys_stay_users();
                     self.talk_keys(true, effects);
                 }
             }
         } else if before.sidebar && self.sidebar().is_none() && own && left(before.target) {
             // Its toggle by key or click: the keyboard back where it came from.
             if std::mem::take(&mut self.overlay_back) {
+                self.keys_stay_users();
                 self.talk_keys(true, effects);
             }
         }
