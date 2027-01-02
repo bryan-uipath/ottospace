@@ -44,7 +44,7 @@ pub enum Listing {
 }
 
 /// One row as drawn: a path from the root (`src/main.rs`), its depth, what it is.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     pub path: String,
     pub depth: usize,
@@ -70,11 +70,68 @@ impl Row {
     }
 }
 
+/// What the user does to the files of an explorer, for the shell. Every path is from its root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// An empty file, or a folder, `name` in `dir`.
+    Make {
+        dir: String,
+        name: String,
+        folder: bool,
+    },
+    Rename {
+        path: String,
+        name: String,
+    },
+    /// To the Trash: the user can put it back.
+    Trash {
+        path: String,
+    },
+    /// Copies of the files and folders `from` (full paths, dropped from Finder) into `dir`.
+    Bring {
+        dir: String,
+        from: Vec<String>,
+    },
+}
+
+/// What a name is typed for: a new file (a `folder`) in `dir`, or what `was` is there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Naming {
+    pub dir: String,
+    pub was: Option<String>,
+    pub folder: bool,
+}
+
+/// `name` in the folder `dir`, both from the root.
+pub fn within(dir: &str, name: &str) -> String {
+    if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") }
+}
+
+/// The folder `path` is in, from the root, and its name.
+pub fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+/// A name the user typed for a file, or why it is none.
+pub fn named(typed: &str) -> Result<String, &'static str> {
+    let name = typed.trim();
+    match listable(name) && !name.contains(':') && name.len() <= 255 {
+        true => Ok(name.to_string()),
+        false => Err("A name has no / or :, and is not . or .git"),
+    }
+}
+
 /// An explorer's state, by pane.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Explorer {
     /// Each folder's listing, by its path from the root (`""`: the root).
     pub listings: BTreeMap<String, Listing>,
+    /// Those read again, how many times: what they hold is on show meanwhile.
+    pub again: BTreeMap<String, usize>,
+    /// It had the keyboard after the last step: its folders are read again as it gets it.
+    pub looked: bool,
+    /// The file to select once its folder is read: one just made.
+    pub wanted: Option<String>,
     /// The folders opened.
     pub open: BTreeSet<String>,
     /// The row selected, by path: it stays on its file as rows come and go.
@@ -97,6 +154,9 @@ impl Default for Explorer {
     fn default() -> Self {
         Self {
             listings: BTreeMap::new(),
+            again: BTreeMap::new(),
+            looked: false,
+            wanted: None,
             open: BTreeSet::new(),
             selected: None,
             show_ignored: true,
@@ -155,6 +215,15 @@ impl Explorer {
         let under = format!("{dir}/");
         let files = self.lines.range(under.clone()..).take_while(|(path, _)| path.starts_with(&under));
         files.map(|(_, n)| *n).reduce(|(a, r), (a2, r2)| (a.saturating_add(a2), r.saturating_add(r2)))
+    }
+
+    /// The folder `dir` is gone: closed, with those in it.
+    pub(crate) fn forget(&mut self, dir: &str) {
+        let under = format!("{dir}/");
+        let of = |path: &String| path == dir || path.starts_with(&under);
+        self.listings.retain(|path, _| !of(path));
+        self.open.retain(|path| !of(path));
+        self.again.retain(|path, _| !of(path));
     }
 
     /// The selected row's place among `rows`.

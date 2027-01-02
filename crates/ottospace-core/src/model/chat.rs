@@ -502,6 +502,8 @@ impl Model {
             Some(("address", _)) => true,
             // A project's name, as its title: drawn, never in the state. Nor what a section of `config.ts` asked for.
             Some(("project" | "own", _)) => true,
+            // Nor a file's name.
+            Some(("file", _)) => true,
             // A comment's words are the user's review: drawn, never in the state.
             Some(("comment", _)) => true,
             // Nor what the user asks of an app in Design, or calls a new thing.

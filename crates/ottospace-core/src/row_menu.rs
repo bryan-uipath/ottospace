@@ -49,6 +49,11 @@ pub const TITLE_USERS: &str = "a file pane's title menu is the user's alone";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Rename,
+    /// On an explorer's folder, or its blank part: a new file's name is typed in it, or a folder's.
+    NewFile,
+    NewFolder,
+    /// An explorer's file or folder to the Trash, at once: the user can put it back.
+    Trash,
     /// A linked worktree's directory, after a question (`Confirm::delete`). Its branch stays.
     DeleteWorktree,
     /// A linked worktree `git worktree lock`ed, or unlocked: a locked one is never deleted.
@@ -278,6 +283,9 @@ impl Item {
     pub fn name(self) -> &'static str {
         match self {
             Item::Rename => "rename",
+            Item::NewFile => "new_file",
+            Item::NewFolder => "new_folder",
+            Item::Trash => "trash",
             Item::DeleteWorktree => "delete_worktree",
             Item::RemoveMachine => "remove_machine",
             Item::SetUpAgain => "set_up_again",
@@ -394,6 +402,9 @@ impl Item {
     pub fn label(self) -> &'static str {
         match self {
             Item::Rename => "Rename",
+            Item::NewFile => "New file…",
+            Item::NewFolder => "New folder…",
+            Item::Trash => "Move to Trash",
             Item::DeleteWorktree => "Delete worktree…",
             Item::RemoveMachine => "Unpair…",
             Item::SetUpAgain => "Set up again…",
@@ -707,17 +718,35 @@ impl Model {
                 let new = matches!(of, MenuOf::Row(_)).then_some(Item::NewWorktree);
                 return new.into_iter().chain(picks.into_iter().map(Item::RepoLimit)).collect();
             }
-            // A folder; a file; a link (shown, never read through).
+            // The explorer's own folder; one in it; a file; a link (shown, never read through).
+            MenuOf::Explorer(pane, path) if path.is_empty() => match self.explorer(*pane) {
+                Some(_) => &[Item::NewFile, Item::NewFolder, Item::TerminalHere, Item::Reveal, Item::CopyPath],
+                None => &[],
+            },
             MenuOf::Explorer(pane, path) => {
                 let row = self.explorer(*pane).and_then(|e| e.rows().into_iter().find(|row| row.path == *path));
                 match row {
                     Some(row) if row.link => &[Item::CopyPath],
-                    Some(row) if row.dir => &[Item::TerminalHere, Item::Reveal, Item::CopyPath],
+                    Some(row) if row.dir => &[
+                        Item::NewFile,
+                        Item::NewFolder,
+                        Item::TerminalHere,
+                        Item::Rename,
+                        Item::Reveal,
+                        Item::CopyPath,
+                        Item::Trash,
+                    ],
                     // A changed file (`review`): its diff too.
-                    Some(row) if crate::explorer::diffable(&row) => {
-                        &[Item::Open, Item::OpenDiff, Item::OpenBelow, Item::Reveal, Item::CopyPath]
-                    }
-                    Some(_) => &[Item::Open, Item::OpenBelow, Item::Reveal, Item::CopyPath],
+                    Some(row) if crate::explorer::diffable(&row) => &[
+                        Item::Open,
+                        Item::OpenDiff,
+                        Item::OpenBelow,
+                        Item::Rename,
+                        Item::Reveal,
+                        Item::CopyPath,
+                        Item::Trash,
+                    ],
+                    Some(_) => &[Item::Open, Item::OpenBelow, Item::Rename, Item::Reveal, Item::CopyPath, Item::Trash],
                     None => &[],
                 }
             }

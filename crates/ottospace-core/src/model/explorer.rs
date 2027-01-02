@@ -3,12 +3,18 @@
 //! folder when asked (`Effect::ListDir`) and says git's marks; never a name in the state.
 
 use super::{Action, Effect, Kind, Mode, Model, PaneId};
-use crate::explorer::{Entry, Explorer, Listing, MAX_ENTRIES, Mark, Row, listable};
+use crate::edit::{Edit, Field};
+use crate::explorer::{
+    Change, Entry, Explorer, Listing, MAX_ENTRIES, Mark, Naming, Row, listable, named, split, within,
+};
+use crate::inline_input::InlineInput;
 use crate::layout::Axis;
 use crate::vim::{self, Press};
 
 /// Why a client's listing or marks are refused: only the shell reads the folders.
 pub(crate) const SHELLS_ALONE: &str = "only Taloplex lists an explorer's folders";
+/// Why a client's change of a file is refused.
+pub(crate) const USERS_ALONE: &str = "only the user changes files in an explorer";
 /// Said when a row names another folder.
 pub(crate) const NOT_YOURS: &str = "An explorer opens a checkout Repos lists, or a folder of your notes";
 /// Said when ⌘O finds no checkout to show.
@@ -104,7 +110,18 @@ impl Model {
     /// are one plain path part are kept, at most `MAX_ENTRIES`.
     pub(super) fn explorer_listed(&mut self, pane: PaneId, dir: String, entries: Option<Vec<Entry>>, cut: bool) {
         let Some(explorer) = self.explorers.get_mut(&pane) else { return };
-        if !matches!(explorer.listings.get(&dir), Some(Listing::Reading)) {
+        let again = explorer.again.get(&dir).copied();
+        match again {
+            Some(more @ 2..) => drop(explorer.again.insert(dir.clone(), more - 1)),
+            _ => drop(explorer.again.remove(&dir)),
+        }
+        let again = again.is_some();
+        if !again && !matches!(explorer.listings.get(&dir), Some(Listing::Reading)) {
+            return;
+        }
+        // Gone since: its row goes with its own folder's.
+        if again && entries.is_none() && !dir.is_empty() {
+            explorer.forget(&dir);
             return;
         }
         let listing = match entries {
@@ -117,8 +134,13 @@ impl Model {
             None => Listing::Unread,
         };
         explorer.listings.insert(dir, listing);
-        if explorer.selected.is_none() {
-            explorer.selected = explorer.rows().first().map(|row| row.path.clone());
+        let rows = explorer.rows();
+        if let Some(made) = explorer.wanted.take_if(|made| rows.iter().any(|row| row.path == *made)) {
+            explorer.selected = Some(made);
+        }
+        // One that went: the row that took its place is not known, so the first.
+        if explorer.selected_at(&rows).is_none() {
+            explorer.selected = rows.first().map(|row| row.path.clone());
         }
     }
 
@@ -204,6 +226,17 @@ impl Model {
                 }
                 "/" => return explorer.find = Some((String::new(), explorer.selected.clone())),
                 "n" | "N" if !explorer.found.is_empty() => next(&rows, at, &explorer.found, key == "n").and_then(go),
+                // A new file or folder where the selected row is, or another name for it.
+                "a" | "A" => {
+                    let dir = row.map_or(String::new(), |row| match row.dir {
+                        true => row.path,
+                        false => split(&row.path).0.to_string(),
+                    });
+                    return self.explorer_name(id, Naming { dir, was: None, folder: key == "A" }, effects);
+                }
+                "r" => {
+                    return row.into_iter().for_each(|row| self.explorer_rename(id, &row, effects));
+                }
                 // D on a changed file: its diff beside (`review`).
                 "D" if row.as_ref().is_some_and(crate::explorer::diffable) => {
                     let (Some(row), Some(Kind::Explorer { root })) = (row, self.pane(id).map(|p| p.kind.clone()))
@@ -315,11 +348,13 @@ impl Model {
     ) {
         use crate::row_menu::Item;
         let Some(Kind::Explorer { root }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
-        let Some(row) = self.explorers.get(&pane).and_then(|e| e.rows().into_iter().find(|row| row.path == path))
-        else {
-            return;
+        let here = Row { path: String::new(), dir: true, ..Row::default() };
+        let row = match path.is_empty() {
+            true => Some(here),
+            false => self.explorers.get(&pane).and_then(|e| e.rows().into_iter().find(|row| row.path == path)),
         };
-        let full = format!("{}/{}", root.trim_end_matches('/'), row.path);
+        let Some(row) = row else { return };
+        let full = within(root.trim_end_matches('/'), &row.path).trim_end_matches('/').to_string();
         match item {
             Item::Open => self.explorer_choose(pane, &row, Axis::Right, effects),
             Item::OpenDiff if crate::explorer::diffable(&row) => {
@@ -328,11 +363,186 @@ impl Model {
             Item::OpenBelow => self.explorer_choose(pane, &row, Axis::Down, effects),
             Item::Reveal if !row.link => effects.push(Effect::Reveal { path: full }),
             Item::CopyPath => effects.push(Effect::CopyText { text: full }),
+            Item::NewFile | Item::NewFolder if row.dir => {
+                let naming = Naming { dir: row.path, was: None, folder: item == Item::NewFolder };
+                self.explorer_name(pane, naming, effects)
+            }
+            Item::Rename => self.explorer_rename(pane, &row, effects),
+            Item::Trash => self.explorer_change(pane, Change::Trash { path: row.path }, effects),
             Item::TerminalHere if row.dir => {
                 self.show_tab_of(pane, effects);
                 self.open_terminal_at(Axis::Right, Some(full), effects);
             }
             _ => {}
+        }
+    }
+
+    /// A name is typed in explorer `pane` for `of`: in its row, or in one of its own at the top of its folder, which opens.
+    fn explorer_name(&mut self, pane: PaneId, of: Naming, effects: &mut Vec<Effect>) {
+        if !self.by_user || !self.inline_may_start() {
+            return;
+        }
+        let closed = |explorer: &Explorer| !of.dir.is_empty() && !explorer.open.contains(&of.dir);
+        if of.was.is_none() && self.explorers.get(&pane).is_some_and(closed) {
+            self.explorer_turn(pane, &of.dir, effects);
+        }
+        let mut text = Field::new(of.was.as_deref().unwrap_or_default(), 255);
+        text.apply(Edit::SelectAll);
+        self.inline_input = Some(InlineInput::File { pane, of, text });
+    }
+
+    fn explorer_rename(&mut self, pane: PaneId, row: &Row, effects: &mut Vec<Effect>) {
+        // A link's name leads elsewhere: Finder's to change.
+        if !row.link && !row.path.is_empty() {
+            let (dir, name) = split(&row.path);
+            let naming = Naming { dir: dir.into(), was: Some(name.into()), folder: row.dir };
+            self.explorer_name(pane, naming, effects);
+        }
+    }
+
+    /// ↵ on a typed name: the file is made or renamed. An empty one, or the same, ends the typing; one that cannot be stays.
+    pub(crate) fn explorer_named(&mut self, effects: &mut Vec<Effect>) {
+        let Some(InlineInput::File { pane, of, text }) = &self.inline_input else { return };
+        let (pane, of, typed) = (*pane, of.clone(), text.text().trim().to_string());
+        if typed.is_empty() || of.was.as_ref() == Some(&typed) {
+            self.inline_input = None;
+            return;
+        }
+        let mut name = match named(&typed) {
+            Ok(name) => name,
+            Err(why) => return effects.push(Effect::Notice { text: why.into() }),
+        };
+        // In the notes, a name alone is a note's.
+        let root = self.pane(pane).and_then(|pane| match &pane.kind {
+            Kind::Explorer { root } => Some(root.clone()),
+            _ => None,
+        });
+        if of.was.is_none() && !of.folder && !name.contains('.') && root.is_some_and(|root| self.projects.holds(&root))
+        {
+            name.push_str(".md");
+        }
+        self.inline_input = None;
+        let change = match &of.was {
+            Some(was) => Change::Rename { path: within(&of.dir, was), name },
+            None => Change::Make { dir: of.dir, name, folder: of.folder },
+        };
+        self.explorer_change(pane, change, effects);
+    }
+
+    /// What is dropped from Finder on the folder `dir`.
+    pub(super) fn explorer_drop(&mut self, pane: PaneId, dir: String, from: Vec<String>, effects: &mut Vec<Effect>) {
+        let from: Vec<String> = from.into_iter().filter(|path| crate::viewer::sound(path)).collect();
+        // As a click: only on a drawn pane.
+        if !from.is_empty() && self.shown_panes().contains(&pane) {
+            self.focus(pane, effects);
+            self.explorer_change(pane, Change::Bring { dir, from }, effects);
+        }
+    }
+
+    /// Asks the shell for `change`, the user's: not of a file whose text is not saved.
+    fn explorer_change(&mut self, pane: PaneId, change: Change, effects: &mut Vec<Effect>) {
+        let Some(Kind::Explorer { root }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
+        let (Change::Make { dir: at, .. }
+        | Change::Bring { dir: at, .. }
+        | Change::Rename { path: at, .. }
+        | Change::Trash { path: at }) = &change;
+        if !self.by_user || !self.explorable(&root) || !(at.is_empty() || at.split('/').all(listable)) {
+            return;
+        }
+        if matches!(change, Change::Rename { .. } | Change::Trash { .. })
+            && let Some(why) = self.note_unsaved(&within(root.trim_end_matches('/'), at))
+        {
+            return effects.push(Effect::Notice { text: why.into() });
+        }
+        effects.push(Effect::ExplorerChange { pane, root, change });
+    }
+
+    /// What came of a change: said if it failed, its folders read again, what was made selected.
+    pub(super) fn explorer_changed(
+        &mut self,
+        pane: PaneId,
+        dirs: &[String],
+        made: Option<String>,
+        open: bool,
+        why: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        if let Some(text) = why.filter(|why| !why.is_empty()) {
+            effects.push(Effect::Notice { text });
+        }
+        let Some(Kind::Explorer { root }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
+        if let Some(explorer) = self.explorers.get_mut(&pane) {
+            explorer.wanted = made.clone();
+        }
+        if let Some(path) = made.filter(|_| open) {
+            let path = within(root.trim_end_matches('/'), &path);
+            let beside = Some(pane);
+            let open =
+                Action::OpenFile { path, axis: Axis::Right, beside, reuse: true, at: None, owner: None, tab: false };
+            self.act(open, effects);
+        }
+        // Another explorer may show the folder too.
+        let dirs: Vec<String> = dirs.iter().map(|dir| within(root.trim_end_matches('/'), dir)).collect();
+        let all: Vec<PaneId> = self.explorers.keys().copied().collect();
+        for id in all {
+            self.explorer_again(id, true, |full| dirs.iter().any(|dir| dir.trim_end_matches('/') == full), effects);
+        }
+    }
+
+    /// The explorers on show, read again.
+    pub(super) fn explorers_look(&mut self, effects: &mut Vec<Effect>) {
+        for pane in self.shown_panes() {
+            self.explorer_again(pane, false, |_| true, effects);
+        }
+    }
+
+    /// Reads explorer `pane`'s folders again, those `of` names by their full path; what they hold stays up meanwhile.
+    fn explorer_again(&mut self, pane: PaneId, changed: bool, of: impl Fn(&str) -> bool, effects: &mut Vec<Effect>) {
+        let Some(Kind::Explorer { root }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
+        let (may, git) = (self.explorable(&root), self.repo_listed(&root));
+        let Some(explorer) = self.explorers.get_mut(&pane).filter(|_| may) else { return };
+        // One closed is read as it opens.
+        let closed: Vec<String> =
+            explorer.listings.keys().filter(|dir| !dir.is_empty() && !explorer.open.contains(*dir)).cloned().collect();
+        closed.iter().for_each(|dir| drop(explorer.listings.remove(dir)));
+        let read = |listing: &Listing| matches!(listing, Listing::Read { .. } | Listing::Unread);
+        let top = root.trim_end_matches('/');
+        let dirs = explorer
+            .listings
+            .iter()
+            .filter(|(dir, listing)| read(listing) && of(within(top, dir).trim_end_matches('/')));
+        let dirs: Vec<String> = dirs.map(|(dir, _)| dir.clone()).collect();
+        let mut any = false;
+        for dir in dirs {
+            let asked = explorer.again.entry(dir.clone()).or_default();
+            // One on its way may be from before a change.
+            if changed || *asked == 0 {
+                *asked += 1;
+                any = true;
+                effects.push(Effect::ListDir { pane, root: root.clone(), dir });
+            }
+        }
+        if any && git {
+            effects.push(Effect::ExplorerMarks { pane, root });
+        }
+    }
+
+    /// The name typed in explorer `pane` still has its place there: its row, or its folder, open.
+    pub(crate) fn naming_stands(&self, pane: PaneId, of: &Naming) -> bool {
+        let Some(explorer) = self.explorers.get(&pane).filter(|_| self.shown_panes().contains(&pane)) else {
+            return false;
+        };
+        match &of.was {
+            Some(was) => explorer.rows().iter().any(|row| row.path == within(&of.dir, was)),
+            None => of.dir.is_empty() || explorer.open.contains(&of.dir),
+        }
+    }
+
+    /// What a name is typed for in explorer `pane`.
+    pub fn explorer_naming(&self, pane: PaneId) -> Option<&Naming> {
+        match &self.inline_input {
+            Some(InlineInput::File { pane: at, of, .. }) if *at == pane => Some(of),
+            _ => None,
         }
     }
 
@@ -352,6 +562,20 @@ impl Model {
         for (_, explorer) in self.explorers.iter_mut().filter(|(id, _)| Some(**id) != keyboard) {
             (explorer.find, explorer.keys) = (None, vim::Keys::default());
         }
+        for (id, _) in &panes {
+            let looks = self.focused == Some(*id);
+            let looked = std::mem::replace(
+                &mut self
+                    .explorers
+                    .entry(*id)
+                    .or_insert_with(|| Explorer { looked: looks, ..Explorer::default() })
+                    .looked,
+                looks,
+            );
+            if looks && !looked {
+                self.explorer_again(*id, false, |_| true, effects);
+            }
+        }
         for (id, root) in panes {
             // Listed only while Repos lists its checkout: restored before Repos is read, or of one
             // taken off since, it waits, and is read once Repos lists it (again).
@@ -370,6 +594,11 @@ impl Model {
                 (true, false) => drop(explorer.listings.insert(String::new(), Listing::Unlisted)),
                 (false, _) => {}
             }
+        }
+        if let Some(InlineInput::File { pane, of, .. }) = &self.inline_input
+            && !self.naming_stands(*pane, of)
+        {
+            self.inline_input = None;
         }
     }
 }
@@ -500,6 +729,84 @@ mod tests {
         m.update(notes(None));
         open(&mut m, "/n/projects/atlas", Some("Atlas"));
         assert_eq!((names(&m).len(), m.panes.len()), (2, 5));
+    }
+
+    fn typed(m: &mut Model, text: &str) -> Vec<Effect> {
+        m.update(Action::FieldEdit { edit: Edit::SelectAll });
+        m.update(Action::FieldEdit { edit: Edit::Insert(text.into()) });
+        m.update(Action::InlineSubmit)
+    }
+
+    fn changes(effects: &[Effect]) -> Vec<Change> {
+        let change = |effect: &Effect| match effect {
+            Effect::ExplorerChange { change, .. } => Some(change.clone()),
+            _ => None,
+        };
+        effects.iter().filter_map(change).collect()
+    }
+
+    #[test]
+    fn a_file_is_made_renamed_and_trashed_where_the_row_is() {
+        let (mut m, id) = opened();
+        // `a` on `src`: in it, which opens; the name is never in the state.
+        assert!(key(&mut m, "a").contains(&Effect::ListDir { pane: id, root: ROOT.into(), dir: "src".into() }));
+        assert_eq!(m.explorer_naming(id).map(|of| of.dir.clone()).as_deref(), Some("src"));
+        assert!(m.field_hidden() && !serde_json::to_string(&m.inline_input).unwrap().contains("src"));
+        assert!(m.refusal(&Action::InlineSubmit, Origin::Socket).is_some(), "the user's alone");
+        assert!(changes(&typed(&mut m, "a/b")).is_empty() && m.explorer_naming(id).is_some(), "it stays, to fix");
+        let made = typed(&mut m, " lib.rs ");
+        assert_eq!(changes(&made), [Change::Make { dir: "src".into(), name: "lib.rs".into(), folder: false }]);
+        assert!(m.inline_input.is_none());
+        // `r` on a file: its name, all selected; the same again is none.
+        m.update(Action::ExplorerClick { pane: id, row: 1 });
+        m.update(Action::Focus { pane: id });
+        key(&mut m, "r");
+        assert!(changes(&m.update(Action::InlineSubmit)).is_empty() && m.inline_input.is_none());
+        key(&mut m, "r");
+        let renamed = typed(&mut m, "make.rs");
+        assert_eq!(changes(&renamed), [Change::Rename { path: "build.rs".into(), name: "make.rs".into() }]);
+        let mut effects = Vec::new();
+        m.by_user = true;
+        m.explorer_act(id, "build.rs", Item::Trash, &mut effects);
+        assert_eq!(changes(&effects), [Change::Trash { path: "build.rs".into() }]);
+        m.by_user = false;
+        effects.clear();
+        m.explorer_act(id, "build.rs", Item::Trash, &mut effects);
+        assert!(effects.is_empty(), "no client's");
+    }
+
+    #[test]
+    fn a_drop_copies_into_its_folder_and_the_folders_changed_are_read_again() {
+        let (mut m, id) = opened();
+        let drop = Action::ExplorerDrop { pane: id, dir: "src".into(), from: vec!["/d/a.png".into(), "x".into()] };
+        assert!(m.refusal(&drop, Origin::Socket).is_some());
+        let asked = m.update(drop);
+        assert_eq!(changes(&asked), [Change::Bring { dir: "src".into(), from: vec!["/d/a.png".into()] }]);
+        // `src` is closed: what was made there shows once it opens. The root is read again, its rows up meanwhile.
+        let done = |dirs: &[&str], made: &str| {
+            let dirs = dirs.iter().map(|dir| dir.to_string()).collect();
+            Action::ExplorerChanged { pane: id, dirs, made: Some(made.into()), open: false, why: None }
+                .sent_by(Origin::System)
+        };
+        let asked = m.update(done(&[""], "z.md"));
+        assert!(asked.contains(&Effect::ListDir { pane: id, root: ROOT.into(), dir: String::new() }), "{asked:?}");
+        assert_eq!(names(&m, id).len(), 3);
+        let entries = Some(vec![entry("src", true), entry("z.md", false)]);
+        let listed = Action::ExplorerListed { pane: id, dir: String::new(), entries, cut: false };
+        m.update(listed.clone().sent_by(Origin::System));
+        assert_eq!(names(&m, id), ["src", "z.md"]);
+        assert_eq!(m.explorer_selection(id), Some(("/code/app/z.md".into(), false)), "the new one");
+        // A listing nobody asked for is none.
+        let stray = Action::ExplorerListed { pane: id, dir: String::new(), entries: None, cut: false };
+        m.update(stray.sent_by(Origin::System));
+        assert_eq!(names(&m, id).len(), 2);
+        // Its pane gets the keyboard, or the window comes forward: read again.
+        let again = Effect::ListDir { pane: id, root: ROOT.into(), dir: String::new() };
+        m.update(Action::ExplorersLook.sent_by(Origin::System));
+        assert!(m.update(Action::ExplorersLook.sent_by(Origin::System)).is_empty(), "once at a time");
+        m.update(listed.sent_by(Origin::System));
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        assert!(m.update(Action::Focus { pane: id }).contains(&again));
     }
 
     #[test]

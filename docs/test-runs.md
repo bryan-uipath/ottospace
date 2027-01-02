@@ -270,7 +270,7 @@ By one gate (`control::test_refusal`).
   is on (a test run hosts no window), so its elements get labels. The state's `app_presses`
   (null outside a test run) lists each press a label asked for.
 - `compose_drop` with `"pane"`: files dropped on that pane as the user's own drop (`Action::PaneDrop`:
-  a terminal types the quoted paths; a web pane's page gets them as a drop, `web::Pages::drop_files`). Outside a test run only the user drops files; `type` is a
+  a terminal types the quoted paths; a web pane's page gets them as a drop, `web::Pages::drop_files`; an explorer copies them into its folder). Outside a test run only the user drops files; `type` is a
   client's way to type.
 - `window_fixture` (`"pane"`, `"size"`, optional `"title"`, `"subrole"`, `"modal"`): a new window of
   that app pane's app, as if just seen (a test run hosts none), judged, logged and offered as a real

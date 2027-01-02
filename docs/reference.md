@@ -1685,8 +1685,14 @@ says so. A project's **Open in a workspace** ([Projects](#projects), on `config.
 - Folders are read one at a time, off the main thread, as you open them; at most 5,000 names a
   folder (the header says when there were more). A link is listed (↗) and never followed, nor is
   any folder outside the checkout read.
-- A row's right click: **Open**, **Open below**, **Reveal in Finder** (your click only), **Copy
-  path**; on a folder **Open terminal here**.
+- A row's right click: **Open**, **Open below**, **Rename…**, **Reveal in Finder** (your click only), **Copy
+  path**, **Move to Trash** (asks nothing: Finder can put it back); on a folder **New file…**, **New folder…** and **Open terminal here** too.
+- **New files and folders**: **+** in the header, or a right click past the rows (in the pane's own folder); `a` a file, `A` a
+  folder, in the selected folder (a file's: the one it is in); `r` another name for the selected one. You type the name in
+  the tree; ↵ makes it (a file then opens beside), Esc leaves it. In your notes a name with no ending gets `.md`.
+- **Drop files or folders** from Finder on a folder to copy them in (on a file: into its folder; past the rows: into the pane's own).
+  Nothing is written over: one whose name is taken is numbered, as `shot 2.png`. What another app changed there shows once you come back to Taloplex or to the pane.
+  Only you do any of these, never an agent or a client.
 - **D** on a changed file (`M` or `A`), or **Open diff** in its right
   click: its change since the last commit in the viewer beside, which takes the keyboard. Inline:
   each line's number (a removed line's in the file as it was), `+` and `−` on a green or red tint, colours by
