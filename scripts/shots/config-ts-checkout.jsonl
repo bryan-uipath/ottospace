@@ -1,0 +1,29 @@
+# Built-ins From This Checkout… (`config_ts` flag): its palette row, its question, the made-up checkout's item in the status bar, a save of it that runs by itself, and one that fails. By the app's own bun.
+{"env":{"OTTOSPACE_BUN":"{BUN}","OTTOSPACE_FEATURES":"config_ts","OTTOSPACE_REPOS":"{ROOT}/taloplex","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":41,\"cores\":[97,92,71,64],\"gpu\":8,\"memory\":88}"}}
+{"write":"taloplex/.git/HEAD","text":"ref: refs/heads/main\n","first":true}
+{"write":"taloplex/crates/ottospace/assets/config-ts/config.builtins.ts","text":"import { status } from \"taloplex\";\nstatus(\"Load\", { live: true, on: [\"mac.load\"], chars: 30, item: ({ load }) => ({ text: `Processor ${load.cpu}%` }) });\n","first":true}
+{"cmd":"open_repo","path":"{ROOT}/taloplex"}
+{"cmd":"split","kind":"empty"}
+{"until":"config_ts.items.0.read","is":true}
+{"cmd":"key","keys":"cmd-shift-p b u i l t - i n s","as":"user"}
+{"settle":300}
+{"shot":"palette"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"state.confirm.checkout","is":true}
+{"settle":300}
+{"shot":"ask"}
+{"cmd":"key","keys":"cmd-shift-enter","as":"user"}
+{"until":"config_ts.checkout.current","is":true}
+{"until":"config_ts.items.0.read","is":true}
+{"settle":1500}
+{"shot":"runs"}
+{"write":"taloplex/crates/ottospace/assets/config-ts/config.builtins.ts","text":"import { status } from \"taloplex\";\nstatus(\"Load\", { live: true, on: [\"mac.load\"], chars: 30, item: ({ load }) => ({ text: [{ text: `CPU ${load.cpu}%`, dots: load.cores, tone: \"warning\" }] }) });\n"}
+{"sleep_ms":2500}
+{"until":"config_ts.checkout.current","is":true}
+{"settle":800}
+{"shot":"saved"}
+{"write":"taloplex/crates/ottospace/assets/config-ts/config.builtins.ts","text":"import { status } from \"taloplex\";\nstatus(\"Load\", { live: true });\n"}
+{"until":"config_ts.checkout.current","is":false}
+{"until":"toast.cards.0.kind","is":"config_ts"}
+{"settle":300}
+{"shot":"failed"}
