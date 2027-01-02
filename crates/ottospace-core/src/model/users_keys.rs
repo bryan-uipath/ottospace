@@ -36,8 +36,8 @@ pub(crate) struct UsersKeys {
     stay: bool,
     /// The pane in focus before another moved the keyboard, which gets it back.
     from: Option<PaneId>,
-    /// Another opened the list or the menu that has the keyboard: a letter the user types for a terminal may choose
-    /// in it.
+    /// Another opened the list, the menu or the new-task box that has the keyboard: what the user types for a terminal
+    /// may choose in it, or start its task.
     others: bool,
     /// What the list selects by the user's own steps alone, since they opened it. None: not the user's, or no list.
     row: Option<Selected>,
@@ -118,7 +118,14 @@ impl Model {
         let menu = |mode| {
             matches!(
                 mode,
-                Mode::List | Mode::Pick | Mode::Palette | Mode::Clone | Mode::Sneak | Mode::Inline | Mode::Confirm
+                Mode::List
+                    | Mode::Pick
+                    | Mode::Palette
+                    | Mode::Clone
+                    | Mode::Compose
+                    | Mode::Sneak
+                    | Mode::Inline
+                    | Mode::Confirm
             )
         };
         let now = self.mode();
@@ -354,6 +361,26 @@ mod tests {
         assert!(there(&m), "back in the terminal: {:?}", m.focused);
         m.update(Action::TalkKeys { on: true });
         assert!(answers(&m), "the user's ⌘L or click");
+    }
+
+    /// ↵ typed for a terminal starts the task of a box a client opened: its conversation is not where the user went.
+    #[test]
+    fn a_task_started_from_a_clients_box_makes_no_keyboard_the_users() {
+        for by in [Origin::Socket, Origin::User] {
+            let (mut m, _) = beside();
+            assert!(there(&m));
+            m.update(Action::OpenCompose { text: "fix the zoom".into() }.sent_by(by));
+            assert_eq!(m.mode(), Mode::Compose, "{by:?}");
+            m.update(Action::ComposeSubmit { open: true });
+            let talk = m.talk.as_ref().unwrap();
+            assert!(talk.open && talk.keys, "its conversation has the keyboard: {talk:?}");
+            let of = talk.task.clone();
+            m.update(Action::AgentStarted { task: of.clone(), session: None, at: 1 }.sent_by(Origin::System));
+            ask(&mut m, &of);
+            assert_eq!(answers(&m), by == Origin::User, "{by:?}");
+            m.update(Action::TalkKeys { on: true });
+            assert!(answers(&m), "the user's ⌘L, {by:?}");
+        }
     }
 
     /// A client opens the list onto the conversation: the Space of the user's `git add` opens it, and `a` answers nothing.
