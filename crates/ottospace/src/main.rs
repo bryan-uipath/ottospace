@@ -237,6 +237,7 @@ mod ui;
 mod unsaved;
 mod usage_read;
 mod uses;
+mod videos;
 mod viewer;
 mod viewer_picture;
 mod warm_target;

@@ -1507,7 +1507,9 @@ in the terminal.
 An agent's `open_file` (its MCP tool, or the request) of an `.html` file, in the web build, opens
 it in a web pane right of the focused pane instead, its address the file's full path
 (`file:///…`), as a click on an HTML file's path in a chat does. Chromium's open build decodes VP9
-and AV1, not H.264 or HEVC: such a video stays blank. The keyboard stays where it was; opened
+and AV1, not H.264 or HEVC: a page on this Mac has its `.mp4`, `.m4v` and `.mov` files of those
+converted to VP9 on first play, kept until ottospace quits (at most 2560 pixels wide or tall; up to 2 GB, the
+oldest let go); on a website such a video stays blank. The keyboard stays where it was; opened
 again, it reloads.
 
 A file pane's title (a viewer's) shows its full path on hover; your click on it opens **Copy path**

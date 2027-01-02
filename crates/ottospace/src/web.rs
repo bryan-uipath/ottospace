@@ -1061,8 +1061,7 @@ mod cef_pages {
                     return Some(Report::new(std::sync::Arc::from([]), Default::default(), mime, CONNECTS_NOWHERE, Some(to)));
                 }
                 if mime.starts_with("video/") {
-                    let (file, len) = crate::collect::open_plain(&path)?;
-                    return Some(Clip::new(std::sync::Arc::new(file), Default::default(), len, mime, Default::default()));
+                    return clip(&path, path.clone(), mime);
                 }
                 let bytes = crate::collect::read_plain(&path, super::MAX_PAGE)?;
                 Some(Report::new(bytes.into(), Default::default(), mime, CONNECTS_NOWHERE, None))
@@ -1141,14 +1140,24 @@ mod cef_pages {
         }
     }
 
-    // A video beside a page of ours, read from its file as played: a seek's Range is a `skip`.
+    /// The video `file`, asked for as `path`, for a page: made one Chromium plays first if its name
+    /// says it may need it (`videos`).
+    fn clip(file: &std::path::Path, path: std::path::PathBuf, mime: &'static str) -> Option<ResourceHandler> {
+        let (file, len) = crate::collect::open_plain(file)?;
+        let video = crate::videos::Video { file: std::sync::Arc::new(file), len, mime };
+        Some(Clip::new(path, video, Default::default(), Default::default(), Default::default(), Default::default()))
+    }
+
+    // A local page's video, read from its file as played: a seek's Range is a `skip`.
     wrap_resource_handler! {
         struct Clip {
-            file: std::sync::Arc<std::fs::File>,
+            path: std::path::PathBuf,
+            // The file itself, and what is sent, once known.
+            own: crate::videos::Video,
+            sent: std::sync::Arc<std::sync::OnceLock<crate::videos::Video>>,
             at: std::sync::Arc<std::sync::atomic::AtomicU64>,
-            len: u64,
-            mime: &'static str,
             range: std::sync::Arc<std::sync::Mutex<Option<(u64, u64)>>>,
+            gone: std::sync::Arc<std::sync::atomic::AtomicBool>,
         }
 
         impl ResourceHandler {
@@ -1158,16 +1167,37 @@ mod cef_pages {
                 &self,
                 request: Option<&mut Request>,
                 handle_request: Option<&mut ::std::os::raw::c_int>,
-                _callback: Option<&mut Callback>,
+                callback: Option<&mut Callback>,
             ) -> ::std::os::raw::c_int {
                 let header = request.map(|request| CefString::from(&request.header_by_name(Some(&"Range".into()))).to_string());
-                if let (Some(range), Ok(mut kept)) = (header.and_then(|h| super::byte_range(&h, self.len)), self.range.lock()) {
-                    *kept = Some(range);
-                }
+                let (range, sent) = (self.range.clone(), self.sent.clone());
+                let send = move |video: crate::videos::Video| {
+                    if let (Some(span), Ok(mut kept)) = (header.and_then(|h| super::byte_range(&h, video.len)), range.lock()) {
+                        *kept = Some(span);
+                    }
+                    let _ = sent.set(video);
+                };
+                let now = !crate::videos::converts(&self.path);
                 if let Some(handle) = handle_request {
-                    *handle = 1;
+                    *handle = now.into();
                 }
-                1
+                if now {
+                    send(self.own.clone());
+                    return 1;
+                }
+                // Seconds the first time: Chromium goes on when told.
+                let Some(callback) = callback.cloned() else { return 0 };
+                let (path, own, gone) = (self.path.clone(), self.own.clone(), self.gone.clone());
+                let made = std::thread::Builder::new().name("video".into()).spawn(move || {
+                    send(crate::videos::playable(&path, own, &gone));
+                    callback.cont();
+                });
+                made.is_ok().into()
+            }
+
+            // The page went, or plays from elsewhere: no one waits for it.
+            fn cancel(&self) {
+                self.gone.store(true, std::sync::atomic::Ordering::Relaxed);
             }
 
             fn response_headers(
@@ -1176,6 +1206,7 @@ mod cef_pages {
                 response_length: Option<&mut i64>,
                 _redirect_url: Option<&mut CefString>,
             ) {
+                let Some(video) = self.sent.get() else { return };
                 let range = self.range.lock().ok().and_then(|range| *range);
                 // CEF skipped for a Range ours did not read (`bytes=<len>-`): nothing satisfies it.
                 if range.is_none() && self.at.load(std::sync::atomic::Ordering::Relaxed) > 0 {
@@ -1189,15 +1220,15 @@ mod cef_pages {
                 }
                 if let Some(response) = response {
                     response.set_status(if range.is_some() { 206 } else { 200 });
-                    response.set_mime_type(Some(&self.mime.into()));
+                    response.set_mime_type(Some(&video.mime.into()));
                     response.set_header_by_name(Some(&"Accept-Ranges".into()), Some(&"bytes".into()), 1);
                     if let Some((first, last)) = range {
-                        let said = format!("bytes {first}-{last}/{}", self.len);
+                        let said = format!("bytes {first}-{last}/{}", video.len);
                         response.set_header_by_name(Some(&"Content-Range".into()), Some(&said.as_str().into()), 1);
                     }
                 }
                 if let Some(length) = response_length {
-                    let sent = range.map_or(self.len, |(first, last)| last + 1 - first);
+                    let sent = range.map_or(video.len, |(first, last)| last + 1 - first);
                     *length = i64::try_from(sent).unwrap_or(i64::MAX);
                 }
             }
@@ -1208,10 +1239,10 @@ mod cef_pages {
                 bytes_skipped: Option<&mut i64>,
                 _callback: Option<&mut ResourceSkipCallback>,
             ) -> ::std::os::raw::c_int {
-                let Some(skipped) = bytes_skipped else { return 0 };
+                let (Some(skipped), Some(video)) = (bytes_skipped, self.sent.get()) else { return 0 };
                 let at = self.at.load(std::sync::atomic::Ordering::Relaxed);
                 // Past the end fails (-2, ERR_FAILED): 0 skipped would mean "later", and hang.
-                let Some(n) = u64::try_from(bytes_to_skip).ok().filter(|n| *n > 0 && *n <= self.len.saturating_sub(at)) else {
+                let Some(n) = u64::try_from(bytes_to_skip).ok().filter(|n| *n > 0 && *n <= video.len.saturating_sub(at)) else {
                     *skipped = -2;
                     return 0;
                 };
@@ -1229,15 +1260,15 @@ mod cef_pages {
                 _callback: Option<&mut ResourceReadCallback>,
             ) -> ::std::os::raw::c_int {
                 use std::os::unix::fs::FileExt;
-                let Some(read) = bytes_read else { return 0 };
+                let (Some(read), Some(video)) = (bytes_read, self.sent.get()) else { return 0 };
                 let at = self.at.load(std::sync::atomic::Ordering::Relaxed);
                 // A bounded Range stops at its last byte.
-                let end = self.range.lock().ok().and_then(|range| *range).map_or(self.len, |(_, last)| last + 1);
+                let end = self.range.lock().ok().and_then(|range| *range).map_or(video.len, |(_, last)| last + 1);
                 let want = usize::try_from(bytes_to_read).unwrap_or(0).min(usize::try_from(end.saturating_sub(at)).unwrap_or(usize::MAX));
                 // Safety: Chromium hands `bytes_to_read` bytes at `data_out`; `want` is no more.
                 let out = unsafe { std::slice::from_raw_parts_mut(data_out, want) };
                 // A read that fails (the file cut short under it) fails the request, not a short end.
-                let Ok(n) = self.file.read_at(out, at) else {
+                let Ok(n) = video.file.read_at(out, at) else {
                     *read = -2;
                     return 0;
                 };
@@ -2211,6 +2242,34 @@ mod cef_pages {
         }
     }
 
+    // A video beside the user's own HTML file (`file:`): one Chromium cannot decode is converted.
+    wrap_resource_request_handler! {
+        struct Videos { path: std::path::PathBuf }
+
+        impl ResourceRequestHandler {
+            // The binding's default refuses it.
+            fn on_before_resource_load(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                _request: Option<&mut Request>,
+                _callback: Option<&mut Callback>,
+            ) -> ReturnValue {
+                ReturnValue::CONTINUE
+            }
+
+            fn resource_handler(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                _request: Option<&mut Request>,
+            ) -> Option<ResourceHandler> {
+                // A link is followed, as Chromium does.
+                clip(&std::fs::canonicalize(&self.path).ok()?, self.path.clone(), "video/mp4")
+            }
+        }
+    }
+
     wrap_request_handler! {
         struct Certs { painter: Painter, checked: Shared }
 
@@ -2258,7 +2317,7 @@ mod cef_pages {
             // On Chromium's IO thread: `painter` is the main thread's, never touched here.
             fn resource_request_handler(
                 &self,
-                _browser: Option<&mut Browser>,
+                browser: Option<&mut Browser>,
                 _frame: Option<&mut cef::Frame>,
                 request: Option<&mut Request>,
                 is_navigation: ::std::os::raw::c_int,
@@ -2266,8 +2325,13 @@ mod cef_pages {
                 _request_initiator: Option<&CefString>,
                 _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
             ) -> Option<ResourceRequestHandler> {
+                let request = request?;
+                if is_navigation == 0 && request.resource_type() == ResourceType::MEDIA {
+                    let path = crate::videos::asked(&main_url(browser), &CefString::from(&request.url()).to_string())?;
+                    return Some(Videos::new(path));
+                }
                 // Every navigation but the page's own (an `<object>`'s too), whatever its type is called.
-                let framed = is_navigation != 0 && request?.resource_type() != ResourceType::MAIN_FRAME;
+                let framed = is_navigation != 0 && request.resource_type() != ResourceType::MAIN_FRAME;
                 framed.then(|| Framed::new(self.checked.clone()))
             }
 

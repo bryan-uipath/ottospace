@@ -263,6 +263,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "listen_quiet" => &["bundle", "pids", "buffers"],
         // A page of ours whose renderer ended (`web::PageStop`): its kind and why; never its address.
         "page_stopped" => &["page", "stop", "end"],
+        // A local video made one Chromium plays (`videos`): how long it took and its bytes; never its name.
+        "video_converted" => &["ms", "from", "to"],
         // A page Chromium stopped painting, opened again (`Workspace::pages_lost`): which kind.
         "page_lost" => &["page"],
         // An app of the user's (`applets::log`): `app` is a hash of its id, which may be their words. `host` is one it
@@ -684,6 +686,7 @@ mod tests {
             ("listen_quiet", json!({ "bundle": "us.zoom.xos", "pids": 1, "buffers": 0 })),
             ("page_stopped", json!({ "page": "report", "stop": "webrtc", "end": { "how": "exited", "code": 77 } })),
             ("page_lost", json!({ "page": "talk" })),
+            ("video_converted", json!({ "ms": 1300, "from": 1_180_435, "to": 4_427_483 })),
             ("listen_counts", json!({ "bundle": "us.zoom.xos", "buffers": 500, "loud": 0, "lines": 0 })),
             ("listen_failed", json!({ "why": "no_format", "up_min": 130, "ports": 1504 })),
             ("whisper_failed", json!({ "model": "base.en" })),

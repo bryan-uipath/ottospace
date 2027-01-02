@@ -121,8 +121,9 @@ open_file {"path":"/Users/me/code/app/notes.md","tab":true}
   ■. Copy either elsewhere to keep it.
 - `open_file` shows the user a file in a pane beside your conversation, the keyboard left where it
   was: HTML as a page, markdown as its source (the user's Preview draws it), code, a picture. Open an HTML file again after a change: it
-  reloads. Show HTML this way, never in a browser. `tab` puts several in one pane. Encode a video
-  VP9 or AV1: H.264 and HEVC stay blank.
+  reloads. Show HTML this way, never in a browser. `tab` puts several in one pane. A video
+  on this Mac plays, H.264 and HEVC too (converted on first play: a long one takes a while);
+  a `<source>` of one names no `type`, or Chromium skips it.
 
 ### Your task
 

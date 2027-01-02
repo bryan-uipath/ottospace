@@ -361,8 +361,9 @@ An `.html` or `.htm` file opened with no `line`, while Chromium runs, is a web p
 instead, on its `file:///` address (its full path), right of `beside`, the keyboard left where it
 was; one open already reloads, so open it again after a change. Show the user an HTML page this
 way, never in a browser. Its pane's `kind` is `{"type":"web"}`. Elsewhere it is its source in a
-viewer. Encode a video VP9 or AV1 (`ffmpeg -c:v libvpx-vp9`): the pane's Chromium has no H.264 or
-HEVC decoder, so such a video stays blank.
+viewer. Its videos on this Mac play: the pane's Chromium has no H.264 or HEVC decoder, so an `.mp4`,
+`.m4v` or `.mov` of those is converted to VP9 on its first play (36 s of 1400x900: about 2 s). A
+website's H.264 stays blank, and a `<source>` whose `type` names such a codec is skipped unasked.
 
 `line` (from 1), and `last` for a range, opens the file at those lines: they are drawn marked,
 a few lines below the top, and `state.viewers` has `marked` (`{"first":40,"last":52}`). A line

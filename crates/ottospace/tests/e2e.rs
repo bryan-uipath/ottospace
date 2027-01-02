@@ -19037,6 +19037,35 @@ fn a_typed_file_path_loads_in_chromium_and_runs() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// An H.264 video beside an HTML file, which Chromium's open build cannot decode: it plays, at its
+/// size, and seeks. Its script goes to a second file once it has: the title says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_h264_video_beside_a_local_page_plays_in_chromium() {
+    let home = user_folder("web-h264", "{}");
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/page-video/h264.mp4");
+    std::fs::copy(clip, home.join("made up clip.mp4")).unwrap();
+    std::fs::write(home.join("played.html"), "<h1>made-up played</h1>").unwrap();
+    let page = "<video src='made up clip.mp4' muted autoplay></video><script>
+        const v = document.querySelector('video');
+        v.onplaying = () => { v.onplaying = null; v.pause(); v.currentTime = 2; };
+        v.onseeked = () => { if (v.videoWidth == 320 && v.currentTime == 2) location.replace('played.html'); };
+        </script>";
+    std::fs::write(home.join("a.html"), page).unwrap();
+    let otto = Otto::launch_with("web-h264", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    // Typed, as the user: a page an agent opened may not go to another file.
+    otto.user_key("cmd-b");
+    let path = home.canonicalize().unwrap().join("a.html");
+    let keys: Vec<String> = path.to_str().unwrap().chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    otto.wait_for("the video played and sought", |o| {
+        (o.call(json!({"cmd": "state"}))["titles"][page.to_string()] == "played.html").then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A page server on 127.0.0.1: each request's path kept; each page, once loaded, asks for
 /// `/loaded<its path>` (a sign it is there). A thread a connection: Chromium opens some it sends
 /// nothing on.
