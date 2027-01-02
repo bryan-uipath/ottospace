@@ -263,7 +263,7 @@ impl City {
         let mut scene = layout.scene(&View::default());
         scene.tints = city_colours::tints(&self.plan, &layout.blocks, &FolderColours::built_in());
         scene.caps = city_kinds::caps(&self.plan, &scene.blocks);
-        let boxes = Boxes::for_city(&scene, (true, Rest::Glass), &self.plan, &Default::default(), &layout.blocks, true);
+        let boxes = Boxes::for_city(&scene, (true, Rest::Glass, false), &self.plan, &Default::default(), &layout.blocks, true);
         let tree = lod::Tree::new(&self.plan, &layout.blocks).with_files(&self.plan, &layout.blocks, &[]);
         self.laid = Some(Laid { layout, boxes, tree });
     }

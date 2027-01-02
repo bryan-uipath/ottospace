@@ -532,7 +532,7 @@
     const words = b.appendChild(el("div", "say"));
     words.dataset.say = r.id;
     blocks(words, p.blocks, { n: 0, bare: true });
-    const name = key + ":" + i;
+    const name = key + ":" + r.id + ":" + i;
     if (p.long && !whole.has(name)) {
       words.classList.add("clip");
       const more = b.appendChild(el("span", "act more", "Show all"));
@@ -1292,7 +1292,7 @@
   function queue(q) {
     const d = el("div", "queue");
     const head = el("div", "qhead", "Queued");
-    if (q.when) head.appendChild(el("span", "when", "· " + q.when));
+    if (q.when) head.appendChild(el("span", "when", "· " + q.when)).title = q.tip || "";
     if (q.now) {
       const send = ctl(el("span", "send", "Send now"), "talk:queue-now");
       send.title = q.now; send.dataset.act = "queue_now";

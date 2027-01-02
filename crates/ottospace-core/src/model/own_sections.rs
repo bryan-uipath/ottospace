@@ -3,22 +3,24 @@
 //! (`Effect::ConfigTsRows`), and once at the start for Taloplex's own, so a first opening has its rows; never else at rest. Titles and rows are the user's words: never in the state. Design:
 //! `docs/ai/config-ts/section.md`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
 use super::config_ts::Step;
 use super::{Action, Effect, Model, Section};
 use crate::ax::truncate;
+use crate::features::Feature;
 use crate::layout::Axis;
 use crate::list::{ListGroup, ListRow};
-use crate::projects::READ_EVERY_MS;
+use crate::projects::{Listed, READ_EVERY_MS};
 use crate::runner::RunnerId;
 use crate::spoken::one_line;
+use crate::tasks::TaskId;
 
 /// The most sections and rows kept, and the longest texts: what a run says is input.
 const MOST: usize = 8;
-pub const MOST_ROWS: usize = 2000;
+pub const MOST_ROWS: usize = 3000;
 pub(super) const TITLE: usize = 80;
 pub(super) const TEXT: usize = 300;
 /// Two full paths and a description, as a linked skill's.
@@ -57,19 +59,69 @@ pub struct Row {
     pub hover: Option<String>,
     pub icon: Option<RowIcon>,
     pub tone: Option<Tone>,
-    /// The file a click opens, by its full path.
+    /// What a click opens: a file by its full path, a folder by one that ends in `/`, or a web page.
     pub open: Option<String>,
+    /// What a click runs, where it opens nothing.
+    pub press: Option<Act>,
     /// The agents it is of, by `RunnerSpec::name`: drawn as their icons. One not known is left out.
     pub runners: Vec<String>,
     pub rows: Option<Vec<Row>>,
     /// A heading that is closed until the user opens it.
     pub folded: bool,
+    /// Its `rows` are not given until it is open (`unfolded`): `"later"` in the file.
+    pub later: bool,
+    /// How many it says it holds, if not its rows.
+    pub count: Option<usize>,
+    /// A box before its title, ticked or not.
+    pub check: Option<bool>,
+    /// At its end, in order: `MOST_FACTS`.
+    pub facts: Vec<Fact>,
+    /// A task instead, drawn by Taloplex: no other field counts.
+    pub task: Option<TaskId>,
+}
+
+/// A function of the section's `run`, by name, and what it is given.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Act {
+    pub run: String,
+    pub with: Vec<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Fact {
+    pub text: String,
+    pub icon: Option<FactIcon>,
+    pub tone: Option<FactTone>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum FactIcon {
+    Pin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FactTone {
+    Warning,
+    NeedsYou,
+    Error,
+}
+
+const MOST_FACTS: usize = 3;
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RowIcon {
     Link,
+    Web,
+    Folder,
+    Robot,
+    Emoji(String),
+    /// The icon of this file name's kind.
+    File(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -79,26 +131,40 @@ pub enum Tone {
     Error,
 }
 
-/// The deepest a row is: in a heading of a heading of a heading (`docs/ai/ui.md`, "Nested").
-const DEEPEST: usize = 3;
+/// The deepest a heading is, as a folder in a folder (`docs/ai/ui.md`, "Nested").
+const DEEPEST: usize = 8;
 
 /// A row, flat, its texts cleaned.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     /// What it is from one read to the next: the keys, else titles, down to it.
     pub key: String,
+    /// Its own key, else its title: what the file is told is open.
+    own: String,
+    /// What its fold is kept by: its own key, so it holds under another heading too; else `key`.
+    fold: String,
     /// How many headings it is under.
     pub depth: usize,
-    /// A heading, which folds: how many rows it holds, one with a detail (a row that opens) counted as one.
+    /// A heading, which folds: how many rows it holds, an `entry` counted as one.
     pub count: Option<usize>,
+    /// A row that unfolds, not a name over rows: it has an icon, a fact or a detail. It counts as one, and says no count.
+    entry: bool,
+    /// Its rows come once it is open.
+    later: bool,
+    /// The count is one to say: of a heading whose rows are all there, or the file said it.
+    pub counted: bool,
     /// It starts folded.
     pub folded: bool,
+    pub check: Option<bool>,
+    pub facts: Vec<Fact>,
+    pub task: Option<TaskId>,
     pub title: String,
     pub detail: Option<String>,
     pub hover: Option<String>,
     pub icon: Option<RowIcon>,
     pub tone: Option<Tone>,
     pub open: Option<String>,
+    press: Option<Act>,
     pub runners: Vec<RunnerId>,
 }
 
@@ -123,19 +189,43 @@ struct Of {
 struct Asked {
     of: Of,
     ask: u64,
+    /// What was open then, as the file was told.
+    unfolded: Vec<String>,
+    /// The `#` names as they were then, kept if the file asked for them (`projects.list`).
+    names: Option<Vec<Listed>>,
     /// When it answered (ms).
     ended: Option<u64>,
 }
+
+/// A row that changed what it asked for is read again no sooner than this after the last read.
+const AGAIN_MS: u64 = 1_000;
+
+/// The one of Taloplex's own that is there with the `config_ts` flag alone, until it takes the place of Rust's Projects.
+const TRIED: &str = "Projects (config.ts)";
 
 #[derive(Debug, Default)]
 struct Held {
     lines: Vec<Line>,
     /// The workspace's folder the lines are of.
     folder: Option<String>,
-    /// Whose code gave them: one of the user's may take the title of Taloplex's own.
-    built_in: bool,
+    /// The text that gave them, none for Taloplex's own: one of the user's may take its title.
+    hash: Option<String>,
     /// Why the last read failed: the lines are those of the one before.
     failed: Option<String>,
+}
+
+/// A press that runs, or waits for the one before it: a section's file is written by one run at a time.
+#[derive(Debug)]
+struct Press {
+    id: u16,
+    hash: Option<String>,
+    /// The workspace's folder as it was pressed: its run is told of that one.
+    folder: Option<String>,
+    /// Its row, and for a box whether it was ticked, and is now.
+    key: String,
+    was: Option<bool>,
+    done: Option<bool>,
+    act: Act,
 }
 
 #[derive(Debug, Default)]
@@ -147,6 +237,10 @@ pub(crate) struct OwnSections {
     folds: BTreeMap<(u16, String), bool>,
     asked: Option<Asked>,
     asks: u64,
+    /// The first one runs.
+    presses: std::collections::VecDeque<Press>,
+    /// The boxes the user pressed since the section opened: one ticked stays, to untick, where the file no longer gives it.
+    ticked: BTreeSet<(u16, String)>,
 }
 
 /// `all` as kept: the first `MOST`, cut and on one line.
@@ -192,7 +286,8 @@ pub(super) fn lines_of(text: &str) -> String {
 fn flat(rows: Vec<Row>) -> Vec<Line> {
     fn add(rows: Vec<Row>, over: &[&str], lines: &mut Vec<Line>, keys: &mut std::collections::HashMap<String, usize>) {
         for row in rows {
-            let title = truncate(&one_line(&row.title), TEXT);
+            let task = row.task;
+            let title = task.map_or_else(|| truncate(&one_line(&row.title), TEXT), |id| format!("task {id}"));
             let depth = over.len();
             if row.rows.is_some() && depth >= DEEPEST {
                 continue;
@@ -201,37 +296,78 @@ fn flat(rows: Vec<Row>) -> Vec<Line> {
                 return;
             }
             // Two of one title are two rows.
-            let own = row.key.as_deref().unwrap_or(&title);
+            let own = row.key.as_deref().unwrap_or(if task.is_some() { &title } else { &row.title });
             let named = [over, &[own]].concat().join("\u{1f}");
             let seen = keys.entry(named.clone()).or_default();
             *seen += 1;
             let key = if *seen == 1 { named } else { format!("{named}\u{1f}\u{1f}{seen}") };
             let at = lines.len();
+            let heads = row.rows.is_some();
+            let facts = row.facts.into_iter().take(MOST_FACTS);
+            let facts: Vec<Fact> =
+                facts.map(|fact| Fact { text: truncate(&one_line(&fact.text), TITLE), ..fact }).collect();
+            let entry = heads && (row.detail.is_some() || row.icon.is_some() || !facts.is_empty());
             lines.push(Line {
                 key: key.clone(),
+                own: own.to_string(),
+                fold: row.key.clone().unwrap_or_else(|| key.clone()),
                 depth,
                 count: row.rows.as_ref().map(|_| 0),
+                entry,
+                later: heads && row.later,
+                counted: row.count.is_some() || !(row.later || entry),
                 folded: row.folded,
+                check: row.check.filter(|_| !heads),
+                facts,
+                task,
                 title,
                 detail: row.detail.map(|text| truncate(&one_line(&text), TITLE)),
                 hover: row.hover.map(|text| lines_of(&text)),
                 icon: row.icon,
                 tone: row.tone,
-                open: row.open.filter(|path| crate::viewer::sound(path)),
+                open: row.open.filter(|open| crate::viewer::sound(open) || web(open)),
+                press: row.press.filter(|_| !heads),
                 runners: RunnerId::ALL.into_iter().filter(|id| row.runners.iter().any(|of| of == id.name())).collect(),
             });
             if let Some(rows) = row.rows {
                 add(rows, &[over, &[key.as_str()]].concat(), lines, keys);
-                // Of those in it: a heading with a detail is one, any other is what it holds.
+                // Of those in it: a row that unfolds is one, a heading is what it holds.
                 let in_it = lines[at + 1..].iter().filter(|line| line.depth == depth + 1);
-                let count = in_it.map(|line| if line.detail.is_some() { 1 } else { line.count.unwrap_or(1) }).sum();
-                lines[at].count = Some(count);
+                let count = in_it.map(|line| if line.entry { 1 } else { line.count.unwrap_or(1) });
+                let count = count.fold(0, usize::saturating_add);
+                lines[at].count = Some(row.count.unwrap_or(count));
             }
         }
     }
     let mut lines = Vec::new();
     add(rows, &[], &mut lines, &mut Default::default());
     lines
+}
+
+fn web(open: &str) -> bool {
+    matches!(crate::links::target(open, None), Some(crate::links::Target::Web(_)))
+}
+
+/// Puts the row at `at` of `was` back in `now`, after the row it followed there, under its heading, which comes back with
+/// it: where it is now.
+fn put_back(was: &[Line], now: &mut Vec<Line>, at: usize) -> usize {
+    if let Some(at) = now.iter().position(|line| line.key == was[at].key) {
+        return at;
+    }
+    let depth = was[at].depth;
+    let head = was[..at].iter().rposition(|line| line.depth < depth);
+    let under = match head {
+        Some(head) => put_back(was, now, head) + 1,
+        None => 0,
+    };
+    let end = |from: usize, deep: usize| from + now[from..].iter().take_while(|line| line.depth > deep).count();
+    let before = was[head.map_or(0, |head| head + 1)..at].iter().rev().filter(|line| line.depth == depth);
+    let place = before.filter_map(|line| now.iter().position(|of| of.key == line.key)).next();
+    let place = place.map_or(under, |place| end(place + 1, depth));
+    // It counts what the file gives.
+    let count = was[at].count.map(|_| 0);
+    now.insert(place, Line { count, ..was[at].clone() });
+    place
 }
 
 impl Model {
@@ -243,7 +379,9 @@ impl Model {
         let shown = |(section, built_in): (&'a OwnSection, bool)| {
             Some(Shown { id: u16::try_from(id(&section.title)?).ok()?, section, built_in })
         };
-        placed(theirs, ours, |a, b| a.title == b.title).filter_map(shown).collect()
+        let tried = self.features.on(Feature::ConfigTs);
+        let all = placed(theirs, ours, |a, b| a.title == b.title);
+        all.filter(|(own, built_in)| tried || !built_in || own.title != TRIED).filter_map(shown).collect()
     }
 
     pub fn own_section(&self, id: u16) -> Option<Shown<'_>> {
@@ -270,22 +408,44 @@ impl Model {
                     return false;
                 }
                 within = (line.count.is_some() && self.own_folded(id, line)).then_some(line.depth);
-                true
+                // A task gone or done since the read is not open.
+                line.task.is_none_or(|id| self.tasks.get(id).is_some_and(|task| task.undone()))
             })
             .collect()
     }
 
     /// Whether the heading `line` is folded: as the user left it, else as it starts.
     pub fn own_folded(&self, id: u16, line: &Line) -> bool {
-        self.own.folds.get(&(id, line.key.clone())).copied().unwrap_or(line.folded)
+        self.own.folds.get(&(id, line.fold.clone())).copied().unwrap_or(line.folded)
     }
 
     /// Turns the heading `key` over from how it is shown.
     pub(super) fn own_fold(&mut self, id: u16, key: &str) {
         let line = self.own_held(id).and_then(|held| held.lines.iter().find(|line| line.key == key));
-        if let Some(folded) = line.map(|line| self.own_folded(id, line)) {
-            self.own.folds.insert((id, key.into()), !folded);
+        if let Some((fold, folded)) = line.map(|line| (line.fold.clone(), self.own_folded(id, line))) {
+            self.own.folds.insert((id, fold), !folded);
         }
+    }
+
+    /// What is open in it, as its file is told: each heading there by its own key or title, and what the user opened in
+    /// one that is closed now, or not read yet.
+    fn own_unfolded(&self, id: u16) -> Vec<String> {
+        let lines = self.own_held(id).map_or(&[][..], |held| &held.lines);
+        let there = lines.iter().filter(|line| line.count.is_some() && !self.own_folded(id, line));
+        let opened =
+            self.own.folds.iter().filter(|((of, key), folded)| *of == id && !**folded && !key.contains('\u{1f}'));
+        let all = there.map(|line| &line.own).chain(opened.map(|((_, key), _)| key));
+        all.collect::<std::collections::BTreeSet<_>>().into_iter().take(MOST_ROWS).cloned().collect()
+    }
+
+    /// A heading on show is open and its rows were not asked for. At once if the user opened it; one that came open waits, as
+    /// a file may give another name at each read.
+    fn own_lacks(&self, asked: &Asked, since: u64) -> bool {
+        let id = asked.of.id;
+        let due = |line: &Line| since >= AGAIN_MS || self.own.folds.contains_key(&(id, line.fold.clone()));
+        let open =
+            |line: &Line| line.later && !self.own_folded(id, line) && !asked.unfolded.contains(&line.own) && due(line);
+        self.own_lines(id).into_iter().any(open)
     }
 
     /// Why its last read failed; and whether one was answered at all.
@@ -301,23 +461,26 @@ impl Model {
     pub(super) fn own_list_rows(&self, id: u16) -> Vec<ListRow> {
         let row = |line: &Line| match line.count {
             Some(_) => ListRow::Group(ListGroup::Own(id, line.key.clone())),
-            None => ListRow::Own(line.key.clone()),
+            None => line.task.map_or_else(|| ListRow::Own(line.key.clone()), ListRow::Task),
         };
         self.own_lines(id).into_iter().map(row).collect()
     }
 
-    /// A click or ↵ on the row `key`: its file, in a viewer.
+    /// A click or ↵ on the row `key`: what it opens or runs.
     pub fn own_open(&self, key: &str, axis: Axis) -> Option<Action> {
         let Some(Section::Own(id)) = self.sidebar() else { return None };
         let line = self.own_held(id)?.lines.iter().find(|line| line.key == key)?;
-        let path = line.open.clone().filter(|_| self.own_opens(id, line))?;
-        Some(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false })
+        let key = line.key.clone();
+        self.own_opens(id, line).then_some(Action::ConfigTs(Step::RowOpen { key, axis }))
     }
 
-    /// Whether a click on `line` opens a file: none of the workspace before, whose rows stay up while this one's are read.
+    /// Whether a click on `line` does anything: none of the workspace before, whose rows stay up while this one's are read,
+    /// nor a press of a text before, whose functions may be others now.
     pub fn own_opens(&self, id: u16, line: &Line) -> bool {
-        let ours = self.own_held(id).is_some_and(|held| held.folder.as_deref() == self.workspace_folder());
-        ours && line.open.is_some()
+        let Some(held) = self.own_held(id).filter(|held| held.folder.as_deref() == self.workspace_folder()) else {
+            return false;
+        };
+        line.open.is_some() || line.press.is_some() && (held.hash.is_none() || held.hash == self.config_ts.on)
     }
 
     /// What a read now would be of: the open section, else one of Taloplex's own that was never read.
@@ -335,14 +498,19 @@ impl Model {
         Some(Of { id: own.id, hash, folder: self.workspace_folder().map(String::from) })
     }
 
-    /// Whether a section is read now: the open one as it is `opened`, as its text or the workspace changes, then
-    /// `READ_EVERY_MS` after the last read ended; one of Taloplex's own once, before it is opened.
+    /// Whether a section is read now: the open one as it is `opened`, as its text or the workspace changes, as the user
+    /// opens a heading whose rows come later, or the `#` names it asked for change, then `READ_EVERY_MS` after the last read ended; one of Taloplex's own once, before it is opened.
     pub fn own_due(&self, opened: bool, now: u64) -> bool {
         self.own_of().is_some_and(|of| match &self.own.asked {
+            // What a press does is not read by halves.
+            _ if self.own.presses.iter().any(|press| press.id == of.id) => false,
             // Opened again while a read runs: anew, and what that one says is dropped. But not the first read, which it waits for.
             Some(asked) if asked.of == of => {
                 (opened && self.own_held(of.id).is_some())
-                    || asked.ended.is_some_and(|at| now.saturating_sub(at) >= READ_EVERY_MS)
+                    || asked.ended.map(|at| now.saturating_sub(at)).is_some_and(|since| {
+                        let changed = || asked.names.as_ref().is_some_and(|names| *names != self.names_listed());
+                        since >= READ_EVERY_MS || self.own_lacks(asked, since) || since >= AGAIN_MS && changed()
+                    })
             }
             _ => true,
         })
@@ -355,10 +523,54 @@ impl Model {
                 let Some(title) = self.own.titles.get(of.id as usize).cloned() else { return };
                 self.own.asks += 1;
                 let (ask, hash) = (self.own.asks, of.hash.clone());
-                self.own.asked = Some(Asked { of, ask, ended: None });
-                effects.push(Effect::ConfigTsRows { hash, title, ask });
+                let (unfolded, names) = (self.own_unfolded(of.id), self.names_listed());
+                effects.push(Effect::ConfigTsRows { hash, title, ask, unfolded: unfolded.clone() });
+                self.own.asked = Some(Asked { of, ask, unfolded, names: Some(names), ended: None });
             }
-            Step::SectionRows { ask, now, said } => {
+            // By list mode's ↵ too, which a client may press.
+            Step::RowOpen { key, axis } if self.by_user && self.own_open(&key, axis).is_some() => {
+                let Some(Section::Own(id)) = self.sidebar() else { return };
+                let Some(line) = self.own_held(id).and_then(|held| held.lines.iter().find(|line| line.key == key))
+                else {
+                    return;
+                };
+                if let Some(act) = line.press.clone() {
+                    return self.own_pressed(id, key, act, effects);
+                }
+                let Some(open) = line.open.clone() else { return };
+                // As a project's link (`project_link`).
+                match open.strip_suffix('/') {
+                    _ if web(&open) => self.link_open(open, None, false, axis, effects),
+                    Some(path) if self.repo_listed(path) => {
+                        self.act(Action::RepoClick { path: path.into(), axis }, effects)
+                    }
+                    Some(path) => {
+                        let path = if path.is_empty() { "/" } else { path };
+                        self.open_terminal_at(axis, Some(path.into()), effects);
+                    }
+                    None => self.open_listed(open, axis, effects),
+                }
+            }
+            Step::Pressed { said } => {
+                let Some(press) = self.own.presses.pop_front() else { return };
+                if let Err(why) = said {
+                    let title = self.own.titles.get(press.id as usize).cloned().unwrap_or_default();
+                    let text = format!("{title}: {}", truncate(&one_line(&why), TEXT));
+                    effects.push(Effect::ConfigTsFailed { title: Some(title), text });
+                    // As it was; pressed again, that run says, and it too starts from there.
+                    let again = self.own.presses.iter_mut().find(|next| (next.id, &next.key) == (press.id, &press.key));
+                    let held = self.own.held.get_mut(&press.id).filter(|held| held.folder == press.folder);
+                    if let Some(next) = again {
+                        next.was = press.was;
+                    } else if let Some(line) =
+                        held.and_then(|held| held.lines.iter_mut().find(|line| line.key == press.key))
+                    {
+                        line.check = press.was;
+                    }
+                }
+                self.own_press(false, effects);
+            }
+            Step::SectionRows { ask, now, named, said } => {
                 if self.own.asked.as_ref().is_none_or(|asked| asked.ask != ask) {
                     return;
                 }
@@ -373,12 +585,25 @@ impl Model {
                 if held.folder != asked.of.folder {
                     *held = Held { folder: asked.of.folder.clone(), ..Held::default() };
                 }
-                held.built_in = asked.of.hash.is_none();
+                // Rows that stay as a read fails are of the text before.
+                let same = held.hash == asked.of.hash;
+                if said.is_ok() || held.lines.is_empty() {
+                    held.hash = asked.of.hash.clone();
+                }
                 match said {
-                    Ok(rows) => (held.lines, held.failed) = (flat(rows), None),
+                    Ok(rows) => {
+                        let was = std::mem::replace(&mut held.lines, flat(rows));
+                        for (at, line) in was.iter().enumerate().filter(|(_, line)| same && line.check == Some(true)) {
+                            if self.own.ticked.contains(&(asked.of.id, line.key.clone())) {
+                                put_back(&was, &mut held.lines, at);
+                            }
+                        }
+                        held.failed = None;
+                    }
                     Err(why) => held.failed = Some(truncate(&one_line(&why), TEXT)),
                 }
-                self.own.asked = Some(Asked { ended: Some(now), ..asked });
+                let names = asked.names.filter(|_| named);
+                self.own.asked = Some(Asked { ended: Some(now), names, ..asked });
                 // List mode follows its row (`update`); with none before, it starts past a heading.
                 if empty && self.list.is_some() {
                     self.list = Some(self.first_row());
@@ -388,6 +613,45 @@ impl Model {
         }
     }
 
+    /// Whether a press runs or waits: a quit waits for it.
+    pub fn own_presses(&self) -> bool {
+        !self.own.presses.is_empty()
+    }
+
+    /// The user's press on the row `key`: its box is ticked first, then its `act` runs, after those before it.
+    fn own_pressed(&mut self, id: u16, key: String, act: Act, effects: &mut Vec<Effect>) {
+        let Some(held) = self.own.held.get_mut(&id) else { return };
+        let Some(line) = held.lines.iter_mut().find(|line| line.key == key) else { return };
+        let was = line.check;
+        line.check = was.map(|done| !done);
+        let (done, hash, folder) = (line.check, held.hash.clone(), held.folder.clone());
+        if done.is_some() {
+            self.own.ticked.insert((id, key.clone()));
+        }
+        // What a read that runs says is from before.
+        self.own.asked.take_if(|asked| asked.of.id == id);
+        self.own.presses.push_back(Press { id, hash, folder, key, was, done, act });
+        if self.own.presses.len() == 1 {
+            self.own_press(true, effects);
+        }
+    }
+
+    /// Runs the first press that waits; `first`: none ran before it.
+    fn own_press(&self, first: bool, effects: &mut Vec<Effect>) {
+        let Some(Press { id, hash, folder, done, act, .. }) = self.own.presses.front() else { return };
+        let title = self.own.titles.get(*id as usize).cloned().unwrap_or_default();
+        let mut with = act.with.clone();
+        with.extend(done.map(serde_json::Value::from));
+        let (hash, folder) = (hash.clone(), folder.clone());
+        effects.push(Effect::ConfigTsPress { hash, title, run: act.run.clone(), with, folder, first });
+    }
+
+    /// The boxes ticked while a section was open do not stay once it is closed.
+    pub(crate) fn own_closed(&mut self) {
+        let open = self.sidebar();
+        self.own.ticked.retain(|(id, _)| open == Some(Section::Own(*id)));
+    }
+
     /// After what is registered changed: numbers for new titles, and what is no longer there goes.
     pub(super) fn own_settle(&mut self) {
         let all = self.config_ts_sections().iter().chain(self.config_ts_sections_built_in());
@@ -395,7 +659,7 @@ impl Model {
         number(&mut self.own.titles, new);
         let live: Vec<u16> = self.own_sections().iter().map(|own| own.id).collect();
         let whose: Vec<(u16, bool)> = self.own_sections().iter().map(|own| (own.id, own.built_in)).collect();
-        self.own.held.retain(|id, held| whose.contains(&(*id, held.built_in)));
+        self.own.held.retain(|id, held| whose.contains(&(*id, held.hash.is_none())));
         self.own.asked.take_if(|asked| !live.contains(&asked.of.id));
         for id in (0..self.own.titles.len() as u16).filter(|id| !live.contains(id)) {
             self.section_gone(Section::Own(id));
@@ -406,7 +670,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::{Feature, Features};
+    use crate::features::Features;
     use crate::model::config_ts::{Own, Registered};
     use crate::model::{Kind, Origin};
 
@@ -444,7 +708,7 @@ mod tests {
     }
 
     fn answer(m: &mut Model, ask: u64, now: u64, said: Result<&str, &str>) {
-        step(m, Step::SectionRows { ask, now, said: said.map(rows).map_err(String::from) });
+        step(m, Step::SectionRows { ask, now, named: true, said: said.map(rows).map_err(String::from) });
     }
 
     const SKILLS: &str = r#"[{"title": "flow", "rows": [{"title": "Claude", "rows": [
@@ -492,14 +756,17 @@ mod tests {
         assert!(!m.own_due(false, 0) && step(&mut m, Step::SectionRead).is_empty(), "closed");
         open(&mut m, 0);
         assert!(m.own_due(true, 0));
-        let read = |ask| [Effect::ConfigTsRows { hash: Some("a".into()), title: "Mine".into(), ask }];
-        assert_eq!(step(&mut m, Step::SectionRead), read(1));
+        let read = |ask, unfolded: &[&str]| {
+            let unfolded = unfolded.iter().map(|key| key.to_string()).collect();
+            [Effect::ConfigTsRows { hash: Some("a".into()), title: "Mine".into(), ask, unfolded }]
+        };
+        assert_eq!(step(&mut m, Step::SectionRead), read(1, &[]));
         assert!(!m.own_due(true, 60_000), "its first read is waited for");
         answer(&mut m, 1, 1_000, Ok(SKILLS));
         assert!(!m.own_due(false, 1_000 + READ_EVERY_MS - 1) && m.own_due(false, 1_000 + READ_EVERY_MS));
         assert!(m.own_due(true, 1_001), "opened again");
         // Another text: at once, and what the one before still says is dropped.
-        assert_eq!(step(&mut m, Step::SectionRead), read(2));
+        assert_eq!(step(&mut m, Step::SectionRead), read(2, &["Claude", "Global", "flow"]));
         assert!(!m.own_due(false, 60_000) && m.own_due(true, 60_000), "it still runs; opened again, anew");
         step(
             &mut m,
@@ -538,6 +805,8 @@ mod tests {
         step(&mut m, Step::SectionRead);
         answer(&mut m, 2, 0, Ok(&more));
         assert_eq!(m.list, Some(3));
+        m.update(Action::ListChoose { axis: Axis::Right }.sent_by(Origin::Socket));
+        assert!(!m.panes.iter().any(|pane| matches!(pane.kind, Kind::File { .. })), "its path is the user's");
         m.update(Action::ListChoose { axis: Axis::Right }.sent_by(Origin::User));
         assert!(m.panes.iter().any(|pane| pane.kind == Kind::File { path: "/s/tidy/SKILL.md".into() }));
         // The second of one title is its own row, and a path that is not full opens nothing.
@@ -561,13 +830,20 @@ mod tests {
         step(&mut m, Step::SectionRead);
         let copies = r#"{"title": "copies", "detail": "differs", "folded": true, "runners": ["codex", "nobody", "claude"],
             "rows": [{"title": "one"}, {"title": "two"}]}"#;
-        let deep = r#"{"title": "deep", "rows": [{"title": "deeper", "rows": [{"title": "no", "rows": []}]}]}"#;
+        // Ten deep.
+        let deep = format!("{}{}", r#"{"title": "deep", "rows": ["#.repeat(10), "]}".repeat(10));
         let all = format!(
             r#"[{{"title": "Global", "rows": [{{"title": "All", "rows": [{{"title": "a"}}, {copies}]}}, {deep}]}}]"#
         );
         answer(&mut m, 1, 0, Ok(&all));
         let titles = |m: &Model| m.own_lines(0).iter().map(|line| line.title.clone()).collect::<Vec<_>>();
-        assert_eq!(titles(&m), ["Global", "All", "a", "copies", "deep", "deeper"], "a fourth level is left out");
+        let deep = titles(&m).split_off(4);
+        assert_eq!(
+            (titles(&m)[..4].join(" "), deep.len()),
+            ("Global All a copies".into(), 7),
+            "a ninth level is left out"
+        );
+        let titles = |m: &Model| titles(m).into_iter().filter(|title| title != "deep").collect::<Vec<_>>();
         let line = |m: &Model, at: usize| m.own_lines(0)[at].clone();
         assert_eq!((line(&m, 0).count, line(&m, 1).count), (Some(2), Some(2)), "one with a detail is one");
         assert_eq!(line(&m, 3).runners, [RunnerId::Claude, RunnerId::Codex]);
@@ -576,18 +852,203 @@ mod tests {
             m.update(Action::GroupFold { group }.sent_by(Origin::User));
         };
         fold(&mut m, 3);
-        assert_eq!(titles(&m), ["Global", "All", "a", "copies", "one", "two", "deep", "deeper"]);
+        assert_eq!(titles(&m), ["Global", "All", "a", "copies", "one", "two"]);
         // Its own fold is kept under another's.
         fold(&mut m, 1);
-        assert_eq!(titles(&m), ["Global", "All", "deep", "deeper"]);
+        assert_eq!(titles(&m), ["Global", "All"]);
         fold(&mut m, 1);
-        assert_eq!(titles(&m).len(), 8);
+        assert_eq!(titles(&m).len(), 6);
         // Read again with the other default: what the user opened stays open.
         step(&mut m, Step::SectionRead);
         answer(&mut m, 2, 0, Ok(&all.replace("\"folded\": true", "\"folded\": false")));
-        assert_eq!(titles(&m).len(), 8);
+        assert_eq!(titles(&m).len(), 6);
         fold(&mut m, 3);
-        assert_eq!(titles(&m), ["Global", "All", "a", "copies", "deep", "deeper"]);
+        assert_eq!(titles(&m), ["Global", "All", "a", "copies"]);
+    }
+
+    #[test]
+    fn a_heading_whose_rows_come_later_is_read_as_it_opens_and_keeps_its_fold_by_its_key() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Mine"]);
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        let closed =
+            r#"{"title": "Atlas", "key": "/n/atlas", "icon": "folder", "folded": true, "rows": [], "later": true}"#;
+        let quiet = format!(r#"[{{"title": "Quiet", "rows": [{closed}, {{"title": "b"}}]}}]"#);
+        answer(&mut m, 1, 0, Ok(&quiet));
+        let atlas = m.own_lines(0)[1].clone();
+        assert_eq!((m.own_lines(0)[0].count, atlas.entry, atlas.counted), (Some(2), true, false));
+        assert!(!m.own_due(false, 1));
+        m.update(Action::GroupFold { group: ListGroup::Own(0, atlas.key) }.sent_by(Origin::User));
+        assert!(m.own_due(false, 1), "at once");
+        let told = |effects: Vec<Effect>| match &effects[..] {
+            [Effect::ConfigTsRows { unfolded, .. }] => unfolded.join(" "),
+            _ => panic!("{effects:?}"),
+        };
+        assert_eq!(told(step(&mut m, Step::SectionRead)), "/n/atlas Quiet");
+        // It still says later: not asked again and again.
+        answer(&mut m, 2, 1, Ok(&quiet));
+        assert!(!m.own_due(false, 2));
+        // One that comes open is waited for a little: its name may be another each time.
+        let named = |at: u32| format!(r#"[{{"title": "{at}", "rows": [], "later": true}}]"#);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 3, 2, Ok(&named(1)));
+        assert!(!m.own_due(false, 2) && m.own_due(false, 2 + AGAIN_MS));
+        // Under another heading by now, and open there.
+        let open = closed.replace(r#""rows": [], "later": true"#, r#""rows": [{"title": "README.md"}]"#);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 4, 2, Ok(&format!(r#"[{{"title": "Active", "rows": [{open}]}}]"#)));
+        let titles: Vec<_> = m.own_lines(0).iter().map(|line| line.title.as_str()).collect();
+        assert_eq!(titles, ["Active", "Atlas", "README.md"]);
+    }
+
+    #[test]
+    fn a_row_has_a_box_facts_and_an_icon_or_is_a_task_which_a_change_reads_again() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Mine"]);
+        open(&mut m, 0);
+        let id = m.tasks.add("Retry".into(), 2, crate::tasks::State::Running);
+        step(&mut m, Step::SectionRead);
+        let all = format!(
+            r#"[{{"title": "To do", "count": 7, "rows": [{{"title": "a", "check": true}}]}},
+            {{"title": "b", "icon": {{"emoji": "🛰️"}}, "facts": [{{"icon": "pin"}}, {{"text": "3d\nlate", "tone": "error"}}]}},
+            {{"title": "c", "icon": {{"file": "c.md"}}}}, {{"task": {id}}}, {{"task": 999}}]"#
+        );
+        answer(&mut m, 1, 0, Ok(&all));
+        let lines = m.own_lines(0);
+        assert_eq!((lines.len(), lines[0].count, lines[1].check), (5, Some(7), Some(true)), "none of a task not there");
+        assert_eq!((lines[2].facts[1].text.as_str(), &lines[2].icon), ("3d late", &Some(RowIcon::Emoji("🛰️".into()))));
+        assert_eq!(m.own_list_rows(0)[4], ListRow::Task(id));
+        m.tasks.set_state(id, crate::tasks::State::Done);
+        assert_eq!(m.own_lines(0).len(), 4, "nor of one done");
+        m.tasks.set_state(id, crate::tasks::State::Running);
+        // Its project now: what `projects.list` gave is old, a second after the read at the soonest.
+        m.tasks.get_mut(id).unwrap().project = Some("atlas".into());
+        assert!(!m.own_due(false, AGAIN_MS - 1) && m.own_due(false, AGAIN_MS));
+        // Not one that did not ask.
+        step(&mut m, Step::SectionRead);
+        step(&mut m, Step::SectionRows { ask: 2, now: 0, named: false, said: Ok(vec![]) });
+        m.tasks.get_mut(id).unwrap().project = None;
+        assert!(!m.own_due(false, AGAIN_MS));
+    }
+
+    #[test]
+    fn a_press_ticks_at_once_runs_one_at_a_time_and_stays_until_the_section_closes() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Mine"]);
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        let todo = |title: &str| {
+            format!(r#"{{"title": "{title}", "check": false, "press": {{"run": "tick", "with": ["{title}"]}}}}"#)
+        };
+        let all = |todos: &[&str], later: &[&str]| {
+            let rows = |titles: &[&str]| titles.iter().map(|title| todo(title)).collect::<Vec<_>>().join(",");
+            let later = (!later.is_empty()).then(|| format!(r#"{{"title": "Later", "rows": [{}]}}"#, rows(later)));
+            let rows =
+                [Some(rows(todos)).filter(|rows| !rows.is_empty()), later].into_iter().flatten().collect::<Vec<_>>();
+            format!(r#"[{{"title": "To do", "rows": [{}]}}]"#, rows.join(","))
+        };
+        answer(&mut m, 1, 0, Ok(&all(&["a", "b", "c"], &["d"])));
+        let m0 = m.workspace_folder().map(String::from);
+        let key = |m: &Model, title: &str| m.own_lines(0).iter().find(|line| line.title == title).unwrap().key.clone();
+        let press = |m: &mut Model, title: &str, origin| {
+            let act = m.own_open(&key(m, title), Axis::Right).unwrap();
+            m.update(act.sent_by(origin))
+        };
+        let runs = |title: &str, done: bool, first: bool| {
+            let (hash, with) = (Some("a".into()), vec![title.into(), done.into()]);
+            let (title, run, folder) = ("Mine".into(), "tick".into(), m0.clone());
+            [Effect::ConfigTsPress { hash, title, run, with, folder, first }]
+        };
+        let shown = |m: &Model| {
+            let said = |line: &&Line| format!("{}{}", line.title, if line.check == Some(true) { "+" } else { "" });
+            m.own_lines(0).iter().map(said).collect::<Vec<_>>().join(" ")
+        };
+        press(&mut m, "b", Origin::Socket);
+        assert_eq!(shown(&m), "To do a b c Later d", "a client's");
+        // A read that runs as it is pressed is from before: dropped.
+        step(&mut m, Step::SectionRead);
+        assert_eq!(press(&mut m, "b", Origin::User), runs("b", true, true));
+        answer(&mut m, 2, 1, Ok(&all(&["a", "b", "c"], &["d"])));
+        assert_eq!(press(&mut m, "d", Origin::User), [], "it waits");
+        assert_eq!((shown(&m).as_str(), m.own_due(false, 60_000)), ("To do a b+ c Later d+", false));
+        assert_eq!(step(&mut m, Step::Pressed { said: Ok(()) }), runs("d", true, false));
+        assert_eq!(step(&mut m, Step::Pressed { said: Ok(()) }), []);
+        assert!(m.own_due(false, 2), "read at once");
+        // The file gives neither: both stay where they were, one's heading too, and untick.
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 3, 2, Ok(&all(&["a", "c"], &[])));
+        assert_eq!(shown(&m), "To do a b+ c Later d+");
+        assert_eq!((m.own_lines(0)[0].count, m.own_lines(0)[4].count), (Some(2), Some(0)), "the open ones");
+        assert_eq!(press(&mut m, "b", Origin::User), runs("b", false, true));
+        // One that fails is as it was, and says why.
+        let said = step(&mut m, Step::Pressed { said: Err("it changed\nmeanwhile".into()) });
+        let text = "Mine: it changed meanwhile".to_string();
+        assert_eq!(said, [Effect::ConfigTsFailed { title: Some("Mine".into()), text }]);
+        assert_eq!(shown(&m), "To do a b+ c Later d+");
+        // So are two in a row that both fail: as before the first.
+        press(&mut m, "a", Origin::User);
+        press(&mut m, "a", Origin::User);
+        step(&mut m, Step::Pressed { said: Err("no".into()) });
+        step(&mut m, Step::Pressed { said: Err("no".into()) });
+        assert_eq!(shown(&m), "To do a b+ c Later d+");
+        open(&mut m, 0);
+        open(&mut m, 0);
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 4, 3, Ok(&all(&["a", "c"], &[])));
+        assert_eq!(shown(&m), "To do a c");
+        // Rows of a text before press nothing: the next may mean another by `tick`.
+        let a = key(&m, "a");
+        on(&mut m, "b", &["Mine"]);
+        assert_eq!((shown(&m).as_str(), m.own_open(&a, Axis::Right)), ("To do a c", None));
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 5, 4, Err("no"));
+        assert_eq!((shown(&m).as_str(), m.own_open(&a, Axis::Right)), ("To do a c", None), "nor once a read failed");
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 6, 5, Ok(&all(&["a", "c"], &[])));
+        assert!(m.own_open(&a, Axis::Right).is_some());
+    }
+
+    #[test]
+    fn a_row_opens_a_page_or_a_folder_too() {
+        let mut m = Model::default();
+        on(&mut m, "a", &["Mine"]);
+        let read = |m: &mut Model, ask| {
+            open(m, 0);
+            step(m, Step::SectionRead);
+            answer(
+                m,
+                ask,
+                0,
+                Ok(r#"[{"title": "page", "open": "https://example.com/a"}, {"title": "folder", "open": "/s/app/"},
+                    {"title": "no", "open": "javascript:alert(1)"}]"#),
+            );
+        };
+        let click = |m: &mut Model, title: &str| {
+            let key = m.own_lines(0).iter().find(|line| line.title == title).unwrap().key.clone();
+            let act = m.own_open(&key, Axis::Right);
+            act.map(|act| m.update(act.sent_by(Origin::User))).is_some()
+        };
+        read(&mut m, 1);
+        assert!(!click(&mut m, "no") && click(&mut m, "page"));
+        assert!(m.panes.iter().any(|p| matches!(&p.kind, Kind::Web { url, .. } if url == "https://example.com/a")));
+        if m.sidebar().is_some() {
+            open(&mut m, 0);
+        }
+        read(&mut m, 2);
+        assert!(click(&mut m, "folder"));
+        assert!(m.panes.iter().any(|p| p.kind == Kind::Terminal), "{:?}", m.panes);
+    }
+
+    #[test]
+    fn the_one_being_tried_is_there_with_the_flag_alone() {
+        let mut m = Model::default();
+        let sections = vec![own("Skills"), own(TRIED)];
+        step(&mut m, Step::BuiltIn { said: Ok(Registered { sections, ..Registered::default() }) });
+        assert_eq!(m.own_sections().len(), 2);
+        let features = Features::all().only(|feature| feature != Feature::ConfigTs);
+        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
+        assert_eq!(m.own_sections().len(), 1);
     }
 
     #[test]

@@ -94,7 +94,7 @@ a dialog or a file of its own.
   2026-12-31):
   - **Your answers are the repository's, for those files.** The same app with the same files in another worktree of it asks
     nothing. Another repository's asks for itself, whatever its files.
-  - **Changed files ask again** as it opens, and the dialog says they changed since you allowed them. The answers for the
+  - **To change (agreed 2027-01-01): [permissions.md](../permissions.md).** **Changed files ask again** as it opens, and the dialog says they changed since you allowed them. The answers for the
     files before stay, for the worktrees that still have them.
   - **Taking one back** does so in every worktree of the repository, for any files.
   - **The dialog and the row's hover name the repository**: "from flow-workbench"; one of your own says "yours".

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::edit::Field;
-use crate::factories::{Factory, Kind, Station};
+use crate::factories::{Decision, Factory, Kind, Station};
 use crate::factory_city::Step;
 use crate::inline_input::InlineInput;
 use crate::later::Starts;
@@ -111,6 +111,9 @@ pub enum Event {
         /// Its queue released it (`release: auto`), not the user.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         auto: bool,
+        /// The commit its worktree was at: what a reviewer reads. The shell's, as it writes the entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
     },
     /// That try is over. `Done`: on to `to`, or through if there is none; else back to its queue.
     Ended {
@@ -125,11 +128,54 @@ pub enum Event {
         output: BTreeMap<String, String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<String>,
+        /// A reviewer's, of the commit it was started at. `Escalate`: it stays there, the user's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decision: Option<Decision>,
+        /// What it found wrong.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        findings: Vec<String>,
     },
     /// The user is done with it.
     Finished {
         packet: PacketId,
     },
+    /// At its gate: to be merged, as its reviewer read it. `auto`: the gate says so, not the user.
+    Land {
+        packet: PacketId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auto: bool,
+    },
+    /// Its pull request's label, which says it may be merged.
+    Tag {
+        packet: PacketId,
+        tag: Tag,
+    },
+    /// From its gate: to `to`, told `why`. None: it stays there, the user's.
+    Back {
+        packet: PacketId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+        why: String,
+        /// In the user's words.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        user: bool,
+    },
+    Merged {
+        packet: PacketId,
+    },
+}
+
+/// A pull request's label as we had a hand in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tag {
+    /// Not ours, or off again.
+    #[default]
+    Off,
+    /// About to be put: it may be there.
+    Asked,
+    /// Seen there.
+    On,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +203,7 @@ pub struct Prints {
 pub struct Run {
     pub station: String,
     pub since: u64,
+    pub commit: Option<String>,
 }
 
 /// One thing to do, at one station.
@@ -176,8 +223,30 @@ pub struct Packet {
     /// How the last try ended, and in which words.
     pub last: Option<(How, String)>,
     pub pr: Option<String>,
+    /// The last reviewer's word, until it is worked on again.
+    pub review: Option<Review>,
     /// The routine station that found it, and what it said of it. None: the user typed it.
     pub found: Option<Origin>,
+    /// At its gate: to be merged.
+    pub landing: bool,
+    /// At its gate, the user's: why.
+    pub held: Option<String>,
+    pub tag: Tag,
+    /// When it was merged.
+    pub merged: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Review {
+    pub station: String,
+    pub decision: Decision,
+    pub findings: Vec<String>,
+    /// What it read: a yes is to this commit alone.
+    pub commit: Option<String>,
+    /// Who sent it back from its gate, after the reviewer's yes: the gate's station. None: the reviewer.
+    pub gate: Option<String>,
+    /// In the user's words.
+    pub user: bool,
 }
 
 /// A packet's tries at one agent station.
@@ -218,7 +287,12 @@ impl Packet {
             runs: BTreeMap::new(),
             last: None,
             pr: None,
+            review: None,
             found,
+            landing: false,
+            held: None,
+            tag: Tag::Off,
+            merged: None,
         }
     }
 
@@ -322,23 +396,25 @@ impl State {
             }
             Event::Urgent { packet, on } => self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.urgent = *on,
             Event::Rejected { packet } => {
-                self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.rejected = true;
+                let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
+                (it.rejected, it.landing) = (true, false);
             }
             Event::On(prints) => (self.on, self.fails) = (Some(prints.clone()), 0),
             Event::Off => self.on = None,
-            Event::Started { packet, station, attempt, auto, .. } => {
+            Event::Started { packet, station, attempt, auto, commit, .. } => {
                 let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
                 if it.run.is_some() || !it.open() || *attempt != it.attempts + 1 {
                     return Err(format!("entry {}: packet {packet} cannot start", entry.n));
                 }
-                (it.run, it.attempts) = (Some(Run { station: station.clone(), since: entry.at }), *attempt);
+                (it.run, it.attempts) =
+                    (Some(Run { station: station.clone(), since: entry.at, commit: commit.clone() }), *attempt);
                 it.runs.entry(station.clone()).or_default().tries += 1;
                 self.starts.push(entry.at);
                 if !auto {
                     self.fails = 0;
                 }
             }
-            Event::Ended { packet, how, said, pr, to, .. } => {
+            Event::Ended { packet, how, said, pr, to, decision, findings, .. } => {
                 let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
                 let Some(run) = it.run.take() else {
                     return Err(format!("entry {}: packet {packet} was not at work", entry.n));
@@ -352,16 +428,58 @@ impl State {
                     _ => self.fails += 1,
                 }
                 if *how == How::Done {
-                    let runs = it.runs.entry(run.station).or_default();
+                    let runs = it.runs.entry(run.station.clone()).or_default();
                     *runs = Runs { tries: 0, done: runs.done + 1 };
+                    it.review = decision.map(|decision| {
+                        let (station, findings) = (run.station.clone(), findings.clone());
+                        Review { station, decision, findings, commit: run.commit, gate: None, user: false }
+                    });
+                    (it.landing, it.held) = (false, None);
                     match to {
                         Some(to) => it.station = to.clone(),
+                        // At the reviewer, the queue it came from or not.
+                        None if *decision == Some(Decision::Escalate) => it.station = run.station,
                         None => it.finished = true,
                     }
                 }
             }
             Event::Finished { packet } => {
-                self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.finished = true;
+                let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
+                (it.finished, it.landing) = (true, false);
+            }
+            Event::Land { packet, .. } => {
+                let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
+                if it.run.is_some() || !it.open() {
+                    return Err(format!("entry {}: packet {packet} cannot land", entry.n));
+                }
+                (it.landing, it.held) = (true, None);
+            }
+            Event::Tag { packet, tag } => self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.tag = *tag,
+            Event::Back { packet, to, why, user } => {
+                let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
+                if it.run.is_some() {
+                    return Err(format!("entry {}: packet {packet} is at work", entry.n));
+                }
+                it.landing = false;
+                match to {
+                    None => it.held = Some(why.clone()),
+                    Some(to) => {
+                        it.held = None;
+                        let gate = std::mem::replace(&mut it.station, to.clone());
+                        // To its reviewer: read again, nothing said of it yet. Else worked on again, told why.
+                        it.review = it.review.take().filter(|review| review.station != *to).map(|review| Review {
+                            decision: Decision::Changes,
+                            findings: vec![why.clone()],
+                            gate: Some(gate),
+                            user: *user,
+                            ..review
+                        });
+                    }
+                }
+            }
+            Event::Merged { packet } => {
+                let it = self.packets.get_mut(packet).ok_or_else(|| lost(packet))?;
+                (it.finished, it.landing, it.tag, it.merged) = (true, false, Tag::Off, Some(entry.at));
             }
         }
         self.last = entry.n;
@@ -376,6 +494,10 @@ impl State {
     /// The last packet's number: the next has the one after.
     pub(crate) fn last_packet(&self) -> PacketId {
         self.packets.len() as PacketId
+    }
+
+    pub fn packets(&self) -> impl Iterator<Item = &Packet> {
+        self.packets.values()
     }
 
     pub fn packet(&self, id: PacketId) -> Option<&Packet> {
@@ -396,13 +518,14 @@ impl State {
         here
     }
 
-    /// Why `packet` waits for the user in a queue of `factory` that releases by itself. None: it goes in its turn.
-    pub fn holds(&self, factory: &Factory, queue: &Station, packet: &Packet) -> Option<String> {
+    /// Why `packet` waits for the user at `at`, a queue of `factory` that releases by itself or an agent it came to. None:
+    /// it goes in its turn.
+    pub fn holds(&self, factory: &Factory, at: &Station, packet: &Packet) -> Option<String> {
         // Shown here alone, so that it is in sight (`queued`): it may have been past this queue.
-        if packet.station != queue.id {
+        if packet.station != at.id {
             return Some("Its station left the file: you send it".into());
         }
-        let to = match factory.way(queue) {
+        let to = match factory.way(at) {
             Ok(to) => to,
             Err(why) => return Some(format!("Can't go: {why}")),
         };
@@ -412,7 +535,11 @@ impl State {
         let rounds = to.agent().and_then(|agent| agent.rounds);
         // Sent once by the user, their yes holds for its next tries.
         let outside = packet.attempts == 0 && packet.found.as_ref().is_some_and(|found| found.external);
+        let escalated = packet.review.as_ref().is_some_and(|review| review.decision == Decision::Escalate);
         let why = match packet.last {
+            // A push while it may still be merged would go in unread.
+            _ if packet.tag != Tag::Off => Some("Its label is coming off its pull request"),
+            _ if escalated => Some("Its reviewer asks you to decide"),
             _ if outside => Some("It read what others wrote: you send it"),
             Some((How::Stopped, _)) => Some("It was stopped: you send it again"),
             Some((How::Failed, _)) if runs.tries >= most => Some("Out of attempts: you send it again"),
@@ -464,11 +591,20 @@ impl Model {
                 self.packet_open(&file, *packet, effects);
                 None
             }
+            // Its why is typed (`packet_submit`).
+            Step::Return(packet) => {
+                let at = log.packet(*packet).filter(|packet| self.packet_returns(factory, packet));
+                if let Some(station) = at.map(|at| at.station.clone()) {
+                    self.focus(pane, effects);
+                    self.packet_write(pane, station, Some(*packet));
+                }
+                None
+            }
             Step::Write(station) => {
                 let queue = |s: &&Station| s.id == *station && matches!(s.kind, Kind::Queue { .. });
                 if factory.stations.iter().any(|s| queue(&s)) {
                     self.focus(pane, effects);
-                    self.packet_write(pane, station.clone());
+                    self.packet_write(pane, station.clone(), None);
                 }
                 None
             }
@@ -480,16 +616,20 @@ impl Model {
         true
     }
 
-    fn packet_write(&mut self, pane: PaneId, station: String) {
-        self.inline_input = Some(InlineInput::Packet { pane, station, text: Field::new("", MAX_TITLE) });
+    fn packet_write(&mut self, pane: PaneId, station: String, back: Option<PacketId>) {
+        self.inline_input = Some(InlineInput::Packet { pane, station, back, text: Field::new("", MAX_TITLE) });
     }
 
     /// ↵ on a packet: to be written; its words stay until it is (`factory_logged`). An empty one ends it.
     pub(crate) fn packet_submit(&mut self, effects: &mut Vec<Effect>) {
-        let Some(InlineInput::Packet { pane, station, text }) = &self.inline_input else { return };
+        let Some(InlineInput::Packet { pane, station, back, text }) = &self.inline_input else { return };
         // The file does not read at the moment: the words wait.
         let Some(factory) = self.factory_shown(*pane) else { return };
-        match self.factory_log(factory).and_then(|log| log.add(station, text.text(), self.now)) {
+        let entry = match back {
+            Some(packet) => self.sent_back_by_user(factory, *packet, text.text()),
+            None => self.factory_log(factory).and_then(|log| log.add(station, text.text(), self.now)),
+        };
+        match entry {
             Some(entry) => effects.push(Effect::FactoryLog { file: factory.file.clone(), entry }),
             None => self.inline_input = None,
         }
@@ -506,17 +646,18 @@ impl Model {
         self.packet_started(file, entry, effects);
         // The one typed is kept: the field waits for the next.
         if let Event::Added { station: to, .. } = &entry.event
-            && let Some(InlineInput::Packet { pane, station, .. }) = &self.inline_input
+            && let Some(InlineInput::Packet { pane, station, back: None, .. }) = &self.inline_input
             && station == to
             && self.factory_shown(*pane).is_some_and(|factory| factory.file == file)
         {
-            self.packet_write(*pane, to.clone());
+            self.packet_write(*pane, to.clone(), None);
         }
     }
 
     /// Whether a packet for `station` may be typed in `pane`: its queue's card is open. So it is too while the
     /// file, being edited, does not read: the user's next keys must not go into it.
-    pub(crate) fn packet_typed_in(&self, pane: PaneId, station: &str) -> bool {
+    /// `back`: a note to send that packet back with, while it may be.
+    pub(crate) fn packet_typed_in(&self, pane: PaneId, station: &str, back: Option<PacketId>) -> bool {
         let Some(canvas) = self.factories.canvases.get(&pane) else { return false };
         let Some(factory) = self.factories.listed.iter().find(|factory| factory.file == canvas.file) else {
             return false;
@@ -525,14 +666,18 @@ impl Model {
         let here = matches!(self.pane(pane).map(|pane| &pane.kind), Some(crate::Kind::File { path }) if shows(path));
         let torn = factory.stations.is_empty();
         let queue = factory.stations.iter().any(|s| s.id == station && matches!(s.kind, Kind::Queue { .. }));
-        let open = torn || queue && self.factory_shown(pane).is_some();
+        let returns = |id| {
+            let packet = self.factory_log(factory).and_then(|log| log.packet(id));
+            packet.is_some_and(|packet| packet.station == station && self.packet_returns(factory, packet))
+        };
+        let open = torn || back.map_or(queue, returns) && self.factory_shown(pane).is_some();
         here && open && canvas.picked.as_deref() == Some(station) && self.factory_log(factory).is_some()
     }
 
     /// A packet being typed goes with its card.
     pub(crate) fn settle_packet(&mut self) {
-        if let Some(InlineInput::Packet { pane, station, .. }) = &self.inline_input
-            && !self.packet_typed_in(*pane, station)
+        if let Some(InlineInput::Packet { pane, station, back, .. }) = &self.inline_input
+            && !self.packet_typed_in(*pane, station, *back)
         {
             self.inline_input = None;
         }

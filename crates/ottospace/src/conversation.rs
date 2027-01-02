@@ -29,7 +29,7 @@ use ottospace_core::row_menu::MenuOf;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::{Pasted, State, TaskId};
-use ottospace_core::transcript::{By, Entry, Event, MAX_CARDS, Notice, Text, View, clean};
+use ottospace_core::transcript::{Entry, Event, MAX_CARDS, Notice, Text, View, clean, how};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
@@ -531,6 +531,9 @@ fn skill_pages(
     names.iter().map(page).collect()
 }
 
+/// Why a reviewer does not start.
+const NO_READER: &str = "this agent can't be held to reading only";
+
 impl Workspace {
     /// The pasted images' files, read as an agent takes them; one gone or no longer an image is
     /// left out.
@@ -645,14 +648,19 @@ impl Workspace {
             Start::New(launch) => self.images_of(&launch.images),
             Start::Resume { .. } => Vec::new(),
         };
+        // A factory's reviewer changes nothing, gone on with too.
+        let reads = subject.task().is_some_and(|id| self.model.task_reads(id));
         let (runner, begin, session, model, prompt, added) = match start {
             Start::New(launch) => {
                 let id = crate::talk::new_uuid().ok_or("no random bytes for a session id")?;
                 let model = launch.model.clone();
                 let prompt = agents::prompt(&launch.title, launch.body.as_deref(), brief, &launch.skills);
                 let told = launch.instructions.as_deref();
-                let mut added = agents::run_args(launch.runner, server.as_ref(), told);
-                added.extend(launch.mode_args());
+                let mut added = match reads {
+                    true => agents::reader_args(launch.runner, server.as_ref(), told).ok_or(NO_READER)?,
+                    false => agents::run_args(launch.runner, server.as_ref(), told),
+                };
+                added.extend(launch.mode_args().into_iter().filter(|_| !reads));
                 added.extend(start.effort_args());
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
@@ -663,10 +671,12 @@ impl Workspace {
                     self.resumes_in(subject.task(), dir)?;
                 }
                 let told = subject.task().and_then(|id| self.model.task_instructions(id));
-                let mut added =
-                    crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
+                let mut added = match reads {
+                    true => agents::reader_args(*runner, server.as_ref(), told.as_deref()).ok_or(NO_READER)?,
+                    false => crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref()),
+                };
                 added.extend(start.effort_args());
-                added.extend(start.mode_args());
+                added.extend(start.mode_args().into_iter().filter(|_| !reads));
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
@@ -692,6 +702,10 @@ impl Workspace {
             command.env(crate::pass::VAR, pass.file());
         }
         command.envs(self.run_vars(subject.task(), matches!(start, Start::New(_))));
+        if reads {
+            let dir = dir.ok_or("a review has no worktree")?;
+            crate::child::git_only_reads(&mut command, std::path::Path::new(dir))?;
+        }
         // An empty key is no key: passed on, the CLI could take it for one and fail.
         if std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|key| key.is_empty()) {
             command.env_remove("ANTHROPIC_API_KEY");
@@ -1507,12 +1521,20 @@ impl Workspace {
             let sent =
                 crate::ui::dialog::row("Sent", small("`Task: ` before your words, the tags read out of them".into()));
             let folder = added.folder.clone().map(|folder| crate::ui::dialog::row("Folder", small(folder)));
+            let context = (!added.context.is_empty()).then(|| {
+                let said = |(name, gave): &(String, bool)| {
+                    if *gave { name.clone() } else { format!("{name} (nothing given)") }
+                };
+                let all: Vec<String> = added.context.iter().map(said).collect();
+                crate::ui::dialog::row("Tags", small(format!("what config.ts gave of {}", all.join(", "))))
+            });
             let routine = added
                 .authoring
                 .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
             // Past its room it scrolls: it never covers the message box.
             let rows = div().id("chat-context-rows").max_h(px(room.clamp(0., 240.))).overflow_y_scroll();
-            let rows = rows.flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
+            let rows =
+                rows.flex().flex_col().gap_1().pl_3().child(sent).children(context).children(guidance).children(tools);
             let rows = rows.children(brief).children(skills).children(folder).children(routine);
             let id = format!("chat-context-list:{key}");
             // Marked only in a test run: a mark is a sneak target, and the list does nothing.
@@ -1538,7 +1560,7 @@ impl Workspace {
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
         crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
         // A call's board: no transcript's row.
-        if id == ottospace_core::model::lanes::BOARD {
+        if ottospace_core::model::lanes::is_board(id) {
             return self.toggle_row(subject, id, cx);
         }
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
@@ -2554,6 +2576,7 @@ impl Workspace {
                     "context": chat.added.as_ref().map(|added| serde_json::json!({
                         "items": added.count(), "via": added.via, "tools": added.tools.len(),
                         "briefed": added.briefed, "folder": added.folder.is_some(),
+                        "tags": added.context.iter().map(|(_, gave)| gave).collect::<Vec<_>>(),
                         "open": look.is_some_and(|look| look.context),
                     })),
                 }),
@@ -3140,73 +3163,6 @@ pub(crate) fn divider(notice: &Notice) -> Option<(&'static str, Option<String>)>
         Notice::Resumed { here: true, ended: None } => Some(("resumed", None)),
         Notice::Paused => Some(("paused", Some("Not started: Start sends its task".into()))),
         _ => None,
-    }
-}
-
-/// How an agent ended, when its program said: `exit 1`, `signal 9`.
-fn how(code: Option<i32>, signal: Option<i32>) -> Option<String> {
-    match (code, signal) {
-        (_, Some(signal)) => Some(format!("signal {signal}")),
-        (Some(code), None) => Some(format!("exit {code}")),
-        (None, None) => None,
-    }
-}
-
-/// The fixed words a notice says.
-pub(crate) fn notice_text(notice: &Notice) -> String {
-    match notice {
-        Notice::Interrupted => "Stopped. The session goes on.".into(),
-        Notice::Failed { kind } => format!("The agent reported: {kind}. The turn failed."),
-        Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
-        Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
-        Notice::Compacted => "The context was compacted.".into(),
-        Notice::NoWake { ended: false } => "The agent did not wake at its time. Tell it to go on.".into(),
-        Notice::NoWake { ended: true } => "The agent's wake-up was lost: its process ended.".into(),
-        Notice::Allowed { tool, label, .. } => {
-            format!("You allowed {}.", ottospace_core::chat_page::tool_line(tool, label))
-        }
-        Notice::Denied { tool, label, .. } => {
-            format!("You denied {}.", ottospace_core::chat_page::tool_line(tool, label))
-        }
-        Notice::Withdrawn { question: true, .. } => "The agent went on without your answer.".into(),
-        Notice::Withdrawn { tool, label, .. } => {
-            format!("Withdrawn: {}. The agent stopped waiting.", ottospace_core::chat_page::tool_line(tool, label))
-        }
-        Notice::Declined => "You declined to answer.".into(),
-        Notice::DeniedBy { tool, by } => {
-            let by = match by {
-                By::Settings => " by your settings",
-                By::Mode => " by the permission mode",
-                By::AutoMode => " by auto mode",
-                By::Hook => " by a hook",
-                By::Folder => ": outside the folders it may use",
-                By::Safety => " by a safety check",
-                By::Sandbox => " by the sandbox",
-                By::Nobody => ": nobody could be asked",
-                By::Other => "",
-            };
-            format!("Denied: {tool}{by}.")
-        }
-        Notice::ModelFallback { from: Some(from), to } => format!("The model changed: {from} → {to}."),
-        Notice::ModelFallback { from: None, to } => format!("The model changed to {to}."),
-        Notice::Resumed { here: true, .. } => "Resumed.".into(),
-        Notice::Resumed { here: false, .. } => {
-            "Session resumed. Earlier turns are in its file: Terminal shows them.".into()
-        }
-        Notice::Paused => "Paused.".into(),
-        Notice::Move { to, stage } => ottospace_core::transcript::move_text(to, stage),
-        Notice::MessageElsewhere => "A message, in the other terminal.".into(),
-        Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
-        // Drawn as a row of its own (`uses_row`), never by these words.
-        Notice::AppUsed { what, app, .. } => format!("The task {} {app}.", what.verb()),
-        Notice::Ended { by_user: true, .. } => "Stopped.".into(),
-        Notice::Ended { code, signal, replied, .. } => {
-            let how = how(*code, *signal).map_or(String::new(), |how| format!(" ({how})"));
-            match replied {
-                true => format!("The agent ended{how}."),
-                false => format!("The agent ended before replying{how}. Terminal view may show why."),
-            }
-        }
     }
 }
 
