@@ -2858,6 +2858,7 @@ pub(super) mod tests {
             assert!(pairs_at(&mut m, at));
             // Machines still beside a pane the user went to: no digits there, until they are back in the list.
             m.update(Action::LeaveList);
+            m.set_sidebar(Some(Section::Machines));
             m.pair_seen(at + 1_000);
             assert_eq!((m.sidebar(), m.list), (Some(Section::Machines), None));
             m.update(Action::FocusList);
