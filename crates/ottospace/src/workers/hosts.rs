@@ -516,8 +516,9 @@ fn run_with(
     heard: Option<Heard>,
 ) -> Result<String, String> {
     let hold = heard.is_some();
-    let mut child = Group::spawn(command)?;
+    // Before `child`, so dropped after it: out of time, it is killed with its stdin still open.
     let (ended, held) = channel::<()>();
+    let mut child = Group::spawn(command)?;
     if let Some(mut stdin) = child.0.stdin.take() {
         let input = input.to_vec();
         std::thread::spawn(move || {
