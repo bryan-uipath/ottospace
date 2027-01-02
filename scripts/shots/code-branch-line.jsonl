@@ -20,7 +20,7 @@
 {"settle": 2500}
 {"shot": "open"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/hall"}
-{"until": "rail_review.history", "exists": true}
+{"until": "rail_review.commits", "is": 27}
 {"until": "repos_bar.0.rows.1.merged", "is": 11}
 {"settle": 2500}
 {"shot": "merged"}
