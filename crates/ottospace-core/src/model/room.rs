@@ -258,7 +258,7 @@ impl Model {
     }
 
     /// By the agent, not the task's state alone: one put on hold in a turn works on.
-    pub(crate) fn agent_works(&self, id: TaskId) -> bool {
+    pub(super) fn agent_works(&self, id: TaskId) -> bool {
         let Some(task) = self.tasks.get(id) else { return false };
         let transcript = self.chat(&Subject::Task(id)).map(|chat| &chat.transcript);
         let asks = task.asks || transcript.is_some_and(|t| !t.cards.is_empty());

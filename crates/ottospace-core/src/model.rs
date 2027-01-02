@@ -17370,8 +17370,9 @@ impl Model {
     fn routine_run(&mut self, name: &str, effects: &mut Vec<Effect>) {
         let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { return };
         let Some(dir) = self.routines.run_dir(&routine) else { return };
-        let runs = self.tasks.list.iter().filter(|task| routine_of(task, name)).map(|task| Subject::Task(task.id));
-        if let Some(at_work) = runs.into_iter().find(|run| self.agent_runs(run)) {
+        // A limited one waits, its agent idle: it gives way below.
+        let runs = self.tasks.list.iter().filter(|task| routine_of(task, name) && task.limited.is_none());
+        if let Some(at_work) = runs.map(|task| Subject::Task(task.id)).find(|run| self.agent_runs(run)) {
             return self.talk_to(at_work, false, effects);
         }
         if let Some(id) = self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
@@ -17427,7 +17428,7 @@ impl Model {
             return;
         }
         let read = text.and_then(Verdict::read);
-        if read.is_none() && self.limit_stopped(&Subject::Task(id)) {
+        if read.is_none() && self.limit_refused(&Subject::Task(id)) {
             return self.routine_limited(id, effects);
         }
         let mut verdict = read.unwrap_or_else(Verdict::unassessed);
@@ -17461,10 +17462,17 @@ impl Model {
         let run = Subject::Task(id);
         let resets = self.chat(&run).and_then(|chat| chat.transcript.limit_resets);
         // A reset already past brought nothing back: no retry on it.
-        let again = resets.map(|at| at.saturating_add(chat::RESUME_MARGIN_MS)).filter(|at| *at > self.now);
-        self.tasks.set_limited(id, Some(crate::routines::Limited { again }));
+        let again = resets.filter(|at| *at > self.now).map(|at| at.saturating_add(chat::RESUME_MARGIN_MS));
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.limited = Some(crate::routines::Limited { again });
+        }
         let runner = self.runner_of(&run);
-        let asks = |t: &Task| t.id != id && t.undone() && t.limited.is_some_and(|l| l.again.is_none());
+        // One the user put away (held, snoozed) tells them nothing now.
+        let asks = |t: &Task| {
+            t.id != id
+                && t.group() == Some(crate::tasks::Group::NeedsYou)
+                && t.limited.is_some_and(|l| l.again.is_none())
+        };
         let told = self.tasks.list.iter().any(|t| asks(t) && self.runner_of(&Subject::Task(t.id)) == runner);
         if again.is_none() && told {
             self.verdict_done(id, effects);
@@ -17489,10 +17497,21 @@ impl Model {
         }
     }
 
-    /// When the first limited run retries: none while routines are paused.
+    /// When the first limited run retries: none while routines are paused, or it cannot be told yet how.
     fn limit_next(&self) -> Option<u64> {
         let on = self.routines.on() && !self.routines.paused;
-        self.tasks.list.iter().filter(|_| on).filter_map(Task::retries).min()
+        self.tasks.list.iter().filter(|t| on && self.limit_ready(t)).filter_map(Task::retries).min()
+    }
+
+    /// Limited run `task`'s agent can take `continue`, or is known to be gone. Not while a restart still brings
+    /// the agent back, or has not read the routines yet: its retry would be lost.
+    fn limit_ready(&self, task: &Task) -> bool {
+        let run = Subject::Task(task.id);
+        let coming = self.resume_left.contains(&task.id) || self.run_at_work(task.id);
+        if coming || self.agent_runs(&run) {
+            return self.limit_idle(&run) || self.talk_view(&run) != crate::transcript::View::Native;
+        }
+        !self.routines.listed.is_empty()
     }
 
     /// Each limited run whose window has reset goes on: its agent is told to, or, gone since (a
@@ -17502,11 +17521,11 @@ impl Model {
         if self.limit_next().is_none_or(|at| at > now) {
             return;
         }
-        let due = |t: &&Task| t.retries().is_some_and(|at| at <= now);
+        let due = |t: &&Task| t.retries().is_some_and(|at| at <= now) && self.limit_ready(t);
         let runs: Vec<TaskId> = self.tasks.list.iter().filter(due).map(|t| t.id).collect();
         for id in runs {
             let run = Subject::Task(id);
-            if self.limit_stopped(&run) {
+            if self.limit_idle(&run) {
                 self.limit_continue(&run, now, effects);
                 continue;
             }

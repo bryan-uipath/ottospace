@@ -269,10 +269,9 @@ pub struct Run {
 }
 
 /// A run its runner's usage limit stopped before it wrote a verdict (`Model::routine_verdict`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Limited {
     /// When it goes on by itself (ms since 1970). None: the reset is not known, or the user took over.
-    #[serde(default)]
     pub again: Option<u64>,
 }
 
@@ -1903,8 +1902,8 @@ pub(crate) mod tests {
         for id in &ids {
             let task = m.tasks.get(*id).expect("its run");
             assert_eq!((task.group(), task.retries(), task.verdict.as_ref()), (Some(Group::Sleeping), again, None));
-            assert!(!m.agent_works(*id), "it takes no other task's room");
         }
+        assert_eq!(m.running_here(), 0, "they take no other task's room");
         assert_eq!((m.needs_you(), m.section_marked(crate::Section::Routines)), (0, true), "flagged once, not asked");
         let run = m.routine_run_of("ci").expect("its row's run");
         assert_eq!((run.state, run.limited), (State::Running, Some(Limited { again })));
@@ -1933,7 +1932,8 @@ pub(crate) mod tests {
     #[test]
     fn runs_refused_with_no_reset_ask_once_a_runner() {
         use crate::tasks::State;
-        for resets in [None, Some(0)] {
+        // 59_999: a moment before the refusal, at 60_000.
+        for resets in [None, Some(0), Some(59_999)] {
             let (m, ids) = limited_runs(&["ci", "ops", "docs", "codex-ci"], resets);
             let states: Vec<State> = ids.iter().filter_map(|id| Some(m.tasks.get(*id)?.state)).collect();
             // Another runner's limit is its own.
@@ -1944,6 +1944,82 @@ pub(crate) mod tests {
                 assert_eq!((run.level, run.limited), (None, Some(Limited { again: None })), "never as passed");
             }
         }
+    }
+
+    /// A run that asks, put on hold, hides no later one: the next refused asks.
+    #[test]
+    fn a_limited_run_on_hold_leaves_the_next_to_ask() {
+        use crate::tasks::State;
+        let (mut m, ids) = limited_runs(&["ci", "ops"], None);
+        m.tasks.set_state(ids[0], State::Parked);
+        m.update(crate::model::Action::RoutineRun { name: "ops".into() });
+        let next = m.routine_last("ops").expect("a run").id;
+        refuse(&mut m, next, None);
+        assert_eq!(m.tasks.get(next).map(|t| t.state), Some(State::NeedsYou));
+    }
+
+    /// Codex names its own session, read later or never: its refusal counts all the same.
+    #[test]
+    fn a_limited_run_with_no_session_known_waits_too() {
+        use crate::model::{Action, Origin};
+        let (mut m, ids) = limited_runs(&["codex-ci"], Some(1_000_000));
+        m.tasks.get_mut(ids[0]).expect("its run").session = None;
+        m.tasks.get_mut(ids[0]).expect("its run").limited = None;
+        m.update(Action::RoutineVerdict { task: ids[0], text: None, report: None }.sent_by(Origin::System));
+        assert_eq!(m.tasks.get(ids[0]).and_then(|t| t.retries()), Some(1_060_000));
+        assert_eq!(continues(&m.update(Action::Tick { now: 1_060_000 }.sent_by(Origin::System))), 1);
+    }
+
+    /// A restart keeps the retry: the agent brought back is told to continue once it is up, and with none, the
+    /// routine waits to be read, even past the reset.
+    #[test]
+    fn a_limited_runs_retry_outlives_a_restart() {
+        use crate::model::{Action, Effect, Origin};
+        let (mut m, ids) = limited_runs(&["ci"], Some(1_000_000));
+        let run = crate::talk::Subject::Task(ids[0]);
+        let tick = |m: &mut crate::model::Model, now| m.update(Action::Tick { now }.sent_by(Origin::System));
+        m.update(Action::AgentExited { task: run.clone() }.sent_by(Origin::System));
+        m.resume_left.push(ids[0]);
+        let effects = tick(&mut m, 1_060_000);
+        let started = effects.iter().any(|e| matches!(e, Effect::StartAgent { .. }));
+        assert!(!started && continues(&effects) == 0, "its agent is on its way back: {effects:?}");
+        assert!(!m.due(1_060_000), "no spin");
+        let (link, cwd) =
+            m.tasks.get(ids[0]).map(|t| (t.session.clone().expect("its session"), t.folder.clone())).unwrap();
+        let (runner, id) = (link.runner, link.id);
+        let cwd = cwd.expect("its folder");
+        let found = crate::sessions::Found {
+            runner: runner.clone(),
+            id: id.clone(),
+            repo: cwd.clone(),
+            cwd,
+            ..Default::default()
+        };
+        let read = Action::SessionRead { runner, id, found: Some(found), past: Vec::new() };
+        let effects = m.update(read.sent_by(Origin::System));
+        assert!(effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })) && !m.due(1_060_000), "{effects:?}");
+        m.update(Action::AgentStarted { task: run.clone(), session: None, at: 3 }.sent_by(Origin::System));
+        assert_eq!(continues(&tick(&mut m, 1_060_001)), 1);
+
+        let (mut m, _) = limited_runs(&["ci"], Some(1_000_000));
+        m.update(Action::AgentExited { task: run }.sent_by(Origin::System));
+        let listed = m.routines.listed.clone();
+        let set = |listed| Action::SetRoutines { dir: Some("/r".into()), listed, broken: Vec::new() };
+        m.update(set(Vec::new()).sent_by(Origin::System));
+        tick(&mut m, 1_060_000);
+        assert!(!m.due(1_060_000) && m.tasks.list.iter().any(|t| t.retries().is_some()), "not read yet");
+        m.update(set(listed).sent_by(Origin::System));
+        let effects = tick(&mut m, 1_060_001);
+        assert!(effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
+    }
+
+    /// Run now replaces a limited run whose agent still idles.
+    #[test]
+    fn run_now_replaces_a_limited_run() {
+        let (mut m, ids) = limited_runs(&["ci"], Some(1_000_000));
+        m.update(crate::model::Action::RoutineRun { name: "ci".into() });
+        assert!(m.routine_last("ci").is_some_and(|t| t.id > ids[0]));
+        assert!(m.tasks.get(ids[0]).is_some_and(|t| t.dismissed && t.retries().is_none()));
     }
 
     /// The next time replaces a limited run, never beside it; after a restart (its agent gone) its

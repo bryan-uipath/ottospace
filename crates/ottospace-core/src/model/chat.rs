@@ -1086,18 +1086,18 @@ impl Model {
     /// "Resume at …" under a turn its account's limit refused (`limit_stopped`): when the refusing
     /// window resets, by the last reading. Not while a resume waits.
     pub fn resume_offered(&self, subject: &Subject) -> Option<u64> {
-        let chat = self.chat(subject).filter(|_| self.resume_time(subject).is_none())?;
+        let chat = self.chat(subject).filter(|c| c.resume_at.is_none() && self.run_retries(subject).is_none())?;
         chat.transcript.limit_resets.filter(|_| self.limit_stopped(subject))
     }
 
     /// The time a resume the user chose, or a routine run's own retry, sends `continue`, while it still waits.
     pub fn resuming(&self, subject: &Subject) -> Option<u64> {
-        self.resume_time(subject).filter(|_| self.limit_stopped(subject))
+        let chosen = self.chat(subject)?.resume_at.filter(|_| self.limit_stopped(subject));
+        chosen.or_else(|| self.run_retries(subject).filter(|_| self.limit_idle(subject)))
     }
 
-    fn resume_time(&self, subject: &Subject) -> Option<u64> {
-        let run = subject.task().and_then(|id| self.tasks.get(id)?.retries());
-        self.chat(subject)?.resume_at.or(run)
+    fn run_retries(&self, subject: &Subject) -> Option<u64> {
+        self.tasks.get(subject.task()?)?.retries()
     }
 
     /// Its agent is sent `continue`: its limit's window has reset.
@@ -1173,12 +1173,24 @@ impl Model {
     /// natively, and idles, with no subtask or side question open; its session is known; nothing
     /// was said since.
     pub(super) fn limit_stopped(&self, subject: &Subject) -> bool {
-        use crate::transcript::{Entry, Notice};
+        self.limit_refused(subject) && self.session_of(subject).is_some()
+    }
+
+    /// Its native agent runs and waits for words: `continue` would be taken.
+    pub(super) fn limit_idle(&self, subject: &Subject) -> bool {
         let Some(chat) = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native) else { return false };
-        let Some(runner) = self.runner_of(subject) else { return false };
         let t = &chat.transcript;
         let idle =
             t.live && !t.busy() && !t.waits_on_subtasks() && chat.btw.as_ref().is_none_or(|b| b.asking().is_none());
+        idle && self.agent_runs(subject) && !self.is_ending(subject) && !self.switching.contains(subject)
+    }
+
+    /// `limit_stopped`, its session known or not (Codex names its own, read later).
+    pub(super) fn limit_refused(&self, subject: &Subject) -> bool {
+        use crate::transcript::{Entry, Notice};
+        let Some(chat) = self.chat(subject).filter(|_| self.limit_idle(subject)) else { return false };
+        let Some(runner) = self.runner_of(subject) else { return false };
+        let t = &chat.transcript;
         // The notices after the last words, either side's, or this process's start.
         let mark = |entry: &Entry| {
             matches!(
@@ -1195,9 +1207,7 @@ impl Model {
             Entry::Notice(Notice::Failed { kind }) => Some(kind.as_str()),
             _ => None,
         });
-        let failed = last.is_some_and(|kind| codes.contains(&kind));
-        let free = self.agent_runs(subject) && !self.is_ending(subject) && !self.switching.contains(subject);
-        idle && failed && free && self.session_of(subject).is_some()
+        last.is_some_and(|kind| codes.contains(&kind))
     }
 
     /// An agent started: drawn natively, its conversation gets a live transcript (kept from

@@ -260,15 +260,16 @@ impl Workspace {
                         when
                     };
                     // ⧗ and a time: a usage limit holds or ended its last run; the words are on hover.
-                    let held = |text: String| {
+                    let held = |text: String, color| {
                         let icon = last.map(|run| self.run_icon(run));
-                        div().min_w_0().flex().items_center().gap_1().children(icon).child(when(text, theme::WARNING))
+                        div().min_w_0().flex().items_center().gap_1().children(icon).child(when(text, color))
                     };
                     // Its latest run at work or needing you: its icon (the word on hover), after `state_words`.
                     let meta = match state {
                         // Its usage limit stopped it: when it retries.
                         Some(State::Running) if let Some(at) = last.and_then(|run| run.retries()) => {
-                            held(ottospace_core::tasks::back(at, now))
+                            let text = if at <= now { "due".into() } else { ottospace_core::tasks::back(at, now) };
+                            held(text, theme::WARNING)
                         }
                         Some(State::Running | State::NeedsYou) => {
                             div().min_w_0().flex().items_center().children(last.map(|run| self.run_icon(run)))
@@ -279,8 +280,8 @@ impl Workspace {
                         _ if self.model.routines.missed(routine) => {
                             when(format!("missed · {}", routine.when(now)), theme::WARNING)
                         }
-                        // Refused, and done since: never as if it passed.
-                        _ if last.is_some_and(|run| run.limited.is_some()) => held(routine.when(now)),
+                        // Refused, and done since: never as if it passed. Muted: its next time, no retry.
+                        _ if last.is_some_and(|run| run.limited.is_some()) => held(routine.when(now), theme::MUTED),
                         _ => when(routine.when(now), theme::MUTED),
                     };
                     // Before that icon: `paused`, then `running` (not in review, asleep or put away). In the row
@@ -606,7 +607,8 @@ impl Workspace {
             return crate::home::dot(theme::MUTED).size(px(6.)).into_any_element();
         }
         if run.limited.is_some() {
-            return icon("icons/run-limited.svg", theme::WARNING);
+            let asks = run.shown() == State::NeedsYou;
+            return icon("icons/run-limited.svg", if asks { theme::NEEDS_YOU } else { theme::WARNING });
         }
         match (run.shown(), run.verdict.as_ref().map(|v| v.level)) {
             (State::Running, _) => {
@@ -663,7 +665,10 @@ impl Workspace {
     /// The Routines header's Pause or Resume, as one button.
     pub(crate) fn routines_pause_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (label, tip) = match self.model.routines.paused {
-            true => ("Resume", "Resume routines: times passed while paused are not made up"),
+            true => (
+                "Resume",
+                "Resume routines: times passed while paused are not made up; runs waiting on a usage limit retry",
+            ),
             false => ("Pause", "Pause all routines: none fires; runs at work go on"),
         };
         crate::ui::button(
@@ -917,7 +922,8 @@ fn board_said(asked: usize, queued: usize) -> Option<String> {
 /// (a reply to a run with a verdict runs again, its verdict kept). e.g. `running · critical · CI red`.
 fn run_said(run: &ottospace_core::tasks::Task, now: u64) -> String {
     if let Some(limited) = run.limited {
-        return limited.said(now);
+        let asks = if run.shown() == State::NeedsYou { "needs you · " } else { "" };
+        return format!("{asks}{}", limited.said(now));
     }
     let state = match run.shown() {
         State::Running => Some("running"),

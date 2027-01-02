@@ -257,9 +257,9 @@ pub fn wakes(at: u64, now: u64) -> String {
     if at <= now { "waking".into() } else { format!("wakes {}", back(at, now)) }
 }
 
-/// When a run its usage limit stopped goes on: `retries in 2h`, then `retrying`.
+/// When a run its usage limit stopped goes on: `retries in 2h`, then `retry due` (also while routines are paused).
 pub(crate) fn retries(at: u64, now: u64) -> String {
-    if at <= now { "retrying".into() } else { format!("retries {}", back(at, now)) }
+    if at <= now { "retry due".into() } else { format!("retries {}", back(at, now)) }
 }
 
 /// A snoozed row's fact under Later: `back in 52m`, or `when it needs you` (snoozed in
@@ -1512,13 +1512,6 @@ impl Tasks {
             _ => {}
         }
         task.verdict = Some(verdict);
-    }
-
-    /// Its run's usage limit (none: it went on).
-    pub fn set_limited(&mut self, id: TaskId, limited: Option<crate::routines::Limited>) {
-        if let Some(task) = self.get_mut(id) {
-            task.limited = limited;
-        }
     }
 
     /// The report its run wrote (none: none found).
