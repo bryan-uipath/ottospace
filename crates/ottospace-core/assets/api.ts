@@ -255,7 +255,7 @@ export type Routine = {
   /** You paused them all: none starts by itself. */
   paused: boolean;
   /** Its file asks to run with no permission asked. */
-  bypass: boolean;
+  unasked: boolean;
   /** Armed, and its last time passed with Taloplex closed or this Mac asleep. */
   missed: boolean;
   /** Its latest run: the `Task.id`, and how much it needs you once it ended. */

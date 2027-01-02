@@ -56,7 +56,7 @@ impl Model {
             let run = row.run.map(|run| json!({ "task": run.task, "level": run.level }));
             Some(json!({
                 "name": r.label(), "repo": r.repo, "kind": row.kind, "schedule": schedule, "nextFire": row.next_fire,
-                "armed": row.armed, "paused": routines.paused, "bypass": row.bypass, "missed": row.missed, "run": run,
+                "armed": row.armed, "paused": routines.paused, "unasked": row.bypass, "missed": row.missed, "run": run,
             }))
         };
         routines.ordered().iter().zip(rows).filter_map(row).collect()
