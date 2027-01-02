@@ -3058,12 +3058,13 @@ pub enum Action {
         dir: String,
         from: Vec<String>,
     },
-    /// The shell did an `ExplorerChange`, or `why` not: `dirs` changed, `made` is there now, to `open` if a new file.
-    /// The shell's alone.
+    /// The shell did an `ExplorerChange`, or `why` not: the folder `dir` changed, `made` is there now, to `open`
+    /// if a new file, and `gone` is not. The shell's alone.
     ExplorerChanged {
         pane: PaneId,
-        dirs: Vec<String>,
+        dir: String,
         made: Option<String>,
+        gone: Option<String>,
         open: bool,
         why: Option<String>,
     },
@@ -14240,8 +14241,8 @@ impl Model {
             Action::ExplorerClick { pane, row } => self.explorer_click(pane, row, effects),
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
             Action::ExplorerDrop { pane, dir, from } => self.explorer_drop(pane, dir, from, effects),
-            Action::ExplorerChanged { pane, dirs, made, open, why } => {
-                self.explorer_changed(pane, &dirs, made, open, why, effects)
+            Action::ExplorerChanged { pane, dir, made, gone, open, why } => {
+                self.explorer_changed(pane, &dir, (made, gone), open, why, effects)
             }
             Action::ExplorersLook => self.explorers_look(effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),
@@ -22333,7 +22334,7 @@ mod tests {
             Action::ExplorerClick { pane: 1, row: 0 },
             Action::ExplorerIgnored { pane: 1 },
             Action::ExplorerDrop { pane: 1, dir: String::new(), from: vec![] },
-            Action::ExplorerChanged { pane: 1, dirs: vec![], made: None, open: false, why: None },
+            Action::ExplorerChanged { pane: 1, dir: String::new(), made: None, gone: None, open: false, why: None },
             Action::ExplorersLook,
             Action::ReviewOpen { root: None },
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },

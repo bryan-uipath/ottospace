@@ -3187,9 +3187,10 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         let pane = g.explorer_pane();
-        let dirs = (0..g.rng.below(3)).map(|_| g.explorer_dir(pane)).collect();
+        let dir = g.explorer_dir(pane);
         let made = g.rng.coin().then(|| g.explorer_dir(pane));
-        Action::ExplorerChanged { pane, dirs, made, open: g.rng.coin(), why: g.rng.coin().then(|| g.text()) }
+        let gone = g.rng.coin().then(|| g.explorer_dir(pane));
+        Action::ExplorerChanged { pane, dir, made, gone, open: g.rng.coin(), why: g.rng.coin().then(|| g.text()) }
     },
     |_| Action::ExplorersLook,
     |g| {

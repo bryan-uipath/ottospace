@@ -379,7 +379,15 @@ impl Model {
 
     /// A name is typed in explorer `pane` for `of`: in its row, or in one of its own at the top of its folder, which opens.
     fn explorer_name(&mut self, pane: PaneId, of: Naming, effects: &mut Vec<Effect>) {
-        if !self.by_user || !self.inline_may_start() {
+        if !self.by_user {
+            return;
+        }
+        // A new task's line goes aside and a conversation gives the keyboard up, as for a row's name (`row_menu_choose`).
+        if self.beside_box(&Action::Focus { pane }) == Some(true) {
+            self.put_compose_aside();
+        }
+        self.name_over_talk(effects);
+        if !self.inline_may_start() {
             return;
         }
         let closed = |explorer: &Explorer| !of.dir.is_empty() && !explorer.open.contains(&of.dir);
@@ -421,6 +429,11 @@ impl Model {
         {
             name.push_str(".md");
         }
+        // Taken: the name stays, to change. The shell looks again as it makes it.
+        let taken = self.explorers.get(&pane).and_then(|explorer| explorer.listings.get(&of.dir));
+        if matches!(taken, Some(Listing::Read { entries, .. }) if entries.iter().any(|entry| entry.name == name)) {
+            return effects.push(Effect::Notice { text: crate::explorer::TAKEN.into() });
+        }
         self.inline_input = None;
         let change = match &of.was {
             Some(was) => Change::Rename { path: within(&of.dir, was), name },
@@ -457,12 +470,12 @@ impl Model {
         effects.push(Effect::ExplorerChange { pane, root, change });
     }
 
-    /// What came of a change: said if it failed, its folders read again, what was made selected.
+    /// What came of a change: said if it failed, its folder read again, what was made selected, what went closed.
     pub(super) fn explorer_changed(
         &mut self,
         pane: PaneId,
-        dirs: &[String],
-        made: Option<String>,
+        dir: &str,
+        (made, gone): (Option<String>, Option<String>),
         open: bool,
         why: Option<String>,
         effects: &mut Vec<Effect>,
@@ -474,7 +487,8 @@ impl Model {
         if let Some(explorer) = self.explorers.get_mut(&pane) {
             explorer.wanted = made.clone();
         }
-        if let Some(path) = made.filter(|_| open) {
+        // Not if its tab was left meanwhile: a file brings its tab to the front.
+        if let Some(path) = made.filter(|_| open && self.shown_panes().contains(&pane)) {
             let path = within(root.trim_end_matches('/'), &path);
             let beside = Some(pane);
             let open =
@@ -482,10 +496,20 @@ impl Model {
             self.act(open, effects);
         }
         // Another explorer may show the folder too.
-        let dirs: Vec<String> = dirs.iter().map(|dir| within(root.trim_end_matches('/'), dir)).collect();
+        let full = |path: &str| within(root.trim_end_matches('/'), path).trim_end_matches('/').to_string();
+        let (dir, gone) = (full(dir), gone.map(|gone| full(&gone)));
         let all: Vec<PaneId> = self.explorers.keys().copied().collect();
         for id in all {
-            self.explorer_again(id, true, |full| dirs.iter().any(|dir| dir.trim_end_matches('/') == full), effects);
+            let top = self.pane(id).and_then(|pane| match &pane.kind {
+                Kind::Explorer { root } => Some(format!("{}/", root.trim_end_matches('/'))),
+                _ => None,
+            });
+            // One of its name made later does not open with what this one held.
+            let went = gone.as_deref().zip(top.as_deref()).and_then(|(gone, top)| gone.strip_prefix(top));
+            if let (Some(went), Some(explorer)) = (went, self.explorers.get_mut(&id)) {
+                explorer.forget(went);
+            }
+            self.explorer_again(id, true, |at| at == dir, effects);
         }
     }
 
@@ -512,19 +536,21 @@ impl Model {
             .iter()
             .filter(|(dir, listing)| read(listing) && of(within(top, dir).trim_end_matches('/')));
         let dirs: Vec<String> = dirs.map(|(dir, _)| dir.clone()).collect();
+        let marks = Effect::ExplorerMarks { pane, root: root.clone() };
+        // Ignored files hidden: what git ignores now is read first, or a new one would show.
+        let first = git && !explorer.show_ignored && !dirs.is_empty();
+        effects.extend(first.then(|| marks.clone()));
         let mut any = false;
         for dir in dirs {
             let asked = explorer.again.entry(dir.clone()).or_default();
-            // One on its way may be from before a change.
-            if changed || *asked == 0 {
+            // One on its way may be from before a change: one more, which is after it.
+            if changed || *asked < 2 {
                 *asked += 1;
                 any = true;
                 effects.push(Effect::ListDir { pane, root: root.clone(), dir });
             }
         }
-        if any && git {
-            effects.push(Effect::ExplorerMarks { pane, root });
-        }
+        effects.extend((any && git && !first).then_some(marks));
     }
 
     /// The name typed in explorer `pane` still has its place there: its row, or its folder, open.
@@ -763,6 +789,7 @@ mod tests {
         key(&mut m, "r");
         assert!(changes(&m.update(Action::InlineSubmit)).is_empty() && m.inline_input.is_none());
         key(&mut m, "r");
+        assert!(changes(&typed(&mut m, "README.md")).is_empty() && m.explorer_naming(id).is_some(), "taken");
         let renamed = typed(&mut m, "make.rs");
         assert_eq!(changes(&renamed), [Change::Rename { path: "build.rs".into(), name: "make.rs".into() }]);
         let mut effects = Vec::new();
@@ -783,12 +810,12 @@ mod tests {
         let asked = m.update(drop);
         assert_eq!(changes(&asked), [Change::Bring { dir: "src".into(), from: vec!["/d/a.png".into()] }]);
         // `src` is closed: what was made there shows once it opens. The root is read again, its rows up meanwhile.
-        let done = |dirs: &[&str], made: &str| {
-            let dirs = dirs.iter().map(|dir| dir.to_string()).collect();
-            Action::ExplorerChanged { pane: id, dirs, made: Some(made.into()), open: false, why: None }
+        let done = |made: Option<&str>, gone: Option<&str>, open| {
+            let (made, gone) = (made.map(String::from), gone.map(String::from));
+            Action::ExplorerChanged { pane: id, dir: String::new(), made, gone, open, why: None }
                 .sent_by(Origin::System)
         };
-        let asked = m.update(done(&[""], "z.md"));
+        let asked = m.update(done(Some("z.md"), None, false));
         assert!(asked.contains(&Effect::ListDir { pane: id, root: ROOT.into(), dir: String::new() }), "{asked:?}");
         assert_eq!(names(&m, id).len(), 3);
         let entries = Some(vec![entry("src", true), entry("z.md", false)]);
@@ -803,10 +830,21 @@ mod tests {
         // Its pane gets the keyboard, or the window comes forward: read again.
         let again = Effect::ListDir { pane: id, root: ROOT.into(), dir: String::new() };
         m.update(Action::ExplorersLook.sent_by(Origin::System));
-        assert!(m.update(Action::ExplorersLook.sent_by(Origin::System)).is_empty(), "once at a time");
+        m.update(Action::ExplorersLook.sent_by(Origin::System));
+        assert!(m.update(Action::ExplorersLook.sent_by(Origin::System)).is_empty(), "one on its way, one after it");
+        m.update(listed.clone().sent_by(Origin::System));
         m.update(listed.sent_by(Origin::System));
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
         assert!(m.update(Action::Focus { pane: id }).contains(&again));
+        // `src` open, then renamed: one of its name made later is closed.
+        m.update(Action::ExplorerClick { pane: id, row: 0 });
+        assert!(m.explorer(id).is_some_and(|e| e.open.contains("src")));
+        m.update(done(Some("lib"), Some("src"), false));
+        assert!(m.explorer(id).is_some_and(|e| !e.open.contains("src") && !e.listings.contains_key("src")));
+        // A file made while another workspace came on show opens nothing.
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
+        m.update(done(Some("late.md"), None, true));
+        assert!(m.viewers.is_empty());
     }
 
     #[test]

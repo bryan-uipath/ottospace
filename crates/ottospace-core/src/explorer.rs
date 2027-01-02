@@ -94,6 +94,16 @@ pub enum Change {
     },
 }
 
+impl Change {
+    /// The folder it is in.
+    pub fn dir(&self) -> &str {
+        match self {
+            Change::Make { dir, .. } | Change::Bring { dir, .. } => dir,
+            Change::Rename { path, .. } | Change::Trash { path } => split(path).0,
+        }
+    }
+}
+
 /// What a name is typed for: a new file (a `folder`) in `dir`, or what `was` is there.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Naming {
@@ -111,6 +121,8 @@ pub fn within(dir: &str, name: &str) -> String {
 pub fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
+
+pub const TAKEN: &str = "There is something of that name";
 
 /// A name the user typed for a file, or why it is none.
 pub fn named(typed: &str) -> Result<String, &'static str> {

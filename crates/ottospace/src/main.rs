@@ -1692,7 +1692,7 @@ struct Workspace {
     /// Explorer panes' folders, read off the main thread; each one's list scroll and the row it last showed.
     explorer_reader: explorer_pane::Reader,
     explorer_scroll: RefCell<HashMap<PaneId, gpui::UniformListScrollHandle>>,
-    explorer_shown: RefCell<HashMap<PaneId, usize>>,
+    explorer_shown: RefCell<HashMap<PaneId, (usize, bool)>>,
     /// Review lists' changes, read off the main thread; each one's list scroll and the row it last showed.
     review_reader: review_pane::Reader,
     stack_fetcher: stack_fetch::Fetcher,

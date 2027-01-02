@@ -13,7 +13,7 @@ use gpui::{
     AnyElement, Context, ElementId, MouseButton, MouseDownEvent, UniformListScrollHandle, Window, div, prelude::*, px,
     uniform_list,
 };
-use ottospace_core::explorer::{Change, Entry, Listing, MAX_ENTRIES, Mark, listable, split, within};
+use ottospace_core::explorer::{Change, Entry, Listing, MAX_ENTRIES, Mark, TAKEN, listable, split, within};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Origin, PaneId, theme};
 
@@ -35,7 +35,7 @@ enum Job {
 enum Read {
     Listed { pane: PaneId, dir: String, entries: Option<Vec<Entry>>, cut: bool },
     Marks { pane: PaneId, marks: Vec<(String, Mark)>, lines: Vec<(String, u32, u32)> },
-    Changed { pane: PaneId, dirs: Vec<String>, made: Option<String>, open: bool, why: Option<String> },
+    Changed { pane: PaneId, dir: String, made: Option<String>, gone: Option<String>, open: bool, why: Option<String> },
 }
 
 /// What git ignores in a checkout, as it says it (`dir/` for a whole folder). `None`: not read
@@ -52,6 +52,7 @@ impl Reader {
     pub fn new() -> Self {
         let (jobs, inbox) = channel::<Job>();
         let (done, reads) = channel();
+        let copied = done.clone();
         std::thread::spawn(move || {
             // Each root's ignored list: read before its first listing, read again with its marks.
             let mut ignored: HashMap<String, Ignored> = HashMap::new();
@@ -62,19 +63,18 @@ impl Reader {
                         let (marks, lines) = marks(&root, &roots);
                         Read::Marks { pane, marks, lines }
                     }
+                    // A copy may be long: on its own, so nothing else waits for it.
+                    Job::Change { pane, root, change: change @ Change::Bring { .. }, roots, notes } => {
+                        let copied = copied.clone();
+                        std::thread::spawn(move || {
+                            if copied.send(changed(pane, &root, &change, &roots, notes.as_deref())).is_ok() {
+                                ottospace_mac::wake::post();
+                            }
+                        });
+                        continue;
+                    }
                     Job::Change { pane, root, change, roots, notes } => {
-                        let top = listed_top(&root, &roots).or_else(|| notes_top(&root, notes.as_deref()));
-                        let dir = match &change {
-                            Change::Make { dir, .. } | Change::Bring { dir, .. } => dir.clone(),
-                            Change::Rename { path, .. } | Change::Trash { path } => split(path).0.to_string(),
-                        };
-                        let open = matches!(change, Change::Make { folder: false, .. });
-                        let done = top.ok_or_else(|| NOT_THERE.to_string()).and_then(|top| change_files(&top, &change));
-                        let (made, why) = match done {
-                            Ok(made) => (made, None),
-                            Err(why) => (None, Some(why)),
-                        };
-                        Read::Changed { pane, dirs: vec![dir], open: open && made.is_some(), made, why }
+                        changed(pane, &root, &change, &roots, notes.as_deref())
                     }
                     Job::List { pane, root, dir, roots, notes } => {
                         let kept = ignored.entry(root.clone()).or_insert_with(|| git_ignored(&root, &roots));
@@ -136,6 +136,25 @@ impl Folder {
         Some(Folder(at))
     }
 
+    /// The file number of `name` in it, a link's own.
+    fn number(&self, name: &str) -> Option<u64> {
+        let name = std::ffi::CString::new(name).ok()?;
+        // SAFETY: an open folder, a NUL-ended name, a zeroed struct for the answer.
+        unsafe {
+            let mut stat: libc::stat = std::mem::zeroed();
+            let fd = std::os::fd::AsRawFd::as_raw_fd(&self.0);
+            (libc::fstatat(fd, name.as_ptr(), &mut stat, libc::AT_SYMLINK_NOFOLLOW) == 0).then_some(stat.st_ino)
+        }
+    }
+
+    /// Its path by volume and file number (`/.vol/16777230/1234`), which stays this folder whatever its name leads to.
+    fn by_number(&self) -> Option<PathBuf> {
+        use std::os::unix::fs::MetadataExt;
+        let own = std::fs::File::from(self.0.try_clone().ok()?).metadata().ok()?;
+        let path = PathBuf::from(format!("/.vol/{}/{}", own.dev(), own.ino()));
+        path.metadata().is_ok_and(|at| (at.dev(), at.ino()) == (own.dev(), own.ino())).then_some(path)
+    }
+
     /// Its names and their own types (a link is not followed): at most `most`, `true` if more.
     fn entries(self, most: usize) -> Option<(Vec<(String, bool, bool)>, bool)> {
         use std::os::fd::IntoRawFd;
@@ -181,7 +200,22 @@ impl Folder {
 }
 
 const NOT_THERE: &str = "Its folder is not there";
-const TAKEN: &str = "There is something of that name";
+
+/// What came of `change` in the explorer of `root`.
+fn changed(pane: PaneId, root: &str, change: &Change, roots: &[String], notes: Option<&Path>) -> Read {
+    let top = listed_top(root, roots).or_else(|| notes_top(root, notes));
+    let done = top.ok_or_else(|| NOT_THERE.to_string()).and_then(|top| change_files(&top, change));
+    let gone = match change {
+        Change::Rename { path, .. } | Change::Trash { path } if done.is_ok() => Some(path.clone()),
+        _ => None,
+    };
+    let open = matches!(change, Change::Make { folder: false, .. }) && done.is_ok();
+    let (made, why) = match done {
+        Ok(made) => (made, None),
+        Err(why) => (None, Some(why)),
+    };
+    Read::Changed { pane, dir: change.dir().to_string(), made, gone, open, why }
+}
 
 /// Does `change` under the resolved folder `top`; what is there now, by its path from it. Nothing is ever
 /// written over, and the folder it is in is opened as a listing's: through no link.
@@ -215,11 +249,14 @@ fn change_files(top: &Path, change: &Change) -> Result<Option<String>, String> {
         Change::Rename { path, name } => {
             let (dir, was) = split(path);
             let at = folder(dir)?;
-            // `readme` to `README` is one file to the disk: not taken.
-            let flags = if was.to_lowercase() == name.to_lowercase() { 0 } else { libc::RENAME_EXCL };
             let (fd, from, to) = (at.0.as_raw_fd(), c(was)?, c(name)?);
             // SAFETY: as above, two names in the one folder.
-            said(unsafe { libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), flags) } == 0)?;
+            let rename = |flags| unsafe { libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), flags) } == 0;
+            // `readme` to `README` is one file to most disks: taken by itself. On one that tells them apart it is another.
+            let itself = || {
+                was.to_lowercase() == name.to_lowercase() && at.number(was).is_some_and(|n| at.number(name) == Some(n))
+            };
+            said(rename(libc::RENAME_EXCL) || (itself() && rename(0)))?;
             Ok(Some(within(dir, name)))
         }
         Change::Trash { path } => {
@@ -228,13 +265,14 @@ fn change_files(top: &Path, change: &Change) -> Result<Option<String>, String> {
             Ok(None)
         }
         Change::Bring { dir, from } => {
-            folder(dir)?;
-            let into = top.join(dir);
+            let at = folder(dir)?;
+            // By its number: a link put in its place meanwhile leads nowhere else. A share without those: by its path.
+            let into = at.by_number().unwrap_or_else(|| top.join(dir));
             let mut first = None;
             for from in from.iter().map(Path::new) {
                 let name = from.file_name().and_then(|name| name.to_str()).filter(|name| listable(name));
                 let name = name.ok_or("One of them has a name that cannot be used here")?;
-                if from.canonicalize().is_ok_and(|from| into.starts_with(from)) {
+                if from.canonicalize().is_ok_and(|from| top.join(dir).starts_with(from)) {
                     return Err("A folder cannot go into itself".into());
                 }
                 let name = free_name(name, |name| into.join(name).symlink_metadata().is_ok());
@@ -437,8 +475,8 @@ impl Workspace {
             let action = match read {
                 Read::Listed { pane, dir, entries, cut } => Action::ExplorerListed { pane, dir, entries, cut },
                 Read::Marks { pane, marks, lines } => Action::ExplorerMarks { pane, marks, lines },
-                Read::Changed { pane, dirs, made, open, why } => {
-                    Action::ExplorerChanged { pane, dirs, made, open, why }
+                Read::Changed { pane, dir, made, gone, open, why } => {
+                    Action::ExplorerChanged { pane, dir, made, gone, open, why }
                 }
             };
             self.dispatch(action, Origin::System, window, cx);
@@ -476,23 +514,24 @@ impl Workspace {
         let renamed = naming.and_then(|of| Some((within(&of.dir, &of.was?), of.folder)));
         let shows_ignored = explorer.show_ignored;
         let said = match explorer.listings.get("") {
+            // The name typed shows, whatever the folder says.
+            _ if new.is_some() => None,
             Some(Listing::Reading) => Some("Reading…"),
             Some(Listing::Unread) | None => Some("This folder could not be read"),
             Some(Listing::Unlisted) => Some("Not a checkout Repos lists, nor in your notes folder"),
-            Some(Listing::Read { entries, .. }) if entries.is_empty() && new.is_none() => {
-                Some("Empty folder: drop files here, or add one with +")
-            }
+            Some(Listing::Read { entries, .. }) if entries.is_empty() => Some("Empty folder"),
             Some(Listing::Read { .. }) => None,
         };
         let cut = matches!(explorer.listings.get(""), Some(Listing::Read { cut: true, .. }));
         let handle: UniformListScrollHandle = self.explorer_scroll.borrow_mut().entry(id).or_default().clone();
-        // The selected row in view, once each time it changes.
-        if let Some(at) = selected
-            && self.explorer_shown.borrow_mut().insert(id, at) != Some(at)
+        // The selected row, or the one a name is typed in, in view: once each time it changes.
+        let typed = new.map(|(at, ..)| at).or_else(|| {
+            let (path, _) = renamed.as_ref()?;
+            rows.iter().position(|row| row.path == *path)
+        });
+        if let Some(at) = typed.or(selected)
+            && self.explorer_shown.borrow_mut().insert(id, (at, typed.is_some())) != Some((at, typed.is_some()))
         {
-            handle.scroll_to_item(at, gpui::ScrollStrategy::Top);
-        }
-        if let Some((at, ..)) = new {
             handle.scroll_to_item(at, gpui::ScrollStrategy::Top);
         }
         let name = root.trim_end_matches('/').rsplit('/').next().unwrap_or(root).to_string();
@@ -518,7 +557,8 @@ impl Workspace {
                 format!("explorer-add:{id}"),
                 ("icons/plus.svg", "New file or folder"),
                 move |this, window, cx| {
-                    this.open_row_menu(MenuOf::Explorer(id, String::new()), false, window, cx);
+                    // Its first item is lit, as another +'s.
+                    this.open_row_menu(MenuOf::Explorer(id, String::new()), true, window, cx);
                 },
                 cx,
             ))
@@ -839,6 +879,19 @@ mod tests {
             assert!(make(at, "x", false).is_err() && bring(at, &[&shot]).is_err(), "{at}");
         }
         assert!(rename("out/shot.png", "x").is_err() && !dir.0.join("finder/x").exists());
+    }
+
+    #[test]
+    fn a_folder_by_its_number_stays_itself_when_a_link_takes_its_place() {
+        let dir = Dir(std::env::temp_dir().join(format!("ottospace-explorer-number-{}", std::process::id())));
+        std::fs::create_dir_all(dir.0.join("app/in")).expect("folders");
+        std::fs::create_dir_all(dir.0.join("elsewhere")).expect("folders");
+        let top = dir.0.join("app").canonicalize().expect("the root");
+        let at = Folder::open(&top, "in").and_then(|at| at.by_number()).expect("a number");
+        std::fs::rename(top.join("in"), top.join("moved")).expect("moved");
+        std::os::unix::fs::symlink(dir.0.join("elsewhere"), top.join("in")).expect("a link");
+        std::fs::write(at.join("a.txt"), "a").expect("a file");
+        assert!(top.join("moved/a.txt").exists() && !dir.0.join("elsewhere/a.txt").exists());
     }
 
     #[test]
