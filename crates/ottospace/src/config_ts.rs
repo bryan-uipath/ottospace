@@ -237,6 +237,11 @@ fn text_of(dir: &Path, asked: &str) -> Option<String> {
     text(dir).filter(|text| hash(text) == asked)
 }
 
+/// Whether the user's file still is that of `asked`, or one saved since that is to be reloaded.
+fn still(home: &Path, asked: &str) -> bool {
+    text_of(home, asked).is_some() || on_dir(home).join(RELOAD).is_file() && home.join(FILE).exists()
+}
+
 /// Keeps the file's text as the one turned on, if it still is that of `asked`, and whether each save after it is.
 fn turn_on(home: &Path, asked: &str, reloads: bool) -> Result<(), String> {
     let text = text_of(home, asked).ok_or("config.ts changed meanwhile: turn it on again")?;
@@ -928,8 +933,8 @@ impl Workspace {
             }),
         );
         for (step, saved) in steps {
-            // Saved over or taken away while it was tried: nothing of it runs, as the next look finds.
-            if let Step::Tried { hash, .. } = &step
+            // Saved over or taken away while it was tried: nothing of it runs, as the next look finds. One that failed says so.
+            if let Step::Tried { hash, said: Ok(_), .. } = &step
                 && config::settings_dir().is_none_or(|home| text_of(&home, hash).is_none())
             {
                 continue;
@@ -1109,6 +1114,8 @@ impl Workspace {
                     self.config_ts.before = None;
                     let text = "Undone. What you undid is in ~/.ottospace/config-on/undone.ts".to_string();
                     self.told = Some((text, std::time::Instant::now()));
+                } else {
+                    let _ = self.config_ts.ran.0.send((Step::NotUndone, String::new()));
                 }
                 done
             }
@@ -1250,6 +1257,10 @@ impl Workspace {
                 continue;
             }
             let (dir, asked) = (on_dir(&home), of.0.clone());
+            let there = {
+                let (home, asked) = (home.clone(), asked.clone());
+                move || still(&home, &asked)
+            };
             let text = move || text_of(&dir, &asked).ok_or("its text is gone".to_string());
             let (asks, tx) = (self.config_ts.fresh.0.clone(), self.config_ts.ran.0.clone());
             let fresh = move |ask: &Ask| {
@@ -1264,7 +1275,7 @@ impl Workspace {
             };
             let (after, kept) =
                 (self.config_ts.ending.clone(), self.answers(home.join("config-data"), None, Some(&Ask::Tasks)));
-            self.config_ts.services.push(Service::start(of, after, bun, text, kept, fresh, say));
+            self.config_ts.services.push(Service::start(of, after, bun, (text, there), kept, fresh, say));
         }
     }
 

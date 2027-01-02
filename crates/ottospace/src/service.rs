@@ -44,13 +44,16 @@ pub(crate) struct Service {
 pub(crate) type Over = Arc<AtomicBool>;
 
 impl Service {
-    /// `after`: those that must have ended first, e.g. as they hold its port. `text`: of its file. `kept`: what it may ask; `fresh`: what
+    /// `after`: those that must have ended first, e.g. as they hold its port. `text`: of its file, and whether that is still there to run. `kept`: what it may ask; `fresh`: what
     /// answers the ask it is given, as it is now. `say`: hears that a run ended, and whether that was the last.
     pub(crate) fn start(
         of: (String, String),
         after: Vec<Over>,
         bun: fn() -> Result<PathBuf, String>,
-        text: impl Fn() -> Result<String, String> + Send + 'static,
+        (text, there): (
+            impl Fn() -> Result<String, String> + Send + 'static,
+            impl Fn() -> bool + Clone + Send + 'static,
+        ),
         kept: Answers,
         fresh: impl Fn(&Ask) -> Option<Answers> + Clone + Send + 'static,
         say: impl Fn((String, String), Last, bool) + Send + 'static,
@@ -72,7 +75,7 @@ impl Service {
                 log("service_start", json!({}));
                 let ended = text().and_then(|text| Ok((bun()?, text)));
                 let ended = match ended {
-                    Ok((bun, text)) => once(&bun, &text, &named.1, (kept.clone(), fresh.clone()), &quit),
+                    Ok((bun, text)) => once(&bun, &text, &named.1, (kept.clone(), fresh.clone(), there.clone()), &quit),
                     Err(why) => Some((End::Done, Some(why))),
                 };
                 // Told to end as it ended: no news, as another may be up by now.
@@ -153,7 +156,11 @@ fn once(
     bun: &PathBuf,
     text: &str,
     id: &str,
-    (kept, fresh): (Arc<Mutex<Answers>>, impl Fn(&Ask) -> Option<Answers> + Send + 'static),
+    (kept, fresh, there): (
+        Arc<Mutex<Answers>>,
+        impl Fn(&Ask) -> Option<Answers> + Send + 'static,
+        impl Fn() -> bool + Send + 'static,
+    ),
     quits: &Arc<AtomicBool>,
 ) -> Option<(End, Option<String>)> {
     let Some(answers) = Answering::new() else {
@@ -180,7 +187,7 @@ fn once(
     };
     std::thread::spawn(move || {
         let _one = answers;
-        answer(&to, &asked, &kept, fresh, gone);
+        answer(&to, &asked, &kept, (fresh, there), gone);
     });
     let hears = std::thread::spawn({
         let pipe = pipe.try_clone();
@@ -266,14 +273,20 @@ fn answer(
     mut to: &UnixStream,
     asked: &Receiver<Option<Result<Ask, Refused>>>,
     kept: &Mutex<Answers>,
-    fresh: impl Fn(&Ask) -> Option<Answers>,
+    (fresh, there): (impl Fn(&Ask) -> Option<Answers>, impl Fn() -> bool),
     gone: impl Fn() -> bool,
 ) {
     for asked in asked {
         // Nobody pressed it: it writes and opens nothing.
         let answer = match asked {
             _ if gone() => return,
-            None => json!({ "value": "null" }),
+            None => {
+                // Its file was deleted as it started: it waits to be ended, or for an editor that puts it back.
+                while !there() && !gone() {
+                    std::thread::sleep(LOOK);
+                }
+                json!({ "value": "null" })
+            }
             // What `kept` has is as it was when the service started.
             Some(Ok(
                 ask @ (Ask::Windows
@@ -347,7 +360,7 @@ mod tests {
         let fresh = move |_: &Ask| Some(Answers::kept_in(data.clone()));
         let say = move |_, last, stops| drop(tx.send((last, stops)));
         let of = ("a".to_string(), "push".to_string());
-        (Service::start(of, after, bun, move || Ok(text.clone()), kept, fresh, say), ends)
+        (Service::start(of, after, bun, (move || Ok(text.clone()), || true), kept, fresh, say), ends)
     }
 
     fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
@@ -505,7 +518,7 @@ mod tests {
             None
         };
         let to = pipe.try_clone().unwrap();
-        std::thread::spawn(move || answer(&to, &asked, &kept, never, || false));
+        std::thread::spawn(move || answer(&to, &asked, &kept, (never, || true), || false));
         std::thread::spawn(move || hear(&pipe, &asks, &tell));
         Some((dir, group, life, folder, heard, asked_it))
     }
@@ -563,11 +576,34 @@ mod tests {
         let quits = Arc::new(AtomicBool::new(false));
         let (quit, kept) = (quits.clone(), Arc::new(Mutex::new(Answers::kept_in(dir.to_path_buf()))));
         let run = text(&format!("{ASKS}\nawait late;"));
-        let runs = std::thread::spawn(move || once(&bun, &run, "push", (kept, never), &quit));
+        let runs = std::thread::spawn(move || once(&bun, &run, "push", (kept, never, || true), &quit));
         asked.recv_timeout(Duration::from_secs(20)).expect("it asked");
         quits.store(true, Relaxed);
         until("it ended", || runs.is_finished().then_some(()));
         assert_eq!(runs.join().unwrap(), None);
+    }
+
+    /// Deleted as it started: nothing of it runs until it is back.
+    #[test]
+    fn one_whose_file_went_does_not_begin() {
+        let dir = Scratch::dir("service-went");
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let (asks, asked) = channel();
+        let back = Arc::new(AtomicBool::new(false));
+        let there = {
+            let back = back.clone();
+            move || back.load(Relaxed)
+        };
+        let kept = Mutex::new(Answers::kept_in(dir.to_path_buf()));
+        std::thread::spawn(move || answer(&ours, &asked, &kept, (|_: &Ask| None, there), || false));
+        asks.send(None).unwrap();
+        theirs.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+        let mut said = BufReader::new(theirs);
+        assert!(said.read_line(&mut String::new()).is_err(), "not yet");
+        back.store(true, Relaxed);
+        said.get_ref().set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let mut line = String::new();
+        assert!(said.read_line(&mut line).is_ok() && line.contains("value"), "{line}");
     }
 
     /// Off: what it asked before and waited its turn is neither kept nor told.

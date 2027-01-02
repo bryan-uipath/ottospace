@@ -300,6 +300,9 @@ mod tests {
         m.update(Action::ConfigTs(Step::Undo).sent_by(Origin::User));
         assert!(ids(&m).is_empty());
         assert!(ended(&mut m, "b", 20, Some("late"), true).is_empty());
+        step(&mut m, Step::NotUndone);
+        assert_eq!(m.services_run(), [("b".to_string(), "push".to_string())], "its disk was full: all stays");
+        m.update(Action::ConfigTs(Step::Undo).sent_by(Origin::User));
         // The file is back.
         step(&mut m, Step::Read { file: hash("a"), on: hash("a"), reloads: true, saved: true, items });
         step(&mut m, Step::Ran { hash: "a".into(), said: Ok(services(&["push"])), taken: vec![] });

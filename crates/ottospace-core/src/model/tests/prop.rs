@@ -4075,7 +4075,7 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(47) {
+        Action::ConfigTs(match g.rng.below(48) {
             41 | 42 => Step::RepoRead { repo: g.repo_path(), hash: (!g.rng.one_in(4)).then(|| hash(g)) },
             43 => {
                 let own = OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), ..OwnLayer::default() };
@@ -4169,6 +4169,7 @@ const MAKERS: &[Make] = &[
             16 => Step::Open { title: g.text(), path: "/s/a.md".into() },
             9 => Step::ThisVersion,
             10 => Step::Undo,
+            47 => Step::NotUndone,
             11 => Step::Tried { hash: hash(g), said: Ok(registered(g)), taken: vec![] },
             12 => Step::Tried { hash: hash(g), said: Err(g.text()), taken: vec![] },
             8 => {

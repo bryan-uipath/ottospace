@@ -84,6 +84,8 @@ pub enum Step {
     Tried { hash: String, said: Result<Registered, String>, taken: Vec<(String, String)> },
     /// The user takes back what the card says was reloaded.
     Undo,
+    /// It could not be, e.g. on a full disk: all stays.
+    NotUndone,
     /// What `config.builtins.ts`, the app's own, registered: read once a run.
     BuiltIn { said: Result<Registered, String> },
     /// The user pressed the key of the command `title`, theirs or one `built_in`.
@@ -322,6 +324,7 @@ impl Model {
             | Step::ItemLive { .. }
             | Step::ItemOff { .. }
             | Step::Ended { .. }
+            | Step::NotUndone
             | Step::ServiceEnded { .. }
             | Step::TagsKept { .. }
             | Step::TagsRead { .. }
@@ -576,6 +579,7 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
+            Step::NotUndone => self.config_ts.undoing = false,
             // Ours have no tags yet.
             Step::BuiltIn { said: Ok(Registered { commands, sections, mut statuses, layers, lines, .. }) } => {
                 statuses.retain(|own| own.live);
