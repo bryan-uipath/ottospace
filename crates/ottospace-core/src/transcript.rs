@@ -1809,8 +1809,18 @@ impl Transcript {
     }
 
     /// A session's file followed for a code city, read-only (`Model::follows`).
-    pub(crate) fn followed() -> Self {
-        Transcript { watched: true, ..Transcript::default() }
+    pub(crate) fn followed(n: u64) -> Self {
+        Transcript { watched: true, ..Transcript::numbered(n) }
+    }
+
+    /// One with nothing in it, its revisions after this one's.
+    pub(crate) fn anew(&self) -> Self {
+        Transcript { revision: self.revision, ..Transcript::default() }
+    }
+
+    /// The `n`th made: its revisions are no other's, so an entry's `born` and `rev` name it among all there ever were.
+    pub(crate) fn numbered(n: u64) -> Self {
+        Transcript { revision: n << 32, ..Transcript::default() }
     }
 
     /// A followed session at work or not (`Found::works`): its turn runs while it does, as a
@@ -2365,8 +2375,7 @@ impl Transcript {
             }
             // Only a watched transcript is rebuilt; a live one is the stream's.
             Event::WatchFromStart if !self.live => {
-                let (watched, past, revision) = (!self.past, self.past, self.revision);
-                *self = Transcript { watched, past, revision, ..Transcript::default() }
+                *self = Transcript { watched: !self.past, past: self.past, ..self.anew() }
             }
             Event::WatchFromStart => {}
             // Its history played nothing: glances and holds start from here.

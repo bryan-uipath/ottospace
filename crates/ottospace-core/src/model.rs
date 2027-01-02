@@ -7884,6 +7884,7 @@ pub mod doing;
 pub mod drafts;
 mod evidence;
 pub mod focus;
+pub mod follow;
 pub mod inspector_pane;
 pub mod language;
 mod machine_room;
@@ -8789,6 +8790,9 @@ pub struct Model {
     /// Agents started so far (`Chat::run`): never the same number twice in a run.
     #[serde(skip)]
     runs: u64,
+    /// The transcripts made so far (`Transcript::numbered`).
+    #[serde(skip)]
+    records: u64,
     /// Images pasted in the new-task box, for the task it files (`Task::images`).
     #[serde(skip)]
     compose_images: Vec<crate::tasks::Pasted>,
@@ -9396,6 +9400,7 @@ impl Default for Model {
             chats: Vec::new(),
             queue_next: 1,
             runs: 0,
+            records: 0,
             compose_images: Vec::new(),
             images_held: std::collections::BTreeSet::new(),
             btw_next: 0,

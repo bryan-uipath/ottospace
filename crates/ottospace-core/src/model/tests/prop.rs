@@ -7825,6 +7825,8 @@ struct Run {
     held: crate::notice::Held,
     /// What the user's last picker choice chose: only an open of it may end a waiting slot (#776).
     chosen: Option<PickItem>,
+    /// Who follows the tasks, and looks every third step: what it holds is what the lists say.
+    reader: crate::model::follow::tests::Reader,
 }
 
 impl Default for Run {
@@ -7840,6 +7842,7 @@ impl Default for Run {
             drawn_before: Default::default(),
             held: Default::default(),
             chosen: Default::default(),
+            reader: crate::model::follow::tests::Reader::new(crate::model::follow::Whose::Open),
         }
     }
 }
@@ -8803,6 +8806,10 @@ impl Run {
             for chat in chats.iter_mut().filter(|chat| chat.transcript.preview) {
                 (chat.transcript, chat.asked) = (Default::default(), None);
             }
+            // One with nothing in it is as another: what its revisions start from is its own.
+            for chat in chats.iter_mut().filter(|chat| chat.transcript == chat.transcript.anew()) {
+                chat.transcript = Default::default();
+            }
             let blank = |c: &crate::model::chat::Chat| {
                 c.transcript == Default::default()
                     && c.draft.text().is_empty()
@@ -9180,6 +9187,9 @@ impl Run {
         let left = task_held_before.iter().find(emptied).map(|(of, _)| of);
         ensure!(left.is_none(), "the user's {action:?} emptied {left:?}, a task's own space, and left it open");
         check_zones(m)?;
+        if self.steps.len().is_multiple_of(3) {
+            self.reader.catch_up(m)?;
+        }
         if !self.sparse || self.steps.len().is_multiple_of(8) {
             check_state(m)?;
             check_views(m)?;
