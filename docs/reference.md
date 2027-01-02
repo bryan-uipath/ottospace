@@ -2273,7 +2273,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent, or the queue does (`release: auto`); reviews and landing don't run yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `desktop_act` | Experimental | off | Agents act on your apps' windows: With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window while you see it, and a frame in the task's colour round it until a minute after its last use. Only what shows uncovered (the Curtain does not count, nor Taloplex's window while it fills the display: there only once a picture from before the act is kept for you), never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
-| `config_ts` | Experimental | off | Your own commands, sections, status bar items, tags and city layers (config.ts): TypeScript in `~/.ottospace/config.ts` registers them, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone. Skills, a section that comes with Taloplex, needs no flag (design: docs/ai/config-ts/plan.md) |
+| `config_ts` | Experimental | off | Your own commands, sections, status bar items, tags, city layers and services (config.ts): TypeScript in `~/.ottospace/config.ts` registers them, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone. Skills, a section that comes with Taloplex, needs no flag (design: docs/ai/config-ts/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the
@@ -3110,9 +3110,35 @@ Its own are its `actions`, by name, 2 at most: one runs as you press it, with th
 `pins`, or `heat`, runs as you pick the layer, on Refresh, and as `config.ts` changes, 60 s at most. What was there stays up meanwhile, and if it fails: the line says so, its tooltip why.
 At most 8 layers. The state has counts alone, never a pin's words.
 
+### A service of your own
+
+With `config_ts` on, `~/.ottospace/config.ts` can have a service: a process of its own that stays up, e.g. to tell a server of yours, or a phone, how your tasks stand:
+
+```ts
+import { service, tasks } from "taloplex";
+
+service("Board", {
+  id: "board",
+  run: async () => {
+    // On this Mac alone; `curl http://127.0.0.1:7900`.
+    Bun.serve({ hostname: "127.0.0.1", port: 7900, fetch: async () => Response.json(await tasks.list()) });
+    await new Promise(() => {});
+  },
+});
+```
+
+It is up while `config.ts` is on and Taloplex runs, with the window hidden or the screen locked too. Once `run` throws or is done it is run again, in a new process: a second later, then 2, 4, a minute at most.
+It may ask what a section's `rows` may, as it is at that moment, and run programs by `shell.cmd` or bun's own; it cannot write by `files.write` or open a file. 4 at most, each a process of its own.
+
+One that fails within 10 seconds says so on a card, the first time; after that What Runs… does. It is stopped once it has crashed three times in ten minutes (its process died, held over 500 MB with those under it, or gave no sign of life
+for 30 seconds), until you change the file or turn it off and on. A lost connection is no crash. A change that is reloaded starts each anew, once those before have ended. If Taloplex crashes they end too. What one starts ends with it, unless it starts it detached.
+
+Turning `config.ts` on lets its services run. One that a later save adds waits: the card says to turn `config.ts` off and on, which lets it. **What a service reads it can send anywhere, and whoever it lets in sees it.** The state's
+`config_ts.services` never has a word of it.
+
 ### What Runs
 
-With `config_ts` on, ⌘⇧P, What Runs… lists each command, section, status bar item and city layer of `config.ts` and of `config.builtins.ts`, the file that
+With `config_ts` on, ⌘⇧P, What Runs… lists each command, section, status bar item, city layer and service of `config.ts` and of `config.builtins.ts`, the file that
 comes with Taloplex: what sets it off and its line, and at the row's end its last run since Taloplex started (when it ended and how long it took), or
 that it waits for your click, or that yours replaced it. One that failed says why. ↵ opens its source at its line; nothing runs from here. Its rows are never in the state.
 

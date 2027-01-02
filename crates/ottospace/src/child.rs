@@ -176,6 +176,28 @@ impl Drop for Lined {
     }
 }
 
+/// A program in a group of its own: dropped, it ends with all it started.
+pub(crate) struct Group(Child);
+
+impl Group {
+    pub(crate) fn start(mut command: Command) -> std::io::Result<Self> {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command.spawn().map(Self)
+    }
+
+    pub(crate) fn id(&self) -> i32 {
+        self.0.id() as i32
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        // Before it is waited for: until then its group is its own.
+        kill_group(&self.0);
+        let _ = self.0.wait();
+    }
+}
+
 /// Still running. Asked without reaping it: until it is reaped, its id names no other group.
 fn alive(child: &Child) -> bool {
     // SAFETY: `info` is a zeroed `siginfo_t` that `waitid` writes into; `WNOWAIT` leaves it unreaped.

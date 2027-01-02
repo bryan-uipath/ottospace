@@ -267,6 +267,15 @@ impl Listener {
         running.or_else(|| kept(&token_path(home?))).unwrap_or_default()
     }
 
+    /// `secret`, read where it is asked for.
+    pub(crate) fn secret_later(&self, home: Option<PathBuf>) -> Box<dyn Fn() -> String + Send> {
+        let running = self.running.as_ref().map(|running| running.token.clone());
+        Box::new(move || {
+            let of_file = || kept(&token_path(home.as_deref()?));
+            running.clone().or_else(of_file).unwrap_or_default()
+        })
+    }
+
     /// A device waits for a new task's line to be read: the loop keeps looking (`Workspace::load`).
     pub(crate) fn filing(&self) -> bool {
         !self.filing.is_empty()
