@@ -29,3 +29,5 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # App icons are drawn to a CGImage, then encoded as PNG. CGEvent: a test run's wheel and held-key
 # events, made and never posted, and the pointer's place; CGEventSource: when the last scroll, click or key came.
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGPath", "CGColor", "libc"] }
+# VP9, for a video Chromium cannot decode (`playable`): libvpx, built from the crate's own source.
+vp9-sys = { version = "0.1.2", features = ["vendored"] }

@@ -168,7 +168,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(displays|display|fill)(\.rs|/)                                   display|draws_on
 /src/(.*/)?zen\.rs$                                                            ^zen_|display
 /src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place|the_cup_in_the_status_bar
-/src/(.*/)?(web|web_scheme|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane|in_chromium|the_page_stops|the_page_says_it_crashed
+/src/(.*/)?(web|web_scheme|videos|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane|in_chromium|the_page_stops|the_page_says_it_crashed
 /src/(.*/)?(explorer|explorer_pane|review|review_pane|tour)(\.rs|/)                        explorer|worktree|review|changes_section
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
 /src/(.*/)?task_name(\.rs|/)                                                renamed_in_its_row
@@ -192,6 +192,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-mac/src/ax_press\.rs$                                      sneak
 ^crates/ottospace-mac/src/trash\.rs$                                         routines_row
 ^crates/ottospace-mac/src/(context_menu|quit)\.rs$                           web_pane
+^crates/ottospace-mac/src/(playable|webm)\.rs$                              an_h264_video
 ^crates/ottospace-mac/src/(speech|mic|app_audio|status_item)\.rs$            transcript|hears|lost_stream|speaks|heard|dictat
 ^crates/ottospace-mac/src/(usage|network)\.rs$                               status_bar
 ^crates/ottospace-mac/src/oslog\.rs$                                         log_says
