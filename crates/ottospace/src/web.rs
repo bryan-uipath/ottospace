@@ -125,7 +125,7 @@ fn unavailable(why: &str, url: &str) -> AnyElement {
         .into_any_element()
 }
 
-pub(crate) use cef_pages::{Pages, before_shutdown};
+pub(crate) use cef_pages::{Pages, before_shutdown, load};
 
 /// A DevTools pane: its pane, the web pane it inspects, on show, focused.
 pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
@@ -2483,6 +2483,31 @@ mod cef_pages {
         }
     }
 
+    /// Loads Chromium's library, once, or says why not. `main` calls it before any thread starts: the library
+    /// replaces the heap's zone as it loads, and a buffer another thread grows meanwhile aborts the app (#1675).
+    pub(crate) fn load() -> Result<(), &'static str> {
+        static LOADED: std::sync::OnceLock<Result<(), &'static str>> = std::sync::OnceLock::new();
+        *LOADED.get_or_init(|| {
+            if std::env::var_os("OTTOSPACE_E2E").is_some() {
+                match std::env::var_os("OTTOSPACE_E2E_WEB") {
+                    None => return Err(TEST_RUN),
+                    // A test's stand-in for a start that failed.
+                    Some(web) if web == "fails" => return Err("Chromium's start failed"),
+                    Some(_) => {}
+                }
+            }
+            let Ok(exe) = std::env::current_exe() else { return Err("No path to this app") };
+            // `LibraryLoader::new` panics on a framework that is not there: looked for first.
+            let framework = "../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework";
+            if exe.parent().is_none_or(|dir| dir.join(framework).canonicalize().is_err()) {
+                return Err(NO_FRAMEWORK);
+            }
+            // Kept loaded for the app's life.
+            let loader = Box::leak(Box::new(library_loader::LibraryLoader::new(&exe, false)));
+            if loader.load() { Ok(()) } else { Err("Chromium's framework did not load") }
+        })
+    }
+
     impl Pages {
         /// Starts Chromium, once, on the main thread after GPUI made `NSApp` (its class speaks
         /// Chromium's `CrAppProtocol`), as the app starts: started later (in a draw), Chromium's
@@ -2497,25 +2522,8 @@ mod cef_pages {
         }
 
         fn started(persist: bool) -> Self {
-            if std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_E2E_WEB").is_none() {
-                return Pages::Off(TEST_RUN);
-            }
-            // A test's stand-in for a start that failed.
-            if std::env::var_os("OTTOSPACE_E2E").is_some()
-                && std::env::var_os("OTTOSPACE_E2E_WEB").is_some_and(|web| web == "fails")
-            {
-                return Pages::Off("Chromium's start failed");
-            }
-            let Ok(exe) = std::env::current_exe() else { return Pages::Off("No path to this app") };
-            // `LibraryLoader::new` panics on a framework that is not there: looked for first.
-            let framework = "../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework";
-            if exe.parent().is_none_or(|dir| dir.join(framework).canonicalize().is_err()) {
-                return Pages::Off(NO_FRAMEWORK);
-            }
-            // Kept loaded for the app's life.
-            let loader = Box::leak(Box::new(library_loader::LibraryLoader::new(&exe, false)));
-            if !loader.load() {
-                return Pages::Off("Chromium's framework did not load");
+            if let Err(why) = load() {
+                return Pages::Off(why);
             }
             let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
             // Chromium's profile in ottospace's folder: by default CEF writes ~/Library/Application Support/CEF.
