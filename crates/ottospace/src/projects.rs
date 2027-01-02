@@ -156,7 +156,8 @@ impl Workspace {
                 ideas: None,
             };
             self.dispatch(set, Origin::System, window, cx);
-            let none = Action::SetNotesFiles { resources: Vec::new(), files: BTreeMap::new() };
+            let at = dir.as_ref().and_then(|dir| dir.to_str()).map(String::from);
+            let none = Action::SetNotesFiles { dir: at, resources: Vec::new(), files: BTreeMap::new() };
             self.dispatch(none, Origin::System, window, cx);
             self.dispatch(Action::SetTodos { note: None, listed: Vec::new() }, Origin::System, window, cx);
             (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
@@ -202,7 +203,8 @@ impl Workspace {
                 window,
                 cx,
             );
-            self.dispatch(Action::SetNotesFiles { resources, files }, Origin::System, window, cx);
+            let at = dir.as_ref().and_then(|dir| dir.to_str()).map(String::from);
+            self.dispatch(Action::SetNotesFiles { dir: at, resources, files }, Origin::System, window, cx);
             let (note, listed) = todos.unzip();
             let set = Action::SetTodos { note, listed: listed.unwrap_or_default() };
             self.dispatch(set, Origin::System, window, cx);

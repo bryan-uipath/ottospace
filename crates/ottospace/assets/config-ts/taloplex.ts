@@ -170,7 +170,8 @@ const sound = (value: unknown) => JSON.parse(JSON.stringify(value ?? null, (_, o
 /** A press of one of `run`'s, or a call of Taloplex's, if it is right. */
 function pressed(press: any, run: SectionOptions["run"] = {}, wrong: (what: string) => Error): Act {
   const { run: name, call, with: given = [] } = press;
-  if (call !== undefined && (call !== "tasks.new" || name !== undefined)) throw wrong("its press's call is not tasks.new alone");
+  if (call !== undefined && (!["tasks.new", "explorer.open"].includes(call) || name !== undefined)) throw wrong("its press's call is not tasks.new or explorer.open alone");
+  if (call === "explorer.open" && !(typeof given?.[0]?.folder === "string" && given[0].folder.startsWith("/"))) throw wrong("its explorer.open has no folder by its full path");
   if (call === undefined && (typeof name !== "string" || !Object.hasOwn(run, name))) throw wrong("its press runs nothing of its section's run");
   if (!Array.isArray(given) || JSON.stringify(given).length > 4000) throw wrong("its press's with is not a list of 4,000 characters of JSON at most");
   return { ...(call ? { call } : { run: name }), with: given.map(sound) } as Act;

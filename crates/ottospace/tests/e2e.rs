@@ -41992,7 +41992,7 @@ fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
     otto.user_key("escape");
     let closed = ["heading 0", "row 1", "row 1", "heading 0", "heading 1"];
     let rows = otto.wait_for("both to-dos", |o| lines(o, &closed));
-    assert_eq!((&rows[1]["actions"], &rows[4]["actions"]), (&json!(2), &json!(5)));
+    assert_eq!((&rows[1]["actions"], &rows[4]["actions"]), (&json!(2), &json!(6)));
     let began = std::time::Instant::now();
     otto.user_click(at(rect(&rows[4]["row"]), 0.3, 0.5));
     let open = [&closed[..], &["row 2", "row 2", "task 2"]].concat();
@@ -42016,6 +42016,22 @@ fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
         let active = state["active"].as_u64()? as usize;
         (state["tabs"][active]["space"]["kind"] == "task").then_some(())
     });
+    // Open in a workspace: the project's files, in one of its own; asked again, the same one.
+    for _ in 0..2 {
+        otto.user_click(at(otto.control("rail:own-1"), 0.5, 0.5));
+        let rows = otto.wait_for("the rows again", |o| lines(o, &open));
+        otto.mouse("move", at(rect(&rows[4]["row"]), 0.3, 0.5));
+        otto.user_click(at(otto.wait_for("its menu's button", |o| o.control_opt("own-menu:4")), 0.5, 0.5));
+        otto.user_click(at(otto.wait_for("its menu", |o| o.control_opt("row-menu:2")), 0.5, 0.5));
+        otto.wait_for("its files in a workspace", |o| {
+            let drawn = o.drawn();
+            let state = &drawn["state"];
+            let kind = &state["tabs"][state["active"].as_u64()? as usize]["space"]["kind"];
+            let explorers = drawn["explorers"].as_object()?;
+            let paths: Vec<&Value> = explorers.values().map(|explorer| &explorer["paths"]).collect();
+            (kind == "workbook" && paths == [&json!(["plan.md", "README.md"])]).then_some(())
+        });
+    }
 }
 
 /// The Factories section (`factories` flag): a made-up factory with nothing wrong, and one with a problem that

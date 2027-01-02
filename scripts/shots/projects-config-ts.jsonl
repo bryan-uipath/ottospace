@@ -52,3 +52,11 @@
 {"cmd":"key","keys":"b o o k space t h e space r o o m","as":"user"}
 {"settle":500}
 {"shot":"typing"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"hover":{"rect":"config_ts.sections.1.rows.6.row"}}
+{"settle":300}
+{"click":"own-menu:6"}
+{"settle":300}
+{"click":"row-menu:2"}
+{"settle":1000}
+{"shot":"workspace"}

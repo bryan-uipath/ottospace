@@ -4120,8 +4120,9 @@ pub enum Action {
         text: Option<String>,
         report: Option<crate::routines::Report>,
     },
-    /// The resources of the notes folder, and what each unfolded folder holds, by its path. The shell's alone.
+    /// The notes folder's path, its resources, and what each unfolded folder holds, by its path. The shell's alone.
     SetNotesFiles {
+        dir: Option<String>,
         resources: Vec<crate::projects::Project>,
         files: std::collections::BTreeMap<String, Vec<crate::projects::File>>,
     },
@@ -14793,7 +14794,8 @@ impl Model {
             | Action::AskTodoWritten { .. }
             | Action::SettingUnwritten { .. }
             | Action::AskIdeaFiled { .. }) => self.ask_bar_act(action, effects),
-            Action::SetNotesFiles { resources, files } => {
+            Action::SetNotesFiles { dir, resources, files } => {
+                self.projects.dir = dir;
                 let selected = self.list_row();
                 self.projects.set_files(resources, files);
                 self.list_back(selected);
@@ -22450,7 +22452,7 @@ mod tests {
             Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
             Action::SetProjects { unread: false, on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
-            Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
+            Action::SetNotesFiles { dir: None, resources: Vec::new(), files: Default::default() },
             Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetFactories { on: true, listed: Vec::new() },

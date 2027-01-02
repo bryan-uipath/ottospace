@@ -1668,7 +1668,7 @@ else the first pane there showing a file or page. An agent's several summaries s
 ⌘O (⌘⇧O: below), File Explorer in the palette or the View menu, or **Open in explorer** in a Repos row's
 right click opens a pane of the checkout's tree: the tab's checkout, else its space's (a task's
 worktree, a workspace's default). Only a checkout the Repos section lists; elsewhere a notice
-says so.
+says so. A project's **Open in a workspace** ([Projects](#projects), on `config.ts`) shows its folder of your notes the same way, without git's marks.
 
 - Folders first, then files, by name as a person sorts them (`f2` before `f10`); a Codicon by kind
   (folder open or closed, markdown, code, picture, text, link).
@@ -2435,7 +2435,7 @@ and archives nothing yet, and leaves out ideas.
 - **New to-do**, **New project…** and **New area…** are in the header's +, each on its heading's + too (and, with nothing yet, as rows). A name makes its
   folder with a first note, which opens; a to-do's line waits for the next, until an empty ↵ or Esc.
 - A to-do's menu (⋯ on hover, or a right click): **Start a task…**, the new-task box with its words, and **Edit…**.
-- A project's or area's: **New task…** (its + on hover), **Open its note**, **New note…**, **New folder…** and **Reveal in Finder**; a folder in one has the last three.
+- A project's or area's: **New task…** (its + on hover), **Open its note**, **Open in a workspace** (its files in an [explorer](#file-explorer), its note beside them, in a workspace of its own, or where they are open already), **New note…**, **New folder…** and **Reveal in Finder**; a folder in one has **Open in explorer** and the last three.
 - A project's row says what is in flight, in whichever repositories: `1 needs you +5`, and on hover `1 needs you · 2 running · 3 queued` (queued: in Later, on hold or snoozed). Open, each task says its repository.
 
 Its code: `~/.ottospace/node_modules/taloplex/projects.builtins.ts`.
@@ -2831,6 +2831,7 @@ section("Notes", {
   With `input: { hint: "Note title" }` a line is typed in the list first, and the function is given it last; `text` starts it, `again: true` asks for the next after ↵. If the function throws, the line is there again.
   The section's own `actions` are its header's +, and rows while it is empty.
 - `press: { call: "tasks.new", with: [{ project: "atlas", text: "Call back" }] }` opens the new-task box for that project, with that text: no function runs, and you start the task.
+- `press: { call: "explorer.open", with: [{ folder: "/Users/me/notes/projects/atlas", workspace: "Atlas" }] }` shows that folder's files: a checkout Repos lists, or a folder of your notes (`notes_dir`), nothing else. With `workspace`, in a new one of that name, or where it is open already; without, beside what you are in. `file: "/…/README.md"` shows beside it as it opens.
 - `rows: "later"`: the rows are read only once the heading is open. `rows` is given `{ unfolded }`, the `key` (or title) of each heading that is, and runs again as you open one.
 - `{ task: 12, detail: "app" }` in place of a row: that open task, drawn as Projects draws it, with `detail` at its end if you like; a click goes to it.
 - `count`: how many a heading says it holds, in place of those there. One with an icon or a fact, as a folder, says none without it.

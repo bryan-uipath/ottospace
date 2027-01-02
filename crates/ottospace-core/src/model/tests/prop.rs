@@ -4806,7 +4806,9 @@ const MAKERS: &[Make] = &[
             |g: &mut Gen| crate::projects::File { name: g.rng.pick(&["a.md", "b"]).into(), folder: g.rng.coin() };
         let resources = resources.map(resource).collect();
         let files = (0..g.rng.below(3)).map(|_| (g.project_path(), (0..g.rng.below(3)).map(|_| file(g)).collect()));
-        Action::SetNotesFiles { resources, files: files.collect() }
+        let files = files.collect();
+        let dir = g.rng.coin().then(|| g.project_path());
+        Action::SetNotesFiles { dir, resources, files }
     },
     |_| Action::IdeasSave,
     |g| {
