@@ -20,8 +20,8 @@ const PROFILE: &str = r#"(version 1)
   (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom"))
 (allow file-write* (literal "/dev/null"))"#;
 
-/// As `PIPED`, and closes each other file Taloplex has open, which the box would not hold back; and ends a run that
-/// outlives Taloplex. `bash`, as another `sh` may not close one over 9.
+/// As `PIPED`, and closes each other file Taloplex has open, which the box would not hold back. `bash`, as another
+/// `sh` may not close one over 9. `-t` ends a run that works on after Taloplex is gone: processor time, so one that waits stays.
 const ALONE: &str = r#"exec 3<&0 </dev/null || exit 1
 for fd in /dev/fd/*; do
   fd=${fd##*/}
@@ -30,8 +30,8 @@ for fd in /dev/fd/*; do
 done
 ulimit -t 300 && exec "$@""#;
 
-/// The most objects and commas in what a run gives: read, an empty pin takes some fifty times its text.
-const MOST_GIVEN: [(u8, usize); 2] = [(b'{', 100_000), (b',', 1_000_000)];
+/// The most objects, lists and commas in a line of a run: read, an empty pin takes some fifty times its text.
+const MOST_GIVEN: [(u8, usize); 3] = [(b'{', 100_000), (b'[', 100_000), (b',', 1_000_000)];
 /// The most a run keeps: each `store.set` writes the file.
 const MOST_SETS: usize = 100;
 
@@ -112,10 +112,15 @@ fn said(bun: &Path, text: &str, call: Option<(Pins, Reach)>, stop: &dyn Fn() -> 
     let ended = child::run_fed(command, None, timeout, MAX_SAID, stop, false)
         .map_err(|why| why.replacen("bash ", "bun ", 1))?;
     let said = heard.join().ok().flatten().ok_or("what it gave is over 16 MB, or no text")?;
-    if MOST_GIVEN.iter().any(|(mark, most)| said.bytes().filter(|byte| byte == mark).count() > *most) {
+    if too_much(&said) {
         return Err("it gave too much".into());
     }
     answered(&said, &ended, &dir)
+}
+
+/// Asked before a line is read as JSON.
+fn too_much(line: &str) -> bool {
+    MOST_GIVEN.iter().any(|(mark, most)| line.bytes().filter(|byte| byte == mark).count() > *most)
 }
 
 /// Answers each line of `pipe` until the one that is what the run gave, `{"said":…}`: that, as JSON, empty if it ended
@@ -144,6 +149,9 @@ fn serve(pipe: &UnixStream, reach: Option<&Reach>) -> Option<String> {
 
 /// By name, so that a call to come is refused until it is let in here.
 fn allowed(line: &str, reach: &Reach, sets: &mut usize) -> Result<String, Refused> {
+    if too_much(line) {
+        return Err(Refused::TooBig);
+    }
     match ask(line)? {
         Ask::Store(Call::Set { .. }) if *sets == MOST_SETS => Err(Refused::Busy),
         Ask::Store(call) => {
@@ -228,11 +236,15 @@ await on(() => writeFileSync("{dir}/made", ""));
 await on(() => writeFileSync(import.meta.dir + "/said.json", "{{}}"));
 await on(() => {{ const ran = spawnSync("/bin/ls"); if (ran.error) throw ran.error; }});
 await on(() => {{ const ran = spawnSync(process.execPath, ["--version"]); if (ran.error) throw ran.error; }});
-await on(() => fstatSync({open}));
+await on(() => {{
+  const had = (fd) => {{ try {{ return fstatSync(fd).ino === {inode}; }} catch {{ return false; }} }};
+  if (!Array.from({{ length: 1024 }}, (_, fd) => fd).some(had)) throw new Error("none");
+}});
 await on(() => fetch("http://127.0.0.1:{port}", {{ signal: AbortSignal.timeout(1000) }}));
 await on(() => readFileSync(import.meta.dir + "/config.ts"));
 cityLayer(tried.join(" ") + " " + Object.keys(process.env).filter((key) => key !== "NO_COLOR").length, {{ pins: () => [] }});"#,
             dir = dir.display(),
+            inode = std::os::unix::fs::MetadataExt::ino(&secret.metadata().unwrap()),
             port = server.local_addr().unwrap().port()
         );
         let run = |bun: &Path, text: &str| run(bun, text, &|| false);
@@ -322,9 +334,15 @@ cityLayer("Mine", {
             pins(&bun, &text, Pins { title: "Mine", repo: ["/nowhere", "app"], action: None }, reach, &|| false)
         };
         // By the pipe itself: `host.ts` has a limit of its own.
-        let many =
-            r#"() => { writeFileSync(3, `{"said":{"pins":[${"{},".repeat(100_000)}{}]}}\n`); process.exit(0); }"#;
-        assert_eq!(read(many).unwrap_err(), "it gave too much");
+        for many in [r#""{},".repeat(100_000)"#, r#""[".repeat(100_000)"#] {
+            let gives = format!(
+                "() => {{ writeFileSync(3, `{{\"said\":{{\"pins\":[${{{many}}}{{}}]}}}}\\n`); process.exit(0); }}"
+            );
+            assert_eq!(read(&gives).unwrap_err(), "it gave too much");
+        }
+        let reach = Reach { data: None, checkout: Checkout::at("/nowhere") };
+        let asked = format!(r#"{{"op":"repo_files","a":{}"#, "[".repeat(100_001));
+        assert_eq!(allowed(&asked, &reach, &mut 0), Err(Refused::TooBig), "before it is read: it is no JSON");
         let keeps = r#"async () => {
   let kept = 0;
   try { for (;; kept++) await store.set("a", kept); } catch (thrown) { return [{ path: "a", title: `${kept} ${thrown.code}` }]; }

@@ -3052,7 +3052,7 @@ cityLayer("To do", {
 ```
 
 It needs no yes, as it reaches nothing: it runs in macOS's sandbox, where it reads none of your files, writes and starts nothing, and has no network. What it has is `files()`, the files git
-tracks, `read(paths)`, their texts (16 MB at most a call; null for one git does not track, as `.env`), both of the checkout the city shows, and a `store` of its own, one for the repository and its worktrees. `node:fs` reads none of them, and every other call fails
+tracks, `read(paths)`, their texts (16 MB at most a call; null for one git does not track, as `.env`), both of the checkout the city shows, and a `store` of its own, one for the repository and its worktrees (100 `set` a run, then `busy`). `node:fs` reads none of them, and every other call fails
 as `not_approved`; nor may a pin have a `url`. Your own `config.ts` has `files` and `read` too. City layers alone for now.
 
 The file is the one in the repository's own folder, in its worktrees' cities too, so an agent's edit in a worktree runs nothing until it is merged and pulled there; neither it nor its folder may be a link. A worktree listed in Repos without its repository's folder has none. It is read while a city of the repository is on
