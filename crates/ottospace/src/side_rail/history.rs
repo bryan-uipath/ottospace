@@ -142,7 +142,7 @@ impl Workspace {
         let stands = self.model.rail_stands(crate::now_ms())?;
         let line = div().flex().items_center().text_xs().text_color(rgb(theme::MUTED));
         let line = match stands.pr {
-            Some(pr) => Some(line.child(self.rail_pr_mark(dir, pr, cx)).children(self.rail_refresh(dir, cx))),
+            Some(pr) => Some(line.child(self.rail_pr_mark(dir, pr, cx)).child(self.rail_refresh(dir, cx))),
             None if stands.says.is_empty() => None,
             None => {
                 let tip = "As of your last git fetch";

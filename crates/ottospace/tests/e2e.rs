@@ -48082,7 +48082,9 @@ fn the_code_view_has_the_history_while_there_is_no_change() {
     until("its merged pull request", &|s| {
         s["history"] == true && s["stands"]["branch"] == "landed" && s["stands"]["says"].as_str().is_some_and(merged)
     });
-    otto.wait_for("its mark", |o| o.controls().into_iter().find(|(id, _)| id == "side-rail:pr"));
+    for mark in ["side-rail:pr", "side-rail:refresh"] {
+        otto.wait_for(mark, |o| o.controls().into_iter().find(|(id, _)| id == mark));
+    }
 }
 
 /// The whole stack in the code view: each commit under the heading of the lowest pull request that has it, over

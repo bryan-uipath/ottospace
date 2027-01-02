@@ -639,8 +639,7 @@ impl Workspace {
     }
 
     /// `↻` after the pull request: GitHub asked again now, for its checks and new pushes; lit while it is.
-    pub(super) fn rail_refresh(&self, dir: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        self.model.shown_pr(dir)?;
+    pub(super) fn rail_refresh(&self, dir: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let asking = self.model.prs_refreshing(dir);
         let failed = self.model.prs_unread(dir);
         let came = self.model.pr_repo(dir).and_then(|repo| self.prs.came(repo));
@@ -662,7 +661,7 @@ impl Workspace {
             .child("↻")
             .child(self.rail_mark("refresh".into()))
             .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))));
-        Some(button.on_click(cx.listener(|this, _, window, cx| this.rail_refresh_press(window, cx))))
+        button.on_click(cx.listener(|this, _, window, cx| this.rail_refresh_press(window, cx)))
     }
 
     pub(super) fn rail_refresh_press(&mut self, window: &Window, cx: &mut Context<Self>) {

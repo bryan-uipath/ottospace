@@ -125,6 +125,11 @@ impl Model {
             && !self.rail_held_commits().is_empty()
     }
 
+    /// How far behind it is can show: over the list, or a commit of it while there is no change.
+    fn rail_says_behind(&self) -> bool {
+        self.rail_history_listed() || self.rail_past().is_some() && self.rail_clean().is_some()
+    }
+
     /// The commit of it being read: picked from it.
     pub fn rail_past(&self) -> Option<&Commit> {
         let reading = &self.side_rail.reading;
@@ -152,7 +157,7 @@ impl Model {
 
     /// The same for its count alone: a fetch moves the base, not the checkout.
     pub fn rail_history_recount(&self) -> Option<Asked> {
-        let held = self.rail_held().filter(|held| held.base.is_some() && self.rail_history_listed())?;
+        let held = self.rail_held().filter(|held| held.base.is_some() && self.rail_says_behind())?;
         let (root, head, base) = (held.root.clone(), held.head.clone(), held.base.clone());
         Some(Asked { root, head, base, skip: 0, count: true })
     }
@@ -231,16 +236,17 @@ impl Model {
             let then = pr.merged_ms().map(|at| crate::activity::ago(at, now));
             return Some(Stands::of(branch, StandsPr { word: "Merged", number: pr.number, then }));
         }
-        let clean = self.rail_history_listed() || self.rail_past().is_some() && self.rail_clean().is_some();
-        let says = if clean { self.rail_behind(branch.as_deref())? } else { String::new() };
+        let says = if self.rail_says_behind() { self.rail_behind(branch.as_deref())? } else { String::new() };
         (branch.is_some() || !says.is_empty()).then_some(Stands { branch, says, pr: None })
     }
 
     /// The branch's merged pull request, with nothing committed since.
     fn rail_merged(&self, root: &str) -> Option<&crate::prs::Pr> {
-        let read = self.checkout_branch(root)?.oid.as_ref();
-        let head = self.change_at(At::Rail).and_then(|change| change.local_head.as_ref()).or(read);
-        self.checkout_merged(root).filter(|pr| head.is_some() && pr.head_ref_oid.as_ref() == head)
+        let branch = self.checkout_branch(root)?;
+        // Two reads of its commit, GitHub's and the change's: while they differ, one is old.
+        let moved = |change: &crate::review::Change| change.local.is_some() && change.local_head != branch.oid;
+        let agree = !self.change_at(At::Rail).is_some_and(|change| moved(&change));
+        self.checkout_merged(root).filter(|pr| agree && crate::prs::at_head(pr, branch))
     }
 
     fn rail_behind(&self, branch: Option<&str>) -> Option<String> {
@@ -499,6 +505,7 @@ mod tests {
         step(&mut m, Step::Commit { id: id(2) });
         assert!(m.rail_past().is_some());
         assert_eq!(says(&m), behind, "a commit of it open");
+        assert!(m.rail_history_recount().is_some(), "and counted again");
         step(&mut m, Step::Commit { id: None });
         // Pushed by another name: its name here.
         let branch = crate::prs::Branch {
