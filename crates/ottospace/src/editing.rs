@@ -327,16 +327,19 @@ impl Workspace {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
         });
         for (file, save, saved) in done {
-            self.save_seen(&file, &saved);
+            self.save_seen(&file, save, &saved);
             self.dispatch(Action::ViewerSaved { file, save, saved }, Origin::System, window, cx);
             cx.notify();
         }
     }
 
     /// What a save of `file` did, to every pane on it.
-    fn save_seen(&mut self, file: &str, saved: &Saved) {
+    fn save_seen(&mut self, file: &str, save: u64, saved: &Saved) {
+        let own = self.model.saves_as(file, save);
         for pane in self.model.file_viewers(file) {
             match saved {
+                // A rename's, queued before the pane was on it: what it shows is from before.
+                Saved::Written { .. } if !own => self.viewer_reread(pane),
                 // What it wrote is no change to read again.
                 Saved::Written { stamp } | Saved::Displaced { stamp, .. } => self.viewer_written(pane, *stamp),
                 Saved::Changed { .. } => self.viewer_reread(pane),
@@ -354,7 +357,7 @@ impl Workspace {
             for (file, save, saving) in std::mem::take(&mut self.saves) {
                 match saving.recv_timeout(std::time::Duration::from_secs(2)) {
                     Ok(saved) => {
-                        self.save_seen(&file, &saved);
+                        self.save_seen(&file, save, &saved);
                         act(self, Action::ViewerSaved { file, save, saved });
                     }
                     Err(_) => self.saves.push((file, save, saving)),
