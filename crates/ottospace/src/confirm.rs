@@ -96,12 +96,12 @@ impl Workspace {
         // Fn counts as a modifier the core has no name for: with it no key is a yes.
         let mods = Mods { shift: m.shift || m.function, ..crate::mods(m) };
         match () {
-            _ if let Some(less) = confirm.less()
+            _ if let Some(other) = confirm.other()
                 && origin == Origin::User
                 && key.key == "enter"
                 && mods == (Mods { cmd: true, shift: true, ..Mods::default() }) =>
             {
-                Some(less.action)
+                Some(other.action)
             }
             _ if confirm.deliberate() => Confirm::answer_delete(&key.key, mods, origin),
             _ => Confirm::answer(&key.key, mods, origin),
@@ -240,6 +240,19 @@ impl Workspace {
                 .child("This version only: once the file changes, it is off until you turn it on again.")
                 .child("Status bar items and lists of tags also run by themselves: on a timer while they are on show, items also as the Mac's load changes, and lists as Taloplex starts. A tagged task's list may send its agent more as it starts.");
             let says = "It runs as you, with your files and network, and can read your windows' titles.";
+            (confirm.title(), says, Some(body))
+        } else if let Some((folder, _)) = &confirm.checkout {
+            // "Run this checkout's built-ins?": which checkout, and what each yes is to.
+            let body = muted()
+                .child(
+                    div()
+                        .font_family(crate::terminal::font_family())
+                        .child(crate::routines::short(folder, &crate::config::user_home())),
+                )
+                .child("This version only: a later save waits until you ask for it here again.")
+                .child("Each save too: any agent or program that can edit the checkout can run code as you.")
+                .child("What runs now stays until the new ones have run without an error.");
+            let says = "config.builtins.ts of the checkout runs in place of the app's own. It runs as you, with your files and network.";
             (confirm.title(), says, Some(body))
         } else if confirm.config_ts_items.is_some() {
             // "Let these run by themselves?": each item of the status bar that waits, and how often.
@@ -420,11 +433,11 @@ impl Workspace {
             [] => purpose.into(),
         };
         // Three buttons take a form's width.
-        let width = if confirm.less().is_some() { ui::dialog::FORM } else { ui::dialog::QUESTION };
+        let width = if confirm.other().is_some() { ui::dialog::FORM } else { ui::dialog::QUESTION };
         let [no, yes] = confirm.answers();
         let answers = [
             Some((0, "confirm:no", no)),
-            confirm.less().map(|less| (3, "confirm:less", less)),
+            confirm.other().map(|other| (3, "confirm:other", other)),
             Some((1, "confirm:yes", yes)),
         ];
         let answers = answers.into_iter().flatten().map(|(at, id, answer)| {

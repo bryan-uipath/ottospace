@@ -50,7 +50,7 @@ enum Tell {
 }
 
 /// Where a file's text is, by its name and hash; `Err`: why it is not.
-pub(crate) type Texts = Box<dyn Fn(&str, &str) -> Result<String, String> + Send>;
+pub(crate) type Texts = Box<dyn Fn(&str, &str) -> Result<crate::config_ts::Text, String> + Send>;
 
 /// The thread that keeps the process. Dropped, both end.
 pub(crate) struct Live {

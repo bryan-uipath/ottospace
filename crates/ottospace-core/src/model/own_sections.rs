@@ -653,6 +653,11 @@ impl Model {
     }
 
     /// After what is registered changed: numbers for new titles, and what is no longer there goes.
+    /// Taloplex's own are another text now: read again, the lines there until then.
+    pub(super) fn own_again(&mut self) {
+        self.own.asked.take_if(|asked| asked.of.hash.is_none());
+    }
+
     pub(super) fn own_settle(&mut self) {
         let all = self.config_ts_sections().iter().chain(self.config_ts_sections_built_in());
         let new: Vec<String> = all.map(|own| own.title.clone()).collect();
@@ -721,6 +726,7 @@ mod tests {
         step(
             &mut m,
             Step::BuiltIn {
+                of: None,
                 said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
             },
         );
@@ -1044,7 +1050,7 @@ mod tests {
     fn the_one_being_tried_is_there_with_the_flag_alone() {
         let mut m = Model::default();
         let sections = vec![own("Skills"), own(TRIED)];
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { sections, ..Registered::default() }) });
+        step(&mut m, Step::BuiltIn { of: None, said: Ok(Registered { sections, ..Registered::default() }) });
         assert_eq!(m.own_sections().len(), 2);
         let features = Features::all().only(|feature| feature != Feature::ConfigTs);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
@@ -1103,6 +1109,7 @@ mod tests {
         step(
             &mut m,
             Step::BuiltIn {
+                of: None,
                 said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
             },
         );
@@ -1123,6 +1130,7 @@ mod tests {
         step(
             &mut m,
             Step::BuiltIn {
+                of: None,
                 said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
             },
         );
@@ -1143,6 +1151,7 @@ mod tests {
         step(
             &mut m,
             Step::BuiltIn {
+                of: None,
                 said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
             },
         );
@@ -1182,7 +1191,10 @@ mod tests {
         assert_eq!(step(&mut m, asks("One")), []);
         assert!(m.panes.is_empty());
         let commands = vec![Own { title: "One".into(), key: None }];
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands, sections: vec![], ..Registered::default() }) });
+        step(
+            &mut m,
+            Step::BuiltIn { of: None, said: Ok(Registered { commands, sections: vec![], ..Registered::default() }) },
+        );
         m.update(Action::ConfigTs(Step::Key { title: "One".into(), built_in: true }).sent_by(Origin::User));
         m.keys = true;
         let told = step(&mut m, asks("One"));

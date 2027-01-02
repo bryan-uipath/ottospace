@@ -188,13 +188,22 @@ impl Model {
 
     /// Its source, at its line, in the viewer. `folder`: Taloplex's own.
     pub(super) fn what_open(&mut self, row: &Row, folder: &str, effects: &mut Vec<Effect>) {
-        let file = if row.what.built_in { format!("node_modules/taloplex/{}", row.file()) } else { "config.ts".into() };
+        let checkout =
+            self.own_checkout.read.as_ref().filter(|_| row.what.built_in && self.own_checkout.runs.is_some());
+        let file = match checkout {
+            Some(of) => format!("{}/{}/{}", of.folder, super::own_checkout::FOLDER, row.file()),
+            None if row.what.built_in => format!("{folder}/node_modules/taloplex/{}", row.file()),
+            None => format!("{folder}/config.ts"),
+        };
         // A save that failed left the file another text than the one on: its lines are not these.
-        let same = row.what.built_in || self.config_ts_reloads().1;
+        let same = match checkout {
+            Some(_) => self.own_checkout().is_some_and(|(_, current)| current),
+            None => row.what.built_in || self.config_ts_reloads().1,
+        };
         // As it is now: a reload while the list was open may have moved it.
         let line = self.what_runs().into_iter().find(|now| now.what == row.what).and_then(|now| now.line);
         let at = line.filter(|_| same).and_then(|line| Lines::new(line, line));
-        self.open_file(format!("{folder}/{file}"), Axis::Right, None, false, at, false, effects);
+        self.open_file(file, Axis::Right, None, false, at, false, effects);
     }
 }
 
@@ -227,7 +236,7 @@ mod tests {
     fn model() -> Model {
         let mut m = Model::default();
         let ours = vec![command("One", None), command("Two", Some("cmd-ctrl-shift-y"))];
-        step(&mut m, Step::BuiltIn { said: Ok(ours.into()) });
+        step(&mut m, Step::BuiltIn { of: None, said: Ok(ours.into()) });
         let hash = Some("a".to_string());
         let items = Allowed::default();
         step(&mut m, Step::Read { file: hash.clone(), on: hash, reloads: true, saved: false, items });
@@ -272,7 +281,7 @@ mod tests {
             layers: vec![OwnLayer { title: "Sentry".into(), ..OwnLayer::default() }],
             ..Registered::default()
         };
-        step(&mut m, Step::BuiltIn { said: Ok(layers()) });
+        step(&mut m, Step::BuiltIn { of: None, said: Ok(layers()) });
         step(&mut m, Step::Ran { hash: "a".into(), said: Ok(layers()), taken: vec![] });
         let what = What { of: Of::Layer, built_in: false, id: "Sentry".into() };
         step(&mut m, Step::Ended { what, last: Last { at: 7, took: 400, failed: None } });

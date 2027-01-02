@@ -417,7 +417,7 @@ mod tests {
             sections: serde_json::from_str(sections).expect("sections"),
             ..Registered::default()
         });
-        m.update(Action::ConfigTs(Step::BuiltIn { said }).sent_by(Origin::System));
+        m.update(Action::ConfigTs(Step::BuiltIn { of: None, said }).sent_by(Origin::System));
     }
 
     /// The left rail with room for `cells`, Skills, Calendar and Changes its tools, and a pane.
