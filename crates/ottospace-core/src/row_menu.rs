@@ -165,6 +165,8 @@ pub enum Item {
     RunSlower,
     /// A row of a city's layers menu.
     CityLayer(crate::city_layers::Pick),
+    /// There, the repository's own `config.ts`, which fails: why, and a click opens it.
+    RepoConfig,
     /// There, a layer of `config.ts`, by its number (`own_layers`).
     OwnLayer(u16),
     /// One of `MenuOf::CityPins`, by its place in the read.
@@ -352,6 +354,7 @@ impl Item {
             Item::FullSpeed(_) => "full_speed",
             Item::RunSlower => "run_slower",
             Item::CityLayer(_) => "city_layer",
+            Item::RepoConfig => "repo_config",
             Item::OwnLayer(_) => "own_layer",
             Item::CityPin(_) => "city_pin",
             Item::Notice(_) => "notice",
@@ -464,6 +467,7 @@ impl Item {
             Item::FullSpeed(_) => "Full speed",
             Item::RunSlower => "Run slower",
             Item::CityLayer(_) => "Layer",
+            Item::RepoConfig => "config.ts failed",
             Item::OwnLayer(_) => "Layer of config.ts",
             Item::CityPin(_) => "Pin",
             Item::Notice(_) => "Notice",
@@ -852,7 +856,8 @@ impl Model {
                     .filter(|pick| !heated || !matches!(pick, crate::city_layers::Pick::Rest(_)));
                 let dir = self.empty_folder(*at).unwrap_or_default();
                 let own = self.own_layers_at(dir).into_iter().map(|own| Item::OwnLayer(own.id));
-                return picks.map(Item::CityLayer).chain(own).collect();
+                let failed = self.repo_layers_failed(dir).map(|_| Item::RepoConfig);
+                return picks.map(Item::CityLayer).chain(own).chain(failed).collect();
             }
             MenuOf::CityPins { pins, .. } => return pins.iter().map(|pin| Item::CityPin(*pin as u16)).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
@@ -1077,8 +1082,18 @@ impl Model {
             Item::OwnLayer(id) => {
                 let MenuOf::CityLayers(at) = &menu.row else { return String::new() };
                 let on = self.empty_folder(*at).is_some_and(|dir| self.city_layer_on(dir, id).is_some());
-                let title = self.own_layer(id).map(|own| own.layer.title.as_str()).unwrap_or_default();
-                format!("{}config.ts: {title}", if on { "✓ " } else { "" })
+                let own = self.own_layer(id);
+                let title = own.map(|own| own.layer.title.as_str()).unwrap_or_default();
+                let of = own.and_then(|own| self.repos.iter().find(|repo| Some(repo.path.as_str()) == own.repo));
+                let of = of.map_or("config.ts", |repo| &repo.name);
+                format!("{}{of}: {title}", if on { "✓ " } else { "" })
+            }
+            Item::RepoConfig => {
+                let MenuOf::CityLayers(at) = &menu.row else { return String::new() };
+                let dir = self.empty_folder(*at).unwrap_or_default();
+                let (repo, failed) = (self.layers_repo(dir), self.repo_layers_failed(dir));
+                let Some((repo, (_, why))) = repo.zip(failed) else { return String::new() };
+                crate::ax::truncate(&format!("{}: failed: {why}", repo.name), MENU_TITLE)
             }
             Item::CityPin(at) => {
                 let MenuOf::CityPins { at: city, layer, pins, .. } = &menu.row else { return String::new() };
@@ -1493,6 +1508,11 @@ impl Model {
                 let folder = self.empty_folder(*at)?.to_string();
                 return Some(Action::ConfigTs(Step::Layer { folder, layer: *layer }));
             }
+            (MenuOf::CityLayers(at), Item::RepoConfig) => {
+                let (path, _) = self.repo_layers_failed(self.empty_folder(*at)?)?;
+                let (axis, beside) = (crate::layout::Axis::Right, crate::model::own_layers::pane_of(*at));
+                return Some(Action::OpenFile { path, axis, beside, reuse: false, at: None, owner: None, tab: false });
+            }
             (MenuOf::CityPins { at, layer, read, browser, .. }, Item::CityPin(pin)) => {
                 let (folder, pin) = (self.empty_folder(*at)?.to_string(), usize::from(*pin));
                 let beside = crate::model::own_layers::pane_of(*at);
@@ -1850,6 +1870,10 @@ impl Model {
         }
         match action {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, crate::Axis::Right, effects),
+            // The repository's own config.ts, which fails.
+            Action::OpenFile { path, axis, beside, .. } => {
+                self.open_file(path, axis, beside, false, None, false, effects)
+            }
             Action::RoutineDiff { name } => self.routine_diff(&name, effects),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),

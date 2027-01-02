@@ -43316,6 +43316,76 @@ fn config_ts_gives_a_city_heat_in_place_of_its_ground() {
     cool();
 }
 
+/// A repository's own `.ottospace/config.ts`, with the user's off: its layer is in its city's menu, read in the sandbox by the
+/// app's own bun, from what git tracks; a save that fails keeps it and says so in the menu, and the next is read again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_of_a_repository_gives_its_city_a_layer() {
+    let root = support::temp(&format!("ottospace-e2e-config-ts-repo-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir(app.join(".ottospace")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(app.join(format!("src/{name}.rs")), "fn made_up() {}\n".repeat(40)).unwrap();
+    }
+    let write = |text: &str| std::fs::write(app.join(".ottospace/config.ts"), text).unwrap();
+    let layer = |ends: &str| {
+        write(&format!(
+            "import {{ cityLayer }} from \"taloplex\";\ncityLayer(\"Secret layer\", {{ pins: async ({{ files, read }}) => {{\n\
+             const paths = (await files()).filter((path) => path.endsWith(\"{ends}\"));\n\
+             return (await read(paths)).map((text, n) => ({{ path: paths[n], title: `Secret ${{text.length}}` }})); }} }});\n"
+        ))
+    };
+    layer("a.rs");
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "."]);
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("config-ts-repo", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let otto = Otto::launch_with("config-ts-repo", &env);
+    let state = || {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state
+    };
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    otto.wait_for("its layer, off", |_| {
+        let state = state();
+        (state["config_ts"]["layers"].as_array()?.len() == 1 && state["city"]["layers"] == json!([])).then_some(())
+    });
+    let pick = |label: &str| {
+        otto.user_click(at(otto.control("city:layers:tab"), 0.5, 0.5));
+        let items = otto.wait_for("the menu", |_| state()["row_menu"]["items"].as_array().cloned());
+        let row = items.iter().position(|item| item["label"] == label).expect(label);
+        otto.user_click(at(otto.control(&format!("row-menu:{row}")), 0.5, 0.5));
+    };
+    pick("Layer of config.ts");
+    let on = |what: &str, pins: usize, failed: bool| {
+        otto.wait_for(what, |_| {
+            let on = state()["city"]["layers"][0].clone();
+            (on["pins"] == pins && on["failed"] == failed && on["reading"] == false).then_some(())
+        })
+    };
+    on("its pin", 1, false);
+    write("no()");
+    on("the pin kept, as the save failed", 1, true);
+    layer(".rs");
+    on("each file's pin", 3, false);
+    write("no()");
+    on("it fails again", 3, true);
+    pick("config.ts failed");
+    otto.wait_for("the file, opened", |_| {
+        let shown =
+            |pane: &Value| pane["kind"]["path"].as_str().is_some_and(|path| path.ends_with(".ottospace/config.ts"));
+        state()["state"]["panes"].as_array()?.iter().any(shown).then_some(())
+    });
+}
+
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
 /// what it sets over a close, and has no way out: no network, no link, no other origin's storage.
 #[test]

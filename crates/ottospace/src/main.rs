@@ -3466,6 +3466,7 @@ impl Workspace {
                 | Effect::ConfigTsTagsRead { .. }
                 | Effect::ConfigTsContext { .. }
                 | Effect::ConfigTsTagsKeep { .. }
+                | Effect::ConfigTsRepo { .. }
                 | Effect::ConfigTsPins { .. }
                 | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),

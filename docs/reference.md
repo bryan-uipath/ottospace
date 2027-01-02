@@ -608,7 +608,7 @@ Commands that come with Taloplex, in its own `config.builtins.ts`, need no turni
 the same title is run in its place, and one with its key takes the key. Toggle Dock (⌘⌃⇧D) hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.
 
-Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at. A repository's own, `<repository>/.ottospace/config.ts`, is only checked for now: in macOS's sandbox, where it reads none of your files, writes and starts nothing and has no network; it may register city layers alone.
+Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at. A repository's own, `<repository>/.ottospace/config.ts`, is run in the sandbox its layers run in ([A repository's own layers](#a-repositorys-own-layers)).
 See [config-ts/plan.md](ai/config-ts/plan.md).
 
 About Taloplex (App, also Taloplex ▸ About Taloplex) shows the version and build in the Mac's
@@ -3033,6 +3033,30 @@ forRepo("~/code/web", () => {
   });
 });
 ```
+
+#### A repository's own layers
+
+A repository may have a `.ottospace/config.ts` of its own, committed with its code: its layers are in the menu of its cities, and of its worktrees', under the repository's name.
+One with the title of yours is beside it. For example, the files with the most left to do, as heat:
+
+```ts
+import { cityLayer } from "taloplex";
+
+cityLayer("To do", {
+  heat: async ({ files, read }) => {
+    const paths = (await files()).filter((path) => path.startsWith("src/"));
+    const texts = await read(paths);
+    return paths.map((path, n) => ({ path, value: texts[n]?.match(/TODO/g)?.length ?? 0 })).filter((file) => file.value);
+  },
+});
+```
+
+It needs no yes, as it reaches nothing: it runs in macOS's sandbox, where it reads none of your files, writes and starts nothing, and has no network. What it has is `files()`, the files git
+tracks, `read(paths)`, their texts (16 MB at most a call; null for one git does not track, as `.env`), both of the checkout the city shows, and a `store` of its own, one for the repository and its worktrees. `node:fs` reads none of them, and every other call fails
+as `not_approved`; nor may a pin have a `url`. Your own `config.ts` has `files` and `read` too. City layers alone for now.
+
+The file is the one in the repository's own folder, in its worktrees' cities too, so an agent's edit in a worktree runs nothing until it is merged and pulled there; neither it nor its folder may be a link. A worktree listed in Repos without its repository's folder has none. It is read while a city of the repository is on
+show, and again at each save and pull. One that fails keeps the layers it had, and the menu says why: a click there opens the file. With the `config_ts` flag alone; `config.ts` of yours may be off.
 
 The layer's line, over the layers button, says how many pins, or files with heat, it has; its tooltip, how many are not in this city, the hottest file, and when it was read. Pointed at, it has the layer's own buttons, Refresh and ×.
 Its own are its `actions`, by name, 2 at most: one runs as you press it, with the city's checkout, then the layer is read again (two minutes at most for both). If it fails, so does the read.
