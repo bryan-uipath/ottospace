@@ -105,7 +105,7 @@ export type Events = {
    * What is there now, then what changes, four times a second at most. Each turn of the loop asks for the next, so a slow reader gets
    * fewer, newer ones. Called again, it starts from the whole.
    */
-  follow(how?: { /** Whose conversations; none if left out. */ tasks?: number[] | "open" }): AsyncIterable<TaskEvent[]>;
+  follow(how?: { /** Whose conversations; none if left out. */ tasks?: number[] | "open" }): AsyncIterableIterator<TaskEvent[]>;
 };
 
 // ---- A service: runs while it is on, window hidden, screen locked. Turned on by your click
@@ -179,6 +179,7 @@ service("Phone", {
       answer: (said) => cards.answer(said),
       type: ({ terminal, text }) => terminals.type(terminal, text),
     };
+    const follows = new WeakMap<object, AsyncIterableIterator<unknown>>();
     // On this Mac alone: `cloudflared tunnel --url http://127.0.0.1:7900`, or Tailscale, takes it further.
     Bun.serve({
       hostname: "127.0.0.1",
@@ -188,12 +189,15 @@ service("Phone", {
       websocket: {
         // Each its own follower: it starts from the whole.
         open: async (client) => {
-          for await (const batch of events.follow({ tasks: "open" })) {
-            if (client.readyState !== 1) return;
+          const latest = events.follow({ tasks: "open" });
+          follows.set(client, latest);
+          for await (const batch of latest) {
             if (client.getBufferedAmount() > 8e6) return client.close();
             client.send(JSON.stringify(batch));
           }
         },
+        // At once: while nothing is new, the loop above waits.
+        close: (client) => void follows.get(client)?.return?.(),
         message: async (client, text) => {
           const said = JSON.parse(String(text));
           try { client.send(JSON.stringify({ re: said.re, ok: await act[said.op](said) })); }
@@ -281,7 +285,7 @@ Each is one pull request, or says how many.
 | 3 | **Permissions**, checked at each call; their question; a changed file; Allow every change (two; on #2039's dialog) | A changed file, or one new permission, asks; a call with no yes is refused |
 | 4 | `tasks.conversation`: one shape of row, with its id; no draft, no queue | Core tests; a pass in a row is hidden |
 | 5 | **The stream in the core** | Property test: from any point, through a cut, a reset and a return, at any speed, what a follower holds is what `conversation` says; no pass in it. Its cost on the main loop, measured |
-| 6 | **The keeper and `service({ run })`; then a numbered pipe and `events.follow`** (two; the first is built, its yes the file's until 3) | **Push, above, to a server of yours; a night with the screen locked** |
+| 6 | **The keeper and `service({ run })`; then a numbered pipe and `events.follow`** (two; built, the yes the file's until 3) | **Push, above, to a server of yours; a night with the screen locked** |
 | 7 | `tasks.start`, `Origin::Extension` | Chat, above; property test of each rule |
 | 8 | `tasks.message`, `stop`, `snooze`; `cards.answer` (two) | The same property test; a stale answer does nothing |
 | 9 | `terminals.list`, `screen`, `type` | Without the permission, nothing typed |

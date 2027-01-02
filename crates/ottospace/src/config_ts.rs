@@ -34,6 +34,7 @@ use ottospace_routines::skills::Globals;
 use serde::Deserialize;
 
 use crate::config::Stamp;
+use crate::follows;
 use crate::live::{Live, Said as LiveSaid};
 use crate::service::{Over, Service};
 use crate::{Workspace, applets, child, commands, config};
@@ -128,6 +129,7 @@ pub(crate) struct ConfigTs {
     services: Vec<Service>,
     /// Those told to end that may not have yet: the next starts once they have.
     ending: Vec<Over>,
+    pub(crate) follows: follows::Follows,
     fresh: (Sender<(Ask, Sender<Answers>)>, Receiver<(Ask, Sender<Answers>)>),
     /// What stays up for the live items, once there is one.
     pub(crate) live: Option<Live>,
@@ -182,6 +184,7 @@ impl Default for ConfigTs {
             repos: Default::default(),
             services: Vec::new(),
             ending: Vec::new(),
+            follows: Default::default(),
             fresh: channel(),
             live: None,
             saved: Default::default(),
@@ -489,6 +492,8 @@ pub(crate) struct Answers {
     pub(crate) token: Box<dyn Fn() -> String + Send>,
     /// Opens a file in the viewer; none while a section, a status item, a list of tags or its context is read, which nobody pressed.
     pub(crate) open: Option<Box<dyn Fn(String) + Send>>,
+    /// Where a service's `follow` asks: the main loop.
+    pub(crate) follows: Option<Sender<follows::Asked>>,
 }
 
 impl Answers {
@@ -509,7 +514,15 @@ impl Answers {
             notes: (None, None),
             token: Box::new(String::new),
             open: None,
+            follows: None,
         }
+    }
+
+    /// Whether the main loop was asked.
+    pub(crate) fn follow(&self, asked: follows::Asked) -> bool {
+        let sent = self.follows.as_ref().is_some_and(|follows| follows.send(asked).is_ok());
+        ottospace_mac::wake::post();
+        sent
     }
 
     /// Answers each line of `pipe` until its other end closes. No program but bun has that end, as any has of the
@@ -563,6 +576,8 @@ impl Answers {
             // On the main loop, which knows what is not saved, and saves.
             ask @ Ask::Write { .. } if acts => (self.model)(ask),
             Ask::Write { .. } => Err(Refused::Unavailable),
+            // A service's alone, whose pipe it goes by (`service.rs`).
+            Ask::Follow(..) => Err(Refused::Unavailable),
             Ask::Open(path) => match &self.open {
                 Some(open) => {
                     open(path);
@@ -603,7 +618,7 @@ fn told(answer: Result<String, Refused>) -> serde_json::Value {
 }
 
 /// No live pass nor `token` in any text of `said`: hidden in each, as in its JSON `\\b` may be half an escape.
-fn hide(said: &mut serde_json::Value, token: &str) {
+pub(crate) fn hide(said: &mut serde_json::Value, token: &str) {
     match said {
         serde_json::Value::String(text) => *text = crate::remote::hidden(text, token),
         serde_json::Value::Array(all) => all.iter_mut().for_each(|one| hide(one, token)),
@@ -1033,7 +1048,9 @@ impl Workspace {
     }
 
     /// Answers what runs ask of the model, as it is now. Each step: a run waits for it.
-    pub(crate) fn answer_config_ts(&self) {
+    pub(crate) fn answer_config_ts(&mut self) {
+        let token = || self.remote.secret_later(config::get().home.clone());
+        self.config_ts.follows.step(&self.model, token, Instant::now());
         for (ask, answer) in self.config_ts.fresh.1.try_iter().take(ANSWERS) {
             let data = config::settings_dir().unwrap_or_default().join("config-data");
             let folder = self.model.workspace_folder();
@@ -1217,6 +1234,7 @@ impl Workspace {
         Answers {
             data,
             open: None,
+            follows: Some(self.config_ts.follows.asks()),
             workspace: None,
             windows: self.windows_lister(),
             model: of_model(self.config_ts.asked.0.clone(), ottospace_mac::wake::post, MODEL_TIMEOUT),

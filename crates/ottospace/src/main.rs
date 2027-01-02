@@ -137,6 +137,7 @@ mod field;
 mod finish;
 mod float_panel;
 mod fly;
+mod follows;
 mod freeze;
 mod ghost;
 mod give_back;
@@ -4293,7 +4294,14 @@ impl Workspace {
         // A save only while one is written; a card's time only while it runs.
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
-        let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
+        let instants = [
+            layout,
+            keys,
+            self.toast.next_look(),
+            self.unsaved_texts.due,
+            self.task_store.due,
+            self.config_ts.follows.due,
+        ];
         let walls = [
             self.config_ts.items_at,
             self.config_ts.tags_at,
