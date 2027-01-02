@@ -131,6 +131,8 @@ pub struct Chat {
     /// Which start of an agent its process is, counted over every conversation (`Model::runs`):
     /// its tickets start again at each, so a device's answer names both.
     pub run: u64,
+    /// A machine's job taken up again at rest (`rests_there`), no turn or card of it heard since.
+    pub rests: bool,
     /// Its process was started asking nothing (`Launch::bypass`).
     pub unasked: bool,
     /// A call's mediator, started anew, that has said and done nothing yet: what others than ottospace sent
@@ -285,6 +287,7 @@ impl Chat {
             model_next: None,
             mode_asked: None,
             run: 0,
+            rests: false,
             unasked: false,
             unheard: None,
             device: None,
@@ -1209,6 +1212,7 @@ impl Model {
         self.runs += 1;
         let run = self.runs;
         let called = subject.task().is_some_and(|id| self.call_phase(id).is_some());
+        let rests = subject.task().is_some_and(|id| self.rests_there(id));
         let away = subject.task().filter(|id| self.tasks.get(*id).is_some_and(|task| task.machine.is_some()));
         // The flag off: started here, whatever machine it names still.
         let there =
@@ -1219,11 +1223,15 @@ impl Model {
             (chat.run, chat.unasked) = (run, added.as_ref().is_some_and(|added| added.bypass));
             chat.transcript.started(resumed);
             (chat.mode_asked, chat.unheard, chat.device) = (None, None, None);
-            (chat.deny, chat.btw) = (false, None);
+            (chat.deny, chat.btw, chat.rests) = (false, None, rests);
             if let Some(line) = line.filter(|_| !resumed) {
                 chat.transcript.send_with(&line, pictures, now);
                 chat.asked = chat.transcript.items().last().map(|item| item.id).zip(parts);
                 (chat.added, chat.unheard) = (added, called.then(Vec::new));
+                // Answered before the quit: no turn runs, and its machine will not say again that it ended.
+                if rests {
+                    chat.transcript.fold(Event::TurnFinished { outcome: crate::transcript::Outcome::Completed }, now);
+                }
             }
             if let Some(text) = chat.queued.take() {
                 let images = std::mem::take(&mut chat.images);
@@ -2241,6 +2249,11 @@ impl Model {
                     let ends = matches!(event, Event::TurnFinished { .. });
                     // An agent that exited in this batch asks nothing and starts no turn: nothing to answer or stop.
                     if chat.transcript.live || !matches!(event, Event::Permission { .. } | Event::TurnStarted) {
+                        // A card open at the quit comes again: its turn goes on once answered.
+                        if chat.rests && matches!(event, Event::Permission { .. }) && !chat.transcript.busy() {
+                            chat.transcript.fold(Event::TurnStarted, at);
+                        }
+                        chat.rests &= !matches!(event, Event::Permission { .. } | Event::TurnStarted);
                         chat.transcript.fold(event, at);
                     }
                     answered |= ends && super::rounds::answer_in(&chat.transcript);

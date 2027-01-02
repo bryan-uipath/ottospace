@@ -46222,6 +46222,21 @@ fn an_agents_machine_is_a_chip_the_user_picks_and_then_it_runs_there() {
     otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
 }
 
+/// A worker's agent at rest when the app quits is at rest after it: the worker, still running, replays only what was
+/// not heard, so nothing would end a turn begun by the relaunch.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_workers_task_at_rest_needs_the_user_still_after_a_relaunch() {
+    let mut rig = Rig::new("machines-rests", &[("turn1.jsonl", vec![rig_init(), rig_text("Done."), rig_result()])]);
+    rig.file("r e s t s space % a t l a s space > a p p");
+    let is = |rig: &Rig, state: &str| (rig.tasks()[0]["state"] == state).then_some(());
+    rig.otto().wait_for("its turn over", |_| is(&rig, "needs_you"));
+    rig.relaunch();
+    let online = |o: &Otto| (o.drawn()["machines"]["workers"][0]["state"] == "busy").then_some(());
+    rig.otto().wait_for("the worker back, its job there", online);
+    assert_eq!(rig.tasks()[0]["state"], "needs_you");
+}
+
 /// A worker's task filed while it is offline waits for it: its `Start` is kept with the task, so
 /// it survives a quit, and *Run here* is offered, as the worker cannot have it. Run here, it never
 /// reaches the worker; the other goes out once the worker connects, and then Run here is not
