@@ -31,7 +31,7 @@ through history, see what was merged".
 ## Slices
 
 1. Built: the branch line and its history; a commit opens on its message.
-2. "Merged as #2055", and newer on main, folded, if the count is not enough.
+2. Built: the branch and its pull request in one place, with a change and without (`Open as`, `Draft as`, `Merged as`). Next: newer on main, folded; a squash-merged branch has its history, not its change.
 3. Built: the city lights the commit pointed at, by pointer or keyboard, in the history and under a change.
 4. `Before this branch` under a change.
 

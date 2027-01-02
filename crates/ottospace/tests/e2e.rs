@@ -48066,8 +48066,21 @@ fn the_code_view_has_the_history_while_there_is_no_change() {
         store_commit(&app, text);
     }
     git(&app, &["checkout", "-q", "-b", "look", "main~1"]);
+    // A worktree of a branch whose pull request merged at its commit, as a stand-in gh says.
+    let landed = app.parent().unwrap().join("landed");
+    git(&app, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
+    git(&app, &["worktree", "add", "-q", "-b", "landed", landed.to_str().unwrap(), "main~2"]);
+    let gh = root.join("gh");
+    let pr = r#"[{"number":7,"state":"MERGED","mergedAt":"2020-01-01T00:00:00Z","headRefName":"landed","headRefOid":"%s",
+        "headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false}]"#;
+    let says = format!(
+        "#!/bin/sh\ncase \"$*\" in auth*) ;; *'--head landed'*) printf '{pr}' $(git rev-parse landed) ;; *) echo '[]' ;; esac\n"
+    );
+    std::fs::write(&gh, says).unwrap();
+    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let env = [
         ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
         ("OTTOSPACE_FEATURES", "side_rail"),
         ("OTTOSPACE_REDUCE_MOTION", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -48086,7 +48099,7 @@ fn the_code_view_has_the_history_while_there_is_no_change() {
     };
     press("top:code");
     let stands = json!({"branch": "look", "says": "No changes · 1 behind main"});
-    let listed = |s: &Value| s["history"] == stands && s["commits"] == 3 && s["page"] == "city";
+    let listed = |s: &Value| s["history"] == true && s["stands"] == stands && s["commits"] == 3 && s["page"] == "city";
     until("the history", &listed);
     // The one pointed at lights its file in the city: the first commit's is new, the next one's edited.
     let point = |id: &str, kind: &str| {
@@ -48125,7 +48138,17 @@ fn the_code_view_has_the_history_while_there_is_no_change() {
     until("back by its button", &listed);
     // A file changed: that is what there is to read.
     std::fs::write(app.join("src/new.rs"), "one\n").unwrap();
-    until("the change", &|s| s["history"].is_null() && s["uncommitted"] == 1);
+    until("the change", &|s| s["history"] == false && s["uncommitted"] == 1);
+    let change = json!({"branch": "look", "says": ""});
+    until("its branch over the change", &|s| s["stands"] == change);
+    otto.call(json!({"cmd": "open_repo", "path": landed}));
+    let merged = |says: &str| says.starts_with("Merged as #7 ") && says.ends_with("d ago");
+    until("its merged pull request", &|s| {
+        s["history"] == true && s["stands"]["branch"] == "landed" && s["stands"]["says"].as_str().is_some_and(merged)
+    });
+    for mark in ["side-rail:pr", "side-rail:refresh"] {
+        otto.wait_for(mark, |o| o.controls().into_iter().find(|(id, _)| id == mark));
+    }
 }
 
 /// The whole stack in the code view: each commit under the heading of the lowest pull request that has it, over
@@ -48600,11 +48623,18 @@ fn the_code_view_switches_between_a_tasks_pull_requests() {
     otto.user_key("cmd-shift-g");
     added(1);
     checks("passing");
+    let stands = |branch: &str, says: &str| {
+        let stands = json!({"branch": branch, "says": says});
+        otto.wait_for(says, |o| (o.call(json!({"cmd": "state"}))["rail_review"]["stands"] == stands).then_some(()));
+    };
+    stands("feature", "Open as #5 · passing");
     otto.user_click(at(control(button), 0.5, 0.5));
     otto.wait_for("its menu", |o| Some(o.drawn()["row_menu"].clone()).filter(|m| !m.is_null()));
     otto.user_key("down down enter");
     added(2);
     checks("failing");
+    // The picked one's own branch.
+    stands("other", "Open as #6 · failing");
     control("side-rail:pr");
 }
 

@@ -1,0 +1,14 @@
+#!/bin/sh
+# A stand-in for gh: logged in; #12 open at fix-seats, #11 merged at hall. Made up.
+[ "$1" = auth ] && exit 0
+pr() {
+  printf '[{"number":%s,"title":"%s","headRefName":"%s","headRefOid":"%s","baseRefName":"main","isDraft":false,' "$1" "$2" "$3" "$(git rev-parse "$3")"
+  printf '"headRepository":{"name":"app"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,%s' "$4"
+  printf '"url":"https://github.com/o/app/pull/%s"}]' "$1"
+}
+checks='"statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"SUCCESS"}],'
+case "$*" in
+  *"--head hall"*) pr 11 "Rows by letter" hall "\"state\":\"MERGED\",\"mergedAt\":\"$(date -u -v-11M +%Y-%m-%dT%H:%M:%SZ)\"," ;;
+  *graphql*) echo '{}' ;;
+  *) pr 12 "Hold a seat" fix-seats "$checks" ;;
+esac

@@ -51,6 +51,8 @@ pub struct Pr {
     pub head_ref_oid: Option<String>,
     /// `OPEN`, `MERGED` or `CLOSED`, from a branch's own read (`Branch::prs`); none from the open list.
     pub state: Option<String>,
+    /// When it merged, as GitHub says it (`2027-01-02T15:26:28Z`), from a branch's own read.
+    pub merged_at: Option<String>,
     /// Who opened it, and the files it changes (gh's first 100): read for the code city alone (`with_files`).
     pub author: Option<Login>,
     pub files: Option<Vec<Touched>>,
@@ -443,6 +445,20 @@ pub struct Branch {
 impl Pr {
     pub fn open(&self) -> bool {
         self.state.as_deref() == Some("OPEN")
+    }
+
+    /// When it merged, in milliseconds.
+    pub(crate) fn merged_ms(&self) -> Option<u64> {
+        let (day, time) = self.merged_at.as_deref()?.strip_suffix('Z')?.split_once('T')?;
+        let three = |text: &str, by: char| -> Option<[i64; 3]> {
+            let parts: Option<Vec<i64>> = text.split(by).map(|part| part.parse().ok()).collect();
+            parts?.try_into().ok()
+        };
+        let ([y, m, d], [hour, minute, second]) = (three(day, '-')?, three(time, ':')?);
+        let fits = (1970..10_000).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d);
+        let fits = fits && (0..24).contains(&hour) && (0..60).contains(&minute) && (0..=60).contains(&second);
+        let days = fits.then(|| crate::ics::days_from_civil(y, m, d))?;
+        u64::try_from((days * 86_400 + hour * 3600 + minute * 60 + second) * 1000).ok()
     }
 
     pub fn merged(&self) -> bool {

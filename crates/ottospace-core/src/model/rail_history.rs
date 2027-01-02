@@ -55,11 +55,43 @@ pub enum HistoryLine {
     Commit(usize),
 }
 
-/// Where the branch stands, over the list.
+/// The branch and where it stands, over the files or the history.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Stands {
     pub branch: Option<String>,
+    /// Empty: a change with no pull request.
     pub says: String,
+    /// What `says` is made of, with a pull request.
+    #[serde(skip)]
+    pub pr: Option<StandsPr>,
+}
+
+/// `Open as #2055 · passing`, `Merged as #2055 11m ago`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StandsPr {
+    pub word: &'static str,
+    pub number: u32,
+    /// How its checks do, or when it merged.
+    pub then: Option<String>,
+}
+
+impl StandsPr {
+    pub fn merged(&self) -> bool {
+        self.word == "Merged"
+    }
+
+    /// Between its number and what is after it.
+    pub fn gap(&self) -> &'static str {
+        if self.merged() { " " } else { " · " }
+    }
+}
+
+impl Stands {
+    fn of(branch: Option<String>, pr: StandsPr) -> Self {
+        let then = pr.then.iter().map(|then| format!("{}{then}", pr.gap()));
+        let says = format!("{} as #{}{}", pr.word, pr.number, then.collect::<String>());
+        Self { branch, says, pr: Some(pr) }
+    }
 }
 
 impl Model {
@@ -93,6 +125,11 @@ impl Model {
             && !self.rail_held_commits().is_empty()
     }
 
+    /// How far behind it is can show: over the list, or a commit of it while there is no change.
+    fn rail_says_behind(&self) -> bool {
+        self.rail_history_listed() || self.rail_past().is_some() && self.rail_clean().is_some()
+    }
+
     /// The commit of it being read: picked from it.
     pub fn rail_past(&self) -> Option<&Commit> {
         let reading = &self.side_rail.reading;
@@ -120,7 +157,7 @@ impl Model {
 
     /// The same for its count alone: a fetch moves the base, not the checkout.
     pub fn rail_history_recount(&self) -> Option<Asked> {
-        let held = self.rail_held().filter(|held| held.base.is_some() && self.rail_history_listed())?;
+        let held = self.rail_held().filter(|held| held.base.is_some() && self.rail_says_behind())?;
         let (root, head, base) = (held.root.clone(), held.head.clone(), held.base.clone());
         Some(Asked { root, head, base, skip: 0, count: true })
     }
@@ -181,20 +218,48 @@ impl Model {
         lines
     }
 
-    /// The branch, and where it stands against its base as last fetched.
-    pub fn rail_stands(&self) -> Option<Stands> {
+    /// The branch of what shows, and its pull request; with none and no change, where it stands against its base as
+    /// last fetched.
+    pub fn rail_stands(&self, now: u64) -> Option<Stands> {
+        self.rail_page()?;
+        let root = self.empty_folder(At::Rail).filter(|_| self.code_away().is_none())?;
+        let branch = self.checkout_branch_name(root);
+        if let Some(pr) = self.shown_pr(root) {
+            let (word, then) = (if pr.is_draft { "Draft" } else { "Open" }, pr.checks_word().map(String::from));
+            // Another picked: that one's. Its own may be pushed by another name: the one here is said.
+            let other = self.checkout_pr(root).is_none_or(|own| own.number != pr.number);
+            let named = pr.head_ref_name.as_deref().filter(|_| other).map(|name| crate::prs::shown(name, 120));
+            let branch = named.or(branch);
+            return Some(Stands::of(branch, StandsPr { word, number: pr.number, then }));
+        }
+        if let Some(pr) = self.rail_merged(root) {
+            let then = pr.merged_ms().map(|at| crate::activity::ago(at, now));
+            return Some(Stands::of(branch, StandsPr { word: "Merged", number: pr.number, then }));
+        }
+        let says = if self.rail_says_behind() { self.rail_behind(branch.as_deref())? } else { String::new() };
+        (branch.is_some() || !says.is_empty()).then_some(Stands { branch, says, pr: None })
+    }
+
+    /// The branch's merged pull request, with nothing committed since.
+    fn rail_merged(&self, root: &str) -> Option<&crate::prs::Pr> {
+        let branch = self.checkout_branch(root)?;
+        // Two reads of its commit, GitHub's and the change's: while they differ, one is old.
+        let moved = |change: &crate::review::Change| change.local.is_some() && change.local_head != branch.oid;
+        let agree = !self.change_at(At::Rail).is_some_and(|change| moved(&change));
+        self.checkout_merged(root).filter(|pr| agree && crate::prs::at_head(pr, branch))
+    }
+
+    fn rail_behind(&self, branch: Option<&str>) -> Option<String> {
         let held = self.rail_held()?;
-        let branch = self.checkout_branch_name(&held.root);
         let base = held.found.named.as_deref().or(held.base.as_deref()).map(crate::review::base_name);
         // Its own name here, or one git could not resolve: said whole.
-        let own = |name: &str| name == "HEAD" || Some(name) == branch.as_deref();
+        let own = |name: &str| name == "HEAD" || Some(name) == branch;
         let short = base.map(|base| base.strip_prefix("origin/").filter(|name| !own(name)).unwrap_or(base));
-        let says = match (held.found.behind, short) {
+        Some(match (held.found.behind, short) {
             (Some(0), Some(base)) => format!("No changes · up to date with {base}"),
             (Some(n), Some(base)) => format!("No changes · {n} behind {base}"),
             _ => "No changes".into(),
-        };
-        Some(Stands { branch, says })
+        })
     }
 
     /// More than one person's: who made each is said.
@@ -274,7 +339,7 @@ mod tests {
         let of = answer(&mut m, found(vec![commit(3, &["a.rs"]), commit(2, &["b.rs"])]));
         assert_eq!((of.root.as_str(), of.head.as_str(), of.base.as_deref(), of.skip), (APP, HEAD, Some("main"), 0));
         assert!(m.rail_history_listed() && m.rail_history_asked().is_none(), "once");
-        assert_eq!(m.rail_stands().unwrap().says, "No changes · 6 behind main");
+        assert_eq!(m.rail_stands(0).unwrap().says, "No changes · 6 behind main");
         // A file changed: the change is what there is to read.
         local(&mut m, HEAD, vec![file("a.rs")]);
         assert!(!m.rail_history_listed() && m.rail_commits().is_empty());
@@ -285,7 +350,7 @@ mod tests {
         let counted = Some(Found { behind: Some(0), ..Default::default() });
         m.update(Action::SideRail(Act::History { of, found: counted }).sent_by(Origin::System));
         assert_eq!(
-            (m.rail_stands().unwrap().says.as_str(), m.rail_commits().len()),
+            (m.rail_stands(0).unwrap().says.as_str(), m.rail_commits().len()),
             ("No changes · up to date with main", 2)
         );
         // Another commit checked out: read again, those listed stay meanwhile.
@@ -380,9 +445,81 @@ mod tests {
         answer(&mut m, found(vec![commit(2, &["b.rs"])]));
         let held = &mut m.side_rail.reading.history[0];
         held.base = Some("origin/HEAD".into());
-        assert_eq!(m.rail_stands().unwrap().says, "No changes · 6 behind origin/HEAD");
+        assert_eq!(m.rail_stands(0).unwrap().says, "No changes · 6 behind origin/HEAD");
         m.side_rail.reading.history[0].found.named = Some("origin/main".into());
-        assert_eq!(m.rail_stands().unwrap().says, "No changes · 6 behind main");
+        assert_eq!(m.rail_stands(0).unwrap().says, "No changes · 6 behind main");
+    }
+
+    #[test]
+    fn the_branchs_pull_request_is_said_with_a_change_and_without() {
+        let mut m = reading();
+        let says = |m: &Model| m.rail_stands(3_600_000).map(|stands| (stands.branch, stands.says));
+        let top = Some("top".to_string());
+        let mut repos = m.repos.clone();
+        repos[0].branch = top.clone();
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        assert_eq!(says(&m), Some((top.clone(), String::new())), "a change, no pull request");
+        let (oid, other) = ("a".repeat(40), "b".repeat(40));
+        let pr = crate::prs::Pr {
+            number: 7,
+            head_ref_name: top.clone(),
+            head_ref_oid: Some(oid.clone()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            ..Default::default()
+        };
+        let read = |m: &mut Model, open: Option<&crate::prs::Pr>, own: Option<&crate::prs::Pr>| {
+            let branch = crate::prs::Branch {
+                path: APP.into(),
+                name: "top".into(),
+                slug: Some("o/app".into()),
+                oid: Some(oid.clone()),
+                prs: Some(own.cloned().into_iter().collect()),
+                ..Default::default()
+            };
+            let (prs, branches) = (open.cloned().into_iter().collect(), vec![branch]);
+            m.update(Action::SetPrs { repo: APP.into(), prs, branches }.sent_by(Origin::System));
+        };
+        let check = crate::prs::Check { state: Some("SUCCESS".into()), ..Default::default() };
+        let checked = crate::prs::Pr { status_check_rollup: Some(vec![check]), ..pr.clone() };
+        read(&mut m, Some(&checked), None);
+        assert_eq!(says(&m), Some((top.clone(), "Open as #7 · passing".into())));
+        read(&mut m, Some(&crate::prs::Pr { is_draft: true, ..pr.clone() }), None);
+        assert_eq!(says(&m), Some((top.clone(), "Draft as #7".into())), "its checks not read");
+        // A commit and its revert: the history shows, and its pull request all the same.
+        local(&mut m, &oid, vec![]);
+        listed(&mut m, vec![]);
+        answer(&mut m, found(vec![commit(2, &["b.rs"])]));
+        assert!(m.rail_history_listed());
+        assert_eq!(says(&m), Some((top.clone(), "Draft as #7".into())));
+        let at = Some("1970-01-01T00:49:00Z".to_string());
+        let merged = crate::prs::Pr { state: Some("MERGED".into()), merged_at: at, ..pr };
+        read(&mut m, None, Some(&merged));
+        assert_eq!(says(&m), Some((top.clone(), "Merged as #7 11m ago".into())));
+        read(&mut m, None, Some(&crate::prs::Pr { merged_at: Some("soon".into()), ..merged.clone() }));
+        assert_eq!(says(&m), Some((top.clone(), "Merged as #7".into())));
+        // Committed since, before GitHub is read again: not merged.
+        local(&mut m, &other, vec![]);
+        let behind = Some((top.clone(), "No changes · 6 behind main".to_string()));
+        assert_eq!(says(&m), behind);
+        step(&mut m, Step::Commit { id: id(2) });
+        assert!(m.rail_past().is_some());
+        assert_eq!(says(&m), behind, "a commit of it open");
+        assert!(m.rail_history_recount().is_some(), "and counted again");
+        step(&mut m, Step::Commit { id: None });
+        // Pushed by another name: its name here.
+        let branch = crate::prs::Branch {
+            path: APP.into(),
+            name: "top".into(),
+            slug: Some("o/app".into()),
+            tracked: true,
+            upstream: Some("fix".into()),
+            oid: Some(oid.clone()),
+            ..Default::default()
+        };
+        let prs = vec![crate::prs::Pr { head_ref_name: Some("fix".into()), ..checked }];
+        m.update(Action::SetPrs { repo: APP.into(), prs, branches: vec![branch] }.sent_by(Origin::System));
+        assert_eq!(says(&m), Some((top, "Open as #7 · passing".into())));
     }
 
     #[test]
@@ -416,7 +553,7 @@ mod tests {
     fn older_ones_are_read_as_its_end_comes_in_sight() {
         let mut m = clean();
         answer(&mut m, Some(Found { commits: vec![commit(3, &["a.rs"])], more: true, ..Default::default() }));
-        assert_eq!(m.rail_stands().unwrap().says, "No changes");
+        assert_eq!(m.rail_stands(0).unwrap().says, "No changes");
         let more = |m: &mut Model| drop(m.update(Action::SideRail(Act::HistoryMore).sent_by(Origin::System)));
         more(&mut m);
         assert_eq!(m.rail_history_asked().unwrap().skip, 1);
