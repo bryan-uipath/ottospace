@@ -408,10 +408,12 @@ impl Workspace {
         Some(chip.into_any_element())
     }
 
-    /// ⌥⌘C, ⌥⇧⌘C: the answer to the ask in the terminal the user is in (`copy_key_at`). A held key answers none.
+    /// ⌥⌘C, ⌥⇧⌘C: the answer to the ask in the terminal the user is in (`copy_key_at`), while its button shows. A held
+    /// key answers none.
     pub(crate) fn copy_answer_key(&mut self, answer: Answer, window: &Window, cx: &mut Context<Self>) {
         let Some((pane, ask)) = self.model.copy_key_at(crate::loop_ms()) else { return };
-        if !ottospace_mac::window::key_repeating() {
+        let button = if answer == Answer::Always { "copy-always" } else { "copy" };
+        if !ottospace_mac::window::key_repeating() && self.controls.shows(&format!("{button}:{pane}.{ask}")) {
             self.offer_send(Action::CopyAnswer { pane, ask, answer, now: crate::loop_ms() }, window, cx);
         }
     }
