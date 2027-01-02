@@ -903,10 +903,7 @@ impl Workspace {
                 .children(near.map(|near| near.group_hover("project-row", |s| s.invisible())))
                 .children(meta.map(|meta| meta.group_hover("project-row", |s| s.invisible())))
                 .child(hovered)
-                .on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |this, e, window, cx| this.right_click_menu(&row, e, window, cx)),
-                )
+                .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row, cx))
                 .child(this.controls.mark(format!("projects-row:{at}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
@@ -945,10 +942,7 @@ impl Workspace {
                 })
                 .child(cut_text(name).flex_1())
                 .child(hovered)
-                .on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |this, e, window, cx| this.right_click_menu(&row, e, window, cx)),
-                )
+                .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row, cx))
                 .child(this.controls.mark(format!("project-file:{listed}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {

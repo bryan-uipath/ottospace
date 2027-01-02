@@ -688,10 +688,8 @@ impl Workspace {
                     .child(if app.why.is_some() { name.text_color(rgb(theme::ERROR)) } else { name })
                     .children(app.why.as_ref().map(|_| row_meta("can't open")))
                     .child(dots)
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |this, e, window, cx| this.right_click_menu(&row_of, e, window, cx)),
-                    )
+                    .child(this.controls.mark(format!("applet-row:{at}")))
+                    .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx))
                     // None while its menu is open: it would cover the menu.
                     .when(!menu_open, |row| {
                         row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Card(app_of.clone(), file.clone()))))

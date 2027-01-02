@@ -141,10 +141,7 @@ impl Workspace {
             .child(hovered)
             .child(mark(&self.marks, Mark::AgentRow(at)))
             .child(self.controls.mark(format!("agent-fold:{key}")))
-            .on_mouse_down(
-                gpui::MouseButton::Right,
-                cx.listener(move |this, e, window, cx| this.right_click_menu(&row_of, e, window, cx)),
-            )
+            .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::AgentFold { name: fold_key.clone(), fold: None }, this.input, window, cx);
             }))

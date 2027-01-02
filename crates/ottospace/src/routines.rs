@@ -472,16 +472,12 @@ impl Workspace {
                         .child(report)
                         .child(play);
                     let row = row.children(left).children(state_words);
+                    let row = row.child(meta).child(end).on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
+                    }));
                     let row = row
-                        .child(meta)
-                        .child(end)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
-                        }))
-                        .on_mouse_down(
-                            gpui::MouseButton::Right,
-                            cx.listener(move |this, e, window, cx| this.right_click_menu(&row_of, e, window, cx)),
-                        );
+                        .child(self.controls.mark(format!("routine-row:{at}")))
+                        .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
                     let left = board_said(asked, queued);
                     (row, tip(routine, left, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
@@ -543,10 +539,7 @@ impl Workspace {
                     .child(cut_text(headline).flex_1())
                     .child(self.controls.mark(control))
                     .child(dots)
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |this, e, window, cx| this.right_click_menu(&row_of, e, window, cx)),
-                    )
+                    .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx))
                     // No tooltip while its menu is open: it would cover the menu.
                     .when(!menu_open, |row| {
                         row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
