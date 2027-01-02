@@ -34,6 +34,7 @@ The file's top level has `command`, `section`, `status`, `tags`, `cityLayer`, `s
 | `windows.list` | the apps you allowed | any app | `config.ts` |
 | `tasks.list` | not yet: once allowed, as titles are yours | yes | `config.ts` |
 | `tasks.conversation` | not yet: once allowed, as what is said is yours | yes | `config.ts` |
+| `events.follow`, what is new of the tasks as it happens | not yet: an app runs while its pane is open | yes, in a `service` alone | `config.ts` |
 | `repos.list`, `agents.list`, `cards.list` | not yet: once allowed, as paths, files and questions are yours | yes | `config.ts` |
 | `machines.list`, `routines.list`, `prs.list` | not yet: once allowed, as names, titles and folders are yours | yes | `config.ts` |
 | `runners.list`, with their models | not yet: names alone, so no yes would be asked | yes | `config.ts` |

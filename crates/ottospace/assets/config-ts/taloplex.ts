@@ -14,6 +14,7 @@ import type {
   CityRepo,
   Conversation,
   Entry,
+  Events,
   Fact,
   Failure,
   Files,
@@ -47,6 +48,7 @@ import type {
   Store,
   Tag,
   Task,
+  TaskEvent,
   TaskGroup,
   Tasks,
   TextPart,
@@ -54,7 +56,7 @@ import type {
   Workspaces,
 } from "./api";
 
-export type { Agent, AppWindow, Card, CityRepo, Conversation, Entry, Fact, Failure, Heat, Item, Line, ListedRepo, Machine, Model, Pin, Project, PullRequest, Question, Repo, RepoPrs, Routine, Row, RowAction, Runner, Skill, Spot, Tag, Task, TaskGroup, TextPart };
+export type { Agent, AppWindow, Card, CityRepo, Conversation, Entry, Fact, Failure, Heat, Item, Line, ListedRepo, Machine, Model, Pin, Project, PullRequest, Question, Repo, RepoPrs, Routine, Row, RowAction, Runner, Skill, Spot, Tag, Task, TaskEvent, TaskGroup, TextPart };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -687,14 +689,55 @@ const PIPE = 3;
 /** A line to Taloplex and its answer. */
 async function exchange(line: string): Promise<Answer> {
   writeFileSync(PIPE, `${line}\n`);
+  return new Promise((done, failed) => {
+    asker = { done, failed };
+    void listen();
+  });
+}
+
+type Waits<T> = { done: (said: T) => void; failed: (why: unknown) => void };
+/** Who waits for the answer, and which `follow`s for what is new: both come by the one pipe, a line each. */
+let asker: Waits<Answer> | null = null;
+const news = new Map<number, Waits<TaskEvent[] | null>>();
+/** What came of a line that has no end yet. */
+let half: string[] = [];
+let listens = false;
+
+/** Reads while someone waits: a read nobody waits for would keep the process up. */
+async function listen() {
+  if (listens) return;
+  listens = true;
   const [bytes, decoder] = [new Uint8Array(1 << 16), new TextDecoder()];
-  let text = "";
-  while (!text.endsWith("\n")) {
-    const { bytesRead } = await hear(PIPE, bytes, 0, bytes.length, null);
-    if (!bytesRead) throw new Error("it ended");
-    text += decoder.decode(bytes.subarray(0, bytesRead), { stream: true });
+  try {
+    while (asker || news.size) {
+      const { bytesRead } = await hear(PIPE, bytes, 0, bytes.length, null);
+      if (!bytesRead) throw new Error("it ended");
+      const [first, ...more] = decoder.decode(bytes.subarray(0, bytesRead), { stream: true }).split("\n");
+      half.push(first!);
+      for (const next of more) {
+        told(JSON.parse(half.join("")));
+        half = [next];
+      }
+    }
+  } catch (thrown) {
+    asker?.failed(thrown);
+    asker = null;
+    for (const one of news.values()) one.failed(thrown);
+    news.clear();
   }
-  return JSON.parse(text);
+  listens = false;
+}
+
+function told(line: Answer | { follow: number; new: TaskEvent[] }) {
+  if ("follow" in line) {
+    // None: that `follow` is over.
+    news.get(line.follow)?.done(line.new);
+    news.delete(line.follow);
+    return;
+  }
+  const waits = asker;
+  asker = null;
+  waits?.done(line);
 }
 
 /** A command runs: `host.ts` says so once the file is read. */
@@ -734,6 +777,53 @@ function ask<T>(call: string, line: () => object): Promise<T> {
 /** Of a service's process, `service.ts`: waits until Taloplex lets it read the file; then says, with no answer, that it still runs. */
 export const mayBegin = () => exchange(JSON.stringify({ op: "begin" }));
 export const alive = () => writeFileSync(PIPE, `${JSON.stringify({ op: "alive" })}\n`);
+
+let follows = 0;
+export const events: Events = {
+  // No generator: the `return` of one waits for the `next` before it, and so for something new.
+  follow({ tasks } = {}) {
+    const n = ++follows;
+    const over = { done: true, value: undefined } as const;
+    let ended = false;
+    let before: Promise<unknown> = Promise.resolve();
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      news.get(n)?.done(null);
+      news.delete(n);
+      ask("events.follow", () => ({ op: "unfollow", n })).catch(() => {});
+    };
+    const next = async (): Promise<IteratorResult<TaskEvent[], undefined>> => {
+      if (ended) return over;
+      try {
+        const batch = new Promise<TaskEvent[] | null>((done, failed) => news.set(n, { done, failed }));
+        // Refused, the ask says so.
+        batch.catch(() => {});
+        const asked = ask("events.follow", () => ({ op: "follow", n, tasks }));
+        // Ended meanwhile: not held by a slow call before it on the pipe.
+        const value = await Promise.race([batch, asked.then(() => batch)]);
+        return value ? { done: false, value } : over;
+      } catch (thrown) {
+        end();
+        throw thrown;
+      }
+    };
+    return {
+      next: () => {
+        const turn = before.then(next);
+        before = turn.catch(() => {});
+        return turn;
+      },
+      return: async () => {
+        end();
+        return over;
+      },
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+    };
+  },
+};
 
 /** Keeps JSON from one run to the next, for `config.ts` alone. */
 export const store: Store = {

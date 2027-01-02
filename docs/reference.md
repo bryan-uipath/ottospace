@@ -3130,6 +3130,16 @@ service("Board", {
 It is up while `config.ts` is on and Taloplex runs, with the window hidden or the screen locked too. Once `run` throws or is done it is run again, in a new process: a second later, then 2, 4, a minute at most.
 It may ask what a section's `rows` may, as it is at that moment, and run programs by `shell.cmd` or bun's own; it cannot write by `files.write` or open a file. 4 at most, each a process of its own.
 
+`events.follow()` gives it what is new as it happens, four times a second at most, in place of asking again and again:
+
+```ts
+for await (const batch of events.follow({ tasks: "open" })) {
+  for (const event of batch) if (event.type === "list" && event.list === "cards") await tell(event.rows);
+}
+```
+
+First what is there, then the lists that changed (`tasks`, `agents`, `cards`, `prs`, `repos`), each whole, and the rows that changed of the conversations of `tasks`, a reply that is being written too. 4 at once. How to hold a conversation is in `api.ts`, by `TaskEvent`.
+
 One that fails within 10 seconds says so on a card, the first time; after that What Runs… does. It is stopped once it has crashed three times in ten minutes (its process died, held over 500 MB with those under it, or gave no sign of life
 for 30 seconds), until you change the file or turn it off and on. A lost connection is no crash. A change that is reloaded starts each anew, once those before have ended. If Taloplex crashes they end too. What one starts ends with it, unless it starts it detached.
 

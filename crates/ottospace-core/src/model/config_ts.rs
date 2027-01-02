@@ -179,6 +179,8 @@ pub enum Ask {
     Conversation(crate::tasks::TaskId),
     /// The routines: what their files say, which the shell reads as it is asked.
     Routines(Vec<crate::routines::Routine>),
+    /// What is new of the tasks, for its `follow` of this number (`super::follow`); none: that is over.
+    Follow(u32, Option<super::follow::Whose>),
     /// A file in the viewer.
     Open(String),
     /// A file's text, where it still is `was` (none: no file): `file` is in the folder `within`.
@@ -231,6 +233,11 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
             let id = line["id"].as_u64().and_then(|id| id.try_into().ok());
             id.map(Ask::Conversation).ok_or(Refused::BadInput)
         }
+        Some(op @ ("follow" | "unfollow")) => {
+            let n = line["n"].as_u64().and_then(|n| n.try_into().ok()).ok_or(Refused::BadInput)?;
+            let whose = (op == "follow").then(|| whose(&line["tasks"]).ok_or(Refused::BadInput)).transpose()?;
+            Ok(Ask::Follow(n, whose))
+        }
         Some("open") => {
             let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
             path.map(|path| Ask::Open(path.into())).ok_or(Refused::BadInput)
@@ -249,6 +256,19 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
             Ok(Ask::Write { file, within, text, was })
         }
         _ => stored(&line).map(Ask::Store),
+    }
+}
+
+/// `"open"`, or tasks' numbers; none if left out.
+fn whose(tasks: &serde_json::Value) -> Option<super::follow::Whose> {
+    use super::follow::Whose;
+    match tasks {
+        serde_json::Value::Null => Some(Whose::None),
+        serde_json::Value::String(all) => (all == "open").then_some(Whose::Open),
+        tasks => {
+            let ids = tasks.as_array()?.iter().map(|id| id.as_u64()?.try_into().ok()).collect::<Option<_>>()?;
+            Some(Whose::Tasks(ids))
+        }
     }
 }
 
@@ -1233,6 +1253,15 @@ mod tests {
         let notes = ask(r#"{"op":"setting","key":"notes_dir"}"#);
         assert_eq!(notes, Ok(Ask::Setting(Setting::NotesDir)));
         assert_eq!(ask(&of("conversation")), Ok(Ask::Conversation(1)));
+        use crate::model::follow::Whose;
+        let follow = |tasks: &str| ask(&format!(r#"{{"op":"follow","n":2{tasks}}}"#));
+        assert_eq!(follow(""), Ok(Ask::Follow(2, Some(Whose::None))));
+        assert_eq!(follow(r#","tasks":"open""#), Ok(Ask::Follow(2, Some(Whose::Open))));
+        assert_eq!(follow(r#","tasks":[3,4]"#), Ok(Ask::Follow(2, Some(Whose::Tasks(vec![3, 4])))));
+        assert_eq!(ask(r#"{"op":"unfollow","n":2}"#), Ok(Ask::Follow(2, None)));
+        for not in [r#","tasks":"all""#, r#","tasks":[-1]"#, r#","tasks":{}"#] {
+            assert_eq!(follow(not), Err(Refused::BadInput), "{not}");
+        }
         for not in [r#"{"op":"conversation","id":"1"}"#, r#"{"op":"conversation","id":-1}"#] {
             assert_eq!(ask(not), Err(Refused::BadInput), "{not}");
         }
