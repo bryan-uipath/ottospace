@@ -3044,6 +3044,17 @@ With `config_ts` on, ⌘⇧P, What Runs… lists each command, section, status b
 comes with Taloplex: what sets it off and its line, and at the row's end its last run since Taloplex started (when it ended and how long it took), or
 that it waits for your click, or that yours replaced it. One that failed says why. ↵ opens its source at its line; nothing runs from here. Its rows are never in the state.
 
+### Built-ins from a checkout
+
+For who works on Taloplex: with `config_ts` on, in a workspace whose folder is in a checkout of Taloplex, ⌘⇧P, Built-ins From This Checkout… runs that
+checkout's `config.builtins.ts`, and each `*.builtins.ts` beside it, in place of the app's own: a change to one is tried with no build and no restart. It asks first:
+
+- **This version only** (⌘↵): the text as it is. A later save is told once and waits until you ask again.
+- **Each save too** (⌘⇧↵): each save runs by itself, so any agent or program that can edit the checkout can run code as you.
+
+What ran before stays until the new text has registered without an error; one that fails says why on a card. What it keeps (`store`) is apart from the app's own. It lasts
+over a restart; Built-ins From the App ends it, as the flag off does. `taloplex.ts` and what the app answers it with stay the app's: a change to those needs a build.
+
 ### Skills
 
 Skills, at the rail's foot under the divider, lists the skills your agents can load: each

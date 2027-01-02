@@ -500,6 +500,11 @@ impl Model {
         }
     }
 
+    /// Taloplex's own are another text now: one that was off may be right.
+    pub(super) fn items_again(&mut self) {
+        self.own_statuses.held.values_mut().filter(|held| held.of.hash.is_none()).for_each(|held| held.off = false);
+    }
+
     /// After what is registered changed: what was held of one no longer there goes.
     pub(super) fn items_settle(&mut self) {
         let there: Vec<(String, bool)> = self.items().map(|(own, built_in)| (own.id.clone(), built_in)).collect();
@@ -760,7 +765,7 @@ mod tests {
         let live = |id: &str| OwnStatus { live: true, ..own(id, 0) };
         let statuses = vec![own("timed", M), live("load"), live("more")];
         let ours = Registered { statuses, ..Registered::default() };
-        step(&mut m, Step::BuiltIn { said: Ok(ours) }, Origin::System);
+        step(&mut m, Step::BuiltIn { of: None, said: Ok(ours) }, Origin::System);
         let ids = |m: &Model| -> Vec<(String, bool, bool)> {
             m.status_items(0).iter().map(|place| (place.own.id.clone(), place.built_in, place.waits)).collect()
         };

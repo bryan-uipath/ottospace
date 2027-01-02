@@ -170,6 +170,8 @@ commands! {
     EditSettings: "Open Settings", App, "Edit settings.json in a tab here";
     ConfigTs: "Turn config.ts On or Off", App, "Your commands, sections, status bar items, city layers";
     WhatRuns: "What Runs…", App, "What config.ts and Taloplex's own file add, and how each last run went";
+    CheckoutBuiltIns: "Built-ins From This Checkout…", Developer, "Run config.builtins.ts of the workspace's folder, with no build";
+    AppBuiltIns: "Built-ins From the App", Developer, "Run Taloplex's own again, not a checkout's";
     OpenSettings: "Open the Settings File", Developer, "Open settings.json in the Mac's text editor";
     OpenFolder: "Open the Taloplex Folder", Developer, "Show Taloplex's own folder in the Finder";
     BringBack: "Bring All Windows Back", Developer, "Move app windows stranded off screen to the main display";

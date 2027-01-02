@@ -314,6 +314,15 @@ impl Model {
         effects.push(Effect::ConfigTsPins { hash, title, folder, ask, action });
     }
 
+    /// Taloplex's own are another text now: those on are read again.
+    pub(super) fn own_layers_again(&mut self, effects: &mut Vec<Effect>) {
+        let ours: Vec<_> =
+            self.own_layers.on.iter().filter(|(_, on)| on.hash.is_none()).map(|(at, _)| at.clone()).collect();
+        for (folder, layer) in ours {
+            self.layer_read(folder, layer, None, effects);
+        }
+    }
+
     /// After what is registered changed: numbers for new titles, those gone off, and those of another text read again.
     pub(super) fn own_layers_settle(&mut self, effects: &mut Vec<Effect>) {
         let all = self.config_ts_layers().iter().chain(self.config_ts_layers_built_in());

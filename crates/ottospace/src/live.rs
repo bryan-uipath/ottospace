@@ -50,7 +50,7 @@ enum Tell {
 }
 
 /// Where a file's text is, by its name and hash; `Err`: why it is not.
-pub(crate) type Texts = Box<dyn Fn(&str, &str) -> Result<String, String> + Send>;
+pub(crate) type Texts = Box<dyn Fn(&str, &str) -> Result<crate::config_ts::Text, String> + Send>;
 
 /// The thread that keeps the process. Dropped, both end.
 pub(crate) struct Live {
@@ -349,7 +349,7 @@ impl Kept {
                 },
                 Do::Load { file, hash } => {
                     let text = (self.texts)(&file, &hash);
-                    let put = |text: String| match &self.process {
+                    let put = |text: crate::config_ts::Text| match &self.process {
                         Some(process) => process.dir.put(&file, &text),
                         None => Err("its process is gone".into()),
                     };
@@ -440,7 +440,7 @@ mod tests {
         let text = format!("{HEAD}{text}");
         let mut live = Live::new(
             move || Ok(bun.clone()),
-            Box::new(move |_, _| Ok(text.clone())),
+            Box::new(move |_, _| Ok(text.clone().into())),
             || false,
             move |said| {
                 let _ = tx.send(said);
@@ -547,7 +547,7 @@ live(\"load\", ({{ load }}) => ({{ text: String(load.cpu) }}));",
         let (tx, rx) = channel();
         let mut live = Live::new(
             || Err("no bun".into()),
-            Box::new(|_, _| Ok(String::new())),
+            Box::new(|_, _| Ok(String::new().into())),
             || false,
             move |said| {
                 let _ = tx.send(said);
@@ -579,7 +579,7 @@ live(\"load\", ({{ load }}) => ({{ text: String(load.cpu) }}));",
             Err("no bun".to_string())
         };
         let locked = || LOCKED.load(std::sync::atomic::Ordering::Relaxed);
-        let mut live = Live::new(starts, Box::new(|_, _| Ok(String::new())), locked, |_| ());
+        let mut live = Live::new(starts, Box::new(|_, _| Ok(String::new().into())), locked, |_| ());
         live.now(vec![File { name: "yours".into(), hash: "a".into(), ids: vec!["a".into()] }], Value::Null);
         assert!(rx.recv_timeout(Duration::from_secs(1)).is_err(), "none starts");
         LOCKED.store(false, relaxed);

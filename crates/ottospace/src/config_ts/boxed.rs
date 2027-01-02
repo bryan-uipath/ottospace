@@ -29,7 +29,7 @@ pub(super) fn run(bun: &Path, text: &str) -> Result<Registered, String> {
 }
 
 fn said(bun: &Path, text: &str) -> Result<Registered, String> {
-    let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
+    let dir = RunDir::new(&text.into()).map_err(|err| format!("it could not be written to run: {err}"))?;
     config::write_private(&dir.0, "boxed.ts", HOST.as_bytes())
         .map_err(|err| format!("it could not be written: {err}"))?;
     let bun = bun.canonicalize().map_err(|err| format!("bun: {err}"))?;

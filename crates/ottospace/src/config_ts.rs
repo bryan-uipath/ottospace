@@ -38,6 +38,7 @@ use crate::{Workspace, applets, child, commands, config};
 use ottospace_core::live::OURS;
 
 mod boxed;
+mod checkout;
 
 const FILE: &str = "config.ts";
 /// `sh` moves a run's pipe, which comes as its stdin, to 3: what reads stdin still finds none.
@@ -75,6 +76,32 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// The most a run waits for the main loop to read the model: under `TIMEOUT`, so a section says what failed.
 const MODEL_TIMEOUT: Duration = Duration::from_secs(3);
 const NO_BUN: &str = "this build of Taloplex carries no bun, and none is installed (https://bun.sh)";
+
+/// A file to run, and those of its folder that it imports, by name.
+#[derive(Clone)]
+pub(crate) struct Text {
+    main: String,
+    beside: Vec<(String, String)>,
+}
+
+impl From<String> for Text {
+    fn from(main: String) -> Self {
+        let ours = (main == BUILT_INS).then(|| (PROJECTS.0.into(), PROJECTS.1.into()));
+        Self { main, beside: ours.into_iter().collect() }
+    }
+}
+
+impl From<&String> for Text {
+    fn from(main: &String) -> Self {
+        main.clone().into()
+    }
+}
+
+impl From<&str> for Text {
+    fn from(main: &str) -> Self {
+        main.to_string().into()
+    }
+}
 
 type Stamps = (Option<Stamp>, Option<Stamp>);
 /// What a run said, and the text of a save that ran.
@@ -119,6 +146,9 @@ pub(crate) struct ConfigTs {
     pub(crate) live: Option<Live>,
     /// What the save now heard of was: what is kept is what ran, not the file as it is by then.
     saved: String,
+    /// Taloplex's own file, from a checkout where the user turned one on.
+    pub(crate) ours: checkout::Ours,
+    checkout: checkout::Watch,
 }
 
 /// What a run is for.
@@ -126,7 +156,8 @@ enum For {
     /// What the text turned on, of this hash, registers; `Saved`: the file as saved since.
     On(String),
     Saved(String),
-    BuiltIns,
+    /// What ours registers: a checkout's text of this hash, or the app's own.
+    BuiltIns(Option<String>),
     /// A command, by title: of the text of this hash, or none, of `BUILT_INS`.
     Call(Option<String>, String),
     /// The rows of a section, by title, as asked by this number, with what is unfolded in it: of a text as `Call`'s.
@@ -167,6 +198,8 @@ impl Default for ConfigTs {
             contexts: Vec::new(),
             live: None,
             saved: Default::default(),
+            ours: Default::default(),
+            checkout: Default::default(),
         }
     }
 }
@@ -312,7 +345,7 @@ pub(crate) fn bun() -> Result<PathBuf, String> {
 pub(crate) struct RunDir(PathBuf);
 
 impl RunDir {
-    fn new(text: &str) -> std::io::Result<Self> {
+    fn new(text: &Text) -> std::io::Result<Self> {
         let dir = Self::of(&[("host.ts", HOST)])?;
         dir.write("", text)?;
         Ok(dir)
@@ -327,18 +360,14 @@ impl RunDir {
         &self.0
     }
 
-    pub(crate) fn put(&self, folder: &str, text: &str) -> Result<(), String> {
+    pub(crate) fn put(&self, folder: &str, text: &Text) -> Result<(), String> {
         self.write(folder, text).map_err(|err| format!("it could not be written to run: {err}"))
     }
 
-    /// A file, and for ours the one it imports.
-    fn write(&self, folder: &str, text: &str) -> std::io::Result<()> {
+    fn write(&self, folder: &str, text: &Text) -> std::io::Result<()> {
         let dir = self.0.join(folder);
-        config::write_private(&dir, FILE, text.as_bytes())?;
-        if text == BUILT_INS {
-            config::write_private(&dir, PROJECTS.0, PROJECTS.1.as_bytes())?;
-        }
-        Ok(())
+        config::write_private(&dir, FILE, text.main.as_bytes())?;
+        text.beside.iter().try_for_each(|(name, text)| config::write_private(&dir, name, text.as_bytes()))
     }
 
     fn of(files: &[(&str, &str)]) -> std::io::Result<Self> {
@@ -627,7 +656,7 @@ enum Of<'a> {
 /// ⌃C must reach it, and nothing is answered.
 pub(crate) fn run(
     bun: &Path,
-    text: &str,
+    text: impl Into<Text>,
     call: Option<(&str, Answers)>,
     quits: Option<&AtomicBool>,
 ) -> Result<Registered, String> {
@@ -640,7 +669,7 @@ pub(crate) fn run(
 /// Runs `text`, then `rows` of its section `title`.
 fn rows(
     bun: &Path,
-    text: &str,
+    text: impl Into<Text>,
     (title, unfolded): (&str, &[String]),
     answers: Answers,
     quits: &AtomicBool,
@@ -655,7 +684,7 @@ fn rows(
 /// Runs `text`, then what was `pressed` in its section `title`.
 fn press(
     bun: &Path,
-    text: &str,
+    text: impl Into<Text>,
     title: &str,
     pressed: &str,
     answers: Answers,
@@ -668,7 +697,13 @@ fn press(
 }
 
 /// Runs `text`, then `item` of its status item `id`.
-fn item(bun: &Path, text: &str, id: &str, answers: Answers, quits: &AtomicBool) -> Result<Option<Item>, String> {
+fn item(
+    bun: &Path,
+    text: impl Into<Text>,
+    id: &str,
+    answers: Answers,
+    quits: &AtomicBool,
+) -> Result<Option<Item>, String> {
     match said(bun, text, Some((Of::Item, id, answers)), Some(quits))? {
         Said::Item { item } => Ok(item),
         _ => Err("it gave no item".into()),
@@ -676,7 +711,13 @@ fn item(bun: &Path, text: &str, id: &str, answers: Answers, quits: &AtomicBool) 
 }
 
 /// Runs `text`, then `list` of its tags `title`.
-fn tagged(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicBool) -> Result<Vec<Tag>, String> {
+fn tagged(
+    bun: &Path,
+    text: impl Into<Text>,
+    title: &str,
+    answers: Answers,
+    quits: &AtomicBool,
+) -> Result<Vec<Tag>, String> {
     match said(bun, text, Some((Of::Tags, title, answers)), Some(quits))? {
         Said::Tags { tagged } => Ok(tagged),
         _ => Err("it gave no tags".into()),
@@ -686,7 +727,7 @@ fn tagged(bun: &Path, text: &str, title: &str, answers: Answers, quits: &AtomicB
 /// Runs `text`, then `context` of each list for its tag: one answer each.
 fn contexts(
     bun: &Path,
-    text: &str,
+    text: impl Into<Text>,
     asked: &[(String, Tag)],
     answers: Answers,
     quits: &AtomicBool,
@@ -702,7 +743,7 @@ fn contexts(
 /// layer's button `action`, if one is named.
 fn pins(
     bun: &Path,
-    text: &str,
+    text: impl Into<Text>,
     title: &str,
     (repo, action): ([&str; 3], Option<&str>),
     answers: Answers,
@@ -714,8 +755,13 @@ fn pins(
     }
 }
 
-fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option<&AtomicBool>) -> Result<Said, String> {
-    let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
+fn said(
+    bun: &Path,
+    text: impl Into<Text>,
+    call: Option<(Of, &str, Answers)>,
+    quits: Option<&AtomicBool>,
+) -> Result<Said, String> {
+    let dir = RunDir::new(&text.into()).map_err(|err| format!("it could not be written to run: {err}"))?;
     // `PIPED`, not `pre_exec`, which forks: that can crash with Chromium loaded.
     let mut command = Command::new(if call.is_some() { Path::new("/bin/sh") } else { bun });
     if call.is_some() {
@@ -859,7 +905,7 @@ impl Workspace {
         for (step, saved) in steps {
             self.config_ts.saved = saved;
             // Skills is one of its sections: a Mac too busy as Taloplex starts must not leave it out until the next start.
-            if let Step::BuiltIn { said } = &step {
+            if let Step::BuiltIn { of: None, said } = &step {
                 self.config_ts.built_in_due = said.is_err().then(|| crate::now_ms() + READ_EVERY_MS);
                 // Told once: a card closed stays closed, and one that worked since takes it away.
                 if std::mem::replace(&mut self.config_ts.built_in_failed, said.is_err()) && said.is_err() {
@@ -891,12 +937,13 @@ impl Workspace {
         // Not in a test run with the app's bun: one of these sets the Mac's Dock.
         let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
         if stands_in && self.config_ts.built_in_due.take_if(|due| crate::now_ms() >= *due).is_some() {
-            self.run_config_ts(home.clone(), For::BuiltIns);
+            self.run_config_ts(home.clone(), For::BuiltIns(None));
         }
         // The flag is of the user's own file.
         if !self.model.features.on(Feature::ConfigTs) {
             return;
         }
+        self.sync_checkout(&home, window, cx);
         self.config_ts_hosted();
         let now = (file_stamp(&home), config::stamp(&on_dir(&home).join(FILE)));
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
@@ -1067,6 +1114,10 @@ impl Workspace {
                 self.config_ts.failed.retain(|(of, _)| title.is_none() || of != title);
                 return self.config_ts.failed.push((title.clone(), text.clone()));
             }
+            Effect::ConfigTsCheckoutOn { .. }
+            | Effect::ConfigTsCheckoutOff
+            | Effect::ConfigTsCheckoutRun { .. }
+            | Effect::ConfigTsCheckoutRuns { .. } => return self.checkout_effect(&home, effect),
             Effect::ConfigTsKeyTaken { text } => return self.key_notice = Some(text.clone()),
             _ => return,
         };
@@ -1080,12 +1131,12 @@ impl Workspace {
     /// The thread that keeps the live process, started with the first live item.
     pub(crate) fn live_process(&mut self) -> Option<&mut Live> {
         let home = config::settings_dir()?;
-        let tx = &self.config_ts.ran.0;
+        let (tx, ours) = (&self.config_ts.ran.0, self.config_ts.ours.clone());
         Some(self.config_ts.live.get_or_insert_with(|| {
             let tx = tx.clone();
             let texts = move |name: &str, asked: &str| match name {
-                OURS => Ok(BUILT_INS.into()),
-                _ => text_of(&on_dir(&home), asked).ok_or("its text is gone".to_string()),
+                OURS => Ok(ours.now().0),
+                _ => text_of(&on_dir(&home), asked).map(Text::from).ok_or("its text is gone".to_string()),
             };
             // None: ours.
             let hash = |file: ottospace_core::live::File| (file.name != OURS).then_some(file.hash);
@@ -1115,7 +1166,7 @@ impl Workspace {
                 | For::Tags(..)
                 | For::Context(..)
                 | For::Pins(..)
-                | For::BuiltIns
+                | For::BuiltIns(_)
         );
         self.config_ts.failed.retain(|(of, _)| other || *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
@@ -1123,9 +1174,11 @@ impl Workspace {
         // Ours keep apart from the user's.
         let ours = matches!(
             what,
-            For::BuiltIns | For::Call(None, _) | For::Rows(None, ..) | For::Press(None, ..) | For::Pins(None, ..)
+            For::BuiltIns(_) | For::Call(None, _) | For::Rows(None, ..) | For::Press(None, ..) | For::Pins(None, ..)
         );
-        let data = home.join(if ours { "config-builtins-data" } else { "config-data" });
+        // As they are now: a checkout's text may take their place while this waits.
+        let (own, store) = self.config_ts.ours.now();
+        let data = home.join(if ours { store } else { "config-data" });
         let folder = match &what {
             For::Press(.., folder) => folder.as_deref(),
             _ => self.model.workspace_folder(),
@@ -1166,7 +1219,8 @@ impl Workspace {
             {
                 return;
             }
-            let kept = match &what {
+            let mut files = String::new();
+            let kept: Option<Text> = match &what {
                 For::On(asked)
                 | For::Call(Some(asked), _)
                 | For::Rows(Some(asked), ..)
@@ -1174,13 +1228,14 @@ impl Workspace {
                 | For::Item(asked, ..)
                 | For::Tags(asked, ..)
                 | For::Context(asked, ..)
-                | For::Pins(Some(asked), ..) => text_of(&on_dir(&home), asked),
-                For::Saved(asked) => text_of(&home, asked),
-                For::BuiltIns
-                | For::Call(None, _)
-                | For::Rows(None, ..)
-                | For::Press(None, ..)
-                | For::Pins(None, ..) => Some(BUILT_INS.into()),
+                | For::Pins(Some(asked), ..) => text_of(&on_dir(&home), asked).map(Text::from),
+                For::Saved(asked) => text_of(&home, asked).map(Text::from),
+                For::BuiltIns(None) => Some(BUILT_INS.into()),
+                For::BuiltIns(Some(asked)) => checkout::asked(&home, asked).map(|all| {
+                    files = all.said();
+                    all.text()
+                }),
+                For::Call(None, _) | For::Rows(None, ..) | For::Press(None, ..) | For::Pins(None, ..) => Some(own),
             };
             let saves = matches!(what, For::Saved(_));
             // What ran, for What Runs….
@@ -1191,7 +1246,7 @@ impl Workspace {
                 For::Pins(of, id, ..) => Some((what_runs::Of::Layer, of.is_none(), id.clone())),
                 // Not listed there yet.
                 For::Press(..) | For::Tags(..) | For::Context(..) => None,
-                For::On(_) | For::Saved(_) | For::BuiltIns => None,
+                For::On(_) | For::Saved(_) | For::BuiltIns(_) => None,
             };
             let began = std::time::Instant::now();
             let ended = |failed: Option<&String>| {
@@ -1202,52 +1257,52 @@ impl Workspace {
             };
             let gone = if saves { "it is not a text file of 1 MB or less" } else { "its text is gone" };
             let kept = kept.ok_or_else(|| gone.to_string());
-            let text = kept.clone().ok().filter(|_| saves).unwrap_or_default();
+            let text = kept.as_ref().ok().filter(|_| saves).map_or(files, |text| text.main.clone());
             if let For::Rows(_, title, ask, unfolded) = what {
                 let asked = answers.projects.1.clone();
-                let said = kept.and_then(|text| rows(&bun()?, &text, (&title, &unfolded), answers, &quits));
+                let said = kept.and_then(|text| rows(&bun()?, text, (&title, &unfolded), answers, &quits));
                 ended(said.as_ref().err());
                 let (now, named) = (crate::now_ms(), asked.load(Relaxed));
                 let _ = tx.send((Step::SectionRows { ask, now, named, said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             if let For::Press(_, title, pressed, _) = what {
-                let said = kept.and_then(|text| press(&bun()?, &text, &title, &pressed, answers, &quits));
+                let said = kept.and_then(|text| press(&bun()?, text, &title, &pressed, answers, &quits));
                 let _ = tx.send((Step::Pressed { said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             if let For::Item(_, id) = what {
-                let said = kept.and_then(|text| item(&bun()?, &text, &id, answers, &quits));
+                let said = kept.and_then(|text| item(&bun()?, text, &id, answers, &quits));
                 ended(said.as_ref().err());
                 let _ = tx.send((Step::ItemSaid { now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             if let For::Tags(_, title) = what {
-                let said = kept.and_then(|text| tagged(&bun()?, &text, &title, answers, &quits));
+                let said = kept.and_then(|text| tagged(&bun()?, text, &title, answers, &quits));
                 let _ = tx.send((Step::TagsSaid { now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             if let For::Context(_, ask, asked) = what {
-                let said = kept.and_then(|text| contexts(&bun()?, &text, &asked, answers, &quits));
+                let said = kept.and_then(|text| contexts(&bun()?, text, &asked, answers, &quits));
                 let _ = tx.send((Step::ContextSaid { ask, said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             if let For::Pins(_, title, ask, folder, action) = what {
                 let of = ([folder.as_str(), &repo, &only], action.as_deref());
-                let said = kept.and_then(|text| pins(&bun()?, &text, &title, of, answers, &quits));
+                let said = kept.and_then(|text| pins(&bun()?, text, &title, of, answers, &quits));
                 ended(said.as_ref().err());
                 let _ = tx.send((Step::LayerPins { ask, now: crate::now_ms(), said }, String::new()));
                 return ottospace_mac::wake::post();
             }
             let call = title.as_deref().map(|title| (title, answers));
-            let said = kept.and_then(|text| run(&bun()?, &text, call, Some(&quits)));
+            let said = kept.and_then(|text| run(&bun()?, text, call, Some(&quits)));
             ended(said.as_ref().err());
             let taken = || said.as_ref().map(|all| taken(&all.commands)).unwrap_or_default();
             let step = match what {
                 For::Call(_, title) => Step::Called { title, said: said.map(drop) },
                 For::On(hash) => Step::Ran { hash, taken: taken(), said },
                 For::Saved(hash) => Step::Tried { hash, taken: taken(), said },
-                For::BuiltIns => Step::BuiltIn { said },
+                For::BuiltIns(of) => Step::BuiltIn { of, said },
                 For::Rows(..) | For::Press(..) | For::Item(..) | For::Tags(..) | For::Context(..) | For::Pins(..) => {
                     return;
                 }
@@ -1268,6 +1323,8 @@ impl Workspace {
         serde_json::json!({ "status": status, "commands": commands, "reloads": reloads, "current": current,
             "sections": self.own_sections_json(),
             "items": self.status_items_json(),
+            "checkout": self.model.own_checkout().map(|(each_save, current)| serde_json::json!({
+                "each_save": each_save, "current": current && !self.config_ts.checkout.saved_since() })),
             "tags": self.tag_lists_json(),
             "layers": self.model.own_layers().iter().map(|own| serde_json::json!({ "layer": own.id, "built_in": own.built_in })).collect::<Vec<_>>() })
     }

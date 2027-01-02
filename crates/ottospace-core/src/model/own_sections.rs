@@ -210,6 +210,8 @@ struct Held {
     folder: Option<String>,
     /// The text that gave them, none for Taloplex's own: one of the user's may take its title.
     hash: Option<String>,
+    /// Of Taloplex's own, as another text of it was: a checkout's, or the app's.
+    stale: bool,
     /// Why the last read failed: the lines are those of the one before.
     failed: Option<String>,
 }
@@ -480,7 +482,8 @@ impl Model {
         let Some(held) = self.own_held(id).filter(|held| held.folder.as_deref() == self.workspace_folder()) else {
             return false;
         };
-        line.open.is_some() || line.press.is_some() && (held.hash.is_none() || held.hash == self.config_ts.on)
+        line.open.is_some()
+            || line.press.is_some() && !held.stale && (held.hash.is_none() || held.hash == self.config_ts.on)
     }
 
     /// What a read now would be of: the open section, else one of Taloplex's own that was never read.
@@ -586,9 +589,9 @@ impl Model {
                     *held = Held { folder: asked.of.folder.clone(), ..Held::default() };
                 }
                 // Rows that stay as a read fails are of the text before.
-                let same = held.hash == asked.of.hash;
+                let same = held.hash == asked.of.hash && !held.stale;
                 if said.is_ok() || held.lines.is_empty() {
-                    held.hash = asked.of.hash.clone();
+                    (held.hash, held.stale) = (asked.of.hash.clone(), false);
                 }
                 match said {
                     Ok(rows) => {
@@ -650,6 +653,26 @@ impl Model {
     pub(crate) fn own_closed(&mut self) {
         let open = self.sidebar();
         self.own.ticked.retain(|(id, _)| open == Some(Section::Own(*id)));
+    }
+
+    /// Taloplex's own are another text now: read again, the lines there until then, but a press on them runs nothing, as
+    /// its function may be another. Nor does one that waited.
+    pub(super) fn own_again(&mut self, effects: &mut Vec<Effect>) {
+        self.own.asked.take_if(|asked| asked.of.hash.is_none());
+        self.own.held.values_mut().filter(|held| held.hash.is_none()).for_each(|held| held.stale = true);
+        // The first runs, of the text before.
+        let waiting = self.own.presses.split_off(self.own.presses.len().min(1));
+        let (dropped, kept): (Vec<_>, _) = waiting.into_iter().partition(|press| press.hash.is_none());
+        self.own.presses.extend(kept as Vec<_>);
+        if !dropped.is_empty() {
+            effects.push(Effect::Told { text: "Built-ins changed before your last clicks ran: click again".into() });
+        }
+        for press in dropped.into_iter().rev() {
+            let held = self.own.held.get_mut(&press.id).filter(|held| held.folder == press.folder);
+            if let Some(line) = held.and_then(|held| held.lines.iter_mut().find(|line| line.key == press.key)) {
+                line.check = press.was;
+            }
+        }
     }
 
     /// After what is registered changed: numbers for new titles, and what is no longer there goes.
@@ -721,6 +744,7 @@ mod tests {
         step(
             &mut m,
             Step::BuiltIn {
+                of: None,
                 said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
             },
         );
@@ -1010,6 +1034,37 @@ mod tests {
     }
 
     #[test]
+    fn rows_of_built_ins_of_another_text_press_nothing_until_read_again() {
+        let mut m = Model::default();
+        let sections = vec![own("Theirs")];
+        let said = Ok(Registered { commands: vec![], sections, ..Registered::default() });
+        step(&mut m, Step::BuiltIn { of: None, said });
+        let id = m.own_sections()[0].id;
+        open(&mut m, id);
+        step(&mut m, Step::SectionRead);
+        let todo = |t: &str| format!(r#"{{"title": "{t}", "check": false, "press": {{"run": "tick", "with": []}}}}"#);
+        let rows = format!("[{},{}]", todo("a"), todo("b"));
+        answer(&mut m, 1, 0, Ok(&rows));
+        let key = |m: &Model, title: &str| m.own_lines(id).iter().find(|l| l.title == title).unwrap().key.clone();
+        let ticks = |m: &Model| m.own_lines(id).iter().map(|line| line.check).collect::<Vec<_>>();
+        for title in ["a", "b"] {
+            let act = m.own_open(&key(&m, title), Axis::Right).unwrap();
+            m.update(act.sent_by(Origin::User));
+        }
+        assert_eq!(ticks(&m), [Some(true), Some(true)]);
+        let mut effects = vec![];
+        m.own_again(&mut effects);
+        assert!(matches!(&effects[..], [Effect::Told { .. }]), "{effects:?}");
+        assert_eq!(ticks(&m), [Some(true), Some(false)], "the one that waited is as it was");
+        let a = key(&m, "a");
+        assert_eq!(m.own_open(&a, Axis::Right), None);
+        assert_eq!(step(&mut m, Step::Pressed { said: Ok(()) }), [], "nor does it run later");
+        step(&mut m, Step::SectionRead);
+        answer(&mut m, 2, 1, Ok(&rows));
+        assert!(m.own_open(&a, Axis::Right).is_some());
+    }
+
+    #[test]
     fn a_row_opens_a_page_or_a_folder_too() {
         let mut m = Model::default();
         on(&mut m, "a", &["Mine"]);
@@ -1044,7 +1099,7 @@ mod tests {
     fn the_one_being_tried_is_there_with_the_flag_alone() {
         let mut m = Model::default();
         let sections = vec![own("Skills"), own(TRIED)];
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { sections, ..Registered::default() }) });
+        step(&mut m, Step::BuiltIn { of: None, said: Ok(Registered { sections, ..Registered::default() }) });
         assert_eq!(m.own_sections().len(), 2);
         let features = Features::all().only(|feature| feature != Feature::ConfigTs);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
@@ -1103,6 +1158,7 @@ mod tests {
         step(
             &mut m,
             Step::BuiltIn {
+                of: None,
                 said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
             },
         );
@@ -1123,6 +1179,7 @@ mod tests {
         step(
             &mut m,
             Step::BuiltIn {
+                of: None,
                 said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
             },
         );
@@ -1143,6 +1200,7 @@ mod tests {
         step(
             &mut m,
             Step::BuiltIn {
+                of: None,
                 said: Ok(Registered { commands: vec![], sections: vec![own("Skills")], ..Registered::default() }),
             },
         );
@@ -1182,7 +1240,10 @@ mod tests {
         assert_eq!(step(&mut m, asks("One")), []);
         assert!(m.panes.is_empty());
         let commands = vec![Own { title: "One".into(), key: None }];
-        step(&mut m, Step::BuiltIn { said: Ok(Registered { commands, sections: vec![], ..Registered::default() }) });
+        step(
+            &mut m,
+            Step::BuiltIn { of: None, said: Ok(Registered { commands, sections: vec![], ..Registered::default() }) },
+        );
         m.update(Action::ConfigTs(Step::Key { title: "One".into(), built_in: true }).sent_by(Origin::User));
         m.keys = true;
         let told = step(&mut m, asks("One"));

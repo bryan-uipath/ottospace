@@ -279,6 +279,9 @@ pub struct Confirm {
     /// Not the quit question: "Let these run by themselves?" for the status bar items of these ids. In the state as `true`.
     #[serde(serialize_with = "named")]
     pub config_ts_items: Option<Vec<String>>,
+    /// Not the quit question: "Run this checkout's built-ins?", its folder and the SHA-256 of their text. In the state as `true`.
+    #[serde(serialize_with = "named")]
+    pub checkout: Option<(String, String)>,
     /// Not the quit question: "Turn on this factory?" for this file and its agents as they are (`factory_run`). In the
     /// state as `true`.
     #[serde(serialize_with = "named")]
@@ -358,6 +361,7 @@ impl Confirm {
             _ if self.audit.is_some() => ("Keep it", "Delete record"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.config_ts.is_some() => ("Cancel", "Reload on save"),
+            _ if self.checkout.is_some() => ("Cancel", "This version only"),
             _ if self.config_ts_items.is_some() => (
                 "Cancel",
                 if self.config_ts_items.as_ref().is_some_and(|ids| ids.len() == 1) {
@@ -382,14 +386,15 @@ impl Confirm {
         ]
     }
 
-    /// A yes to less, between the two: "Turn on config.ts?" as it is now, not each save after.
-    pub fn less(&self) -> Option<Answer> {
-        self.config_ts.is_some().then_some(Answer {
-            label: "This version only",
-            action: Action::ConfigTs(config_ts::Step::ThisVersion),
-            look: Look::Cancel,
-            keys: &["⌘", "⇧", "↵"],
-        })
+    /// The other yes, between the two: "Turn on config.ts?" as it is now, not each save after; a checkout's built-ins,
+    /// each save too.
+    pub fn other(&self) -> Option<Answer> {
+        let (label, step) = match () {
+            _ if self.config_ts.is_some() => ("This version only", config_ts::Step::ThisVersion),
+            _ if self.checkout.is_some() => ("Each save too", config_ts::Step::CheckoutEachSave),
+            _ => return None,
+        };
+        Some(Answer { label, action: Action::ConfigTs(step), look: Look::Cancel, keys: &["⌘", "⇧", "↵"] })
     }
 
     /// The question's title, e.g. "Quit ottospace?".
@@ -433,6 +438,9 @@ impl Confirm {
         if self.config_ts.is_some() {
             return "Turn on config.ts?".into();
         }
+        if self.checkout.is_some() {
+            return "Run this checkout's built-ins?".into();
+        }
         if let Some(ids) = &self.config_ts_items {
             return if ids.len() == 1 { "Let this run by itself?" } else { "Let these run by themselves?" }.into();
         }
@@ -469,7 +477,7 @@ impl Confirm {
 
     /// Its yes lets `config.ts`, or a status bar item of it, run: the user's alone.
     pub fn runs_config_ts(&self) -> bool {
-        self.config_ts.is_some() || self.config_ts_items.is_some()
+        self.config_ts.is_some() || self.config_ts_items.is_some() || self.checkout.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -6789,6 +6797,22 @@ pub enum Effect {
     ConfigTsUndo,
     /// The user turned it off: forget the text kept.
     ConfigTsOff,
+    /// The user said yes to the built-ins of the checkout at `folder`: keep their text, if it still is that of `hash`.
+    ConfigTsCheckoutOn {
+        folder: String,
+        hash: String,
+        each_save: bool,
+    },
+    /// Forget it: the app's own run again.
+    ConfigTsCheckoutOff,
+    /// Run a checkout's text, of `hash`, or the app's own for what it registers (`config_ts::Step::BuiltIn`).
+    ConfigTsCheckoutRun {
+        hash: Option<String>,
+    },
+    /// It did not fail: from now each run of a built-in is of that text, kept if it was saved since the yes.
+    ConfigTsCheckoutRuns {
+        hash: Option<String>,
+    },
     /// Run the text kept, of `hash`, for what it registers (`config_ts::Step::Ran`).
     ConfigTsRun {
         hash: String,
@@ -7902,6 +7926,7 @@ pub mod follow;
 pub mod inspector_pane;
 pub mod language;
 mod machine_room;
+pub mod own_checkout;
 mod own_conversation;
 pub mod own_layers;
 pub mod own_lists;
@@ -8086,6 +8111,9 @@ pub struct Model {
     /// What `config.builtins.ts` registered. Ask `config_ts_built_in()`.
     #[serde(skip)]
     config_ts_built_in: config_ts::Registered,
+    /// The checkout it is from, if not the app.
+    #[serde(skip)]
+    pub(crate) own_checkout: own_checkout::OwnCheckout,
     /// The sections of both, as read.
     #[serde(skip)]
     own: own_sections::OwnSections,
@@ -9185,6 +9213,7 @@ impl Default for Model {
             config_ts: Default::default(),
             config_ts_calls: Vec::new(),
             config_ts_built_in: Default::default(),
+            own_checkout: Default::default(),
             own: Default::default(),
             own_statuses: Default::default(),
             own_tags: Default::default(),
@@ -11866,6 +11895,8 @@ impl Model {
                 None if confirm.config_ts.is_some() => config_stands,
                 // "Let these run by themselves?" once one no longer waits, or is not there.
                 None if confirm.config_ts_items.is_some() => items_stand,
+                // "Run this checkout's built-ins?" stays: the shell keeps only the text it asked about.
+                None if confirm.checkout.is_some() => self.features.on(Feature::ConfigTs),
                 // "Turn on this factory?" once it or an agent of it is.
                 None if confirm.factory.is_some() => factory_stands,
                 None if !confirm.review.is_empty() => review_stands,
@@ -13989,6 +14020,10 @@ impl Model {
                 self.confirm = None;
                 self.config_ts_turn_on(hash, true, effects);
             }
+            // Yes to "Run this checkout's built-ins?", its default. The other: `config_ts::Step::CheckoutEachSave`.
+            Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| c.checkout.is_some()) => {
+                self.checkout_yes(false, effects);
+            }
             // Yes to "Let these run by themselves?".
             Action::QuitConfirm if let Some(ids) = self.confirm.as_ref().and_then(|c| c.config_ts_items.clone()) => {
                 self.confirm = None;
@@ -15137,6 +15172,10 @@ impl Model {
         self.features = features;
         if !self.features.on(Feature::ConfigTs) {
             self.config_ts = Default::default();
+            // The shell runs the app's own from here on.
+            if std::mem::take(&mut self.own_checkout).runs.is_some() {
+                self.own_again(effects);
+            }
             if self.palette.take_if(|palette| palette.runs.is_some()).is_some() {
                 self.palette_closed(effects);
             }

@@ -3447,6 +3447,10 @@ impl Workspace {
                 | Effect::LanguageAdds { .. } => self.language_effect(effect),
                 Effect::ConfigTsOn { .. }
                 | Effect::ConfigTsOff
+                | Effect::ConfigTsCheckoutOn { .. }
+                | Effect::ConfigTsCheckoutOff
+                | Effect::ConfigTsCheckoutRun { .. }
+                | Effect::ConfigTsCheckoutRuns { .. }
                 | Effect::ConfigTsTry { .. }
                 | Effect::ConfigTsReloaded { .. }
                 | Effect::ConfigTsUndo

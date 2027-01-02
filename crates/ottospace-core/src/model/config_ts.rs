@@ -4,6 +4,7 @@
 
 use serde::Serialize;
 
+use super::own_checkout::Checkout;
 use super::own_layers::{self, OwnLayer, Pin};
 use super::own_sections::{self, OwnSection, Row};
 use super::own_status::{self, Allowed, Item, OwnStatus};
@@ -23,7 +24,7 @@ pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what config.ts holds";
 /// The most commands kept, and the longest title and error: the file is input.
 const MOST: usize = 200;
 const TITLE: usize = 80;
-const ERROR: usize = 300;
+pub(super) const ERROR: usize = 300;
 
 /// A command as registered.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -81,8 +82,16 @@ pub enum Step {
     Tried { hash: String, said: Result<Registered, String>, taken: Vec<(String, String)> },
     /// The user takes back what the card says was reloaded.
     Undo,
-    /// What `config.builtins.ts`, the app's own, registered: read once a run.
-    BuiltIn { said: Result<Registered, String> },
+    /// What `config.builtins.ts` registered: the app's own, read once a run, or a checkout's text of the hash `of`.
+    BuiltIn { of: Option<String>, said: Result<Registered, String> },
+    /// The user would run the built-ins of the checkout at `folder`, their text of `hash`: it asks (`own_checkout`).
+    CheckoutAsk { folder: String, hash: String },
+    /// The question's other yes: each save too.
+    CheckoutEachSave,
+    /// Back to the app's own.
+    CheckoutOff,
+    /// The checkout turned on, as it is now. `saved`: written since the last look.
+    CheckoutRead { checkout: Option<Checkout>, saved: bool },
     /// The user pressed the key of the command `title`, theirs or one `built_in`.
     Key { title: String, built_in: bool },
     /// The command `title` the user ran ended: why it failed.
@@ -282,6 +291,9 @@ impl Model {
             Step::Toggle
             | Step::ThisVersion
             | Step::Undo
+            | Step::CheckoutAsk { .. }
+            | Step::CheckoutEachSave
+            | Step::CheckoutOff
             | Step::Key { .. }
             | Step::ItemClick { .. }
             | Step::RowOpen { .. } => (origin != Origin::User).then_some(USERS_ALONE),
@@ -289,6 +301,7 @@ impl Model {
             | Step::Ran { .. }
             | Step::Tried { .. }
             | Step::BuiltIn { .. }
+            | Step::CheckoutRead { .. }
             | Step::Called { .. }
             | Step::SectionRead
             | Step::SectionRows { .. }
@@ -543,14 +556,24 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
+            Step::CheckoutAsk { .. } | Step::CheckoutEachSave | Step::CheckoutOff | Step::CheckoutRead { .. } => {
+                self.checkout_step(step, effects)
+            }
+            Step::BuiltIn { of, .. } if !self.checkout_hears(of.as_deref()) => self.checkout_try(effects),
             // Ours have no tags yet.
-            Step::BuiltIn { said: Ok(Registered { commands, sections, mut statuses, layers, lines, .. }) } => {
+            Step::BuiltIn { of, said: Ok(Registered { commands, sections, mut statuses, layers, lines, .. }) } => {
                 statuses.retain(|own| own.live);
                 statuses.truncate(own_status::PLACES - own_status::MOST);
                 let statuses = own_status::registered(statuses);
                 let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
-                self.config_ts_built_in =
-                    Registered { commands, sections, statuses, layers, lines, ..Registered::default() }
+                let all = Registered { commands, sections, statuses, layers, lines, ..Registered::default() };
+                let was = std::mem::replace(&mut self.config_ts_built_in, all.clone());
+                self.checkout_runs(of, &was, &all, effects);
+                self.checkout_try(effects);
+            }
+            Step::BuiltIn { of: Some(_), said: Err(why) } => {
+                self.checkout_failed(&why, effects);
+                self.checkout_try(effects);
             }
             Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } | Step::Pressed { .. } => {
                 self.own_step(step, effects)
@@ -588,7 +611,7 @@ impl Model {
                 }
             }
             Step::Open { .. } => {}
-            Step::BuiltIn { said: Err(why) } => {
+            Step::BuiltIn { of: None, said: Err(why) } => {
                 let text = format!("config.builtins.ts failed: {}", truncate(&one_line(&why), ERROR));
                 effects.push(Effect::ConfigTsFailed { title: Some("config.builtins.ts".into()), text });
             }
@@ -682,7 +705,7 @@ fn registered(
 
 /// What differs in `now`, e.g. "added “A”, “B” and 2 more; removed “C”; key changed for “D”": quoted, as an agent may have
 /// written them.
-fn changes(before: &Registered, now: &Registered) -> String {
+pub(super) fn changes(before: &Registered, now: &Registered) -> String {
     // A command, a section, a layer and an item may have one title: each with which it is.
     let all = |of: &Registered| -> Vec<(u8, Own)> {
         let titled = |what: u8, title: &String| (what, Own { title: title.clone(), key: None });
@@ -1047,7 +1070,7 @@ mod tests {
     #[test]
     fn a_command_that_comes_with_taloplex_needs_no_yes_and_the_users_of_its_title_wins() {
         let mut m = Model::default();
-        let built_in = Step::BuiltIn { said: Ok(vec![own("Toggle Dock", None)].into()) };
+        let built_in = Step::BuiltIn { of: None, said: Ok(vec![own("Toggle Dock", None)].into()) };
         assert!(m.update(Action::ConfigTs(built_in.clone()).sent_by(Origin::Socket)).is_empty());
         assert_eq!(m.config_ts_built_in().count(), 0, "a client's");
         step(&mut m, built_in);
@@ -1102,6 +1125,7 @@ mod tests {
         step(
             &mut m,
             Step::BuiltIn {
+                of: None,
                 said: Ok(vec![own("Toggle Dock", Some("cmd-ctrl-d")), own("Ours", Some("cmd-ctrl-y"))].into()),
             },
         );

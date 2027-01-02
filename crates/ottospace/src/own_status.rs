@@ -90,7 +90,7 @@ impl Workspace {
         let live = self.model.items_live(self.status_fit.get().items_hidden);
         let file = |(hash, ids): (Option<&str>, _)| File {
             name: name(hash.is_none()).into(),
-            hash: hash.unwrap_or_default().into(),
+            hash: hash.map_or_else(|| self.config_ts.ours.hash(), String::from),
             ids,
         };
         let files: Vec<File> = live.into_iter().map(file).collect();

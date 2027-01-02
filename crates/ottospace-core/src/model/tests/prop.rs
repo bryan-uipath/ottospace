@@ -3971,6 +3971,7 @@ const MAKERS: &[Make] = &[
     |g| g.desktop_windows(),
     |g| {
         use crate::model::config_ts::{Own, Registered, Step};
+        use crate::model::own_checkout::Checkout;
         use crate::model::own_layers::{OwnLayer, Pin};
         use crate::model::own_sections::{Icon, OwnSection, Row};
         use crate::model::own_status::{Allowed, Item, OwnStatus};
@@ -4010,7 +4011,21 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(41) {
+        Action::ConfigTs(match g.rng.below(45) {
+            41 => Step::CheckoutAsk { folder: g.repo_path(), hash: hash(g) },
+            42 => match g.rng.coin() {
+                true => Step::CheckoutEachSave,
+                false => Step::CheckoutOff,
+            },
+            43 => {
+                let now = g.rng.coin().then(|| hash(g));
+                let of = Checkout { folder: g.repo_path(), now, on: hash(g), each_save: g.rng.coin() };
+                Step::CheckoutRead { checkout: (!g.rng.one_in(4)).then_some(of), saved: g.rng.coin() }
+            }
+            44 => {
+                let said = if g.rng.one_in(3) { Err(g.text()) } else { Ok(registered(g)) };
+                Step::BuiltIn { of: Some(hash(g)), said }
+            }
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -4097,7 +4112,7 @@ const MAKERS: &[Make] = &[
                 };
                 Step::Key { title, built_in }
             }
-            7 => Step::BuiltIn { said: Ok(registered(g)) },
+            7 => Step::BuiltIn { of: None, said: Ok(registered(g)) },
             0 | 1 => Step::Toggle,
             2 => Step::Ran { hash: hash(g), said: Err(g.text()), taken: vec![] },
             3 => Step::Ran { hash: hash(g), said: Ok(registered(g)), taken: vec![("cmd-ctrl-t".into(), g.text())] },
@@ -6876,6 +6891,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if let Some(id) = confirm.audit => m.audited(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
+            None if confirm.checkout.is_some() => m.features.on(Feature::ConfigTs),
             None if let Some(ids) = &confirm.config_ts_items => !ids.is_empty() && m.items_ask(ids),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
@@ -11559,6 +11575,13 @@ impl Run {
                     "{action:?} runs a save of config.ts the user did not choose to"
                 ),
                 Effect::ConfigTsUndo => ensure!(user, "{action:?} took a reload back, not the user"),
+                Effect::ConfigTsCheckoutOn { .. } | Effect::ConfigTsCheckoutOff => {
+                    ensure!(user, "{action:?} chose whose built-ins run, not the user")
+                }
+                Effect::ConfigTsCheckoutRun { hash } | Effect::ConfigTsCheckoutRuns { hash } => ensure!(
+                    m.own_checkout.lets(hash.as_deref()) && (hash.is_none() || m.features.on(Feature::ConfigTs)),
+                    "{action:?} runs built-ins of a checkout the user did not say yes to"
+                ),
                 // The user's own choice alone, of a command of the text they turned on.
                 Effect::ConfigTsCall { hash, title } => ensure!(
                     user && matches!(
@@ -13083,6 +13106,9 @@ fn code(sent: &Envelope) -> String {
             }
             _ if out.starts_with("Action::ConfigTs") && field.as_deref() == Some("of") => {
                 out += &format!("crate::model::what_runs::Of::{token}")
+            }
+            _ if token == "Checkout" && out.starts_with("Action::ConfigTs") => {
+                out += "crate::model::own_checkout::Checkout"
             }
             _ if token == "Act" && out.starts_with("Action::ConfigTs") => out += "crate::model::own_sections::Act",
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",

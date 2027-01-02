@@ -53,6 +53,8 @@ actions!(
         EditSettings,
         ConfigTs,
         WhatRuns,
+        CheckoutBuiltIns,
+        AppBuiltIns,
         OpenFolder,
         AxInspector,
         InspectorFilter,
@@ -175,6 +177,8 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::EditSettings => Box::new(EditSettings),
         Command::ConfigTs => Box::new(ConfigTs),
         Command::WhatRuns => Box::new(WhatRuns),
+        Command::CheckoutBuiltIns => Box::new(CheckoutBuiltIns),
+        Command::AppBuiltIns => Box::new(AppBuiltIns),
         Command::About => Box::new(About),
         Command::Hide => Box::new(Hide),
         Command::Quit => Box::new(Quit),
@@ -277,6 +281,17 @@ impl Workspace {
                 }
                 let toggle = ottospace_core::model::config_ts::Step::Toggle;
                 this.dispatch(Action::ConfigTs(toggle), this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CheckoutBuiltIns, window, cx| {
+                if !this.config_ts_flagged_off(cx) {
+                    this.checkout_ask(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &AppBuiltIns, window, cx| {
+                if !this.config_ts_flagged_off(cx) {
+                    let off = ottospace_core::model::config_ts::Step::CheckoutOff;
+                    this.dispatch(Action::ConfigTs(off), this.input, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, own: &OwnCommand, window, cx| {
                 // Held, it would run again and again.

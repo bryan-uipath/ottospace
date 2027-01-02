@@ -42700,7 +42700,7 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     let now = otto.call(json!({"cmd": "state"}))["config_ts"].clone();
     assert_eq!(
         now,
-        json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": [], "items": [], "tags": [], "layers": []})
+        json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": [], "items": [], "checkout": null, "tags": [], "layers": []})
     );
     let offer = otto.wait_for("the cards at rest", |o| {
         let toast = o.drawn()["toast"].clone();
@@ -42711,6 +42711,83 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     is("on", 2);
     assert_eq!(std::fs::read_to_string(home.join("config.ts")).unwrap(), "// made up\n");
     assert_eq!(std::fs::read_to_string(home.join("config-on/undone.ts")).unwrap(), "// three, broken\n");
+}
+
+/// Taloplex's own file from a checkout: run only on the user's yes, as it was then or at each save, the last that ran
+/// staying where one fails, and the app's own again once they say so; no build and no restart between.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_runs_the_built_ins_of_a_checkout_the_user_chose() {
+    let root = support::temp(&format!("ottospace-e2e-checkout-built-ins-{}", std::process::id()));
+    let app = root.join("app");
+    let folder = app.join("crates/ottospace/assets/config-ts");
+    std::fs::create_dir_all(&folder).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    let app = app.canonicalize().unwrap();
+    // What it imports is saved too.
+    let save = |title: &str| {
+        std::fs::write(folder.join("made.builtins.ts"), format!("export const title = {title};\n")).unwrap();
+    };
+    let text = "import { command } from \"taloplex\";\nimport { title } from \"./made.builtins.ts\";\ncommand(title, () => {});\n";
+    std::fs::write(folder.join("config.builtins.ts"), text).unwrap();
+    save("\"Zebra one\"");
+    let home = user_folder("checkout-built-ins", &json!({"repos": [&app], "restore_layout": false}).to_string());
+    let bun = app_bun();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_BUN", bun.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("checkout-built-ins", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app.to_string_lossy()}));
+    let state = || otto.call(json!({"cmd": "state"}));
+    let checkout = |want: Value| {
+        otto.wait_for(&format!("the checkout's: {want}"), |_| (state()["config_ts"]["checkout"] == want).then_some(()));
+    };
+    // The command of this name is a row of the palette.
+    let there = |name: &str| {
+        otto.user_key("cmd-shift-p");
+        let drawn = otto.user_key("z e b r a");
+        let found = drawn["palette_rows"].as_array().is_some_and(|rows| rows.iter().any(|row| row["name"] == name));
+        otto.user_key("escape");
+        found
+    };
+    let asks = || {
+        otto.user_key("cmd-shift-p");
+        otto.user_key("t h i s space c h e c k o u t enter");
+        otto.wait_for("the question", |_| (state()["state"]["confirm"]["checkout"] == true).then_some(()));
+    };
+    let each_save = |current: bool| json!({"each_save": true, "current": current});
+    checkout(Value::Null);
+    asks();
+    for keys in ["cmd-enter", "cmd-shift-enter"] {
+        assert_eq!(otto.raw(&json!({"cmd": "key", "keys": keys}).to_string())["ok"], false, "a client's");
+    }
+    otto.user_key("cmd-enter");
+    checkout(json!({"each_save": false, "current": true}));
+    assert!(there("Zebra one"));
+    // Saved since: what they said yes to goes on.
+    save("\"Zebra two\"");
+    checkout(json!({"each_save": false, "current": false}));
+    assert!(there("Zebra one") && !there("Zebra two"));
+    asks();
+    otto.user_key("cmd-shift-enter");
+    checkout(each_save(true));
+    assert!(there("Zebra two"));
+    save("\"Zebra three\"");
+    otto.wait_for("the save", |_| there("Zebra three").then_some(()));
+    checkout(each_save(true));
+    save("nowhere");
+    checkout(each_save(false));
+    otto.wait_for("the failure's card", |_| {
+        let state = state();
+        state["toast"]["cards"].as_array()?.iter().any(|card| card["kind"] == "config_ts").then_some(())
+    });
+    assert!(there("Zebra three"), "the last that ran");
+    otto.user_key("cmd-shift-p");
+    otto.user_key("f r o m space t h e space a p p enter");
+    checkout(Value::Null);
+    otto.wait_for("the app's own", |_| (!there("Zebra three")).then_some(()));
 }
 
 /// A section of `config.ts`: its button opens a list its `rows` give, read by bun while it is open. A heading folds, a

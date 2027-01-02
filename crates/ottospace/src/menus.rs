@@ -192,6 +192,8 @@ pub fn app_menus() -> Vec<Menu> {
                 item("Filter the Accessibility Inspector", commands::InspectorFilter),
                 item("Read the Inspected App Again", commands::InspectorRefresh),
                 item("Copy State as JSON", commands::CopyState),
+                item("Built-ins From This Checkout…", commands::CheckoutBuiltIns),
+                item("Built-ins From the App", commands::AppBuiltIns),
                 item("Spin the City and Time Its Frames", commands::CitySpin),
                 item("Compare Speech Engines", commands::CompareSpeech),
                 item("Time Typing in This Terminal", commands::TypingTime),
