@@ -520,9 +520,9 @@ struct KeptDraft {
 }
 
 impl KeptDraft {
-    /// A routine's, an agent's or a quick note's: a task's line put aside over it keeps it under.
+    /// A routine's, an agent's, an app's or a quick note's: a task's line put aside over it keeps it under.
     fn own(&self) -> bool {
-        self.routine || self.agent.is_some() || self.quick.is_some()
+        self.routine || self.agent.is_some() || self.applet || self.quick.is_some()
     }
 }
 
@@ -545,6 +545,8 @@ pub(crate) struct Picked {
     pub(crate) access: Option<crate::workers::Access>,
     /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
     pub(crate) no_repo: bool,
+    /// Where came with a group's + (`group_new_task`), not the user's pick: the next group's takes it away.
+    pub(crate) grouped: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
     pub(crate) when: crate::later::Clock,
     /// A client made one of them: none goes to a worker so (`box_refused`).
@@ -1365,6 +1367,12 @@ pub enum Action {
     /// A project's + in Projects: the new-task box, that project picked in it. Only the user's.
     ProjectNewTask {
         path: String,
+    },
+    /// The + on a group's name in Tasks: the new-task box, its project (or repository) or machine picked.
+    /// `None`: of no project, or this Mac. Only the user's.
+    GroupNewTask {
+        view: TasksView,
+        group: Option<String>,
     },
     /// Fold a repository's rows under its name, or a group's repositories under its folder's
     /// (`fold`: `None` toggles what is shown).
@@ -3580,6 +3588,11 @@ pub enum Action {
         path: String,
         most: usize,
     },
+    /// The status bar's task limits: the most tasks at once on this Mac while the user is at it, kept in the settings
+    /// (0: no limit). The user's alone.
+    HereLimit {
+        most: usize,
+    },
     /// Lock worktree or Unlock worktree on a linked worktree's row (`git worktree lock`). The user's alone.
     WorktreeLock {
         path: String,
@@ -3864,6 +3877,12 @@ pub enum Action {
     FactoryLogged {
         file: String,
         entry: crate::factory_log::Entry,
+    },
+    /// What GitHub says of packet `packet`'s pull request (`Model::lands`), or why it is not known. The shell's alone.
+    FactoryLooked {
+        file: String,
+        packet: u64,
+        look: Result<crate::model::factory_land::Look, crate::model::factory_land::Unseen>,
     },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
@@ -5001,10 +5020,12 @@ impl Action {
             | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
             | Action::RepoLimit { .. }
+            | Action::HereLimit { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
             | Action::ProjectNewTask { .. }
+            | Action::GroupNewTask { .. }
             | Action::RepoFold { .. }
             | Action::AgentFold { .. }
             | Action::AgentOpen { .. }
@@ -5341,6 +5362,7 @@ impl Action {
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
             | Action::FactoryResult { .. }
+            | Action::FactoryLooked { .. }
             | Action::SetApplets { .. }
             | Action::SetHistory { .. }
             | Action::HistoryOpen { .. }
@@ -5653,6 +5675,7 @@ impl Action {
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
                 | config_ts::Step::RowOpen { .. }
+                | config_ts::Step::Pressed { .. }
                 | config_ts::Step::ItemSaid { .. }
                 | config_ts::Step::TagsSaid { .. }
                 | config_ts::Step::Ended { .. }
@@ -6105,10 +6128,12 @@ impl Action {
             | Action::WorktreesDelete
             | Action::WorktreeLock { .. }
             | Action::RepoLimit { .. }
+            | Action::HereLimit { .. }
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
             | Action::ProjectNewTask { .. }
+            | Action::GroupNewTask { .. }
             | Action::RepoFold { .. }
             | Action::WorktreeEdit { .. }
             | Action::WorktreeAdded { .. }
@@ -6313,6 +6338,7 @@ impl Action {
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
             | Action::FactoryResult { .. }
+            | Action::FactoryLooked { .. }
             | Action::SetApplets { .. }
             | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
@@ -6521,6 +6547,9 @@ pub struct Card {
     /// Tokens in the context window of its newest session, and the window, when known.
     pub context: Option<u64>,
     pub window: Option<u64>,
+    /// While it waits in line: for whom, and with whom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<room::InLine>,
 }
 
 /// What the shell must do after an update.
@@ -6779,6 +6808,16 @@ pub enum Effect {
         /// The rows open in it, by key, else title.
         unfolded: Vec<String>,
     },
+    /// Run `run` of its section `title`, given `with`, as the user pressed a row (`config_ts::Step::Pressed`). No `hash`:
+    /// as `ConfigTsRows`. `folder`: the workspace's as it was pressed. `first`: no press ran just before, so the card of an older one goes.
+    ConfigTsPress {
+        hash: Option<String>,
+        title: String,
+        run: String,
+        with: Vec<serde_json::Value>,
+        folder: Option<String>,
+        first: bool,
+    },
     /// Read its status item `id` (`config_ts::Step::ItemSaid`), of the text kept of `hash`.
     ConfigTsItem {
         hash: String,
@@ -6800,6 +6839,11 @@ pub enum Effect {
         hash: String,
         ask: u64,
         asked: Vec<(String, own_tags::Tag)>,
+    },
+    /// Call its live item `id` again, which froze too often.
+    ConfigTsAgain {
+        id: String,
+        built_in: bool,
     },
     /// Keep the ids of the status items and lists of tags that may run by themselves.
     ConfigTsItems {
@@ -6864,6 +6908,12 @@ pub enum Effect {
     SaveCallMode {
         mode: crate::call_mode::Mode,
     },
+    /// The user's pick of this Mac's task limit: write `max_running_tasks.working` in the settings file, the rest as
+    /// it is there. Not written: `was` holds again.
+    SaveHereLimit {
+        most: usize,
+        was: usize,
+    },
     /// The user's check of a network in Machines: `workers.interfaces` written as these, the rest
     /// of the file as it is now (a port set by hand stays).
     SaveWorkersInterfaces {
@@ -6882,6 +6932,13 @@ pub enum Effect {
     FactoryLog {
         file: String,
         entry: crate::factory_log::Entry,
+    },
+    /// Make this pull request ready and label it `factory_land::LABEL`, or (`on` false) take both back, while `head`
+    /// is its last commit; then look again (`Action::FactoryLooked`).
+    FactoryTag {
+        watched: crate::model::factory_land::Watched,
+        head: String,
+        on: bool,
     },
     /// The Projects order or an open time changed: write `projects.json` (`projects::Kept`).
     SaveProjects {
@@ -7020,6 +7077,10 @@ pub enum Effect {
     SpeechCompare(crate::speech_compare::Do),
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
+        text: String,
+    },
+    /// `Told`'s `text`, if it still shows, is over.
+    Untold {
         text: String,
     },
     /// Quote viewer `pane`'s `rows` as drawn: `Action::DiffCommentQuote`.
@@ -7834,13 +7895,17 @@ mod cursors;
 pub mod desktop;
 mod diff_caret;
 pub mod displays;
+pub mod doing;
 pub mod drafts;
 mod evidence;
 pub mod focus;
+pub mod follow;
 pub mod inspector_pane;
 pub mod language;
 mod machine_room;
+mod own_conversation;
 pub mod own_layers;
+pub mod own_lists;
 pub mod own_sections;
 pub mod own_status;
 pub mod own_tags;
@@ -7848,10 +7913,12 @@ pub mod pane_record;
 pub mod problems;
 pub mod rail;
 pub mod rail_commits;
+pub mod rail_history;
 pub mod rail_places;
 pub mod rail_review;
 pub mod rail_rows;
 pub mod rail_uses;
+pub mod references;
 pub mod remote;
 pub mod remote_agents;
 pub mod remote_brief;
@@ -7911,6 +7978,7 @@ pub mod dispatch_rows;
 pub mod editing;
 pub mod editor;
 mod explorer;
+pub mod factory_land;
 pub mod factory_run;
 pub mod finish;
 pub mod goto;
@@ -8742,6 +8810,9 @@ pub struct Model {
     /// Agents started so far (`Chat::run`): never the same number twice in a run.
     #[serde(skip)]
     runs: u64,
+    /// The transcripts made so far (`Transcript::numbered`).
+    #[serde(skip)]
+    records: u64,
     /// Images pasted in the new-task box, for the task it files (`Task::images`).
     #[serde(skip)]
     compose_images: Vec<crate::tasks::Pasted>,
@@ -8786,6 +8857,10 @@ pub struct Model {
     /// The action being run is the box's ⌘↵: its task starts over the limit (`hold_for_room`).
     #[serde(skip)]
     start_past_limit: bool,
+    /// The task last said to wait in line, and the words, while they may show (`room`).
+    queued_told: Option<(TaskId, String)>,
+    /// Tasks started, or sent their reply, by their turn in line lately, and when (`room`).
+    picked: Vec<(TaskId, u64)>,
     /// The divider the user holds (`DividerHold`): its split at the press, and as the drag last left it.
     #[serde(skip)]
     divider: Option<(PaneId, Axis, (Node, Node))>,
@@ -9348,6 +9423,7 @@ impl Default for Model {
             chats: Vec::new(),
             queue_next: 1,
             runs: 0,
+            records: 0,
             compose_images: Vec::new(),
             images_held: std::collections::BTreeSet::new(),
             btw_next: 0,
@@ -9363,6 +9439,8 @@ impl Default for Model {
             by_user: false,
             users_keys: users_keys::UsersKeys::default(),
             start_past_limit: false,
+            queued_told: None,
+            picked: Vec::new(),
             divider: None,
             reorder: None,
             next_id: 0,
@@ -9909,7 +9987,7 @@ impl Model {
                 Some(crate::sneak_apps::USERS_ALONE)
             }
             // A directory added to the Repos list and one taken off it.
-            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } => {
+            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } | Action::HereLimit { .. } => {
                 Some(crate::settings::USERS_ALONE)
             }
             // A clone writes a folder and the settings: no client or timer opens the dialog, types
@@ -10132,6 +10210,17 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Awake) =>
             {
                 Some(crate::awake::USERS_ALONE)
+            }
+            // The task limits hold clients' own tasks: the user's alone.
+            Action::RowMenu {
+                row: crate::row_menu::MenuOf::Limits | crate::row_menu::MenuOf::RepoLimits(_), ..
+            } => Some(room::LIMITS_SETTINGS),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| {
+                    matches!(menu.row, crate::row_menu::MenuOf::Limits | crate::row_menu::MenuOf::RepoLimits(_))
+                }) =>
+            {
+                Some(room::LIMITS_SETTINGS)
             }
             // The call menu slows agents' own work, as `CallMode`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::CallMode, .. } => Some(crate::call_mode::USERS_ALONE),
@@ -10461,6 +10550,7 @@ impl Model {
             | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
             Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+            Action::GroupNewTask { .. } => Some(worktrees::GROUP_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
             Action::ComposePen => Some(capture::USERS_ALONE),
@@ -10839,8 +10929,11 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.inline_input.is_some();
-        // The open box takes the machine, or a repository's +, itself.
-        let picks = matches!(action, Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. });
+        // The open box takes the machine, the repository or the group itself.
+        let picks = matches!(
+            action,
+            Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. }
+        );
         let held = held && !(picks && self.composing());
         let opens = matches!(
             action,
@@ -11083,6 +11176,8 @@ impl Model {
         self.tasks.finished(&states, self.now);
         self.settle_finish();
         self.settle_replies();
+        self.untell_queued(&mut effects);
+        self.sync_replies(&mut effects);
         self.repo_unhold();
         // Only the user's own undo links a dismissed task's tabs again.
         let was_done = |id: &TaskId| states.iter().any(|(task, state)| task == id && *state == State::Done);
@@ -11160,6 +11255,7 @@ impl Model {
         self.settle_brief();
         self.settle_branches(&mut effects);
         self.settle_project_name();
+        self.own_closed();
         // The name's typing ended another way (a click elsewhere): the keyboard is not given back.
         if self.inline_input.is_none() {
             self.rename_over_talk = None;
@@ -11938,6 +12034,7 @@ impl Model {
             Action::WorktreesDelete => self.worktrees_delete_ask(effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoLimit { path, most } => self.repo_limit(&path, most, effects),
+            Action::HereLimit { most } => self.here_limit(most, effects),
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
@@ -12241,6 +12338,7 @@ impl Model {
             Action::RepoClick { path, axis } => self.repo_click(path, axis, self.by_user, effects),
             Action::RepoNewTask { path, axis } => self.repo_new_task(path, axis, effects),
             Action::ProjectNewTask { path } => self.project_new_task(&path, effects),
+            Action::GroupNewTask { view, group } => self.group_new_task(view, group, effects),
             Action::OpenRepo { path, axis } => {
                 // Only a listed path: the list is what the user sees and can choose from. Its
                 // terminal is in the tab on show if it is empty or its focused pane is, else in
@@ -13430,8 +13528,18 @@ impl Model {
                 let built_in = self.config_ts_built_in().map(|own| own.title.clone()).collect();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                self.palette =
-                    Some(Palette { query, selected, tasks, features, themes, runs, goto: None, own, built_in });
+                self.palette = Some(Palette {
+                    query,
+                    selected,
+                    tasks,
+                    features,
+                    themes,
+                    runs,
+                    goto: None,
+                    references: None,
+                    own,
+                    built_in,
+                });
             }
             Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
                 self.goto_again(effects);
@@ -13464,6 +13572,10 @@ impl Model {
                 if matches!(palette.view(), View::Places | View::Files) {
                     self.palette = Some(palette);
                     return self.goto_choose(at, effects);
+                }
+                if palette.references.is_some() {
+                    self.palette = Some(palette);
+                    return self.reference_choose(at, effects);
                 }
                 // Listing spaces: the tab on show moves to the end of the chosen one's tabs.
                 if let Some(tasks) = &palette.tasks {
@@ -13534,8 +13646,9 @@ impl Model {
                 }
             }
             Action::ClosePalette => {
-                self.palette = None;
+                let list = self.palette.take().and_then(|palette| palette.references);
                 self.palette_closed(effects);
+                self.references_left(list, effects);
             }
             Action::InspectorOpen { pane, app } => {
                 // An inspector's own pane reads no window.
@@ -14679,6 +14792,7 @@ impl Model {
             }
             Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry, effects),
             Action::FactoryResult { task, given } => self.packet_result(task, given, effects),
+            Action::FactoryLooked { file, packet, look } => self.factory_looked(&file, packet, look, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.nothing_listed();
@@ -14743,7 +14857,11 @@ impl Model {
             }
             Action::SetRoutineArms { kept } => self.routines.restore(kept),
             // The shell's read of `later.json`; a user's is no read, and arms nothing.
-            Action::SetLaterArms { arms } if !self.by_user => (self.later.arms, self.later.read) = (arms, true),
+            Action::SetLaterArms { arms } if !self.by_user => {
+                let (arms, replies) = arms.into_iter().partition(|arm| arm.sends.is_none());
+                (self.later.arms, self.later.read) = (arms, true);
+                self.restore_replies(replies);
+            }
             Action::SetLaterArms { .. } => {}
             Action::SetZone { zone } if !self.by_user => self.zone = zone,
             Action::SetZone { .. } => {}
@@ -16071,12 +16189,18 @@ impl Model {
             (std::mem::take(&mut self.compose_refs), self.compose_folder.take(), self.quick.take());
         // An empty line takes no kept line's place, nor a client's line the user's.
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
-        if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
+        // A named app, routine or agent is no empty one.
+        if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty() && !named))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
             let (applet, name) = (self.compose_applet, std::mem::take(&mut self.compose_name));
             let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
-            let was = self.compose_kept.take().filter(|kept| (brief.is_some() || kept.own()) && !kept.theirs);
-            let under = was.and_then(|kept| if kept.brief.is_some() { kept.under } else { Some(Box::new(kept)) });
+            // A task's line takes another's place; over or under any other kind, both stay. One that gives its
+            // place up leaves what is under it.
+            let own = routine || agent.is_some() || applet || quick.is_some();
+            let stays =
+                |kept: &KeptDraft| (brief.is_some() || own || kept.own()) && !kept.theirs && kept.brief.is_none();
+            let was = self.compose_kept.take();
+            let under = was.and_then(|kept| if stays(&kept) { Some(Box::new(kept)) } else { kept.under });
             self.compose_kept = Some(KeptDraft {
                 line,
                 refs,
@@ -16500,20 +16624,19 @@ impl Model {
         Picks { wheres, whos }
     }
 
-    /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
-    /// that mark go. Another repository: what was read for the line is read again for it.
-    pub(crate) fn compose_pick(&mut self, mark: char, name: Option<String>) {
+    /// Whether `compose_pick` would do nothing: no such picker in the box, a name its list does not offer, or a client's.
+    pub(crate) fn pick_refused(&self, mark: char, name: Option<&String>) -> bool {
         if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '?' | '~') || !self.compose_pickers().contains(&mark) {
-            return;
+            return true;
         }
         // Only the user sends work to another machine, and says which folder, agent and effort it has there.
         if !self.by_user && (mark == '%' || self.box_sends()) {
-            return;
+            return true;
         }
         // Which checkout an agent works in is the user's too, also while "no repository" hides where's tabs.
         let existing = !self.compose_worktree && self.repo_dirs.worktrees.is_some();
         if !self.by_user && mark == '>' && existing {
-            return;
+            return true;
         }
         let tab = self.where_tab().filter(|_| mark == '>');
         // Only a name its picker lists; under where's tabs, a repository's.
@@ -16528,7 +16651,13 @@ impl Model {
         };
         // Or a checkout by its path (its row in where's list): a worktree's name may be another's too.
         let checkout = |name: &str| mark == '>' && self.by_user && self.repo_listed(name);
-        if name.as_ref().is_some_and(|name| !checkout(name) && !listed(name)) {
+        name.is_some_and(|name| !checkout(name) && !listed(name))
+    }
+
+    /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
+    /// that mark go. Another repository: what was read for the line is read again for it.
+    pub(crate) fn compose_pick(&mut self, mark: char, name: Option<String>) {
+        if self.pick_refused(mark, name.as_ref()) {
             return;
         }
         (self.compose_picker, self.compose_repos, self.compose_note) = (None, false, None);
@@ -16564,6 +16693,7 @@ impl Model {
             ('>', _) => {
                 self.compose_picked.branch = None;
                 self.compose_picked.no_repo = name.is_none();
+                self.compose_picked.grouped = false;
                 // "no repository" is the home folder: a folder taken from the dropdown goes too.
                 if name.is_none() {
                     self.compose_folder = None;
@@ -18416,6 +18546,9 @@ impl Model {
         // Its pull request says more than an age: `#877 ✓` in place of `6h`, beside `wakes in 12m`.
         let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none() || group == tasks::Group::Sleeping);
+        // It waited and no one started it: said, so the line is seen to move.
+        let picked = group == tasks::Group::Running && pr.is_none() && self.was_picked(task.id, now);
+        let fact = if picked { Some("from the queue".into()) } else { fact };
         let machine = self.machine_of(task).map(String::from);
         let worktree = self.worktree_label(task.id).filter(|_| machine.is_none());
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
@@ -18459,8 +18592,15 @@ impl Model {
             // Captured and on hold keep their age: the heading says they wait.
             row.fact = Some(tasks::when(self.back_at(task), now));
         }
-        row.fact = Self::line_fact(lines, task.id).or(row.fact);
+        self.say_queued(&mut row, lines);
         row
+    }
+
+    /// In line: why it waits, on a line of its own, in place of an age. In every view.
+    fn say_queued(&self, row: &mut TaskRow, lines: &[room::Line]) {
+        if let Some(queued) = self.queued_said(lines, row.id) {
+            (row.live, row.fact) = (Some(queued), None);
+        }
     }
 
     /// The Tasks section's State view as drawn: Needs you, Running, Sleeping, Later (captured and
@@ -18554,9 +18694,10 @@ impl Model {
     fn drawn_groups(&self, view: TasksView, now: u64) -> Vec<ProjectGroup> {
         let groups = self.named_groups(view);
         let (folded_groups, open_done) = self.named_folds(view);
-        let folds = self.project_folds(&groups);
+        let (folds, lines) = (self.project_folds(&groups), self.room_lines());
         let row = |(group, task): &(tasks::Group, &Task)| {
             let mut row = self.task_row(task, *group, now);
+            self.say_queued(&mut row, &lines);
             row.fold = folds.fold(task.id);
             // Its heading names the machine: its rows need not.
             row.machine = row.machine.filter(|_| view != TasksView::Machine);
@@ -18652,6 +18793,7 @@ impl Model {
             tokens: progress::merged(task.work.iter().flat_map(|w| &w.tokens)),
             context: last.and_then(|w| w.context),
             window: last.and_then(|w| w.window),
+            line: self.in_line_with(id),
         })
     }
 
@@ -20979,6 +21121,7 @@ mod tests {
         Action::RepoClick { .. },
         Action::RepoNewTask { .. },
         Action::ProjectNewTask { .. },
+        Action::GroupNewTask { .. },
         Action::RepoFold { .. },
         Action::AgentFold { .. },
         Action::AgentOpen { .. },
@@ -21296,6 +21439,7 @@ mod tests {
         Action::WorktreesDelete,
         Action::WorktreeLock { .. },
         Action::RepoLimit { .. },
+        Action::HereLimit { .. },
         Action::LocalDay { .. },
         Action::DiskLow { .. },
         Action::CallWorktree { .. },
@@ -21358,6 +21502,7 @@ mod tests {
         Action::SetFactoryLog { .. },
         Action::FactoryLogged { .. },
         Action::FactoryResult { .. },
+        Action::FactoryLooked { .. },
         Action::SetApplets { .. },
         Action::SetHistory { .. },
         Action::HistoryOpen { .. },
@@ -21763,6 +21908,7 @@ mod tests {
             Action::RepoClick { path: text(), axis: Right },
             Action::RepoNewTask { path: text(), axis: Some(Right) },
             Action::ProjectNewTask { path: text() },
+            Action::GroupNewTask { view: TasksView::Project, group: None },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
             Action::AgentOpen { name: text(), memory: false },
@@ -22164,6 +22310,7 @@ mod tests {
             Action::WorktreesDelete,
             Action::WorktreeLock { path: String::new(), lock: true },
             Action::RepoLimit { path: String::new(), most: 3 },
+            Action::HereLimit { most: 3 },
             Action::LocalDay { day: 0 },
             Action::DiskLow { low: true },
             Action::CallWorktree { asked: text(), left: Vec::new(), why: None },
@@ -22239,6 +22386,11 @@ mod tests {
             Action::SetFactories { on: true, listed: Vec::new() },
             Action::SetFactoryLog { file: "/f/a.yml".into(), log: Ok(Vec::new()) },
             Action::FactoryResult { task: 1, given: Default::default() },
+            Action::FactoryLooked {
+                file: "/f/a.yml".into(),
+                packet: 1,
+                look: Err(crate::model::factory_land::Unseen { why: text(), stays: true }),
+            },
             Action::FactoryLogged {
                 file: "/f/a.yml".into(),
                 entry: crate::factory_log::State::default().add("todo", "a", 1).unwrap(),
@@ -22754,7 +22906,10 @@ mod tests {
 
     /// A directory added to or taken off the Repos list: refused from all but the user on its own ground.
     fn writes_settings(action: &Action) -> bool {
-        matches!(action, Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. })
+        matches!(
+            action,
+            Action::RepoAdd { .. } | Action::RepoRemove { .. } | Action::RepoLimit { .. } | Action::HereLimit { .. }
+        )
     }
 
     /// A workbook made, opened, renamed or put back: the user's alone, as those are.
@@ -23941,6 +24096,7 @@ mod tests {
                     | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+                    Action::GroupNewTask { .. } => Some(worktrees::GROUP_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
@@ -30614,6 +30770,45 @@ mod tests {
         );
     }
 
+    /// The + on a group's name: the task written in its box lands in that group, whatever the kept line said.
+    #[test]
+    fn a_project_groups_plus_opens_the_box_with_that_group_picked_for_the_user_alone() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        filed(&mut m, &[("a", Some("APP"), State::Captured), ("b", Some("web"), State::Captured)]);
+        let plus =
+            |group: Option<&str>| Action::GroupNewTask { view: TasksView::Project, group: group.map(Into::into) };
+        for origin in [Origin::Socket, Origin::System] {
+            m.update(plus(Some("web")).sent_by(origin));
+            assert_eq!(m.compose_line(), None);
+        }
+        let of = |m: &Model| {
+            let draft = m.compose_draft().unwrap();
+            (draft.title, draft.project, draft.repo)
+        };
+        m.update(plus(Some("APP")));
+        assert_eq!(of(&m), (String::new(), None, Some("app".into())), "a repository's name: it");
+        m.put_compose_aside(); // as Esc does at an empty place
+        m.update(plus(Some("web")));
+        assert_eq!(of(&m), (String::new(), Some("web".into()), None), "app's +, left, is no choice");
+        // A line kept in the box, or open in it, keeps its words alone.
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: "fix zoom #web >zed".into() });
+        m.put_compose_aside();
+        m.update(plus(Some("APP")));
+        assert_eq!(of(&m), ("fix zoom".into(), None, Some("app".into())));
+        m.update(plus(None));
+        assert_eq!(of(&m), ("fix zoom".into(), None, None));
+        assert!(m.compose_picked.no_repo, "nor the repository in front");
+        // A word that is no tag is the user's; a folder taken before is not where this group's work is.
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: "sort ~/x/ >results >zed".into() });
+        m.compose_folder = Some(Taken { typed: "~/x/".into(), place: "/code/zed".into(), repo: None });
+        m.update(plus(Some("app")));
+        assert_eq!(m.compose_line().map(String::as_str), Some("sort ~/x/ >results "));
+        assert_eq!((m.compose_folder(), m.compose_picked.repo.as_deref()), (None, Some("app")));
+    }
+
     #[test]
     fn the_sessions_read_for_work_are_of_open_tasks_and_those_done_just_now_running_first() {
         let mut m = Model::default();
@@ -35772,6 +35967,7 @@ mod tests {
                     | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+                    Action::GroupNewTask { .. } => Some(worktrees::GROUP_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),

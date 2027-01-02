@@ -68,6 +68,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
         MenuOf::CallMode => Some("status:call".into()),
+        MenuOf::Limits | MenuOf::RepoLimits(_) => Some("status:agents".into()),
         MenuOf::CityLayers(at) => Some(format!("city:layers:{}", crate::city::place_id(*at))),
         MenuOf::Notices => Some("status:notices".into()),
         MenuOf::DesktopApps | MenuOf::DesktopApp(_) => Some("status:apps".into()),
@@ -293,7 +294,13 @@ impl Workspace {
                 if matches!(stood, Some(Action::ReviewOpen { .. })) {
                     self.review_opens(window, cx);
                 }
+                let settings = (self.model.row_menu()).is_some_and(|(menu, items)| {
+                    index.or(menu.selected).and_then(|at| items.get(at)) == Some(&Item::LimitSettings)
+                });
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
+                if settings && self.input == Origin::User {
+                    self.run_command(ottospace_core::commands::Command::EditSettings, window, cx);
+                }
                 if let Some(act) = routine {
                     self.dispatch(act, self.input, window, cx);
                 }
@@ -544,7 +551,7 @@ impl Workspace {
         let layers = self.model.city_layers;
         let dir = self.model.empty_folder(At::Rail).unwrap_or_default();
         let on = self.model.city_layers_on(dir);
-        let own = self.model.own_layers();
+        let own = self.model.own_layers_at(dir);
         let first = own.first().map(|own| own.id);
         let ours = layers.picks().map(|pick| {
             // How the rest looks: its four under one heading.
@@ -655,6 +662,9 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::Priority(_)
                 | ottospace_core::row_menu::Item::RunSlower
                 | ottospace_core::row_menu::Item::RepoLimit(_)
+                | ottospace_core::row_menu::Item::HereLimit(_)
+                | ottospace_core::row_menu::Item::LimitsOf(_)
+                | ottospace_core::row_menu::Item::LimitSettings
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::MoveTo(_)

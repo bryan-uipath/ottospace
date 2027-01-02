@@ -1,6 +1,6 @@
 //! The paired workers and each task's machine (`workers` flag; `crate::workers`).
 
-use super::{Action, Effect, Model};
+use super::{Action, Effect, Model, TasksView};
 use crate::clone::Standing;
 use crate::compose::Draft;
 use crate::hosts::{Ask as HostAsk, Gh, HostId, Login, Stage, Step, VarsDo};
@@ -545,6 +545,11 @@ impl Model {
         if !self.features.on(crate::features::Feature::Workers) {
             return Err(workers::NO_WORKERS);
         }
+        Ok(self.machines(now, here))
+    }
+
+    /// This Mac first, then each paired worker, the flag on or off.
+    pub(super) fn machines(&self, now: u64, here: &crate::status_bar::Usage) -> Vec<Listed> {
         let listed = |t: &crate::tasks::Task| ListedTask { id: t.id, title: t.title.clone() };
         let disk = |d: Option<(u64, u64)>| {
             d.filter(|(_, total)| *total > 0).map(|(free, total)| Disk { free: free.min(total), total })
@@ -598,7 +603,7 @@ impl Model {
                 lease_left: w.lease_left(now),
             }
         };
-        Ok(std::iter::once(mac).chain(self.workers.iter().enumerate().map(worker)).collect())
+        std::iter::once(mac).chain(self.workers.iter().enumerate().map(worker)).collect()
     }
 
     /// `machines` for an agent on worker `there` (plan §14): the workers alone.
@@ -1169,27 +1174,127 @@ impl Model {
         self.box_picking('%', name, effects);
     }
 
-    /// The box as ⌘N opens it, or the open one brought here, `name` picked in its `mark` picker,
-    /// whichever its line had. A capture's draft keeps the box.
-    pub(crate) fn box_picking(&mut self, mark: char, name: String, effects: &mut Vec<Effect>) {
+    /// The task's box (`task_box`), `name` picked in its `mark` picker, whichever its line had. Whether it was.
+    pub(crate) fn box_picking(&mut self, mark: char, name: String, effects: &mut Vec<Effect>) -> bool {
+        self.task_box(effects) && self.pick_over(mark, Some(name))
+    }
+
+    /// A task's box as ⌘N opens it, or the open one brought here. False: something is in its way.
+    pub(crate) fn task_box(&mut self, effects: &mut Vec<Effect>) -> bool {
         if self.capture.is_some() {
-            return;
+            return false;
         }
         if self.compose.is_none() {
             let open = Action::OpenCompose { text: String::new() };
             if self.waits(&open).is_some() {
-                return;
+                return false;
             }
             self.act(open, effects);
         } else if self.compose_elsewhere() {
             self.compose_here();
         }
-        // A routine's, an agent's, an app's or a quick note's draft: kept, for a box of its own.
-        if self.quick.is_some() || !self.box_tasks() {
+        // A routine's, an agent's, an app's or a quick note's draft is no task's: kept, for a box of its own.
+        if !self.box_tasks() || self.quick.is_some() {
             self.put_compose_aside();
             self.open_box(String::new(), false, effects);
         }
-        self.compose_pick(mark, Some(name));
+        true
+    }
+
+    /// The paired machine the Machine view's group `name` stands for, if it takes a new task.
+    fn group_worker(&self, name: &str) -> Option<WorkerId> {
+        self.workers.iter().find(|w| w.name.eq_ignore_ascii_case(name) && !self.leaving(w.id)).map(|w| w.id)
+    }
+
+    /// Whether a group's name in Tasks has a +: not a removed machine's, nor one being deleted.
+    pub fn group_takes_task(&self, view: TasksView, group: Option<&str>) -> bool {
+        view != TasksView::Machine || group.is_none_or(|name| self.group_worker(name).is_some())
+    }
+
+    /// The + on a group's name in Tasks: the box with what puts its task in that group, whatever its line
+    /// had. A repository's name picks it, another the `#project` (and the repository its note links).
+    pub(super) fn group_new_task(&mut self, view: TasksView, group: Option<String>, effects: &mut Vec<Effect>) {
+        if view == TasksView::Machine {
+            match group {
+                Some(name) => self.group_worker(&name).into_iter().for_each(|id| self.machine_new_task(id, effects)),
+                None => _ = self.task_box(effects) && self.pick_over('%', None),
+            }
+            return;
+        }
+        if view != TasksView::Project || !self.task_box(effects) {
+            return;
+        }
+        // What the last group's + brought goes, with what was read there; the user's own choice stays.
+        let users = self.place_chosen();
+        let read_for = |m: &Model| (m.compose_repo(), m.compose_line().cloned());
+        let (read, paths, line) = (read_for(self), self.known.paths.clone(), self.known_line.clone());
+        let picked = &mut self.compose_picked;
+        if picked.grouped {
+            (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
+            (self.known.paths, self.known_line) = (Vec::new(), None);
+        }
+        self.group_project(group, effects);
+        self.compose_picked.grouped = self.place_chosen() != users;
+        // The same line in the same checkout: the shell does not read it again.
+        if read_for(self) == read {
+            (self.known.paths, self.known_line) = (paths, line);
+        }
+    }
+
+    /// Where the user said the box's task goes: the repository typed, else picked (its path: the same however it is
+    /// spelled), or "no repository". Not what a group's + brought, nor a machine's one folder.
+    fn place_chosen(&self) -> (Option<String>, bool) {
+        let typed = self.compose_line().and_then(|line| self.draft(line).repo);
+        let picked = Some(&self.compose_picked).filter(|picked| typed.is_none() && !picked.grouped);
+        let none = picked.is_some_and(|picked| picked.no_repo);
+        let repo = typed.or_else(|| picked?.repo.clone());
+        (repo.map(|repo| self.repo_named(&repo).unwrap_or(repo)), none)
+    }
+
+    /// The open box's task in the Project view's `group`.
+    fn group_project(&mut self, group: Option<String>, effects: &mut Vec<Effect>) {
+        let Some(name) = group else {
+            self.pick_over('#', None);
+            self.pick_over('>', None);
+            // A machine's one folder may be a repository's group here: this Mac, then.
+            let there = self.compose_draft().filter(|draft| draft.machine.is_some()).and_then(|draft| draft.repo);
+            if there.is_some_and(|repo| self.repo_named(&repo).is_some()) {
+                self.pick_over('%', None);
+            }
+            return;
+        };
+        let repo = self.repos.iter().find(|repo| repo.name.eq_ignore_ascii_case(&name)).map(|repo| repo.path.clone());
+        if let Some(path) = repo {
+            self.pick_over('#', None);
+            return self.repo_new_task(path, None, effects);
+        }
+        let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.eq_ignore_ascii_case(&name));
+        self.pick_over('#', listed);
+        if let Some(repo) =
+            self.project_named(&name).and_then(|of| self.project_repo(&of.path)).filter(|_| !self.compose_place_said())
+        {
+            self.pick_over('>', Some(repo));
+        }
+    }
+
+    /// `compose_pick`, but only the line's read tags go: one that just looks it (`>results`, no repository) stays.
+    /// False: refused, the line as it was.
+    pub(super) fn pick_over(&mut self, mark: char, name: Option<String>) -> bool {
+        if self.pick_refused(mark, name.as_ref()) {
+            return false;
+        }
+        let mut text = self.compose_line().cloned().unwrap_or_default();
+        for span in self.compose_spans().into_iter().rev().filter(|span| span.mark == mark) {
+            let space = text[span.range.end..].starts_with(' ');
+            text.replace_range(span.range.start..span.range.end + usize::from(space), "");
+        }
+        let was = self.compose.clone();
+        self.compose_pick(mark, name);
+        self.compose = was;
+        if let Some(field) = self.compose.as_mut().filter(|field| *field.text() != text) {
+            field.splice(0..field.text().len(), &text);
+        }
+        true
     }
 
     /// `worker`'s tasks not done, as the Tasks section draws and orders them: what its row shows open.
@@ -1757,9 +1862,7 @@ pub(super) mod tests {
         let row = |name: &str, cpu, memory, cores| (name.to_string(), None, Some(cpu), Some(memory), cores);
         assert_eq!(said, [row("this Mac", 3, 70, 10), row("atlas", 12, 50, 2)]);
         let agents = |m: &Model| board(m).iter().map(|b| b.agents).collect::<Vec<_>>();
-        let count = |m: &Model| {
-            m.curtain_board("").iter().map(|r| r.count).fold(0, |n, c| n + c.working + c.waiting + c.needs_you)
-        };
+        let count = |m: &Model| m.curtain_board("").iter().map(|r| r.count).fold(0, |n, c| n + c.agents());
         // On atlas one at work and one that needs the user; here, one at work.
         let states = [(ran, crate::tasks::State::Running), (waits, crate::tasks::State::NeedsYou)];
         for (id, state) in states {
@@ -4404,6 +4507,27 @@ pub(super) mod tests {
         assert_eq!(m.compose_line(), None);
     }
 
+    /// The Machine view's +: as a machine's New task…, and this Mac's takes a kept line back here.
+    #[test]
+    fn a_machine_groups_plus_picks_that_machine_or_this_mac() {
+        let mut m = paired();
+        let plus =
+            |group: Option<&str>| Action::GroupNewTask { view: TasksView::Machine, group: group.map(Into::into) };
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.update(plus(Some("atlas")));
+        let of = |m: &Model| m.compose_draft().map(|draft| (draft.title, draft.machine));
+        assert_eq!(of(&m), Some(("fix zoom".into(), Some("atlas".into()))));
+        m.update(plus(None));
+        assert_eq!(of(&m), Some(("fix zoom".into(), None)));
+        // A removed machine takes none: no +, no box.
+        m.update(Action::ComposeEscape);
+        let gone = "a removed machine";
+        let takes = |group| m.group_takes_task(TasksView::Machine, group);
+        assert_eq!((takes(None), takes(Some("atlas")), takes(Some(gone))), (true, true, false));
+        m.update(plus(Some(gone)));
+        assert_eq!(m.compose_line(), None);
+    }
+
     /// A routine's draft runs on no machine: a machine's New task… keeps it, for a box of its own.
     #[test]
     fn a_machines_new_task_leaves_a_kept_routines_draft_for_later() {
@@ -4425,6 +4549,201 @@ pub(super) mod tests {
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((m.compose_line(), m.compose_routine), (Some(&line), true));
+    }
+
+    /// Nor is a new app's lost under the task a group's + began.
+    #[test]
+    fn a_groups_plus_leaves_a_kept_apps_draft_for_later() {
+        let mut m = paired();
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::AppletNew);
+        assert!(m.compose_applet);
+        m.compose = Some(crate::model::Field::lines_of("a timer", 100));
+        m.update(Action::GroupNewTask { view: TasksView::Machine, group: None });
+        assert!(!m.compose_applet && m.compose_line().is_some_and(|line| line.is_empty()));
+        m.compose = Some(crate::model::Field::lines_of("tidy", 100));
+        m.put_compose_aside();
+        m.update(Action::OpenCompose { text: String::new() });
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_line().map(String::as_str), m.compose_applet), (Some("a timer"), true));
+    }
+
+    fn group_plus(view: TasksView, group: Option<&str>) -> Action {
+        Action::GroupNewTask { view, group: group.map(Into::into) }
+    }
+
+    /// Notes that each link a repository: `alpha` app, `beta` web.
+    fn linked(m: &mut Model) {
+        use crate::note_front::{Front, NoteLink, To};
+        m.repos = vec![repo("app"), repo("web"), repo("zed")];
+        let project = |name: &str, folder: &str| crate::projects::Project {
+            path: format!("/n/projects/{name}"),
+            title: name.into(),
+            note: None,
+            modified: 1,
+            front: Front {
+                links: vec![NoteLink { text: folder.into(), place: To::Folder(folder.into()) }],
+                ..Default::default()
+            },
+        };
+        let listed = vec![project("alpha", "/code/app"), project("beta", "/code/web")];
+        let set = Action::SetProjects { unread: false, on: true, listed, areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+    }
+
+    /// The repository a group's + brought goes with the next group's; one the user picked stays.
+    #[test]
+    fn a_groups_plus_takes_the_last_groups_repository_away_not_the_users() {
+        let plus = |group| group_plus(TasksView::Project, group);
+        let mut m = Model::default();
+        linked(&mut m);
+        let of = |m: &Model| m.compose_draft().map(|draft| (draft.project, draft.repo)).unwrap();
+        let is = |project: &str, repo: &str| (Some(project.to_string()), Some(repo.to_string()));
+        m.update(plus(Some("alpha")));
+        assert_eq!(of(&m), is("alpha", "app"));
+        m.update(plus(Some("beta")));
+        assert_eq!(of(&m), is("beta", "web"), "the box still open");
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom".into()) });
+        m.put_compose_aside();
+        m.update(plus(Some("alpha")));
+        assert_eq!(of(&m), is("alpha", "app"), "kept with words");
+        m.update(plus(Some("zed")));
+        m.update(plus(Some("beta")));
+        assert_eq!(of(&m), is("beta", "web"), "a repository's group before");
+        m.update(plus(None));
+        m.update(plus(Some("alpha")));
+        assert_eq!(of(&m), is("alpha", "app"), "no project before");
+        m.update(Action::ComposePick { mark: '>', name: Some("zed".into()) });
+        m.update(plus(Some("beta")));
+        assert_eq!(of(&m), is("beta", "zed"), "the user's own pick");
+        m.update(plus(Some("zed")));
+        m.update(plus(Some("beta")));
+        assert_eq!(of(&m), is("beta", "zed"), "still theirs, its group's + pressed too");
+        // Typed, or picked by its path.
+        for (text, path) in [("fix zoom >zed", None), ("fix zoom", Some("/code/zed"))] {
+            (m.compose, m.compose_kept) = (None, None);
+            m.update(Action::OpenCompose { text: text.into() });
+            if let Some(path) = path {
+                m.update(Action::ComposePick { mark: '>', name: Some(path.into()) });
+            }
+            m.update(plus(Some("zed")));
+            m.update(plus(Some("beta")));
+            assert_eq!(of(&m), is("beta", "zed"), "{text} {path:?}");
+        }
+    }
+
+    /// Typed over what a group's + brought, a repository is the user's; a machine's one folder never is.
+    #[test]
+    fn a_groups_plus_knows_the_users_repository_from_a_groups_and_a_machines() {
+        let plus = |group| group_plus(TasksView::Project, Some(group));
+        let repo = |m: &Model| m.compose_draft().unwrap().repo;
+        let mut m = paired();
+        linked(&mut m);
+        m.update(plus("alpha"));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom >zed".into()) });
+        m.update(plus("zed"));
+        m.update(plus("beta"));
+        assert_eq!(repo(&m).as_deref(), Some("zed"));
+        (m.compose, m.compose_kept) = (None, None);
+        m.update(Action::OpenCompose { text: "fix zoom %atlas".into() });
+        assert_eq!(repo(&m).as_deref(), Some("app"), "atlas's one folder");
+        m.update(plus("app"));
+        m.update(Action::ComposePick { mark: '%', name: None });
+        m.update(plus("beta"));
+        assert_eq!(repo(&m).as_deref(), Some("web"));
+    }
+
+    /// No project: nor the one folder a kept machine would give it, which is a group's.
+    #[test]
+    fn the_no_project_plus_leaves_a_machine_that_has_one_folder() {
+        let mut m = paired();
+        m.repos.push(repo("app"));
+        m.update(Action::OpenCompose { text: "fix zoom %atlas".into() });
+        assert_eq!(m.compose_draft().unwrap().repo.as_deref(), Some("app"));
+        m.update(group_plus(TasksView::Project, None));
+        let draft = m.compose_draft().unwrap();
+        assert_eq!((draft.title.as_str(), draft.machine, draft.repo), ("fix zoom", None, None));
+        // A folder of no repository listed here is in no group: the machine stays.
+        m.repos.clear();
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        m.update(group_plus(TasksView::Project, None));
+        assert_eq!(m.compose_draft().unwrap().machine.as_deref(), Some("atlas"));
+    }
+
+    /// A path read in the last group's repository is not this one's.
+    #[test]
+    fn a_groups_plus_reads_the_lines_paths_again() {
+        let mut m = Model::default();
+        linked(&mut m);
+        m.update(group_plus(TasksView::Project, Some("app")));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix ./README.md".into()) });
+        m.known_line = Some("fix ./README.md".into());
+        m.update(group_plus(TasksView::Project, Some("gamma")));
+        assert_eq!(m.known_line, None);
+        // Another group of the same repository: as read, for the shell does not read it again.
+        m.update(group_plus(TasksView::Project, Some("app")));
+        m.known_line = Some("fix ./README.md".into());
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        assert_eq!((m.compose_repo().as_deref(), m.known_line.is_some()), (Some("/code/app"), true));
+    }
+
+    /// A pick the machine refuses takes no tag off: the repository's + comes to this Mac for it.
+    #[test]
+    fn a_repositorys_plus_again_wins_over_a_folder_typed_for_a_machine() {
+        let mut m = paired();
+        m.repos.push(repo("only-here"));
+        let plus = Action::RepoNewTask { path: "/code/only-here".into(), axis: None };
+        m.update(plus.clone());
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom %atlas >app".into()) });
+        assert!(!m.pick_over('>', Some("only-here".into())));
+        assert_eq!(m.compose_line().map(String::as_str), Some("fix zoom %atlas >app"), "refused: as it was");
+        m.update(plus);
+        let draft = m.compose_draft().unwrap();
+        let of = (draft.title.as_str(), draft.machine.as_deref(), draft.repo.as_deref());
+        assert_eq!(of, ("fix zoom", None, Some("only-here")));
+    }
+
+    /// A new app with a name and no words yet, over a task's kept line: neither is lost, the last one first.
+    #[test]
+    fn a_groups_plus_keeps_a_named_app_and_the_task_put_aside() {
+        let mut m = paired();
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.put_compose_aside();
+        m.update(Action::AppletNew);
+        m.compose_name = "Tea".into();
+        m.update(group_plus(TasksView::Machine, None));
+        assert!(!m.compose_applet);
+        let mut kept = Vec::new();
+        m.update(Action::ComposeEscape);
+        while m.compose_kept.is_some() {
+            m.update(Action::OpenCompose { text: String::new() });
+            kept.push((m.compose_line().cloned().unwrap(), m.compose_applet, m.compose_name.to_string()));
+            m.compose = None;
+        }
+        assert_eq!(kept, [(String::new(), true, "Tea".into()), ("fix zoom".into(), false, String::new())]);
+    }
+
+    /// Projects' + opens a task's box too: an app's draft kept is not made the project's.
+    #[test]
+    fn a_projects_plus_leaves_a_kept_apps_draft_for_later() {
+        let mut m = Model::default();
+        linked(&mut m);
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::AppletNew);
+        m.compose = Some(crate::model::Field::lines_of("a timer", 100));
+        m.put_compose_aside();
+        m.update(Action::ProjectNewTask { path: "/n/projects/alpha".into() });
+        let draft = m.compose_draft().unwrap();
+        assert_eq!(
+            (m.compose_applet, draft.project.as_deref(), draft.repo.as_deref()),
+            (false, Some("alpha"), Some("app"))
+        );
+        m.update(Action::ComposeEscape);
+        m.compose = None;
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_line().map(String::as_str), m.compose_applet), (Some("a timer"), true));
     }
 
     /// A repository's + in an open box: its task is there, whatever the draft was for.

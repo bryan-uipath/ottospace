@@ -64,6 +64,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   sections, so no Skills: name the app's, with an `OTTOSPACE_HOME` (`launch_skills` in `e2e.rs`), for it.
 - `OTTOSPACE_PRS_WATCH`: a test run asks its stand-in `gh` where the pull requests on show are now, every second (`gh api graphql`,
   `prs_watch.rs`); without it, never.
+- `OTTOSPACE_LAND_LOOK` (ms): how often a test run looks at the pull requests at a factory's gate through its stand-in `gh`
+  (`gh api graphql`, `factory_land.rs`), in place of every minute.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
@@ -341,12 +343,12 @@ By one gate (`control::test_refusal`).
 - State field `curtain_drawn`: what the Curtain draws besides the counts and prompt while it is up:
   its first-use `note` (once ever, `curtain_noted` in the settings), the `low_battery` line (on
   battery below 20% its hold is let go) and its words' `drift` from the middle (points; a jump each
-  minute, none under `OTTOSPACE_REDUCE_MOTION`), and its `city` (the repository's `name`, `working`, `waiting`,
-  `needs_you`, the letters of its name `typed` and how `dark` its turn has it; null with none, the face instead), and its `board`, the other displays' list
+  minute, none under `OTTOSPACE_REDUCE_MOTION`), and its `city` (the repository's `name`, `working`, `background`, `queued`,
+  `needs_you`, `elsewhere` (what it says of the other agents), the letters of its name `typed` and how `dark` its turn has it; null with none, the face instead), and its `board`, the other displays' list
   (the letters of its command `typed`, whether it is still `typing`, how many rows are `in`, whether its `cursor`
-  is lit, and `rows`: `name` (null: in no listed repository), `working`, `waiting`, `needs_you`, `here` for the city's, and `machines`: the letters of theirs `typed`, whether it is still `typing`, how many lines are `in`, and `rows`: `name`, `away` (its state while not up), `cpu`, `memory`, `load` (each dot in a word), `agents` (null with the `workers` flag off); null with none). Null outside a test run and while it is down.
+  is lit, and `rows`: `name` (null: in no listed repository), `working`, `background`, `queued`, `needs_you`, `here` for the city's, and `machines`: the letters of theirs `typed`, whether it is still `typing`, how many lines are `in`, and `rows`: `name`, `away` (its state while not up), `cpu`, `memory`, `load` (each dot in a word), `agents` (null with the `workers` flag off); null with none). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
-  `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change), `commit_prs` (the whole stack's headings over them: `number`, null for those of none, `commits`, `shut`),
+  `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `history` (with no change, while the branch's history is listed: its `branch` and what it `says` of where it stands; else null), `past` (a commit of it is read), `commit` (the picked one's subject; null: the whole change), `commit_prs` (the whole stack's headings over them: `number`, null for those of none, `commits`, `shut`),
   `open` (the diff's file), `fate` (what the page says became of it: deleted, renamed; null: neither), `brief` (the pull request's description is, not a file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
   none picked), `function` (the one its caret is in: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
   null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `checks` (of the pull request that shows: `passing`, `running`, `failing`; null: none to say), `refreshing` (GitHub is being asked for it again), `unread` (the last ↻ failed), `seen` (each change of the open diff, whether it was on show at rest), `tour` (as a review list's), `stack` (the same). Controls: `side-rail:tour`, `side-rail:pr` (that pull request), `side-rail:refresh` (↻ after it), `side-rail:piece-<n>` and `side-rail:piece-brief` (the progress bar's, by the file's place in the change), `side-rail:stack:pr:<n>` (by place),
@@ -451,7 +453,7 @@ By one gate (`control::test_refusal`).
 - State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open), `power` (`Off`, `On`, `Changed`), `told` (its
   agent's instructions unfolded),
   `moved`, and once its picture is made `stations` and `broken` (how many) and `code` (its repository's city stands in it).
-  Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count) and `running` (stations a
+  Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count), `landed` (packets merged) and `running` (stations a
   routine or an agent works at). Null otherwise.
 - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.
 - State fields `viewers[n].caret_rect` and `lines_rect` (drawn): where a viewer's
@@ -464,7 +466,7 @@ By one gate (`control::test_refusal`).
 - State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
   (`terminal_editor`), drawn. Null outside a test run.
 - `language` (the state): the language server's `hover` (`{text}`, `{trust: repo}`, `{failed}`, or a word such as `waiting`), its `rect`, `wrong` (the words of what is wrong there), `problems` (what is
-  wrong in the focused viewer, each `[row, from, to, "error"]`), `uses`,
+  wrong in the focused viewer, each `[row, from, to, "error"]`), `references`, the palette's list of a word's uses (`rows`, each `[place, text, the name's characters]`), `uses`,
   the word's other uses lit in the viewer with the keyboard (each `[row, from, to]`), `stops`, a snippet's places as `uses`, and `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
   `settings.json`: `scripts/shots/language-hover/bin/tsc`.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's

@@ -1,0 +1,17 @@
+# Every task limit in one place: the status bar's `3 queued`, clicked (`max_running_tasks`, 2 here).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space r e t r y space l o o p cmd-enter","as":"user"}
+{"settle":800}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"c a c h e space t h e space s e a r c h space p a g e cmd-enter","as":"user"}
+{"settle":800}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"t i d y space t h e space c h a n g e l o g enter","as":"user"}
+{"settle":500}
+{"section":"tasks"}
+{"settle":500}
+{"click":"status:queued"}
+{"until":"row_menu.items","exists":true}
+{"shot":"limits"}

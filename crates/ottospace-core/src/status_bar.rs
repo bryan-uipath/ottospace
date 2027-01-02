@@ -5,9 +5,9 @@
 
 use crate::activity::Level;
 use crate::calendar::{Calendar, Stage};
+use crate::model::doing::Doing;
 use crate::model::{Kind, Model, Owner, Pane, PaneId};
 use crate::talk::Subject;
-use crate::tasks::Segments;
 
 /// Why a client's click on the folder copies nothing: the clipboard is the user's.
 pub const USERS_COPY: &str = "only the user's click copies the folder's path";
@@ -118,12 +118,14 @@ pub fn meeting(calendar: &Calendar, now: u64) -> Option<Meeting> {
     Some(Meeting { id: event.id, title: event.title.clone(), in_min, join })
 }
 
-/// Agents in every workspace: tasks that run, and that wait on the user. `working` counts the
+/// Agents in every workspace, as `doing::Doing` says, and the tasks in line. `working` counts the
 /// sessions at work in a terminal too (`in_terminal`), no task's: each agent is counted once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Agents {
     pub working: usize,
     pub in_terminal: usize,
+    pub background: usize,
+    pub queued: usize,
     pub needs_you: usize,
 }
 
@@ -133,6 +135,10 @@ pub enum Part {
     Working,
     /// Agents in a terminal: a click goes to the first one.
     Terminal,
+    /// At rest while a command of theirs runs: nothing for the user.
+    Quiet,
+    /// In line: a click opens the task limits (`row_menu::MenuOf::Limits`).
+    Queued,
     NeedsYou,
     /// `No agents`.
     None,
@@ -153,14 +159,21 @@ impl Model {
     }
 
     pub fn agents(&self) -> Agents {
-        let Segments { needs_you, running, .. } = Segments::of(&self.tasks.inbox());
-        let needs_you = needs_you - self.snoozed_needing();
         // The terminal sessions listed with the tasks, as their cards say: an ended one, nowhere.
         let cards = self.session_cards();
         let count = |state| cards.iter().filter(|c| c.state == state).count();
         let (waiting, in_terminal) =
             (count(crate::sessions::CardState::NeedsYou), count(crate::sessions::CardState::Running));
-        Agents { working: running + in_terminal, in_terminal, needs_you: needs_you + waiting }
+        let mut agents = Agents { working: in_terminal, in_terminal, needs_you: waiting, ..Agents::default() };
+        for doing in self.tasks.list.iter().filter_map(|task| self.doing(task)) {
+            *match doing {
+                Doing::Working => &mut agents.working,
+                Doing::Background => &mut agents.background,
+                Doing::Queued => &mut agents.queued,
+                Doing::NeedsYou => &mut agents.needs_you,
+            } += 1;
+        }
+        agents
     }
 
     /// The agents in a terminal, as their hover lists them: `Fix the form · claude`, else the
@@ -188,8 +201,13 @@ impl Agents {
         };
         let terminal = (!short && tasks > 0 && self.in_terminal > 0)
             .then(|| (format!("{} in a terminal", self.in_terminal), Part::Terminal));
-        let parts: Vec<_> =
-            [working, terminal, part(self.needs_you, "needs you", Part::NeedsYou)].into_iter().flatten().collect();
+        // Short, only where nothing else is: `● 2 ● 1` are those at work and those that need the user.
+        let told = !short || self.working + self.needs_you == 0;
+        let quiet = |n: usize, word: &str, part: Part| (told && n > 0).then(|| (format!("{n} {word}"), part));
+        let background = quiet(self.background, "in background", Part::Quiet);
+        let queued = quiet(self.queued, "queued", Part::Queued);
+        let needs_you = part(self.needs_you, "needs you", Part::NeedsYou);
+        let parts: Vec<_> = [working, terminal, background, queued, needs_you].into_iter().flatten().collect();
         match parts.is_empty() {
             true => vec![("No agents".into(), Part::None)],
             false => parts,
@@ -388,6 +406,18 @@ impl Model {
         self.use_lines(busy, |millionths| format!("{}%", percent(millionths)))
     }
 
+    /// The Mac's load as a live item of `config.ts` is given it: `Load` in `taloplex.ts`. What is not read is null.
+    pub fn load_json(&self, usage: &Usage, busy: &[Heavy]) -> serde_json::Value {
+        let pair = |of: Option<(u64, u64)>, a: &str, b: &str| of.map(|(x, y)| serde_json::json!({ a: x, b: y }));
+        let busiest = busy.iter().map(|h| (self.space_title(&h.space), percent(h.amount)));
+        let busiest: Vec<_> = busiest.map(|(name, cpu)| serde_json::json!({ "name": name, "cpu": cpu })).collect();
+        serde_json::json!({
+            "cpu": usage.cpu, "cores": usage.cores, "gpu": usage.gpu, "memory": usage.memory,
+            "ram": pair(usage.ram, "used", "size"), "disk": pair(usage.disk, "free", "size"),
+            "network": pair(usage.network, "down", "up"), "busiest": busiest,
+        })
+    }
+
     /// The hover's lines under Network, received and sent together: `Fix the form 1.5 MB/s · claude`.
     pub fn moving_lines(&self, moving: &[Heavy]) -> Vec<String> {
         self.use_lines(moving, rate_text)
@@ -417,8 +447,10 @@ pub struct Widths {
     pub network: f32,
     /// The cores' dots beside the CPU's figure.
     pub cores: f32,
-    /// The places of `config.ts`'s items, each with its gap, in the file's order.
-    pub items: [f32; crate::model::own_status::MOST],
+    /// The places of `config.ts`'s items, each with its gap, in the file's order, then of the built-in one.
+    pub items: [f32; crate::model::own_status::PLACES],
+    /// The last of them is the built-in one.
+    pub built_in: bool,
     pub folder: f32,
     /// The folder's name alone, with its branch.
     pub folder_name: f32,
@@ -453,7 +485,7 @@ pub struct Fit {
     pub network_hidden: bool,
     /// The rest of the Mac's load is left out: then.
     pub usage_hidden: bool,
-    /// How many of `config.ts`'s items are left out, whole, the last of the file first: then.
+    /// How many of `config.ts`'s items are left out, whole, the last of the file first: then. The built-in one goes before all else.
     pub items_hidden: usize,
     /// The usage limits' bars go next, then the emptier window.
     pub limits: LimitsForm,
@@ -479,11 +511,24 @@ impl Fit {
     }
 }
 
-/// The shortening that fits `room` (the bar less its middle and gaps): the Mac's load left out
-/// first (its cores' dots, then its network, before its other figures), then `config.ts`'s items, then the usage limits' bars and their emptier window, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
+/// The shortening that fits `room` (the bar less its middle and gaps): the built-in item left out
+/// first, as it says what the load does, then the Mac's load (its cores' dots, then its network, before its other figures), then `config.ts`'s items, then the usage limits' bars and their emptier window, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
 /// then the agents (`● 2 ● 1`).
 pub fn fit(room: f32, w: Widths) -> Fit {
     let whole = w.folder + w.meeting + w.agents + w.limits + w.items.iter().sum::<f32>();
+    let last = w.items.iter().rposition(|width| *width > 0.);
+    let without = |last: usize| {
+        let mut items = w.items;
+        items[last] = 0.;
+        let less = fit(room, Widths { items, built_in: false, ..w });
+        Fit { items_hidden: less.items_hidden + 1, ..less }
+    };
+    if w.built_in
+        && whole + w.usage + w.network + w.cores + w.awake_left > room
+        && let Some(last) = last
+    {
+        return without(last);
+    }
     if w.awake_left > 0. && whole + w.usage + w.network + w.cores + w.awake_left > room {
         return Fit { awake_left_hidden: true, ..fit(room, Widths { awake_left: 0., ..w }) };
     }
@@ -498,12 +543,9 @@ pub fn fit(room: f32, w: Widths) -> Fit {
     }
     // The user asked for these, so the load goes before them; what is left of them fits whole.
     if whole > room
-        && let Some(last) = w.items.iter().rposition(|width| *width > 0.)
+        && let Some(last) = last
     {
-        let mut items = w.items;
-        items[last] = 0.;
-        let less = fit(room, Widths { items, ..w });
-        return Fit { items_hidden: less.items_hidden + 1, ..less };
+        return without(last);
     }
     if w.limits > 0. {
         // Their room is taken first: what is left is the others' to shorten in.
@@ -671,26 +713,31 @@ mod tests {
             let add = Action::TaskAdd { title: title.into(), priority: 1, state, tab: None, assign: Assign::default() };
             m.update(add.sent_by(crate::model::Origin::Socket));
         }
-        assert_eq!(m.agents(), Agents { working: 2, in_terminal: 0, needs_you: 1 });
+        assert_eq!(m.agents(), Agents { working: 2, in_terminal: 0, needs_you: 1, ..Agents::default() });
     }
 
     #[test]
     fn the_agents_say_how_many_run_and_wait_or_that_there_are_none() {
-        let both = Agents { working: 2, in_terminal: 0, needs_you: 1 };
+        let both = Agents { working: 2, in_terminal: 0, needs_you: 1, ..Agents::default() };
         assert_eq!(both.text(false), "● 2 working · ● 1 needs you");
         assert_eq!(both.text(true), "● 2 ● 1");
         assert_eq!(both.parts(true), [("● 2".into(), Part::Working), ("● 1".into(), Part::NeedsYou)]);
-        assert_eq!(Agents { working: 0, in_terminal: 0, needs_you: 3 }.text(false), "● 3 needs you");
+        assert_eq!(
+            Agents { working: 0, in_terminal: 0, needs_you: 3, ..Agents::default() }.text(false),
+            "● 3 needs you"
+        );
+        let builds = Agents { background: 1, ..Agents::default() };
+        assert_eq!(builds.text(true), "1 in background", "not No agents");
         assert_eq!(Agents::default().parts(false), [("No agents".into(), Part::None)]);
     }
 
     #[test]
     fn agents_in_a_terminal_are_named_apart_only_beside_a_tasks() {
-        let split = Agents { working: 3, in_terminal: 1, needs_you: 1 };
+        let split = Agents { working: 3, in_terminal: 1, needs_you: 1, ..Agents::default() };
         assert_eq!(split.text(false), "● 3 working · 1 in a terminal · ● 1 needs you");
         assert_eq!(split.parts(false)[1], ("1 in a terminal".into(), Part::Terminal));
         assert_eq!(split.text(true), "● 3 ● 1", "short: the total");
-        let alone = Agents { working: 1, in_terminal: 1, needs_you: 0 };
+        let alone = Agents { working: 1, in_terminal: 1, needs_you: 0, ..Agents::default() };
         assert_eq!(alone.parts(false), [("● 1 working in a terminal".into(), Part::Terminal)]);
         assert_eq!(alone.text(true), "● 1");
     }
@@ -700,7 +747,8 @@ mod tests {
         usage: 0.,
         cores: 0.,
         network: 0.,
-        items: [0.; 4],
+        items: [0.; 5],
+        built_in: false,
         folder: 200.,
         folder_name: 120.,
         meeting: 150.,
@@ -740,13 +788,17 @@ mod tests {
 
     #[test]
     fn items_go_after_the_load_whole_and_the_last_first() {
-        let w = Widths { usage: 100., items: [80., 90., 0., 0.], ..WIDE };
+        let w = Widths { usage: 100., items: [80., 90., 0., 0., 0.], ..WIDE };
         let at = |room: f32| fit(room, w);
         assert_eq!(at(800.), Fit::default());
         assert_eq!(at(799.), Fit { usage_hidden: true, ..Fit::default() });
         assert_eq!(at(699.), Fit { usage_hidden: true, items_hidden: 1, ..Fit::default() });
         assert_eq!(at(609.), Fit { usage_hidden: true, items_hidden: 2, ..Fit::default() });
         assert!(at(529.).folder_name && at(529.).items_hidden == 2, "then the folder");
+        let ours = Widths { built_in: true, ..w };
+        assert_eq!(fit(800., ours), Fit::default());
+        assert_eq!(fit(799., ours), Fit { items_hidden: 1, ..Fit::default() }, "the built-in one before the load");
+        assert_eq!(fit(699., ours), Fit { usage_hidden: true, items_hidden: 1, ..Fit::default() });
         let limited = Widths { limits: 100., limits_figures: 50., limits_fuller: 20., ..w };
         assert_eq!((fit(800., limited).limits, fit(800., limited).items_hidden), (LimitsForm::Bars, 0));
         assert_eq!((fit(620., limited).limits, fit(620., limited).items_hidden), (LimitsForm::Figures, 2));

@@ -818,7 +818,7 @@ fn user_line(parts: &[compose::Part]) -> Line {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::ask::{Chosen, Form};
     use crate::transcript::Event;
@@ -890,7 +890,7 @@ mod tests {
 
     /// A model with task 1, its native agent asking a card of one single-select question (3
     /// options) and one multi-select (2), ticket 7.
-    pub(super) fn asking() -> Model {
+    pub(in crate::model) fn asking() -> Model {
         let mut m = Model::default();
         // Not of stay awake: its hold on a working agent would join the effects.
         m.awake.mode = crate::awake::Mode::Off;

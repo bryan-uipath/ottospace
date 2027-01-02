@@ -8,7 +8,7 @@ the `later` flag (retired 2026-12-20: stable):
 - 1a (#978): snoozed tasks wait under one Later heading, each saying when it is back.
 - 1b: a task filed for a time starts then (`crate::later`, `model/later_start.rs`): `Task::later`
   holds `When::At` and `Then::Start` (and the box's worktree choice); the arm is a copy of what will
-  run (`later::Runs`), in `<home>/later.json`: a task file alone, or one changed since, starts
+  run (`later::Runs`), in `<home>/later.json`: a reply in line has one too (`Arm::sends`); a task file alone, or one changed since, starts
   nothing. Beside it, who starts (`later::Who`), the task's agent and its call's: runner, model, the
   effort asked for and a SHA-256 of a saved agent's instructions, never their words. Changed since,
   it does not start, and a notice says what (`tidy did not start: bob's instructions changed since
