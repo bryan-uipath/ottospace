@@ -528,12 +528,6 @@ impl Workspace {
         })
     }
 
-    /// A right click on `row`: its menu at the pointer.
-    fn note_menu(&mut self, row: &ListRow, e: &gpui::MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
-        cx.stop_propagation();
-        self.open_row_menu_at(MenuOf::Row(row.clone()), e.position, window, cx);
-    }
-
     /// The row drawn for `row`, for a menu whose ⋯ is hidden: a file's by its place in the list, else
     /// a project's by its place under the headings.
     pub(crate) fn note_control(&self, row: &ListRow) -> Option<String> {
@@ -581,20 +575,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The section with nothing in it: what it is for, and each way to start.
+    /// The section with nothing in it: each way to start.
     fn projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        let say = |text: &'static str| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let rows = (EMPTY.into_iter().enumerate())
             .map(|(at, (id, label, key, _))| self.empty_add(at, format!("projects-empty:{id}"), label, key, cx));
         let rows: Vec<_> = rows.collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(say("A project keeps a note and its tasks together. An area is one with no end.").pb_1())
-            .children(rows)
-            .child(say("Each is a folder of Markdown on this Mac, yours to edit anywhere.").pt_1())
-            .into_any_element()
+        div().flex().flex_col().gap_1().children(rows).into_any_element()
     }
 
     /// The new project's or area's name, or a new to-do, as it is typed, over the list.
@@ -909,10 +895,7 @@ impl Workspace {
                 .children(near.map(|near| near.group_hover("project-row", |s| s.invisible())))
                 .children(meta.map(|meta| meta.group_hover("project-row", |s| s.invisible())))
                 .child(hovered)
-                .on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |this, e, window, cx| this.note_menu(&row, e, window, cx)),
-                )
+                .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row, cx))
                 .child(this.controls.mark(format!("projects-row:{at}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
@@ -951,10 +934,7 @@ impl Workspace {
                 })
                 .child(cut_text(name).flex_1())
                 .child(hovered)
-                .on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |this, e, window, cx| this.note_menu(&row, e, window, cx)),
-                )
+                .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row, cx))
                 .child(this.controls.mark(format!("project-file:{listed}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {

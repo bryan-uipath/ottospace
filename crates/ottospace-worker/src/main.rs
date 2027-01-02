@@ -19,10 +19,13 @@
 //! ottospace-worker variables remove <name>... | --all
 //! ottospace-worker join | carry        what a main that reaches this machine over SSH runs here (`join.rs`)
 //! ottospace-worker start-at-login [on|off]  start `run` at the user's login (a LaunchAgent; Linux: a systemd user unit), or say whether it does
+//! ottospace-worker keep-awake [on|off]  macOS: no sleep while `run` is up and the Mac is plugged in (on by default)
 //! ```
 
 mod attach;
 mod autostart;
+#[cfg(target_os = "macos")]
+mod awake;
 mod client;
 mod clone;
 mod control;
@@ -86,7 +89,11 @@ fn main() {
         ["policy", file] => home::Home::find().and_then(|home| control::policy(&home, Some(file))),
         ["start-at-login"] => home::Home::find().and_then(|home| autostart::command(&home, None)),
         ["start-at-login", on] => home::Home::find().and_then(|home| autostart::command(&home, Some(on))),
-        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | address add|remove <main> <host:port> | login <runner> | signed-in <runner> | policy [<file>] | access ask|auto|full [<runner>] | access tasks on|off | variables [set | remove <name>...|--all] | start-at-login [on|off]".into()),
+        #[cfg(target_os = "macos")]
+        ["keep-awake"] => home::Home::find().and_then(|home| awake::command(&home, None)),
+        #[cfg(target_os = "macos")]
+        ["keep-awake", on] => home::Home::find().and_then(|home| awake::command(&home, Some(on))),
+        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | address add|remove <main> <host:port> | login <runner> | signed-in <runner> | policy [<file>] | access ask|auto|full [<runner>] | access tasks on|off | variables [set | remove <name>...|--all] | start-at-login [on|off] | keep-awake [on|off] (macOS)".into()),
     };
     if let Err(why) = result {
         eprintln!("ottospace-worker: {why}");

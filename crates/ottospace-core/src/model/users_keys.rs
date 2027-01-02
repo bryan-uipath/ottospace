@@ -41,8 +41,8 @@ pub(crate) struct UsersKeys {
     others: bool,
     /// What the list selects by the user's own steps alone, since they opened it. None: not the user's, or no list.
     row: Option<Selected>,
-    /// When the Machines section last came on show (ms): ⌘↵ pairs a moment after (`pair_key`).
-    machines_at: u64,
+    /// Since when Pair shows where ⌘↵ may take it, by the shell's clock (`pair_seen`). None: it doesn't.
+    pair_at: Option<u64>,
     /// The pane the user's own step last put the keyboard in, while it is there.
     pane: Option<PaneId>,
 }
@@ -73,18 +73,22 @@ impl Model {
                 | Action::SessionOpen { .. }
         );
         let goes_pane = matches!(sent.action, Action::Focus { .. });
+        // A section the user names, in a list no other opened: theirs, whatever slid under the selection before.
+        let names = match sent.action {
+            Action::ToggleSection { section } if theirs && !self.users_keys.others => Some(section),
+            _ => None,
+        };
         let (was, focused, mode) = (self.keyed(), self.focused, self.mode());
         let users_was = was.is_none() || self.keys_are_users();
-        let row = if theirs { self.selected() } else { None };
+        // A client that changes what is selected takes it from the user, though it puts the same back.
+        let clients = !theirs && sent.origin != Origin::System && self.users_keys.row.is_some();
+        let row = if theirs || clients { self.selected() } else { None };
         let own_list = row.is_some() && row == self.users_keys.row;
-        let (listed, machines) = (self.list.is_some(), self.machines_show());
+        let listed = self.list.is_some();
         let user = theirs && (goes || !self.users_keys.others && (own_list || !listed));
         let outer = std::mem::replace(&mut self.users_keys.step, user);
         let mut effects = self.update_step(sent);
         self.users_keys.step = outer;
-        if !machines && self.machines_show() {
-            self.users_keys.machines_at = self.now;
-        }
         let (put, stay) = (std::mem::take(&mut self.users_keys.put), std::mem::take(&mut self.users_keys.stay));
         let now = self.keyed();
         // ↵ or ⌃G where a client put the keyboard leaves it a client's.
@@ -94,8 +98,11 @@ impl Model {
             self.users_keys.at = now.filter(|_| users);
         }
         if theirs {
-            let own = if listed { own_list } else { user };
+            let named = names.is_some() && self.sidebar() == names;
+            let own = if listed { own_list || named } else { user };
             self.users_keys.row = self.selected().filter(|_| own);
+        } else if clients && self.selected() != row {
+            self.users_keys.row = None;
         }
         let menu = |mode| {
             matches!(
@@ -109,6 +116,9 @@ impl Model {
         if self.focused != focused || user && goes_pane {
             self.users_keys.pane = self.focused.filter(|_| user);
         }
+        if !self.pair_shows() {
+            self.users_keys.pair_at = None;
+        }
         effects
     }
 
@@ -116,10 +126,6 @@ impl Model {
     fn selected(&self) -> Option<Selected> {
         let at = self.list?;
         Some((self.sidebar(), self.list_rows().into_iter().nth(at)))
-    }
-
-    fn machines_show(&self) -> bool {
-        self.sidebar() == Some(Section::Machines) && !self.keys
     }
 
     /// The list that has the keyboard is as the user's own steps left it.
@@ -135,13 +141,24 @@ impl Model {
         self.copy_asks.get(&pane).filter(|ask| !ask.too_large).map(|ask| (pane, ask.id))
     }
 
-    /// ⌘↵ is Pair: the digits allowed on the worker, on show a moment in the Machines list the user opened.
-    pub fn pair_key(&self, now: u64) -> bool {
+    /// Pair shows, allowed on the worker, in the Machines list the user opened, with nothing over it.
+    pub fn pair_shows(&self) -> bool {
         let allowed = matches!(self.pairing, Some(crate::workers::Pairing::Compare { allowed: true, .. }));
-        let shown = self.machines_show() && self.mode() == Mode::List;
-        let since = self.pair_allowed_at.max(self.users_keys.machines_at);
-        let seen = now >= since.saturating_add(crate::copy_ask::GUARD_MS);
-        allowed && shown && seen && self.list_is_users()
+        let shown = allowed && self.sidebar() == Some(Section::Machines) && self.mode() == Mode::List;
+        shown && !self.ask_covered() && self.list_is_users()
+    }
+
+    /// The shell's word after each step, by a clock that only goes forward: Pair's moment on show starts.
+    pub fn pair_seen(&mut self, now: u64) {
+        if self.pair_shows() {
+            self.users_keys.pair_at.get_or_insert(now);
+        }
+    }
+
+    /// ⌘↵ is Pair: on show a moment (`pair_seen`), so never pressed for what was there before.
+    pub fn pair_key(&self, now: u64) -> bool {
+        let seen = self.users_keys.pair_at.is_some_and(|at| now >= at.saturating_add(crate::copy_ask::GUARD_MS));
+        seen && self.pair_shows()
     }
 
     /// A request that waits where the user did not put the keyboard: it goes back to the pane it came from.

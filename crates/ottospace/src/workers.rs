@@ -1520,13 +1520,14 @@ impl Workspace {
         m.sidebar() == Some(ottospace_core::Section::Machines) && m.list.is_some() && !m.keys
     }
 
-    /// ⌘↵ over the digits: Pair, once the worker allowed it (`pair_key`). True: taken, as it is while they show.
+    /// ⌘↵ over the digits: Pair, once the worker allowed it (`pair_key`). True: taken, as it is while they show
+    /// with nothing over them.
     pub(crate) fn pair_confirm_key(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let compares = matches!(self.model.pairing, Some(core_workers::Pairing::Compare { .. }));
-        if !compares || !self.pairing_has_keys() || self.model.sneak.is_some() {
+        if !compares || !self.pairing_has_keys() || self.model.ask_covered() {
             return false;
         }
-        if self.input == Origin::User && self.model.pair_key(now_ms()) {
+        if self.input == Origin::User && self.model.pair_key(crate::loop_ms()) {
             drop(self.dispatch(Action::MachinesPairConfirm, Origin::User, window, cx));
             cx.notify();
         }

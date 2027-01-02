@@ -49,6 +49,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   user's clipboard. Pasted images are kept in `<home>/images` (a test names `OTTOSPACE_HOME`).
 - `OTTOSPACE_LISTEN_APPS` (a JSON file of made-up apps) stands for the apps the transcript's picker
   lists, read only under `OTTOSPACE_E2E`; a test run that names none lists none, never the user's.
+- `OTTOSPACE_CAFFEINATE` (a program) stands for `/usr/bin/caffeinate` in a worker's test run, which keeps no Mac awake
+  without it.
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, `OTTOSPACE_WORKER_WINDOWS` for the Windows one, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a

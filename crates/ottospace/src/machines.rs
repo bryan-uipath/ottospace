@@ -412,7 +412,7 @@ impl Workspace {
                             "machines:pair",
                             ui::Button::Primary("Pair".into()),
                             // Shown only in a list where it will act, its half second aside.
-                            if self.model.pair_key(u64::MAX) { &["⌘", "↵"] } else { &[] },
+                            if self.model.pair_shows() { &["⌘", "↵"] } else { &[] },
                             Action::MachinesPairConfirm,
                             cx,
                         )],

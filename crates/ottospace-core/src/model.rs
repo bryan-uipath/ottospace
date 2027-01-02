@@ -8052,9 +8052,6 @@ pub struct Model {
     pub panes: Vec<Pane>,
     /// Programs' asks to set the clipboard, by pane (`copy_ask`): only the user's answer copies.
     pub copy_asks: std::collections::BTreeMap<PaneId, copy_ask::Ask>,
-    /// When the worker's Allow came (ms): ⌘↵ pairs a moment after (`pair_key`).
-    #[serde(skip)]
-    pub(crate) pair_allowed_at: u64,
     /// Panes whose program the user let copy for the pane's life ("Always for this pane").
     pub copy_always: std::collections::BTreeSet<PaneId>,
     /// The last ask's id (`copy_ask::Ask::id`).
@@ -9340,7 +9337,6 @@ impl Default for Model {
             confirm: None,
             clip: None,
             copy_asks: Default::default(),
-            pair_allowed_at: 0,
             copy_always: Default::default(),
             copy_last: 0,
             keys: false,
@@ -14453,6 +14449,8 @@ impl Model {
                         self.move_started(task);
                         self.settings_taken(task);
                     }
+                    // Before a queued reply goes and its state is another.
+                    let rests = subject.task().is_some_and(|id| self.rests_there(id));
                     self.chat_started(&subject, runner.is_none(), effects);
                     // A session's conversation is gone on with: nothing of a task to change.
                     let Some(task) = subject.task() else { return };
@@ -14484,7 +14482,10 @@ impl Model {
                     }
                     // A new session: the task runs, and follows the session if its id is known.
                     if let Some(runner) = runner {
-                        self.tasks.set_state(task, State::Running);
+                        // A machine's job taken up again at rest stays as it was, unless a reply in its queue went.
+                        if !rests || self.chat(&subject).is_some_and(|chat| chat.transcript.turn.is_some()) {
+                            self.tasks.set_state(task, State::Running);
+                        }
                         let id = session.filter(|id| runner.spec().chooses_session() && agents::is_uuid(id));
                         if let Some(id) = id {
                             let link = sessions::Link { runner: runner.name().into(), id, state: Some(State::Running) };
