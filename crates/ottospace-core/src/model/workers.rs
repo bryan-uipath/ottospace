@@ -1245,8 +1245,8 @@ impl Model {
         };
         let held = was.grouped && holds(self);
         if was.grouped && !held {
-            // "This checkout" was of it too, unless the line names another.
-            self.compose_worktree |= users.0.is_none();
+            // "This checkout" was of it too, unless the line names another; "this workspace" never is.
+            self.compose_worktree |= users.0.is_none() && self.where_tab().is_some();
             let picked = &mut self.compose_picked;
             (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
             (self.known.paths, self.known_line) = (Vec::new(), None);
@@ -4701,6 +4701,12 @@ pub(super) mod tests {
         m.compose_worktree = false;
         m.update(group_plus(TasksView::Project, Some("beta")));
         assert_eq!((m.compose_draft().unwrap().repo.as_deref(), m.compose_worktree), (Some("web"), true));
+        // "This workspace", with no folder for worktrees, is no checkout of it.
+        m.repo_dirs.worktrees = None;
+        m.compose_worktree = false;
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        assert!(!m.compose_worktree);
+        (m.repo_dirs.worktrees, m.compose_worktree) = (Some("/wt".into()), true);
         // Of one typed over it, it is the user's.
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom >zed".into()) });
         m.compose_worktree = false;
