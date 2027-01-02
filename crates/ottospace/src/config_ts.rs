@@ -2011,6 +2011,8 @@ command(\"Codes\", async () => {{
         assert_eq!(run(&act(&rows[0].actions, "Edit…"), "two spaces".into(), "weekly/add.md", false), Ok(()));
         assert!(says("weekly/add.md").starts_with(spaced));
         assert_eq!(rows[1].actions.iter().map(|offer| offer.title.as_str()).collect::<Vec<_>>(), ["Start a task…"]);
+        let whole = serde_json::to_string(&act(&rows[1].actions, "Start a task…").with).unwrap();
+        assert!(whole.contains(&"é".repeat(501)), "what to do is not cut");
         // One that would not be read after is not written.
         write("weekly/add.md", &"a\n".repeat(128 * 1024 - 2));
         assert!(new("milk").unwrap_err().contains("over 256 KB"));

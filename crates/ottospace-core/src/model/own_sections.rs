@@ -566,7 +566,11 @@ impl Model {
 
     /// What the row `key` of the section offers now, or with none the section itself.
     pub fn own_offers(&self, id: u16, key: Option<&str>) -> &[Offer] {
-        let Some(key) = key else { return self.own_section(id).map_or(&[], |own| &own.section.actions) };
+        let Some(key) = key else {
+            // Its text not run yet, they are those of the one before.
+            let own = self.own_section(id).filter(|own| own.built_in || !self.config_ts_pending());
+            return own.map_or(&[], |own| &own.section.actions);
+        };
         let line = self.own_held(id).and_then(|held| held.lines.iter().find(|line| line.key == key));
         line.filter(|_| self.own_fresh(id, true)).map_or(&[], |line| &line.actions)
     }
@@ -797,9 +801,10 @@ impl Model {
 
     /// What a press asks of Taloplex itself.
     fn own_call(&mut self, call: Call, with: &[serde_json::Value], effects: &mut Vec<Effect>) {
+        // No longer than `with` may be.
         let of = |name: &str| {
             let text = with.first().and_then(|given| given.get(name)?.as_str()).map(str::trim);
-            text.filter(|text| !text.is_empty()).map(|text| truncate(text, TYPED))
+            text.filter(|text| !text.is_empty()).map(|text| truncate(text, 4_000))
         };
         match call {
             Call::TasksNew => {
@@ -846,8 +851,6 @@ impl Model {
     pub(crate) fn own_typed(&mut self, effects: &mut Vec<Effect>) {
         let Some(InlineInput::Own { of, key, offer, text, mut left }) = self.inline_input.take() else { return };
         let line = one_line(text.text()).trim().to_string();
-        let Some(mut act) = offer.press.clone().filter(|_| !line.is_empty()) else { return };
-        act.with.push(line.clone().into());
         let id = of.id;
         let field = |line: &str, left| InlineInput::Own {
             of: of.clone(),
@@ -859,8 +862,11 @@ impl Model {
         let from = field(&line, vec![]);
         // One that failed meanwhile is next, else an empty one.
         let next = if left.is_empty() { None } else { Some(left.remove(0)) };
-        let again = next.is_some() || offer.input.as_ref().is_some_and(|input| input.again);
+        let asks = !line.is_empty() && offer.input.as_ref().is_some_and(|input| input.again);
+        let again = next.is_some() || asks;
         self.inline_input = again.then(|| field(&next.unwrap_or_default(), left));
+        let Some(mut act) = offer.press.clone().filter(|_| !line.is_empty()) else { return };
+        act.with.push(line.into());
         self.own_queue(id, key, None, act, Some(from), effects);
     }
 
@@ -869,12 +875,14 @@ impl Model {
         let Some(InlineInput::Own { of: was, key: at, offer: for_, text: line, .. }) = &typed else { return };
         let free = matches!(self.mode(), super::Mode::Normal | super::Mode::List);
         match &mut self.inline_input {
-            Some(InlineInput::Own { of, key, offer, text, left }) if !text.text().is_empty() => {
-                if (&*of, &*key, &*offer) == (was, at, for_) {
-                    left.push(line.text().to_string());
+            Some(InlineInput::Own { of, key, offer, text, left }) if (&*of, &*key, &*offer) == (was, at, for_) => {
+                left.push(line.text().to_string());
+                if text.text().is_empty() {
+                    *text = Field::new(&left.remove(0), TYPED);
                 }
                 return;
             }
+            Some(InlineInput::Own { text, .. }) if !text.text().is_empty() => return,
             None if !free => return,
             None | Some(InlineInput::Own { .. }) => {}
             Some(_) => return,
@@ -1557,7 +1565,17 @@ mod tests {
         assert_eq!(typed(&m).as_deref(), Some("eggs"));
         user(&mut m, Action::InlineSubmit);
         assert_eq!(typed(&m).as_deref(), Some("milk"), "the one that failed is next");
+        // Both fail as a third is typed: cleared, that one gives way to them, in their order.
         user(&mut m, Action::InlineSubmit);
+        type_in(&mut m, "x");
+        step(&mut m, Step::Pressed { said: Err("no".into()) });
+        user(&mut m, Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
+        user(&mut m, Action::FieldEdit { edit: crate::edit::Edit::Insert(String::new()) });
+        step(&mut m, Step::Pressed { said: Err("no".into()) });
+        for line in ["eggs", "milk"] {
+            assert_eq!(typed(&m).as_deref(), Some(line));
+            user(&mut m, Action::InlineSubmit);
+        }
         step(&mut m, Step::Pressed { said: Ok(()) });
         step(&mut m, Step::Pressed { said: Ok(()) });
         assert!(user(&mut m, Action::InlineSubmit).is_empty() && m.inline_input.is_none(), "an empty one ends it");

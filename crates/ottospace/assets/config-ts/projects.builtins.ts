@@ -283,7 +283,8 @@ function todos(dir: string, note: string): Map<string, Row[]> {
       row: {
         title: words, key: `${name}\n${turn}`, check: false, press: { run: "tick", with: [at] },
         actions: [
-          newTask("Start a task…", { text: words }),
+          // A title is 500 characters: a longer one is whole under its start.
+          newTask("Start a task…", { text: todo.words === words ? words : `${words.slice(0, 80)}…\n${todo.words.slice(0, 3000)}` }),
           // One that does not fit the line being typed would lose its end.
           ...(todo.words === words ? [{ title: "Edit…", press: { run: "reword", with: [at] }, input: { hint: "To do", text: words } }] : []),
         ],
