@@ -241,7 +241,7 @@ By one gate (`control::test_refusal`).
   rail dropped at one, over `displays_set`'s displays (`side_rail` flag). A test run opens no
   panel: its window draws the rail at its side (controls `side-rail:comment`, `side-rail:new-task`,
   `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
-  window, `counts.surges` the saved layouts whose windows lit up. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `stage`: the pane moved there, `frame`) is null outside a
+  window, `counts.surges` the saved layouts whose windows lit up. `counts.main_fronts` the times the rail would have brought it to the front. The state's `side_rail` (`display`, `alone`: with one display, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `stage`: the pane moved there, `frame`) is null outside a
   test run and with no rail. Outside a test run only the user's own hand calls or moves it.
 - The state's `code_button`: the top row's Code button (`on`, `here`: the code view is in the panes' place,
   `added`: the change's lines). Null outside a test run and with no button.
@@ -414,7 +414,8 @@ By one gate (`control::test_refusal`).
   test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
 - State field `permission_buttons`: where each button that gives a permission is, by id (those, an app's
   `applet-allow:<pane>`, `applet-block:<pane>`, `applet-later:<pane>`, `talk:chat-allow`, `talk:chat-deny`,
-  `talk:chat-deny-send` and `language:on`): none has a sneak label. Null outside a test run.
+  `talk:chat-deny-send`, `language:on`, `copy:<pane>.<ask>`, `copy-always:<pane>.<ask>` and `machines:pair`): none
+  has a sneak label. Null outside a test run.
 - State field `drawer.page.head.number` (null outside a test run): the number the page's header shows, e.g. `T1`.
 - State field `drawer.page.card_drawn`: whether the page painted the shown conversation's waiting card, so a key
   may answer it. Null outside a test run.

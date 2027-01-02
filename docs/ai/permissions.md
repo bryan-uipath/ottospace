@@ -1,6 +1,6 @@
 # One permission model for everything that extends Taloplex
 
-Agreed 2027-01-01; built: the apps' `network`, and the box for `ottospace config check` of a repository's file (`config_ts/boxed.rs`). Bryan: "ideally all our extensibility points would have the same model as apps - we allow
+Agreed 2027-01-01; built: the apps' `network`, and a repository's `config.ts` in the box (`config_ts/boxed.rs`). Bryan: "ideally all our extensibility points would have the same model as apps - we allow
 certain permissions for it and once approved those stick. if it changes and needs a _new_ permission than we'd prompt".
 
 **You approve what code may do, not the code.** An app, your `config.ts` and a repository's are the same in this: each lists what it needs, you answer each line once, and
@@ -11,7 +11,7 @@ the answer stays as the code changes. A line it did not have before is asked, th
 | Your app | asks line by line; an edit never asks again | the same |
 | A repository's app | the same, but any changed file, by a pull too, asks it all again | only a new line asks |
 | Your `config.ts` | runs as you, whole, once turned on: this text, or each save | runs in a box; asks line by line |
-| A repository's `config.ts` | not built | runs in a box; asks line by line |
+| A repository's `config.ts` | in the box, asks nothing: it can reach nothing | runs in a box; asks line by line |
 
 ## The box
 
@@ -90,7 +90,7 @@ The price of not asking again, to be said in the dialog:
 
 ## Steps
 
-1. **The box, and a repository's `config.ts` in it** (built: the box, and `config check` in it), `cityLayer` alone, with no kinds and no calls but its own `store`: pins, heat and roads from the repository's own files. No question is needed, as it can reach nothing.
+1. **The box, and a repository's `config.ts` in it** (built), `cityLayer` alone, with no kinds and no calls but its own `store`: pins, heat and roads from the repository's own files. No question is needed, as it can reach nothing.
 2. **`uses`, its dialog and its record**, shared with apps: `network`, then `run`. A repository's Sentry layer works, its example in the docs rewritten for `shell.run`.
 3. **Your own `config.ts`** moves into the box, and its question goes.
 4. **A repository's app** keeps its answers as its files change.

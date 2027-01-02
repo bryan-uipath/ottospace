@@ -50,6 +50,7 @@ The file's top level has `command`, `section`, `status`, `tags`, `cityLayer`, `f
 | `cityLayer` ([design](code-city/layers/plan.md)) | no: as `section` | yes | `pins`, `heat`, `actions` |
 | `review.tour(folder)` (proposed there) | not yet: once allowed, as its paths and words are yours | yes | no |
 | `open.file` | not yet: `editor.open` has its own files | yes, in a command alone | `config.ts` |
+| `repo.files()`, `repo.read(paths)`, of what a city layer is given | no: an app has no city | yes, a repository's own too, of the checkout on show: what git tracks | `config.ts` |
 | `files.write(path, text, { was, in })` | no: an app keeps to `store` and its own files | yes, in a command or what a row's `press` runs: never as something is read | `config.ts` |
 | `workspace.current` | not yet: once allowed, as a path is yours | yes | `config.ts` |
 | `open.html` | no: it is a page | yes | no |

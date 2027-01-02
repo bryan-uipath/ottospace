@@ -664,6 +664,12 @@ struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if path == side_rail::HOME_ICON {
+            // Drawn at a button's size: at its own, 1024 points, it would be scaled down roughly.
+            let (whole, small) = (r#"width="1024" height="1024""#, r#"width="30" height="30""#);
+            let icon = include_str!("../assets/icon.svg").replacen(whole, small, 1);
+            return Ok(Some(icon.into_bytes().into()));
+        }
         let bytes: Option<&'static [u8]> = match path {
             "icons/save-layout.svg" => Some(include_bytes!("../assets/icons/save-layout.svg")),
             "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
@@ -1144,6 +1150,7 @@ actions!(
 // The Edit menu items for a text field.
 actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
+actions!(ottospace, [CopyAsked, CopyAskedAlways]);
 // The quick note box.
 actions!(ottospace, [QuickNote, NewIdea, NewIdeaBelow, NewIdeaWorkspace, NewProject, NewTodo]);
 // The repository of the focused pane's folder, to the Repos list.
@@ -1251,6 +1258,9 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-z", Undo, None),
         KeyBinding::new("cmd-shift-z", Redo, None),
         KeyBinding::new("cmd-shift-c", VisualMode, None),
+        // A program's ask to copy, in the terminal the user is in (`copy_ask`): its pill shows them.
+        KeyBinding::new("cmd-alt-c", CopyAsked, None),
+        KeyBinding::new("cmd-alt-shift-c", CopyAskedAlways, None),
         KeyBinding::new("cmd-ctrl-e", ListMode, None),
         // The first is the one the menu shows.
         KeyBinding::new(sneak::KEYS[0], SneakMode, None),
@@ -1983,6 +1993,9 @@ impl Workspace {
             // itself delivers late (the race that used to bounce windows straight back).
             cx.observe_window_activation(window, |this, window, cx| {
                 this.tell_focus(cx);
+                if !window.is_window_active() {
+                    this.keys_seen(false);
+                }
                 // A web page's focus follows the window's: drawn again, `Pages::sync` tells it.
                 cx.notify();
                 if !window.is_window_active() {
@@ -3460,6 +3473,7 @@ impl Workspace {
                 | Effect::ConfigTsTagsRead { .. }
                 | Effect::ConfigTsContext { .. }
                 | Effect::ConfigTsTagsKeep { .. }
+                | Effect::ConfigTsRepo { .. }
                 | Effect::ConfigTsPins { .. }
                 | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
@@ -5209,7 +5223,12 @@ impl Workspace {
                 Request::SideRail { at, now, drop } => {
                     use ottospace_core::model::side_rail::Act;
                     if let Some([x, y]) = at {
-                        self.dispatch(Action::SideRail(Act::Pointer { x, y, now }), Origin::System, window, cx);
+                        self.dispatch(
+                            Action::SideRail(Act::Pointer { x, y, now, held: false }),
+                            Origin::System,
+                            window,
+                            cx,
+                        );
                     }
                     if let Some(at) = drop {
                         self.side_rail_dropped(at, window, cx);
@@ -7127,6 +7146,7 @@ impl Workspace {
                 "curtain_steps": self.curtain.steps.get(),
                 // Test runs only: the times a drop would have moved ottospace's window.
                 "main_moves": self.side_rail.main_moves,
+                "main_fronts": self.side_rail.main_fronts,
                 "surges": self.side_rail.surges,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
@@ -13610,6 +13630,12 @@ impl Workspace {
                     this.field_menu(edit::Key::Edit(Edit::Redo), window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &CopyAsked, window, cx| {
+                this.copy_answer_key(ottospace_core::copy_ask::Answer::Copy, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyAskedAlways, window, cx| {
+                this.copy_answer_key(ottospace_core::copy_ask::Answer::Always, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &VisualMode, window, cx| {
                 this.dispatch(Action::ToggleVisual, this.input, window, cx);
             }))
@@ -13663,6 +13689,7 @@ impl Workspace {
                     this.dispatch(Action::TalkSendNow, this.input, window, cx);
                 } else if ottospace_mac::window::key_repeating() {
                     // Held, it opened the box or sent the one: never what comes after.
+                } else if this.pair_confirm_key(window, cx) {
                 } else if this.model.compose_keys() {
                     this.dispatch(Action::ComposeSubmit { open: true }, this.input, window, cx);
                 } else if let Some(pane) = this.model.program_done_takes() {
@@ -13990,6 +14017,8 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let start = Instant::now();
+        // As it is drawn, not as it changed: a stall between the two is no time in front of the user.
+        self.keys_seen(window.is_window_active() || self.stage_or_main_keys());
         self.sidebar_build.set((None, 0));
         self.renders += 1;
         self.city_glide_waits();

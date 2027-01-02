@@ -45,10 +45,12 @@ pub fn destructive(id: &str) -> bool {
 }
 
 /// A button that gives or refuses a permission: an app's (`applets::grants`), a site's (`local_access`), an agent's
-/// request in a conversation, a language server's start. It has no label, so no letters answer, whoever typed them:
-/// its click does, and for the last two the key it shows (`a`, `d`, ↵).
+/// request in a conversation, a language server's start, a machine's Pair, a program's copy. It has no label, so no
+/// letters answer, whoever typed them: its click does, and, but for the first two, the key it shows (`a`, `d`, ↵, ⌘↵
+/// for Pair, ⌥⌘C and ⌥⇧⌘C for a program's copy).
 pub fn permission(id: &str) -> bool {
-    ["talk:chat-allow", "talk:chat-deny", "talk:chat-deny-send", "language:on"].contains(&id)
+    ["talk:chat-allow", "talk:chat-deny", "talk:chat-deny-send", "language:on", "machines:pair"].contains(&id)
+        || ["copy:", "copy-always:"].iter().any(|of| id.starts_with(of))
         || ["applet-", "local-"]
             .iter()
             .filter_map(|card| id.strip_prefix(card))
@@ -406,10 +408,19 @@ mod tests {
     #[test]
     fn a_permission_cards_buttons_get_no_label() {
         let card = |of: &str| ["allow", "block", "later"].map(|button| format!("{of}-{button}:3"));
-        let keyed = ["talk:chat-allow", "talk:chat-deny", "talk:chat-deny-send", "language:on"].map(String::from);
+        let keyed = [
+            "talk:chat-allow",
+            "talk:chat-deny",
+            "talk:chat-deny-send",
+            "language:on",
+            "machines:pair",
+            "copy:3.1",
+            "copy-always:3.1",
+        ]
+        .map(String::from);
         let ids: Vec<String> = [&card("applet")[..], &card("local"), &keyed].concat();
         let drawn = |ids: &[String]| ids.iter().enumerate().map(|(n, id)| own(id, n as f64 * 30., 0.)).collect();
-        let others = ["applet-menu:3", "close:3", "talk:chat-deny-note", "language:not"];
+        let others = ["applet-menu:3", "close:3", "talk:chat-deny-note", "language:not", "copy-dismiss:3.1"];
         let all = [ids.clone(), others.map(String::from).to_vec()].concat();
         let mut sneak = Sneak::new(drawn(&all)).unwrap();
         let labelled = |sneak: &Sneak| -> Vec<String> {

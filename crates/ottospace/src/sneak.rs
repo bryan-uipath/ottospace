@@ -193,6 +193,13 @@ impl Controls {
         drawn.map(|(id, (shown, ..))| (id.clone(), *shown)).collect()
     }
 
+    /// Some of `id` was on screen in the last frame, in any of our windows: none of a button that its narrow pane cuts
+    /// off.
+    pub fn shows(&self, id: &str) -> bool {
+        let painted = self.0.borrow();
+        painted.controls.contains_key(id) || painted.beside.values().any(|drawn| drawn.contains_key(id))
+    }
+
     fn frame(&self) -> u64 {
         self.0.borrow().frame
     }
@@ -536,7 +543,6 @@ impl Workspace {
             }
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
-            ("machines", "pair") => Some(Action::MachinesPairConfirm),
             ("machines", "cancel" | "reject" | "close" | "dismiss") => Some(Action::MachinesPairCancel),
             ("machines", "continue") => {
                 self.pair_code_enter(window, cx);

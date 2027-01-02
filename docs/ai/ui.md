@@ -202,7 +202,6 @@ differ. One it states, with why, is none, unless it breaks a rule of this page t
 - **Every button is a real control with a sneak label.** A clickable element has an id, a
   control mark and a click; sneak mode reaches it as a hand would. But one that gives or refuses a permission,
   as `sneak::permission` lists, has none: a click answers it, or a key it shows, so no letters typed for something else do.
-  A terminal's copy ask and a machine's Pair keep theirs: they have no key.
 
 ## Gallery
 

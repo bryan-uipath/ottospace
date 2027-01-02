@@ -1615,7 +1615,7 @@ fn a_terminal_program_that_asks_hears_its_pane_and_tab_take_and_lose_the_focus()
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_copies() {
+fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_or_key_copies() {
     let otto = Otto::launch("osc52");
     otto.call(json!({"cmd": "split"}));
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
@@ -1634,6 +1634,19 @@ fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_copies(
     otto.user_click(copy);
     let copied = otto.wait_for("the copy", |o| Some(state(o)).filter(|s| s["copied"] == "hello-clip"));
     assert_eq!(copied["state"]["copy_asks"], json!({}));
+    // Its keys: ⌥⌘C copies, the user's alone; no letters do (`sneak::permission`).
+    otto.call(json!({"cmd": "type", "text": "printf '\\033]52;c;a2V5LWNsaXA=\\a'\r"}));
+    let asked = otto.wait_for("the next", |o| Some(state(o)).filter(|s| s["state"]["copy_asks"]["1"].is_object()));
+    let copy = format!("copy:1.{}", asked["state"]["copy_asks"]["1"]["id"]);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(!sneak(&otto).1.contains_key(&copy));
+    otto.user_key("escape");
+    let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-alt-c"}"#);
+    assert!(state(&otto)["state"]["copy_asks"]["1"].is_object(), "a client's key");
+    otto.user_click(at(otto.bounds(&[1])[0], 0.5, 0.8));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    otto.user_key("cmd-alt-c");
+    otto.wait_for("the key's copy", |o| (state(o)["copied"] == "key-clip").then_some(()));
     // A program asking to read the clipboard gets no answer, and no pill.
     let read = "stty -echo -icanon min 0 time 10; printf '\\033]52;c;?\\a'; r=$(dd bs=64 count=1 2>/dev/null); \
                 stty sane; echo \"read:[$r]\"\r";
@@ -1641,6 +1654,19 @@ fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_copies(
     let lines = |o: &Otto| state(o)["terminals"]["1"]["lines"].clone();
     otto.wait_for("no answer", |o| lines(o).as_array()?.iter().any(|l| l == "read:[]").then_some(()));
     assert_eq!(state(&otto)["state"]["copy_asks"], json!({}));
+    // In a pane too narrow to show Copy, its key copies nothing.
+    otto.user_key("cmd-d");
+    otto.user_key("cmd-d");
+    otto.user_key("cmd-d");
+    let pane = state(&otto)["state"]["focused"].as_u64().unwrap().to_string();
+    otto.call(json!({"cmd": "type", "text": "printf '\\033]52;c;YQpiCg==\\a'\r"}));
+    let asks = |o: &Otto| state(o)["state"]["copy_asks"][&pane].clone();
+    let ask = otto.wait_for("the narrow pane's", |o| Some(asks(o)).filter(Value::is_object));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let buttons = otto.drawn()["permission_buttons"].clone();
+    assert!(buttons[format!("copy-always:{pane}.{}", ask["id"])].is_null(), "cut off: {buttons}");
+    otto.user_key("cmd-alt-shift-c");
+    assert!(asks(&otto).is_object());
 }
 
 #[test]
@@ -26626,6 +26652,46 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// `rail_one_display`: with one display the rail is there, at the right edge, with no pin; its first button
+/// brings ottospace forward, its Code button turns the panes over.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_one_display_the_side_rail_is_there_if_the_settings_say_so() {
+    let home = user_folder("side-rail-one", r#"{"repos": [], "rail_one_display": true}"#);
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("side-rail-one", &env);
+    let state = || otto.call(json!({"cmd": "state"}));
+    let press = |id: &str| otto.user_click(at(otto.wait_for(id, |o| o.control_opt(id)), 0.5, 0.5));
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in.clone()], "main": "built-in"}));
+    otto.wait_for("the rail", |_| (state()["side_rail"]["alone"] == true).then_some(()));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [1599.0, 500.0], "now": now}));
+    }
+    let rail = &state()["side_rail"];
+    assert_eq!((&rail["side"], &rail["out"]), (&json!("right"), &json!(true)));
+    press("side-rail:home");
+    otto.wait_for("ottospace forward", |_| (state()["counts"]["main_fronts"] == 1).then_some(()));
+    // By its sneak label too, typed by the user: the rail heeds no client.
+    let label = sneak(&otto).1["side-rail:home"].clone();
+    otto.user_key(&letters(&label));
+    otto.wait_for("ottospace forward again", |_| (state()["counts"]["main_fronts"] == 2).then_some(()));
+    assert!(otto.control_opt("side-rail:pin").is_none(), "a pin on a rail alone");
+    press("side-rail:code");
+    otto.wait_for("the code in the panes' place", |_| (state()["code_button"]["here"] == true).then_some(()));
+    assert_eq!(state()["side_rail"]["code"], false);
+    // A second display: the rail goes there, its pin with it.
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    let two = otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    assert_eq!((&two["side_rail"]["display"], &two["side_rail"]["alone"]), (&json!(1), &json!(false)));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The function the caret of the rail's diff is in: who calls it and what it uses, as arcs over the city, listed at
 /// a click, each way alone too; the caret out of it, none.
 #[test]
@@ -43508,6 +43574,76 @@ fn config_ts_gives_a_city_heat_in_place_of_its_ground() {
     cool();
 }
 
+/// A repository's own `.ottospace/config.ts`, with the user's off: its layer is in its city's menu, read in the sandbox by the
+/// app's own bun, from what git tracks; a save that fails keeps it and says so in the menu, and the next is read again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_of_a_repository_gives_its_city_a_layer() {
+    let root = support::temp(&format!("ottospace-e2e-config-ts-repo-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir(app.join(".ottospace")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(app.join(format!("src/{name}.rs")), "fn made_up() {}\n".repeat(40)).unwrap();
+    }
+    let write = |text: &str| std::fs::write(app.join(".ottospace/config.ts"), text).unwrap();
+    let layer = |ends: &str| {
+        write(&format!(
+            "import {{ cityLayer }} from \"taloplex\";\ncityLayer(\"Secret layer\", {{ pins: async ({{ files, read }}) => {{\n\
+             const paths = (await files()).filter((path) => path.endsWith(\"{ends}\"));\n\
+             return (await read(paths)).map((text, n) => ({{ path: paths[n], title: `Secret ${{text.length}}` }})); }} }});\n"
+        ))
+    };
+    layer("a.rs");
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "."]);
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("config-ts-repo", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let otto = Otto::launch_with("config-ts-repo", &env);
+    let state = || {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state
+    };
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    otto.wait_for("its layer, off", |_| {
+        let state = state();
+        (state["config_ts"]["layers"].as_array()?.len() == 1 && state["city"]["layers"] == json!([])).then_some(())
+    });
+    let pick = |label: &str| {
+        otto.user_click(at(otto.control("city:layers:tab"), 0.5, 0.5));
+        let items = otto.wait_for("the menu", |_| state()["row_menu"]["items"].as_array().cloned());
+        let row = items.iter().position(|item| item["label"] == label).expect(label);
+        otto.user_click(at(otto.control(&format!("row-menu:{row}")), 0.5, 0.5));
+    };
+    pick("Layer of config.ts");
+    let on = |what: &str, pins: usize, failed: bool| {
+        otto.wait_for(what, |_| {
+            let on = state()["city"]["layers"][0].clone();
+            (on["pins"] == pins && on["failed"] == failed && on["reading"] == false).then_some(())
+        })
+    };
+    on("its pin", 1, false);
+    write("no()");
+    on("the pin kept, as the save failed", 1, true);
+    layer(".rs");
+    on("each file's pin", 3, false);
+    write("no()");
+    on("it fails again", 3, true);
+    pick("config.ts failed");
+    otto.wait_for("the file, opened", |_| {
+        let shown =
+            |pane: &Value| pane["kind"]["path"].as_str().is_some_and(|path| path.ends_with(".ottospace/config.ts"));
+        state()["state"]["panes"].as_array()?.iter().any(shown).then_some(())
+    });
+}
+
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
 /// what it sets over a close, and has no way out: no network, no link, no other origin's storage.
 #[test]
@@ -45048,7 +45184,38 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     // No Pair before the worker's Allow; then the user's.
     pair.0.stdin.as_mut().unwrap().write_all(b"y\n").unwrap();
     otto.wait_for("the worker's allow", |o| (o.drawn()["machines"]["pairing"] == "allowed").then_some(()));
-    otto.user_click(at(otto.control("machines:pair"), 0.5, 0.5));
+    // ⌘↵ pairs, the user's alone, once it has been on show a moment: not ↵ (it sent the code), nor a label.
+    assert!(!sneak(&otto).1.contains_key("machines:pair"));
+    // The list is the user's again: this test's look at the controls was a client's sneak mode over it.
+    otto.user_key("escape cmd-ctrl-e");
+    // A name typed beside the digits, which a client's list brings up: Esc ends it, and is no "Doesn't match".
+    plus(&otto);
+    otto.user_key("escape");
+    let p = at(otto.control("space:0"), 0.4, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    otto.user_click(at(rect(&otto.drawn()["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
+    otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
+    // Read without `drawn`: its move of the pointer is a client's, refused while a name is typed.
+    otto.wait_for("the digits under the name", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["mode"] == "mark" && !s["permission_buttons"]["machines:pair"].is_null()).then_some(())
+    });
+    otto.user_key("cmd-enter escape");
+    assert_eq!((&otto.drawn()["mode"], &otto.drawn()["machines"]["pairing"]), (&json!("list"), &json!("allowed")));
+    otto.user_key("cmd-ctrl-e cmd-ctrl-e");
+    // The palette over the digits takes its own Esc: no "Doesn't match".
+    otto.user_key("cmd-shift-p");
+    assert!(!otto.drawn()["state"]["palette"].is_null());
+    otto.user_key("escape");
+    assert!(otto.drawn()["state"]["palette"].is_null());
+    assert_eq!(otto.drawn()["machines"]["pairing"], "allowed");
+    std::thread::sleep(Duration::from_millis(600));
+    otto.user_key("enter");
+    let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-enter"}"#);
+    assert_eq!(otto.drawn()["machines"]["pairing"], "allowed");
+    otto.user_key("cmd-enter");
     let r = otto.wait_for("paired", |o| {
         let m = o.drawn()["machines"].clone();
         (m["pairing"].is_null() && m["workers"].as_array()?.len() == 1).then_some(m)
