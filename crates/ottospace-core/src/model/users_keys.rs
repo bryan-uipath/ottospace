@@ -181,7 +181,7 @@ impl Model {
     /// in, so a client that moves it has them answer no other program's. Not while the sidebar or the drawer floats
     /// over the panes: it may cover the ask, and a client opens either without taking the keyboard.
     pub fn copy_key(&self) -> Option<(PaneId, u64)> {
-        if self.on_left.is_some() && !self.sidebar_pinned || !self.drawer_collapsed() {
+        if self.on_left.is_some() && !self.sidebar_pinned || !self.drawer_collapsed() || self.rail_over() {
             return None;
         }
         let pane =
@@ -204,7 +204,12 @@ impl Model {
     /// Pair shows, allowed on the worker, in the Machines list the user opened, with nothing over it.
     pub fn pair_shows(&self) -> bool {
         let allowed = matches!(self.pairing, Some(crate::workers::Pairing::Compare { allowed: true, .. }));
-        allowed && self.pairing_keys() && self.list_is_users()
+        allowed && self.pairing_keys() && self.list_is_users() && !self.rail_over()
+    }
+
+    /// The side rail, out on the only display, may cover a button in our window: its apps, its box, its edge.
+    fn rail_over(&self) -> bool {
+        self.side_rail().is_some_and(|rail| rail.alone && rail.out)
     }
 
     /// ⌘↵ is Pair.

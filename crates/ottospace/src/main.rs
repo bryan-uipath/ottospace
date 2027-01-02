@@ -14017,7 +14017,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let start = Instant::now();
         // As it is drawn, not as it changed: a stall between the two is no time in front of the user.
-        self.keys_seen(window.is_window_active() || self.side_rail.ours_has);
+        self.keys_seen(window.is_window_active() || self.stage_or_main_keys());
         self.sidebar_build.set((None, 0));
         self.renders += 1;
         self.city_glide_waits();

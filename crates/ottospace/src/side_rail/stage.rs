@@ -157,6 +157,12 @@ impl Workspace {
         cx.defer(move |cx| drop(main.update(cx, |_, window, cx| window.dispatch_keystroke(keystroke, cx))));
     }
 
+    /// A pane is on display two, and its window or ottospace's has the keyboard. With the code view here no tick says
+    /// so (`rail_diff_keys`): what the last one said is old.
+    pub(crate) fn stage_or_main_keys(&self) -> bool {
+        self.side_rail.ours_has && !self.model.code_here()
+    }
+
     /// Each tick: its window has the keyboard while its pane does; else ottospace's has. True: a pane is there.
     pub(super) fn stage_keys_follow(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let there = self.model.stage().is_some();
