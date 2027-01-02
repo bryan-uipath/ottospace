@@ -2218,12 +2218,55 @@ mod tests {
         let effects = renamed(&mut m, ask, vec![changes(A, &[0, 2], None)]);
         assert_eq!((saved(&effects).len(), said(&m)), (1, "Renamed to swell in 2 places of 1 file."));
         let mut m = with(&[APP]);
-        let (_, ask) = named(&mut m, "swell");
+        names(&mut m);
         m.text_added(A, vec![(5..5, " //".into())], pane, None, &mut Vec::new());
+        key(&mut m, "f2", Origin::User);
+        let ask = m.language.asks;
+        step(&mut m, Step::Renames { ask, said: Ok("tide".into()) }, Origin::System);
+        let ask = rename_to(&mut m, pane, "swell").unwrap();
         let effects = renamed(&mut m, ask, vec![changes(A, &[0, 2], None)]);
         assert!(saved(&effects).is_empty());
         assert_eq!(m.language_text(A), Some("swell; //\nlet b\nswell;\n"));
         assert!(effects.iter().all(|effect| !matches!(effect, Effect::Failed { .. })));
+    }
+
+    /// Typed in, opened or closed since it was asked: its `tide` may be another's now.
+    #[test]
+    fn a_file_that_changed_since_it_was_asked_changes_nothing() {
+        let both = || vec![changes(A, &[0, 2], None), changes(FAR, &[0], None)];
+        let beside = |m: &mut Model| {
+            let (pane, _) = open(m, FAR);
+            read_text(m, pane, FAR, "tide;\n", 2);
+            pane
+        };
+        let asked = || {
+            let mut m = with(&[APP]);
+            let pane = beside(&mut m);
+            let (_, ask) = named(&mut m, "swell");
+            (m, pane, ask)
+        };
+        let refused = |mut m: Model, ask, changed| {
+            let effects = renamed(&mut m, ask, changed);
+            assert!(saved(&effects).is_empty());
+            assert_eq!(m.language_text(A), Some("tide;\nlet b\ntide;\n"));
+            let why = "b.ts changed meanwhile: try again.";
+            let failed = |effect: &Effect| matches!(effect, Effect::Failed { text } if text.ends_with(why));
+            let card = matches!(shows(&m), Some(Shows::Said(Err(text))) if text.ends_with(why));
+            assert!(card || effects.iter().any(failed), "{effects:?}");
+        };
+        let (mut m, _, ask) = asked();
+        assert_eq!(saved(&renamed(&mut m, ask, both())).len(), 2, "as it was");
+        let (mut m, pane, ask) = asked();
+        m.text_added(FAR, vec![(5..5, " //".into())], pane, None, &mut Vec::new());
+        refused(m, ask, both());
+        let (mut m, pane, ask) = asked();
+        m.update(Action::Close { pane: Some(pane) });
+        assert_eq!(m.language_text(FAR), None);
+        refused(m, ask, vec![changes(A, &[0, 2], None), changes(FAR, &[0], Some("tide;\n"))]);
+        let mut m = with(&[APP]);
+        let (_, ask) = named(&mut m, "swell");
+        beside(&mut m);
+        refused(m, ask, both());
     }
 
     #[test]
