@@ -47164,6 +47164,11 @@ fn the_code_view_has_the_history_while_there_is_no_change() {
     };
     point("side-rail:commit-3", "added");
     point("side-rail:commit-2", "modified");
+    // Scrolled, its row may be gone: it lights nothing until the pointer moves.
+    let (_, at) = otto.wait_for("a row", |o| o.controls().into_iter().find(|(id, _)| id == "side-rail:commit-2"));
+    let p = centre(&json!(at));
+    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": -3, "as": "user"}));
+    until("none lit", &|s| s["lights"].is_null() && listed(s));
     press("side-rail:commit-1");
     until("the commit's message", &|s| s["past"] == true && s["brief"] == true && s["page"] == "map");
     otto.user_key("] f");

@@ -67,8 +67,8 @@ pub enum Step {
     Links { show: super::rail_uses::Show },
     /// What one commit of the change (`rail_commits`), or of the history, changed alone; none: all of it.
     Commit { id: Option<String> },
-    /// The pointer is over that one in a list of them, or left it: the city lights what it changed.
-    Point { id: String, on: bool },
+    /// The pointer is over that one in a list of them, or none: the city lights what it changed.
+    Point { id: Option<String> },
     /// The list of them open, or folded.
     Commits { on: bool },
     /// In the whole stack, the heading over a pull request's commits, or over those of none: folded, or open.
@@ -994,14 +994,7 @@ impl Model {
             Step::Callers { on } => self.rail_callers(on),
             Step::Links { show } => self.side_rail.reading.links = show,
             Step::Commit { id } => self.rail_commit_pick(id, effects),
-            Step::Point { id, on } => {
-                // Onto the next row before off the last: that leaves the next one's.
-                let pointed = &mut self.side_rail.reading.pointed;
-                match on {
-                    true => *pointed = Some((root, id)),
-                    false => drop(pointed.take_if(|(_, at)| *at == id)),
-                }
-            }
+            Step::Point { id } => self.side_rail.reading.pointed = Some(root).zip(id),
             Step::Commits { on } => self.side_rail.reading.commits_shut = !on,
             Step::CommitsPr { number } => self.rail_commits_fold(root, number),
             Step::City { on } | Step::Tree { on } => {

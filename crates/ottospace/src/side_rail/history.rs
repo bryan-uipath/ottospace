@@ -157,6 +157,7 @@ impl Workspace {
             let row = |at: usize| match &lines[at] {
                 HistoryLine::Day(day) => {
                     let row = div().h(px(TALL)).px_3().pb_1().flex().items_end();
+                    let row = row.on_mouse_move(cx.listener(|this, _, window, cx| this.rail_points(None, window, cx)));
                     row.text_xs().text_color(rgb(theme::MUTED)).child(day.clone()).into_any_element()
                 }
                 HistoryLine::Commit(at) => this.rail_history_line(*at, shared, on == Some(*at), cx),
@@ -167,7 +168,8 @@ impl Workspace {
         let list = uniform_list("side-rail-history", count, rows).track_scroll(handle.clone()).size_full();
         let handle = handle.0.borrow().base_handle.clone();
         let list = self.side_rail.code_bars.tracked_fade("side-rail-history", list, &handle, Fade::to(theme::RAISED));
-        div().size_full().flex().flex_col().child(list).into_any_element()
+        let list = div().id("side-rail-history-points").size_full().flex().flex_col().child(list);
+        self.rail_points_end(list, cx).into_any_element()
     }
 
     /// A commit: its title; under it its id, the pull request it came by, its area, who made it if not all are
@@ -178,6 +180,8 @@ impl Workspace {
         let by = (shared && !commit.by.is_empty()).then(|| commit.by.clone());
         let pr = told.pr.map(|number| format!("#{number}"));
         let facts = std::iter::once(commit.id[..7].to_string()).chain(pr).chain(told.area.map(String::from)).chain(by);
+        // Cut short, its lines are not all: how many files says so.
+        let facts = facts.chain(commit.cut.then(|| files(commit)));
         let facts = cut_text(facts.collect::<Vec<_>>().join(" · ")).flex_1().text_xs().text_color(rgb(theme::MUTED));
         let row = div().id(("side-rail-history", at)).relative().h(px(TALL)).w_full().px_3();
         row.flex()
@@ -190,7 +194,10 @@ impl Workspace {
             .child(self.rail_mark(format!("commit-{}", at + 1)))
             // The keyboard's.
             .children(on.then(|| ui::ring(0., 4.)))
-            .on_hover(self.rail_points(&commit.id, cx))
+            .on_mouse_move(cx.listener({
+                let id = commit.id.clone();
+                move |this, _, window, cx| this.rail_points(Some(&id), window, cx)
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.rail_step(Step::Commit { id: Some(id.clone()) }, window, cx);
                 this.rail_take(window, cx);

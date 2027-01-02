@@ -53,6 +53,11 @@ impl Model {
         over.or_else(|| self.rail_commits().get(self.rail_history_row()?)).or_else(|| self.rail_commit())
     }
 
+    /// Whether the pointer's commit is `id`, as last said.
+    pub fn rail_points_at(&self, id: Option<&str>) -> bool {
+        self.side_rail.reading.pointed.as_ref().map(|(_, at)| at.as_str()) == id
+    }
+
     /// Their list is open.
     pub fn rail_commits_open(&self) -> bool {
         !self.side_rail.reading.commits_shut

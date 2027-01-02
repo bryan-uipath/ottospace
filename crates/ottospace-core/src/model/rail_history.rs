@@ -390,28 +390,25 @@ mod tests {
         let mut m = clean();
         answer(&mut m, found(vec![commit(4, &["a.rs"]), commit(3, &["b.rs"]), commit(2, &["c.rs"])]));
         let lit = |m: &Model| m.rail_lit_commit().map(|of| of.id.clone());
-        let point = |n: usize, on: bool| Step::Point { id: n.to_string().repeat(40), on };
+        let point = |n: usize| Step::Point { id: id(n) };
         assert_eq!(lit(&m), None);
-        step(&mut m, point(3, true));
-        assert_eq!(lit(&m), id(3));
-        // Onto the next before off the last.
-        step(&mut m, point(2, true));
-        step(&mut m, point(3, false));
-        assert_eq!(lit(&m), id(2));
-        step(&mut m, point(2, false));
-        step(&mut m, point(9, true));
+        step(&mut m, point(3));
+        assert!(lit(&m) == id(3) && m.rail_points_at(id(3).as_deref()));
+        step(&mut m, Step::Point { id: None });
+        assert!(lit(&m).is_none() && m.rail_points_at(None));
+        step(&mut m, point(9));
         assert_eq!(lit(&m), None, "none of them");
         // By the keyboard, the pointer before it.
         m.update(Action::SideRail(Act::Review(Step::Keys { on: true })).sent_by(Origin::System));
         step(&mut m, Step::Rows { on: true });
         step(&mut m, Step::Row { down: true });
         assert_eq!(lit(&m), id(3));
-        step(&mut m, point(2, true));
+        step(&mut m, point(2));
         assert_eq!(lit(&m), id(2));
         // Opened, its own; another under the pointer meanwhile, that one's.
         step(&mut m, Step::Commit { id: id(2) });
         assert_eq!(lit(&m), id(2));
-        step(&mut m, point(4, true));
+        step(&mut m, point(4));
         assert_eq!((lit(&m), m.rail_past().map(|of| of.id.clone())), (id(4), id(2)));
     }
 
