@@ -124,6 +124,13 @@ pub struct TaskRow {
     pub card: Option<u64>,
     /// A needs line shows: `GET tasks/<id>/brief` gives its words.
     pub needs: bool,
+    /// Where it runs or would, as the Machine view has it.
+    pub machine: String,
+    /// When it was filed, its agent first started, it was last done, and its agent wakes: ms since 1970.
+    pub filed: Option<u64>,
+    pub started: Option<u64>,
+    pub finished: Option<u64>,
+    pub wakes: Option<u64>,
 }
 
 /// A question card, with its questions: what a device answers.
@@ -380,6 +387,11 @@ impl Model {
             doing: self.remote_doing(task.id),
             card: self.remote_card(task.id),
             needs: self.needs_line(task.id).is_some(),
+            machine: self.machine_of(task).unwrap_or(super::pickers::HERE).to_string(),
+            filed: task.created,
+            started: task.started_at,
+            finished: task.finished_at,
+            wakes: task.wakes_in(group),
         };
         self.task_inbox().into_iter().map(row).collect()
     }
@@ -961,6 +973,21 @@ pub(super) mod tests {
             assert_eq!(refusal(&said, origin), Some(REMOTES_ALONE));
             assert_eq!(refusal(&new, origin), Some(REMOTES_ALONE));
         }
+    }
+
+    /// Each of a task's times, and when it wakes only while it sleeps.
+    #[test]
+    fn a_task_row_gives_its_times() {
+        let mut m = asking();
+        let task = m.tasks.list.iter_mut().find(|t| t.id == 1).unwrap();
+        (task.created, task.started_at, task.finished_at, task.asleep) = (Some(1), Some(2), Some(3), Some(4));
+        let row = &m.remote_tasks()[0];
+        assert_eq!((row.filed, row.started, row.finished), (Some(1), Some(2), Some(3)));
+        assert_eq!((row.group, row.wakes), (Group::Sleeping, Some(4)));
+        // Another group's has no such time, though one was kept.
+        m.tasks.list.iter_mut().find(|t| t.id == 1).unwrap().state = State::Done;
+        let row = &m.remote_tasks()[0];
+        assert_eq!((row.group, row.wakes), (Group::Done, None));
     }
 
     #[test]

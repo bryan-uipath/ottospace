@@ -1767,6 +1767,12 @@ pub(super) mod tests {
         assert_eq!(m.list_rows(), rows);
         let groups = m.machine_groups(0);
         assert_eq!((groups[1].bar.later, groups[1].done, groups[1].rows[0].machine.clone()), (1, 1, None));
+        // What `config.ts` and a device are told is the same place.
+        let told = |m: &Model, id| m.remote_tasks().into_iter().find(|t| t.id == id).unwrap().machine;
+        assert_eq!(
+            ids.map(|id| told(&m, id)),
+            ["a removed machine", "studio", "atlas", "this Mac", "this Mac", "atlas"]
+        );
         // ↵ on atlas's Done line opens it; on atlas itself folds it, and no project of that name.
         m.list = m.list_rows().iter().position(|row| *row == done);
         m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
@@ -1778,6 +1784,7 @@ pub(super) mod tests {
         let off = Features::all().with(Feature::Workers, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!((m.tasks_shown(), m.tasks_view), (TasksView::State, TasksView::Machine));
+        assert_eq!(told(&m, ids[2]), "this Mac");
         assert!(matches!(m.list_rows()[0], ListRow::Heading(_)));
     }
 
