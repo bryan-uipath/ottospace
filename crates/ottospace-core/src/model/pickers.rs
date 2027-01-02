@@ -4,7 +4,7 @@
 //! or spoken). A tag typed in the line still wins over its picker's; taking a row takes it out.
 //! ⌥↵ on an agent makes it the default (`default_agent`), the user's act alone. The effort's (`!`)
 //! shows beside the agent's while its runner and model take effort levels: `@claude@high` in the line.
-//! Then the permission mode's (`?`), while its runner takes one: never typed, the user's alone.
+//! Then the permission mode's (`?`): never typed, the user's alone.
 
 use serde::Serialize;
 

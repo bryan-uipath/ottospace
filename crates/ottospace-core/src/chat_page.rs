@@ -978,6 +978,11 @@ pub struct MenuRow {
     pub handover: bool,
 }
 
+/// When a pick that waits for `chat`'s next turn holds.
+fn from_next(chat: &crate::model::chat::Chat) -> &'static str {
+    if chat.transcript.turn.is_some() { "From the next turn" } else { "From your next message" }
+}
+
 /// `subject`'s model menu, or its effort menu, as the page draws it, while open.
 pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Option<MenuView> {
     let (menu, items) = m.row_menu()?;
@@ -996,7 +1001,7 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
         let (head, foot) = match effort {
             false => match m.runner_of(subject)?.spec().structured.set_mode {
                 crate::runner::SetMode::Now => ("Mode", "From now, also mid-turn"),
-                crate::runner::SetMode::NextTurn => ("Mode", "From the next turn"),
+                crate::runner::SetMode::NextTurn => ("Mode", from_next(m.chat(subject)?)),
             },
             true if m.effort_now(subject) => ("Effort", "Goes on at it now"),
             true => ("Effort", "From its next start"),
@@ -1043,7 +1048,7 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
         }),
         _ => None,
     });
-    let foot = if chat.transcript.turn.is_some() { "From the next turn" } else { "From your next message" };
+    let foot = from_next(chat);
     Some(MenuView { head: "Model", rows: rows.collect(), selected: menu.selected, foot })
 }
 

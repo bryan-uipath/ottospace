@@ -214,16 +214,6 @@ pub struct Codex {
     workspace: Option<Value>,
 }
 
-/// A picked mode's reviewer and sandbox (`Terminal::modes`), as a thread's requests name them. Each asks
-/// (`on-request`) for what its sandbox stops.
-fn terms(mode: Permission) -> (&'static str, &'static str) {
-    match mode {
-        Permission::Manual | Permission::Plan => ("user", "read-only"),
-        Permission::AcceptEdits => ("user", "workspace-write"),
-        Permission::Auto => ("auto_review", "workspace-write"),
-    }
-}
-
 /// The mode a thread opened in by the user's own settings, by its picker's name. `None`: none of them.
 fn mode_named(opened: &Value) -> Option<String> {
     let field = |key: &str| opened[key].as_str();
@@ -343,14 +333,9 @@ impl Codex {
         Some(codex)
     }
 
-    /// Started, or gone on with, in the mode the user picked: each turn's (`mode_params`). Its thread opens
-    /// read-only: one opened to write makes Codex trust the folder for good, in the user's config.
-    pub(crate) fn picked(mut self, mode: Option<Permission>) -> Self {
-        self.mode = mode;
-        if mode.is_some() {
-            self.thread_request.1["sandbox"] = json!("read-only");
-        }
-        self
+    /// Started, or gone on with, in the mode the user picked: each turn's (`mode_params`).
+    pub(crate) fn picked(self, mode: Option<Permission>) -> Self {
+        Codex { mode, ..self }
     }
 
     /// Asks for the user's own sandbox settings. Messages for a new turn wait for the answer.
@@ -358,21 +343,25 @@ impl Codex {
         self.request("config/read", json!({"cwd": self.cwd}), Asked::Config)
     }
 
+    /// What waited for its thread or config goes; stopped meanwhile, its turn, which never began, ends.
     fn send_queued(&mut self, out: &mut Output) {
+        if self.interrupt_pending && self.turn.is_none() && !self.starting() {
+            self.interrupt_pending = false;
+            out.events.push(Event::TurnFinished { outcome: Outcome::Interrupted });
+        }
         for input in std::mem::take(&mut self.queued) {
             out.replies.extend(self.write(input).unwrap_or_default());
         }
     }
 
-    /// The picked mode, as `turn/start` takes it: its turn's and the next ones'. Said on every turn: a thread gone
+    /// The picked mode, as `turn/start` takes it (`Terminal::modes`): its turn's and the next ones'. Said on every turn: a thread gone
     /// on with is in the plan mode it was left in.
     fn mode_params(&self) -> Value {
         let Some(mode) = self.mode else { return json!({}) };
-        let (reviewer, sandbox) = terms(mode);
-        let sandbox = match (sandbox, &self.workspace) {
-            ("read-only", _) => json!({"type": "readOnly"}),
-            (_, Some(workspace)) => workspace.clone(),
-            _ => json!({"type": "workspaceWrite"}),
+        let reviewer = if mode == Permission::Auto { "auto_review" } else { "user" };
+        let sandbox = match mode {
+            Permission::Manual | Permission::Plan => json!({"type": "readOnly"}),
+            _ => self.workspace.clone().unwrap_or_else(|| json!({"type": "workspaceWrite"})),
         };
         let mut params =
             json!({"approvalPolicy": "on-request", "approvalsReviewer": reviewer, "sandboxPolicy": sandbox});
@@ -489,16 +478,20 @@ impl Codex {
             }
             return;
         }
-        // Asked as a mode is picked. Not read: its sandbox has no folder or network of the user's.
+        // Asked as a mode is picked.
         if asked == Some(Asked::Config) {
             let own = &message["result"]["config"]["sandbox_workspace_write"];
-            self.workspace = own.is_object().then(|| {
-                json!({
-                    "type": "workspaceWrite",
-                    "writableRoots": own["writable_roots"].as_array().cloned().unwrap_or_default(),
-                    "networkAccess": own["network_access"] == true,
-                    "excludeSlashTmp": own["exclude_slash_tmp"] == true,
-                    "excludeTmpdirEnvVar": own["exclude_tmpdir_env_var"] == true,
+            // Not read: as last read, or none of the user's folders and no network.
+            let read = message.get("error").is_none();
+            self.workspace = self.workspace.take().filter(|_| !read).or_else(|| {
+                own.is_object().then(|| {
+                    json!({
+                        "type": "workspaceWrite",
+                        "writableRoots": own["writable_roots"].as_array().cloned().unwrap_or_default(),
+                        "networkAccess": own["network_access"] == true,
+                        "excludeSlashTmp": own["exclude_slash_tmp"] == true,
+                        "excludeTmpdirEnvVar": own["exclude_tmpdir_env_var"] == true,
+                    })
                 })
             });
             self.say_mode(out);
@@ -508,7 +501,7 @@ impl Codex {
             out.events.push(Event::Error { kind: "request_failed".into(), retrying: false });
             // No thread or no turn: the messages waiting for one end here, as a failed turn.
             self.startup_failed |= matches!(asked, Some(Asked::Initialize | Asked::Thread));
-            let lost = !std::mem::take(&mut self.queued).is_empty();
+            let lost = !std::mem::take(&mut self.queued).is_empty() || self.interrupt_pending;
             if asked == Some(Asked::Turn) || (lost && matches!(asked, Some(Asked::Initialize | Asked::Thread))) {
                 self.interrupt_pending = false;
                 self.say_mode(out);
@@ -523,7 +516,11 @@ impl Codex {
             }
             Some(Asked::Initialize) => {
                 out.replies.push(json!({"method": "initialized"}).to_string());
-                let (method, params) = self.thread_request.clone();
+                let (method, mut params) = self.thread_request.clone();
+                // Opened to write, Codex would trust the folder for good, in the user's config: its turns write.
+                if self.mode.is_some() {
+                    params["sandbox"] = json!("read-only");
+                }
                 out.replies.push(self.request(method, params, Asked::Thread));
             }
             Some(Asked::Thread) if self.pins.is_some_and(|pins| !pins.hold(result, &self.cwd)) => {
@@ -1157,10 +1154,11 @@ impl Wire for Codex {
                 Ok(vec![json!({"id": ticket.id, "result": {"decision": decision}}).to_string()])
             }
             Input::Interrupt => {
-                self.queued.clear();
+                let held = !std::mem::take(&mut self.queued).is_empty();
                 let (Some(thread), Some(turn)) = (self.thread.clone(), self.turn.clone()) else {
-                    // A turn asked for and not named yet: interrupted as soon as its id comes.
-                    self.interrupt_pending = self.asked.values().any(|asked| *asked == Asked::Turn);
+                    // A turn asked for and not named yet: interrupted as soon as its id comes; one held ends then
+                    // (`send_queued`).
+                    self.interrupt_pending = held || self.asked.values().any(|asked| *asked == Asked::Turn);
                     return Ok(Vec::new());
                 };
                 Ok(vec![self.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Asked::Other)])
@@ -1344,7 +1342,22 @@ mod tests {
         let out = idle.read(&json!({"id": sent(&lines[0])["id"], "error": {"message": "no"}}).to_string());
         assert_eq!(modes_said(&out), ["acceptEdits"]);
         assert_eq!(out.events.len(), 1, "{out:?}");
-        assert_eq!(sent(&out.replies[0])["params"]["sandboxPolicy"], json!({"type": "workspaceWrite"}));
+        assert_eq!(sent(&out.replies[0])["params"]["sandboxPolicy"]["writableRoots"], json!(["/mine"]), "as last read");
+        // Stopped while it waits: its turn ends, and the next message goes.
+        let (mut codex, ..) = opened(&Start::New { id: String::new() }, None);
+        let lines = codex.write(Input::SetPermission { mode: Permission::Manual }).unwrap();
+        let go = || Input::Send { text: "go".into(), images: Vec::new() };
+        assert!(codex.write(go()).unwrap().is_empty() && codex.write(Input::Interrupt).unwrap().is_empty());
+        let out = configured(&mut codex, &lines[0]);
+        assert_eq!(out.events.last(), Some(&Event::TurnFinished { outcome: Outcome::Interrupted }));
+        assert!(out.replies.is_empty());
+        turn(&mut codex);
+        // Picked before its thread is asked for: that opens read-only too.
+        let mut early = Codex::new(Path::new(WORK), None, &Start::New { id: String::new() }).unwrap();
+        early.opening();
+        assert!(early.write(Input::SetPermission { mode: Permission::Plan }).unwrap().is_empty());
+        let out = early.read(r#"{"id":0,"result":{"userAgent":"x/0.179.0"}}"#);
+        assert_eq!(sent(&out.replies[1])["params"]["sandbox"], "read-only");
         // A worker's is its policy's.
         let new = Start::New { id: String::new() };
         let mut pinned = Codex::pinned(Path::new(WORK), None, &new, Access::Ask, true, Default::default()).unwrap();

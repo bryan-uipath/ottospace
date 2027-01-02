@@ -8,7 +8,6 @@ use super::{Action, Effect, Model};
 use crate::agents::Permission;
 use crate::call::{self, Call, Member, Phase, Round, Seat};
 use crate::capture::plain;
-use crate::runner::SetMode;
 use crate::summary::fence;
 use crate::talk::Subject;
 use crate::tasks::{Assign, Queued, State, Task, TaskId};
@@ -109,9 +108,7 @@ impl Model {
         let (Some(id), now) = (subject.task(), self.now) else { return };
         // One just picked is the members' too, though its CLI has not said it yet.
         let asked = self.chat(subject).and_then(|chat| chat.mode_asked);
-        let asked = asked.filter(|_| {
-            self.runner_of(subject).is_some_and(|runner| runner.spec().structured.set_mode == SetMode::NextTurn)
-        });
+        let asked = asked.filter(|_| self.mode_waits(subject));
         let mode = asked.or_else(|| self.talk_mode(subject).and_then(|mode| Permission::named(&mode)));
         let before = self.messages_before(id);
         let Queued { text, images, calls, .. } = message;

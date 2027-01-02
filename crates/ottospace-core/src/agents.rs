@@ -903,14 +903,6 @@ impl Start {
         }
     }
 
-    /// Its mode's arguments: `Launch::mode_args`, or the one a resume goes on in.
-    pub fn mode_args(&self) -> Vec<String> {
-        match self {
-            Start::New(launch) => launch.mode_args(),
-            Start::Resume { runner, permission, .. } => permission_args(*runner, *permission),
-        }
-    }
-
     /// The permission mode picked for it. `None`: the CLI's own, or a run that asks nothing.
     pub fn permission(&self) -> Option<Permission> {
         match self {

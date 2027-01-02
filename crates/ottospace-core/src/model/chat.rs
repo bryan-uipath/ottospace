@@ -126,7 +126,7 @@ pub struct Chat {
     pub switcher: bool,
     /// The model the user picked while a turn ran: its agent is switched once the turn ends.
     pub model_next: Option<String>,
-    /// The permission mode the user picked, until its CLI says it is in it: only then kept for a resume.
+    /// The permission mode the user picked, until its CLI says it is in it.
     pub mode_asked: Option<agents::Permission>,
     /// Which start of an agent its process is, counted over every conversation (`Model::runs`):
     /// its tickets start again at each, so a device's answer names both.
@@ -893,9 +893,14 @@ impl Model {
         live && !reads && !self.on_worker(subject) && self.runner_of(subject).is_some()
     }
 
+    /// A mode picked for `subject`'s agent is its next turn's, never refused (`SetMode::NextTurn`).
+    pub(super) fn mode_waits(&self, subject: &Subject) -> bool {
+        self.runner_of(subject).is_some_and(|runner| runner.spec().structured.set_mode == SetMode::NextTurn)
+    }
+
     /// The mode picked that waits for `subject`'s turn to end (`SetMode::NextTurn`).
     pub(crate) fn mode_next(&self, subject: &Subject) -> Option<agents::Permission> {
-        let waits = self.runner_of(subject)?.spec().structured.set_mode == SetMode::NextTurn;
+        let waits = self.mode_waits(subject);
         let chat = self.chat(subject).filter(|chat| waits && chat.transcript.busy())?;
         let on = chat.transcript.mode.as_deref().and_then(agents::Permission::named);
         chat.mode_asked.filter(|next| on != Some(*next))
@@ -2262,7 +2267,11 @@ impl Model {
                 chat.deny &= chat.transcript.cards.front().map(|card| card.ticket) == front;
                 // A pick is kept once its CLI is in it (never one refused), then follows the agent's own
                 // (a plan approved leaves plan), so a resume does not go back.
-                if let Some(mode) = modes.last().filter(|_| asked || self.picked_permission(&subject).is_some()) {
+                // One said before a later pick reached a CLI that only waits is not that pick.
+                let old =
+                    self.mode_waits(&subject) && self.chat(&subject).is_some_and(|chat| chat.mode_asked.is_some());
+                let follows = asked || (!old && self.picked_permission(&subject).is_some());
+                if let Some(mode) = modes.last().filter(|_| follows) {
                     self.keep_permission(&subject, *mode);
                 }
                 if ended && self.chat(&subject).is_some_and(|chat| chat.transcript.live) {
@@ -2680,8 +2689,7 @@ impl Model {
                     chat.mode_asked = Some(mode);
                 }
                 // Not refused, only later: kept now, an agent that ends first goes on in it.
-                let set = self.runner_of(&subject).map(|runner| runner.spec().structured.set_mode);
-                if set == Some(SetMode::NextTurn) {
+                if self.mode_waits(&subject) {
                     self.keep_permission(&subject, mode);
                 }
                 effects.push(Effect::AgentSetPermission { task: subject, mode });
@@ -5326,6 +5334,9 @@ pub(in crate::model) mod tests {
             (m.mode_chip(&one).as_deref(), m.tasks.get(id).unwrap().permission),
             (Some("auto → plan"), Some(Plan))
         );
+        // What it said before the pick came is not it.
+        says(&mut m, "auto");
+        assert_eq!(m.tasks.get(id).unwrap().permission, Some(Plan));
         m.update(Action::RowMenu { row: crate::row_menu::MenuOf::Permission(one.clone()), dots: None, keys: true });
         let page = crate::chat_page::model_menu(&m, &one).expect("the page's menu");
         let marks: Vec<_> = page.rows.iter().map(|row| (row.on, row.next)).collect();
