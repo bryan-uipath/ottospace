@@ -146,8 +146,8 @@ Bryan, 2026-12-23: "we could skip having a code city pane open automatically wit
 that 'for free' - if you have the code city open, it would switch to the new task".
 
 - `city_beside_task` (on by default) opens that pane today. From slice 5 it opens none while there is a
-  rail: starting a task brings its workspace to the front, and the rail's city follows.
-- On one display there is no rail: the setting works as today.
+  rail on a second display: starting a task brings its workspace to the front, and the rail's city follows.
+- On one display the setting works as today, a rail there or not.
 - Held, the city stays where it is; a new task does not end a Hold.
 
 ### App panes and slots, retired last
@@ -220,6 +220,18 @@ screen already live; the commoner, the smaller. Each comes with the PR that brin
 | Signs off, once GitHub has it | Done's ✓ and confetti, the city lit in the verdict's colour; an approval the brightest | 4 |
 
 The map is the progress: how much is read is how much of it is lit, so there is no score or streak.
+
+## With one display
+
+Bryan, 2027-01-01: "an option for the right rail to show in a single screen too, as a setting". `rail_one_display`, off by
+default. There it is a way between Taloplex and other apps, not more room to look at.
+
+- Always at the right edge: Taloplex's own rail is at the left. A second display plugged in, the rail goes there.
+- Its first button brings Taloplex forward, on a second display too: an app it opens covers Taloplex.
+- Code turns the panes over, as the top row's button, and brings Taloplex forward. No backdrop: Taloplex would cover it.
+- No pin yet: it would cover the right of a filled Taloplex, which makes no room for it. No drag: nowhere to go.
+- A mouse button held at the edge does not call it: a scrollbar is there. Whether 150 ms is too short there: to try.
+- It does not hide while the display is shared (slice 4), and here that is the only one.
 
 ## Decided
 

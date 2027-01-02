@@ -28,6 +28,7 @@ use std::path::Path;
 use std::sync::mpsc::Receiver;
 
 use ottospace_core::activity::Station;
+use ottospace_core::agents::{Permission, permission_args};
 use ottospace_core::limits::Window;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::Outcome;
@@ -283,9 +284,9 @@ pub enum Input {
     },
     /// Ask for the account's usage windows, with no turn: answered by `Event::Windows`.
     ReadLimits,
-    /// Go on in another permission mode, from now (`RunnerSpec::structured.set_mode`).
+    /// Go on in another permission mode, from when its runner takes it (`RunnerSpec::structured.set_mode`).
     SetPermission {
-        mode: ottospace_core::agents::Permission,
+        mode: Permission,
     },
     /// The answer to `Event::Attach` or `Event::Query`, or why not.
     Attached {
@@ -502,6 +503,13 @@ const QUIET: &[&str] = &[
     "remoteControl.status.changed",
     "thread.name.updated",
     "thread.settings.updated",
+    // Codex's own reviewer at work: what it refused is a row (`item/autoApprovalReview/completed`).
+    "item.autoApprovalReview.started",
+    "guardianWarning",
+    // Codex's own bookkeeping (seen with `experimentalApi`, 0.179).
+    "turn.moderationMetadata",
+    "thread.readState.changed",
+    "thread.goal.cleared",
     // Codex's pieces of an item, which comes whole (`item/completed`), and its hooks.
     "item.commandExecution.outputDelta",
     "item.fileChange.outputDelta",
@@ -611,17 +619,23 @@ pub struct Argv {
 
 /// A runner's structured mode: what to run, and the wire to speak to it. `None`: the model is
 /// not a name, the id not a UUID, or `cwd` not a plain absolute path (Codex). `added`: what
-/// ottospace adds to the run (`agents::run_args`), after its own flags.
+/// ottospace adds to the run (`agents::run_args`), after its own flags. `mode`: the one picked; Codex's goes in its
+/// requests alone (`Codex::picked`).
 pub fn structured(
     runner: RunnerId,
     cwd: &Path,
     model: Option<&str>,
     start: &Start,
+    mode: Option<Permission>,
     added: Vec<String>,
 ) -> Option<(Argv, Box<dyn Wire>)> {
     let (mut argv, wire): (Argv, Box<dyn Wire>) = match runner {
-        RunnerId::Claude => (claude::argv(model, start)?, Box::new(claude::Claude::new())),
-        RunnerId::Codex => (codex::argv(), Box::new(codex::Codex::new(cwd, model, start)?)),
+        RunnerId::Claude => {
+            let mut argv = claude::argv(model, start)?;
+            argv.args.extend(permission_args(runner, mode));
+            (argv, Box::new(claude::Claude::new()))
+        }
+        RunnerId::Codex => (codex::argv(), Box::new(codex::Codex::new(cwd, model, start)?.picked(mode))),
     };
     argv.args.extend(added);
     Some((argv, wire))
@@ -639,7 +653,7 @@ pub fn confined(
     added: Vec<String>,
     tools: attach::Tools,
 ) -> Option<(Argv, Box<dyn Wire>)> {
-    let (argv, wire) = structured(runner, cwd, model, start, added)?;
+    let (argv, wire) = structured(runner, cwd, model, start, None, added)?;
     match runner {
         RunnerId::Claude if tools.any() => {
             Some((attach::allow(argv, tools), Box::new(claude::Claude::with_tools(tools))))
@@ -861,7 +875,7 @@ mod tests {
         let start = Start::New { id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into() };
         for id in RunnerId::ALL {
             let cwd = Path::new(if cfg!(windows) { r"C:\code\app" } else { "/code/app" });
-            let found = structured(id, cwd, Some("m-1"), &start, Vec::new());
+            let found = structured(id, cwd, Some("m-1"), &start, None, Vec::new());
             assert_eq!(found.is_some(), id.spec().structured.status != Status::None, "{id:?}");
             let program = found.map(|(argv, _)| argv.program);
             assert!(program.is_none_or(|program| program == id.spec().terminal.program), "{id:?}");

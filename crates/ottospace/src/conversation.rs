@@ -660,7 +660,9 @@ impl Workspace {
                     true => agents::reader_args(launch.runner, server.as_ref(), told).ok_or(NO_READER)?,
                     false => agents::run_args(launch.runner, server.as_ref(), told),
                 };
-                added.extend(launch.mode_args().into_iter().filter(|_| !reads));
+                if launch.bypass && !reads {
+                    added.extend(launch.mode_args());
+                }
                 added.extend(start.effort_args());
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
@@ -676,14 +678,14 @@ impl Workspace {
                     false => crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref()),
                 };
                 added.extend(start.effort_args());
-                added.extend(start.mode_args().into_iter().filter(|_| !reads));
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let dir = cwd.or(home.as_deref()).filter(|dir| Path::new(dir).is_dir());
+        let mode = start.permission().filter(|_| !reads);
         let (argv, wire) =
-            ottospace_agents::structured(runner, Path::new(dir.unwrap_or("/")), model.as_deref(), &begin, added)
+            ottospace_agents::structured(runner, Path::new(dir.unwrap_or("/")), model.as_deref(), &begin, mode, added)
                 .ok_or("no structured command for this agent")?;
         let (script, argv, path) = crate::talk::shell_run(argv.program, &argv.args, command_text)?;
         // As the terminal runs it: the user's login shell finds the program, which gets its

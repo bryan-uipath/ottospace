@@ -1,0 +1,14 @@
+# The side rail with one display (`rail_one_display`): out at the right edge, ottospace's own button first, no pin.
+{"env":{"OTTOSPACE_FEATURES":"side_rail","OTTOSPACE_APPS_DIRS":"/System/Applications"}}
+{"write":"home/settings.json","text":"{\"rail_one_display\": true, \"rail_apps\": [\"Calendar\", \"Mail\", \"Notes\"]}"}
+{"cmd":"split"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2}],"main":"built-in"}
+{"settle":500}
+{"shot":"rest"}
+{"cmd":"side_rail","at":[1599,500],"now":1000}
+{"cmd":"side_rail","at":[1599,500],"now":1200}
+{"settle":800}
+{"shot":"out"}
+{"hover":"side-rail:home"}
+{"settle":300}
+{"shot":"home"}

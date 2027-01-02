@@ -152,6 +152,8 @@ struct Panel {
     /// Start at login, as chosen: `on`, `off`, or `unset` (offered checked: `login_box`).
     login: String,
     login_box: bool,
+    /// Keep awake (macOS), as chosen.
+    awake: bool,
     /// A main was paired when this window opened, or a pairing here succeeded since.
     paired: bool,
     /// The pairing whose success was acted on (the worker started): once each.
@@ -253,6 +255,36 @@ impl Panel {
                 self.set_login(!self.login_checked());
             }
         }
+    }
+
+    /// On unless the worker says it is off.
+    fn read_awake() -> bool {
+        let off = |o: std::process::Output| o.status.success() && o.stdout.trim_ascii() == b"off";
+        !(cfg!(target_os = "macos") && login_command(&["keep-awake"]).is_ok_and(off))
+    }
+
+    /// The worker's own boxes: start at login and, on a Mac, keep awake.
+    fn render_boxes(&self, cx: &mut Context<Self>) -> Div {
+        let login = look::checkbox("login", self.login_checked(), "Start the worker when I log in").on_click(
+            cx.listener(|this, _, _, cx| {
+                this.click_login();
+                cx.notify();
+            }),
+        );
+        let awake = cfg!(target_os = "macos").then(|| {
+            let label = "Keep this Mac awake while the worker runs, when plugged in";
+            look::checkbox("awake", self.awake, label).on_click(cx.listener(|this, _, _, cx| {
+                let to = if this.awake { "off" } else { "on" };
+                this.said = Some(match login_command(&["keep-awake", to]) {
+                    Ok(o) if o.status.success() => (true, format!("keep awake: {to}")),
+                    Ok(o) => (false, String::from_utf8_lossy(&o.stderr).trim().to_string()),
+                    Err(e) => (false, format!("ottospace-worker: {e}")),
+                });
+                this.awake = Self::read_awake();
+                cx.notify();
+            }))
+        });
+        div().flex().flex_col().gap_1().child(login).children(awake)
     }
 
     /// Allow at pairing. The box unchecked: the policy loses `main_approves_shell` first, then
@@ -648,12 +680,7 @@ impl Panel {
     fn render_paired(&self, mac: &str, cx: &mut Context<Self>) -> Div {
         let folders = self.state.as_ref().map(|s| s.policy.folders.clone());
         let levels = self.policy().map(|p| self.render_levels(p, true, cx)).unwrap_or_default();
-        let login = look::checkbox("login", self.login_checked(), "Start the worker when I log in").on_click(
-            cx.listener(|this, _, _, cx| {
-                this.click_login();
-                cx.notify();
-            }),
-        );
+        let boxes = self.render_boxes(cx);
         let done = |kind| {
             look::button("pair-done", kind, "Done", None).on_click(cx.listener(|this, _, _, cx| {
                 this.pairing = None;
@@ -661,7 +688,7 @@ impl Panel {
             }))
         };
         let failed = self.said.as_ref().filter(|(ok, _)| !ok).map(|(_, t)| look::said(look::ERROR, t.clone()));
-        let card = look::card(format!("✓ Paired with {mac}"), None).child(login.text_size(px(12.))).children(failed);
+        let card = look::card(format!("✓ Paired with {mac}"), None).child(boxes.text_size(px(12.))).children(failed);
         match folders {
             // Grants edited, not saved: a folder saved at once would save them too.
             Some(_) if self.draft.is_some() => card
@@ -908,14 +935,7 @@ impl Render for Panel {
                 .child("Screen locked: app control paused; jobs go on, their questions on the Mac."),
             Some(_) => div().text_color(rgb(look::OK)).child("● Running. Screen unlocked."),
         });
-        root = root.child(div().pt_1().child(
-            look::checkbox("login", self.login_checked(), "Start the worker when I log in").on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.click_login();
-                    cx.notify();
-                },
-            )),
-        ));
+        root = root.child(self.render_boxes(cx).pt_1());
         if let Some((ok, text)) = &self.said {
             root = root.child(look::said(if *ok { look::OK } else { look::ERROR }, text.clone()));
         }
@@ -1071,6 +1091,7 @@ pub(crate) fn main() {
                     started: None,
                     login: Panel::read_login(),
                     login_box: true,
+                    awake: Panel::read_awake(),
                     paired: read_paired(),
                     started_for: None,
                     details: false,

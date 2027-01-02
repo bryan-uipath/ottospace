@@ -3,5 +3,8 @@
 {"cmd": "split", "kind": "empty"}
 {"section": "machines"}
 {"click": "machines:add"}
+# Its key shows in a list the user opened: a click here looks its control up as a client.
+{"cmd": "section", "section": "machines", "as": "user"}
+{"cmd": "section", "section": "machines", "as": "user"}
 {"settle": 500}
 {"shot": "allowed"}

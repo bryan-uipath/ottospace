@@ -1553,6 +1553,48 @@ fn start_at_login_on_and_off() {
     assert!(!Path::new(&entry).exists());
 }
 
+/// Keep awake: held while the worker runs unless turned off, followed by a running one, over with it.
+#[cfg(target_os = "macos")]
+#[test]
+fn it_keeps_the_mac_awake_while_it_runs_unless_turned_off() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = World::new("awake");
+    // Its key, which `run` needs.
+    w.pair();
+    // Stands for `caffeinate`: says its arguments and pid, and stays.
+    let (fake, log) = (w.dir.0.join("caffeinate"), w.dir.0.join("awake.log"));
+    std::fs::write(&fake, format!("#!/bin/sh\necho \"$* $$\" >> '{}'\nexec sleep 30\n", log.display())).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let held = || std::fs::read_to_string(&log).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}: {:?}", held());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let say = |w: &World, args: &[&str]| {
+        let out = w.command(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(say(&w, &["keep-awake"]), "on");
+    let run = w.command(&["run"]).env("OTTOSPACE_CAFFEINATE", &fake).stderr(Stdio::null()).spawn().unwrap();
+    let worker = run.id();
+    w.worker = Some(run);
+    wait("held", &|| held().len() == 1);
+    let line = held().remove(0);
+    let pid: i32 = line.strip_prefix(&format!("-s -w {worker} ")).expect("for the worker's life").parse().unwrap();
+    say(&w, &["keep-awake", "off"]);
+    assert_eq!(say(&w, &["keep-awake"]), "off");
+    wait("let go", &|| !alive(pid));
+    say(&w, &["keep-awake", "on"]);
+    wait("held again", &|| held().len() == 2);
+    let last: i32 = held()[1].rsplit(' ').next().unwrap().parse().unwrap();
+    // SAFETY: the stand-in this test started.
+    unsafe { libc::kill(last, libc::SIGKILL) };
+}
+
 /// Forgotten, then paired again while the worker runs: the new pairing is dialed then, and the
 /// old one's refusal never deletes it.
 #[test]

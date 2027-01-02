@@ -3,7 +3,7 @@
 //! (`config-on/reload` is there), a save is run once and then is that text. It runs in bun, once, in a
 //! folder of its own that goes after; `ottospace config check` runs the file itself, asked by hand.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,7 +37,15 @@ use crate::live::{Live, Said as LiveSaid};
 use crate::{Workspace, applets, child, commands, config};
 use ottospace_core::live::OURS;
 
+mod boxed;
+mod checkout;
+mod repos;
+
+use checkout::Checkout;
+
 const FILE: &str = "config.ts";
+/// `sh` moves a run's pipe, which comes as its stdin, to 3: what reads stdin still finds none.
+const PIPED: &str = "exec 3<&0 </dev/null && exec \"$@\"";
 /// Beside the text turned on: each save is reloaded; and what the last Undo took back.
 const RELOAD: &str = "reload";
 const UNDONE: &str = "undone.ts";
@@ -111,6 +119,8 @@ pub(crate) struct ConfigTs {
     tags_read: Option<String>,
     /// What each start waits for, until when, and the lists asked.
     contexts: Vec<(u64, std::time::Instant, Vec<String>)>,
+    /// The repositories' own files, of those whose city is on show.
+    repos: repos::Looks,
     /// What stays up for the live items, once there is one.
     pub(crate) live: Option<Live>,
     /// What the save now heard of was: what is kept is what ran, not the file as it is by then.
@@ -161,6 +171,7 @@ impl Default for ConfigTs {
             tags_at: None,
             tags_read: None,
             contexts: Vec::new(),
+            repos: Default::default(),
             live: None,
             saved: Default::default(),
         }
@@ -431,6 +442,8 @@ pub(crate) struct Answers {
     pub(crate) workspace: Option<String>,
     /// Asks the main loop, which has the model, and waits.
     pub(crate) model: Box<dyn Fn(Ask) -> Result<String, Refused> + Send>,
+    /// The checkout a city layer is read for.
+    pub(crate) checkout: Option<Checkout>,
     /// The `#` names as the run starts. The flag: they were asked for.
     pub(crate) projects: (Vec<Named>, Arc<AtomicBool>),
     /// The notes folder, and `todo_note` as the settings have it.
@@ -452,6 +465,7 @@ impl Answers {
             routines: (None, Vec::new()),
             workspace: None,
             model: Box::new(|_| Err(Refused::Unavailable)),
+            checkout: None,
             projects: Default::default(),
             notes: (None, None),
             open: None,
@@ -461,14 +475,14 @@ impl Answers {
     /// Answers each line of `pipe` until its other end closes. No program but bun has that end, as any has of the
     /// control socket: bun gives what it starts its own stdio alone. `acts`: the user pressed what runs, so it may write.
     fn serve(&self, pipe: UnixStream, acts: bool) {
-        // Two commands at once keep in one file.
-        static KEEPS: Mutex<()> = Mutex::new(());
         for line in BufReader::new(&pipe).lines().map_while(Result::ok) {
             let answer = ask(&line).and_then(|ask| match ask {
                 Ask::Store(call) => {
-                    let _one = KEEPS.lock().unwrap_or_else(|held| held.into_inner());
-                    applets::answered(&self.data, call)
+                    static KEEPS: Mutex<()> = Mutex::new(());
+                    store(&KEEPS, &self.data, call)
                 }
+                Ask::RepoFiles => self.checkout.as_ref().ok_or(Refused::Unavailable)?.files(),
+                Ask::RepoRead(paths) => self.checkout.as_ref().ok_or(Refused::Unavailable)?.read(&paths),
                 Ask::Windows => Ok(serde_json::json!((self.windows)()).to_string()),
                 Ask::Runners => Ok(serde_json::json!(self.runners).to_string()),
                 Ask::Projects => {
@@ -513,14 +527,24 @@ impl Answers {
                     Ok(serde_json::json!(skills::listed(read.unwrap_or_default())).to_string())
                 }
             });
-            let answer = match answer {
-                Ok(value) => serde_json::json!({ "value": value }),
-                Err(refused) => serde_json::json!({ "code": refused.code() }),
-            };
-            if writeln!(&pipe, "{answer}").is_err() {
+            if writeln!(&pipe, "{}", told(answer)).is_err() {
                 return;
             }
         }
+    }
+}
+
+/// Answers a call of `store`, of what is kept in `dir`; `keeps`, as two runs at once keep in one file.
+fn store(keeps: &Mutex<()>, dir: &Path, call: ottospace_core::applets::Call) -> Result<String, Refused> {
+    let _one = keeps.lock().unwrap_or_else(|held| held.into_inner());
+    applets::answered(dir, call)
+}
+
+/// An answer as `taloplex.ts` reads it.
+fn told(answer: Result<String, Refused>) -> serde_json::Value {
+    match answer {
+        Ok(value) => serde_json::json!({ "value": value }),
+        Err(refused) => serde_json::json!({ "code": refused.code() }),
     }
 }
 
@@ -712,11 +736,10 @@ fn pins(
 
 fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option<&AtomicBool>) -> Result<Said, String> {
     let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
-    // Its end of the pipe comes as stdin and is moved to 3: what reads stdin still finds none. Not by `pre_exec`, which
-    // forks: that can crash with Chromium loaded.
+    // `PIPED`, not `pre_exec`, which forks: that can crash with Chromium loaded.
     let mut command = Command::new(if call.is_some() { Path::new("/bin/sh") } else { bun });
     if call.is_some() {
-        command.args(["-c", "exec 3<&0 </dev/null && exec \"$@\"", "sh"]).arg(bun);
+        command.args(["-c", PIPED, "sh"]).arg(bun);
     }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
@@ -760,10 +783,14 @@ fn said(bun: &Path, text: &str, call: Option<(Of, &str, Answers)>, quits: Option
     if std::fs::metadata(&answer).is_ok_and(|answer| answer.len() > MAX_ANSWER) {
         return Err("what it gave is over 16 MB".into());
     }
-    let answer = std::fs::read_to_string(answer).unwrap_or_default();
-    let Some(answer) = serde_json::from_str(&answer).ok().filter(|_| said.ok) else {
+    answered(&std::fs::read_to_string(answer).unwrap_or_default(), &said, &dir)
+}
+
+/// What `host.ts` said as it ended, or why it did not.
+fn answered(answer: &str, ended: &child::Said, dir: &RunDir) -> Result<Said, String> {
+    let Some(answer) = serde_json::from_str(answer).ok().filter(|_| ended.ok) else {
         // It ended by itself (`process.exit`), or bun did not start it.
-        let why = said.err.lines().find(|line| !line.trim().is_empty()).unwrap_or("it ended before it was done");
+        let why = ended.err.lines().find(|line| !line.trim().is_empty()).unwrap_or("it ended before it was done");
         return Err(why.trim().to_string());
     };
     let (error, line) = match answer {
@@ -802,7 +829,9 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
         None => config::settings_dir().ok_or("no Taloplex folder in this run")?.join(FILE),
     };
     let text = std::fs::read_to_string(&file).map_err(|err| format!("{}: {err}", file.display()))?;
-    let all = run(&bun()?, &text, None, None).map_err(|why| format!("{}: {why}", file.display()))?;
+    let boxed = boxed::is_for(&file, config::settings_dir().as_deref());
+    let all = if boxed { boxed::run(&bun()?, &text, &|| false) } else { run(&bun()?, &text, None, None) };
+    let all = all.map_err(|why| format!("{}: {why}", file.display()))?;
     let taken = taken(&all.commands);
     let row = |Own { title, key }: &Own| {
         let Some(key) = key else { return format!("\n  {title}") };
@@ -886,8 +915,11 @@ impl Workspace {
         }
         // The flag is of the user's own file.
         if !self.model.features.on(Feature::ConfigTs) {
+            // On again, each is heard of again.
+            self.config_ts.repos = Default::default();
             return;
         }
+        self.sync_repo_configs(&home, window, cx);
         self.config_ts_hosted();
         let now = (file_stamp(&home), config::stamp(&on_dir(&home).join(FILE)));
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
@@ -1049,7 +1081,12 @@ impl Workspace {
                 let kept = config::write_private(&on_dir(&home), ITEMS, serde_json::json!(ids).to_string().as_bytes());
                 kept.map_err(|err| format!("what you let config.ts run by itself is not kept: {err}"))
             }
-            Effect::ConfigTsPins { hash, title, folder, ask, action } => {
+            Effect::ConfigTsRepo { repo, hash } => return self.run_repo_config(home, repo.clone(), hash.clone()),
+            Effect::ConfigTsPins { hash: Some(hash), repo: Some(repo), title, folder, ask, action } => {
+                let of = (title.clone(), folder.clone(), action.clone());
+                return self.run_repo_pins(home, (repo.clone(), hash.clone()), of, *ask);
+            }
+            Effect::ConfigTsPins { hash, repo: _, title, folder, ask, action } => {
                 let what = For::Pins(hash.clone(), title.clone(), *ask, folder.clone(), action.clone());
                 return self.run_config_ts(home, what);
             }
@@ -1144,6 +1181,7 @@ impl Workspace {
             workspace,
             windows: self.windows_lister(),
             model: of_model(self.config_ts.asked.0.clone(), ottospace_mac::wake::post, MODEL_TIMEOUT),
+            checkout: if let For::Pins(.., dir, _) = &what { Some(Checkout::at(dir)) } else { None },
             runners: self.model.models().listed(),
             skills: (config::skills_globals(), folder.map(PathBuf::from)),
             routines: (config::routine_files(), self.model.repos.iter().map(|repo| repo.path.clone()).collect()),

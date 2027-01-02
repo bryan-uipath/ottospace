@@ -126,7 +126,7 @@ main: the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
 /src/(.*/)?(stacks|pane_tabs|talk_panes)(\.rs|/)                                               tab_keys|tab_strip|split|drop|focus_and_close|tabs_keep|tabs_in_panes
 /src/(.*/)?(terminal|term_links|selection|vim|clip|clipboard|cell_art|copy_ask|words|typing)(\.rs|/)   terminal|scrolls_back|select|copy|paste|visual_mode|cmd_click|capture_and_wait|held_key|typed_command|tick_sleeps|typing_is_timed
 /src/(.*/)?(edit|field|compose|complete|tags|box_read)(\.rs|/)                        text_field|new_task|tag|dropdown|path_typed|files_dropped|composer|ctrl_g|multi_select|several_questions|long_question|side_question|message_
-/src/(.*/)?(conversation|chat|chat_page|chat_trace|btw|new_brief|ask|talk|agent|agents|editor|escape)(\.rs|/)   conversation|(?<!quit_)question|btw|card|kept_panes_|tool_rows|transcript_text|long_transcript|composer|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|ctrl_g|unsent|working_line|messages_queue|briefed_once|page_header
+/src/(.*/)?(conversation|chat|chat_page|chat_trace|btw|new_brief|ask|talk|agent|agents|editor|escape|users_keys)(\.rs|/)   conversation|(?<!quit_)question|btw|card|kept_panes_|tool_rows|transcript_text|long_transcript|composer|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|ctrl_g|unsent|working_line|messages_queue|briefed_once|page_header
 ^crates/ottospace-remote/(src|tests)/|/src/(.*/)?remote(_brief|_changes|_city)?(\.rs|/)                  a_remote_device
 /src/(.*/)?remote_prs\.rs                                                    a_remote_device_reads_pull_requests
 /src/model/remote_agents\.rs                                                 a_remote_device
@@ -176,8 +176,8 @@ main: the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section|apps_section|factories_section
 /src/(.*/)?(factories|factory_city|factory_log|factory_run|factory_store|factory_work|factory_floor|factory_land)(\.rs|/)                       factories_section|a_factorys_
 ^crates/ottospace/tests/fixtures/factory-land/                                    a_factorys_approved_fix_lands
-/src/(.*/)?config_ts\.rs                                                     config_ts
-/src/(.*/)?(own_(conversation|lists|sections|status|tags)|tag_context|what_runs|live)\.rs                                config_ts
+/src/(.*/)?config_ts(/(boxed|checkout|repos))?\.rs                                                     config_ts
+/src/(.*/)?(own_(conversation|lists|sections|status|tags)|tag_context|what_runs|live|follow)\.rs                                config_ts
 /src/(.*/)?own_layers\.rs                                                    config_ts
 ^crates/ottospace/assets/config-ts/                                          config_ts|an_apps_page
 /src/(.*/)?applets(\.rs|/)                                                   apps_section
@@ -227,6 +227,7 @@ main: the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
 ^crates/ottospace-core/src/(dispatch|model/dispatch_rows|model/lookups|model/ask_search|model/question)\.rs$ a_dispatchers_block|the_dispatchers_look|an_ask_is_given|a_look_up_shows|asks_card_is|a_handoff|^a_calls_
 ^crates/ottospace-core/src/model/(sending|returning)\.rs$                      machines|a_handoff|paired_worker
+^crates/ottospace-core/src/model/users_keys\.rs$                             a_clients_focus_never|a_held_key_answers|a_request_opened_whole|programs_copy_waits|pairs_a_real_worker
 ^crates/ottospace-core/src/model/looks\.rs$                                  the_code_view|machines
 /src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/audit\.rs$|/assets/steps/                                                reads_a_desktop_window|opens_what_its_agent_did|row_opens_its_step

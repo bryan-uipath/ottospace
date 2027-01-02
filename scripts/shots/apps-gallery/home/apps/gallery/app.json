@@ -1,1 +1,1 @@
-{ "name": "Gallery" }
+{ "name": "Gallery", "uses": { "links": ["example.com"] } }

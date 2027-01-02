@@ -976,26 +976,11 @@ impl crate::model::Model {
         }
     }
 
-    /// A project's +: the box as ⌘N opens it, with that project picked unless a line kept in it has one, and
+    /// A project's +: the box as ⌘N opens it, with that project picked, whichever a line kept in it had, and
     /// the first listed repository it links, unless that line says where.
     pub(crate) fn project_new_task(&mut self, path: &str, effects: &mut Vec<crate::Effect>) {
-        if self.projects.entry(path).is_none() || !self.task_box(effects) {
-            return;
-        }
-        let Some(choices) = self.compose_choices() else { return };
-        // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
-        let name = crate::focus::project_name(path).to_lowercase();
-        match choices.project {
-            None => {
-                let mut names = self.project_names().into_iter().map(|row| row.name);
-                self.compose_pick('#', names.find(|listed| listed.to_lowercase() == name));
-            }
-            // Another project's line is not placed by this one's links.
-            Some(kept) if kept.to_lowercase() != name => return,
-            Some(_) => {}
-        }
-        if let Some(repo) = self.project_repo(path).filter(|_| !self.compose_place_said()) {
-            self.compose_pick('>', Some(repo));
+        if self.projects.entry(path).is_some() && self.task_box(effects) {
+            self.project_over(crate::focus::project_name(path), self.project_repo(path));
         }
     }
 
@@ -1749,10 +1734,10 @@ mod tests {
         m.update(Action::ProjectNewTask { path: "/n/projects/Q4 plans".into() });
         assert_eq!(m.compose_line().map(String::as_str), Some("fix zoom"));
         assert_eq!(m.compose_choices().and_then(|c| c.project).as_deref(), Some("Q4 plans"));
-        // One that has a project keeps it.
+        // One that has a project takes the one pressed, as a group's + in Tasks.
         m.put_compose_aside();
         m.update(Action::ProjectNewTask { path: "/n/projects/atlas".into() });
-        assert_eq!(m.compose_choices().and_then(|c| c.project).as_deref(), Some("Q4 plans"));
+        assert_eq!(m.compose_choices().and_then(|c| c.project).as_deref(), Some("atlas"));
         m.update(Action::ComposePicker { mark: Some('#') });
         let names: Vec<String> = m.picker_told().unwrap().rows.into_iter().map(|row| row.name).collect();
         assert_eq!(names, ["no project", "atlas"]);
@@ -1922,14 +1907,19 @@ mod tests {
             m.put_compose_aside();
             assert_eq!(plus(&mut m, "app").as_deref(), kept);
         }
-        // Its words stay as typed: `>out` names no repository, `#bare` is another project's.
-        let lines =
-            [("log to >out here", None), ("fix >api", Some("api")), ("fix #bare", None), ("fix #app", Some("web"))];
-        for (line, place) in lines {
+        // Its words stay as typed: `>out` names no repository. Its project is the one pressed.
+        let lines = [
+            ("log to >out here", "log to >out here", None),
+            ("fix >api", "fix >api", Some("api")),
+            ("fix #bare", "fix ", Some("web")),
+            ("fix #app", "fix ", Some("web")),
+        ];
+        for (line, left, place) in lines {
             let mut m = new();
             m.update(Action::OpenCompose { text: line.into() });
             m.put_compose_aside();
-            assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (place, Some(line)));
+            assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (place, Some(left)));
+            assert_eq!(m.compose_draft().and_then(|draft| draft.project).as_deref(), Some("app"));
         }
         // By its name, from a section of `config.ts`: the project, though a repository has that name too.
         let mut m = new();
@@ -1941,6 +1931,28 @@ mod tests {
             let draft = m.compose_draft().unwrap();
             assert_eq!((draft.project.as_deref(), draft.repo.as_deref()), (Some(name), place));
         }
+        // With the box open, as a group's +.
+        let mut m = new();
+        m.update(Action::OpenCompose { text: "fix #bare".into() });
+        assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (Some("web"), Some("fix ")));
+        // A line a client wrote is not offered the notes' names: it keeps its project, and its place.
+        let mut m = new();
+        m.update(Action::OpenCompose { text: "fix #bare".into() }.sent_by(crate::Origin::Socket));
+        m.put_compose_aside();
+        assert_eq!((plus(&mut m, "app"), m.compose_line().map(String::as_str)), (None, Some("fix #bare")));
+        // But its own project is offered, with its repository; another's + then leaves both.
+        let mut m = new();
+        m.update(Action::OpenCompose { text: "fix #app".into() }.sent_by(crate::Origin::Socket));
+        m.put_compose_aside();
+        for name in ["app", "bare"] {
+            assert_eq!(plus(&mut m, name).as_deref(), Some("web"), "{name}");
+            assert_eq!(m.compose_draft().and_then(|draft| draft.project).as_deref(), Some("app"));
+        }
+        // The repository one + brought goes with the next.
+        let mut m = new();
+        plus(&mut m, "app");
+        m.put_compose_aside();
+        assert_eq!(plus(&mut m, "bare"), None);
     }
 
     #[test]

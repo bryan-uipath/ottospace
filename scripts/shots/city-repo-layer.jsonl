@@ -1,0 +1,38 @@
+# A repository's own `.ottospace/config.ts` (the `config_ts` flag), run in the sandbox by the app's own bun: its layers under the repository's name in the layers menu, below yours (`menu`), one's pins (`pins`), and the menu once a save fails (`failed`), and there in the side rail (`rail`).
+{"env":{"OTTOSPACE_FEATURES":"config_ts,side_rail"}}
+{"tree":"repos/app","files":150}
+{"write":"repos/app/.ottospace/config.ts","text":"import { cityLayer } from \"taloplex\";\n\ncityLayer(\"Long files\", {\n  pins: async ({ files, read }) => {\n    const paths = await files();\n    const texts = await read(paths);\n    const long = paths.map((path, n) => ({ path, value: texts[n]?.split(\"\\n\").length ?? 0 })).sort((a, b) => b.value - a.value);\n    return long.slice(0, 12).map((file) => ({ ...file, title: `${file.value} lines` }));\n  },\n});\n\ncityLayer(\"No tests yet\", { pins: () => [] });\n"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"close"}
+{"until":"city.picture"}
+{"until":"config_ts.layers","len":3}
+{"settle":1500}
+{"click":"city:layers:tab"}
+{"settle":400}
+{"shot":"menu"}
+{"click":"row-menu:11"}
+{"until":"city.own_pins.0.rect"}
+{"settle":800}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":400}
+{"shot":"pins"}
+{"write":"repos/app/.ottospace/config.ts","text":"import { cityLayer } from \"taloplex\";\n\ncityLayer(\"Long files\", { pins: longest });\n"}
+{"until":"city.layers.0.failed","is":true}
+{"click":"city:layers:tab"}
+{"settle":400}
+{"shot":"failed"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
+{"until":"side_rail.side","is":"right"}
+{"cmd":"side_rail","at":[3519,500],"now":1000}
+{"cmd":"side_rail","at":[3519,500],"now":1200}
+{"until":"side_rail.out","is":true}
+{"settle":500}
+{"click":"side-rail:code"}
+{"until":"city.picture"}
+{"settle":2500}
+{"click":"city:layers:rail"}
+{"settle":600}
+{"shot":"rail"}
