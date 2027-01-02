@@ -1234,19 +1234,26 @@ impl Model {
         let users = self.place_chosen();
         let read_for = |m: &Model| (m.compose_repo(), m.compose_line().cloned());
         let (read, paths, line) = (read_for(self), self.known.paths.clone(), self.known_line.clone());
-        let was = self.compose_picked.clone();
-        // A folder taken in it is the user's choice: it keeps its repository, while it is there.
-        let held = was.grouped && self.compose_folder().is_some();
+        let (was, worktree) = (self.compose_picked.clone(), self.compose_worktree);
+        // A `./` folder taken in it is the user's choice: it keeps its repository, while it is there.
+        let holds = |m: &Model| {
+            let of = m.compose_taken().and_then(|taken| taken.repo.clone());
+            of.is_some() && of == m.compose_picked.repo.as_deref().and_then(|repo| m.repo_named(repo))
+        };
+        let held = was.grouped && holds(self);
         if was.grouped && !held {
+            // "This checkout" was of it too.
+            self.compose_worktree = true;
             let picked = &mut self.compose_picked;
             (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
             (self.known.paths, self.known_line) = (Vec::new(), None);
         }
         if !pick(self) {
-            (self.compose_picked, self.known.paths, self.known_line) = (was, paths, line);
+            (self.compose_picked, self.compose_worktree) = (was, worktree);
+            (self.known.paths, self.known_line) = (paths, line);
             return;
         }
-        let still = held && self.compose_folder().is_some();
+        let still = held && holds(self);
         self.compose_picked.grouped = still || self.place_chosen() != users;
         // The same line in the same checkout: the shell does not read it again.
         if read_for(self) == read {
@@ -4672,6 +4679,25 @@ pub(super) mod tests {
         m.compose_folder = None;
         m.update(plus("beta"));
         assert_eq!(m.compose_draft().unwrap().repo.as_deref(), Some("web"));
+        // One taken in another repository does not hold it.
+        let (typed, place) = ("./src/".into(), "/code/zed/src".into());
+        m.compose_folder = Some(super::super::Taken { typed, place, repo: Some("/code/zed".into()) });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(" >zed ".into()) });
+        assert_eq!(m.compose_folder(), Some("./src/"));
+        m.update(plus("alpha"));
+        assert_eq!(m.compose_picked.repo, None, "nor is beta's web left under it");
+    }
+
+    /// "This checkout" of the repository a + brought goes with it: the next one's is not the workspace's own.
+    #[test]
+    fn a_groups_plus_after_this_checkout_brings_its_own_repository() {
+        let mut m = Model::default();
+        linked(&mut m);
+        m.repo_dirs.worktrees = Some("/wt".into());
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        m.compose_worktree = false;
+        m.update(group_plus(TasksView::Project, Some("beta")));
+        assert_eq!((m.compose_draft().unwrap().repo.as_deref(), m.compose_worktree), (Some("web"), true));
     }
 
     /// Typed over what a group's + brought, a repository is the user's; a machine's one folder never is.
