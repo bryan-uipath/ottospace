@@ -445,9 +445,9 @@ impl Model {
         Some(Frame { x, w: area.w - inset, ..area })
     }
 
-    /// Its display, seen or not.
+    /// Its display, seen or not. The only one is never its own: ottospace, minimized, is to come back to it.
     pub(super) fn side_rail_display(&self) -> Option<usize> {
-        let uid = self.side_rail.display.as_ref()?;
+        let uid = self.side_rail.display.as_ref().filter(|_| self.displays.len() > 1)?;
         self.displays.iter().position(|d| d.uid == *uid)
     }
 
@@ -678,12 +678,9 @@ impl Model {
             Act::Pointer { x, y, now, held } => {
                 let Some(rail) = self.side_rail().filter(Shown::follows) else { return };
                 // A scrollbar or a window's edge dragged at ottospace's own edge does not call it.
-                if rail.alone && held && !rail.out {
-                    self.side_rail.since = None;
-                    return;
-                }
+                let drags = rail.alone && held && !rail.out;
                 // At its edge while in, or off it while out: the wait runs. Else none does.
-                if self.side_rail_at(rail, x, y) == rail.out {
+                if drags || self.side_rail_at(rail, x, y) == rail.out {
                     (self.side_rail.since, self.side_rail.kept) = (None, false);
                     return;
                 }
@@ -1038,6 +1035,23 @@ mod tests {
         on(&mut m, &displays, "b");
         let rail = m.side_rail().unwrap();
         assert!(rail.pinned && rail.out && rail.code);
+    }
+
+    #[test]
+    fn ottospace_minimized_and_its_display_gone_the_rail_is_alone_on_the_other() {
+        let (mut m, displays) = two();
+        user(&mut m, Act::Pin);
+        user(&mut m, Act::Code);
+        let gone = |m: &mut Model| {
+            let only = Action::SetDisplays { displays: displays[..1].to_vec(), main: None };
+            m.update(only.sent_by(Origin::System));
+        };
+        gone(&mut m);
+        assert_eq!(place(&m), None, "not asked for with one display");
+        settings(&mut m, r#"{"rail_one_display": true}"#);
+        gone(&mut m);
+        let rail = m.side_rail().unwrap();
+        assert_eq!((rail.alone, rail.side, rail.pinned, rail.code), (true, Side::Right, false, false));
     }
 
     #[test]

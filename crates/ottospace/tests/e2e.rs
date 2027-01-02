@@ -26327,10 +26327,7 @@ fn with_one_display_the_side_rail_is_there_if_the_settings_say_so() {
     ];
     let otto = Otto::launch_with("side-rail-one", &env);
     let state = || otto.call(json!({"cmd": "state"}));
-    let press = |id: &str| {
-        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
-        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
-    };
+    let press = |id: &str| otto.user_click(at(otto.wait_for(id, |o| o.control_opt(id)), 0.5, 0.5));
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in.clone()], "main": "built-in"}));
     otto.wait_for("the rail", |_| (state()["side_rail"]["alone"] == true).then_some(()));
@@ -26341,7 +26338,11 @@ fn with_one_display_the_side_rail_is_there_if_the_settings_say_so() {
     assert_eq!((&rail["side"], &rail["out"]), (&json!("right"), &json!(true)));
     press("side-rail:home");
     otto.wait_for("ottospace forward", |_| (state()["counts"]["main_fronts"] == 1).then_some(()));
-    assert!(!otto.controls().iter().any(|(id, _)| id == "side-rail:pin"), "a pin on a rail alone");
+    // By its sneak label too, typed by the user: the rail heeds no client.
+    let label = sneak(&otto).1["side-rail:home"].clone();
+    otto.user_key(&letters(&label));
+    otto.wait_for("ottospace forward again", |_| (state()["counts"]["main_fronts"] == 2).then_some(()));
+    assert!(otto.control_opt("side-rail:pin").is_none(), "a pin on a rail alone");
     press("side-rail:code");
     otto.wait_for("the code in the panes' place", |_| (state()["code_button"]["here"] == true).then_some(()));
     assert_eq!(state()["side_rail"]["code"], false);

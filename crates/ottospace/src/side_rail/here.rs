@@ -154,6 +154,7 @@ impl Workspace {
     /// A sneak label of the rail or its code view: what its control's click does.
     pub(crate) fn code_click(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
         let press = match name {
+            "home" => Some(Press::Home),
             "code" => Some(Press::Code),
             "grid" => Some(Press::Grid),
             "comment" => Some(Press::Comment),

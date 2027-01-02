@@ -146,8 +146,8 @@ Bryan, 2026-12-23: "we could skip having a code city pane open automatically wit
 that 'for free' - if you have the code city open, it would switch to the new task".
 
 - `city_beside_task` (on by default) opens that pane today. From slice 5 it opens none while there is a
-  rail: starting a task brings its workspace to the front, and the rail's city follows.
-- On one display there is no rail: the setting works as today.
+  rail on a second display: starting a task brings its workspace to the front, and the rail's city follows.
+- On one display the setting works as today, a rail there or not.
 - Held, the city stays where it is; a new task does not end a Hold.
 
 ### App panes and slots, retired last

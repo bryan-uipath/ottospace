@@ -23,6 +23,12 @@ pub fn left_button_down() -> bool {
     unsafe { CGEventSourceButtonState(COMBINED_SESSION, LEFT) }
 }
 
+/// Whether the left, right or middle mouse button is down now.
+pub fn any_button_down() -> bool {
+    const COMBINED_SESSION: i32 = 0;
+    (0..3).any(|button| unsafe { CGEventSourceButtonState(COMBINED_SESSION, button) })
+}
+
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(cf: *const c_void);

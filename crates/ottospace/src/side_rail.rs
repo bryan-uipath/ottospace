@@ -443,6 +443,10 @@ impl Workspace {
             rail.chosen.clear();
             rail.surge = None;
         }
+        // Its display went while it was dragged: with one there is nowhere to drop it.
+        if self.model.side_rail().is_some_and(|rail| rail.alone) {
+            (self.side_rail.held, self.side_rail.released) = (None, None);
+        }
         if self.side_rail.surge.as_mut().is_some_and(Surge::over) {
             self.side_rail.surge = None;
             cx.notify();
@@ -734,7 +738,7 @@ impl Workspace {
                 self.dispatch(Action::SideRail(drop), Origin::User, window, cx);
             }
         } else if self.side_rail.carry.is_none() && self.model.side_rail_minds(at.x, at.y) {
-            let act = Act::Pointer { x: at.x, y: at.y, now: loop_ms(), held: input::left_button_down() };
+            let act = Act::Pointer { x: at.x, y: at.y, now: loop_ms(), held: input::any_button_down() };
             self.dispatch(Action::SideRail(act), Origin::System, window, cx);
         }
     }
@@ -1649,6 +1653,8 @@ impl Workspace {
             if held { (theme::PRIMARY, theme::PRIMARY) } else { (theme::SCROLL_THUMB_HELD, theme::BORDER) };
         let grip = div().w(px(18.)).h(px(4.)).border_t_1().border_b_1().border_color(rgb(lines));
         let comment = self.model.comment.is_some();
+        // Alone, its code view is in ottospace's window.
+        let code = if rail.alone { self.model.code_open() } else { rail.code };
         let apps = self.side_rail_apps_view(height, cx);
         // Named so, not by its path alone: `icon.svg` would be taken for a web address.
         let home = img(gpui::ImageSource::Resource(gpui::Resource::Embedded(HOME_ICON.into()))).size(px(APP_ICON));
@@ -1689,7 +1695,7 @@ impl Workspace {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.side_rail_let_go()))
             .child(div().h(px(GRIP)).flex_none().flex().items_center().children((!rail.alone).then_some(grip)))
             .child(self.side_rail_cell("home".into(), home.into_any_element(), false, Press::Home, cx))
-            .child(self.side_rail_button("code", "icons/city.svg", rail.code, Press::Code, cx))
+            .child(self.side_rail_button("code", "icons/city.svg", code, Press::Code, cx))
             .children(apps)
             .child(self.side_rail_button("grid", "icons/apps.svg", rail.grid, Press::Grid, cx))
             .child(line)
