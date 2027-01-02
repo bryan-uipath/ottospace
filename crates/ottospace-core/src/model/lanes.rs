@@ -362,16 +362,6 @@ impl Model {
     fn call_note(&self, call: &Call, mediator: &str) -> Option<String> {
         let both = if call.members.len() == 2 { "both are" } else { "all are" };
         let builds = if call.no_builds { " No builds: the disk is nearly full." } else { "" };
-        // Never in another mode than the task's with no word of it.
-        let own = |m: &&Member| call.round.is_some() && call.mode.is_some() && m.mode.is_none();
-        let own: Vec<&str> = call.members.iter().filter(own).map(Member::called).collect();
-        let builds = match &own[..] {
-            [] => builds.to_string(),
-            [one] => format!(" {one} has no permission modes: it keeps its own rules.{builds}"),
-            more => {
-                format!(" {} have no permission modes: they keep their own rules.{builds}", super::rounds::and(more))
-            }
-        };
         match call.phase {
             Phase::Handoff => Some(format!("{mediator} saves a handoff for them first.{builds}")),
             Phase::Paused if call.round.is_some() => {
