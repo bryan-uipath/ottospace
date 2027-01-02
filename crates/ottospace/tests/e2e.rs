@@ -48563,6 +48563,7 @@ fn a_routine_lists_five_open_runs_and_a_click_unfolds_the_rest() {
 }
 
 #[test]
+#[ignore = "opens a window; run with cargo e2e"]
 fn a_routines_row_almost_scrolled_away_opens_its_menu_by_a_right_click() {
     // Only the last points of a row show, its ⋯ above the list's edge: the menu is drawn all the same.
     let settings = json!({"repos": [], "restore_layout": false, "sessions": false});
