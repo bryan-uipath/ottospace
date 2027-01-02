@@ -1871,6 +1871,11 @@ const MAKERS: &[Make] = &[
     |g| Action::RepoClick { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoNewTask { path: g.repo_path(), axis: (!g.rng.one_in(2)).then(|| g.axis()) },
     |g| Action::ProjectNewTask { path: g.project_path() },
+    |g| {
+        let view = g.rng.pick(&[TasksView::State, TasksView::Project, TasksView::Machine]);
+        let named: Vec<Option<String>> = g.m.named_groups(view).into_iter().map(|(name, _)| name).collect();
+        Action::GroupNewTask { view, group: g.one_of(&named, |g| g.rng.coin().then(|| g.name(REPOS))) }
+    },
     |g| Action::RepoFold { path: g.repo_path(), fold: g.rng.pick(&[None, Some(true), Some(false)]) },
     |g| Action::WorktreeEdit { repo: g.repo_path() },
     |g| Action::WorktreeAdded {
@@ -8659,12 +8664,18 @@ impl Run {
         // A line of the user's put aside stays there until a box takes it back, or a later line
         // of the user's is put aside: never for an empty line or a client's. That later line may be
         // back in a box already: the empty place arrived at took it (seed 26).
-        // A repository's + picks it in the box: a `>tag` typed in the line goes, and a `%machine` that does not share
-        // it; the rest stays.
+        // A repository's or a group's + picks in the box: a tag of the line it picks over goes, and a `%machine` that
+        // does not share the repository; the rest stays.
         let words = |field: &Field| -> Vec<String> {
-            field.text().split_whitespace().filter(|word| !word.starts_with(['>', '%'])).map(String::from).collect()
+            field
+                .text()
+                .split_whitespace()
+                .filter(|word| !word.starts_with(['#', '>', '%']))
+                .map(String::from)
+                .collect()
         };
-        let plus = origin == Origin::User && matches!(action, Action::RepoNewTask { axis: None, .. });
+        let plus = origin == Origin::User
+            && matches!(action, Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. });
         let repicked = |line: &Field| plus && m.compose.as_ref().is_some_and(|now| words(now) == words(line));
         if let Some(line) = kept_before {
             let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == line || !kept.theirs);
@@ -8684,6 +8695,9 @@ impl Run {
                     Some(sidebar)
                 }
                 Action::ToggleSection { section: Section::Own(id) } if m.own_section(*id).is_none() => Some(sidebar),
+                Action::ToggleSection { section: Section::Machines } if !m.features.on(Feature::Workers) => {
+                    Some(sidebar)
+                }
                 Action::ToggleSection { section } => Some((sidebar != Some(*section)).then_some(*section)),
                 Action::CloseSidebar => Some(None),
                 _ => None,
@@ -14797,6 +14811,34 @@ fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
         Action::RepoNewTask { path: "/code/app-2".into(), axis: Some(Axis::Right) }.into(),
         Action::ComposeTag { mark: '>' }.sent_by(Origin::System),
         Action::ComposeComplete.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// An agent that ends at the clock's last moment while others it called work (seed 127).
+#[test]
+fn an_agent_ends_at_the_clocks_last_moment_beside_a_call() {
+    replay(&[
+        restore_tasks("[{\"agent\":null,\"colour\":0,\"created\":null,\"dismissed\":false,\"id\":1,\"materials\":[],\"paths\":[],\"priority\":2,\"project\":null,\"refs\":[],\"repo\":\"/code/app\",\"resolved\":[],\"session\":null,\"skills\":[],\"state\":\"triaged\",\"title\":\"host\",\"title_generated\":false}]", 0).sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnFinished { outcome: Outcome::Completed }], at: 2 }.sent_by(Origin::System),
+        Action::FieldEdit { edit: Edit::Insert("@claude @codex look".into()) }.sent_by(Origin::User),
+        Action::TalkSend.sent_by(Origin::User),
+        Action::Tick { now: 18446744073709551615 }.sent_by(Origin::User),
+        Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// Without the `workers` flag, Machines does not open beside a capture's draft (seed 37).
+#[test]
+fn machines_stays_shut_without_its_flag_beside_a_draft() {
+    replay(&[
+        Action::CaptureStart { pane: None, draft: "d1".into(), word: "w".into(), facts: vec![], images: true }.into(),
+        set_features(&["calls"]).sent_by(Origin::User),
+        Action::ToggleSection { section: Section::Machines }.into(),
     ])
     .unwrap();
 }

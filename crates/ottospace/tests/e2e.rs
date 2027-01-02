@@ -14457,6 +14457,11 @@ fn tasks_show_by_state_or_project_with_time_tokens_a_footer_and_a_card() {
     assert_eq!(reply["tasks_progress"]["projects"][1]["done_rows"][0]["id"], 3);
     let reply = otto.click(at(otto.control("project:web"), 0.5, 0.5), 1);
     assert_eq!(reply["tasks_progress"]["projects"][1]["folded"], true);
+    // Its +, folded or not, opens the new-task box with it picked, and folds nothing.
+    let boxed = otto.user_click(at(otto.control("group-new:web"), 0.5, 0.5));
+    assert_eq!(boxed["compose_choices"]["project"], "web");
+    assert_eq!(boxed["tasks_progress"]["projects"][1]["folded"], true);
+    otto.user_key("escape");
 
     // The footer: today's work.
     let today = &reply["tasks_progress"]["today"];
@@ -45907,6 +45912,12 @@ fn the_tasks_section_groups_by_machine_once_one_is_paired() {
     otto.click(at(otto.control("task-machine:"), 0.5, 0.5), 1);
     assert_eq!(otto.control_opt("task:2"), None, "this Mac's folded");
     otto.control("task:1");
+    // A group's +: the new-task box, its machine picked. The user's alone.
+    let plus = at(otto.control("group-new:atlas"), 0.5, 0.5);
+    assert!(otto.click(plus, 1)["compose"].is_null(), "a client's");
+    assert_eq!(otto.user_click(plus)["compose_choices"]["machine"], "atlas");
+    otto.user_key("escape");
+    assert_eq!(otto.user_click(at(otto.control("group-new:"), 0.5, 0.5))["compose_choices"]["machine"], "this Mac");
 }
 
 /// The box's machine: `%at` completes to the paired worker, which takes the only folder it shares; its picker
