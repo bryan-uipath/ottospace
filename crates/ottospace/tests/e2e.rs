@@ -45055,6 +45055,8 @@ fn apps_section_design_changes_an_app_in_its_pane_and_keeps_or_undoes_it() {
         b.onclick = () => { b.value = "Pressed"; say(); };
         await taloplex.ready();
         await say();
+        while (!performance.getEntriesByType("paint").length) await new Promise((go) => setTimeout(go, 16));
+        await taloplex.store.set("painted", true);
     </script>"##;
     std::fs::write(dir.join("index.html"), page).unwrap();
     // The builder's stand-in: made-up edits, by the words it is asked.
@@ -45120,6 +45122,11 @@ done
         otto.user_key("enter");
     };
 
+    // Chromium drops a click before a page's first paint.
+    otto.wait_for("the app's first paint", |_| {
+        let text = std::fs::read_to_string(home.join("app-data/made-up-page/store.json")).ok()?;
+        (serde_json::from_str::<Value>(&text).ok()?["painted"] == true).then_some(())
+    });
     let head = otto.control(&format!("header:{pane}"));
     otto.user_click([head[0] + 100., head[1] + head[3] + 110.]);
     otto.user_key("m i n e");
