@@ -106,13 +106,15 @@ pub enum ListKey {
     Today,
     /// `b`: in Changes, its branch group's base menu.
     Base,
+    /// `i`: in Apps, what resting the pointer on the row shows.
+    About,
     Leave,
 }
 
 /// List-mode keys: arrows or `j`/`k` move, ↵ opens (⇧↵ splits down; space opens too, for a
 /// heading that folds), Tab changes section, `s` `h` `x` `u` act on a task, Esc leaves.
 /// On a workbook: `a` adds the tab on show to it. In the Calendar: ← and → a day, `t` today. In
-/// Changes: `b` its base menu.
+/// Changes: `b` its base menu. In Apps: `i` what an app may do.
 pub fn list_key(key: &str, shift: bool) -> Option<ListKey> {
     Some(match key {
         "down" | "j" => ListKey::Move(1),
@@ -127,6 +129,7 @@ pub fn list_key(key: &str, shift: bool) -> Option<ListKey> {
         "a" => ListKey::Add,
         "t" => ListKey::Today,
         "b" => ListKey::Base,
+        "i" => ListKey::About,
         "escape" => ListKey::Leave,
         "left" => ListKey::Side(-1),
         "right" => ListKey::Side(1),

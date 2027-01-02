@@ -2,7 +2,7 @@
 //! no network in it but what the user allows (`docs/ai/apps/plan.md`). Here: the section's list, what a page may ask
 //! (`ask`) and what it keeps (`Store`); what the user lets it do is in `grants`. "Applet" in code: "app" is another app's window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -153,8 +153,10 @@ pub struct About {
     pub draft: bool,
     /// The repository whose folder it is in, by name (`IN_REPO`); none: the user's own.
     pub repo: Option<String>,
-    /// What it lists in `uses`, asked of the user at first use (`grants`).
+    /// What it lists in `uses`, asked of the user as it opens (`grants`).
     pub uses: Vec<grants::Line>,
+    /// What an answer is for now (`grants::Answers.stamp`). None for a repository's that lists nothing, nor its draft.
+    pub stamp: Option<String>,
     /// Its page erred: there is a file of it (`log::FILE`).
     pub errors: bool,
     /// `app.json`'s `model`: the Claude model that builds it.
@@ -223,8 +225,10 @@ pub struct Apps {
     pub kept: grants::Kept,
     /// What is asked of them now, oldest first.
     pub cards: Vec<grants::Card>,
-    /// Lines the user put off (×), by pane: not asked there again until they click in the app, or open it anew.
-    pub(crate) put_off: Vec<(crate::PaneId, grants::Line)>,
+    /// The last dialog's number (`grants::Card.n`).
+    pub(crate) asked: u64,
+    /// The panes whose dialog the user put off (×): not asked there again until the app is opened anew.
+    pub(crate) put_off: BTreeSet<crate::PaneId>,
 }
 
 impl Apps {
@@ -260,9 +264,15 @@ impl Apps {
         self.kept.grants.get(id).map_or(&[], |answers| answers.lines())
     }
 
-    /// Whether the user put a card of `pane`'s off.
-    pub fn put_off(&self, pane: crate::PaneId) -> bool {
-        self.put_off.iter().any(|(of, _)| *of == pane)
+    /// Each line `app` lists, in its dialog's order, with the user's answer to it. None: not asked yet, or an answer
+    /// for other files.
+    pub fn may<'a>(&'a self, app: &'a App) -> Vec<(&'a grants::Line, Option<bool>)> {
+        let of = |answers: &&grants::Answers| app.about.stamp.as_deref().is_some_and(|now| answers.is_for(now));
+        let answers = self.kept.grants.get(&app.id).filter(of).map_or(&[][..], |answers| answers.lines());
+        let answer = |line: &grants::Line| answers.iter().find(|said| said.line == *line).map(|said| said.allowed);
+        let mut may: Vec<_> = app.about.uses.iter().map(|line| (line, answer(line))).collect();
+        may.sort_by_key(|(line, _)| line.later());
+        may
     }
 
     /// The model that builds app `id`.

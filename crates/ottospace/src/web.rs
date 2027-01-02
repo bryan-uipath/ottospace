@@ -2537,6 +2537,8 @@ mod cef_pages {
                 }
                 if !kept {
                     ASKED.with_borrow_mut(|asked| page.asked.iter().for_each(|id| drop(asked.remove(id))));
+                    // What waits on it is told (`applets_opened`).
+                    super::PAINTED.ring();
                 }
                 kept
             });
@@ -2842,6 +2844,15 @@ mod cef_pages {
             let served = SERVED.lock().ok()?;
             let page = served.as_ref()?.get(url).filter(|page| !doc.is_empty() && page.doc == doc)?;
             Some(page.load)
+        }
+
+        /// App pane `pane`'s document.
+        pub(crate) fn applet_doc_of(&self, pane: PaneId) -> Option<String> {
+            let Pages::Running(pages) = self else { return None };
+            let url = pages.get(&pane)?.local.as_ref()?;
+            let served = SERVED.lock().ok()?;
+            let page = served.as_ref()?.get(url).filter(|page| !page.doc.is_empty())?;
+            Some(page.doc.clone())
         }
 
         /// `script` run in pane `pane`'s page, if it is an app's.

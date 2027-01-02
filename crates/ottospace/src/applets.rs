@@ -113,11 +113,23 @@ impl Place {
 enum Work {
     /// Its place, and in Design the `app.json` of the version loaded. Whose it is: the log hears of one that fails.
     Ask(PaneId, Who, Place, Option<Listed>, Ask),
-    /// An app's files as its page asks for the network: its id, its place, the `app.json` as above, and the page itself.
-    Look(String, Box<network::Call>, Place, Option<Listed>, Option<std::sync::Arc<[u8]>>),
+    /// An app's files as it opens, or its page asks for something; the `app.json` as above.
+    Look(Box<Look>, Option<Listed>),
     /// A page's error, of its document (`doc`), into the errors file beside what that document keeps. `bool`: a draft's.
     Erred(PaneId, String, Place, Option<Listed>, Box<Failure>, bool),
     Then(Box<dyn FnOnce() + Send>),
+}
+
+/// Whose files are looked at: app `app`'s, for its document `doc` in `pane`.
+struct Look {
+    app: String,
+    pane: PaneId,
+    doc: String,
+    /// None: it opened.
+    call: Option<Box<network::Call>>,
+    place: Place,
+    /// The page itself.
+    served: Option<Arc<[u8]>>,
 }
 
 /// In Design: the `app.json` loaded with the page, which the draft's folder may be past. None: the app's own, as
@@ -184,6 +196,8 @@ pub struct Reader {
     /// An errors file was written: the apps are read again, for their ⋯.
     erred: Arc<AtomicBool>,
     log: log::Told,
+    /// The app whose hover `i` shows, in list mode, and where its row was (`applet_about`).
+    about: Option<(String, gpui::Bounds<gpui::Pixels>)>,
 }
 
 /// A request's number, and what came of it.
@@ -234,10 +248,12 @@ impl Reader {
                         let dir = Bound::of(&mut bound, pane, &ask.doc, &place, design.as_ref()).data.clone();
                         (pane, who, dir, ask)
                     }
-                    Work::Look(app, call, place, design, served) => {
-                        let bound = Bound::of(&mut bound, call.pane, &call.ask.doc, &place, design.as_ref());
-                        let _ = look.send(call.look(app, &place, design, served, bound));
-                        web::PAINTED.ring();
+                    Work::Look(of, design) => {
+                        let bound = Bound::of(&mut bound, of.pane, &of.doc, &of.place, design.as_ref());
+                        if let Some(looked) = network::look(*of, design.as_ref(), bound) {
+                            let _ = look.send(looked);
+                            web::PAINTED.ring();
+                        }
                         continue;
                     }
                     Work::Erred(pane, doc, place, design, failure, draft) => {
@@ -277,8 +293,18 @@ impl Reader {
             fetched: channel(),
             erred,
             log: Default::default(),
+            about: None,
         }
     }
+}
+
+/// What an answer for the app at `place` is for: which folder the user's own is, or a repository's files as they are,
+/// read only if it `asks`.
+fn stamp(place: &Place, asks: bool) -> Option<String> {
+    if !place.in_a_repo() {
+        return ottospace_routines::applets::which(&place.dir);
+    }
+    asks.then(|| ottospace_routines::applets::contents(&place.dir)).flatten()
 }
 
 /// The rest of what `app`'s hover says: what it keeps, and whether a draft waits.
@@ -287,27 +313,54 @@ fn about(mut place: Place, mut app: App) -> (App, Place) {
     let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
     let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
     place.data = place.apart(asks).into();
+    app.about.stamp = stamp(&place, asks);
     app.about.errors = place.errors(&app.id).is_some();
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
     (app, place)
 }
 
-/// An app's hover: its file, when it changed, how big it is, what it keeps, a draft not kept.
-struct Card(App, String);
+/// An app's hover: whose it is, its file, when it changed, how big it is, what it keeps, a draft not kept, and each
+/// line it lists with the user's answer.
+#[derive(Clone)]
+struct Card {
+    app: App,
+    file: String,
+    may: Vec<(applets::grants::Line, Option<bool>)>,
+}
 
 impl Render for Card {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let Self(app, file) = self;
+        let Self { app, file, may } = self;
         let about = &app.about;
         let (color, state) = match (&app.why, about.draft) {
             (Some(why), _) => (theme::ERROR, format!("Can't open: {why}")),
             (None, true) => (theme::WARNING, "A draft you have not kept".into()),
-            (None, false) => (theme::BORDER_STRONG, "App".into()),
+            (None, false) => {
+                let whose = about.repo.clone().unwrap_or_else(|| "Global".into());
+                (theme::BORDER_STRONG, whose)
+            }
         };
+        let may = may.iter().map(|(line, answer)| {
+            // A repository's answers end as its files change.
+            let said = match (answer, &about.repo) {
+                (Some(true), None) => "Allowed",
+                (Some(true), Some(_)) => "Allowed until its files change",
+                (Some(false), _) => "Blocked",
+                (None, _) => "Not asked yet",
+            };
+            let said = div().flex_none().text_color(rgb(theme::MUTED)).child(said);
+            div().flex().justify_between().gap_2().child(div().min_w_0().child(line.label())).child(said)
+        });
+        let may: Vec<_> = may.collect();
+        let may = (!may.is_empty()).then(|| {
+            let title = div().text_color(rgb(theme::MUTED)).child("What it asks to do");
+            div().pt_1().flex().flex_col().gap_1().text_xs().child(title).children(may)
+        });
         progress::frame_with(app.name.clone(), Some(file.clone()), color, state)
             .children(about.changed.map(|at| progress::fact("Changed", ottospace_core::activity::ago(at, now_ms()))))
             .children((about.page > 0).then(|| progress::fact("Size", size(about.page))))
             .child(progress::fact("Keeps", if about.data > 0 { size(about.data) } else { "nothing yet".into() }))
+            .children(may)
     }
 }
 
@@ -578,6 +631,8 @@ impl Workspace {
 
     /// What apps' pages asked since the last look, to the thread that answers, and its answers back.
     pub(crate) fn applets_heard(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        // First: what an app lists is asked before its page's first call is.
+        self.applets_opened(window, cx);
         let mut loaded = Vec::new();
         for (pane, line) in self.web.applet_take() {
             let Some((ask, id)) = applets::ask(&line).zip(self.applet_in(pane)) else { continue };
@@ -659,6 +714,37 @@ impl Workspace {
         Some(place.page()).filter(|file| file.is_file())
     }
 
+    fn applet_hover(&self, app: &App) -> Card {
+        let may = self.model.applets.may(app).into_iter().map(|(line, answer)| (line.clone(), answer)).collect();
+        Card { app: app.clone(), file: self.applet_file(&app.id), may }
+    }
+
+    /// `i` in list mode: the selected app's hover, beside its row, until the next key.
+    pub(crate) fn applet_about(&mut self, was: Option<String>, cx: &mut Context<Self>) {
+        let id = self.model.selected_applet().filter(|id| was.as_ref() != Some(id));
+        let row = |id: &String| {
+            let at = self.model.applets.listed.iter().position(|app| app.id == *id)?;
+            self.marks.borrow().get(&Mark::Applet(at)).copied()
+        };
+        self.applets.about = id.and_then(|id| Some((id.clone(), row(&id)?)));
+        cx.notify();
+    }
+
+    /// What `i` shows, gone: whose it was.
+    pub(crate) fn applet_about_end(&mut self) -> Option<String> {
+        self.applets.about.take().map(|(id, _)| id)
+    }
+
+    pub(crate) fn render_applet_about(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (id, row) = self.applets.about.as_ref()?;
+        let app = self.model.applets.listed.iter().find(|app| app.id == *id)?;
+        let card = self.applet_hover(app);
+        self.model.selected_applet().filter(|of| of == id)?;
+        let card = div().occlude().child(cx.new(|_| card));
+        let beside = gpui::anchored().position(row.bottom_left()).snap_to_window_with_margin(px(8.));
+        Some(gpui::deferred(beside.child(card)))
+    }
+
     /// The Apps section: the workspace's repository's under its name, then Global, each a heading that folds over a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
     pub(crate) fn render_applets_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let home = config::user_home();
@@ -669,7 +755,7 @@ impl Workspace {
             self.virtual_row(Some(listed), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
                 let app = &this.model.applets.listed[at];
                 let name = cut_text(app.name.clone()).flex_1();
-                let (app_of, file) = (app.clone(), this.applet_file(&app.id));
+                let card = this.applet_hover(app);
                 // ⋯ on hover (always while sneak labels, or its menu open): Discuss.
                 let row_of = ListRow::Applet(app.id.clone());
                 let menu = MenuOf::Row(row_of.clone());
@@ -691,9 +777,7 @@ impl Workspace {
                     .child(this.controls.mark(format!("applet-row:{at}")))
                     .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx))
                     // None while its menu is open: it would cover the menu.
-                    .when(!menu_open, |row| {
-                        row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Card(app_of.clone(), file.clone()))))
-                    })
+                    .when(!menu_open, |row| row.tooltip(move |_, cx| AnyView::from(cx.new(|_| card.clone()))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::PageOpen { page: page.clone() }, this.input, window, cx);
                     }))
@@ -761,6 +845,7 @@ impl Workspace {
             self.applets.ready.iter().copied().filter(|pane| self.model.pane(*pane).is_some()).collect();
         serde_json::json!({
             "on": self.model.applets.on, "rows": rows, "ready": ready, "design": self.design_json(),
+            "about": self.applets.about.is_some(),
             "cards": std::env::var_os("OTTOSPACE_E2E").map(|_| self.applet_cards_json())
         })
     }

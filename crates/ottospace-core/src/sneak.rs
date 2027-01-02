@@ -54,7 +54,7 @@ pub fn permission(id: &str) -> bool {
         || ["applet-", "local-"]
             .iter()
             .filter_map(|card| id.strip_prefix(card))
-            .any(|button| ["allow:", "block:", "later:"].iter().any(|of| button.starts_with(of)))
+            .any(|button| ["allow:", "block:", "later:", "switch:"].iter().any(|of| button.starts_with(of)))
 }
 
 /// Why a client's sneak mode does not start over the new-task box: the user's letters are typing
@@ -418,7 +418,7 @@ mod tests {
             "copy-always:3.1",
         ]
         .map(String::from);
-        let ids: Vec<String> = [&card("applet")[..], &card("local"), &keyed].concat();
+        let ids: Vec<String> = [&card("applet")[..], &card("local"), &["applet-switch:3:0".into()], &keyed].concat();
         let drawn = |ids: &[String]| ids.iter().enumerate().map(|(n, id)| own(id, n as f64 * 30., 0.)).collect();
         let others = ["applet-menu:3", "close:3", "talk:chat-deny-note", "language:not", "copy-dismiss:3.1"];
         let all = [ids.clone(), others.map(String::from).to_vec()].concat();

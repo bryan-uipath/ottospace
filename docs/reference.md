@@ -2684,14 +2684,18 @@ pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
 <a id="an-apps-network"></a>**An app's network.** An app lists each host in its `app.json`: `"uses": {"network": {"api.example.com":
 {"access": "read"}}}`; `read` is `GET` and `HEAD`, `write` every method. A list with a word it does not know makes the app say so
-and stay shut. Listing only asks: the first call to a host puts a card over the app, **Allow** or **Block**, for that line alone.
-Only your click answers, never a key, a sneak label, a client or an agent; it stays until you do. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
+and stay shut. Listing only asks: as the app opens, one dialog over it lists every line you have not answered, whether or not a call needs it yet, each with a switch:
+**Allow selected**, or **Block all**; a line switched off is blocked. A single line has no switch: **Allow** or **Block**. What changes things on GitHub as you starts
+switched off, the rest on. The dialog also says where what the app has could go, and how long a yes holds. The page draws behind it, and a call for a line not answered waits.
+**Allow** works once every line was whole on show (with more than fit, `Scroll to see all 7`); **Block all** and × always. A pane with no room for a line and the buttons asks for a larger one instead.
+Only your click answers, never a key, a sneak label, a client or an agent, half a second after the dialog came or changed, and for Allow after the last line was seen, at the earliest. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
 app's folder; the ⋯ of its row and of its pane lists each (**Take back**, or **Ask again** for a no), at once: a call on its way ends.
-× is not now: nothing is kept, the call fails (`unavailable`), and that line is not asked in that pane again until you click in the app or open it anew.
+× is not now: nothing is kept, its calls fail (`unavailable`), and it asks as the app is next opened. Resting the pointer on the app's row, or `i` on it in list mode,
+shows each line it lists: allowed, blocked or not asked yet.
 
 | | |
 |---|---|
-| Asked again | A line changed or added, for that line. A folder deleted and made anew. For a repository's app, any file of its folder changed, by a pull too, but not by your own Keep; the page open meanwhile reaches nothing until opened again |
+| Asked again | A line changed or added, for that line, as the app next opens. A folder deleted and made anew. For a repository's app, any file of its folder changed, by a pull too, but not by your own Keep; the page open meanwhile reaches nothing until opened again |
 | Refused always | `http:`, a port, a login in the address, this Mac and its network (its addresses looked up first, and only those used), a host not listed, `Authorization`, `Cookie` and `Host` headers |
 | Redirects | Not followed: a 3xx is the answer |
 | Limits | 1 MB out, 5 MB back (`too_big`), 30 s, 4 at a time, only while the app shows |
@@ -2705,8 +2709,8 @@ the document as Taloplex read it, comments gone; one with a `"""` string is refu
 `If-None-Match` and `X-GitHub-Api-Version`; to `/graphql` it is always JSON. `write` lets it do all your `gh` can: merge, comment, push, delete. `gh` follows GitHub's own
 redirects, and looks its host up itself.
 
-Taloplex makes any other call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the card
-names each other one it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
+Taloplex makes any other call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the dialog
+names where that is: the hosts it asks for, those you allowed already and, for a draft, those its app lists besides, the first three of each by name. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
 looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
 
 <a id="an-apps-log"></a>**An app's log.** Taloplex's own [log](#the-log) says what went wrong in an app, with no code of the app's: its errors, a
@@ -2718,7 +2722,7 @@ numbers, `true` or `false`, at most 8 (else `bad_input`; over 1 KB `too_big`), a
 |---|---|
 | `app` | The first 8 digits of its id's SHA-256, as an id may be your words: `printf %s stand-up \| shasum -a 256` |
 | `draft` | It is the draft in Design, with limits of its own |
-| Limits | 20 lines an hour for each app and event, your own answers to its cards apart; the rest are counted (`app_dropped`), and the app is not told. The same error, failure or refusal again is one more line once the hour is over, with `n`: how many in all |
+| Limits | 20 lines an hour for each app and event, your own answers apart; the rest are counted (`app_dropped`), and the app is not told. The same error, failure or refusal again is one more line once the hour is over, with `n`: how many in all |
 
 An error's message and stack are the app's words, so they are kept apart, up to 20 different ones an hour: the newest 64 KB in `errors.txt`, beside what the app keeps (0600).
 **Show errors**, in the ⋯ of its row and of its pane, opens them, for you alone; Delete app… takes them too.

@@ -256,6 +256,13 @@ fn dialog_controls() -> Div {
         let row = dialog::choice_row(id(format!("choice-{name}")), radio, on, "Kind", Some("panel".into()), state);
         case(name, row)
     });
+    let switches =
+        [("switch on", true, State::Rest), ("switch off", false, State::Rest), ("switch focus", true, State::Focus)]
+            .map(|(name, on, state)| {
+                let row =
+                    dialog::switch_row(id(format!("switch-{name}")), on, "Read calendars", "Names and times.", state);
+                case(name, row.w(px(200.)))
+            });
     let tests = ["is", "contains", "starts with"]
         .map(|test| dialog::segment(id(format!("test-{test}")), test, None, test == "contains", State::Rest));
     let field = div()
@@ -275,6 +282,7 @@ fn dialog_controls() -> Div {
         .gap(px(theme::SPACE_2))
         .child(segments)
         .child(group("choice row", rows))
+        .child(group("switch row", switches))
         .child(group("field with a test", [case("contains, focused", field)]))
         .child(group("summary line", [case("headline", div().w(px(360.)).child(summary))]))
         .child(group("windows that match", [case("one of two", div().w(px(360.)).child(dialog::window_list(windows)))]))

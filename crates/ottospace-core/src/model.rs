@@ -1571,17 +1571,25 @@ pub enum Action {
         app: Option<crate::applets::App>,
         make: crate::applets::Make,
     },
-    /// An app's page asks for the network (`applets::grants`), as the shell read its files. The shell's alone.
+    /// An app opened, or its page asks for something (`applets::grants`), as the shell read its files. The shell's alone.
     AppletUse(crate::applets::grants::Use),
-    /// The user's Allow or Block on the card call `n` made over app pane `pane`; none: ×, not now.
+    /// The user's answer to dialog `n` over app pane `pane`: Allow (the lines switched on) or Block; none: ×, not now.
     AppletAnswer {
         pane: PaneId,
         n: u64,
         allowed: Option<bool>,
     },
-    /// The user clicked in the app in `pane`, where they had put a card off: it may ask again.
-    AppletClicked {
+    /// The user's click on the switch of line `at` in dialog `n` over app pane `pane`.
+    AppletSwitch {
         pane: PaneId,
+        n: u64,
+        at: usize,
+    },
+    /// Lines `rows` of dialog `n` over app pane `pane` were drawn whole. The shell's alone.
+    AppletSeen {
+        pane: PaneId,
+        n: u64,
+        rows: Vec<usize>,
     },
     /// Another document is in app pane `pane`: what the one before asked is nobody's.
     AppletGone {
@@ -5049,7 +5057,8 @@ impl Action {
             | Action::AppletMade { .. }
             | Action::AppletUse(_)
             | Action::AppletAnswer { .. }
-            | Action::AppletClicked { .. }
+            | Action::AppletSwitch { .. }
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -5980,7 +5989,8 @@ impl Action {
             | Action::DesignSaid { .. }
             | Action::AppletUse(_)
             | Action::AppletAnswer { .. }
-            | Action::AppletClicked { .. }
+            | Action::AppletSwitch { .. }
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -10354,8 +10364,9 @@ impl Model {
             Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
             Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
             Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-            Action::AppletAnswer { .. } | Action::AppletClicked { .. } => Some(crate::applets::grants::USERS_ALONE),
+            Action::AppletAnswer { .. } | Action::AppletSwitch { .. } => Some(crate::applets::grants::USERS_ALONE),
             Action::AppletUse(_)
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -12111,7 +12122,8 @@ impl Model {
             Action::AppletMade { app, make } => self.applet_made(app, make, effects),
             Action::AppletUse(asks) => self.applet_use(asks, effects),
             Action::AppletAnswer { pane, n, allowed } => self.applet_answer(pane, n, allowed, effects),
-            Action::AppletClicked { pane } => self.applet_clicked(pane),
+            Action::AppletSwitch { pane, n, at } => self.applet_switch(pane, n, at),
+            Action::AppletSeen { pane, n, rows } => self.applet_seen(pane, n, &rows),
             Action::AppletGone { pane } => self.applet_gone(pane, effects),
             Action::AppletKept { id, was, now } => self.applet_restamp(&id, &was, now, effects),
             Action::SetAppletGrants { kept } => self.applets.kept = kept,
@@ -19395,6 +19407,15 @@ impl Model {
         ListGroup::Apps(repo.map(folder))
     }
 
+    /// The app of list mode's selected row in Apps.
+    pub fn selected_applet(&self) -> Option<String> {
+        let at = self.list.filter(|_| self.sidebar() == Some(Section::Apps))?;
+        match self.list_rows().get(at)? {
+            ListRow::Applet(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
     /// Whether `group`'s rows are folded under its heading.
     pub fn is_folded(&self, group: &ListGroup) -> bool {
         self.groups_folded.contains(group)
@@ -21172,7 +21193,8 @@ mod tests {
         Action::AppletMade { .. },
         Action::AppletUse(_),
         Action::AppletAnswer { .. },
-        Action::AppletClicked { .. },
+        Action::AppletSwitch { .. },
+        Action::AppletSeen { .. },
         Action::AppletGone { .. },
         Action::AppletKept { .. },
         Action::SetAppletGrants { .. },
@@ -21963,11 +21985,9 @@ mod tests {
             },
             Action::AppletMade { app: None, make: crate::applets::Start::Words { words: text() }.into() },
             Action::AppletUse(crate::applets::grants::Use {
-                n: 1,
+                call: Some(crate::applets::grants::Called { n: 1, host: "api.example.com".into(), writes: false }),
                 pane: 1,
                 app: "wheel".into(),
-                host: "api.example.com".into(),
-                writes: false,
                 uses: Vec::new(),
                 stamp: "a".into(),
                 draft: false,
@@ -21975,7 +21995,8 @@ mod tests {
                 repo: None,
             }),
             Action::AppletAnswer { pane: 1, n: 1, allowed: Some(true) },
-            Action::AppletClicked { pane: 1 },
+            Action::AppletSwitch { pane: 1, n: 1, at: 0 },
+            Action::AppletSeen { pane: 1, n: 1, rows: vec![0] },
             Action::AppletGone { pane: 1 },
             Action::AppletKept { id: "wheel".into(), was: "a".into(), now: "b".into() },
             Action::SetAppletGrants { kept: Default::default() },
@@ -23977,10 +23998,11 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                    Action::AppletAnswer { .. } | Action::AppletSwitch { .. } => {
                         Some(crate::applets::grants::USERS_ALONE)
                     }
                     Action::AppletUse(_)
+                    | Action::AppletSeen { .. }
                     | Action::AppletGone { .. }
                     | Action::AppletKept { .. }
                     | Action::SetAppletGrants { .. }
@@ -35848,10 +35870,11 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                    Action::AppletAnswer { .. } | Action::AppletSwitch { .. } => {
                         Some(crate::applets::grants::USERS_ALONE)
                     }
                     Action::AppletUse(_)
+                    | Action::AppletSeen { .. }
                     | Action::AppletGone { .. }
                     | Action::AppletKept { .. }
                     | Action::SetAppletGrants { .. }

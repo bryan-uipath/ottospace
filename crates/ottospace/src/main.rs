@@ -8574,11 +8574,7 @@ impl Workspace {
             body = body
                 .on_mouse_down(
                     button,
-                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                        // Not the second press of a double click on ×, which lands on the page under it.
-                        if e.click_count == 1 {
-                            this.applet_pressed(id, window, cx);
-                        }
+                    cx.listener(move |this, e: &MouseDownEvent, _, _| {
                         send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
                     }),
                 )
@@ -8789,6 +8785,7 @@ impl Workspace {
             return; // ⌘ shortcuts still reach their bindings; ⌘⌃E leaves
         }
         cx.stop_propagation();
+        let about = self.applet_about_end();
         // Space on a changed file: done, or not.
         if key.key == "space"
             && !event.is_held
@@ -8879,10 +8876,13 @@ impl Workspace {
             Some(ListKey::Today) if self.model.sidebar() == Some(Section::Calendar) => {
                 Action::CalendarDay { step: DayStep::Today }
             }
+            Some(ListKey::About) if self.model.sidebar() == Some(Section::Apps) => {
+                return self.applet_about(about, cx);
+            }
             Some(ListKey::Base) if self.model.sidebar() == Some(Section::Changes) => {
                 return self.open_row_menu(MenuOf::ChangesBase, true, window, cx);
             }
-            Some(ListKey::Side(_) | ListKey::Today | ListKey::Base) | None => return,
+            Some(ListKey::Side(_) | ListKey::Today | ListKey::Base | ListKey::About) | None => return,
         };
         self.dispatch(action, self.input, window, cx);
         if self.model.sidebar() == Some(Section::Calendar) {
@@ -14379,6 +14379,7 @@ impl Render for Workspace {
             // Over everything of ottospace's own. It is never on while an app's window is.
             .children((!self.stage_menu_away()).then(|| self.render_row_menu(window, cx)).flatten())
             .children((!self.stage_robot_away()).then(|| self.render_agent_menu(window, cx)).flatten())
+            .children(self.render_applet_about(cx))
             .children(self.render_slot_dialog(cx))
             .children(self.render_pairing_dialog(cx))
             .children(self.render_week_focus(cx))

@@ -1990,11 +1990,13 @@ const MAKERS: &[Make] = &[
         let (pane, app) =
             if open.is_empty() { (g.pane(), "wheel".into()) } else { open[g.rng.below(open.len())].clone() };
         Action::AppletUse(crate::applets::grants::Use {
-            n: g.rng.below(1000) as u64,
+            call: g.rng.coin().then(|| crate::applets::grants::Called {
+                n: g.rng.below(1000) as u64,
+                host: g.name(&["a.example.com", "b.example.com", "c.example.com"]),
+                writes: g.rng.coin(),
+            }),
             pane,
             app,
-            host: g.name(&["a.example.com", "b.example.com", "c.example.com"]),
-            writes: g.rng.coin(),
             uses: g.applet_uses(),
             stamp: g.name(&["one", "two"]),
             draft: g.rng.coin(),
@@ -2003,11 +2005,20 @@ const MAKERS: &[Make] = &[
         })
     },
     |g| {
-        let up: Vec<_> = g.m.applets.cards.iter().filter_map(|card| Some((card.pane, *card.calls.first()?))).collect();
+        let up: Vec<_> = g.m.applets.cards.iter().map(|card| (card.pane, card.n)).collect();
         let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
         Action::AppletAnswer { pane, n, allowed: g.rng.coin().then(|| g.rng.coin()) }
     },
-    |g| Action::AppletClicked { pane: g.pane() },
+    |g| {
+        let up: Vec<_> = g.m.applets.cards.iter().map(|card| (card.pane, card.n)).collect();
+        let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
+        Action::AppletSwitch { pane, n, at: g.rng.below(3) }
+    },
+    |g| {
+        let up: Vec<_> = g.m.applets.cards.iter().map(|card| (card.pane, card.n)).collect();
+        let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
+        Action::AppletSeen { pane, n, rows: (0..g.rng.below(4)).collect() }
+    },
     |g| Action::AppletGone { pane: g.pane() },
     |g| {
         let (was, now) = (g.name(&["one", "two"]), g.name(&["one", "two"]));
@@ -4631,6 +4642,7 @@ const MAKERS: &[Make] = &[
             about: crate::applets::About {
                 repo: g.rng.coin().then(|| g.text()),
                 uses: g.applet_uses(),
+                stamp: g.rng.coin().then(|| g.name(&["one", "two"])),
                 ..Default::default()
             },
         };
@@ -11837,11 +11849,15 @@ impl Run {
                     let allowed = match &action {
                         Action::AppletAnswer { allowed, .. } => user && *allowed == Some(true),
                         Action::AppletUse(asks) => {
-                            let line = asks.uses.iter().find(|line| line.host == asks.host);
+                            let call = asks.call.as_ref();
+                            let line = asks.uses.iter().find(|line| call.is_some_and(|call| line.host == call.host));
                             let read = line.is_some_and(|line| line.access == crate::applets::grants::Access::Read);
                             let kept = m.applets.answered(&asks.app);
                             let yes = kept.iter().any(|answer| answer.allowed && Some(&answer.line) == line);
-                            origin == Origin::System && *n == asks.n && yes && !(asks.writes && (read || asks.draft))
+                            let fits = |call: &crate::applets::grants::Called| {
+                                *n == call.n && !(call.writes && (read || asks.draft))
+                            };
+                            origin == Origin::System && yes && call.is_some_and(fits)
                         }
                         _ => false,
                     };
@@ -13057,7 +13073,10 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
             _ if token == "Gh" => out += "crate::applets::grants::Login::Gh",
             // What an app asks to do, in `AppletUse` and `SetApplets`.
-            _ if matches!(token.as_str(), "Use" | "Line") && out.contains("Action::") && out.contains("Applet") => {
+            _ if matches!(token.as_str(), "Use" | "Called" | "Line")
+                && out.contains("Action::")
+                && out.contains("Applet") =>
+            {
                 out += &format!("crate::applets::grants::{token}")
             }
             // What a call's pane showed, inside `go`.

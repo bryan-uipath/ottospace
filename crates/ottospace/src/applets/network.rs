@@ -1,11 +1,13 @@
 //! `taloplex.fetch` in the shell: an app's request looked at against its files as they are now, asked of the core
-//! (`Action::AppletUse`), then made by `/usr/bin/curl`, or by the user's `gh` for a line with its login; and the card
-//! the user answers. The page never connects, and ottospace holds no token.
+//! (`Action::AppletUse`), then made by `/usr/bin/curl`, or by the user's `gh` for a line with its login; and the dialog
+//! the user answers, asked as an app opens. The page never connects, and ottospace holds no token.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
@@ -13,15 +15,16 @@ use std::time::{Duration, Instant};
 use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use ottospace_core::applets::fetch::{self, Request};
 use ottospace_core::applets::gh::{self, Asked};
-use ottospace_core::applets::grants::{Line, Use};
+use ottospace_core::applets::grants::{Called, Card, Line, Use};
 use ottospace_core::applets::log::{Did, SLOW_MS, Said, Who};
-use ottospace_core::applets::{self, Ask, Refused};
+use ottospace_core::applets::{Ask, Refused};
 use ottospace_core::{Action, Origin, PaneId, calendar, theme};
 
 use super::{Bound, Listed, Place, STORE, Work, script};
+use crate::look::rgb;
 use crate::{Workspace, ui, web};
 
-/// A card takes no click this soon after it came: one meant for the page under it.
+/// A dialog takes no click this soon after it came: one meant for the page under it.
 const ARMED: Duration = Duration::from_millis(ottospace_core::model::ask_bar::ARM_MS);
 
 /// A request on its way through: looked at, asked of the core, made.
@@ -39,17 +42,22 @@ pub(super) struct Call {
     listed: bool,
 }
 
-/// What an app's files said as its page asked.
+/// What an app's files said as it opened, or its page asked.
 pub(super) struct Looked {
     app: String,
-    call: Call,
+    pane: PaneId,
+    doc: String,
+    /// None: it opened.
+    call: Option<Box<Call>>,
     /// Its page was a draft in Design.
     draft: bool,
     /// The repository it is of.
     repo: Option<String>,
-    /// Its lines, stamp and whether it keeps something; or why it is refused.
-    found: Result<(Vec<Line>, String, bool), Refused>,
+    found: Result<Found, Refused>,
 }
+
+/// An app's lines, its stamp and whether it keeps something.
+type Found = (Vec<Line>, String, bool);
 
 /// One being made.
 struct Running {
@@ -79,13 +87,80 @@ pub(super) struct Came {
     ms: u64,
 }
 
+/// A part of the dialog, clicked.
+#[derive(Clone, Copy)]
+enum Press {
+    Allow,
+    Block,
+    /// ×
+    Later,
+    Switch(usize),
+}
+
 #[derive(Default)]
 pub(super) struct Network {
     last: u64,
     waiting: HashMap<u64, (String, Call)>,
     running: HashMap<u64, Running>,
-    /// When each card was first drawn.
-    seen: std::cell::RefCell<HashMap<(PaneId, u64), (Instant, bool)>>,
+    /// The dialog drawn over each pane.
+    seen: RefCell<HashMap<PaneId, Seen>>,
+    /// The document last looked at as it opened, by pane.
+    opened: HashMap<PaneId, String>,
+}
+
+/// A dialog as drawn.
+struct Seen {
+    /// Its number (`Card.n`).
+    n: u64,
+    /// Since when it is up, and since when every line of it was seen (`Card::seen`).
+    since: Instant,
+    whole: Option<Instant>,
+    fits: Fits,
+    lines: gpui::ScrollHandle,
+    /// The lines the log was told were asked.
+    told: Vec<Line>,
+}
+
+impl Seen {
+    fn new(n: u64) -> Self {
+        let lines = gpui::ScrollHandle::new();
+        Self { n, since: Instant::now(), whole: None, fits: Fits::Unknown, lines, told: Vec::new() }
+    }
+}
+
+/// Whether a pane has the room to ask: for any one line whole, with the buttons.
+#[derive(Clone, Copy, PartialEq)]
+enum Fits {
+    /// Not laid out yet.
+    Unknown,
+    No,
+    Yes,
+}
+
+/// What of a dialog a frame laid out whole: its lines, and how many of its parts can't be.
+#[derive(Default)]
+struct Laid {
+    whole: Vec<usize>,
+    cut: usize,
+}
+
+/// Notes in `laid` whether what it covers is whole on show: line `at`, or (none) a part that never scrolls.
+fn lays(laid: &Rc<RefCell<Laid>>, at: Option<usize>) -> impl IntoElement + use<> {
+    let laid = laid.clone();
+    let note = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
+        let mask = window.content_mask().bounds;
+        let slack = px(0.5);
+        let across = bounds.left() >= mask.left() - slack && bounds.right() <= mask.right() + slack;
+        let whole = across && bounds.top() >= mask.top() - slack && bounds.bottom() <= mask.bottom() + slack;
+        let mut laid = laid.borrow_mut();
+        match at {
+            Some(at) if whole => laid.whole.push(at),
+            // Scrolled out of view, it may yet be; taller than its room, never.
+            Some(_) => laid.cut += usize::from(!across || bounds.size.height > mask.size.height + slack),
+            None => laid.cut += usize::from(!whole),
+        }
+    };
+    gpui::canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
 }
 
 /// An address and its host, as it is asked for: `https:`, a name, no port or login of its own. No fragment.
@@ -105,54 +180,60 @@ impl Call {
         Ok(Self { pane, ask, request, url, host, gh: None, who, listed: false })
     }
 
-    /// App `id`'s files now, on the thread that answers pages. `design`: as in `Work`;
-    /// `served`: the page the user saw (a draft's: the one Design was opened on), which a repository's file must still
-    /// be; `bound`: where it keeps its data.
-    pub(super) fn look(
-        mut self,
-        app: String,
-        place: &Place,
-        design: Option<Listed>,
-        served: Option<Arc<[u8]>>,
-        bound: &Bound,
-    ) -> Looked {
-        let found = (|| {
-            if place.linked() {
-                return None;
-            }
-            let stamp = || ottospace_routines::applets::contents(&place.dir);
-            let before = place.in_a_repo().then(stamp);
-            let uses = super::uses(place, design.as_ref()).ok()?;
-            // It may have read what every checkout keeps: opened again, it has its own.
-            if bound.shared && !uses.is_empty() {
-                return None;
-            }
-            let stamp = if place.in_a_repo() {
-                // The page shown may be of the files before a pull: it has no part in what is allowed now.
-                let file = crate::collect::read_plain(&place.page(), web::MAX_PAGE)?;
-                if served.as_deref() != Some(&file[..]) {
-                    return None;
-                }
-                // Read twice: a pull between is no part of what is asked.
-                before.flatten().filter(|before| stamp().as_ref() == Some(before))?
-            } else {
-                ottospace_routines::applets::which(&place.dir)?
-            };
-            // All it may have read: the checkouts' too, by a page of it before it listed anything.
-            let kept = |dir: &PathBuf| dir.join(STORE).symlink_metadata().is_ok_and(|meta| meta.len() > 2);
-            let keeps = [&bound.data, &place.shared, &place.alone].into_iter().any(kept);
-            Some((uses, stamp, keeps))
-        })();
-        let found = found.ok_or(Refused::Unavailable).and_then(|found| {
-            self.listed = found.0.iter().any(|line| line.host == self.host);
-            // Parsed before it is asked: whether it writes is in its document.
-            if found.0.iter().any(|line| line.host == self.host && line.login.is_some()) {
-                self.gh = Some(gh::asked(&self.request, &self.url)?);
-            }
-            Ok(found)
-        });
-        Looked { app, call: self, draft: design.is_some(), repo: place.repo.clone(), found }
+    /// Whether it may be asked of the core, by what was `found`; and who makes it.
+    fn fits(&mut self, found: Found) -> Result<Found, Refused> {
+        self.listed = found.0.iter().any(|line| line.host == self.host);
+        // Parsed before it is asked: whether it writes is in its document.
+        if found.0.iter().any(|line| line.host == self.host && line.login.is_some()) {
+            self.gh = Some(gh::asked(&self.request, &self.url)?);
+        }
+        Ok(found)
     }
+}
+
+/// The files of the app at `place` now, on the thread that answers pages. `design`: as in `Work`;
+/// `served`: the page the user saw (a draft's: the one Design was opened on), which a repository's file must still
+/// be; `bound`: where it keeps its data.
+fn found(place: &Place, design: Option<&Listed>, served: Option<&[u8]>, bound: &Bound) -> Option<Found> {
+    if place.linked() {
+        return None;
+    }
+    let stamp = || ottospace_routines::applets::contents(&place.dir);
+    let before = place.in_a_repo().then(stamp);
+    let uses = super::uses(place, design).ok()?;
+    // It may have read what every checkout keeps: opened again, it has its own.
+    if bound.shared && !uses.is_empty() {
+        return None;
+    }
+    let stamp = if place.in_a_repo() {
+        // The page shown may be of the files before a pull: it has no part in what is allowed now.
+        let file = crate::collect::read_plain(&place.page(), web::MAX_PAGE)?;
+        if served != Some(&file[..]) {
+            return None;
+        }
+        // Read twice: a pull between is no part of what is asked.
+        before.flatten().filter(|before| stamp().as_ref() == Some(before))?
+    } else {
+        ottospace_routines::applets::which(&place.dir)?
+    };
+    // All it may have read: the checkouts' too, by a page of it before it listed anything.
+    let kept = |dir: &PathBuf| dir.join(STORE).symlink_metadata().is_ok_and(|meta| meta.len() > 2);
+    let keeps = [&bound.data, &place.shared, &place.alone].into_iter().any(kept);
+    Some((uses, stamp, keeps))
+}
+
+/// App `app`'s files, for its `call` or as it opened (`found`). None: it opened and lists nothing.
+pub(super) fn look(of: super::Look, design: Option<&Listed>, bound: &Bound) -> Option<Looked> {
+    let super::Look { app, pane, doc, mut call, place, served } = of;
+    if call.is_none() && super::uses(&place, design).is_ok_and(|uses| uses.is_empty()) {
+        return None;
+    }
+    let found = found(&place, design, served.as_deref(), bound).ok_or(Refused::Unavailable);
+    let found = found.and_then(|found| match &mut call {
+        Some(call) => call.fits(found),
+        None => Ok(found),
+    });
+    Some(Looked { app, pane, doc, call, draft: design.is_some(), repo: place.repo, found })
 }
 
 /// A file only this user reads, gone with its guard: a body, which curl reads by its path.
@@ -255,48 +336,82 @@ fn by_gh(asked: Asked, stop: &AtomicBool) -> Result<Answer, Refused> {
 impl Workspace {
     /// A page's request, to be looked at on the thread that answers pages.
     pub(super) fn applet_fetch(&mut self, app: &str, call: Call) {
-        let pane = call.pane;
+        self.applet_look(app, call.pane, call.ask.doc.clone(), Some(Box::new(call)));
+    }
+
+    fn applet_look(&mut self, app: &str, pane: PaneId, doc: String, call: Option<Box<Call>>) {
         let Some(place) = self.applet_place(app) else { return };
         let design = self.applet_listed(pane);
         let served = if design.is_some() { self.applet_seen() } else { self.web.served(pane) };
-        let _ = self.applets.calls.send(Work::Look(app.to_string(), Box::new(call), place, design, served));
+        let look = super::Look { app: app.into(), pane, doc, call, place, served };
+        let _ = self.applets.calls.send(Work::Look(Box::new(look), design));
     }
 
-    /// An app's files were read: its call goes to the core, which says whether it may (`applet_may`).
+    /// Each app page that is another document since the last look: what it lists and is not answered is asked.
+    pub(super) fn applets_opened(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let of = |pane: PaneId| Some((pane, self.applet_in(pane)?, self.web.applet_doc_of(pane)?));
+        let open: Vec<_> = self.model.panes.iter().filter_map(|pane| of(pane.id)).collect();
+        let gone = |pane: &PaneId, _: &mut String| open.iter().all(|(of, ..)| of != pane);
+        let gone: Vec<PaneId> = self.applets.network.opened.extract_if(gone).map(|(pane, _)| pane).collect();
+        for pane in gone {
+            self.dispatch(Action::AppletGone { pane }, Origin::System, window, cx);
+        }
+        for (pane, app, doc) in open {
+            if self.applets.network.opened.insert(pane, doc.clone()).as_ref() != Some(&doc) {
+                self.applet_look(&app, pane, doc, None);
+            }
+        }
+    }
+
+    /// An app's files were read: the core asks what it lists, or says whether its call may (`applet_may`).
     pub(super) fn applet_looked(&mut self, looked: Looked, window: &Window, cx: &mut Context<Self>) {
-        let Looked { app, call, draft, repo, found } = looked;
+        let Looked { app, pane, doc, call, draft, repo, found } = looked;
         // Its page is another meanwhile, or in Design or out of it: what was read is not of what it is now.
-        let same = self.web.applet_doc(call.pane, &call.ask.doc).is_some() && self.applet_draft_in(call.pane) == draft;
-        let (uses, stamp, keeps) = match found {
-            Ok(found) if same => found,
-            Ok(_) => return self.applet_refused(&call, Refused::Unavailable),
-            Err(why) => return self.applet_refused(&call, why),
+        let same = self.web.applet_doc(pane, &doc).is_some() && self.applet_draft_in(pane) == draft;
+        let (uses, stamp, keeps) = match found.and_then(|found| same.then_some(found).ok_or(Refused::Unavailable)) {
+            Ok(found) => found,
+            Err(why) => {
+                if let Some(call) = call {
+                    self.applet_refused(&call, why);
+                }
+                return;
+            }
         };
         let network = &mut self.applets.network;
-        network.last += 1;
-        let (n, pane) = (network.last, call.pane);
-        let (host, writes) = (call.host.clone(), call.gh.as_ref().map_or(!call.request.method.reads(), |gh| gh.writes));
-        network.waiting.insert(n, (app.clone(), call));
-        let asks = Use { n, pane, app, host, writes, uses, stamp, draft, keeps, repo };
+        let call = call.map(|call| {
+            network.last += 1;
+            let writes = call.gh.as_ref().map_or(!call.request.method.reads(), |gh| gh.writes);
+            let called = Called { n: network.last, host: call.host.clone(), writes };
+            network.waiting.insert(called.n, (app.clone(), *call));
+            called
+        });
+        let asks = Use { call, pane, app, uses, stamp, draft, keeps, repo };
         self.dispatch(Action::AppletUse(asks), Origin::System, window, cx);
         cx.notify();
     }
 
-    /// Each card drawn, to the log, once: one behind another in its pane was not asked yet.
+    /// Each line of a dialog drawn, to the log, once: one behind another tab was not asked yet.
     pub(super) fn applets_asked(&mut self) {
         let seen = self.applets.network.seen.get_mut();
-        let new = |card: &&applets::grants::Card| {
-            let of = card.calls.first().and_then(|n| seen.get_mut(&(card.pane, *n)));
-            of.is_some_and(|(_, told)| !std::mem::replace(told, true))
-        };
-        for card in self.model.applets.cards.iter().filter(new).cloned().collect::<Vec<_>>() {
-            self.applet_card_said(card, Did::Asked);
+        let mut asked = Vec::new();
+        for card in &self.model.applets.cards {
+            let drawn = |seen: &&mut Seen| seen.n == card.n && seen.fits == Fits::Yes;
+            let Some(seen) = seen.get_mut(&card.pane).filter(drawn) else { continue };
+            for line in card.lines.iter().map(|asked| &asked.line) {
+                if !seen.told.contains(line) {
+                    seen.told.push(line.clone());
+                    asked.push((card.app.clone(), card.pane, line.clone()));
+                }
+            }
+        }
+        for (app, pane, line) in asked {
+            self.applet_line_said(&app, pane, line, Did::Asked);
         }
     }
 
-    fn applet_card_said(&mut self, card: applets::grants::Card, did: Did) {
-        let who = self.applet_who(&card.app, Some(card.pane));
-        self.applet_said(&who, &Said::Permission { host: card.line.host.clone(), line: Some(card.line), did });
+    fn applet_line_said(&mut self, app: &str, pane: PaneId, line: Line, did: Did) {
+        let who = self.applet_who(app, Some(pane));
+        self.applet_said(&who, &Said::Permission { host: line.host.clone(), line: Some(line), did });
     }
 
     fn applet_refused(&mut self, call: &Call, why: Refused) {
@@ -377,72 +492,160 @@ impl Workspace {
         }
     }
 
-    /// A button of `pane`'s card (`applet-<name>:<pane>`), clicked: it has no sneak label (`sneak::permission`).
-    fn click_applet_card(&mut self, name: &str, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
-        let first = |card: &&applets::grants::Card| card.pane == pane;
-        let card = self.model.applets.cards.iter().find(first);
-        let Some((n, card)) = card.and_then(|card| Some((*card.calls.first()?, card.clone()))) else { return };
-        let seen = self.applets.network.seen.borrow().get(&(pane, n)).copied();
-        if seen.is_some_and(|(since, _)| since.elapsed() >= ARMED) {
-            self.applets_asked();
-            // × is no answer: neither yes nor no.
-            let (allowed, did) = match name {
-                "allow" => (Some(true), Did::Allowed),
-                "block" => (Some(false), Did::Refused),
-                _ => (None, Did::Later),
-            };
-            self.dispatch(Action::AppletAnswer { pane, n, allowed }, self.input, window, cx);
-            // Only the user's is taken: the card is then gone.
-            if !self.model.applets.cards.iter().any(|card| card.calls.first() == Some(&n)) {
-                self.applet_card_said(card, did);
+    /// A button or switch of `pane`'s dialog (`applet-<name>:<pane>`), clicked: it has no sneak label
+    /// (`sneak::permission`).
+    fn click_applet_card(&mut self, press: Press, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
+        let Some(card) = self.model.applets.cards.iter().find(|card| card.pane == pane).cloned() else { return };
+        let n = card.n;
+        let past = |since: Instant| since.elapsed() >= ARMED;
+        let armed = |seen: &Seen| {
+            let all = !matches!(press, Press::Allow) || seen.whole.is_some_and(past);
+            seen.n == n && seen.fits == Fits::Yes && past(seen.since) && all
+        };
+        if !self.applets.network.seen.borrow().get(&pane).is_some_and(armed) {
+            return;
+        }
+        self.applets_asked();
+        // × is no answer: neither yes nor no.
+        let allowed = match press {
+            Press::Switch(at) => {
+                self.dispatch(Action::AppletSwitch { pane, n, at }, self.input, window, cx);
+                return cx.notify();
             }
+            Press::Allow => Some(true),
+            Press::Block => Some(false),
+            Press::Later => None,
+        };
+        self.dispatch(Action::AppletAnswer { pane, n, allowed }, self.input, window, cx);
+        // Only the user's is taken: the dialog is then gone.
+        if !self.model.applets.cards.iter().any(|card| card.n == n) {
+            let one = card.lines.len() == 1;
+            for asked in card.lines {
+                let did = match allowed {
+                    None => Did::Later,
+                    Some(true) if asked.on || one => Did::Allowed,
+                    Some(_) => Did::Refused,
+                };
+                self.applet_line_said(&card.app, pane, asked.line, did);
+            }
+        }
+        cx.notify();
+    }
+
+    /// What a frame laid out of dialog `n` of `pane`: whether its pane has the room, and the lines drawn whole.
+    fn applet_laid(&mut self, pane: PaneId, n: u64, laid: &Laid, window: &Window, cx: &mut Context<Self>) {
+        let fits = if laid.cut > 0 { Fits::No } else { Fits::Yes };
+        let mut all = self.applets.network.seen.borrow_mut();
+        let Some(seen) = all.get_mut(&pane).filter(|seen| seen.n == n) else { return };
+        if seen.fits != fits {
+            (seen.fits, seen.since) = (fits, Instant::now());
+            return cx.notify();
+        }
+        drop(all);
+        let card = self.model.applets.cards.iter().find(|card| card.pane == pane && card.n == n);
+        let new = |at: &usize| card.is_some_and(|card| card.lines.get(*at).is_some_and(|asked| !asked.seen));
+        let rows: Vec<usize> = laid.whole.iter().copied().filter(new).collect();
+        if fits == Fits::Yes && !rows.is_empty() {
+            self.dispatch(Action::AppletSeen { pane, n, rows }, Origin::System, window, cx);
             cx.notify();
         }
     }
 
-    /// The user's press in `pane`'s page, before the page hears it: an app may ask again for what they put off.
-    pub(crate) fn applet_pressed(&mut self, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
-        // While a picture is annotated the page gets no press (`web_body`).
-        let heard = self.input == Origin::User && self.model.annotated().is_none();
-        if heard && self.model.applets.put_off(pane) {
-            self.dispatch(Action::AppletClicked { pane }, self.input, window, cx);
-        }
-    }
-
-    /// `pane`'s oldest card, over the top of its app. It takes no key: ↵ typed for the app answers nothing.
+    /// `pane`'s dialog, over the top of its app. It takes no key: ↵ typed for the app answers nothing. Allow does nothing
+    /// until each line was whole on show; in a pane with no room for that, it asks for a larger one instead.
     pub(crate) fn render_applet_card(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let cards = &self.model.applets.cards;
-        let card = cards.iter().find(|card| card.pane == pane)?;
-        let n = *card.calls.first()?;
         let mut seen = self.applets.network.seen.borrow_mut();
-        seen.retain(|(of, n), _| cards.iter().any(|card| card.pane == *of && card.calls.first() == Some(n)));
-        seen.entry((pane, n)).or_insert_with(|| (Instant::now(), false));
+        seen.retain(|of, _| cards.iter().any(|card| card.pane == *of));
+        let card = cards.iter().find(|card| card.pane == pane)?;
+        let n = card.n;
+        let seen = seen.entry(pane).or_insert_with(|| Seen::new(n));
+        if seen.n != n {
+            *seen = Seen { told: std::mem::take(&mut seen.told), fits: seen.fits, ..Seen::new(n) };
+        }
+        if card.seen() && seen.whole.is_none() {
+            seen.whole = Some(Instant::now());
+        }
+        let (fits, lines) = (seen.fits, seen.lines.clone());
+        let laid = Rc::new(RefCell::new(Laid::default()));
         let mark = |name: &str| self.controls.mark(format!("applet-{name}:{pane}"));
-        let click = |name: &'static str| {
+        let click = |press: Press| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                this.click_applet_card(name, pane, window, cx);
+                this.click_applet_card(press, pane, window, cx);
             })
         };
-        let button = |id: &'static str, name: &'static str, look: ui::Button| {
-            let action = ui::dialog::action(id, look, &[], ui::State::Rest);
-            action.child(mark(name)).on_click(click(name)).into_any_element()
+        // Neither is filled: what the user lets an app do is theirs to weigh (`docs/ai/ui.md`).
+        let button = |id: &'static str, name: &'static str, label: &'static str, press: Press, state: ui::State| {
+            let action = ui::dialog::action(id, ui::Button::Secondary(label.into()), &[], state).flex_none();
+            action.child(mark(name)).child(lays(&laid, None)).on_click(click(press)).into_any_element()
         };
-        let close = ui::dialog::close("applet-later", ui::State::Rest).child(mark("later")).on_click(click("later"));
-        let block = button("applet-block", "block", ui::Button::Secondary("Block".into()));
-        let allow = button("applet-allow", "allow", ui::Button::Primary("Allow".into()));
-        let actions = ui::dialog::actions(None, None, vec![block, allow]);
-        let title = card.title(self.model.applets.name(&card.app));
-        let words = card.consequence();
-        let card = ui::dialog::frame(ui::dialog::QUESTION, title, Some(words.into()), close, None, actions);
-        let place = div().absolute().top_0().left_0().w_full().p(px(theme::SPACE_2)).flex();
-        Some(place.child(card.max_w_full().occlude()))
+        let close = ui::dialog::close("applet-later", ui::State::Rest).child(mark("later"));
+        let close = close.on_click(click(Press::Later));
+        let one = card.lines.len() == 1;
+        let (block, allow) = if one { ("Block", "Allow") } else { ("Block all", "Allow selected") };
+        let (state, why) = match card.seen() {
+            true => (ui::State::Rest, None),
+            false => (ui::State::Disabled, (!one).then(|| format!("Scroll to see all {}", card.lines.len()).into())),
+        };
+        let actions = vec![
+            button("applet-block", "block", block, Press::Block, ui::State::Rest),
+            button("applet-allow", "allow", allow, Press::Allow, state),
+        ];
+        let actions = ui::dialog::actions(None, why, actions).flex_none().relative().child(lays(&laid, None));
+        let muted = |text: String| div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::MUTED)).child(text);
+        let goes = div().text_size(px(theme::TEXT_XS)).font_weight(gpui::FontWeight::SEMIBOLD).child(card.goes());
+        let row = |(at, asked): (usize, &ottospace_core::applets::grants::Asked)| {
+            if one {
+                let means = muted(asked.line.means().into());
+                return means.relative().flex_none().child(lays(&laid, Some(at))).into_any_element();
+            }
+            let (label, says) = (asked.line.label(), asked.line.means());
+            let row = ui::dialog::switch_row(("applet-switch", at), asked.on, label, says, ui::State::Rest);
+            let row = row.child(self.controls.mark(format!("applet-switch:{pane}:{at}"))).child(lays(&laid, Some(at)));
+            row.on_click(click(Press::Switch(at))).into_any_element()
+        };
+        let rows = div().id("applet-lines").min_h_0().flex().flex_col().gap(px(theme::SPACE_1)).overflow_y_scroll();
+        // As wide as the dialog: it clips, its rows reach past the text, and its bar is beside their switches.
+        let rows = rows.px(px(theme::SPACE_4));
+        let rows = rows.track_scroll(&lines).children(card.lines.iter().enumerate().map(row));
+        let rows = self.bars.tracked(&format!("applet-lines:{pane}"), rows, &lines, theme::RAISED);
+        let rows = rows.mx(px(-theme::SPACE_4));
+        // Never under a fold: where it could go is read before a yes.
+        let foot = div().flex_none().relative().flex().flex_col().gap(px(theme::SPACE_1_5)).child(goes);
+        let foot = foot.child(muted(card.until())).child(lays(&laid, None));
+        let body = div().min_h_0().child(rows).child(foot);
+        let name = self.model.applets.name(&card.app);
+        let shown = ui::dialog::frame(ui::dialog::QUESTION, card.title(name), None, close, Some(body), actions);
+        let shown = shown.relative().max_w_full().max_h_full().child(lays(&laid, None));
+        let shown = if fits == Fits::Yes { shown.occlude() } else { shown.invisible() };
+        let small = (fits == Fits::No).then(|| {
+            let says =
+                format!("“{}” needs your answer. Make this pane larger to see what it asks.", name.replace('”', "'"));
+            let says = crate::dialog::floating(ui::dialog::QUESTION).p(px(theme::SPACE_2)).child(muted(says));
+            div().absolute().top_0().left_0().w_full().p(px(theme::SPACE_2)).child(says.max_w_full().occlude())
+        });
+        // After the rest is laid out: what of it was whole.
+        let this = cx.entity().downgrade();
+        let over = move |_, window: &mut Window, cx: &mut gpui::App| {
+            window.defer(cx, move |window, cx| {
+                let laid = laid.take();
+                let _ = this.update(cx, |this, cx| this.applet_laid(pane, n, &laid, window, cx));
+            });
+        };
+        let over = gpui::canvas(over, |_, _, _, _| {}).absolute().size_0();
+        let place = div().absolute().top_0().left_0().size_full().overflow_hidden().p(px(theme::SPACE_2));
+        Some(place.flex().items_start().child(shown).children(small).child(over))
     }
 
-    /// Test runs only: the cards up, by pane and line, and where Allow is drawn.
+    /// Test runs only: the dialogs up, by pane, each line with its switch, and where Allow is drawn.
     pub(super) fn applet_cards_json(&self) -> serde_json::Value {
-        let card = |card: &applets::grants::Card| {
+        let card = |card: &Card| {
             let allow = self.controls.bounds(&format!("applet-allow:{}", card.pane)).map(crate::rect);
-            serde_json::json!({ "pane": card.pane, "asks": card.line.words(), "allow": allow })
+            let line = |of: &ottospace_core::applets::grants::Asked| serde_json::json!({ "asks": of.line.words(), "on": of.on });
+            let lines: Vec<serde_json::Value> = card.lines.iter().map(line).collect();
+            let seen = self.applets.network.seen.borrow();
+            let small = seen.get(&card.pane).is_some_and(|seen| seen.fits == Fits::No);
+            serde_json::json!({ "pane": card.pane, "lines": lines, "allow": allow, "seen": card.seen(), "small": small })
         };
         self.model.applets.cards.iter().map(card).collect()
     }
@@ -450,16 +653,13 @@ impl Workspace {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use ottospace_core::applets;
+
     use super::*;
 
     /// Whether an app at `place`, its page `served`, may go on to be asked for: then whether it already keeps something.
     pub(crate) fn looked(place: &Place, design: Option<Listed>, served: Option<&[u8]>, bound: &Bound) -> Option<bool> {
-        let ask = r#"{"token":"0123456789abcdef","id":1,"op":"fetch","value":"{\"url\":\"https://a.example.com/\",\"method\":\"GET\",\"headers\":[]}"}"#;
-        let ask = applets::ask(ask).unwrap();
-        let Ok(applets::Call::Fetch(request)) = ask.call.clone() else { panic!("{ask:?}") };
-        let who = Who { app: "1a2b3c4d".into(), draft: false, repo: false };
-        let call = Call::new(who, 1, ask, request).unwrap();
-        call.look("a".into(), place, design, served.map(Arc::from), bound).found.ok().map(|(_, _, keeps)| keeps)
+        found(place, design.as_ref(), served, bound).map(|(_, _, keeps)| keeps)
     }
 
     #[test]

@@ -48,9 +48,9 @@ Bryan, 2026-12-29: "a set of permissions for apps too (network, agent, etc)".
 | `windows` | `taloplex.windows` | by app, read only |
 
 **One mechanism for every kind** (Bryan, 2026-12-30: "a general permission mechanism … is it ok that it: fetches, uses gh,
-can read app windows or web panes, can read tasks, etc"). Proposed. Built today for `network` alone (#1888), its login in #1889:
-the list in `app.json`, the card, the answers in `apps.json`, Take back. A kind adds a line to those, never a card or a file
-of its own.
+can read app windows or web panes, can read tasks, etc"). Built today for `network` alone, its login too:
+the list in `app.json`, the dialog, the answers in `apps.json`, the row's hover, Take back. A kind adds a line to those, never
+a dialog or a file of its own.
 
 | Kind | Asked for each | Levels | What it gives away |
 |---|---|---|---|
@@ -74,11 +74,14 @@ of its own.
 - **For apps alone.** `config.ts` runs as you once turned on ([taloplex-api.md](../taloplex-api.md), "Trust stays apart").
 
 - **Asked as the app opens, all in one dialog** (Bryan, 2026-12-31: "we should just be presented with the full list when we
-  start the app"; until that is built, a card for each at its first use, #1888). It lists every line of `uses` not answered
+  start the app"). It lists every line of `uses` not answered
   yet: what it lets the app do, a switch for each, then one line for where what it reads could go, all of them together.
   - Block all, or Allow selected: a line left off is blocked. × is "not now": nothing is kept, and it asks as the app next
     opens.
-  - Proposed: a line that acts as you or runs code starts switched off.
+  - A line that changes things as you or runs code starts switched off. Writing to a host without a login starts on: it
+    is no act of yours.
+  - What carries your login is listed first. Allow works once every line was whole on show; a pane with no room for one line
+    and the buttons asks for a larger one. A host is whole in its own row; the last line names three, then how many more.
   - One line alone is the plain card: Block, Allow.
   - A line the app adds later is asked alone, as it next opens.
   - The page draws behind it. A call that needs a line not answered waits; a blocked one fails with `not_approved`, and is
