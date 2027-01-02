@@ -1,0 +1,18 @@
+# An app that lists more than its pane shows (`apps` flag): Allow waits until each line was on show, before and after the
+# user's wheel; then a pane with no room to ask in.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_CURL":"/usr/bin/false","OTTOSPACE_GH":"/usr/bin/false"}}
+{"write":"home/apps/board/app.json","text":"{\"name\": \"Review board\", \"uses\": {\"network\": {\"api.github.com\": {\"login\": \"gh\", \"access\": \"read\"}, \"calendar.example.com\": {\"access\": \"read\"}, \"chat.example.com\": {\"access\": \"write\"}, \"builds.example.com\": {\"access\": \"read\"}, \"wiki.example.com\": {\"access\": \"read\"}, \"on-call.example.com\": {\"access\": \"read\"}, \"a-long-name-for-a-made-up-host.reports.example.com\": {\"access\": \"read\"}, \"deploys.example.com\": {\"access\": \"read\"}, \"forms.example.com\": {\"access\": \"read\"}, \"incidents.example.com\": {\"access\": \"read\"}, \"maps.example.com\": {\"access\": \"read\"}, \"polls.example.com\": {\"access\": \"read\"}, \"rooms.example.com\": {\"access\": \"read\"}}}}","first":true}
+{"write":"home/apps/board/index.html","text":"<body style='padding:32px 32px 32px 420px'><h1>Review board</h1><p>Three to read.</p><script type=module>taloplex.ready(); for (const host of ['api.github.com', 'chat.example.com']) taloplex.fetch('https://' + host + '/').catch(() => {})</script>","first":true}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":1}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":3000}
+{"shot":"more"}
+{"wheel":{"rect":"apps_bar.cards.0.allow"},"at":[0.5,-12],"dy":-40}
+{"sleep_ms":1200}
+{"shot":"scrolled"}
+{"cmd":"split","axis":"down","kind":"empty"}
+{"cmd":"focus","pane":1}
+{"cmd":"split","axis":"down","kind":"empty"}
+{"sleep_ms":1200}
+{"shot":"small"}

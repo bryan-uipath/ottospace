@@ -1218,7 +1218,7 @@ impl Model {
         }
         self.settle_spot(None, effects);
         let keyboard = self.keyboard_viewer();
-        // Under the sneak labels it stays: two of them are its question's.
+        // Under the sneak labels it stays: one of them is its question's.
         let sneaks = self.mode() == Mode::Sneak;
         let focused = self.focused;
         let keys = move |pane: PaneId| keyboard == Some(pane) || sneaks && (focused == Some(pane) || pane == RAIL);
@@ -1442,7 +1442,7 @@ mod tests {
             }
             assert_eq!((repos(&m).len(), shows(&m)), (0, Some(&Shows::Trust { repo: APP.into() })), "{origin:?}");
         }
-        // The labels over it, two of them its own, leave it be.
+        // The labels over it, one of them its own, leave it be.
         for labels in [Action::SneakEnter { targets: Vec::new() }, Action::LeaveSneak] {
             m.update(labels.sent_by(Origin::User));
             assert_eq!(shows(&m), Some(&Shows::Trust { repo: APP.into() }));

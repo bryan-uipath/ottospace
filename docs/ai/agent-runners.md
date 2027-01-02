@@ -106,8 +106,8 @@ session: the drawer stops its structured process first.
   (`control_cancel_request`, `serverRequest/resolved`) disappears. Granting more than one call
   stays a TUI or settings act until the stage below.
 - Neither CLI times out a prompt: the task shows "Needs you" while one waits.
-- The permission mode and approval policy are the user's own settings, as in the TUI. Taloplex
-  does not pass `--dangerously-skip-permissions`, `--permission-mode` or `approvalPolicy`.
+- The permission mode and approval policy are the user's own settings, as in the TUI, until they pick a mode
+  (see "Permission modes").
 
 ### Later: session grants ("always allow")
 
@@ -219,7 +219,7 @@ The table, written by a test from the specs (`runner::tests`): every capability 
 | asks the user | Some("AskUserQuestion") | Some("async questions") |
 | side question (btw) | true | false |
 | model set mid-flight | true | false |
-| permission mode set mid-flight | true | false |
+| permission mode set mid-flight | Now | NextTurn |
 | effort | Some(Flag("--effort")) | Some(Config { flag: "-c", key: "model_reasoning_effort" }) |
 | held (live holder on disk) | true | false |
 | cwd on disk | true | true |
@@ -725,6 +725,34 @@ alone, as the menu is) → `Effect::AgentSetModel` → `Input::SetModel`.
 
 **Codex**: `turn/start` takes a `model` for its turn; not sent yet.
 
+## Permission modes
+
+`agents::Permission`, picked by the user alone (the box's picker, a conversation's chip). Claude Code's are its own
+`--permission-mode`. Codex's (`Terminal::modes`; each `approval_policy="on-request"`):
+
+| Mode | Sandbox | Who answers what it stops |
+| --- | --- | --- |
+| manual | read-only | the user |
+| accept edits | workspace-write | the user |
+| plan | read-only, in Codex's plan mode | the user |
+| auto | workspace-write | Codex's reviewer (`approvals_reviewer="auto_review"`); what it refuses is a row |
+
+Probed 2027-01-01 (codex-cli 0.179.0-alpha.3, real turns):
+
+- `thread/resume` ignores `-c`: a thread stays in the mode it was left in, plan mode too. So the mode goes in each
+  `turn/start`, with `collaborationMode` (`plan` or `default`, its model and effort the thread's; `experimentalApi`). A
+  saved agent's `developer_instructions` stand in both.
+- A thread opened with `workspace-write`, by its field or `-c`, makes Codex write `trust_level = "trusted"` for the folder
+  in the user's `config.toml`; a turn's `sandboxPolicy` does not. So with a mode picked the thread opens read-only, and
+  only its turns write. The TUI asks for trust itself.
+- Set mid-turn, that turn ends as it began. The chip says `auto → plan` until then (`SetMode::NextTurn`).
+- A plan is an item of its own (`plan`), drawn as the reply. To carry it out, pick another mode and say so.
+- `sandboxPolicy` replaces the user's `sandbox_workspace_write` (folders, network): read by
+  `config/read` as the thread opens and as a mode is picked; a message sent meanwhile waits for it.
+- No config key starts the TUI in plan mode: in Terminal, `plan` is read-only and asks; ⇧⇥ there for Plan.
+
+With none picked, a new thread's chip says which of these the user's own settings are; else `mode`.
+
 ## Real-CLI check
 
 0.1.0 shipped the native view as the default, tested only against the fake `claude`, and it
@@ -1013,12 +1041,9 @@ Recommend A behind a feature flag, with C asked for, A's rule set dropped once C
 3. **Session grants ("always allow") in the drawer at all?** Recommend not until the later stage
    above, and then one grant kind at a time (an exact Bash command first), each with its own
    prompt; meanwhile the terminal view or the user's settings grant more.
-4. **Set the permission mode / approval policy for drawer sessions**, or keep the user's? The
-   probe found this user's Claude mode is `auto`, so most calls never reach the drawer.
-   Recommend the user's own, shown in the drawer header (`auto`, `never`) so it is visible.
-5. **May a socket client send a message to a task's agent?** Recommend no for now, as stage 1;
+4. **May a socket client send a message to a task's agent?** Recommend no for now, as stage 1;
    revisit with the agent-to-agent work.
-6. **Text selection.** Copy buttons first, or build drag-selection over `StyledText` before 2a
+5. **Text selection.** Copy buttons first, or build drag-selection over `StyledText` before 2a
    ships? Recommend copy buttons first; selection as 2a's follow-up.
-7. **Sub-agent text.** Claude's `--forward-subagent-text` would show sub-agents' prose too.
+6. **Sub-agent text.** Claude's `--forward-subagent-text` would show sub-agents' prose too.
    Recommend off: the activity view shows their calls; their text stays in the files.

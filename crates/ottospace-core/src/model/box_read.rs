@@ -5,7 +5,7 @@
 use std::cell::OnceCell;
 use std::ops::Deref;
 
-use super::call_box::BoxCall;
+use super::call_box::{BoxCall, freely};
 use super::pickers::{Attached, Badge, Choices, GLOBAL, HERE, NAME, Shown};
 use super::rounds::and;
 use super::worktrees::{NewWorktree, WorktreeChoice, paths};
@@ -282,17 +282,17 @@ impl<'a> BoxRead<'a> {
         let sees = if draft.shared { "; they see each other's terminals and pages" } else { "" };
         let shared = if draft.shared { " · shared" } else { "" };
         let builds = if self.low_disk() { " · no builds" } else { "" };
-        let plans = self.compose_picked.permission == Some(Permission::Plan) && self.takes_mode(mediator);
-        let does = if plans { "plans the change for you to approve, then makes it" } else { "makes the change" };
+        let picked = self.compose_picked.permission;
+        // Every agent's: ` · all in auto, acting unasked`.
+        let mode = picked.map(|mode| format!(" · all in {}{}", mode.label(), freely(mode))).unwrap_or_default();
+        let plans = picked == Some(Permission::Plan);
+        let does = if plans { "plans the change for you to approve" } else { "makes the change" };
         Some(BoxCall {
             steps: [
                 ("1 Apart", format!("{} each answer alone, in their own worktree{sees}", and(&names))),
                 ("2 Answer", format!("{mediator} {does} and gives you one answer")),
             ],
-            cost: format!(
-                "{agents} agents · up to {agents} turns, not 1{shared}{builds}{}",
-                self.call_mode(&names, mediator)
-            ),
+            cost: format!("{agents} agents · up to {agents} turns, not 1{shared}{builds}{mode}"),
         })
     }
 
@@ -332,16 +332,14 @@ impl<'a> BoxRead<'a> {
         Some((worker.access(runner), worker.task_levels(runner)))
     }
 
-    /// The box's agent takes a permission mode, or one its call has; on a worker, a level of the task's own.
+    /// An agent here takes a permission mode; on a worker, a level of the task's own.
     fn compose_modes(&self) -> bool {
         if self.box_sends() {
             // One picked still shows where it cannot be had, to pick another.
             let some = self.box_levels().is_some_and(|(_, levels)| !levels.is_empty());
             return some || self.compose_picked.access.is_some();
         }
-        let Some(plan) = self.compose_plan() else { return false };
-        let called = || self.draft.as_ref().filter(|draft| self.box_calls(draft)).map(|draft| &draft.agents);
-        self.takes_mode(&plan.agent) || called().is_some_and(|all| all.iter().any(|(name, _)| self.takes_mode(name)))
+        self.compose_plan().is_some_and(|plan| self.agent(&plan.agent).runner.is_some())
     }
 
     pub(super) fn compose_efforts(&self) -> Vec<String> {

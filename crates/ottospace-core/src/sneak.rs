@@ -44,13 +44,17 @@ pub fn destructive(id: &str) -> bool {
             .any(|of| id.starts_with(of))
 }
 
-/// A button of a card that asks the user for a permission: an app's (`applets::grants`), a site's (`local_access`).
-/// It has no label: its click alone answers, so no letters do, whoever typed them.
+/// A button that gives or refuses a permission: an app's (`applets::grants`), a site's (`local_access`), an agent's
+/// request in a conversation, a language server's start, a machine's Pair, a program's copy. It has no label, so no
+/// letters answer, whoever typed them: its click does, and, but for the first two, the key it shows (`a`, `d`, ↵, ⌘↵
+/// for Pair, ⌥⌘C and ⌥⇧⌘C for a program's copy).
 pub fn permission(id: &str) -> bool {
-    ["applet-", "local-"]
-        .iter()
-        .filter_map(|card| id.strip_prefix(card))
-        .any(|button| ["allow:", "block:", "later:"].iter().any(|of| button.starts_with(of)))
+    ["talk:chat-allow", "talk:chat-deny", "talk:chat-deny-send", "language:on", "machines:pair"].contains(&id)
+        || ["copy:", "copy-always:"].iter().any(|of| id.starts_with(of))
+        || ["applet-", "local-"]
+            .iter()
+            .filter_map(|card| id.strip_prefix(card))
+            .any(|button| ["allow:", "block:", "later:", "switch:"].iter().any(|of| button.starts_with(of)))
 }
 
 /// Why a client's sneak mode does not start over the new-task box: the user's letters are typing
@@ -150,6 +154,9 @@ pub struct Sneak {
     /// Starting the mode hid the accessibility overlay: its chips use the same letters.
     #[serde(skip)]
     pub hid_overlay: bool,
+    /// Another than the user started it, or typed in it: a letter of theirs ends no label then.
+    #[serde(skip)]
+    pub others: bool,
     /// The app pane whose elements carry labels too, once its tree was read (`sneak_apps`).
     pub app: Option<AppLabels>,
 }
@@ -172,6 +179,7 @@ impl Sneak {
             targets,
             typed: String::new(),
             hid_overlay: false,
+            others: false,
             app: None,
         })
     }
@@ -400,16 +408,27 @@ mod tests {
     #[test]
     fn a_permission_cards_buttons_get_no_label() {
         let card = |of: &str| ["allow", "block", "later"].map(|button| format!("{of}-{button}:3"));
-        let ids: Vec<String> = [card("applet"), card("local")].concat();
+        let keyed = [
+            "talk:chat-allow",
+            "talk:chat-deny",
+            "talk:chat-deny-send",
+            "language:on",
+            "machines:pair",
+            "copy:3.1",
+            "copy-always:3.1",
+        ]
+        .map(String::from);
+        let ids: Vec<String> = [&card("applet")[..], &card("local"), &["applet-switch:3:0".into()], &keyed].concat();
         let drawn = |ids: &[String]| ids.iter().enumerate().map(|(n, id)| own(id, n as f64 * 30., 0.)).collect();
-        let all = [ids.clone(), vec!["applet-menu:3".into(), "close:3".into()]].concat();
+        let others = ["applet-menu:3", "close:3", "talk:chat-deny-note", "language:not", "copy-dismiss:3.1"];
+        let all = [ids.clone(), others.map(String::from).to_vec()].concat();
         let mut sneak = Sneak::new(drawn(&all)).unwrap();
         let labelled = |sneak: &Sneak| -> Vec<String> {
             sneak.targets.iter().filter_map(|t| own_id(&t.target).map(String::from)).collect()
         };
-        assert_eq!(labelled(&sneak), ["applet-menu:3", "close:3"]);
+        assert_eq!(labelled(&sneak), others);
         sneak.redraw(&drawn(&all));
-        assert_eq!(labelled(&sneak), ["applet-menu:3", "close:3"], "nor in a later frame");
+        assert_eq!(labelled(&sneak), others, "nor in a later frame");
         assert!(Sneak::new(drawn(&ids)).is_none(), "nothing to type");
     }
 

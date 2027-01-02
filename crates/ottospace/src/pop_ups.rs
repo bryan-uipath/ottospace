@@ -338,7 +338,7 @@ impl Workspace {
     }
 
     /// A program's ask to copy (OSC 52) in its terminal's header: who, how much, what of it the
-    /// preview leaves out, and Copy · Always for this pane · ×. Only the user's click copies, on
+    /// preview leaves out, and Copy · Always for this pane · ×. Only the user's click or key copies, on
     /// the ask they saw, once it has been on show a moment (`copy_ask`): until then Copy is dim.
     pub(crate) fn copy_header(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ask = self.model.copy_asks.get(&pane)?;
@@ -370,10 +370,24 @@ impl Workspace {
             })
         };
         let colour = if ask.ready(crate::loop_ms()) { theme::PRIMARY } else { theme::MUTED };
+        // Its keys, where they act: in the terminal the user is in.
+        let keyed = self.model.copy_key() == Some((pane, id));
+        let caps = |keys: &'static [&'static str]| {
+            keys.iter().filter(move |_| keyed).map(|key| crate::ui::dialog::cap(key, false))
+        };
         let buttons = (!ask.too_large).then(|| {
             [
-                self.offer_button(format!("copy:{pane}.{id}"), "Copy", colour).on_click(send(Answer::Copy)),
+                self.offer_button(format!("copy:{pane}.{id}"), "Copy", colour)
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children(caps(&["⌥", "⌘", "C"]))
+                    .on_click(send(Answer::Copy)),
                 self.offer_button(format!("copy-always:{pane}.{id}"), "Always for this pane", colour)
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children(caps(&["⌥", "⇧", "⌘", "C"]))
                     .on_click(send(Answer::Always)),
             ]
         });
@@ -394,14 +408,23 @@ impl Workspace {
         Some(chip.into_any_element())
     }
 
-    /// A sneak label on a copy ask's pill (`copy:<pane>.<ask>`). False: not one of its controls.
+    /// ⌥⌘C, ⌥⇧⌘C: the answer to the ask in the terminal the user is in (`copy_key_at`), while its button shows. A held
+    /// key answers none.
+    pub(crate) fn copy_answer_key(&mut self, answer: Answer, window: &Window, cx: &mut Context<Self>) {
+        let Some((pane, ask)) = self.model.copy_key_at(crate::loop_ms()) else { return };
+        let button = if answer == Answer::Always { "copy-always" } else { "copy" };
+        if !ottospace_mac::window::key_repeating() && self.controls.shows(&format!("{button}:{pane}.{ask}")) {
+            self.offer_send(Action::CopyAnswer { pane, ask, answer, now: crate::loop_ms() }, window, cx);
+        }
+    }
+
+    /// A sneak label on a copy ask's × (`copy-dismiss:<pane>.<ask>`); its others have none (`sneak::permission`).
+    /// False: not one of its controls.
     fn click_copy(&mut self, kind: &str, name: &str, window: &Window, cx: &mut Context<Self>) -> bool {
-        let answer = match kind {
-            "copy" => Answer::Copy,
-            "copy-always" => Answer::Always,
-            "copy-dismiss" => Answer::Dismiss,
-            _ => return false,
-        };
+        if kind != "copy-dismiss" {
+            return false;
+        }
+        let answer = Answer::Dismiss;
         let parsed = name.split_once('.').and_then(|(pane, ask)| Some((pane.parse().ok()?, ask.parse().ok()?)));
         let Some((pane, ask)) = parsed else { return false };
         self.offer_send(Action::CopyAnswer { pane, ask, answer, now: crate::loop_ms() }, window, cx);

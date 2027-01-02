@@ -51,8 +51,6 @@ impl Model {
             // As its task is filed: an arm set now names the same agent then.
             let name = self.filed_tag(name);
             if !members.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
-                // Settled here, as the box said it: a saved agent moved to another runner since gains no mode.
-                let mode = mode.filter(|_| self.takes_mode(&name));
                 members.push(Member { mode, ..Member::new(name, effort) });
             }
         }
@@ -108,11 +106,12 @@ impl Model {
     /// `message`, a round's, goes to the task's own agent, which saves a handoff for the members and stops.
     pub(super) fn round_start(&mut self, subject: &Subject, message: Queued, effects: &mut Vec<Effect>) {
         let (Some(id), now) = (subject.task(), self.now) else { return };
-        let mode = self.talk_mode(subject).and_then(|mode| Permission::named(&mode));
+        // One just picked is the members' too, though its CLI has not said it yet.
+        let picked = self.picked_permission(subject).filter(|_| self.mode_waits(subject));
+        let mode = picked.or_else(|| self.talk_mode(subject).and_then(|mode| Permission::named(&mode)));
         let before = self.messages_before(id);
         let Queued { text, images, calls, .. } = message;
-        let takes = |m: Member| Member { mode: mode.filter(|_| self.takes_mode(&m.name)), ..m };
-        let members: Vec<Member> = calls.into_iter().map(takes).collect();
+        let members: Vec<Member> = calls.into_iter().map(|m| Member { mode, ..m }).collect();
         let names: Vec<&str> = members.iter().map(Member::called).collect();
         let ask = call::told(
             &text,
@@ -238,14 +237,6 @@ impl Model {
         }
     }
 
-    /// The mode picked for `task`, a call's not started yet, whose agent moved to a runner with none since: it
-    /// never starts without it.
-    pub(super) fn lost_mode(&self, task: &Task) -> Option<Permission> {
-        let waits = task.session.is_none() && (task.member_of.is_some() || task.board.is_some());
-        let name = task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent());
-        task.permission.filter(|_| waits && !self.takes_mode(name))
-    }
-
     pub(super) fn member_settled(&self, host: TaskId, id: TaskId) -> bool {
         let board = self.tasks.get(host).and_then(|task| task.board.as_ref());
         board.and_then(|call| call.member(id)).is_none_or(Member::settled)
@@ -299,10 +290,6 @@ impl Model {
             self.views.push((Subject::Task(task), View::Native));
             member.task = Some(task);
             member.memory = self.memory_now(task);
-            if let Some(mode) = self.tasks.get(task).and_then(|task| self.lost_mode(task)) {
-                member.seat = Seat::Out(format!("its runner has no {} mode now", mode.label()));
-                continue;
-            }
             let Some(((repo, from), root)) = place.clone() else {
                 member.seat = Seat::Out("no repository to give it a worktree of".into());
                 continue;
@@ -1887,7 +1874,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_members_have_the_tasks_mode_and_one_with_none_says_so() {
+    fn the_members_have_the_tasks_mode_whatever_their_runner() {
         let mut m = running();
         let codex = Saved::new("alice".into(), Some("codex"), None, "Be brief.");
         let bob = Saved::new("bob".into(), Some("claude"), None, "Be brief.");
@@ -1895,10 +1882,17 @@ pub(super) mod tests {
         m.tasks.set_permission(1, Some(Permission::Auto));
         called(&mut m, ASKED, 2_000);
         let modes: Vec<_> = call(&m).members.iter().map(|member| member.mode).collect();
-        assert_eq!(modes, [Some(Permission::Auto), None]);
-        assert_eq!(m.tasks.get(2).unwrap().permission, Some(Permission::Auto));
-        let note = m.call_boards(1)[0].1.note.clone().unwrap();
-        assert!(note.contains("alice has no permission modes: it keeps its own rules"), "{note}");
+        assert_eq!(modes, [Some(Permission::Auto); 2]);
+        assert_eq!([2, 3].map(|id| m.tasks.get(id).unwrap().permission), [Some(Permission::Auto); 2]);
+        // Picked just before, its Codex not in it yet: theirs too, never the one it leaves.
+        let mut m = running();
+        m.tasks.link(1, crate::sessions::Link { runner: "codex".into(), id: "s".into(), state: None });
+        let on = |mode: &str| Event::Started { session: None, model: None, mode: Some(mode.into()) };
+        system(&mut m, Action::AgentEvents { task: HOST, events: vec![on("auto")], at: 1_500 });
+        m.update(Action::TalkPermission { mode: Permission::Plan });
+        assert_eq!(m.chat(&HOST).unwrap().transcript.mode.as_deref(), Some("auto"));
+        called(&mut m, ASKED, 2_000);
+        assert!(call(&m).members.iter().all(|member| member.mode == Some(Permission::Plan)));
     }
 
     #[test]

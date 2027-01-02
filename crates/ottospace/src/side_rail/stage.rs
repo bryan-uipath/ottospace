@@ -30,6 +30,7 @@ impl Workspace {
             self.output = false;
             self.chat_pages_sync();
             self.web_pages_sync(self.side_rail.ours_has);
+            self.keys_seen(self.stage_or_main_keys());
         }
         let pane = self.model.pane(pane)?.clone();
         let drawn = self.render_pane(&pane, cx).into_any_element();
@@ -157,6 +158,12 @@ impl Workspace {
         cx.defer(move |cx| drop(main.update(cx, |_, window, cx| window.dispatch_keystroke(keystroke, cx))));
     }
 
+    /// A pane is on display two, and its window or ottospace's has the keyboard. With the code view here no tick says
+    /// so (`rail_diff_keys`): what the last one said is old.
+    pub(crate) fn stage_or_main_keys(&self) -> bool {
+        self.side_rail.ours_has && !self.model.code_here()
+    }
+
     /// Each tick: its window has the keyboard while its pane does; else ottospace's has. True: a pane is there.
     pub(super) fn stage_keys_follow(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let there = self.model.stage().is_some();
@@ -179,6 +186,10 @@ impl Workspace {
         // A page has the focus while either window has the keyboard: none lost as it passes between them.
         let ours = has || main;
         if std::mem::replace(&mut self.side_rail.ours_has, ours && there) != (ours && there) {
+            // Left for another app: at once, as the next frame may come after the user does.
+            if !ours {
+                self.keys_seen(false);
+            }
             cx.notify();
         }
         // Closed or brought back there: ottospace's window, covered, draws no frame that would tell its page.

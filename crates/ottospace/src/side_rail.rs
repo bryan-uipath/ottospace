@@ -48,6 +48,8 @@ use crate::{Workspace, apps, float_panel, fly, loop_ms, ns_view};
 /// A press on the rail, carried out on the next tick in the main window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
+    /// ottospace's own window, to the front.
+    Home,
     /// The code backdrop.
     Code,
     /// A pinned app, by its place in the list.
@@ -98,6 +100,8 @@ const GRIP: f32 = 14.;
 const GAP: f32 = 4.;
 /// The room of the line under the apps.
 const LINE: f32 = 9.;
+/// ottospace's own icon, as `Assets` knows it.
+pub(crate) const HOME_ICON: &str = "icon.svg";
 /// An app's icon: macOS draws one with a margin of its own.
 const APP_ICON: f32 = 30.;
 /// The strip beside the rail: its shadow, and the tooltip of the cell under the pointer.
@@ -127,7 +131,7 @@ const CHIP_HIGH: f64 = 32.;
 
 /// From one cell's top to the next's, and the first app's top.
 const STEP: f32 = CELL + GAP;
-const APPS_TOP: f32 = PAD + GRIP + GAP + STEP;
+const APPS_TOP: f32 = PAD + GRIP + GAP + 2. * STEP;
 /// A carried app this near an end of the apps' room scrolls them, so far a tick.
 const NEAR: f32 = 20.;
 const SCROLL: f32 = 4.;
@@ -158,6 +162,7 @@ impl Press {
     fn middle(self, height: f32, used: usize, apps: usize, scrolled: f32) -> f32 {
         let under = if apps > 0 { APPS_TOP + apps_high(height, used, apps) + GAP } else { APPS_TOP };
         let top = match self {
+            Press::Home => APPS_TOP - 2. * STEP,
             Press::Code => APPS_TOP - STEP,
             Press::App(at) | Press::Menu(at) => APPS_TOP + at as f32 * STEP - scrolled,
             Press::Grid => under,
@@ -173,6 +178,7 @@ impl Press {
         let says = match self {
             Press::App(at) | Press::Menu(at) => return apps.get(at).map(Pinned::says).unwrap_or_default(),
             Press::Row(_) | Press::Agent(_) => "",
+            Press::Home => "Taloplex",
             Press::Code => "Code: this workspace's city and changes",
             Press::Grid if apps.is_empty() => "Apps",
             Press::Grid => "More apps",
@@ -397,6 +403,8 @@ pub(crate) struct SideRail {
     drawn: String,
     /// Test runs: the times ottospace's window would have moved.
     pub(crate) main_moves: usize,
+    /// Test runs: the times it would have come to the front.
+    pub(crate) main_fronts: usize,
 }
 
 impl Workspace {
@@ -434,6 +442,10 @@ impl Workspace {
             rail.carry = None;
             rail.chosen.clear();
             rail.surge = None;
+        }
+        // Its display went while it was dragged: with one there is nowhere to drop it.
+        if self.model.side_rail().is_some_and(|rail| rail.alone) {
+            (self.side_rail.held, self.side_rail.released) = (None, None);
         }
         if self.side_rail.surge.as_mut().is_some_and(Surge::over) {
             self.side_rail.surge = None;
@@ -578,10 +590,20 @@ impl Workspace {
                 self.dispatch(action, Origin::User, window, cx);
                 self.side_rail.drawn.clear();
             }
+            Press::Home => self.side_rail_to_main(window, cx),
             Press::Code => {
+                // With one display the code is in ottospace's window: that comes forward with it.
+                let alone = self.model.side_rail().is_some_and(|rail| rail.alone);
+                // Open there, but behind another app: seen first, not closed.
+                if alone && self.model.code_here() && !test_run() && !ottospace_front() {
+                    return self.side_rail_to_main(window, cx);
+                }
                 self.code_opens(window, cx);
                 self.dispatch(Action::SideRail(Act::Code), Origin::User, window, cx);
                 self.side_rail.code_take = true;
+                if alone {
+                    self.side_rail_to_main(window, cx);
+                }
             }
             Press::Grid => {
                 let mut recent = Vec::new();
@@ -716,7 +738,7 @@ impl Workspace {
                 self.dispatch(Action::SideRail(drop), Origin::User, window, cx);
             }
         } else if self.side_rail.carry.is_none() && self.model.side_rail_minds(at.x, at.y) {
-            let act = Act::Pointer { x: at.x, y: at.y, now: loop_ms() };
+            let act = Act::Pointer { x: at.x, y: at.y, now: loop_ms(), held: input::any_button_down() };
             self.dispatch(Action::SideRail(act), Origin::System, window, cx);
         }
     }
@@ -1531,7 +1553,8 @@ impl Workspace {
     }
 
     /// ottospace's window forward, from the Dock too, with the keyboard.
-    fn side_rail_to_main(&self, window: &Window, cx: &mut Context<Self>) {
+    fn side_rail_to_main(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.side_rail.main_fronts += usize::from(test_run());
         if test_run() || self.model.curtain.is_some() {
             return;
         }
@@ -1630,7 +1653,11 @@ impl Workspace {
             if held { (theme::PRIMARY, theme::PRIMARY) } else { (theme::SCROLL_THUMB_HELD, theme::BORDER) };
         let grip = div().w(px(18.)).h(px(4.)).border_t_1().border_b_1().border_color(rgb(lines));
         let comment = self.model.comment.is_some();
+        // Alone, its code view is in ottospace's window.
+        let code = if rail.alone { self.model.code_open() } else { rail.code };
         let apps = self.side_rail_apps_view(height, cx);
+        // Named so, not by its path alone: `icon.svg` would be taken for a web address.
+        let home = img(gpui::ImageSource::Resource(gpui::Resource::Embedded(HOME_ICON.into()))).size(px(APP_ICON));
         let line = div().flex_none().h(px(LINE)).flex().items_center();
         let line = line.child(div().w(px(24.)).h(px(1.)).bg(rgb(theme::BORDER)));
         let column = div()
@@ -1648,11 +1675,15 @@ impl Workspace {
             .bg(rgb(theme::BACKGROUND))
             .border_color(rgb(edge))
             .map(|d| if left { d.border_r_1() } else { d.border_l_1() })
-            .map(|d| if held { d.cursor_grabbing() } else { d.cursor_grab() })
+            .map(|d| if held { d.cursor_grabbing() } else { d.when(!rail.alone, |d| d.cursor_grab()) })
             // Held anywhere but on a button, it is dragged: the tick follows the pointer.
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| {
+                cx.listener(move |this, _, _, _| {
+                    // No other display to take it to.
+                    if rail.alone {
+                        return;
+                    }
                     let at = wheel::pointer();
                     (this.side_rail.released, this.side_rail.dragged) = (None, false);
                     this.side_rail.from = [at.x, at.y];
@@ -1662,8 +1693,9 @@ impl Workspace {
             )
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.side_rail_let_go()))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.side_rail_let_go()))
-            .child(div().h(px(GRIP)).flex_none().flex().items_center().child(grip))
-            .child(self.side_rail_button("code", "icons/city.svg", rail.code, Press::Code, cx))
+            .child(div().h(px(GRIP)).flex_none().flex().items_center().children((!rail.alone).then_some(grip)))
+            .child(self.side_rail_cell("home".into(), home.into_any_element(), false, Press::Home, cx))
+            .child(self.side_rail_button("code", "icons/city.svg", code, Press::Code, cx))
             .children(apps)
             .child(self.side_rail_button("grid", "icons/apps.svg", rail.grid, Press::Grid, cx))
             .child(line)
@@ -1671,7 +1703,11 @@ impl Workspace {
             .child(self.side_rail_button("new-task", "icons/plus.svg", rail.boxed, Press::NewTask, cx))
             .child(div().flex_1())
             .children(self.rail_in_use_view(cx))
-            .child(self.side_rail_button("pin", "icons/pin.svg", rail.pinned, Press::Pin, cx));
+            .map(|d| match rail.alone {
+                // Its room stays: the apps in use are over it.
+                true => d.child(div().flex_none().size(px(CELL))),
+                false => d.child(self.side_rail_button("pin", "icons/pin.svg", rail.pinned, Press::Pin, cx)),
+            });
         let sliver = div().absolute().top_0().h_full().w(px(SLIVER as f32)).bg(rgb(theme::BORDER_STRONG));
         let sliver = if left { sliver.left_0() } else { sliver.right_0() };
         let view = div().relative().size_full().overflow_hidden().child(sliver.opacity(0.8 * (1. - share)));
@@ -1968,6 +2004,13 @@ mod tests {
         let foot = |press: Press| press.middle(600., 2, 40, 0.);
         assert_eq!(foot(Press::Pin) - foot(Press::Agent(0)), STEP);
         assert!(foot(Press::Agent(1)) - foot(Press::NewTask) >= STEP);
+    }
+
+    /// Its size is set in the file's own words: changed there, the icon would be drawn at 1024 points.
+    #[test]
+    fn taloplexs_icon_is_built_in_at_a_buttons_size() {
+        let icon = gpui::AssetSource::load(&crate::Assets, HOME_ICON).unwrap().unwrap();
+        assert!(std::str::from_utf8(&icon).unwrap().contains(r#"width="30" height="30" viewBox="0 0 1024 1024""#));
     }
 
     #[test]

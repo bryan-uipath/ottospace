@@ -612,7 +612,9 @@
                 "do": {
                   "enum": [
                     "click",
+                    "hover",
                     "type",
+                    "select",
                     "key",
                     "wait",
                     "read",
@@ -629,6 +631,9 @@
                 },
                 "replace": {
                   "type": "boolean"
+                },
+                "option": {
+                  "type": "string"
                 },
                 "button": {
                   "enum": [
