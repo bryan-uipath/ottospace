@@ -46162,8 +46162,7 @@ fn a_workers_task_at_rest_needs_the_user_still_after_a_relaunch() {
     rig.relaunch();
     let online = |o: &Otto| (o.drawn()["machines"]["workers"][0]["state"] == "busy").then_some(());
     rig.otto().wait_for("the worker back, its job there", online);
-    let agents = rig.otto().call(json!({"cmd": "state"}))["state"]["status"]["agents"].clone();
-    assert_eq!(is(&rig, "needs_you"), Some(()), "{} {agents}", rig.tasks()[0]);
+    assert_eq!(rig.tasks()[0]["state"], "needs_you");
 }
 
 /// A worker's task filed while it is offline waits for it: its `Start` is kept with the task, so
